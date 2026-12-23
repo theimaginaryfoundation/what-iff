@@ -27,7 +27,8 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
             type="file"
             accept=".zip,.md,application/zip,text/markdown"
             aria-label="Replace this skill from a SKILL.md bundle"
-            (change)="onBundleChosen($event)" />
+            (change)="onBundleChosen($event)"
+          />
         </span>
       </div>
       <p class="files-panel__hint">
@@ -50,7 +51,8 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
                 class="files-panel__button files-panel__button--danger"
                 [attr.aria-label]="'Remove ' + file.path"
                 [disabled]="busy()"
-                (click)="remove(file)">
+                (click)="remove(file)"
+              >
                 Remove
               </button>
             </li>
@@ -64,15 +66,16 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
           placeholder="references/notes.md"
           aria-label="Path inside the bundle"
           [ngModel]="path()"
-          (ngModelChange)="path.set($event)" />
+          (ngModelChange)="path.set($event)"
+        />
         <button type="button" class="files-panel__button" [disabled]="busy() || files().length >= maxFiles" (click)="fileInput.click()">
           Add file…
         </button>
         <input #fileInput class="sr-only" type="file" aria-label="File to add to the bundle" (change)="onFileChosen($event)" />
       </div>
       <p class="files-panel__hint">
-        Use <code>references/</code> for documents the agent reads, <code>scripts/</code> for code it runs, <code>assets/</code> for templates and images.
-        Up to 10 MB a file. Leave the path empty to file under <code>references/</code>.
+        Use <code>references/</code> for documents the agent reads, <code>scripts/</code> for code it runs, <code>assets/</code> for
+        templates and images. Up to 10 MB a file. Leave the path empty to file under <code>references/</code>.
       </p>
 
       @if (error(); as message) {

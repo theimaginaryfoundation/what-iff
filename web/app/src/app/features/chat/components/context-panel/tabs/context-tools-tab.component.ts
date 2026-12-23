@@ -12,6 +12,7 @@ import { RitualService } from '../../../../../core/services/ritual.service';
 import { LoadedSkill } from '../../../../../core/models/ritual.model';
 import { ChatService } from '../../../../../core/services/chat.service';
 import { apiErrorMessage } from '../../../../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../../../../core/utils/load-all-pages';
 import { ContextPanelService } from '../../../services/context-panel.service';
 import { friendlyToolName, summarizeToolInput } from '../../../helpers/tool-call-format.helpers';
 import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.component';
@@ -28,10 +29,6 @@ interface ShownToolGroup extends ToolGroup {
 
 /** Where the Tools tab remembers which groups are open, across threads and visits. */
 const EXPANDED_GROUPS_KEY = 'whatiff.contextTools.expandedGroups';
-
-/** How the MCP servers list is read: every page, up to a bound that only a runaway answer reaches. */
-const AVAILABLE_SERVERS_PAGE_SIZE = 100;
-const AVAILABLE_SERVERS_MAX_PAGES = 20;
 
 type ToolContextTab = 'available' | 'history';
 
@@ -121,10 +118,7 @@ type ToolContextTab = 'available' | 'history';
                     @for (tool of group.shown; track tool.name) {
                       <li [class.list__item--with-extra]="tool.name === 'generate_image'">
                         <label class="tool-item" [uiTooltip]="tool.guide ?? ''" placement="left">
-                          <ui-checkbox
-                            [checked]="isToolEnabled(tool.name)"
-                            (checkedChange)="toggleTool(tool.name, $event)"
-                          />
+                          <ui-checkbox [checked]="isToolEnabled(tool.name)" (checkedChange)="toggleTool(tool.name, $event)" />
                           <span>{{ friendlyToolName(tool.name) }}</span>
                           <small>{{ tool.description }}</small>
                         </label>
@@ -159,77 +153,83 @@ type ToolContextTab = 'available' | 'history';
       }
 
       @if (!query() || visibleSkills().length > 0) {
-      <details class="mcp-section" open>
-        <summary>
-          Loaded skills
-          <span class="summary-hint" (click)="$event.preventDefault()">
-            <ui-help-hint label="What are loaded skills?" heading="Loaded skills" align="end">
-              Skills the personality loaded itself for this thread. Their instructions stay in context until unloaded here,
-              by the personality, or when a checkpoint finds them unused. Skills called with / or set on a mode apply to
-              their turn and are not listed.
-            </ui-help-hint>
-          </span>
-        </summary>
-        @if (skillsLoading()) {
-          <p class="state">Loading skills…</p>
-        } @else if (loadedSkills().length === 0) {
-          <p class="state">No skills loaded in this thread.</p>
-        } @else {
-          <div class="mcp-grid">
-            <ul>
-              @for (skill of visibleSkills(); track skill.id) {
-                <li>
-                  <span class="skill-name" [uiTooltip]="skill.description">{{ skill.name }} <code>{{ skill.slug }}</code></span>
-                  <button type="button" uiTooltip="Drop this skill's instructions from the thread" (click)="unloadSkill(skill)">Unload</button>
-                </li>
-              }
-            </ul>
-          </div>
-        }
-      </details>
+        <details class="mcp-section" open>
+          <summary>
+            Loaded skills
+            <span class="summary-hint" (click)="$event.preventDefault()">
+              <ui-help-hint label="What are loaded skills?" heading="Loaded skills" align="end">
+                Skills the personality loaded itself for this thread. Their instructions stay in context until unloaded here, by the
+                personality, or when a checkpoint finds them unused. Skills called with / or set on a mode apply to their turn and are not
+                listed.
+              </ui-help-hint>
+            </span>
+          </summary>
+          @if (skillsLoading()) {
+            <p class="state">Loading skills…</p>
+          } @else if (loadedSkills().length === 0) {
+            <p class="state">No skills loaded in this thread.</p>
+          } @else {
+            <div class="mcp-grid">
+              <ul>
+                @for (skill of visibleSkills(); track skill.id) {
+                  <li>
+                    <span class="skill-name" [uiTooltip]="skill.description"
+                      >{{ skill.name }} <code>{{ skill.slug }}</code></span
+                    >
+                    <button type="button" uiTooltip="Drop this skill's instructions from the thread" (click)="unloadSkill(skill)">
+                      Unload
+                    </button>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        </details>
       }
 
       @if (!query() || visibleConnected().length + visibleAvailable().length > 0) {
-      <details class="mcp-section" [open]="!!query()">
-        <summary>
-          MCP servers
-          <!-- preventDefault keeps a click on the hint from also toggling the details. -->
-          <span class="summary-hint" (click)="$event.preventDefault()">
-            <ui-help-hint label="What are MCP servers?" heading="MCP servers" align="end">
-              External services that give the personality extra tools. Attach one to use its tools in this thread; set servers up under
-              Manage integrations.
-            </ui-help-hint>
-          </span>
-        </summary>
-        @if (mcpLoading()) {
-          <p class="state">Loading MCP servers…</p>
-        } @else {
-          <div class="mcp-grid">
-            <div>
-              <h4>Connected</h4>
-              <ul>
-                @for (server of visibleConnected(); track server.id) {
-                  <li>
-                    {{ server.name }}
-                    <button type="button" uiTooltip="Stop using this server's tools in this thread" (click)="detach(server)">Detach</button>
-                  </li>
-                }
-              </ul>
+        <details class="mcp-section" [open]="!!query()">
+          <summary>
+            MCP servers
+            <!-- preventDefault keeps a click on the hint from also toggling the details. -->
+            <span class="summary-hint" (click)="$event.preventDefault()">
+              <ui-help-hint label="What are MCP servers?" heading="MCP servers" align="end">
+                External services that give the personality extra tools. Attach one to use its tools in this thread; set servers up under
+                Manage integrations.
+              </ui-help-hint>
+            </span>
+          </summary>
+          @if (mcpLoading()) {
+            <p class="state">Loading MCP servers…</p>
+          } @else {
+            <div class="mcp-grid">
+              <div>
+                <h4>Connected</h4>
+                <ul>
+                  @for (server of visibleConnected(); track server.id) {
+                    <li>
+                      {{ server.name }}
+                      <button type="button" uiTooltip="Stop using this server's tools in this thread" (click)="detach(server)">
+                        Detach
+                      </button>
+                    </li>
+                  }
+                </ul>
+              </div>
+              <div>
+                <h4>Available</h4>
+                <ul>
+                  @for (server of visibleAvailable(); track server.id) {
+                    <li>
+                      {{ server.name }}
+                      <button type="button" uiTooltip="Use this server's tools in this thread" (click)="attach(server)">Attach</button>
+                    </li>
+                  }
+                </ul>
+              </div>
             </div>
-            <div>
-              <h4>Available</h4>
-              <ul>
-                @for (server of visibleAvailable(); track server.id) {
-                  <li>
-                    {{ server.name }}
-                    <button type="button" uiTooltip="Use this server's tools in this thread" (click)="attach(server)">Attach</button>
-                  </li>
-                }
-              </ul>
-            </div>
-          </div>
-        }
-      </details>
+          }
+        </details>
       }
       @if (error(); as error) {
         <p class="error" role="alert">{{ error }}</p>
@@ -718,9 +718,9 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) return;
     try {
       await firstValueFrom(this.mcpService.addToChat(chatId, server.id));
-      await this.loadMcp(chatId);
+      if (this.isShown(chatId)) await this.loadMcp(chatId);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to attach MCP server'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to attach MCP server'));
     }
   }
 
@@ -729,9 +729,9 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) return;
     try {
       await firstValueFrom(this.mcpService.removeFromChat(chatId, server.id));
-      await this.loadMcp(chatId);
+      if (this.isShown(chatId)) await this.loadMcp(chatId);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to detach MCP server'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to detach MCP server'));
     }
   }
 
@@ -740,9 +740,9 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) return;
     try {
       await firstValueFrom(this.ritualService.unloadSkill(chatId, skill.id));
-      await this.loadSkills(chatId);
+      if (this.isShown(chatId)) await this.loadSkills(chatId);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to unload skill'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to unload skill'));
     }
   }
 
@@ -765,18 +765,25 @@ export class ContextToolsTabComponent implements OnChanges {
     await Promise.all([this.loadTools(chatId), this.loadMcp(chatId), this.loadSkills(chatId)]);
   }
 
+  /** Whether the thread is still the one shown; an answer for one the person has left is dropped. */
+  private isShown(chatId: string | undefined): boolean {
+    return this.chat()?.id === chatId;
+  }
+
   private async loadSkills(chatId: string | undefined): Promise<void> {
     if (!chatId) {
       this.loadedSkills.set([]);
+      this.skillsLoading.set(false);
       return;
     }
     this.skillsLoading.set(true);
     try {
-      this.loadedSkills.set(await firstValueFrom(this.ritualService.listLoadedSkills(chatId)));
+      const skills = await firstValueFrom(this.ritualService.listLoadedSkills(chatId));
+      if (this.isShown(chatId)) this.loadedSkills.set(skills);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to load the thread\'s skills'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, "Failed to load the thread's skills"));
     } finally {
-      this.skillsLoading.set(false);
+      if (this.isShown(chatId)) this.skillsLoading.set(false);
     }
   }
 
@@ -784,12 +791,11 @@ export class ContextToolsTabComponent implements OnChanges {
     this.toolsLoading.set(true);
     try {
       const tools = await firstValueFrom(this.toolService.listTools(chatId));
-      // The list depends on the thread, so an answer for one the person has left is dropped.
-      if (this.chat()?.id === chatId) this.tools.set(tools);
+      if (this.isShown(chatId)) this.tools.set(tools);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to load tools'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to load tools'));
     } finally {
-      this.toolsLoading.set(false);
+      if (this.isShown(chatId)) this.toolsLoading.set(false);
     }
   }
 
@@ -797,6 +803,7 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) {
       this.connected.set([]);
       this.available.set([]);
+      this.mcpLoading.set(false);
       return;
     }
     this.mcpLoading.set(true);
@@ -805,13 +812,13 @@ export class ContextToolsTabComponent implements OnChanges {
         firstValueFrom(this.mcpService.listActiveForChat(chatId)),
         this.loadAllAvailable(chatId),
       ]);
-      if (this.chat()?.id !== chatId) return;
+      if (!this.isShown(chatId)) return;
       this.connected.set(active ?? []);
       this.available.set(available);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to load MCP servers'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to load MCP servers'));
     } finally {
-      this.mcpLoading.set(false);
+      if (this.isShown(chatId)) this.mcpLoading.set(false);
     }
   }
 
@@ -819,17 +826,8 @@ export class ContextToolsTabComponent implements OnChanges {
    * Every server the thread could attach, across all of the API's pages. The panel's search filters
    * this list on the client, so a server left on an unread page could not be found at all (#675).
    */
-  private async loadAllAvailable(chatId: string): Promise<MCPServer[]> {
-    const byId = new Map<string, MCPServer>();
-    for (let page = 1; page <= AVAILABLE_SERVERS_MAX_PAGES; page++) {
-      const { results, total_count } = await firstValueFrom(
-        this.mcpService.listAvailableForChat(chatId, page, AVAILABLE_SERVERS_PAGE_SIZE),
-      );
-      const before = byId.size;
-      for (const server of results ?? []) byId.set(server.id, server);
-      if (byId.size === before || byId.size >= (total_count ?? 0)) break;
-    }
-    return [...byId.values()];
+  private loadAllAvailable(chatId: string): Promise<MCPServer[]> {
+    return firstValueFrom(loadAllPages((page, limit) => this.mcpService.listAvailableForChat(chatId, page, limit)));
   }
 }
 

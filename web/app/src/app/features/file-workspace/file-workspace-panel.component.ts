@@ -177,7 +177,11 @@ export class FileWorkspacePanelComponent {
         this.workspace.requestOpen(created.id);
       },
       error: async () => {
-        await this.confirmationService.alert({ title: 'Save failed', message: 'Could not save the new file. Please try again.', type: 'danger' });
+        await this.confirmationService.alert({
+          title: 'Save failed',
+          message: 'Could not save the new file. Please try again.',
+          type: 'danger',
+        });
       },
     });
   }
@@ -209,7 +213,11 @@ export class FileWorkspacePanelComponent {
     this.gallery.renameImage(payload.id, payload.name).subscribe({
       next: updated => this.workspace.update(updated),
       error: async () => {
-        await this.confirmationService.alert({ title: 'Rename failed', message: 'Could not rename this file. Please try again.', type: 'danger' });
+        await this.confirmationService.alert({
+          title: 'Rename failed',
+          message: 'Could not rename this file. Please try again.',
+          type: 'danger',
+        });
       },
     });
   }
@@ -226,7 +234,11 @@ export class FileWorkspacePanelComponent {
     this.files.deleteFileAttachment(file.id).subscribe({
       next: () => this.close(),
       error: async () => {
-        await this.confirmationService.alert({ title: 'Delete failed', message: 'Could not delete this file. Please try again.', type: 'danger' });
+        await this.confirmationService.alert({
+          title: 'Delete failed',
+          message: 'Could not delete this file. Please try again.',
+          type: 'danger',
+        });
       },
     });
   }

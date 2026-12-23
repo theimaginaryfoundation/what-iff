@@ -70,7 +70,7 @@ export function parseTableStyles(doc: Document | null): TableStyles {
 function styleChain(styles: TableStyles | undefined, id: string | undefined): TableStyle[] {
   const chain: TableStyle[] = [];
   const seen = new Set<string>();
-  for (let current = id; current && !seen.has(current); ) {
+  for (let current = id; current && !seen.has(current);) {
     seen.add(current);
     const style = styles?.styles.get(current);
     if (!style) break;
@@ -88,7 +88,12 @@ function lookOf(tblPr: Element | null): Record<Region, boolean> {
     const value = attr(look, NS.w, name);
     return value === null || value === undefined ? (mask & bit) !== 0 : value === '1' || value === 'true';
   };
-  return { firstRow: flag('firstRow', 0x20), lastRow: flag('lastRow', 0x40), firstCol: flag('firstColumn', 0x80), lastCol: flag('lastColumn', 0x100) };
+  return {
+    firstRow: flag('firstRow', 0x20),
+    lastRow: flag('lastRow', 0x40),
+    firstCol: flag('firstColumn', 0x80),
+    lastCol: flag('lastColumn', 0x100),
+  };
 }
 
 export function tableBordersFor(tblPr: Element | null, styles: TableStyles | undefined): { forCell(position: CellPosition): CellBorders } {
@@ -96,7 +101,12 @@ export function tableBordersFor(tblPr: Element | null, styles: TableStyles | und
   const table: BorderSet = Object.assign({}, ...chain.map(s => s.borders), bordersFrom(child(tblPr, NS.w, 'tblBorders')));
   const look = lookOf(tblPr);
   const region = (name: Region): BorderSet | null => (look[name] ? Object.assign({}, ...chain.map(s => s.regions[name] ?? {})) : null);
-  const regions: Record<Region, BorderSet | null> = { firstRow: region('firstRow'), lastRow: region('lastRow'), firstCol: region('firstCol'), lastCol: region('lastCol') };
+  const regions: Record<Region, BorderSet | null> = {
+    firstRow: region('firstRow'),
+    lastRow: region('lastRow'),
+    firstCol: region('firstCol'),
+    lastCol: region('lastCol'),
+  };
   const has = (set: BorderSet | null, side: Side) => !!set && side in set;
   return {
     forCell({ isFirstRow, isLastRow, isFirstCol, isLastCol }) {

@@ -15,23 +15,23 @@ export type PasswordPolicyResult = Record<PasswordRequirementKey, boolean>;
 const REQUIREMENT_ORDER: PasswordRequirementKey[] = ['minLength', 'lowercase', 'uppercase', 'number', 'symbol'];
 
 export const PASSWORD_REQUIREMENT_LABELS: Record<PasswordRequirementKey, (policy: PasswordPolicy) => string> = {
-  minLength: (policy) => `At least ${policy.minLength} characters`,
+  minLength: policy => `At least ${policy.minLength} characters`,
   lowercase: () => 'One lowercase letter',
   uppercase: () => 'One uppercase letter',
   number: () => 'One number',
-  symbol: () => 'One special character'
+  symbol: () => 'One special character',
 };
 
 const REQUIREMENT_ENABLED: Record<PasswordRequirementKey, (policy: PasswordPolicy) => boolean> = {
   minLength: () => true,
-  lowercase: (policy) => policy.requireLowercase,
-  uppercase: (policy) => policy.requireUppercase,
-  number: (policy) => policy.requireNumber,
-  symbol: (policy) => policy.requireSymbol
+  lowercase: policy => policy.requireLowercase,
+  uppercase: policy => policy.requireUppercase,
+  number: policy => policy.requireNumber,
+  symbol: policy => policy.requireSymbol,
 };
 
 export function enabledPasswordRequirements(policy: PasswordPolicy): PasswordRequirementKey[] {
-  return REQUIREMENT_ORDER.filter((key) => REQUIREMENT_ENABLED[key](policy));
+  return REQUIREMENT_ORDER.filter(key => REQUIREMENT_ENABLED[key](policy));
 }
 
 export function evaluatePasswordPolicy(value: string, policy: PasswordPolicy): PasswordPolicyResult {
@@ -40,7 +40,7 @@ export function evaluatePasswordPolicy(value: string, policy: PasswordPolicy): P
     lowercase: !policy.requireLowercase || /[a-z]/.test(value),
     uppercase: !policy.requireUppercase || /[A-Z]/.test(value),
     number: !policy.requireNumber || /\d/.test(value),
-    symbol: !policy.requireSymbol || /[^A-Za-z0-9]/.test(value)
+    symbol: !policy.requireSymbol || /[^A-Za-z0-9]/.test(value),
   };
 }
 

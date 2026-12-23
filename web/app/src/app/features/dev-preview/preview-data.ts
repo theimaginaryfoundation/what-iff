@@ -1,6 +1,7 @@
 import { Chat } from '../../core/models/chat.model';
 import { ChatMessage } from '../../core/models/message.model';
 import { Model } from '../../core/models/model.model';
+import { PREVIEW_TOOL_TURNS } from './preview-tool-calls';
 
 /** Sample data for the dev-only UI preview. Nothing here is sent to or read from the API. */
 
@@ -66,6 +67,28 @@ function buildThread(
     },
     messages,
   };
+}
+
+/** A thread whose replies carry sample tool calls, for looking at the tool-call panels. */
+function buildToolThread(id: string, name: string, day: number): PreviewThread {
+  const thread = buildThread(
+    id,
+    name,
+    day,
+    { tags: ['travel'] },
+    PREVIEW_TOOL_TURNS.map(([user, assistant]) => [user, assistant]),
+  );
+  PREVIEW_TOOL_TURNS.forEach(([, , calls], turn) => {
+    const reply = thread.messages[turn * 2 + 1];
+    reply.tool_calls = calls.map((call, i) => ({
+      ...call,
+      id: `${reply.id}-call-${i + 1}`,
+      chat_message_id: reply.id,
+      created_at: reply.sent_at,
+      updated_at: reply.sent_at,
+    }));
+  });
+  return thread;
 }
 
 /** UUIDs, because the layout only offers the side panel on a UUID thread path. */
@@ -139,5 +162,6 @@ export function createPreviewThreads(): PreviewThread[] {
       ['Suggest a title.', 'Three options:\n\n- **Clear Weather**\n- **The Lamp in Daylight**\n- **Thirty-One Years of Fog**'],
       ['The second one.', '**The Lamp in Daylight** it is. Want me to outline the middle section next?'],
     ]),
+    buildToolThread(threadId(4), 'Tool calls: trip research', 13),
   ];
 }

@@ -14,16 +14,14 @@ import {
 } from '../models/ritual.model';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class RitualService {
   private http = inject(HttpClient);
   private apiUrl = `${environment.apiUrl}/ritual`;
 
   listRituals(page: number = 1, limit: number = 10, filters: RitualFilters = {}): Observable<PaginatedRitualResponse> {
-    let params = new HttpParams()
-      .set('page', page.toString())
-      .set('limit', limit.toString());
+    let params = new HttpParams().set('page', page.toString()).set('limit', limit.toString());
 
     if (filters.name) {
       params = params.set('name', filters.name);
@@ -122,10 +120,13 @@ export class RitualService {
     return this.http.get(`${this.apiUrl}/${id}/export`, { responseType: 'blob', observe: 'response' });
   }
 
-  getAvailableRituals(chatId: string, page: number = 1, limit: number = 10, filters: RitualFilters = {}): Observable<PaginatedRitualResponse> {
-    let params = new HttpParams()
-      .set('page', page.toString())
-      .set('limit', limit.toString());
+  getAvailableRituals(
+    chatId: string,
+    page: number = 1,
+    limit: number = 10,
+    filters: RitualFilters = {},
+  ): Observable<PaginatedRitualResponse> {
+    let params = new HttpParams().set('page', page.toString()).set('limit', limit.toString());
 
     if (filters.name) {
       params = params.set('name', filters.name);

@@ -70,42 +70,17 @@ export class ExpressionAssignmentService {
   }
 
   /** Update only the label for an expression slot, with optimistic UI. */
-  setLabel(
-    personalityId: string,
-    expressionKey: string,
-    label: string,
-    ctx?: OptimisticContext,
-  ): Observable<PersonalityExpression> {
-    return this.upsertWithOptimisticUpdate(
-      personalityId,
-      expressionKey,
-      { label },
-      undefined,
-      ctx,
-    );
+  setLabel(personalityId: string, expressionKey: string, label: string, ctx?: OptimisticContext): Observable<PersonalityExpression> {
+    return this.upsertWithOptimisticUpdate(personalityId, expressionKey, { label }, undefined, ctx);
   }
 
   /** Clears the image (and optionally the label) for an expression slot. */
-  clear(
-    personalityId: string,
-    expressionKey: string,
-    ctx?: OptimisticContext,
-  ): Observable<PersonalityExpression> {
-    return this.upsertWithOptimisticUpdate(
-      personalityId,
-      expressionKey,
-      { image_id: null },
-      null,
-      ctx,
-    );
+  clear(personalityId: string, expressionKey: string, ctx?: OptimisticContext): Observable<PersonalityExpression> {
+    return this.upsertWithOptimisticUpdate(personalityId, expressionKey, { image_id: null }, null, ctx);
   }
 
   /** Deletes the entire expression row from the server. */
-  remove(
-    personalityId: string,
-    expressionKey: string,
-    ctx?: OptimisticContext,
-  ): Observable<void> {
+  remove(personalityId: string, expressionKey: string, ctx?: OptimisticContext): Observable<void> {
     const snapshot = ctx?.snapshot(expressionKey);
     if (snapshot && ctx?.applyDelete) {
       ctx.applyDelete(snapshot);

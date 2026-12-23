@@ -119,7 +119,11 @@ export class SheetChartsPanelComponent {
     if (!trimmed) {
       if (field === 'values') return this.message.set('A series needs its values.');
       this.message.set(null);
-      return this.updateSeries(index, s => ({ ...s, [field]: null, ...(field === 'nameRef' && !s.nameLiteral ? { nameLiteral: `Series ${index + 1}` } : {}) }));
+      return this.updateSeries(index, s => ({
+        ...s,
+        [field]: null,
+        ...(field === 'nameRef' && !s.nameLiteral ? { nameLiteral: `Series ${index + 1}` } : {}),
+      }));
     }
     const cells = parseChartRef(trimmed.includes('!') ? trimmed : `'${chart.sheet.replace(/'/g, "''")}'!${trimmed}`);
     if (!cells || !this.grid().sheetNames().includes(cells.sheet)) return this.message.set(`"${trimmed}" is not a range on a sheet here.`);
@@ -157,7 +161,8 @@ export class SheetChartsPanelComponent {
 
   removeSeries(index: number): void {
     const id = this.selectedId();
-    if (id) this.session().update(id, spec => (spec.series.length > 1 ? { ...spec, series: spec.series.filter((_, i) => i !== index) } : spec));
+    if (id)
+      this.session().update(id, spec => (spec.series.length > 1 ? { ...spec, series: spec.series.filter((_, i) => i !== index) } : spec));
   }
 
   /** How the panel shows a reference it can read, or could not. */

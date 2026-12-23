@@ -94,13 +94,7 @@ function legacyProviderFromName(model: Model): string {
   if (name.startsWith('gemini') || display.startsWith('gemini')) {
     return 'google';
   }
-  if (
-    name.startsWith('gpt') ||
-    display.startsWith('gpt') ||
-    name.startsWith('o1') ||
-    name.startsWith('o3') ||
-    name.startsWith('o4')
-  ) {
+  if (name.startsWith('gpt') || display.startsWith('gpt') || name.startsWith('o1') || name.startsWith('o3') || name.startsWith('o4')) {
     return 'openai';
   }
   return 'other';

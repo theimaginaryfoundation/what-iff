@@ -17,10 +17,10 @@ const FAVORITES_SYNC_ERROR = 'Could not save favorites. Please try again.';
  * Debounce before a starred/unstarred change reaches the API. Injectable so tests can
  * drive the sync without waiting on a real timer.
  */
-export const MODEL_FAVORITES_SYNC_DEBOUNCE_MS = new InjectionToken<number>(
-  'Model favorites sync debounce (ms)',
-  { providedIn: 'root', factory: () => 500 },
-);
+export const MODEL_FAVORITES_SYNC_DEBOUNCE_MS = new InjectionToken<number>('Model favorites sync debounce (ms)', {
+  providedIn: 'root',
+  factory: () => 500,
+});
 
 /** localStorage key used while favorites were a client-only, per-personality concern. */
 const LEGACY_STORAGE_KEY = 'modelFavorites_v1';
@@ -122,9 +122,7 @@ export class ModelFavoritesService {
   private async persist(favoriteModelIds: string[]): Promise<void> {
     try {
       const current = await firstValueFrom(this.preferences.getUserPreferences());
-      await firstValueFrom(
-        this.preferences.updateUserPreferences({ ...current, favorite_model_ids: favoriteModelIds }),
-      );
+      await firstValueFrom(this.preferences.updateUserPreferences({ ...current, favorite_model_ids: favoriteModelIds }));
       this.confirmed = favoriteModelIds;
       this.error.set(null);
     } catch (error) {

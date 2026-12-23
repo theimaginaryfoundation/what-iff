@@ -15,8 +15,8 @@ type Config struct {
 	Host        string
 	Port        string
 	Environment string
-	// EnvironmentExplicit reports whether ENV (or the legacy ENVIRONMENT alias)
-	// was explicitly present and non-empty in the environment. Environment
+	// EnvironmentExplicit reports whether ENV was present and non-empty, or the
+	// legacy ENVIRONMENT alias named a local environment. Environment
 	// silently defaults to "development" when unset, so safety gates
 	// (LLMBackend != "vendor", DESTRUCTIVE_MIGRATION) must key off this flag
 	// instead of the parsed value — otherwise a forgotten ENV in a real
@@ -126,8 +126,8 @@ type Config struct {
 	// reached other than through the proxy that sets the address header.
 	ClientIPProxySecret string
 	// PublicAPIURL (PUBLIC_API_URL) is the API's public address as a browser reaches it, e.g.
-	// https://app.example.com/api. When set, export emails carry links to this API that redirect
-	// to a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
+	// https://app.example.com/api. When set, export emails carry links to this API, whose
+	// page downloads from a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
 	PublicAPIURL string
 	// OnboardingCatalogue (ONBOARDING_CATALOGUE) is new-account onboarding (internal/onboarding,
 	// ADR 0x057): unset offers the starter chooser only when the build links a catalogue source,
@@ -224,11 +224,13 @@ func NewConfig() *Config {
 	}
 
 	// ENV is canonical and is the only source of Environment's value; the
-	// legacy ENVIRONMENT variable is no longer read as a fallback, but a
-	// non-empty value still counts as an explicit environment declaration so
-	// mock-LLM guards do not treat such a deployment as unconfigured. An empty
-	// string does not count as explicitly set. If both are set and disagree,
-	// EnvironmentConflict is raised and main.go fails startup fatally.
+	// legacy ENVIRONMENT variable is no longer read as a fallback. On its own it
+	// counts as declaring the environment only when it names a local one: with
+	// ENVIRONMENT=production alone, Environment is still the "development"
+	// default, and calling that explicit would open the local-only gates on a
+	// server its operator marked as production. An empty string does not count
+	// as set. If both are set and disagree, EnvironmentConflict is raised and
+	// main.go fails startup fatally.
 	envValue, envSet := os.LookupEnv("ENV")
 	envValue = strings.ToLower(strings.TrimSpace(envValue))
 	envSet = envSet && envValue != ""
@@ -237,7 +239,7 @@ func NewConfig() *Config {
 	legacySet = legacySet && legacyValue != ""
 
 	environmentConflict := envSet && legacySet && envValue != legacyValue
-	environmentExplicit := envSet || legacySet
+	environmentExplicit := envSet || (legacySet && localEnvironments[legacyValue])
 	environment := envValue
 	if environment == "" {
 		environment = "development"

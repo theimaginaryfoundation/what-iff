@@ -38,7 +38,7 @@
       <p class="memory-create__muted">{{ levelHint() }}</p>
     </fieldset>
 
-    @if (level() === 'personality') {
+    @if (level() === "personality") {
       <label class="memory-create__field">
         <span>Personality</span>
         <select name="memory-create-personality" [ngModel]="personalityId()" (ngModelChange)="personalityId.set($event)">
@@ -49,7 +49,7 @@
       </label>
     }
 
-    @if (level() === 'thread') {
+    @if (level() === "thread") {
       @if (threadsLoading()) {
         <p class="memory-create__muted" role="status">Loading threads…</p>
       } @else {
@@ -86,8 +86,6 @@
 
   <div modal-footer class="flex justify-end gap-2">
     <ui-button variant="secondary" size="sm" [disabled]="saving()" (activate)="cancel.emit()">Cancel</ui-button>
-    <ui-button variant="primary" size="sm" [disabled]="!canSubmit()" [loading]="saving()" (activate)="submit()">
-      Save memory
-    </ui-button>
+    <ui-button variant="primary" size="sm" [disabled]="!canSubmit()" [loading]="saving()" (activate)="submit()"> Save memory </ui-button>
   </div>
 </ui-modal>

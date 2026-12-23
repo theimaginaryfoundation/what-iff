@@ -13,13 +13,20 @@
 
         <section class="mode-modal__intro">
           <div class="mode-modal__kicker-row">
-            <div class="mode-modal__kicker">{{ state().mode === 'create' ? 'CREATE MODE' : 'EDIT MODE' }}</div>
-            @if (state().mode === 'edit' && state().moodId; as moodId) {
+            <div class="mode-modal__kicker">{{ state().mode === "create" ? "CREATE MODE" : "EDIT MODE" }}</div>
+            @if (state().mode === "edit" && state().moodId; as moodId) {
               <app-entity-marketplace-outlet kind="mode" [entityId]="moodId" placement="header" />
             }
           </div>
           <div class="mode-modal__name-row">
-            <input class="mode-modal__name-input" type="text" placeholder="Mode name" aria-label="Mode name" [ngModel]="state().name" (ngModelChange)="nameChange.emit($event)" />
+            <input
+              class="mode-modal__name-input"
+              type="text"
+              placeholder="Mode name"
+              aria-label="Mode name"
+              [ngModel]="state().name"
+              (ngModelChange)="nameChange.emit($event)"
+            />
           </div>
         </section>
 
@@ -31,7 +38,8 @@
             placeholder="e.g. Quick questions that need short, direct answers."
             aria-describedby="mode-description-help"
             [ngModel]="state().description"
-            (ngModelChange)="descriptionChange.emit($event)"></textarea>
+            (ngModelChange)="descriptionChange.emit($event)"
+          ></textarea>
           <p id="mode-description-help" class="mode-modal__helper-text">
             Shared with the personality along with the mode name, and helps it decide when to switch to this mode.
           </p>
@@ -44,14 +52,19 @@
             rows="4"
             placeholder="Text injected into the system prompt when this mode is active."
             [ngModel]="state().promptSnippet"
-            (ngModelChange)="promptSnippetChange.emit($event)"></textarea>
+            (ngModelChange)="promptSnippetChange.emit($event)"
+          ></textarea>
         </section>
 
         <section class="mode-modal__section">
           <div class="mode-modal__section-head">
             <h3>DEFAULT MODEL</h3>
           </div>
-          <select [uiLockedModels]="modelOptions()" [ngModel]="state().recommendedModel" (ngModelChange)="recommendedModelChange.emit($event)">
+          <select
+            [uiLockedModels]="modelOptions()"
+            [ngModel]="state().recommendedModel"
+            (ngModelChange)="recommendedModelChange.emit($event)"
+          >
             <option value="">Auto / no recommendation</option>
             @for (model of modelOptions(); track model.id) {
               <option [value]="model.id">{{ model.label }}</option>
@@ -68,7 +81,8 @@
             id="mode-reasoning-effort"
             aria-describedby="mode-reasoning-effort-help"
             [ngModel]="state().reasoningEffort"
-            (ngModelChange)="reasoningEffortChange.emit($event)">
+            (ngModelChange)="reasoningEffortChange.emit($event)"
+          >
             <option value="">Don't change</option>
             @for (option of reasoningEffortOptions; track option.value) {
               <option [value]="option.value">{{ option.label }}</option>
@@ -86,7 +100,8 @@
             id="mode-agent-loop"
             aria-describedby="mode-agent-loop-help"
             [ngModel]="state().agentLoop"
-            (ngModelChange)="agentLoopChange.emit($event)">
+            (ngModelChange)="agentLoopChange.emit($event)"
+          >
             <option value="">Don't change</option>
             @for (option of agentLoopOptions; track option.value) {
               <option [value]="option.value">{{ option.label }}</option>
@@ -115,17 +130,24 @@
             (queryChange)="skillQueryChange.emit($event)"
             (openDropdown)="openSkillDropdown.emit()"
             (closeDropdown)="closeSkillDropdown.emit()"
-            (selectOption)="addAttachedSkill.emit($event)" />
+            (selectOption)="addAttachedSkill.emit($event)"
+          />
           <div class="mode-modal__chips">
             @if (state().attachedSkills.length === 0) {
               <span>No skills attached</span>
             } @else {
               @for (skill of state().attachedSkills; track skill.id) {
-                <span><span class="mode-modal__chip-label">{{ skill.label }}</span> <button
+                <span
+                  ><span class="mode-modal__chip-label">{{ skill.label }}</span>
+                  <button
                     type="button"
                     [attr.aria-label]="'Detach ' + skill.label"
                     uiTooltip="Detach from this mode"
-                    (click)="removeAttachedSkill.emit(skill.id)">×</button></span>
+                    (click)="removeAttachedSkill.emit(skill.id)"
+                  >
+                    ×
+                  </button></span
+                >
               }
             }
           </div>
@@ -137,28 +159,33 @@
             <span class="mode-modal__section-count">{{ attachedMcpCountLabel() }}</span>
           </div>
           <p class="mode-modal__helper-text">
-            These come from the attached skills. To change them, edit a skill's connectors on the Skills page or link it from the Tools page.
+            These come from the attached skills. To change them, edit a skill's connectors on the Skills page or link it from the Tools
+            page.
           </p>
           <div class="mode-modal__chips">
             @if (state().attachedMCPServers.length === 0) {
               <span>No MCP servers attached</span>
             } @else {
               @for (mcp of state().attachedMCPServers; track mcp.id) {
-                <span><span class="mode-modal__chip-label">{{ mcp.label }}</span></span>
+                <span
+                  ><span class="mode-modal__chip-label">{{ mcp.label }}</span></span
+                >
               }
             }
           </div>
         </section>
       }
       <footer class="mode-modal__footer">
-        @if (state().mode === 'edit') {
+        @if (state().mode === "edit") {
           <button type="button" class="mode-btn mode-btn--danger" (click)="deleteMode.emit()">Delete</button>
         } @else {
           <span></span>
         }
         <div class="mode-modal__footer-actions">
           <button type="button" class="mode-btn mode-btn--secondary" (click)="close.emit()">Cancel</button>
-          <button type="button" class="mode-btn mode-btn--primary" (click)="save.emit()" [disabled]="state().saving">{{ state().saving ? 'Saving...' : 'Save' }}</button>
+          <button type="button" class="mode-btn mode-btn--primary" (click)="save.emit()" [disabled]="state().saving">
+            {{ state().saving ? "Saving..." : "Save" }}
+          </button>
         </div>
       </footer>
     </div>

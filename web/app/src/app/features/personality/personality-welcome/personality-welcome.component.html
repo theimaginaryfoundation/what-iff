@@ -52,9 +52,9 @@
         {{ waiting.threads === 1 ? "Your thread" : "Your " + waiting.threads + " threads" }} from whatiff.chat
         {{ waiting.threads === 1 ? "is" : "are" }} here.
         @if (waiting.personas.length) {
-          {{ waiting.threads === 1 ? "It was" : "They were" }} written with <strong>{{ waiting.personas.join(", ") }}</strong
-          >: create a persona with {{ waiting.personas.length === 1 ? "that name" : "one of those names" }}, or import your whatiff.chat
-          export, and {{ waiting.threads === 1 ? "it" : "they" }} will use it.
+          {{ waiting.threads === 1 ? "It was" : "They were" }} written with <strong>{{ waiting.personas.join(", ") }}</strong>: create a
+          persona with {{ waiting.personas.length === 1 ? "that name" : "one of those names" }}, or import your whatiff.chat export, and
+          {{ waiting.threads === 1 ? "it" : "they" }} will use it.
         } @else {
           Create a persona to start talking.
         }

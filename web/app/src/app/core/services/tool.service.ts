@@ -13,7 +13,7 @@ export interface ToolMeta {
 }
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class ToolService {
   private http = inject(HttpClient);

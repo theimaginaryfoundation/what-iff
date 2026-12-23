@@ -289,7 +289,11 @@ function drawingContents(
       charts.push({ from, to, chartPath: resolveTarget(drawingPath, rel.target), name });
       continue;
     }
-    if (anchor.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2010/slicer', 'slicer').length || anchor.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2012/slicer', 'slicer').length) slicers++;
+    if (
+      anchor.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2010/slicer', 'slicer').length ||
+      anchor.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2012/slicer', 'slicer').length
+    )
+      slicers++;
     else if (content.some(el => el.localName !== 'pic')) shapes++;
   }
   return { charts, shapes, slicers };

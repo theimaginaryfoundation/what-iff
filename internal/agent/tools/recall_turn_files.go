@@ -95,9 +95,9 @@ const pendingTurnFileNote = "Made earlier in this turn; it is saved to the user'
 
 // fetchPendingTurnFile serves fetch mode for a file made earlier in this turn, from the bytes the
 // tool returned. An image is attached to the model's context like any fetched image (fetchImage);
-// text is returned inline like an unchunked file; anything else can only be named until it is
-// saved and indexed.
-func (t *RecallTool) fetchPendingTurnFile(fa *models.FileAttachment) (string, []*models.Memory, []*models.FileAttachment, error) {
+// text, a document's included, is returned inline like an unchunked file; anything else can only be
+// named until it is saved and indexed.
+func (t *RecallTool) fetchPendingTurnFile(ctx context.Context, fa *models.FileAttachment) (string, []*models.Memory, []*models.FileAttachment, error) {
 	content := strings.TrimSpace(fa.FileContent)
 	if strings.HasPrefix(fa.FileType, models.ImageMIMEPrefix) && content != "" {
 		// A copy, marked ContextOnly: it is for the model to look at. The original already rides
@@ -110,18 +110,24 @@ func (t *RecallTool) fetchPendingTurnFile(fa *models.FileAttachment) (string, []
 			Note: "Image attached to your context for viewing. " + pendingTurnFileNote,
 		}, nil, []*models.FileAttachment{&att})
 	}
-	if ReadableAsText(fa) && content != "" {
+	_, document := documentKind(fa)
+	if (document || ReadableAsText(fa)) && content != "" {
 		raw, err := base64.StdEncoding.DecodeString(content)
-		if err == nil && utf8.Valid(raw) && len(raw) > 0 {
-			text := string(raw)
-			note := pendingTurnFileNote
+		text, note := string(raw), pendingTurnFileNote
+		if err == nil && document {
+			var extracted string
+			if text, extracted, err = extractDocument(ctx, fa, raw); extracted != "" {
+				note = extracted + " " + note
+			}
+		}
+		if err == nil && utf8.ValidString(text) && len(text) > 0 {
 			if len(text) > recallUnchunkedMaxChars {
 				cut := recallUnchunkedMaxChars
 				for cut > 0 && !utf8.RuneStart(text[cut]) {
 					cut--
 				}
 				text = text[:cut]
-				note = fmt.Sprintf("Showing the start of %q. %s", fa.Name, pendingTurnFileNote)
+				note = fmt.Sprintf("Showing the start of %q. %s", fa.Name, note)
 			}
 			return t.ok(recallResult{
 				Mode:   recallModeFetch,

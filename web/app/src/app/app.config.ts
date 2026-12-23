@@ -26,7 +26,10 @@ export const appConfig: ApplicationConfig = {
     // Fetch the lazy route chunks in the background after boot, so the first tap on a nav item
     // does not wait on a chunk download before anything happens (#348).
     provideRouter(routes, withPreloading(PreloadAllModules)),
-    provideHttpClient(withXhr(), withInterceptors([authInterceptor, accountLockInterceptor, ...extraHttpInterceptors, ...(isDevMode() ? [previewInterceptor] : [])])),
+    provideHttpClient(
+      withXhr(),
+      withInterceptors([authInterceptor, accountLockInterceptor, ...extraHttpInterceptors, ...(isDevMode() ? [previewInterceptor] : [])]),
+    ),
     provideMarkdown({
       sanitize: { provide: SANITIZE, useValue: SecurityContext.HTML },
       markedExtensions: [

@@ -127,6 +127,20 @@ func TestNewConfig_ExplicitEnvGating(t *testing.T) {
 			wantLLMBackend:    "vendor",
 		},
 		{
+			name:              "legacy ENVIRONMENT=production alone does not open the local gates",
+			env:               map[string]string{"ENV": "", "ENVIRONMENT": "production"},
+			wantExplicit:      false,
+			wantExplicitLocal: false,
+			wantLLMBackend:    "vendor",
+		},
+		{
+			name:              "legacy ENVIRONMENT=staging alone does not open the local gates",
+			env:               map[string]string{"ENV": "", "ENVIRONMENT": "staging"},
+			wantExplicit:      false,
+			wantExplicitLocal: false,
+			wantLLMBackend:    "vendor",
+		},
+		{
 			name:              "conflicting ENV and ENVIRONMENT flags conflict and disables local",
 			env:               map[string]string{"ENV": "production", "ENVIRONMENT": "development"},
 			wantExplicit:      true,

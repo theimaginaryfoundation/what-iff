@@ -3,7 +3,7 @@
 - **Status:** Accepted (phases 1–2 built; phases 3–5 open)
 - **Date:** 2026-12-01 (proposed), 2026-12-06 (accepted)
 - **Deciders:** What Iff maintainers
-- **Builds on:** 0x024 (swappable context budget), 0x034 (agent files + entity wiki), 0x041 (context X-ray budgets), `find_context` (0x017)
+- **Builds on:** 0x024 (swappable context budget), 0x034 (agent files + entity wiki), 0x041 (context X-ray budgets), `find_context`
 
 ## Context
 

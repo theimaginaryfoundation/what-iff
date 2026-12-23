@@ -23,7 +23,23 @@ interface ChangeView {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-template #lineView let-line>
-      <div class="line" [class.line--added]="line.kind === 'added'" [class.line--removed]="line.kind === 'removed'" [class.line--reworded]="!!line.parts"><span class="line__sign" aria-hidden="true">{{ sign(line) }}</span><span class="sr-only">{{ srPrefix(line) }}</span>@for (part of line.parts ?? []; track $index) {@if (part.changed) {<mark class="word">{{ part.text }}</mark>} @else {<span>{{ part.text }}</span>}} @empty {<span>{{ line.text || ' ' }}</span>}</div>
+      <div
+        class="line"
+        [class.line--added]="line.kind === 'added'"
+        [class.line--removed]="line.kind === 'removed'"
+        [class.line--reworded]="!!line.parts"
+      >
+        <span class="line__sign" aria-hidden="true">{{ sign(line) }}</span><span class="sr-only">{{ srPrefix(line) }}</span>
+        @for (part of line.parts ?? []; track $index) {
+          @if (part.changed) {
+            <mark class="word">{{ part.text }}</mark>
+          } @else {
+            <span>{{ part.text }}</span>
+          }
+        } @empty {
+          <span>{{ line.text || ' ' }}</span>
+        }
+      </div>
     </ng-template>
     <dl class="changes" data-testid="agent-prompt-changes">
       @for (v of views(); track v.change.field) {
@@ -41,16 +57,22 @@ interface ChangeView {
                       <ng-container [ngTemplateOutlet]="lineView" [ngTemplateOutletContext]="{ $implicit: line }" />
                     }
                   } @else {
-                    <button type="button" class="fold" data-testid="diff-fold" (click)="unfold(foldKey)">Show {{ row.lines.length }} unchanged lines</button>
+                    <button type="button" class="fold" data-testid="diff-fold" (click)="unfold(foldKey)">
+                      Show {{ row.lines.length }} unchanged lines
+                    </button>
                   }
                 }
               </div>
             } @else if (v.change.long) {
               <div class="change__text">{{ v.change.after }}</div>
             } @else if (v.change.before !== undefined) {
-              <span class="change__before"><del>{{ v.change.before || '(none)' }}</del></span>
+              <span class="change__before"
+                ><del>{{ v.change.before || '(none)' }}</del></span
+              >
               <span class="change__arrow" aria-label="becomes">→</span>
-              <span class="change__after"><ins>{{ v.change.after || '(none)' }}</ins></span>
+              <span class="change__after"
+                ><ins>{{ v.change.after || '(none)' }}</ins></span
+              >
             } @else {
               <span class="change__after">{{ v.change.after }}</span>
             }
@@ -59,42 +81,131 @@ interface ChangeView {
       }
     </dl>
   `,
-  styles: [`
-    .changes { display: grid; gap: 0.625rem; margin: 0; }
-    .change { display: grid; gap: 0.25rem; min-width: 0; }
-    .change__label { color: var(--text-secondary); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
-    .change__value { align-items: baseline; display: flex; flex-wrap: wrap; font-size: 0.875rem; gap: 0.375rem; margin: 0; min-width: 0; overflow-wrap: anywhere; }
-    .change__before del { color: var(--text-muted); }
-    .change__after ins { text-decoration: none; font-weight: 500; }
-    .change__arrow { color: var(--text-muted); }
-    .change__text {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 0.5rem;
-      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-      font-size: 0.75rem;
-      line-height: 1.45;
-      margin: 0;
-      max-height: 16rem;
-      overflow: auto;
-      padding: 0.375rem 0;
-      width: 100%;
-    }
-    .change__text:not(.change__text--diff) { padding-inline: 0.625rem; white-space: pre-wrap; }
-    .line { padding: 0 0.625rem 0 1.25rem; text-indent: -1rem; white-space: pre-wrap; }
-    .line__sign { color: var(--text-muted); display: inline-block; user-select: none; width: 1rem; }
-    .line--added { background: color-mix(in srgb, var(--success) 14%, transparent); }
-    .line--added .line__sign { color: var(--success); }
-    .line--removed { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--text-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 45%, transparent); }
-    .line--removed .line__sign { color: var(--danger); text-decoration: none; }
-    .line--reworded { text-decoration: none; }
-    .word { border-radius: 0.1875rem; color: inherit; }
-    .line--added .word { background: color-mix(in srgb, var(--success) 32%, transparent); font-weight: 600; }
-    .line--removed .word { background: color-mix(in srgb, var(--danger) 26%, transparent); text-decoration: line-through; }
-    .fold { background: none; border: 0; border-block: 1px dashed var(--border); color: var(--text-secondary); cursor: pointer; display: block; font: inherit; margin: 0.125rem 0; padding: 0.25rem 1.25rem; text-align: left; width: 100%; }
-    .fold:hover { background: var(--bg-hover, transparent); color: var(--text-primary); }
-    .sr-only { clip: rect(0 0 0 0); height: 1px; overflow: hidden; position: absolute; white-space: nowrap; width: 1px; }
-  `],
+  styles: [
+    `
+      .changes {
+        display: grid;
+        gap: 0.625rem;
+        margin: 0;
+      }
+      .change {
+        display: grid;
+        gap: 0.25rem;
+        min-width: 0;
+      }
+      .change__label {
+        color: var(--text-secondary);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+      }
+      .change__value {
+        align-items: baseline;
+        display: flex;
+        flex-wrap: wrap;
+        font-size: 0.875rem;
+        gap: 0.375rem;
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .change__before del {
+        color: var(--text-muted);
+      }
+      .change__after ins {
+        text-decoration: none;
+        font-weight: 500;
+      }
+      .change__arrow {
+        color: var(--text-muted);
+      }
+      .change__text {
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: 0.5rem;
+        font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        font-size: 0.75rem;
+        line-height: 1.45;
+        margin: 0;
+        max-height: 16rem;
+        overflow: auto;
+        padding: 0.375rem 0;
+        width: 100%;
+      }
+      .change__text:not(.change__text--diff) {
+        padding-inline: 0.625rem;
+        white-space: pre-wrap;
+      }
+      .line {
+        padding: 0 0.625rem 0 1.25rem;
+        text-indent: -1rem;
+        white-space: pre-wrap;
+      }
+      .line__sign {
+        color: var(--text-muted);
+        display: inline-block;
+        user-select: none;
+        width: 1rem;
+      }
+      .line--added {
+        background: color-mix(in srgb, var(--success) 14%, transparent);
+      }
+      .line--added .line__sign {
+        color: var(--success);
+      }
+      .line--removed {
+        background: color-mix(in srgb, var(--danger) 12%, transparent);
+        color: var(--text-secondary);
+        text-decoration: line-through;
+        text-decoration-color: color-mix(in srgb, var(--danger) 45%, transparent);
+      }
+      .line--removed .line__sign {
+        color: var(--danger);
+        text-decoration: none;
+      }
+      .line--reworded {
+        text-decoration: none;
+      }
+      .word {
+        border-radius: 0.1875rem;
+        color: inherit;
+      }
+      .line--added .word {
+        background: color-mix(in srgb, var(--success) 32%, transparent);
+        font-weight: 600;
+      }
+      .line--removed .word {
+        background: color-mix(in srgb, var(--danger) 26%, transparent);
+        text-decoration: line-through;
+      }
+      .fold {
+        background: none;
+        border: 0;
+        border-block: 1px dashed var(--border);
+        color: var(--text-secondary);
+        cursor: pointer;
+        display: block;
+        font: inherit;
+        margin: 0.125rem 0;
+        padding: 0.25rem 1.25rem;
+        text-align: left;
+        width: 100%;
+      }
+      .fold:hover {
+        background: var(--bg-hover, transparent);
+        color: var(--text-primary);
+      }
+      .sr-only {
+        clip: rect(0 0 0 0);
+        height: 1px;
+        overflow: hidden;
+        position: absolute;
+        white-space: nowrap;
+        width: 1px;
+      }
+    `,
+  ],
 })
 export class AgentPromptChangesComponent {
   readonly changes = input.required<AgentPromptChange[]>();

@@ -14,10 +14,10 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
   It is also the `plugins.Completer`, which makes one stateless model call as a user through `agent.Complete` (no chat, memory or tools; metered with the plugin's source).
   They also get a `plugins.AttachmentIngester` (`plugin_attachments.go`), which saves a file to a user's chat through the chat upload path (`handlerutils.ProcessUpload` then `StoreChatAttachment`), so a file a plugin brings in is checked, normalized, archived and chunked like one attached in the app.
   A file over `handlerutils.MaxUploadBytes` is refused (`plugins.ErrAttachmentTooLarge`) before anything buffers it.
-  The ingester depends on small interfaces (`attachmentDatastore`, `attachmentProvider`), wired from the agent by `newAgentAttachmentIngester`.
+  The ingester depends on a small interface (`attachmentDatastore`) plus the agent's file store and chunk pipeline, wired by `newAgentAttachmentIngester`.
   The attachment it returns goes on the plugin turn's message.
   Sub-routers use `/api` prefix; some routes use `/api/v1/...` (see `server.go` comments).
-- **`Config` (`config.go`):** Env-driven environment name (`ENV`, then `ENVIRONMENT`), host/port, CORS, OpenAI/Anthropic keys, S3, **agent job scheduler** flags (in-process vs distributed lock), free-tier message limit, token encryption secret, `ClientIPHeader` (`CLIENT_IP_HEADER`, the proxy-set header share-link unlock limits read the visitor's address from, ADR 0x051 §4) and `ClientIPProxySecret` (`CLIENT_IP_PROXY_SECRET`, which a request must carry for that header to count), and a `RequireBilling` feature flag — consumed by a private billing implementation when one is linked; a no-op otherwise.
+- **`Config` (`config.go`):** Env-driven environment name (`ENV` only; a conflicting `ENVIRONMENT` stops startup), host/port, CORS, OpenAI/Anthropic keys, S3, **agent job scheduler** flags (in-process vs distributed lock), token encryption secret, `ClientIPHeader` (`CLIENT_IP_HEADER`, the proxy-set header share-link unlock limits read the visitor's address from, ADR 0x051 §4) and `ClientIPProxySecret` (`CLIENT_IP_PROXY_SECRET`, which a request must carry for that header to count), and a `RequireBilling` feature flag — consumed by a private billing implementation when one is linked; a no-op otherwise.
   Payment-processor keys (`STRIPE_*`) are not part of `Config`: a linked billing implementation reads them from the environment itself, so the open-source server never looks at them.
 
 ## Key types and entry points
@@ -35,7 +35,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 ## Non-obvious decisions
 
-- **Explicit-ENV gating (ADR 0x018):** `Config` captures whether `ENV`/`ENVIRONMENT` was explicitly present (`EnvironmentExplicit`, empty string ≠ set) and whether the two conflict (`EnvironmentConflict`).
+- **Explicit-ENV gating:** `Config` captures whether the environment was explicitly declared (`EnvironmentExplicit`, empty string ≠ set) and whether `ENV` and `ENVIRONMENT` conflict (`EnvironmentConflict`).
   `IsExplicitLocalEnv()` is the only gate allowed to enable a non-vendor `LLMBackend` (`mock`/`local`) or `DESTRUCTIVE_MIGRATION` — the parsed `Environment` defaults to `development` when unset, which would be fail-open.
   `cmd/api-server` fatals on conflict, an unrecognized `LLM_BACKEND`, `local` without `LOCAL_LLM_MODEL`, or a non-vendor backend / destructive flag outside an explicit local/test env.
 - **LLM backend wiring:** `Config.LLMBackend` (`vendor` default / `mock` / `local`, env `LLM_BACKEND`) plus `LocalLLMBaseURL`/`LocalLLMModel`.
@@ -65,7 +65,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 ## Testing
 
 - `config_test.go` — configuration parsing behavior, including explicit-ENV/`LLM_BACKEND` gating cases.
-- `server_test.go` — `httpStatusClass`, route normalization / `metricHTTPRoute`.
+- `server_test.go` — the request metric's route template and status class (`telemetry.HTTPStatusClass`), route normalization / `metricHTTPRoute`.
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
 - `plugin_attachments_test.go` — the ingester end to end over fakes: size limit, chat lookup, save, unsupported type, provider and object-store failures.
 - `account_key_routes_test.go` — the key routes follow the resolver's `AccountsSupplyKeys()`, including through a wrapping resolver.

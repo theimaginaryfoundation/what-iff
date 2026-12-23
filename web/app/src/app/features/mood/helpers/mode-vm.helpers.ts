@@ -22,9 +22,7 @@ export interface ModeCardVm {
 export function filterMoodsBySelectedPersonalities(moods: Mood[], selectedPersonalityIds: readonly string[]): Mood[] {
   if (selectedPersonalityIds.length === 0) return moods;
   const selectedSet = new Set(selectedPersonalityIds);
-  return moods.filter(mood =>
-    (mood.personality_ids ?? []).some(personalityID => selectedSet.has(personalityID)),
-  );
+  return moods.filter(mood => (mood.personality_ids ?? []).some(personalityID => selectedSet.has(personalityID)));
 }
 
 export function moodSkillsChipText(mood: Mood): string {
@@ -46,13 +44,15 @@ export function toolSilencedCountLabel(count: number): string {
 }
 
 export function initialsForName(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map(part => part[0]?.toUpperCase() ?? '')
-    .join('') || '?';
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map(part => part[0]?.toUpperCase() ?? '')
+      .join('') || '?'
+  );
 }
 
 export function filterAssociationOptions(personalities: Personality[], mood: Mood, query: string): Personality[] {

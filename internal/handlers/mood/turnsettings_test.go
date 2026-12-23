@@ -85,6 +85,19 @@ func TestMoodHandlers_TurnSettings(t *testing.T) {
 	}
 }
 
+// The create form's model reaches the store, as the edit form's does.
+func TestMoodHandlers_RecommendedModel(t *testing.T) {
+	body := `{"name":"Research","recommended_model":"model-1"}`
+	store, w := moodRequest(t, http.MethodPost, body, func(h *Handler) http.HandlerFunc { return h.CreateMood })
+	if w.Code != http.StatusCreated || store.created.RecommendedModel != "model-1" {
+		t.Fatalf("create: status %d, passed %+v", w.Code, store.created)
+	}
+	store, w = moodRequest(t, http.MethodPut, body, func(h *Handler) http.HandlerFunc { return h.UpdateMood })
+	if w.Code != http.StatusOK || store.updated.RecommendedModel != "model-1" {
+		t.Fatalf("update: status %d, passed %+v", w.Code, store.updated)
+	}
+}
+
 // PUT keeps a setting the client did not send (an older client must not clear it by saving);
 // "" sent explicitly still clears.
 func TestUpdateMood_KeepsOmittedTurnSettings(t *testing.T) {

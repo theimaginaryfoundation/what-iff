@@ -13,16 +13,18 @@ import { ChangeDetectionStrategy, Component, input, linkedSignal, output, signal
     <div
       class="flex min-h-10 flex-wrap items-center gap-1.5 rounded-xl border bg-surface-base px-2 py-1.5"
       [class.border-border-base]="!invalid()"
-      [class.border-amber-500]="invalid()">
+      [class.border-amber-500]="invalid()"
+    >
       @for (item of current(); track $index) {
-        <span class="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-primary/15 px-2 py-0.5 text-xs text-accent-primary">
+        <span class="inline-flex max-w-full items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs text-accent">
           <span class="truncate">{{ item }}</span>
           <button
             type="button"
-            class="shrink-0 text-accent-primary"
+            class="shrink-0 text-accent"
             [attr.aria-label]="'Remove ' + item"
             [disabled]="disabled()"
-            (click)="remove($index)">
+            (click)="remove($index)"
+          >
             ×
           </button>
         </span>
@@ -37,7 +39,8 @@ import { ChangeDetectionStrategy, Component, input, linkedSignal, output, signal
         [value]="draft()"
         (input)="draft.set($any($event.target).value)"
         (keydown)="onKeydown($event)"
-        (blur)="commit()" />
+        (blur)="commit()"
+      />
     </div>
   `,
 })

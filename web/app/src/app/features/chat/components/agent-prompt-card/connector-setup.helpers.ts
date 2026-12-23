@@ -8,10 +8,19 @@ export function matchingAuthorizationUrl(expected: string, actual: string): stri
   try {
     const endpoint = new URL(expected);
     const target = new URL(actual);
-    if (endpoint.protocol !== 'https:' || target.protocol !== 'https:' ||
-        endpoint.username || endpoint.password || target.username || target.password ||
-        endpoint.hash || target.hash || endpoint.origin !== target.origin ||
-        endpoint.pathname !== target.pathname) return null;
+    if (
+      endpoint.protocol !== 'https:' ||
+      target.protocol !== 'https:' ||
+      endpoint.username ||
+      endpoint.password ||
+      target.username ||
+      target.password ||
+      endpoint.hash ||
+      target.hash ||
+      endpoint.origin !== target.origin ||
+      endpoint.pathname !== target.pathname
+    )
+      return null;
     return target.href;
   } catch {
     return null;
@@ -29,8 +38,12 @@ export function buildCreateRequest(
   auth: ConnectorSetupAuth,
 ): CreateMCPServerRequest {
   const base: CreateMCPServerRequest = {
-    name: proposal.name, description: proposal.description, server_url: proposal.serverUrl,
-    default_enabled: false, agent_can_enable: false, unattended_writes: 'read_only',
+    name: proposal.name,
+    description: proposal.description,
+    server_url: proposal.serverUrl,
+    default_enabled: false,
+    agent_can_enable: false,
+    unattended_writes: 'read_only',
     auth_mode: auth.kind === 'header' ? 'header' : 'oauth',
   };
   switch (auth.kind) {
@@ -38,9 +51,13 @@ export function buildCreateRequest(
       return { ...base, authentication: auth.token };
     case 'manual':
       return {
-        ...base, oauth_auth_url: auth.authUrl.trim(), oauth_token_url: auth.tokenUrl.trim(),
-        oauth_client_id: auth.clientId.trim(), oauth_client_secret: auth.secret,
-        oauth_scopes: auth.scopes.trim().split(/\s+/).filter(Boolean), oauth_pkce_policy: 'required',
+        ...base,
+        oauth_auth_url: auth.authUrl.trim(),
+        oauth_token_url: auth.tokenUrl.trim(),
+        oauth_client_id: auth.clientId.trim(),
+        oauth_client_secret: auth.secret,
+        oauth_scopes: auth.scopes.trim().split(/\s+/).filter(Boolean),
+        oauth_pkce_policy: 'required',
       };
     case 'discovered':
       return auth.registration === 'manual'

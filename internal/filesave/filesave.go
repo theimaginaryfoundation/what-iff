@@ -16,6 +16,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/filechunker"
 	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/docextract"
 	"github.com/theimaginaryfoundation/what-iff/internal/filechange"
 	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -184,10 +185,16 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 }
 
 // reindex re-chunks a file that was indexed for search (or whose indexing was attempted), in the
-// background. Files never chunked (agent files, binaries) are left alone.
+// background, and indexes a document uploaded before documents were. Other files never chunked
+// (agent files, binaries) are left alone.
 func (s *Service) reindex(userID uuid.UUID, att *models.FileAttachment, content []byte) {
-	if s.chunker == nil || att.ChunkStatus == "" || len(content) > s.MaxChunkBytes {
+	if s.chunker == nil || len(content) > s.MaxChunkBytes {
 		return
+	}
+	if att.ChunkStatus == "" {
+		if _, document := docextract.KindOf(att.Name, att.FileType); !document || att.AgentAuthored() {
+			return
+		}
 	}
 	id, name, contentType := att.ID, att.Name, att.FileType
 	logger := s.logger

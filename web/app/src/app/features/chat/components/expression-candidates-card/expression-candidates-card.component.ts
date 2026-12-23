@@ -78,10 +78,14 @@ import {
                         [class.cell__btn--on]="c.state === 'keep'"
                         [attr.aria-pressed]="c.state === 'keep'"
                         [attr.aria-label]="'Keep ' + label(c.key)"
-                        [uiTooltip]="c.replacesExisting ? 'Keep: replaces the current ' + label(c.key) + ' image' : 'Keep as ' + label(c.key)"
+                        [uiTooltip]="
+                          c.replacesExisting ? 'Keep: replaces the current ' + label(c.key) + ' image' : 'Keep as ' + label(c.key)
+                        "
                         [disabled]="saving()"
                         (click)="choose(c.imageId, 'keep')"
-                      ><ui-check-icon [size]="14" /></button>
+                      >
+                        <ui-check-icon [size]="14" />
+                      </button>
                       <button
                         type="button"
                         class="cell__btn cell__btn--discard"
@@ -91,7 +95,9 @@ import {
                         uiTooltip="Discard: deleted when you save"
                         [disabled]="saving()"
                         (click)="choose(c.imageId, 'discard')"
-                      ><ui-x-icon [size]="14" /></button>
+                      >
+                        <ui-x-icon [size]="14" />
+                      </button>
                     </div>
                   }
                 </div>
@@ -110,7 +116,14 @@ import {
         <footer class="card__footer">
           <p class="card__note">Unkept portraits are deleted after a week.</p>
           @if (pendingCount() > 0) {
-            <ui-button size="xs" variant="primary" [loading]="saving()" [disabled]="saving()" (click)="save()" data-testid="expression-candidates-save">
+            <ui-button
+              size="xs"
+              variant="primary"
+              [loading]="saving()"
+              [disabled]="saving()"
+              (click)="save()"
+              data-testid="expression-candidates-save"
+            >
               {{ saveLabel() }}
             </ui-button>
           }
@@ -118,31 +131,161 @@ import {
       </section>
     }
   `,
-  styles: [`
-    :host { display: block; width: min(100%, 35rem); margin-inline: auto; }
-    .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 0.75rem; overflow: hidden; }
-    .card__head { align-items: baseline; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; padding: 0.5rem 0.75rem; }
-    .card__title { color: var(--text-primary); font-size: var(--text-sm); font-weight: 600; margin: 0; min-width: 0; overflow-wrap: anywhere; }
-    .card__status { color: var(--text-muted); font-size: var(--text-xs); }
-    .card__error { color: var(--color-danger, #ef4444); font-size: var(--text-xs); margin: 0; padding: 0.5rem 0.75rem 0; }
-    .card__waiting { align-items: center; color: var(--text-secondary); display: flex; font-size: var(--text-xs); gap: 0.5rem; justify-content: center; padding: 1.5rem 0.75rem; }
-    .card__grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(3, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0.75rem; }
-    .cell { border: 1px solid var(--border); border-radius: 0.5rem; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-    .cell--keep { border-color: var(--accent); }
-    .cell--discard .cell__img { opacity: 0.3; }
-    .cell__frame { aspect-ratio: 1 / 1; background: var(--bg-base); position: relative; }
-    .cell__img { display: block; height: 100%; object-fit: cover; transition: opacity 150ms ease; width: 100%; }
-    .cell__gone { align-items: center; color: var(--text-muted); display: flex; font-size: var(--text-xs); height: 100%; justify-content: center; }
-    .cell__actions { bottom: 0; display: flex; gap: 0.375rem; inset-inline: 0; justify-content: center; padding: 0.375rem; position: absolute; }
-    .cell__btn { align-items: center; background: rgb(0 0 0 / 0.45); border: 1px solid rgb(255 255 255 / 0.3); border-radius: 999px; color: rgb(255 255 255 / 0.85); display: inline-flex; height: 1.75rem; justify-content: center; width: 1.75rem; }
-    .cell__btn--keep.cell__btn--on { background: #059669; border-color: #059669; color: #fff; }
-    .cell__btn--discard.cell__btn--on { background: #dc2626; border-color: #dc2626; color: #fff; }
-    .cell__btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-    .cell__label { color: var(--text-secondary); font-size: var(--text-xs); margin: 0; overflow-wrap: anywhere; padding: 0.25rem 0.375rem; text-align: center; }
-    .cell__kept { color: var(--text-primary); font-weight: 600; }
-    .card__footer { align-items: center; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; padding: 0.5rem 0.75rem; }
-    .card__note { color: var(--text-muted); flex: 1 1 10rem; font-size: var(--text-xs); margin: 0; min-width: 0; }
-  `],
+  styles: [
+    `
+      :host {
+        display: block;
+        width: min(100%, 35rem);
+        margin-inline: auto;
+      }
+      .card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 0.75rem;
+        overflow: hidden;
+      }
+      .card__head {
+        align-items: baseline;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        justify-content: space-between;
+        padding: 0.5rem 0.75rem;
+      }
+      .card__title {
+        color: var(--text-primary);
+        font-size: var(--text-sm);
+        font-weight: 600;
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .card__status {
+        color: var(--text-muted);
+        font-size: var(--text-xs);
+      }
+      .card__error {
+        color: var(--color-danger, #ef4444);
+        font-size: var(--text-xs);
+        margin: 0;
+        padding: 0.5rem 0.75rem 0;
+      }
+      .card__waiting {
+        align-items: center;
+        color: var(--text-secondary);
+        display: flex;
+        font-size: var(--text-xs);
+        gap: 0.5rem;
+        justify-content: center;
+        padding: 1.5rem 0.75rem;
+      }
+      .card__grid {
+        display: grid;
+        gap: 0.5rem;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        list-style: none;
+        margin: 0;
+        padding: 0.75rem;
+      }
+      .cell {
+        border: 1px solid var(--border);
+        border-radius: 0.5rem;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .cell--keep {
+        border-color: var(--accent);
+      }
+      .cell--discard .cell__img {
+        opacity: 0.3;
+      }
+      .cell__frame {
+        aspect-ratio: 1 / 1;
+        background: var(--bg-base);
+        position: relative;
+      }
+      .cell__img {
+        display: block;
+        height: 100%;
+        object-fit: cover;
+        transition: opacity 150ms ease;
+        width: 100%;
+      }
+      .cell__gone {
+        align-items: center;
+        color: var(--text-muted);
+        display: flex;
+        font-size: var(--text-xs);
+        height: 100%;
+        justify-content: center;
+      }
+      .cell__actions {
+        bottom: 0;
+        display: flex;
+        gap: 0.375rem;
+        inset-inline: 0;
+        justify-content: center;
+        padding: 0.375rem;
+        position: absolute;
+      }
+      .cell__btn {
+        align-items: center;
+        background: rgb(0 0 0 / 0.45);
+        border: 1px solid rgb(255 255 255 / 0.3);
+        border-radius: 999px;
+        color: rgb(255 255 255 / 0.85);
+        display: inline-flex;
+        height: 1.75rem;
+        justify-content: center;
+        width: 1.75rem;
+      }
+      .cell__btn--keep.cell__btn--on {
+        background: #059669;
+        border-color: #059669;
+        color: #fff;
+      }
+      .cell__btn--discard.cell__btn--on {
+        background: #dc2626;
+        border-color: #dc2626;
+        color: #fff;
+      }
+      .cell__btn:focus-visible {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
+      }
+      .cell__label {
+        color: var(--text-secondary);
+        font-size: var(--text-xs);
+        margin: 0;
+        overflow-wrap: anywhere;
+        padding: 0.25rem 0.375rem;
+        text-align: center;
+      }
+      .cell__kept {
+        color: var(--text-primary);
+        font-weight: 600;
+      }
+      .card__footer {
+        align-items: center;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        justify-content: flex-end;
+        padding: 0.5rem 0.75rem;
+      }
+      .card__note {
+        color: var(--text-muted);
+        flex: 1 1 10rem;
+        font-size: var(--text-xs);
+        margin: 0;
+        min-width: 0;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ExpressionCandidatesCardComponent {
@@ -202,9 +345,7 @@ export class ExpressionCandidatesCardComponent {
   }
 
   choose(imageId: string, choice: 'keep' | 'discard'): void {
-    this.candidates.update(list =>
-      list.map(c => (c.imageId === imageId ? { ...c, state: c.state === choice ? 'undecided' : choice } : c)),
-    );
+    this.candidates.update(list => list.map(c => (c.imageId === imageId ? { ...c, state: c.state === choice ? 'undecided' : choice } : c)));
   }
 
   save(): void {

@@ -3,8 +3,8 @@
     <div>
       <h1 class="text-2xl font-bold text-(--color-text-primary)">Import &amp; Export</h1>
       <p class="mt-1 text-sm text-(--color-text-secondary)">
-        Export your account for safekeeping, or bring data into this account. Account exports and restores cover your
-        conversations, personalities, and memories. Your files (images, attachments) export separately, below.
+        Export your account for safekeeping, or bring data into this account. Account exports and restores cover your conversations,
+        personalities, and memories. Your files (images, attachments) export separately, below.
       </p>
     </div>
     <button
@@ -67,7 +67,7 @@
     <input #accountImportInput class="sr-only" type="file" accept=".zip,application/zip" (change)="onArchiveFileChosen($event)" />
 
     <!-- pick a file (hidden while reviewing the ledger or importing) -->
-    @if (importPhase() !== 'review' && importPhase() !== 'inspecting' && !importing()) {
+    @if (importPhase() !== "review" && importPhase() !== "inspecting" && !importing()) {
       <div class="mt-5">
         <button
           type="button"
@@ -79,12 +79,12 @@
       </div>
     }
 
-    @if (importPhase() === 'inspecting') {
+    @if (importPhase() === "inspecting") {
       <p class="mt-4 text-sm text-(--color-text-secondary)" role="status">Reading export…</p>
     }
 
     <!-- selection ledger -->
-    @if (importPhase() === 'review' && archive(); as contents) {
+    @if (importPhase() === "review" && archive(); as contents) {
       <div class="mt-5 flex flex-col gap-5">
         <!-- Personalities -->
         <div>
@@ -95,7 +95,9 @@
             @if (contents.personalities.length > 0) {
               <div class="flex gap-3 text-xs">
                 <button type="button" class="text-(--color-accent) hover:underline" (click)="setAllPersonalities(true)">Select all</button>
-                <button type="button" class="text-(--color-text-secondary) hover:underline" (click)="setAllPersonalities(false)">Clear</button>
+                <button type="button" class="text-(--color-text-secondary) hover:underline" (click)="setAllPersonalities(false)">
+                  Clear
+                </button>
               </div>
             }
           </div>
@@ -127,7 +129,9 @@
             @if (contents.conversations.length > 0) {
               <div class="flex gap-3 text-xs">
                 <button type="button" class="text-(--color-accent) hover:underline" (click)="setAllConversations(true)">Select all</button>
-                <button type="button" class="text-(--color-text-secondary) hover:underline" (click)="setAllConversations(false)">Clear</button>
+                <button type="button" class="text-(--color-text-secondary) hover:underline" (click)="setAllConversations(false)">
+                  Clear
+                </button>
               </div>
             }
           </div>
@@ -167,12 +171,16 @@
             class="rounded-lg bg-(--cta) px-4 py-2 text-sm font-semibold text-(--cta-text) disabled:cursor-not-allowed disabled:opacity-50"
             [disabled]="nothingSelected()"
             (click)="startSelectedImport()"
-          >Import selected</button>
+          >
+            Import selected
+          </button>
           <button
             type="button"
             class="rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-4 py-2 text-sm font-medium text-(--btn-secondary-text)"
             (click)="cancelReview()"
-          >Cancel</button>
+          >
+            Cancel
+          </button>
           @if (nothingSelected()) {
             <span class="text-xs text-(--color-text-secondary)">Select at least one item to import.</span>
           }
@@ -201,36 +209,33 @@
     }
 
     <!-- failure -->
-    @if (importPhase() === 'failed' && importError()) {
+    @if (importPhase() === "failed" && importError()) {
       <div class="mt-4 rounded-lg border border-(--color-danger) px-4 py-3 text-sm text-(--color-danger-text)" role="alert">
         {{ importError() }}
       </div>
     }
 
     <!-- structured result -->
-    @if (importPhase() === 'complete' && importResult(); as result) {
+    @if (importPhase() === "complete" && importResult(); as result) {
       <div class="mt-5 rounded-lg border border-emerald-500/60 bg-emerald-50 p-4 dark:bg-emerald-950/30">
         <h3 class="text-sm font-semibold text-(--color-text-primary)">Import complete</h3>
         <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
           <div>
             <dt class="text-xs font-medium uppercase tracking-wide text-(--color-text-secondary)">Personalities</dt>
             <dd class="text-(--color-text-primary)">
-              {{ result.personalities?.created ?? 0 }} added,
-              {{ result.personalities?.skipped ?? 0 }} skipped
+              {{ result.personalities?.created ?? 0 }} added, {{ result.personalities?.skipped ?? 0 }} skipped
             </dd>
           </div>
           <div>
             <dt class="text-xs font-medium uppercase tracking-wide text-(--color-text-secondary)">Conversations</dt>
             <dd class="text-(--color-text-primary)">
-              {{ result.conversations?.imported ?? 0 }} imported,
-              {{ result.conversations?.skipped ?? 0 }} skipped
+              {{ result.conversations?.imported ?? 0 }} imported, {{ result.conversations?.skipped ?? 0 }} skipped
             </dd>
           </div>
           <div>
             <dt class="text-xs font-medium uppercase tracking-wide text-(--color-text-secondary)">Memories</dt>
             <dd class="text-(--color-text-primary)">
-              {{ result.memories?.imported_count ?? 0 }} imported,
-              {{ result.memories?.duplicate_count ?? 0 }} duplicates
+              {{ result.memories?.imported_count ?? 0 }} imported, {{ result.memories?.duplicate_count ?? 0 }} duplicates
             </dd>
           </div>
         </dl>
@@ -264,9 +269,8 @@
   <section class="rounded-xl border border-(--color-border-default) bg-(--color-surface-card) p-6" data-testid="memory-csv-import">
     <h2 class="text-lg font-semibold text-(--color-text-primary)">Import memories from a spreadsheet</h2>
     <p class="mt-1 text-sm text-(--color-text-secondary)">
-      Add many memories at once from a CSV file, one memory per row: for you, for a personality, or for a thread. Download
-      the template from the import window, review every row before anything is saved, and see which rows were skipped and
-      why. To add a single memory, use
+      Add many memories at once from a CSV file, one memory per row: for you, for a personality, or for a thread. Download the template from
+      the import window, review every row before anything is saved, and see which rows were skipped and why. To add a single memory, use
       <a routerLink="/memories" [queryParams]="{ create: '1' }" class="text-(--color-accent) hover:underline">Add memory</a>
       in the Memory Manager.
     </p>
@@ -305,7 +309,8 @@
                 class="text-sm font-medium"
                 [class.text-(--color-text-primary)]="!activityFailed(entry)"
                 [class.text-(--color-danger-text)]="activityFailed(entry)"
-              >{{ activityLabel(entry) }}</span>
+                >{{ activityLabel(entry) }}</span
+              >
               <span class="shrink-0 text-xs text-(--color-text-secondary)">{{ formatWhen(entry.occurred_at) }}</span>
             </div>
             <p class="mt-1 break-words text-xs text-(--color-text-secondary)">{{ activityDetail(entry) }}</p>

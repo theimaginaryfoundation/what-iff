@@ -15,18 +15,18 @@
 
 :root {
   --text-2xs: 0.625rem; //  10px
-  --text-xs:  0.75rem;  //  12px
+  --text-xs: 0.75rem; //  12px
   --text-compact: 0.8125rem; // 13px: dense rows (thread list, panel cards, chips)
-  --text-sm:  0.875rem; //  14px
-  --text-base: 1rem;    //  16px
-  --text-md:  1.125rem; //  18px
-  --text-lg:  1.25rem;  //  20px
-  --text-xl:  1.5rem;   //  24px
+  --text-sm: 0.875rem; //  14px
+  --text-base: 1rem; //  16px
+  --text-md: 1.125rem; //  18px
+  --text-lg: 1.25rem; //  20px
+  --text-xl: 1.5rem; //  24px
   --text-2xl: 1.875rem; //  30px
-  --text-3xl: 2.25rem;  //  36px
+  --text-3xl: 2.25rem; //  36px
 
-  --leading-tight:  1.2;
-  --leading-snug:   1.35;
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
   --leading-normal: 1.5;
   --leading-relaxed: 1.7;
 }
@@ -36,29 +36,37 @@
 // keep the user's browser default as the base. Breakpoints are in px, so the
 // layout does not change: a tablet stays on the desktop layout, unlike browser
 // zoom, which shrinks the CSS viewport and drops it into the phone layout.
-html[data-text-size='large'] {
+html[data-text-size="large"] {
   font-size: 125%;
 }
 
-html[data-text-size='larger'] {
+html[data-text-size="larger"] {
   font-size: 150%;
 }
 
 // Phones get smaller steps: at 150% a 390px-wide screen fits too little. Portrait phones are
 // under 600px wide (the smallest iPad is 744px); landscape phones are under 500px tall.
 @media (max-width: 599px), (max-height: 499px) and (pointer: coarse) {
-  html[data-text-size='large'] {
+  html[data-text-size="large"] {
     font-size: 112.5%;
   }
 
-  html[data-text-size='larger'] {
+  html[data-text-size="larger"] {
     font-size: 125%;
   }
 }
 
 body {
-  font-family: 'Outfit', system-ui, -apple-system, BlinkMacSystemFont,
-    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family:
+    "Outfit",
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
   font-size: var(--text-base);
   line-height: var(--leading-normal);
 }
@@ -66,7 +74,7 @@ body {
 // Branded display class lifted from
 // mockups/concepts/concept-d-control-panel.html line 21.
 .mood-title {
-  font-family: 'Cormorant SC', serif;
+  font-family: "Cormorant SC", serif;
   font-weight: 600;
   letter-spacing: 0.06em;
   line-height: 1;

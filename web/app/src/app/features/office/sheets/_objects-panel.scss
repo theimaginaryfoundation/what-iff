@@ -77,7 +77,7 @@
     opacity: 0.45;
   }
 
-  &[aria-pressed='true'] {
+  &[aria-pressed="true"] {
     background: var(--accent);
     border-color: var(--accent);
     color: #fff;
