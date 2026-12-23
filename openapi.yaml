@@ -17293,6 +17293,9 @@ components:
         allow_unrestricted:
           type: boolean
           description: The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none.
+        post_without_asking:
+          type: boolean
+          description: The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default.
         chat_sandboxed:
           type: boolean
           description: Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read)
@@ -17310,7 +17313,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, bot_id, chat_id, kind, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, answer_name, allow_unrestricted, status, created_at, updated_at]
+      required: [id, bot_id, chat_id, kind, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, answer_name, allow_unrestricted, post_without_asking, status, created_at, updated_at]
 
     DiscordBindingCreateRequest:
       type: object
@@ -17350,6 +17353,10 @@ components:
         allow_unrestricted:
           type: boolean
           description: Acknowledge binding an existing thread that is not sandboxed
+        post_without_asking:
+          type: boolean
+          default: false
+          description: Let the personality post here from its other threads without asking the owner first
       required: [bot_id, guild_id, channel_id]
 
     DiscordBindingUpdateRequest:
@@ -17378,6 +17385,9 @@ components:
           type: boolean
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          description: Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread
         reactivate:
           type: boolean
           description: Clear a broken status after fixing the bot's access
@@ -17649,6 +17659,9 @@ components:
         allow_unrestricted:
           type: boolean
           description: The owner's acknowledgement that the bound thread is not sandboxed
+        post_without_asking:
+          type: boolean
+          description: The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default.
         chat_sandboxed:
           type: boolean
           description: Whether the bound thread is sandboxed right now (computed)
@@ -17666,7 +17679,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, community_id, chat_id, channel_id, channel_name, inbound_enabled, allow_pubkeys, deny_pubkeys, answer_agents, allow_unrestricted, status, created_at, updated_at]
+      required: [id, community_id, chat_id, channel_id, channel_name, inbound_enabled, allow_pubkeys, deny_pubkeys, answer_agents, allow_unrestricted, post_without_asking, status, created_at, updated_at]
 
     BuzzBindingCreateRequest:
       type: object
@@ -17697,6 +17710,10 @@ components:
           type: boolean
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          default: false
+          description: Let the personality post here from its other threads without asking the owner first
       required: [community_id, channel_id]
 
     BuzzBindingUpdateRequest:
@@ -17721,6 +17738,9 @@ components:
           type: string
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          description: Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread
         reactivate:
           type: boolean
           description: Clears a broken status
@@ -17945,6 +17965,9 @@ components:
         allow_unrestricted:
           type: boolean
           description: The owner's acknowledgement that the bound thread is not sandboxed. Without it the relay answers only sandboxed threads.
+        post_without_asking:
+          type: boolean
+          description: The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default.
         chat_sandboxed:
           type: boolean
           description: Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read)
@@ -17962,7 +17985,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, app_id, chat_id, channel_id, channel_name, is_private, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, status, created_at, updated_at]
+      required: [id, app_id, chat_id, channel_id, channel_name, is_private, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, post_without_asking, status, created_at, updated_at]
 
     SlackBindingCreateRequest:
       type: object
@@ -17998,6 +18021,10 @@ components:
         allow_unrestricted:
           type: boolean
           description: Acknowledge binding an existing thread that is not sandboxed
+        post_without_asking:
+          type: boolean
+          default: false
+          description: Let the personality post here from its other threads without asking the owner first
       required: [app_id, channel_id]
 
     SlackBindingUpdateRequest:
@@ -18022,6 +18049,9 @@ components:
           type: boolean
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          description: Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread
         reactivate:
           type: boolean
           description: Clear a broken status after fixing the app's access to the channel

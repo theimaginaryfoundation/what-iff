@@ -22,6 +22,7 @@ const binding: DiscordBinding = {
   answer_agents: false,
   answer_name: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   status: 'active',
   created_at: '',
   updated_at: '',

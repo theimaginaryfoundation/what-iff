@@ -96,6 +96,10 @@ func (SlackBinding) Fields() []ent.Field {
 		// As for Discord and Buzz: the owner's acknowledgement that the thread is NOT
 		// sandboxed, only ever recorded while it is not, so the relay fails closed.
 		field.Bool("allow_unrestricted").Default(false),
+		// "Agents may post here without asking": post_to_slack from another thread into this channel
+		// needs the owner's approval while the relay thread is sandboxed, unless this is on
+		// (docs/adr/0x025). It is about the channel, so moving the binding to another thread keeps it.
+		field.Bool("post_without_asking").Default(false),
 		field.Enum("status").Values("active", "broken").Default("active"),
 		field.String("last_error").Optional().Nillable(),
 		field.Time("last_activity_at").Optional().Nillable(),

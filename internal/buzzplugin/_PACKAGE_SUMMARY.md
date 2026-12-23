@@ -41,4 +41,4 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 ## Testing
 
 - `plugin_test.go` covers the resume marks.
-- `handlers_test.go` uses a fake store and relay: terms and age flow, re-adding a community without spending the invite, attestation checks, access states, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, key normalisation, ownership, and the gateway kick.
+- `handlers_test.go` uses a fake store and relay: terms and age flow, re-adding a community without spending the invite, attestation checks, access states, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, key normalisation, the post-without-asking switch kept by a move, ownership, and the gateway kick.

@@ -77,7 +77,7 @@ An approval card is titled **Approval needed**. It shows the action in one line,
 - **Add a note for the agent** opens a small box for anything extra, like "go ahead, but skip the archive folder". The note goes along with either answer.
 - An approval card has no ✕, because it needs a clear yes or no. If you don't answer, it times out (see below).
 
-> **Good to know:** mostly, your personality decides when to ask for approval. A few actions *always* ask, whatever it decides: creating a personality and changing one (see [Personalities](personalities.md#ask)). Those cards are titled **Approval required** and end with a line like "WhatIff will always ask you before updating a personality." You can't yet pick other tools to always ask. Until then, the easiest way to get a check-in is to ask for one: "ask me before you post anything" or "check with me before deleting."
+> **Good to know:** mostly, your personality decides when to ask for approval. A few actions *always* ask, whatever it decides: creating a personality and changing one (see [Personalities](personalities.md#ask)), and posting a reply from one of your own threads to a sandboxed [Discord](discord.md), [Slack](slack.md) or [Buzz](buzz.md) channel, unless you've ticked **Agents may post here without asking** for that channel. Those cards are titled **Approval required** and end with a line like "WhatIff will always ask you before updating a personality." You can't yet pick other tools to always ask. Until then, the easiest way to get a check-in is to ask for one: "ask me before you post anything" or "check with me before deleting."
 
 ## <a id="timeouts"></a>If You Step Away
 
@@ -113,7 +113,7 @@ A question needs someone there to answer it, so your personality only asks when 
 | You, in a thread in the app (ordinary or Advanced) | Yes. |
 | You, in a [relay thread](discord.md) (Discord, Slack or Buzz) | Yes. Messages you send from the app work just as in any other thread. |
 | Someone tagging it in Discord, Slack or Buzz | No. They can't see the card, so it doesn't get the option to ask. |
-| A scheduled job, webhook or other background run | No. Nobody's watching, so it works with what it has. Write job prompts that spell out the decisions you'd otherwise be asked about. |
+| A scheduled job, webhook or other background run | No. Nobody's watching, so it works with what it has. Write job prompts that spell out the decisions you'd otherwise be asked about. A job can post to a sandboxed channel only if **Agents may post here without asking** is ticked for it. |
 | A subagent working for your personality | No. |
 
 Asking works with every model that supports tools, including OpenAI models that use strict tool calling.

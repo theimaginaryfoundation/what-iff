@@ -9,3 +9,7 @@ export const RELAY_UNRESTRICTED_WARNING =
 
 /** The note shown while a binding's allow list is empty. */
 export const RELAY_EMPTY_ALLOW_NOTE = 'Anyone in this channel can talk to this persona.';
+
+/** Under a channel's "Agents may post here without asking" switch (post_without_asking). */
+export const RELAY_POST_WITHOUT_ASKING_HINT =
+  'Off by default. While the relay thread is sandboxed, a post here from another thread waits for your approval, and scheduled jobs can’t post here at all.';

@@ -70,6 +70,8 @@ export interface SlackBinding {
   deny_user_ids: string[];
   /** Let other apps' bots start turns, behind the relay's loop guard. */
   answer_agents: boolean;
+  /** The persona may post here from its other threads without asking, though this one is sandboxed. */
+  post_without_asking: boolean;
   /** The owner's acknowledgement that the bound thread is not sandboxed. */
   allow_unrestricted: boolean;
   /** Whether the bound thread is sandboxed right now (computed by the API; absent when unknown). */
@@ -133,6 +135,7 @@ export interface CreateSlackBindingRequest {
   allow_user_ids?: string[];
   deny_user_ids?: string[];
   answer_agents?: boolean;
+  post_without_asking?: boolean;
   /** Required to bind an existing thread that is not sandboxed. */
   allow_unrestricted?: boolean;
 }
@@ -144,6 +147,7 @@ export interface UpdateSlackBindingRequest {
   deny_user_ids?: string[];
   channel_name?: string;
   answer_agents?: boolean;
+  post_without_asking?: boolean;
   allow_unrestricted?: boolean;
   reactivate?: boolean;
 }

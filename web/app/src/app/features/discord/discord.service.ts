@@ -45,6 +45,8 @@ export interface DiscordBinding {
   deny_user_ids: string[];
   /** Whether other bots (other personas' among them) may start turns, within the relay's loop guard. */
   answer_agents: boolean;
+  /** The persona may post here from its other threads without asking, though this one is sandboxed. */
+  post_without_asking: boolean;
   /** Whether naming the bot (username, server nickname or persona's name) starts a turn, like a tag. Needs Message Content. */
   answer_name: boolean;
   /**
@@ -117,6 +119,7 @@ export interface UpdateDiscordBindingRequest {
   allow_user_ids?: string[];
   deny_user_ids?: string[];
   answer_agents?: boolean;
+  post_without_asking?: boolean;
   answer_name?: boolean;
   /** Acknowledge (true) or withdraw (false) that the bound thread is not sandboxed. */
   allow_unrestricted?: boolean;

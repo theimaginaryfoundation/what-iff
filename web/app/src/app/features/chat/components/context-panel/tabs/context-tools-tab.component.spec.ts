@@ -222,6 +222,11 @@ describe('ContextToolsTabComponent', () => {
         });
     });
 
+    it('asks for the tools of the thread it shows', () => {
+        const toolService = TestBed.inject(ToolService) as MockedObject<ToolService>;
+        expect(toolService.listTools).toHaveBeenCalledWith('chat-1');
+    });
+
     it('does not reload the tools list when only disabled_tools changes', async () => {
         const toolService = TestBed.inject(ToolService) as MockedObject<ToolService>;
         toolService.listTools.mockClear();

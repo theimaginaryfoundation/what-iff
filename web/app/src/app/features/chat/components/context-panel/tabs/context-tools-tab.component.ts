@@ -758,7 +758,7 @@ export class ContextToolsTabComponent implements OnChanges {
   private async loadForChat(): Promise<void> {
     const chatId = this.chat()?.id;
     this.error.set(null);
-    await Promise.all([this.loadTools(), this.loadMcp(chatId), this.loadSkills(chatId)]);
+    await Promise.all([this.loadTools(chatId), this.loadMcp(chatId), this.loadSkills(chatId)]);
   }
 
   private async loadSkills(chatId: string | undefined): Promise<void> {
@@ -776,10 +776,12 @@ export class ContextToolsTabComponent implements OnChanges {
     }
   }
 
-  private async loadTools(): Promise<void> {
+  private async loadTools(chatId: string | undefined): Promise<void> {
     this.toolsLoading.set(true);
     try {
-      this.tools.set(await firstValueFrom(this.toolService.listTools()));
+      const tools = await firstValueFrom(this.toolService.listTools(chatId));
+      // The list depends on the thread, so an answer for one the person has left is dropped.
+      if (this.chat()?.id === chatId) this.tools.set(tools);
     } catch (error) {
       this.error.set(apiErrorMessage(error, 'Failed to load tools'));
     } finally {

@@ -43,6 +43,21 @@ type pendingApproval struct {
 	// (update_mode / update_skill appends), or there is nothing to change, so execute runs
 	// without a prompt. Its approvalRecord has no prompt id.
 	preApproved bool
+	// notApproved, when set, is what does not happen when the person declines or does not answer
+	// ("the reply will not be posted to #general"), for a tool that acts rather than changes
+	// something.
+	notApproved string
+	// unavailable, when set, is what the model reads instead of errApprovalUnavailable where nobody
+	// can approve, so it can say what was refused and how to allow it.
+	unavailable error
+}
+
+// unavailableErr is the error of a call that needs an approval nobody can give.
+func (p *pendingApproval) unavailableErr() error {
+	if p.unavailable != nil {
+		return p.unavailable
+	}
+	return errApprovalUnavailable
 }
 
 // approvalRecord identifies the person's approval of a change.
@@ -83,7 +98,7 @@ func (a *Agent) approvalGatedTools(chatCtx *chatContext) map[string]approvalGate
 }
 
 func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]approvalGatedTool {
-	return map[string]approvalGatedTool{
+	gated := map[string]approvalGatedTool{
 		agenttools.CreatePersonalityToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
 			return a.prepareCreatePersonality(ctx, chatCtx, input)
 		},
@@ -106,14 +121,28 @@ func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]appro
 			return a.prepareUpdateSkill(ctx, chatCtx, input)
 		},
 	}
+	for name, tool := range relayPostTools {
+		// A relay the operator left off has no tool in the catalog, and none here.
+		if agenttools.ToolRequiresApproval(name) {
+			gated[name] = func(ctx context.Context, input []byte) (*pendingApproval, error) {
+				return a.prepareRelayPost(ctx, chatCtx, tool, input)
+			}
+		}
+	}
+	return gated
 }
 
 // preApprovableWithoutHuman are the approval-required tools a turn nobody can answer (a job, a
 // webhook or relay run) may still call: their prepare is cheap, and a call the person has already
 // allowed in their settings (pendingApproval.preApproved) runs; any other call is refused like the
-// rest. enable_connectors: connectors set to let agents turn them on without asking.
+// rest. enable_connectors: connectors set to let agents turn them on without asking. The post_to_*
+// tools: only a post to another thread's sandboxed channel needs approval, and a channel can be set
+// to let agents post without asking (relayPostNeedsApproval).
 var preApprovableWithoutHuman = map[string]bool{
 	agenttools.EnableConnectorsToolSpec.Name: true,
+	discordPostToolName:                      true,
+	slackPostToolName:                        true,
+	buzzPostToolName:                         true,
 }
 
 // runApprovalGated runs one call of an approval-required tool through the gate.
@@ -134,7 +163,7 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 		return pending.execute(ctx, approvalRecord{})
 	}
 	if !canAsk {
-		return "", errApprovalUnavailable
+		return "", pending.unavailableErr()
 	}
 	payload := models.AgentPromptPayload{
 		Kind:     models.AgentPromptKindApproval,
@@ -145,7 +174,7 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 	}
 	out, err := a.awaitPrompt(ctx, chatCtx, models.AgentPromptSourceToolApproval, toolUseIDFrom(ctx), payload)
 	if errors.Is(err, errNoPromptTarget) {
-		return "", errApprovalUnavailable
+		return "", pending.unavailableErr()
 	}
 	if err != nil {
 		return "", err
@@ -157,7 +186,7 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 		zap.String("status", string(out.status)),
 		zap.Bool("approved", approved))
 	if !approved {
-		return marshalToolJSON(notApprovedResult(name, out))
+		return marshalToolJSON(notApprovedResult(name, pending.notApproved, out))
 	}
 	note := ""
 	if out.response != nil {
@@ -167,18 +196,22 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 }
 
 // notApprovedResult is what the model reads when the person did not approve: nothing ran, and it
-// must not try again unasked.
-func notApprovedResult(tool string, out promptOutcome) map[string]any {
+// must not try again unasked. consequence is pendingApproval.notApproved.
+func notApprovedResult(tool, consequence string, out promptOutcome) map[string]any {
+	what, later := "nothing was changed", "what you wanted to change"
+	if consequence != "" {
+		what, later = consequence, "what you wanted to do"
+	}
 	res := map[string]any{"approved": false, "changed": false}
 	if !out.answered() {
 		res["status"] = "no_answer"
-		res["instruction"] = fmt.Sprintf("The user did not approve this in time, so nothing was changed. "+
-			"Do not call %s again for it. End your turn now with a short reply saying what you wanted to change, so they can say yes later.", tool)
+		res["instruction"] = fmt.Sprintf("The user did not approve this in time, so %s. "+
+			"Do not call %s again for it. End your turn now with a short reply saying %s, so they can say yes later.", what, tool, later)
 		return res
 	}
 	res["status"] = "declined"
-	res["instruction"] = fmt.Sprintf("The user did not approve this, so nothing was changed. "+
-		"Do not call %s again for it unless they ask you to; if their note says what they want instead, you may propose that.", tool)
+	res["instruction"] = fmt.Sprintf("The user did not approve this, so %s. "+
+		"Do not call %s again for it unless they ask you to; if their note says what they want instead, you may propose that.", what, tool)
 	if out.response.Note != "" {
 		res["note"] = out.response.Note
 	}

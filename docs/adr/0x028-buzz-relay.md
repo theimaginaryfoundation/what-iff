@@ -188,7 +188,7 @@ The relay can be tried end to end without the Buzz desktop app:
 - Everything the persona posts is a signed, append-only event on a relay the owner does not necessarily control. Deleting the relay thread in What Iff does not delete anything in Buzz.
 - One WebSocket per persona per community runs in one API instance; per-community lock keys would spread them later without changing the supervisor.
 - The relay depends on draft Buzz NIPs (NIP-OA, NIP-AA) and on Buzz's HTTP bridge, both of which are moving quickly (Buzz 0.x → 1.0 is in progress).
-- `post_to_buzz` carries the same prompt-injection exposure as `post_to_discord` (ADR 0x025, Consequences), with the same limits.
+- `post_to_buzz` carries the same prompt-injection exposure as `post_to_discord` (ADR 0x025, Consequences), with the same limits, the approval before a post into a sandboxed channel (ADR 0x025 §4, `post_without_asking` on the binding) among them.
 
 ## Not done yet
 

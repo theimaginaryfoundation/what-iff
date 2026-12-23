@@ -113,6 +113,9 @@ type DiscordBinding struct {
 	// AllowUnrestricted is the owner's stored acknowledgement that the bound thread
 	// is not sandboxed. Without it the relay answers only sandboxed threads.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking the
+	// owner first, although the bound thread is sandboxed.
+	PostWithoutAsking bool `json:"post_without_asking"`
 	// ChatSandboxed is whether the bound thread is sandboxed right now.
 	// Computed by the API on read, never stored; nil when the thread could not be loaded.
 	ChatSandboxed  *bool                `json:"chat_sandboxed,omitempty"`
@@ -139,6 +142,7 @@ type DiscordBindingCreate struct {
 	AnswerName     bool
 	// AllowUnrestricted records the acknowledgement for a thread that is not sandboxed.
 	AllowUnrestricted bool
+	PostWithoutAsking bool
 }
 
 // DiscordBindingPatch changes a binding; nil fields are left alone.
@@ -152,6 +156,7 @@ type DiscordBindingPatch struct {
 	AnswerAgents      *bool
 	AnswerName        *bool
 	AllowUnrestricted *bool
+	PostWithoutAsking *bool
 	Status            *DiscordBindingStatus
 	// LastError: a pointer to "" clears it.
 	LastError *string
