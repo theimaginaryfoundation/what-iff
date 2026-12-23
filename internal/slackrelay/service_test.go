@@ -509,6 +509,10 @@ func TestWhatIsNeverAnswered(t *testing.T) {
 	otherChannel.Channel = "C2"
 	fromBot := h.msg("UNOVA", "<@UVIX> beep")
 	fromBot.BotID, fromBot.BotProfile = "BNOVA", &BotProfile{Name: "Nova"}
+	throughApp := h.msg("UALICE", "<@UVIX> posted as alice")
+	throughApp.AppID = "AVIX"
+	throughProfile := h.msg("UALICE", "<@UVIX> posted as alice")
+	throughProfile.BotID, throughProfile.BotProfile = "BOTHER", &BotProfile{AppID: "AVIX"}
 	inThread := h.msg("UALICE", "and then?")
 	inThread.ThreadTS = "100.000001"
 
@@ -518,6 +522,10 @@ func TestWhatIsNeverAnswered(t *testing.T) {
 	}{
 		{"its own message", h.msg(botUser, "<@UVIX> talking to myself")},
 		{"its own bot id", ownByBotID},
+		{"sent as a person through its own app", throughApp},
+		{"sent as a person through its own app, by the bot profile", throughProfile},
+		{"a behalf footer that tags it", h.msg("UALICE", "business is great\n\nSent on <@UALICE>'s behalf with <@UVIX>")},
+		{"a using footer that tags it", h.msg("UALICE", "business is great\n*Sent using* <@UVIX|Vix>")},
 		{"not mentioned", h.msg("UALICE", "just chatting")},
 		{"another channel", otherChannel},
 		{"an integration with nobody behind it", webhook},
@@ -546,6 +554,26 @@ func TestWhatIsNeverAnswered(t *testing.T) {
 	h.deliver(t, fromBot)
 	h.waitTurns(t, 1)
 	assert.Equal(t, "Nova (Slack, #general): beep", h.turns.prompt(0), "a bot is named by its app")
+}
+
+// Tagging the persona still works when the message names the footer's words, or came through
+// some other app.
+func TestSentThroughIsOnlyThePersonasOwnApp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		m    Message
+		want bool
+	}{
+		{"a plain mention", Message{Text: "<@UVIX> hi"}, false},
+		{"another app's id", Message{Text: "<@UVIX> hi", AppID: "AOTHER"}, false},
+		{"another app's footer", Message{Text: "<@UVIX> hi\n*Sent using* <@UCLAUDE>"}, false},
+		{"footer words before the end", Message{Text: "that was sent using <@UVIX>, wasn't it?"}, false},
+		{"its app id", Message{Text: "hi", AppID: "AVIX"}, true},
+		{"its footer", Message{Text: "hi\n_Sent on gori\u2019s behalf with <@UVIX>_"}, true},
+	} {
+		assert.Equal(t, tc.want, tc.m.SentThrough("AVIX", botUser), tc.name)
+	}
+	assert.False(t, Message{Text: "hi"}.SentThrough("", ""), "an app with no ids matches nothing")
 }
 
 func TestARedeliveredMessageIsAnsweredOnce(t *testing.T) {

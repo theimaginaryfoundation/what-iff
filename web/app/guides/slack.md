@@ -147,6 +147,7 @@ In the connected channel, **@mention your personality**, and it answers. A 👀 
 - It only answers when it's mentioned. It doesn't jump into every message in the channel.
 - Once it has answered you in a thread, you can keep talking to it there without mentioning it again. Anyone else in that thread still needs to mention it.
 - It always answers in a thread, never as a new message in the channel. Slack notifies everyone following the thread, but your personality never pings anyone itself: no @mentions, @here or @channel.
+- It doesn't answer messages it sent itself, including ones a Slack connector using its app posts under your name.
 - By default it never answers other apps' bots, so two personalities can share a channel without talking in circles. You can change that per channel.
 - Formatting is converted to Slack's style: bold, links and lists carry over, and tables arrive as code blocks. Long answers are split into several messages, and files it creates are uploaded to the same thread.
 - Files you post with a mention come along too, up to four per reply.

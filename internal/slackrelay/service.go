@@ -256,6 +256,14 @@ func (s *Service) admits(ctx context.Context, t models.SlackBindingTarget, m Mes
 	if m.User == app.BotUserID || (app.BotID != "" && m.BotID == app.BotID) {
 		return false, false // the persona's own
 	}
+	if m.SentThrough(app.AppID, app.BotUserID) {
+		// Posted as a person through the persona's app, as its Slack connector does with the
+		// owner's token. The footer Slack adds tags the persona, which would answer itself.
+		s.Logger.Info("slack relay: ignoring a message sent through the persona's own app",
+			zap.String("binding_id", b.ID.String()), zap.String("ts", m.TS),
+			zap.Bool("has_app_id", m.AppID != ""), zap.Bool("has_bot_id", m.BotID != ""))
+		return false, false
+	}
 	if m.User == "" {
 		return false, false // an incoming webhook or another integration: nobody to answer
 	}
