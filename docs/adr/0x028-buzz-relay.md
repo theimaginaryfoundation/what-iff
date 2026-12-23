@@ -117,8 +117,10 @@ Unchanged from ADR 0x025 §6, applied to Buzz bindings:
 
 - Buzz renders Markdown and takes messages up to 64 KiB, so a reply is posted whole (split only past that); mentions in the reply text are not turned into `p` tags, so model output cannot notify anyone but the asker.
 - Files the reply produced are uploaded to the community's media store and attached with `imeta` tags; files a tool merely fetched (`context_only`) are not posted, as for Discord.
-- Delivery is asynchronous through the reply hook, retries transient errors, and is idempotent on the link row.
+- Delivery is asynchronous through the reply hook, retries transient errors, and posts a reply to a binding at most once: creating the link row is the claim, and a retry publishes the same signed event, which the relay keeps once by its id.
+  A later hook may claim a failed post again only when the relay certainly has nothing (ADR 0x025 §4), since it would sign a new event.
   A relay that refuses the event (`OK false`) marks the binding broken with the relay's reason when the reason is about access (`restricted:`, `blocked:`), and is retried otherwise.
+- Narration the app folds into collapsed progress notes (`preamble_commentary`: OpenAI models only) is left out, since the answer restates it and the channel would show the same reply twice (`relaykit.ReplyText`).
 
 ### 8. What is learned in a relay thread is external
 

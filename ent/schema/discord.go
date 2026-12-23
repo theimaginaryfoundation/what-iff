@@ -170,6 +170,8 @@ func (DiscordMessageLink) Fields() []ent.Field {
 		field.String("author_name").Default(""),
 		// Outbound: the inbound link this reply answers, if it was triggered from Discord.
 		field.UUID("reply_to_link_id", uuid.UUID{}).Optional().Nillable(),
+		// Outbound: pending while posted, and for good (with an error) when Discord may have taken a
+		// post that failed; failed when it certainly did not, so it may be posted again.
 		field.Enum("status").Values("received", "pending", "sent", "failed").Default("received"),
 		field.String("error").Optional().Nillable(),
 		field.Int("attempts").Default(0),

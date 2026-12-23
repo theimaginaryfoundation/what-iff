@@ -219,8 +219,12 @@ func (f *fakeStore) StartOutboundDiscordLink(_ context.Context, bindingID, msgID
 	defer f.mu.Unlock()
 	for _, l := range f.links {
 		if l.Direction == "outbound" && l.BindingID == bindingID && *l.ChatMessageID == msgID {
+			again := l.Status == models.DiscordLinkFailed
+			if again {
+				l.Status = models.DiscordLinkPending
+			}
 			c := *l
-			return &c, false, nil
+			return &c, again, nil
 		}
 	}
 	l := &models.DiscordMessageLink{ID: uuid.New(), BindingID: bindingID, Direction: "outbound", ChatMessageID: &msgID,
@@ -237,6 +241,9 @@ func (f *fakeStore) FinishOutboundDiscordLink(_ context.Context, id uuid.UUID, i
 	l.PostedMessageIDs = ids
 	if err != nil {
 		l.Status = models.DiscordLinkFailed
+		if errors.Is(err, models.ErrPostUnconfirmed) {
+			l.Status = models.DiscordLinkPending
+		}
 		e := err.Error()
 		l.Error = &e
 	} else {
@@ -436,9 +443,10 @@ type fakeDiscord struct {
 	mu      sync.Mutex
 	posts   []post
 	typing  int
-	errs    []error    // returned by successive Post calls, then nil
-	partial int        // on an erroring call, how many parts "went out" first
-	files   [][]string // per Post call: "name:bytes" of each file sent with it
+	errs    []error       // returned by successive Post calls, then nil
+	partial int           // on an erroring call, how many parts "went out" first
+	files   [][]string    // per Post call: "name:bytes" of each file sent with it
+	hold    chan struct{} // when set, Post waits for it to close
 }
 
 func (d *fakeDiscord) Identify(context.Context, string) (BotIdentity, error) {
@@ -450,7 +458,10 @@ func (d *fakeDiscord) Channels(context.Context, string, string) ([]Channel, erro
 }
 func (d *fakeDiscord) SetProfile(context.Context, string, string, string) error { return nil }
 
-func (d *fakeDiscord) Post(_ context.Context, _, channel, replyTo string, parts []string, files []File) ([]string, error) {
+func (d *fakeDiscord) Post(_ context.Context, _, channel, replyTo string, parts, _ []string, files []File) ([]string, error) {
+	if d.hold != nil {
+		<-d.hold
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var sent []string
