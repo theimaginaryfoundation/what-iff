@@ -98,7 +98,7 @@ const MIN_TURNS = 3;
     .history__title { color: var(--color-text-secondary); font-size: 0.75rem; font-weight: 600; margin: 0; }
 
     /* Its padding holds the limit's label and the checkpoint dots, which a scroller would clip. */
-    .scroller { overflow-x: auto; padding: 0.875rem 0 0.5rem; }
+    .scroller { overflow-x: auto; padding: 1.25rem 0 0.875rem; }
     .plot { border-bottom: 1px solid var(--color-border-base); display: flex; height: 6rem; position: relative; }
     .column { align-items: flex-end; background: none; border: 0; cursor: pointer; display: flex; flex: 1 1 0; height: 100%; justify-content: center; max-width: 1.625rem; min-width: 0; padding: 0 1px; position: relative; }
     /* A finger needs a wider target than 40 columns leave, so there the chart scrolls, newest in view. */
