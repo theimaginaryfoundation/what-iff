@@ -8,6 +8,25 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 )
 
+// A restored personality keeps its auto-pin setting, and has expressions on: the archive says
+// nothing about them, and that must not read as "off".
+func TestRestoredPersonality(t *testing.T) {
+	for _, autoPin := range []bool{true, false} {
+		got := restoredPersonality("Ada", exporter.PersonalityFile{
+			SystemPrompt: "You are Ada.", Scratchpad: "notes", AutoPinMemories: autoPin,
+		})
+		if got.Name != "Ada" || got.SystemPrompt != "You are Ada." || got.Scratchpad != "notes" {
+			t.Errorf("text not restored: %+v", got)
+		}
+		if got.AutoPinMemories != autoPin {
+			t.Errorf("AutoPinMemories = %v, want %v", got.AutoPinMemories, autoPin)
+		}
+		if !got.ExpressionsEnabled {
+			t.Error("expressions should be on")
+		}
+	}
+}
+
 func TestFilterSelectedConversations(t *testing.T) {
 	a, b, c := uuid.New(), uuid.New(), uuid.New()
 	parsed := []exporter.ParsedConversation{

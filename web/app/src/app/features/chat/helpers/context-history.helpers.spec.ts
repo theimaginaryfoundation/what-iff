@@ -1,5 +1,5 @@
 import { ChatMessage, ContextBreakdown } from '../../../core/models/message.model';
-import { CONTEXT_HISTORY_MAX, contextHistory, contextTurns, sameTurns } from './context-history.helpers';
+import { CONTEXT_HISTORY_MAX, contextHistory, contextTurns, sameTurns, shortTokens } from './context-history.helpers';
 
 function snapshot(tokens: Record<string, number>, extra: Partial<ContextBreakdown> = {}): ContextBreakdown {
   const segments = Object.entries(tokens).map(([kind, n]) => ({ kind, tokens: n, segments: 1, cacheable: false }));
@@ -75,5 +75,23 @@ describe('contextTurns', () => {
     expect(turns).toEqual([{ id: 'a', breakdown, afterCheckpoint: false }]);
     expect(sameTurns(turns, contextTurns(messages))).toBe(true);
     expect(sameTurns(turns, [turn('a', { ...breakdown })])).toBe(false);
+  });
+});
+
+describe('shortTokens', () => {
+  it('keeps about three digits and never rounds up to 1000 of a unit', () => {
+    expect([0, 885, 1000, 1249, 17_888, 99_949, 99_960, 116_400, 999_499, 999_600, 1_250_000].map(shortTokens)).toEqual([
+      '0',
+      '885',
+      '1k',
+      '1.2k',
+      '17.9k',
+      '99.9k',
+      '100k',
+      '116k',
+      '999k',
+      '1m',
+      '1.3m',
+    ]);
   });
 });

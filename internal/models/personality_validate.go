@@ -41,7 +41,8 @@ func (e *PersonalityValidationError) Error() string { return e.Message }
 
 // NormalizeAndValidatePersonality checks a personality about to be created or saved (a full
 // replace) the way every writer must: a name and a system prompt within TextLimitHardMax, a valid
-// accent colour and thumbnail framing, and valid turn settings. It normalizes in place (a blank
+// accent colour and thumbnail framing, and valid turn settings. An update that keeps the stored
+// prompt (KeepSystemPrompt) needs none. It normalizes in place (a blank
 // accent colour clears it, turn settings are normalized). The REST handlers and the agent's
 // personality tools both call it, so the two paths cannot drift. A failure is a
 // *PersonalityValidationError.
@@ -52,7 +53,7 @@ func NormalizeAndValidatePersonality(p *Personality) error {
 	if p.Name == "" {
 		return &PersonalityValidationError{Message: "Personality name is required"}
 	}
-	if p.SystemPrompt == "" {
+	if p.SystemPrompt == "" && !p.KeepSystemPrompt {
 		return &PersonalityValidationError{Message: "System prompt is required"}
 	}
 	if UTF16CodeUnitCount(p.SystemPrompt) > TextLimitHardMax {

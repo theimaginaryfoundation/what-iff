@@ -288,6 +288,41 @@ describe('PersonalityExpressionsManagerComponent', () => {
       query('expression-slot-delete-touch').click();
       await vi.waitFor(() => expect(assignment.remove).toHaveBeenCalledOnce());
     });
+
+    describe('when the page changes while the confirmation is open', () => {
+      let answer: (ok: boolean) => void;
+      let removal: Promise<void>;
+
+      beforeEach(() => {
+        assignment.remove.mockReturnValue(of(undefined) as never);
+        vi.spyOn(TestBed.inject(ConfirmationService), 'confirm').mockReturnValue(new Promise<boolean>(resolve => (answer = resolve)));
+        removal = component.confirmRemove(component.slots()[0]);
+      });
+
+      it("leaves another personality's expression of the same name alone", async () => {
+        fixture.componentRef.setInput('personalityId', 'p-2');
+        fixture.detectChanges();
+        answer(true);
+        await removal;
+        expect(assignment.remove).not.toHaveBeenCalled();
+      });
+
+      it('does nothing when the expression is already gone', async () => {
+        fixture.componentRef.setInput('expressions', [makeExpression({ expression_key: 'sad' })]);
+        fixture.detectChanges();
+        answer(true);
+        await removal;
+        expect(assignment.remove).not.toHaveBeenCalled();
+      });
+
+      it('still deletes it after an unrelated refresh of the list', async () => {
+        fixture.componentRef.setInput('expressions', [...expressions, makeExpression({ expression_key: 'sad' })]);
+        fixture.detectChanges();
+        answer(true);
+        await removal;
+        expect(assignment.remove).toHaveBeenCalledWith('p-1', 'happy', expect.anything());
+      });
+    });
   });
 
   it('opens the Generate modal from the Generate button', () => {
@@ -475,6 +510,14 @@ describe('PersonalityExpressionsManagerComponent', () => {
         expect(listExpressions).toHaveBeenCalledWith('p-1');
         expect(component.defaultGridRunning()).toBe(false);
         expect(emitted).toEqual(rows);
+        expect(component.errorMessage()).toBeNull();
+      });
+
+      it('says so when the job completes without making any portraits', () => {
+        listExpressions.mockReturnValue(of([]));
+        poll$.next({ ...job(), status: 'complete' });
+        expect(component.defaultGridRunning()).toBe(false);
+        expect(component.errorMessage()).toBe('Generation finished without any portraits.');
       });
 
       it('surfaces a reload failure', () => {

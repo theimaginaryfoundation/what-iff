@@ -79,7 +79,8 @@ func ensureMemoriesCreatedInChatTx(ctx context.Context, tx *ent.Tx, userID, chat
 
 // PersistMemoryMergeGroup writes one merge grouping using only known memory IDs from
 // thread context (no duplicate scans). When survivorMemoryID is set, that row is
-// updated in place; absorbMemoryIDs are soft-retired when consolidating duplicates.
+// updated in place; absorbMemoryIDs are soft-retired when consolidating duplicates. A starred one is
+// not absorbed, whatever the caller planned: it stays active and is left out of the fold.
 //
 // embeddingVector is an embedding of group.CanonicalContent. With no survivor it embeds the new
 // row. With a survivor it lets the fold adopt the canonical phrasing (see decideSurvivorRewrite);
@@ -160,10 +161,30 @@ func (d *Datastore) PersistMemoryMergeGroup(
 			}
 			return nil, err
 		}
+		absorb, kept, err := lockAbsorbableMemoriesTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+		if len(kept) > 0 {
+			d.logger.Info("memory fold left starred memories active",
+				zap.Int("starred", len(kept)),
+				zap.String("survivor_memory_id", existing.ID.String()),
+				zap.String("user_id", userID.String()),
+			)
+			if len(absorb) == 0 && mergeOpts.newOrigin == nil {
+				// Only starred memories were left to absorb, so there is nothing to fold.
+				_ = tx.Rollback()
+				return toMemoryModel(existing), nil
+			}
+			absorbMemoryIDs = absorb
+			sourceMembers = withoutSourceMembers(sourceMembers, kept)
+		}
 		// duplicatesFolded counts every occurrence in the group INCLUDING the survivor candidate.
 		// foldIntoLiveMemory's contract is "additional observations, survivor excluded", so drop
-		// one for the survivor whose occurrence is already carried by its prior count.
-		foldedIn := duplicatesFolded - 1
+		// one for the survivor whose occurrence is already carried by its prior count, and one for
+		// each starred member left out.
+		foldedIn := duplicatesFolded - 1 - len(kept)
 		if foldedIn < 0 {
 			foldedIn = 0
 		}
@@ -699,8 +720,55 @@ func absorbedMemoryOriginsTx(ctx context.Context, tx *ent.Tx, userID, survivorID
 	return origins, nil
 }
 
+// lockAbsorbableMemoriesTx locks the memories a fold is about to absorb for the rest of the
+// transaction and splits off the starred ones (kept), which a fold never retires. Checking under
+// the lock is what respects a star added after the merge was planned.
+func lockAbsorbableMemoriesTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, ids []uuid.UUID) (absorb []uuid.UUID, kept map[uuid.UUID]struct{}, err error) {
+	if len(ids) == 0 {
+		return nil, nil, nil
+	}
+	query := tx.Memory.Query().
+		Where(
+			memory.IDIn(ids...),
+			memory.IDNEQ(survivorID),
+			memory.HasOwnerWith(user.ID(userID)),
+		)
+	query.Modify(lockRowsForUpdate)
+	rows, err := query.All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	kept = make(map[uuid.UUID]struct{})
+	for _, row := range rows {
+		if row.Starred {
+			kept[row.ID] = struct{}{}
+		}
+	}
+	for _, id := range ids {
+		if _, starred := kept[id]; !starred {
+			absorb = append(absorb, id)
+		}
+	}
+	return absorb, kept, nil
+}
+
+// withoutSourceMembers returns members without the stored memories in drop.
+func withoutSourceMembers(members []models.MemoryMergeSourceMember, drop map[uuid.UUID]struct{}) []models.MemoryMergeSourceMember {
+	out := make([]models.MemoryMergeSourceMember, 0, len(members))
+	for _, member := range members {
+		if member.MemoryID != nil {
+			if _, ok := drop[*member.MemoryID]; ok {
+				continue
+			}
+		}
+		out = append(out, member)
+	}
+	return out
+}
+
 // retireAbsorbedMemoriesTx sets the memories a fold absorbs to inactive and returns each one's
 // prior status for the undo snapshot. Only rows the user owns are touched, and never the survivor.
+// Callers pass ids through lockAbsorbableMemoriesTx first, so none is starred.
 //
 // Embeddings are deliberately KEPT (#250). Recall only searches active memories
 // (GetRelatedMemories and GetRelatedSummaryMemories both filter status=active), so an inactive row
@@ -1216,6 +1284,9 @@ func (d *Datastore) restoreAbsorbedMemoriesTx(ctx context.Context, tx *ent.Tx, u
 			// archived after this fold comes back as an ordinary active memory, and its archive
 			// event is closed so Merge history can't undo it on top of the fold undo.
 			q = q.ClearArchivedAt().ClearArchivedByPersonalityID().ClearArchivedByChatID()
+		} else {
+			// The user brought it back and starred it since; undo does not retire it again.
+			q = q.Where(memory.Starred(false))
 		}
 		if _, err := q.Save(ctx); err != nil {
 			return err

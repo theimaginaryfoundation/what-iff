@@ -161,10 +161,14 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		SetNillableReasoningEffort(entEffort[entmood.ReasoningEffort](req.ReasoningEffort)).
 		SetNillableAgentLoop(entLoop[entmood.AgentLoop](req.AgentLoop))
 
-	// Only agent creation supplies a model. Manual creation keeps the schema's
-	// existing default (empty means Auto), rather than explicitly setting it.
-	if agent != nil && agent.model != "" {
-		create.SetRecommendedModel(agent.model)
+	// An agent's mode takes only the model the person approved, never the request's. Empty means
+	// Auto and keeps the schema's default.
+	model := req.RecommendedModel
+	if agent != nil {
+		model = agent.model
+	}
+	if model != "" {
+		create.SetRecommendedModel(model)
 	}
 	if len(req.ImageIDs) > 0 {
 		create.AddImageIDs(req.ImageIDs...)
@@ -247,7 +251,8 @@ func (d *Datastore) ListMoods(ctx context.Context, userID uuid.UUID, pageNum, pa
 	}
 
 	moods, err := query.
-		Order(ent.Desc(entmood.FieldCreatedAt)).
+		// The id settles ties, so reading page by page neither skips nor repeats a mood.
+		Order(ent.Desc(entmood.FieldCreatedAt), ent.Desc(entmood.FieldID)).
 		Offset((pageNum - 1) * pageSize).
 		Limit(pageSize).
 		All(ctx)
