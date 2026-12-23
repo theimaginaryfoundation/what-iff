@@ -32,7 +32,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
 
 - `Enabled`.
 - `API`, `NewAPI`, `Error`, `IsAuthError`, `IsChannelError`, `IsTransient`, `Identity`, `BotInfo`, `User`, `Channel`.
-- `Socket`, `OpenSocket`, `SocketConfig`, `SocketState`, `Opener`, `NewDialer`, `SocketAppID`.
+- `Socket`, `OpenSocket`, `SocketConfig`, `SocketTiming`, `SocketState`, `Opener`, `NewDialer`, `SocketAppID`.
 - `EventCallback`, `Message`, `File`, `PlainText`, `PromptText`, `ToMrkdwn`, `MaxMessageRunes`.
 - `Manifest`, `CreateAppURL`, `AppSettingsURL`, `BotScopes`, `BotEvents`.
 - `Service`, `Store`, `Slack`, `TurnSource`, `NoticeFailed`, `NoticeBusy`, `WorkingReaction`, `UnrestrictedWarning`, `ThreadDeletedError`, `RemovedFromChannel`, `AppUninstalledError`.

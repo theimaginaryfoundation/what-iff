@@ -9,6 +9,8 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 - **`init`:** registers the reply hook (which does nothing until the plugin is applied) and the plugin.
 - **`apply` (`plugin.go`):** returns at once unless `slackrelay.Enabled()` (`SLACK_RELAY_ENABLED=true`), mounts the routes, builds the `slackrelay.Service` with the turn policy from the environment (`relaykit.PolicyFromEnv`), and starts a `relaykit.Supervisor` over `ListActiveSlackAppCredentials` (lock key `DefaultLockKey` = 80920035, `SLACK_GATEWAY_LOCK_KEY`, `SLACK_GATEWAY_SINGLE_INSTANCE`).
+- **`newOutside` (`plugin.go`):** the Slack the relay talks to (`slackrelay.NewAPI`, `NewDialer`), the leader lock and the pace it keeps.
+  Tests replace it with a Slack on loopback, which the public-address guard refuses.
 - **Gateway (`gateway.go`):** one `slackrelay.Socket` per active app; events go to the service off the read loop, and connection states are recorded on the app (`SetSlackAppState`: retrying errors keep it active with the error shown, a refused token marks it `invalid_token`).
 - **`Handler` (`handlers.go`, `bindings.go`):** the manifest and its "create the app" link for a persona; apps (connect after checking both tokens are one app's: `auth.test`, `bots.info`, and the app id in a Socket Mode `hello`; replace tokens, refresh, pause, remove); channels (list, join a public one); bindings (create with a sandboxed relay thread or an acknowledged existing one, update, reactivate, remove); a thread's Slack state and the composer toggle.
   After an app changes it kicks the supervisor so the gateway reconciles at once.

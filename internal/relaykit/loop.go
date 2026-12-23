@@ -33,6 +33,8 @@ type Policy struct {
 	AgentMaxDepth int
 	// AgentTurnsPerHour bounds agent-started turns per binding (LoopGuard.TurnsPerHour).
 	AgentTurnsPerHour int
+	// Gather holds a waiting batch back (TurnQueue.Gather). It is not an environment setting.
+	Gather time.Duration
 }
 
 // PolicyFromEnv reads RELAY_BATCH_MAX, RELAY_AGENT_MAX_DEPTH and RELAY_AGENT_TURNS_PER_HOUR.

@@ -678,6 +678,9 @@ func pluginEmbedder(openAIConfigured bool, httpClient *http.Client) func(context
 	}
 }
 
+// Handler is the server's routes and middleware, for serving them without Start (a test server).
+func (s *Server) Handler() http.Handler { return s.router }
+
 func (s *Server) Start() error {
 	s.logger.Info("Starting server", zap.String("address", s.server.Addr))
 	return s.server.ListenAndServe()

@@ -21,8 +21,10 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -59,6 +61,27 @@ func envFlag(name string) bool {
 	return v == "true" || v == "1" || v == "on"
 }
 
+// outside is the Slack the relay talks to, and the pace it keeps.
+type outside struct {
+	api    *slackrelay.API
+	dialer *websocket.Dialer
+	// locker elects the instance that holds the connections.
+	locker relaykit.Locker
+	timing slackrelay.SocketTiming
+	// retryLockEvery is how often an instance that does not lead tries to (0: the default).
+	retryLockEvery time.Duration
+	// tune adjusts the service's own waits; nil leaves the defaults.
+	tune func(*slackrelay.Service)
+	// events wraps what the connections deliver to; nil is the service itself.
+	events func(eventSink) eventSink
+}
+
+// newOutside is the real Slack, behind the public-address guard. Tests replace it with a Slack on
+// loopback, which the guard refuses.
+var newOutside = func(d plugins.Deps, logger *zap.Logger) outside {
+	return outside{api: slackrelay.NewAPI(), dialer: slackrelay.NewDialer(), locker: locker(d, logger)}
+}
+
 func apply(d plugins.Deps) {
 	if !slackrelay.Enabled() {
 		if unregisterHook != nil {
@@ -73,8 +96,8 @@ func apply(d plugins.Deps) {
 		return
 	}
 	logger := d.Logger.Named("slack")
-	api := slackrelay.NewAPI()
-	dialer := slackrelay.NewDialer()
+	out := newOutside(d, logger)
+	api, dialer := out.api, out.dialer
 
 	h := &Handler{Store: d.DataStore, Slack: api, Logger: logger,
 		CheckAppToken: func(ctx context.Context, appToken string) (string, error) {
@@ -94,17 +117,25 @@ func apply(d plugins.Deps) {
 	if d.Attachments != nil {
 		svc.Ingest = d.Attachments
 	}
+	if out.tune != nil {
+		out.tune(svc)
+	}
 	active.Store(svc)
+	var events eventSink = svc
+	if out.events != nil {
+		events = out.events(svc)
+	}
 
-	gw := &gateway{opener: api, dialer: dialer, store: d.DataStore, events: svc, logger: logger}
+	gw := &gateway{opener: api, dialer: dialer, store: d.DataStore, events: events, timing: out.timing, logger: logger}
 	sup := &relaykit.Supervisor[models.SlackAppCredentials]{
 		Name:        "slack gateway",
-		Locker:      locker(d, logger),
+		Locker:      out.locker,
 		List:        d.DataStore.ListActiveSlackAppCredentials,
 		Key:         func(c models.SlackAppCredentials) uuid.UUID { return c.ID },
 		Fingerprint: fingerprint,
 		Dial:        gw.dial,
 		Logger:      logger,
+		RetryEvery:  out.retryLockEvery,
 	}
 	// Applied during setup, before the server serves, so the handler sees it from the first request.
 	h.Changed = sup.Kick

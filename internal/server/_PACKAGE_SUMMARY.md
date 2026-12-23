@@ -25,7 +25,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 | Symbol | Notes |
 |--------|--------|
-| `Server` | `ListenAndServe`, `Shutdown`, router access if needed. |
+| `Server` | `Start`, `Shutdown`, and `Handler` to serve the routes without listening (test servers). |
 | `NewServer` | Single composition root for the API process. |
 | `Config` / `NewConfig` | Environment wiring for containerized/local deployment. |
 

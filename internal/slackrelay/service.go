@@ -157,7 +157,7 @@ func (s *Service) setDefaults() {
 	if s.Logger == nil {
 		s.Logger = zap.NewNop()
 	}
-	s.turns.Max = s.Policy.BatchMax
+	s.turns.Max, s.turns.Gather = s.Policy.BatchMax, s.Policy.Gather
 	// A thread's mentions batch together, and so do the channel's top-level ones (thread "").
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + w.msg.ThreadTS }
 	s.turns.Run = s.runInbound
