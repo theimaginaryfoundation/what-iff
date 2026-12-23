@@ -16,6 +16,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -1145,6 +1146,43 @@ func TestBotsAreAnsweredOnlyWhenTheBindingAllowsIt(t *testing.T) {
 	defer h.store.mu.Unlock()
 	for _, l := range h.store.links {
 		assert.Equal(t, 1, l.AgentDepth, "the depth is recorded on the link")
+	}
+}
+
+// "Vera, ask Bram": Vera's reply to the person tags Bram, who answers even where bots had used up
+// their turns. A reply to a bot, or to nobody, does not reopen the exchange.
+func TestABotAnsweringAPersonStartsANewExchange(t *testing.T) {
+	tests := map[string]struct {
+		refAuthor string
+		refBot    bool
+		answered  bool
+	}{
+		"replying to a person": {refAuthor: "222", answered: true},
+		"replying to a bot":    {refAuthor: "333", refBot: true},
+		"not a reply":          {},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.TurnTimeout = 10 * time.Millisecond // nobody replies
+			h.target.Binding.AnswerAgents = true
+			_, _, err := h.store.RecordInboundDiscordMessage(h.ctx, models.DiscordInbound{BindingID: h.target.Binding.ID, DiscordMessageID: "before", AgentDepth: relaykit.DefaultAgentMaxDepth})
+			require.NoError(t, err)
+			msg := h.tagFrom("m1", "nova", true)
+			if tt.refAuthor != "" {
+				msg.ReferencedMessageID, msg.ReferencedAuthorID, msg.ReferencedAuthorIsBot = "asked", tt.refAuthor, tt.refBot
+			}
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, msg)
+			if !tt.answered {
+				time.Sleep(30 * time.Millisecond)
+				assert.Empty(t, h.turns.started())
+				return
+			}
+			require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+			last, err := h.store.LastInboundDiscordLink(h.ctx, h.target.Binding.ID, time.Now().Add(-time.Hour))
+			require.NoError(t, err)
+			assert.Equal(t, 1, last.AgentDepth, "their exchange is counted from here")
+		})
 	}
 }
 

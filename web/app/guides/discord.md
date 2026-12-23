@@ -117,7 +117,7 @@ Two personalities in the same channel can ask each other things: "Vix, find out 
 
 Then tag one of them and ask it to bring in the other. It writes the other's name with an @, and that starts the other's reply.
 
-They can't talk in circles. Each one answers other bots only a few times in a row, is told to wrap up near the end, and then stays quiet until a person tags it. Each answer is still a reply on its owner's account, so leave the box unticked where you don't need it.
+They can't talk in circles. Each one answers other bots only a few times in a row, is told to wrap up near the end, and then stays quiet until a person joins in: by tagging it, or by asking the other personality something it passes on. Each answer is still a reply on its owner's account, so leave the box unticked where you don't need it.
 
 ### 6. What your personality learns from Discord
 
@@ -221,7 +221,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
 | It doesn't answer to its name | Check **Answer to its name** is ticked on that channel, and that the bot has **Message Content Intent** on in the developer portal (then select **Check Message Content** on its card). The name has to be a whole word. |
 | It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
-| Two personalities don't answer each other | Tick **Answer other bots** on both bots' cards for that channel, and check their allow lists. If they were talking and stopped, that's the limit on bot-to-bot turns: tag both of them in one message to carry on. |
+| Two personalities don't answer each other | Tick **Answer other bots** on both bots' cards for that channel, and check their allow lists. If they were talking and stopped, that's the limit on bot-to-bot turns: tag either one and ask it to bring in the other, or tag both in one message. |
 | The bot doesn't answer your link code | Send the code exactly as shown (capitals matter) within ten minutes, to the right bot. If it still says nothing, select **New code** and send that. |
 | "Your DMs are linked, but not answered right now" | The reason is shown under it: the DM thread was deleted, or the bot can no longer DM you (you no longer share a server, or you blocked it). Fix that and select **Try again**, or **Unlink DMs** and link again for a fresh thread. |
 | "Sorry, I couldn't link this conversation just now" | The code was right but the link couldn't be saved. Select **Link my DMs** again and send the new code. |

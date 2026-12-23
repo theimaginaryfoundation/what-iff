@@ -52,8 +52,24 @@ type InboundMessage struct {
 	ReferencedAuthorID   string
 	ReferencedAuthorName string
 	ReferencedContent    string
+	// ReferencedAuthorIsBot: a bot or a webhook wrote it.
+	ReferencedAuthorIsBot bool
 	// EditedAt is the time of the message's latest edit, set on an edit (HandleEdit).
 	EditedAt time.Time
+}
+
+// sender is who wrote m, for the loop guard. A bot's reply to a person counts as the person still
+// asking; only the first part of a long reply is a Discord reply, so a tag in a later part counts
+// as the bot's own.
+func (m InboundMessage) sender() relaykit.Sender {
+	switch {
+	case !m.AuthorIsBot:
+		return relaykit.Person
+	case m.ReferencedAuthorID != "" && !m.ReferencedAuthorIsBot:
+		return relaykit.AgentForPerson
+	default:
+		return relaykit.Agent
+	}
 }
 
 // TriggerReason says why a message should be answered.

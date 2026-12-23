@@ -218,11 +218,11 @@ func (s *Service) lastInbound(ctx context.Context, bindingID uuid.UUID) *relayki
 // binding's newest inbound link: each tag's agent depth, or -1 when it is dropped past the cap.
 func (s *Service) guardBatch(ctx context.Context, bindingID uuid.UUID, msgs []InboundMessage, log *zap.Logger) (depths []int, turnDepth int, ok bool) {
 	prev := s.lastInbound(ctx, bindingID)
-	fromBot := make([]bool, len(msgs))
+	from := make([]relaykit.Sender, len(msgs))
 	for i, m := range msgs {
-		fromBot[i] = m.AuthorIsBot
+		from[i] = m.sender()
 	}
-	depths, turnDepth, ok = s.guard.Batch(bindingID, fromBot, prev)
+	depths, turnDepth, ok = s.guard.Batch(bindingID, from, prev)
 	for i, d := range depths {
 		if d < 0 {
 			log.Info("discord relay: loop guard: too many bot turns in a row; dropping tag", zap.String("dropped_message_id", msgs[i].ID))

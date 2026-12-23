@@ -182,11 +182,13 @@ func (s *Service) lastInbound(ctx context.Context, bindingID uuid.UUID) *relayki
 // cap.
 func (s *Service) guardBatch(ctx context.Context, bindingID uuid.UUID, batch []inboundWork, log *zap.Logger) (depths []int, turnDepth int, ok bool) {
 	prev := s.lastInbound(ctx, bindingID)
-	fromAgent := make([]bool, len(batch))
+	from := make([]relaykit.Sender, len(batch))
 	for i, w := range batch {
-		fromAgent[i] = w.agent
+		if w.agent {
+			from[i] = relaykit.Agent
+		}
 	}
-	depths, turnDepth, ok = s.guard.Batch(bindingID, fromAgent, prev)
+	depths, turnDepth, ok = s.guard.Batch(bindingID, from, prev)
 	for i, d := range depths {
 		if d < 0 {
 			log.Info("slack relay: loop guard: too many agent turns in a row; dropping mention", zap.String("dropped_ts", batch[i].msg.TS))
