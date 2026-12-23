@@ -15,6 +15,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   After a lull (`ListenTiming`: shorter when the bot posted there recently), `checkListen` re-checks the binding and thread, takes one of the day's checks (`UseDiscordListenCheck`) and asks the owner's simple background model (`plugins.BackgroundCaller`) JOIN or WAIT.
   On JOIN the conversation runs as one batch (`TurnQueue.EnqueueTogether`, `TriggerListen`); on WAIT it stays as the next check's context.
   A tag or name in the place takes its conversation along into the tag's turn as context (`heardIn`, `TriggerContext`, `listenTagNote`), people's messages only, dropped with it if the addressing message no longer qualifies or is not recorded when the turn runs.
+  A turn's files (`MaxInboundAttachments`) go to messages that addressed the persona first, then to the overheard ones, the newest first in each (`runInbound`); a file posted without text is heard, but starts no check of its own.
   No check is spent unless this instance still holds the bot's connection (`Service.Connected`).
   A queued turn removes what it answers (`answeredIn`) and drops a check running there (a per-place generation), no check runs while the place's turn is queued or running (`TurnQueue.Busy`, re-armed by `placeDone` when it ends), and a place with nothing kept is removed once its messages expire.
   Overheard messages take no room under the queue's cap (`TurnQueue.Counts`).

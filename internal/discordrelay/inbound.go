@@ -109,16 +109,28 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 	}
 
+	// The turn's files: those posted with messages that addressed the persona first, then those it
+	// overheard, the newest first in each, so older chatter never takes the room of a tag's own.
+	files, notes := make([][]*models.FileAttachment, len(tags)), make([][]string, len(tags))
+	room := MaxInboundAttachments
+	for _, toPersona := range []bool{true, false} {
+		for i := len(tags) - 1; i >= 0; i-- {
+			if addressed(tags[i].reason) != toPersona {
+				continue
+			}
+			files[i], notes[i] = s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
+			room -= len(files[i])
+		}
+	}
 	var (
 		lines       []string
 		attachments []*models.FileAttachment
 	)
-	for _, tag := range tags {
-		atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tag.msg, MaxInboundAttachments-len(attachments))
-		attachments = append(attachments, atts...)
+	for i, tag := range tags {
+		attachments = append(attachments, files[i]...)
 		line := PromptText(tag.msg, bot.BotUserID, b.ChannelName)
-		if len(notes) > 0 {
-			line += "\n" + strings.Join(notes, "\n")
+		if len(notes[i]) > 0 {
+			line += "\n" + strings.Join(notes[i], "\n")
 		}
 		lines = append(lines, line)
 	}

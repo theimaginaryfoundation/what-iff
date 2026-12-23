@@ -111,7 +111,8 @@ func placeKey(bindingID uuid.UUID, channelID string) string {
 // hear keeps an untagged message for listening, when the bot listens in its channel. Messages in
 // other channels cost no database read (the listening channels are cached per bot).
 func (s *Service) hear(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
-	if s.Background == nil || botUserID == "" || msg.WebhookID != "" || msg.AuthorID == botUserID || strings.TrimSpace(msg.Content) == "" {
+	if s.Background == nil || botUserID == "" || msg.WebhookID != "" || msg.AuthorID == botUserID ||
+		(strings.TrimSpace(msg.Content) == "" && len(msg.Attachments) == 0) {
 		return
 	}
 	if !slices.Contains(s.listenChannels.get(ctx, botID, s.Logger), msg.BindingChannelID()) {
@@ -149,8 +150,14 @@ func (s *Service) hearIn(ctx context.Context, target models.DiscordBindingTarget
 	if len(p.heard) > listenHeardMax {
 		p.heard = p.heard[len(p.heard)-listenHeardMax:]
 	}
-	if p.first.IsZero() {
+	// A file posted without a word is kept for whoever asks about it, but is not worth a check of
+	// its own: the check reads only text.
+	if p.first.IsZero() && strings.TrimSpace(msg.Content) != "" {
 		p.first = now
+	}
+	if p.first.IsZero() {
+		s.settleListen(ctx, key, p, now)
+		return
 	}
 	s.armListen(ctx, key, p, now)
 }

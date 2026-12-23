@@ -209,6 +209,47 @@ func TestATagTakesTheOverheardConversationAlong(t *testing.T) {
 	assert.Equal(t, "m2", h.discord.allPosts()[0].replyTo, "the reply still goes to the tag")
 }
 
+// Overheard files must not take the room of the tag's own, and the newest of them come first.
+func TestATagsOwnFilesComeBeforeTheNewestOverheardOnes(t *testing.T) {
+	h := newHarness(t)
+	h.listening(t, "JOIN")
+	h.svc.Listening.LullQuiet = time.Hour
+	h.svc.Listening.MaxQuiet = time.Hour
+	h.withFiles()
+
+	for i := range MaxInboundAttachments {
+		msg := h.chatter(fmt.Sprintf("m%d", i), "333", "look at this")
+		msg.Attachments = []Attachment{{Filename: fmt.Sprintf("holiday%d.png", i), URL: "u"}}
+		h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, msg)
+	}
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tagWithFiles("m9", Attachment{Filename: "question.png", URL: "u"}))
+
+	msg := h.startedMessage(t)
+	var names []string
+	for _, a := range msg.Attachments {
+		names = append(names, a.Name)
+	}
+	assert.Equal(t, []string{"holiday1.png", "holiday2.png", "holiday3.png", "holiday4.png", "question.png"}, names,
+		"only the oldest is left out, and the rest keep the conversation's order")
+	assert.Contains(t, msg.Message, `[File "holiday0.png" was not added: at most 5 files are added at a time]`)
+}
+
+func TestAPictureWithoutAWordIsKeptForATagButGetsNoCheckOfItsOwn(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	h.withFiles()
+
+	picture := h.chatter("m1", "333", "")
+	picture.Attachments = []Attachment{{Filename: "cat.png", URL: "u"}}
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, picture)
+	assert.Never(t, func() bool { return len(bg.asked()) > 0 }, 150*time.Millisecond, 5*time.Millisecond)
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m2"))
+	msg := h.startedMessage(t)
+	require.Len(t, msg.Attachments, 1)
+	assert.Equal(t, "cat.png", msg.Attachments[0].Name)
+}
+
 func TestChatterDuringAReplyWaitsForItThenGetsItsCheck(t *testing.T) {
 	h := newHarness(t)
 	bg := h.listening(t, "WAIT")
