@@ -38,7 +38,7 @@ export class TextSizeService {
 
 function getStorage(): Storage | null {
   try {
-    return typeof window === 'undefined' ? null : window.localStorage ?? null;
+    return typeof window === 'undefined' ? null : (window.localStorage ?? null);
   } catch {
     return null;
   }

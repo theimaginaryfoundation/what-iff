@@ -1,4 +1,16 @@
-import { Component, Input, Output, EventEmitter, signal, computed, ElementRef, ViewChild, forwardRef, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  Input,
+  Output,
+  EventEmitter,
+  signal,
+  computed,
+  ElementRef,
+  ViewChild,
+  forwardRef,
+  OnDestroy,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { parseHotkeyKeys, formatKeyForDisplay } from '../../utils/hotkey.utils';
@@ -23,9 +35,9 @@ interface KeyCombination {
     {
       provide: NG_VALUE_ACCESSOR,
       useExisting: forwardRef(() => HotkeyInputComponent),
-      multi: true
-    }
-  ]
+      multi: true,
+    },
+  ],
 })
 export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
   @ViewChild('hotkeyInput', { static: true }) hotkeyInput!: ElementRef<HTMLDivElement>;
@@ -121,7 +133,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
       ctrlKey: event.ctrlKey,
       altKey: event.altKey,
       metaKey: event.metaKey,
-      shiftKey: event.shiftKey
+      shiftKey: event.shiftKey,
     };
 
     // Add keys to current combination
@@ -129,7 +141,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
     if (combination.altKey) this.currentKeys.add('alt');
     if (combination.metaKey) this.currentKeys.add('meta');
     if (combination.shiftKey) this.currentKeys.add('shift');
-    
+
     // Add the main key if it's not a modifier
     if (!this.isModifierKey(event.code)) {
       this.currentKeys.add(event.code.toLowerCase());
@@ -156,7 +168,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
   // Helper methods
   private finalizeKeyCombination(): void {
     const keys = Array.from(this.currentKeys);
-    
+
     if (keys.length === 0) {
       this.isRecording.set(false);
       return;
@@ -164,7 +176,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
 
     // Validate the combination
     const validation = this.validateKeyCombination(keys);
-    
+
     if (!validation.isValid) {
       this.errorMessage.set(validation.error);
       this.isRecording.set(false);
@@ -177,7 +189,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
     this.setValue(formattedHotkey);
     this.successMessage.set('Hotkey set successfully');
     this.isRecording.set(false);
-    
+
     setTimeout(() => this.successMessage.set(''), 2000);
   }
 
@@ -188,18 +200,14 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
     }
 
     // Must have at least one modifier key
-    const hasModifier = keys.some(key => 
-      key === 'ctrl' || key === 'alt' || key === 'meta'
-    );
+    const hasModifier = keys.some(key => key === 'ctrl' || key === 'alt' || key === 'meta');
 
     if (!hasModifier) {
       return { isValid: false, error: 'Must include Ctrl, Alt, or Cmd/Win key' };
     }
 
     // Must have at least one non-modifier key (excluding shift)
-    const nonModifierKeys = keys.filter(key => 
-      !['ctrl', 'alt', 'meta', 'shift'].includes(key)
-    );
+    const nonModifierKeys = keys.filter(key => !['ctrl', 'alt', 'meta', 'shift'].includes(key));
 
     if (nonModifierKeys.length === 0) {
       return { isValid: false, error: 'Must include at least one letter or number key' };
@@ -226,7 +234,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
 
     // Combine all keys
     const allKeys = [...modifiers, ...others];
-    
+
     // Format for display
     return allKeys.map(key => this.formatKeyDisplay(key)).join('+');
   }
@@ -246,14 +254,21 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
 
   private isIgnoredKey(code: string): boolean {
     const ignoredKeys = [
-      'ControlLeft', 'ControlRight',
-      'AltLeft', 'AltRight',
-      'MetaLeft', 'MetaRight',
-      'ShiftLeft', 'ShiftRight',
-      'CapsLock', 'NumLock', 'ScrollLock',
-      'Fn', 'FnLock'
+      'ControlLeft',
+      'ControlRight',
+      'AltLeft',
+      'AltRight',
+      'MetaLeft',
+      'MetaRight',
+      'ShiftLeft',
+      'ShiftRight',
+      'CapsLock',
+      'NumLock',
+      'ScrollLock',
+      'Fn',
+      'FnLock',
     ];
-    
+
     return ignoredKeys.includes(code);
   }
 

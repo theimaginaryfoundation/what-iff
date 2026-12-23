@@ -455,6 +455,11 @@ func (d *Datastore) UpdateDiscordBinding(ctx context.Context, userID, id uuid.UU
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, current.Kind == models.DiscordBindingDM, id); err != nil {
 			return nil, err
 		}
+		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
+			if err := d.dropToolDiscordPendingPosts(ctx, id, *p.ChatID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return d.patchDiscordBinding(ctx, id, p)
 }
@@ -899,6 +904,24 @@ func (d *Datastore) ClearDiscordPendingPost(ctx context.Context, userID, binding
 		Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("clear discord pending post: %w", err)
+	}
+	return nil
+}
+
+// dropToolDiscordPendingPosts withdraws the posts post_to_discord marked for a binding that is moving to
+// the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
+// channel belongs to, so what was allowed for the old thread does not carry over. A post from
+// newChatID itself needs none and stays, as do the owner's own composer requests.
+func (d *Datastore) dropToolDiscordPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
+	_, err := d.dbClient.DiscordPendingPost.Delete().
+		Where(
+			discordpendingpost.SourceEQ(discordpendingpost.SourceTool),
+			discordpendingpost.ChatIDNEQ(newChatID),
+			discordpendingpost.HasBindingWith(discordbinding.ID(bindingID)),
+		).
+		Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("drop discord pending posts: %w", err)
 	}
 	return nil
 }

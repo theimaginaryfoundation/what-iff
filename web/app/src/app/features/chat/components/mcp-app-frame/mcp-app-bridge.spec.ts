@@ -27,8 +27,19 @@ describe('McpAppBridge', () => {
 
   it("passes on the connector's tool definition when it has one", async () => {
     const posted: JsonRpcMessage[] = [];
-    const deps = { callTool: vi.fn(), openLink: vi.fn(), proposeMessage: vi.fn(), resize: vi.fn(), post: (m: JsonRpcMessage) => posted.push(m) };
-    const tool = { name: 'show_chart', title: 'Show chart', description: 'Charts a series.', inputSchema: { type: 'object', properties: { series: { type: 'string' } } } };
+    const deps = {
+      callTool: vi.fn(),
+      openLink: vi.fn(),
+      proposeMessage: vi.fn(),
+      resize: vi.fn(),
+      post: (m: JsonRpcMessage) => posted.push(m),
+    };
+    const tool = {
+      name: 'show_chart',
+      title: 'Show chart',
+      description: 'Charts a series.',
+      inputSchema: { type: 'object', properties: { series: { type: 'string' } } },
+    };
     const bridge = new McpAppBridge(deps, { theme: 'dark', toolName: 'show_chart', maxHeight: 800, tool }, {}, undefined);
     await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {} });
     expect((posted[0].result as { hostContext: { toolInfo: { tool: unknown } } }).hostContext.toolInfo.tool).toEqual(tool);
@@ -36,14 +47,19 @@ describe('McpAppBridge', () => {
 
   it('always types the tool schema as an object', () => {
     expect(toolDefinition('t', { name: 't', inputSchema: { properties: {} } }).inputSchema).toEqual({ properties: {}, type: 'object' });
-    expect(toolDefinition('t', { name: 't', inputSchema: [] as unknown as Record<string, unknown> }).inputSchema).toEqual({ type: 'object' });
+    expect(toolDefinition('t', { name: 't', inputSchema: [] as unknown as Record<string, unknown> }).inputSchema).toEqual({
+      type: 'object',
+    });
     expect(toolDefinition('fallback').name).toBe('fallback');
   });
 
   it('initializes, then sends the tool input and result once', async () => {
     const { bridge, posted } = setup();
     await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {} });
-    expect(posted[0]).toMatchObject({ id: 1, result: { protocolVersion: '2026-01-26', hostContext: { theme: 'dark', displayMode: 'inline' } } });
+    expect(posted[0]).toMatchObject({
+      id: 1,
+      result: { protocolVersion: '2026-01-26', hostContext: { theme: 'dark', displayMode: 'inline' } },
+    });
     expect(posted).toHaveLength(1);
 
     await bridge.handle({ jsonrpc: '2.0', method: 'ui/notifications/initialized' });
@@ -62,18 +78,22 @@ describe('McpAppBridge', () => {
     expect(posted).toHaveLength(0);
 
     await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {} });
-    expect(posted[0]).toMatchObject({ result: { hostContext: { theme: 'light', styles: { variables: { '--color-text-primary': '#111' } } } } });
+    expect(posted[0]).toMatchObject({
+      result: { hostContext: { theme: 'light', styles: { variables: { '--color-text-primary': '#111' } } } },
+    });
 
     await bridge.handle({ jsonrpc: '2.0', method: 'ui/notifications/initialized' });
     expect(ready).toHaveBeenCalledTimes(1);
 
     posted.length = 0;
     bridge.setTheme('dark', { '--color-text-primary': '#eee' });
-    expect(posted).toEqual([{
-      jsonrpc: '2.0',
-      method: 'ui/notifications/host-context-changed',
-      params: { theme: 'dark', styles: { variables: { '--color-text-primary': '#eee' } } },
-    }]);
+    expect(posted).toEqual([
+      {
+        jsonrpc: '2.0',
+        method: 'ui/notifications/host-context-changed',
+        params: { theme: 'dark', styles: { variables: { '--color-text-primary': '#eee' } } },
+      },
+    ]);
   });
 
   it('proxies tools/call and reports failures as JSON-RPC errors', async () => {
@@ -99,7 +119,12 @@ describe('McpAppBridge', () => {
 
   it('puts ui/message text in the composer, resizes, and refuses unknown methods', async () => {
     const { bridge, deps, posted } = setup();
-    await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/message', params: { role: 'user', content: { type: 'text', text: 'Book it' } } });
+    await bridge.handle({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'ui/message',
+      params: { role: 'user', content: { type: 'text', text: 'Book it' } },
+    });
     expect(deps.proposeMessage).toHaveBeenCalledWith('Book it');
     await bridge.handle({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width: 300, height: 420 } });
     expect(deps.resize).toHaveBeenCalledWith(420);
@@ -149,8 +174,13 @@ describe('McpAppBridge', () => {
     const saved: string[] = [];
     let releaseFirst!: () => void;
     vi.mocked(deps.updateModelContext!)
-      .mockImplementationOnce(async ctx => { await new Promise<void>(r => (releaseFirst = r)); saved.push(JSON.stringify(ctx)); })
-      .mockImplementationOnce(async ctx => { saved.push(JSON.stringify(ctx)); });
+      .mockImplementationOnce(async ctx => {
+        await new Promise<void>(r => (releaseFirst = r));
+        saved.push(JSON.stringify(ctx));
+      })
+      .mockImplementationOnce(async ctx => {
+        saved.push(JSON.stringify(ctx));
+      });
     const first = bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/update-model-context', params: { structuredContent: { n: 1 } } });
     const second = bridge.handle({ jsonrpc: '2.0', id: 2, method: 'ui/update-model-context', params: { structuredContent: { n: 2 } } });
     await vi.waitFor(() => expect(deps.updateModelContext).toHaveBeenCalledTimes(1));

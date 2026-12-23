@@ -31,7 +31,9 @@ const VISIBLE_CHIPS_DESKTOP = 5;
               class="composer__thread-chip-remove"
               [attr.aria-label]="'Remove thread ' + thread.name"
               (click)="removed.emit(thread.id)"
-            >×</button>
+            >
+              ×
+            </button>
           </span>
         }
         @if (threads().length > mobileLimit) {
@@ -44,105 +46,107 @@ const VISIBLE_CHIPS_DESKTOP = 5;
       </div>
     }
   `,
-  styles: [`
-    :host {
-      display: contents;
-    }
+  styles: [
+    `
+      :host {
+        display: contents;
+      }
 
-    .composer__thread-refs {
-      align-items: center;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.375rem;
-      width: 100%;
-    }
+      .composer__thread-refs {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.375rem;
+        width: 100%;
+      }
 
-    .composer__thread-refs-label {
-      color: var(--color-text-muted);
-      font-size: 0.6875rem;
-      font-weight: 600;
-    }
+      .composer__thread-refs-label {
+        color: var(--color-text-muted);
+        font-size: 0.6875rem;
+        font-weight: 600;
+      }
 
-    /* Same look as the composer's pending-skill chips. */
-    .composer__thread-chip {
-      align-items: center;
-      background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface-base));
-      border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border-base));
-      border-radius: 999px;
-      color: var(--color-text-secondary);
-      display: inline-flex;
-      font-size: 0.6875rem;
-      font-weight: 600;
-      gap: 0.25rem;
-      max-width: 100%;
-      padding: 0.125rem 0.25rem 0.125rem 0.5rem;
-    }
+      /* Same look as the composer's pending-skill chips. */
+      .composer__thread-chip {
+        align-items: center;
+        background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface-base));
+        border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border-base));
+        border-radius: 999px;
+        color: var(--color-text-secondary);
+        display: inline-flex;
+        font-size: 0.6875rem;
+        font-weight: 600;
+        gap: 0.25rem;
+        max-width: 100%;
+        padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+      }
 
-    .composer__thread-chip-name {
-      max-width: 12rem;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
+      .composer__thread-chip-name {
+        max-width: 12rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
 
-    .composer__thread-chip-remove {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      font-size: 0.875rem;
-      line-height: 1;
-      padding: 0 0.125rem;
-    }
+      .composer__thread-chip-remove {
+        background: transparent;
+        border: 0;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        font-size: 0.875rem;
+        line-height: 1;
+        padding: 0 0.125rem;
+      }
 
-    .composer__thread-chip-remove:hover {
-      color: var(--color-danger);
-    }
+      .composer__thread-chip-remove:hover {
+        color: var(--color-danger);
+      }
 
-    .composer__thread-more {
-      color: var(--color-text-muted);
-      font-size: 0.6875rem;
-      font-weight: 700;
-    }
-
-    .composer__thread-more--mobile {
-      display: none;
-    }
-
-    .composer__thread-refs-clear {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      font-size: 0.6875rem;
-      margin-left: auto;
-      padding: 0.125rem 0.25rem;
-    }
-
-    .composer__thread-refs-clear:hover {
-      color: var(--color-danger);
-    }
-
-    @media (max-width: 640px) {
-      .composer__thread-chip--hide-mobile {
-        display: none;
+      .composer__thread-more {
+        color: var(--color-text-muted);
+        font-size: 0.6875rem;
+        font-weight: 700;
       }
 
       .composer__thread-more--mobile {
-        display: inline;
-      }
-
-      .composer__thread-more--desktop {
         display: none;
       }
-    }
 
-    @media (min-width: 641px) {
-      .composer__thread-chip--hide-desktop {
-        display: none;
+      .composer__thread-refs-clear {
+        background: transparent;
+        border: 0;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        font-size: 0.6875rem;
+        margin-left: auto;
+        padding: 0.125rem 0.25rem;
       }
-    }
-  `],
+
+      .composer__thread-refs-clear:hover {
+        color: var(--color-danger);
+      }
+
+      @media (max-width: 640px) {
+        .composer__thread-chip--hide-mobile {
+          display: none;
+        }
+
+        .composer__thread-more--mobile {
+          display: inline;
+        }
+
+        .composer__thread-more--desktop {
+          display: none;
+        }
+      }
+
+      @media (min-width: 641px) {
+        .composer__thread-chip--hide-desktop {
+          display: none;
+        }
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ThreadRefChipsComponent {

@@ -9,13 +9,7 @@
 export type SearchSectionType = 'chat' | 'personality' | 'ritual' | 'memory' | 'image';
 
 /** Canonical render order for the command palette and gallery views. */
-export const SECTION_ORDER: ReadonlyArray<SearchSectionType> = [
-  'chat',
-  'personality',
-  'ritual',
-  'memory',
-  'image',
-];
+export const SECTION_ORDER: ReadonlyArray<SearchSectionType> = ['chat', 'personality', 'ritual', 'memory', 'image'];
 
 /** Single hit inside a search section. `route` is an SPA path. */
 export interface SearchResult {

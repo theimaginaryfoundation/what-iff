@@ -23,7 +23,9 @@ async function workspaces() {
 describe('pivot and slicer panels', () => {
   beforeEach(() => TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] }));
 
-  async function pivotPanel(ctx: Awaited<ReturnType<typeof workspaces>>): Promise<{ fixture: ComponentFixture<SheetPivotsPanelComponent>; el: HTMLElement; changed: ReturnType<typeof vi.fn> }> {
+  async function pivotPanel(
+    ctx: Awaited<ReturnType<typeof workspaces>>,
+  ): Promise<{ fixture: ComponentFixture<SheetPivotsPanelComponent>; el: HTMLElement; changed: ReturnType<typeof vi.fn> }> {
     const fixture = TestBed.createComponent(SheetPivotsPanelComponent);
     fixture.componentRef.setInput('workspace', ctx.pivots);
     fixture.componentRef.setInput('grid', ctx.grid);
@@ -122,7 +124,9 @@ describe('pivot and slicer panels', () => {
     fixture.detectChanges();
     expect(buttons().map(b => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'true']);
     expect(changed).toHaveBeenCalledTimes(2);
-    (Array.from(el.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Clear filter' && !b.disabled) as HTMLButtonElement).click();
+    (
+      Array.from(el.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Clear filter' && !b.disabled) as HTMLButtonElement
+    ).click();
     fixture.detectChanges();
     expect(buttons().every(b => b.getAttribute('aria-pressed') === 'true')).toBe(true);
     (Array.from(el.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Add slicer') as HTMLButtonElement).click();

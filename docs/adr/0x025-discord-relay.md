@@ -62,6 +62,7 @@ Nothing writes a separate "Discord version" of a reply.
   Everything else runs unasked: a thread's own channel, and a channel whose thread left the sandbox. A bound thread that cannot be read counts as sandboxed.
   A turn nobody can answer (a job, a webhook or relay run) is still offered the tool, and a call that would need approval is refused with the reason and the channel's name.
   The binding's `post_without_asking` ("Agents may post here without asking", off by default) lifts the rule for that channel, attended or not; it is about the channel, so unlike `allow_unrestricted` a move to another thread keeps it.
+  An approval is for the channel as it was shown. If the channel is disconnected, broken or moved to another thread while the card waits, the tool refuses. If that happens after the answer, while the reply is still being written, the reply is not posted: a move withdraws the posts the tool marked, except for a channel with `post_without_asking` on.
   The composer toggle is the owner's own action and is never gated. Slack and Buzz share the rule and the code (`internal/agent/relay_post_approval.go`).
 - The thread's Tools tab lists `post_to_discord` where the persona has a channel to post to (`GET /tools?chat_id=`), so it can be switched off per thread like any other tool.
 - Posts go out as the bot through the REST API with `allowed_mentions: {"parse": [], "replied_user": true}`: model output can never ping `@everyone`, roles or users.

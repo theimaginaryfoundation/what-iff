@@ -961,7 +961,9 @@ ${text}`
     this.pendingAttachments.update(current => current.filter(item => pendingAttachmentKey(item) !== key));
   }
 
-  async copyMessage(message: ChatMessage): Promise<void> {
+  async copyMessage(message: ChatMessage | Event): Promise<void> {
+    // Copying selected text fires the browser's own "copy" event, which reaches the same handler.
+    if (message instanceof Event) return;
     if (message.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID) return;
     const copied = await this.writeToClipboard(messageCopyText(message, this.session.getDisplayMessage(message)));
     this.setCopyFeedback(copied ? 'Message copied.' : 'Could not copy message.');

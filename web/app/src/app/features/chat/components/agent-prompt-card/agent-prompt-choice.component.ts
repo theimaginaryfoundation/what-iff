@@ -41,30 +41,56 @@ export interface PromptChoicePick {
       </span>
     </label>
   `,
-  styles: [`
-    :host { display: block; }
-    .choice {
-      border-radius: 0.5rem;
-      cursor: pointer;
-      display: flex;
-      gap: 0.625rem;
-      padding: 0.4375rem 0.5rem;
-      transition: background 120ms ease;
-    }
-    .choice:hover { background: color-mix(in srgb, var(--text-primary) 5%, transparent); }
-    .choice--on, .choice--on:hover { background: var(--accent-bg); }
-    .choice__control { align-items: center; display: inline-flex; height: 1.25rem; }
-    .choice__text { display: grid; gap: 0.0625rem; min-width: 0; }
-    .choice__label { color: var(--text-primary); font-size: 0.875rem; line-height: 1.25rem; overflow-wrap: anywhere; }
-    .choice__tag {
-      color: var(--accent);
-      font-size: 0.6875rem;
-      font-weight: 600;
-      margin-left: 0.25rem;
-      white-space: nowrap;
-    }
-    .choice__desc { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.125rem; }
-  `],
+  styles: [
+    `
+      :host {
+        display: block;
+      }
+      .choice {
+        border-radius: 0.5rem;
+        cursor: pointer;
+        display: flex;
+        gap: 0.625rem;
+        padding: 0.4375rem 0.5rem;
+        transition: background 120ms ease;
+      }
+      .choice:hover {
+        background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+      }
+      .choice--on,
+      .choice--on:hover {
+        background: var(--accent-bg);
+      }
+      .choice__control {
+        align-items: center;
+        display: inline-flex;
+        height: 1.25rem;
+      }
+      .choice__text {
+        display: grid;
+        gap: 0.0625rem;
+        min-width: 0;
+      }
+      .choice__label {
+        color: var(--text-primary);
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        overflow-wrap: anywhere;
+      }
+      .choice__tag {
+        color: var(--accent);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        margin-left: 0.25rem;
+        white-space: nowrap;
+      }
+      .choice__desc {
+        color: var(--text-muted);
+        font-size: 0.8125rem;
+        line-height: 1.125rem;
+      }
+    `,
+  ],
 })
 export class AgentPromptChoiceComponent {
   /** The radio group; ignored for a checkbox. */

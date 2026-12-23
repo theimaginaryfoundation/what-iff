@@ -129,7 +129,8 @@ export function sourceFields(table: readonly GridValue[][]): string[] {
   if (table.length < 2) throw new PivotSourceError('A pivot table needs a header row and at least one row of data.');
   const names = table[0].map(v => (v === null ? '' : String(v).trim()));
   if (names.some(n => !n)) throw new PivotSourceError('Every column of the source needs a name in its first row.');
-  if (new Set(names.map(n => n.toLowerCase())).size !== names.length) throw new PivotSourceError('The source has two columns with the same name.');
+  if (new Set(names.map(n => n.toLowerCase())).size !== names.length)
+    throw new PivotSourceError('The source has two columns with the same name.');
   return names;
 }
 
@@ -203,11 +204,18 @@ export function computePivot(config: PivotConfig, table: readonly GridValue[][])
   let firstHeaderRow: number;
   const captions = config.values.map(valueCaption);
   const caption = (v: number) => captions[v] ?? 'Values';
-  const slotHeader = (slot: { path: string[]; kind: PivotAxisItem['kind'] }, level: number, previous?: { path: string[]; kind: string }): GridValue => {
+  const slotHeader = (
+    slot: { path: string[]; kind: PivotAxisItem['kind'] },
+    level: number,
+    previous?: { path: string[]; kind: string },
+  ): GridValue => {
     if (slot.kind === 'grand') return level === 0 ? 'Grand Total' : null;
     if (slot.kind === 'subtotal') return level === slot.path.length - 1 ? `${slot.path[level]} Total` : null;
     if (level >= slot.path.length) return null;
-    const same = previous && previous.kind === 'item' && JSON.stringify(previous.path.slice(0, level + 1)) === JSON.stringify(slot.path.slice(0, level + 1));
+    const same =
+      previous &&
+      previous.kind === 'item' &&
+      JSON.stringify(previous.path.slice(0, level + 1)) === JSON.stringify(slot.path.slice(0, level + 1));
     return same ? null : slot.path[level];
   };
   if (!hasCols) {

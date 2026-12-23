@@ -10,7 +10,9 @@ import { PlanUpsell } from './plan-upsell';
   imports: [FormsModule, LockedModelsDirective],
   template: `
     <select [uiLockedModels]="models" [ngModel]="value()" (ngModelChange)="value.set($event)">
-      @for (m of models; track m.id) { <option [value]="m.id">{{ m.id }}</option> }
+      @for (m of models; track m.id) {
+        <option [value]="m.id">{{ m.id }}</option>
+      }
     </select>
   `,
 })
@@ -26,7 +28,12 @@ describe('LockedModelsDirective', () => {
     openPlans.mockReset();
     await TestBed.configureTestingModule({
       imports: [HostComponent],
-      providers: [{ provide: PlanUpsell, useValue: { openPlans, lockedModelNote: () => '', lockedOptionLabel: (label: string) => `${label} (upgrade)` } }],
+      providers: [
+        {
+          provide: PlanUpsell,
+          useValue: { openPlans, lockedModelNote: () => '', lockedOptionLabel: (label: string) => `${label} (upgrade)` },
+        },
+      ],
     }).compileComponents();
     const fixture = TestBed.createComponent(HostComponent);
     fixture.detectChanges();

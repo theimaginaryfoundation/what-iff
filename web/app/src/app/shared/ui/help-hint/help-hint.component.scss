@@ -17,10 +17,12 @@
   // Comfortable touch target around a 16px glyph.
   min-height: 1.75rem;
   min-width: 1.75rem;
-  transition: color 150ms ease, background-color 150ms ease;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease;
 
   &:hover,
-  &[aria-expanded='true'] {
+  &[aria-expanded="true"] {
     background: var(--color-surface-elevated);
     color: var(--color-accent);
   }

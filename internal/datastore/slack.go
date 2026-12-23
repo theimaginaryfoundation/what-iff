@@ -334,7 +334,8 @@ func (d *Datastore) GetSlackBinding(ctx context.Context, userID, id uuid.UUID) (
 // UpdateSlackBinding changes one of the user's bindings. Moving it to another chat checks that
 // chat is the user's.
 func (d *Datastore) UpdateSlackBinding(ctx context.Context, userID, id uuid.UUID, p models.SlackBindingPatch) (*models.SlackBinding, error) {
-	if _, err := d.GetSlackBinding(ctx, userID, id); err != nil {
+	current, err := d.GetSlackBinding(ctx, userID, id)
+	if err != nil {
 		return nil, err
 	}
 	if p.ChatID != nil {
@@ -343,6 +344,11 @@ func (d *Datastore) UpdateSlackBinding(ctx context.Context, userID, id uuid.UUID
 		}
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
+		}
+		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
+			if err := d.dropToolSlackPendingPosts(ctx, id, *p.ChatID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return d.patchSlackBinding(ctx, id, p)
@@ -725,6 +731,24 @@ func (d *Datastore) ClearSlackPendingPost(ctx context.Context, userID, bindingID
 		Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("clear slack pending post: %w", err)
+	}
+	return nil
+}
+
+// dropToolSlackPendingPosts withdraws the posts post_to_slack marked for a binding that is moving to
+// the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
+// channel belongs to, so what was allowed for the old thread does not carry over. A post from
+// newChatID itself needs none and stays, as do the owner's own composer requests.
+func (d *Datastore) dropToolSlackPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
+	_, err := d.dbClient.SlackPendingPost.Delete().
+		Where(
+			slackpendingpost.SourceEQ(slackpendingpost.SourceTool),
+			slackpendingpost.ChatIDNEQ(newChatID),
+			slackpendingpost.HasBindingWith(slackbinding.ID(bindingID)),
+		).
+		Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("drop slack pending posts: %w", err)
 	}
 	return nil
 }

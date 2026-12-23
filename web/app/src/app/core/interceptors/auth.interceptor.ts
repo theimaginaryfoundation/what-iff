@@ -39,24 +39,25 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       let authReq: HttpRequest<unknown> = req;
       if (accessToken && !req.url.includes('/user/login') && !req.url.includes('/user/register')) {
         authReq = req.clone({
-          headers: req.headers.set('Authorization', `Bearer ${accessToken}`)
+          headers: req.headers.set('Authorization', `Bearer ${accessToken}`),
         });
       }
 
       return authReq;
-    })()
+    })(),
   ).pipe(
     switchMap((authReq: HttpRequest<unknown>) => next(authReq)),
     catchError((error: HttpErrorResponse) => {
       // If we get a 401 error and it's not a login/register request, try to refresh the token
-      if (error.status === 401 &&
-          !req.url.includes('/user/login') &&
-          !req.url.includes('/user/register') &&
-          !req.url.includes('/user/refresh')) {
-
+      if (
+        error.status === 401 &&
+        !req.url.includes('/user/login') &&
+        !req.url.includes('/user/register') &&
+        !req.url.includes('/user/refresh')
+      ) {
         if (authService.hasExternalSession()) {
           return from(externalAuth.fetchSession(true)).pipe(
-            switchMap((tokens) => {
+            switchMap(tokens => {
               authService.syncExternalTokens(tokens, 'after 401 refresh');
               const newToken = authService.getAccessToken();
 
@@ -65,14 +66,14 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               }
 
               const retryReq = req.clone({
-                headers: req.headers.set('Authorization', `Bearer ${newToken}`)
+                headers: req.headers.set('Authorization', `Bearer ${newToken}`),
               });
               return next(retryReq);
             }),
             catchError(() => {
               void authService.logoutExternal();
               return throwError(() => error);
-            })
+            }),
           );
         }
 
@@ -81,7 +82,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             // Retry the original request with the new token
             const newToken = authService.getAccessToken();
             const retryReq = req.clone({
-              headers: req.headers.set('Authorization', `Bearer ${newToken}`)
+              headers: req.headers.set('Authorization', `Bearer ${newToken}`),
             });
             return next(retryReq);
           }),
@@ -89,11 +90,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             // If refresh fails, logout and return the error
             authService.logout();
             return throwError(() => error);
-          })
+          }),
         );
       }
 
       return throwError(() => error);
-    })
+    }),
   );
 };

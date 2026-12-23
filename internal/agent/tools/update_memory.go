@@ -147,7 +147,11 @@ func (t *UpdateMemoryTool) Update(ctx context.Context, chat *models.Chat, extern
 		return fail("the new content is the same as the memory's; nothing to update")
 	}
 
-	updated, err := t.store.UpdateMemory(ctx, chat.UserID, id, models.MemoryPatch{Content: &content})
+	updated, err := t.store.UpdateMemory(ctx, chat.UserID, id, models.MemoryPatch{Content: &content, UnlessStarred: true})
+	if errors.Is(err, datastore.ErrMemoryStarred) {
+		// Starred between the check above and the write.
+		return fail(fmt.Sprintf("memory %s cannot be updated: %s", id, memoryStarredReason))
+	}
 	if err != nil {
 		t.logger.Error("update_memory failed", zap.String("user_id", chat.UserID.String()), zap.String("memory_id", id.String()), zap.Error(err))
 		return fail("could not update the memory; try again")
@@ -169,6 +173,8 @@ func (t *UpdateMemoryTool) Update(ctx context.Context, chat *models.Chat, extern
 	return out, &MemoryUpdate{MemoryID: id, Before: mem.Content, After: updated.Content, Reason: strings.TrimSpace(a.Reason)}, err
 }
 
+const memoryStarredReason = "the user starred it; only they change it, in Memories"
+
 // memoryNotUpdatable is why a memory's own state forbids an agent correction, or "": the same
 // states datastore.ArchiveMemory refuses.
 func memoryNotUpdatable(mem *models.Memory) string {
@@ -178,7 +184,7 @@ func memoryNotUpdatable(mem *models.Memory) string {
 	case memoryScopeOf(mem) == memoryScopeSummary:
 		return "it is a conversation's checkpoint summary, which checkpoints rewrite"
 	case mem.Starred:
-		return "the user starred it; only they change it, in Memories"
+		return memoryStarredReason
 	}
 	return ""
 }

@@ -329,7 +329,7 @@ func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs)
 	// row, so look for it by name among the turn's pending files first. Generated names are unique,
 	// and when a stored file shares the name the one the model just made is the one it means.
 	if pending := pendingTurnFile(ctx, target); pending != nil {
-		return t.fetchPendingTurnFile(pending)
+		return t.fetchPendingTurnFile(ctx, pending)
 	}
 
 	// Filename match — exact only, to avoid the fuzzy filter resolving to the wrong file.
@@ -421,13 +421,14 @@ func (t *RecallTool) fetchSummary(ctx context.Context, chat *models.Chat, chatID
 
 // fetchFile resolves fetch mode for a resolved file attachment. Images are attached directly to
 // the model's context (see fetchImage) instead of being chunked; a text file with no chunks (an
-// agent file, or one whose chunking has not finished) is read straight from the object store; every
-// other file returns paginated text chunks as before.
+// agent file, or one whose chunking has not finished) is read straight from the object store, and so
+// is a document uploaded before documents were indexed; every other file returns paginated text
+// chunks as before.
 func (t *RecallTool) fetchFile(ctx context.Context, userID uuid.UUID, fa *models.FileAttachment, token string, maxChunks int) (string, []*models.Memory, []*models.FileAttachment, error) {
 	if strings.HasPrefix(fa.FileType, models.ImageMIMEPrefix) {
 		return t.fetchImage(ctx, userID, fa)
 	}
-	if !fa.Chunked() && ReadableAsText(fa) {
+	if _, document := documentKind(fa); !fa.Chunked() && (document || ReadableAsText(fa)) {
 		return t.fetchUnchunkedText(ctx, fa)
 	}
 	return t.fetchFileChunks(ctx, fa.ID, fa.Name, token, maxChunks)
@@ -439,24 +440,34 @@ const recallUnchunkedMaxChars = 24000
 // fetchUnchunkedText returns a text file's text from the object store, for files that have no
 // chunks to page through (agent files are never chunked, ADR 0x034).
 func (t *RecallTool) fetchUnchunkedText(ctx context.Context, fa *models.FileAttachment) (string, []*models.Memory, []*models.FileAttachment, error) {
-	var text string
+	var text, note string
 	if t.fileStore != nil {
 		var err error
-		if text, err = ReadFileText(ctx, t.logger, t.fileStore, fa); err != nil {
+		if _, document := documentKind(fa); document {
+			text, note, err = ReadDocumentText(ctx, t.fileStore, fa)
+			if msg, ok := AsFileRefusal(err); ok {
+				note = msg
+			}
+		} else {
+			text, err = ReadFileText(ctx, t.logger, t.fileStore, fa)
+		}
+		if err != nil {
 			t.logger.Warn("find_context: unchunked file read failed", zap.String("file_attachment_id", fa.ID.String()), zap.Error(err))
 		}
+	}
+	if text == "" && note != "" {
+		return t.ok(recallResult{Mode: recallModeFetch, Note: note}, nil, nil)
 	}
 	if text == "" {
 		return t.ok(recallResult{Mode: recallModeFetch, Note: fmt.Sprintf("Found %q but it is empty or could not be loaded.", fa.Name)}, nil, nil)
 	}
-	note := ""
 	if len(text) > recallUnchunkedMaxChars {
 		cut := recallUnchunkedMaxChars
 		for cut > 0 && !utf8.RuneStart(text[cut]) {
 			cut--
 		}
 		text = text[:cut]
-		note = fmt.Sprintf("Showing the start of %q; read the rest with agent_file_read (action \"read\").", fa.Name)
+		note = strings.TrimSpace(note + fmt.Sprintf(" Showing the start of %q; read the rest with agent_file_read (action \"read\").", fa.Name))
 	}
 	return t.ok(recallResult{
 		Mode:   recallModeFetch,

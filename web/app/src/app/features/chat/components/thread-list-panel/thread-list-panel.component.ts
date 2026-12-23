@@ -31,7 +31,15 @@ type ThreadListTab = ThreadListScope;
 @Component({
   selector: 'app-thread-list-panel',
   standalone: true,
-  imports: [BulkActionBarComponent, DataTableComponent, HelpHintComponent, ModalComponent, StarIconComponent, ThreadRowComponent, TooltipDirective],
+  imports: [
+    BulkActionBarComponent,
+    DataTableComponent,
+    HelpHintComponent,
+    ModalComponent,
+    StarIconComponent,
+    ThreadRowComponent,
+    TooltipDirective,
+  ],
   template: `
     <aside class="panel" aria-label="Threads">
       <header class="panel__header">
@@ -40,14 +48,23 @@ type ThreadListTab = ThreadListScope;
           <h2 class="panel__title">
             Thread Manager
             <ui-help-hint label="What is the Thread Manager?" heading="Thread Manager">
-              Search, filter, star, tag, archive and delete your threads. Archived threads are read-only until you
-              restore them.
+              Search, filter, star, tag, archive and delete your threads. Archived threads are read-only until you restore them.
             </ui-help-hint>
           </h2>
           <div class="panel__title-actions">
             <button type="button" class="panel__back-btn" (click)="goBack()" aria-label="Go back">
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="8,2 4,6.5 8,11"/>
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 13 13"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="8,2 4,6.5 8,11" />
               </svg>
               <span class="panel__back-label">Back</span>
             </button>
@@ -60,9 +77,19 @@ type ThreadListTab = ThreadListScope;
               [disabled]="markingAllRead() || threads.unreadThreadCount() === 0"
               (click)="markAllRead()"
             >
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="1.5,7.5 4,10 9,4"/>
-                <polyline points="6.5,9 7.5,10 12.5,4"/>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 14 14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="1.5,7.5 4,10 9,4" />
+                <polyline points="6.5,9 7.5,10 12.5,4" />
               </svg>
               <span class="panel__mark-read-label">Mark all read</span>
             </button>
@@ -74,10 +101,20 @@ type ThreadListTab = ThreadListScope;
               placement="left"
               (click)="navigateToData()"
             >
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="2,10 2,12 12,12 12,10"/>
-                <line x1="7" y1="2" x2="7" y2="9"/>
-                <polyline points="4,6 7,9 10,6"/>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 14 14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="2,10 2,12 12,12 12,10" />
+                <line x1="7" y1="2" x2="7" y2="9" />
+                <polyline points="4,6 7,9 10,6" />
               </svg>
               Import
             </button>
@@ -118,15 +155,17 @@ type ThreadListTab = ThreadListScope;
             </button>
           </div>
 
-          <div
-            class="panel__search"
-            (click)="searchInput.focus()"
-            (focusout)="closeTagDropdownSoon()"
-          >
+          <div class="panel__search" (click)="searchInput.focus()" (focusout)="closeTagDropdownSoon()">
             @for (tag of selectedTagFilters(); track tag) {
               <span class="panel__tag-chip">
                 {{ tag }}
-                <button type="button" (click)="removeTagFilter(tag); $event.stopPropagation()" [attr.aria-label]="'Remove tag filter ' + tag">×</button>
+                <button
+                  type="button"
+                  (click)="removeTagFilter(tag); $event.stopPropagation()"
+                  [attr.aria-label]="'Remove tag filter ' + tag"
+                >
+                  ×
+                </button>
               </span>
             }
             <input
@@ -162,9 +201,7 @@ type ThreadListTab = ThreadListScope;
       <p class="panel__sr-only" role="status" aria-live="polite">{{ markAllReadStatus() }}</p>
 
       @if (threads.listTruncated()) {
-        <p class="panel__truncate-hint" role="status">
-          Showing the most recent threads (list capped for performance).
-        </p>
+        <p class="panel__truncate-hint" role="status">Showing the most recent threads (list capped for performance).</p>
       }
 
       @if (threads.selectedCount() > 0) {
@@ -303,10 +340,7 @@ type ThreadListTab = ThreadListScope;
         <p class="thread-tag-edit__hint">
           Add up to {{ maxThreadTags }} tags, {{ maxThreadTagLength }} characters each. Press Enter, comma, or Space to add multiple tags.
         </p>
-        <div
-          class="thread-tag-edit__field"
-          (click)="tagEditInput.focus()"
-        >
+        <div class="thread-tag-edit__field" (click)="tagEditInput.focus()">
           @for (tag of tagEditChips(); track $index) {
             <span class="thread-tag-edit__chip">
               {{ tag }}
@@ -315,7 +349,9 @@ type ThreadListTab = ThreadListScope;
                 class="thread-tag-edit__chip-remove"
                 [attr.aria-label]="'Remove tag ' + tag"
                 (click)="removeTagChip($index); $event.stopPropagation()"
-              >×</button>
+              >
+                ×
+              </button>
             </span>
           }
           <input
@@ -356,525 +392,530 @@ type ThreadListTab = ThreadListScope;
       </ul>
 
       <div modal-footer class="thread-tag-edit__footer">
-        <button type="button" class="thread-tag-edit__btn thread-tag-edit__btn--ghost" (click)="closeBulkPersonalityPicker()">Cancel</button>
+        <button type="button" class="thread-tag-edit__btn thread-tag-edit__btn--ghost" (click)="closeBulkPersonalityPicker()">
+          Cancel
+        </button>
       </div>
     </ui-modal>
-
   `,
-  styles: [`
-    .panel {
-      background: var(--color-surface-base);
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      min-height: 0;
-    }
-
-    .panel__header {
-      border-bottom: 1px solid var(--color-border-base);
-      display: flex;
-      flex-direction: column;
-      gap: 0.625rem;
-      padding: 0.875rem 1.25rem 0.75rem;
-    }
-
-    .panel__title-row {
-      align-items: center;
-      display: grid;
-      grid-template-columns: 1fr auto 1fr;
-    }
-
-    .panel__title-spacer {
-      /* balances the right-side actions so h2 stays centered */
-    }
-
-    .panel__title-row h2 {
-      text-align: center;
-    }
-
-    .panel__title {
-      align-items: center;
-      display: inline-flex;
-      gap: 0.25rem;
-      justify-content: center;
-    }
-
-    .panel__title-actions {
-      align-items: center;
-      display: flex;
-      gap: 6px;
-      justify-content: flex-end;
-    }
-
-    .panel__back-btn,
-    .panel__mark-read-btn,
-    .panel__import-btn {
-      align-items: center;
-      background: transparent;
-      border: 1px solid var(--color-border-base);
-      border-radius: 6px;
-      color: var(--color-text-secondary);
-      cursor: pointer;
-      display: inline-flex;
-      font-size: 0.75rem;
-      font-weight: 500;
-      gap: 4px;
-      padding: 3px 10px 3px 7px;
-      transition: color 0.15s, border-color 0.15s;
-
-      &:hover {
-        border-color: var(--color-accent);
-        color: var(--color-accent);
-      }
-    }
-
-    .panel__mark-read-btn:disabled {
-      cursor: default;
-      opacity: 0.5;
-
-      &:hover {
-        border-color: var(--color-border-base);
-        color: var(--color-text-secondary);
-      }
-    }
-
-    .panel__notice {
-      align-items: center;
-      border-bottom: 1px solid var(--color-border-base);
-      display: flex;
-      font-size: 0.8125rem;
-      gap: 0.5rem;
-      justify-content: center;
-      padding: 0.5rem 1.25rem;
-
-      button {
-        background: transparent;
-        border: 1px solid currentColor;
-        border-radius: 6px;
-        color: inherit;
-        cursor: pointer;
-        font-size: 0.75rem;
-        padding: 1px 8px;
-      }
-    }
-
-    .panel__notice--error {
-      color: var(--color-danger, #c0392b);
-    }
-
-    .panel__truncate-hint {
-      background: var(--color-surface-elevated, var(--color-surface-base));
-      border-bottom: 1px solid var(--color-border-base);
-      color: var(--color-text-muted);
-      font-size: 0.8125rem;
-      margin: 0;
-      padding: 0.5rem 1.25rem;
-      text-align: center;
-    }
-
-    h2 {
-      color: var(--color-text-primary);
-      font-size: 1.125rem;
-      font-weight: 700;
-      margin: 0;
-      text-align: center;
-    }
-
-    .panel__job-col {
-      min-width: 11rem;
-    }
-
-    .bulk-personality-picker {
-      list-style: none;
-      margin: 0;
-      max-height: 16rem;
-      overflow: auto;
-      padding: 0;
-    }
-
-    .bulk-personality-picker button {
-      background: transparent;
-      border: 0;
-      border-radius: 0.375rem;
-      color: var(--color-text-primary);
-      cursor: pointer;
-      display: block;
-      font-size: 0.875rem;
-      padding: 0.5rem 0.75rem;
-      text-align: left;
-      width: 100%;
-    }
-
-    .bulk-personality-picker button:hover,
-    .bulk-personality-picker button:focus-visible {
-      background: var(--color-surface-muted);
-    }
-
-    .bulk-personality-picker__empty {
-      color: var(--color-text-muted);
-      font-size: 0.8125rem;
-      padding: 0.5rem 0.75rem;
-    }
-
-    .panel__toolbar {
-      align-items: center;
-      --panel-toolbar-control-height: 2.125rem;
-      display: flex;
-      gap: 0.75rem;
-      min-width: 0;
-    }
-
-    .panel__tabs {
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.375rem;
-      display: flex;
-      flex-shrink: 0;
-      height: var(--panel-toolbar-control-height);
-      min-height: var(--panel-toolbar-control-height);
-      overflow: hidden;
-    }
-
-    .panel__tabs button {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      display: inline-flex;
-      font-size: 0.68rem;
-      font-weight: 600;
-      height: var(--panel-toolbar-control-height);
-      line-height: 1;
-      padding: 0 0.875rem;
-    }
-
-    .panel__tabs .panel__tab--active {
-      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      color: var(--color-accent);
-    }
-
-    .panel__search {
-      align-items: center;
-      background: var(--color-surface-muted);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.4375rem;
-      cursor: text;
-      display: flex;
-      flex: 1;
-      flex-wrap: wrap;
-      gap: 0.25rem;
-      min-height: var(--panel-toolbar-control-height);
-      min-width: 0;
-      padding: 0.25rem 0.5rem;
-      position: relative;
-    }
-
-    .panel__search input {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-primary);
-      flex: 1;
-      font-size: 0.75rem;
-      min-width: 6.25rem;
-      outline: 0;
-      padding: 0.125rem 0;
-    }
-
-    .panel__tag-chip {
-      align-items: center;
-      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      border: 1px solid var(--color-accent);
-      border-radius: 999px;
-      color: var(--color-accent);
-      display: flex;
-      flex-shrink: 0;
-      font-size: 0.625rem;
-      font-weight: 700;
-      gap: 0.125rem;
-      padding: 0.0625rem 0.25rem 0.0625rem 0.5rem;
-    }
-
-    .panel__tag-chip button {
-      background: transparent;
-      border: 0;
-      color: inherit;
-      cursor: pointer;
-      font-size: 0.75rem;
-      opacity: 0.75;
-      padding: 0 0.125rem;
-    }
-
-    .panel__tag-dropdown {
-      background: var(--color-surface-elevated);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, black 18%, transparent);
-      left: 0;
-      overflow: hidden;
-      position: absolute;
-      right: 0;
-      top: calc(100% + 0.25rem);
-      z-index: 10;
-    }
-
-    .panel__tag-dropdown button {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-primary);
-      cursor: pointer;
-      display: flex;
-      padding: 0.45rem 0.75rem;
-      text-align: left;
-      width: 100%;
-    }
-
-    .panel__tag-dropdown button:hover,
-    .panel__tag-dropdown button:focus-visible {
-      background: var(--color-surface-muted);
-    }
-
-    .panel__tag-dropdown span {
-      background: var(--color-surface-muted);
-      border-radius: 999px;
-      color: var(--color-text-secondary);
-      font-size: 0.625rem;
-      font-weight: 600;
-      padding: 0.125rem 0.45rem;
-    }
-
-    .panel__body {
-      flex: 1;
-      min-height: 0;
-      overflow: auto;
-      padding: 1.25rem;
-    }
-
-    .panel__table {
-      --ui-data-table-min-width: 52rem;
-    }
-
-    .panel__sort-btn--active {
-      color: var(--color-text-primary);
-    }
-
-    .panel__sort-indicator {
-      display: inline-block;
-      font-size: 0.75em;
-      opacity: 0.45;
-      text-align: center;
-      width: 0.8em;
-    }
-
-    .panel__sort-btn--active .panel__sort-indicator {
-      color: var(--color-accent);
-      opacity: 1;
-    }
-
-    /* The starred filter is an on/off toggle (pill like the row star buttons), not a sort header. */
-    .panel__starred-filter {
-      border: 1px solid var(--color-border-base);
-      border-radius: 999px;
-      padding: 0.15rem 0.5rem;
-    }
-
-    .panel__starred-filter:hover {
-      border-color: var(--color-text-muted);
-    }
-
-    .panel__starred-filter--on,
-    .panel__starred-filter--on:hover {
-      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-
-    .panel__delete-col {
-      padding-inline: 0.375rem;
-      width: 2.75rem;
-    }
-
-    .panel__sr-only {
-      border: 0;
-      clip: rect(0, 0, 0, 0);
-      height: 1px;
-      margin: -1px;
-      overflow: hidden;
-      padding: 0;
-      position: absolute;
-      white-space: nowrap;
-      width: 1px;
-    }
-
-    @media (max-width: 1023px) {
-      .panel__body {
-        padding: 0.875rem;
-      }
-
-      .panel__toolbar {
-        align-items: stretch;
+  styles: [
+    `
+      .panel {
+        background: var(--color-surface-base);
+        display: flex;
         flex-direction: column;
+        height: 100%;
+        min-height: 0;
       }
 
-      .panel__tabs,
-      .panel__search {
+      .panel__header {
+        border-bottom: 1px solid var(--color-border-base);
+        display: flex;
+        flex-direction: column;
+        gap: 0.625rem;
+        padding: 0.875rem 1.25rem 0.75rem;
+      }
+
+      .panel__title-row {
+        align-items: center;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+      }
+
+      .panel__title-spacer {
+        /* balances the right-side actions so h2 stays centered */
+      }
+
+      .panel__title-row h2 {
+        text-align: center;
+      }
+
+      .panel__title {
+        align-items: center;
+        display: inline-flex;
+        gap: 0.25rem;
+        justify-content: center;
+      }
+
+      .panel__title-actions {
+        align-items: center;
+        display: flex;
+        gap: 6px;
+        justify-content: flex-end;
+      }
+
+      .panel__back-btn,
+      .panel__mark-read-btn,
+      .panel__import-btn {
+        align-items: center;
+        background: transparent;
+        border: 1px solid var(--color-border-base);
+        border-radius: 6px;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 0.75rem;
+        font-weight: 500;
+        gap: 4px;
+        padding: 3px 10px 3px 7px;
+        transition:
+          color 0.15s,
+          border-color 0.15s;
+
+        &:hover {
+          border-color: var(--color-accent);
+          color: var(--color-accent);
+        }
+      }
+
+      .panel__mark-read-btn:disabled {
+        cursor: default;
+        opacity: 0.5;
+
+        &:hover {
+          border-color: var(--color-border-base);
+          color: var(--color-text-secondary);
+        }
+      }
+
+      .panel__notice {
+        align-items: center;
+        border-bottom: 1px solid var(--color-border-base);
+        display: flex;
+        font-size: 0.8125rem;
+        gap: 0.5rem;
+        justify-content: center;
+        padding: 0.5rem 1.25rem;
+
+        button {
+          background: transparent;
+          border: 1px solid currentColor;
+          border-radius: 6px;
+          color: inherit;
+          cursor: pointer;
+          font-size: 0.75rem;
+          padding: 1px 8px;
+        }
+      }
+
+      .panel__notice--error {
+        color: var(--color-danger, #c0392b);
+      }
+
+      .panel__truncate-hint {
+        background: var(--color-surface-elevated, var(--color-surface-base));
+        border-bottom: 1px solid var(--color-border-base);
+        color: var(--color-text-muted);
+        font-size: 0.8125rem;
+        margin: 0;
+        padding: 0.5rem 1.25rem;
+        text-align: center;
+      }
+
+      h2 {
+        color: var(--color-text-primary);
+        font-size: 1.125rem;
+        font-weight: 700;
+        margin: 0;
+        text-align: center;
+      }
+
+      .panel__job-col {
+        min-width: 11rem;
+      }
+
+      .bulk-personality-picker {
+        list-style: none;
+        margin: 0;
+        max-height: 16rem;
+        overflow: auto;
+        padding: 0;
+      }
+
+      .bulk-personality-picker button {
+        background: transparent;
+        border: 0;
+        border-radius: 0.375rem;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        display: block;
+        font-size: 0.875rem;
+        padding: 0.5rem 0.75rem;
+        text-align: left;
         width: 100%;
       }
 
-      .panel__search input {
-        font-size: 1rem;
+      .bulk-personality-picker button:hover,
+      .bulk-personality-picker button:focus-visible {
+        background: var(--color-surface-muted);
       }
-    }
 
-    @media (max-width: 767px) {
-      .panel__header {
-        padding-inline: 0.875rem;
+      .bulk-personality-picker__empty {
+        color: var(--color-text-muted);
+        font-size: 0.8125rem;
+        padding: 0.5rem 0.75rem;
+      }
+
+      .panel__toolbar {
+        align-items: center;
+        --panel-toolbar-control-height: 2.125rem;
+        display: flex;
+        gap: 0.75rem;
+        min-width: 0;
+      }
+
+      .panel__tabs {
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.375rem;
+        display: flex;
+        flex-shrink: 0;
+        height: var(--panel-toolbar-control-height);
+        min-height: var(--panel-toolbar-control-height);
+        overflow: hidden;
+      }
+
+      .panel__tabs button {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 0.68rem;
+        font-weight: 600;
+        height: var(--panel-toolbar-control-height);
+        line-height: 1;
+        padding: 0 0.875rem;
+      }
+
+      .panel__tabs .panel__tab--active {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+        color: var(--color-accent);
+      }
+
+      .panel__search {
+        align-items: center;
+        background: var(--color-surface-muted);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.4375rem;
+        cursor: text;
+        display: flex;
+        flex: 1;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+        min-height: var(--panel-toolbar-control-height);
+        min-width: 0;
+        padding: 0.25rem 0.5rem;
+        position: relative;
+      }
+
+      .panel__search input {
+        background: transparent;
+        border: 0;
+        color: var(--color-text-primary);
+        flex: 1;
+        font-size: 0.75rem;
+        min-width: 6.25rem;
+        outline: 0;
+        padding: 0.125rem 0;
+      }
+
+      .panel__tag-chip {
+        align-items: center;
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+        border: 1px solid var(--color-accent);
+        border-radius: 999px;
+        color: var(--color-accent);
+        display: flex;
+        flex-shrink: 0;
+        font-size: 0.625rem;
+        font-weight: 700;
+        gap: 0.125rem;
+        padding: 0.0625rem 0.25rem 0.0625rem 0.5rem;
+      }
+
+      .panel__tag-chip button {
+        background: transparent;
+        border: 0;
+        color: inherit;
+        cursor: pointer;
+        font-size: 0.75rem;
+        opacity: 0.75;
+        padding: 0 0.125rem;
+      }
+
+      .panel__tag-dropdown {
+        background: var(--color-surface-elevated);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, black 18%, transparent);
+        left: 0;
+        overflow: hidden;
+        position: absolute;
+        right: 0;
+        top: calc(100% + 0.25rem);
+        z-index: 10;
+      }
+
+      .panel__tag-dropdown button {
+        background: transparent;
+        border: 0;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        display: flex;
+        padding: 0.45rem 0.75rem;
+        text-align: left;
+        width: 100%;
+      }
+
+      .panel__tag-dropdown button:hover,
+      .panel__tag-dropdown button:focus-visible {
+        background: var(--color-surface-muted);
+      }
+
+      .panel__tag-dropdown span {
+        background: var(--color-surface-muted);
+        border-radius: 999px;
+        color: var(--color-text-secondary);
+        font-size: 0.625rem;
+        font-weight: 600;
+        padding: 0.125rem 0.45rem;
       }
 
       .panel__body {
-        padding: 0.75rem;
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 1.25rem;
       }
 
-      /* Matches the cells thread-row hides at this width. */
-      .panel__created-col,
-      .panel__tags-col {
-        display: none;
+      .panel__table {
+        --ui-data-table-min-width: 52rem;
       }
 
-      .panel__import-btn,
-      .panel__mark-read-label {
-        display: none;
+      .panel__sort-btn--active {
+        color: var(--color-text-primary);
       }
 
-      .panel__back-btn .panel__back-label {
-        display: none;
+      .panel__sort-indicator {
+        display: inline-block;
+        font-size: 0.75em;
+        opacity: 0.45;
+        text-align: center;
+        width: 0.8em;
       }
 
-      .panel__back-btn {
-        padding: 3px 7px;
+      .panel__sort-btn--active .panel__sort-indicator {
+        color: var(--color-accent);
+        opacity: 1;
       }
-    }
 
-    :host ::ng-deep .ui-modal__header {
-      align-items: flex-start;
-    }
+      /* The starred filter is an on/off toggle (pill like the row star buttons), not a sort header. */
+      .panel__starred-filter {
+        border: 1px solid var(--color-border-base);
+        border-radius: 999px;
+        padding: 0.15rem 0.5rem;
+      }
 
-    .thread-tag-edit__header {
-      flex: 1;
-      min-width: 0;
-      text-align: left;
-    }
+      .panel__starred-filter:hover {
+        border-color: var(--color-text-muted);
+      }
 
-    .thread-tag-edit__title {
-      color: var(--color-text-primary);
-      font-size: 1rem;
-      font-weight: 700;
-      margin: 0;
-      text-align: left;
-      width: 100%;
-    }
+      .panel__starred-filter--on,
+      .panel__starred-filter--on:hover {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+        border-color: var(--color-accent);
+        color: var(--color-accent);
+      }
 
-    .thread-tag-edit__subtitle {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      margin: 0.25rem 0 0;
-    }
+      .panel__delete-col {
+        padding-inline: 0.375rem;
+        width: 2.75rem;
+      }
 
-    .thread-tag-edit {
-      display: flex;
-      flex-direction: column;
-      gap: 0.75rem;
-    }
+      .panel__sr-only {
+        border: 0;
+        clip: rect(0, 0, 0, 0);
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        padding: 0;
+        position: absolute;
+        white-space: nowrap;
+        width: 1px;
+      }
 
-    .thread-tag-edit__hint {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      margin: 0;
-    }
+      @media (max-width: 1023px) {
+        .panel__body {
+          padding: 0.875rem;
+        }
 
-    .thread-tag-edit__error {
-      color: var(--color-danger);
-      font-size: 0.8125rem;
-      margin: 0;
-    }
+        .panel__toolbar {
+          align-items: stretch;
+          flex-direction: column;
+        }
 
-    .thread-tag-edit__field {
-      align-items: center;
-      background: var(--color-surface-muted);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.375rem;
-      min-height: 2.5rem;
-      padding: 0.375rem 0.5rem;
-    }
+        .panel__tabs,
+        .panel__search {
+          width: 100%;
+        }
 
-    .thread-tag-edit__chip {
-      align-items: center;
-      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      border: 1px solid var(--color-accent);
-      border-radius: 999px;
-      color: var(--color-accent);
-      display: inline-flex;
-      font-size: 0.75rem;
-      font-weight: 600;
-      gap: 0.125rem;
-      max-width: 100%;
-      padding: 0.125rem 0.25rem 0.125rem 0.5rem;
-    }
+        .panel__search input {
+          font-size: 1rem;
+        }
+      }
 
-    .thread-tag-edit__chip-remove {
-      background: transparent;
-      border: 0;
-      color: inherit;
-      cursor: pointer;
-      font-size: 0.875rem;
-      line-height: 1;
-      opacity: 0.75;
-      padding: 0 0.125rem;
-    }
+      @media (max-width: 767px) {
+        .panel__header {
+          padding-inline: 0.875rem;
+        }
 
-    .thread-tag-edit__chip-remove:hover {
-      opacity: 1;
-    }
+        .panel__body {
+          padding: 0.75rem;
+        }
 
-    .thread-tag-edit__input {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-primary);
-      flex: 1;
-      font-size: 0.8125rem;
-      min-width: 8rem;
-      outline: 0;
-      padding: 0.25rem 0.125rem;
-    }
+        /* Matches the cells thread-row hides at this width. */
+        .panel__created-col,
+        .panel__tags-col {
+          display: none;
+        }
 
-    .thread-tag-edit__footer {
-      display: flex;
-      gap: 0.5rem;
-      justify-content: flex-end;
-    }
+        .panel__import-btn,
+        .panel__mark-read-label {
+          display: none;
+        }
 
-    .thread-tag-edit__btn {
-      border-radius: 0.5rem;
-      cursor: pointer;
-      font-size: 0.8125rem;
-      font-weight: 600;
-      padding: 0.4375rem 1rem;
-    }
+        .panel__back-btn .panel__back-label {
+          display: none;
+        }
 
-    .thread-tag-edit__btn--ghost {
-      background: transparent;
-      border: 1px solid var(--color-border-base);
-      color: var(--color-text-primary);
-    }
+        .panel__back-btn {
+          padding: 3px 7px;
+        }
+      }
 
-    .thread-tag-edit__btn--primary {
-      background: var(--color-accent);
-      border: 0;
-      color: #fff;
-    }
-  `],
+      :host ::ng-deep .ui-modal__header {
+        align-items: flex-start;
+      }
+
+      .thread-tag-edit__header {
+        flex: 1;
+        min-width: 0;
+        text-align: left;
+      }
+
+      .thread-tag-edit__title {
+        color: var(--color-text-primary);
+        font-size: 1rem;
+        font-weight: 700;
+        margin: 0;
+        text-align: left;
+        width: 100%;
+      }
+
+      .thread-tag-edit__subtitle {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        margin: 0.25rem 0 0;
+      }
+
+      .thread-tag-edit {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+
+      .thread-tag-edit__hint {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        margin: 0;
+      }
+
+      .thread-tag-edit__error {
+        color: var(--color-danger);
+        font-size: 0.8125rem;
+        margin: 0;
+      }
+
+      .thread-tag-edit__field {
+        align-items: center;
+        background: var(--color-surface-muted);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.375rem;
+        min-height: 2.5rem;
+        padding: 0.375rem 0.5rem;
+      }
+
+      .thread-tag-edit__chip {
+        align-items: center;
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+        border: 1px solid var(--color-accent);
+        border-radius: 999px;
+        color: var(--color-accent);
+        display: inline-flex;
+        font-size: 0.75rem;
+        font-weight: 600;
+        gap: 0.125rem;
+        max-width: 100%;
+        padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+      }
+
+      .thread-tag-edit__chip-remove {
+        background: transparent;
+        border: 0;
+        color: inherit;
+        cursor: pointer;
+        font-size: 0.875rem;
+        line-height: 1;
+        opacity: 0.75;
+        padding: 0 0.125rem;
+      }
+
+      .thread-tag-edit__chip-remove:hover {
+        opacity: 1;
+      }
+
+      .thread-tag-edit__input {
+        background: transparent;
+        border: 0;
+        color: var(--color-text-primary);
+        flex: 1;
+        font-size: 0.8125rem;
+        min-width: 8rem;
+        outline: 0;
+        padding: 0.25rem 0.125rem;
+      }
+
+      .thread-tag-edit__footer {
+        display: flex;
+        gap: 0.5rem;
+        justify-content: flex-end;
+      }
+
+      .thread-tag-edit__btn {
+        border-radius: 0.5rem;
+        cursor: pointer;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        padding: 0.4375rem 1rem;
+      }
+
+      .thread-tag-edit__btn--ghost {
+        background: transparent;
+        border: 1px solid var(--color-border-base);
+        color: var(--color-text-primary);
+      }
+
+      .thread-tag-edit__btn--primary {
+        background: var(--color-accent);
+        border: 0;
+        color: #fff;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ThreadListPanelComponent implements OnInit {
@@ -938,16 +979,15 @@ export class ThreadListPanelComponent implements OnInit {
   });
   readonly bulkPersonalityPickerOpen = signal(false);
   readonly bulkPersonalityTitleId = `thread-bulk-personality-${Math.random().toString(36).slice(2, 10)}`;
-  readonly selectAllState = computed(() =>
-    this.threads.selectionState(this.visibleThreads().map(thread => thread.id)),
-  );
+  readonly selectAllState = computed(() => this.threads.selectionState(this.visibleThreads().map(thread => thread.id)));
   readonly maxThreadTags = MAX_THREAD_TAGS;
   readonly maxThreadTagLength = MAX_THREAD_TAG_LENGTH;
   readonly tagOptions = computed(() => {
     const query = this.threads.query().trim().toLowerCase();
     if (!query) return [];
     const selected = new Set(this.selectedTagFilters().map(tag => tag.toLowerCase()));
-    return this.threads.tags()
+    return this.threads
+      .tags()
       .filter(tag => tag.toLowerCase().includes(query) && !selected.has(tag.toLowerCase()))
       .slice(0, 8);
   });
@@ -982,9 +1022,7 @@ export class ThreadListPanelComponent implements OnInit {
       return selected.every(tag => tags.has(tag.toLowerCase()));
     });
   });
-  private readonly flatThreadIds = computed(() =>
-    this.visibleThreads().map(thread => thread.id),
-  );
+  private readonly flatThreadIds = computed(() => this.visibleThreads().map(thread => thread.id));
   private readonly personalitiesById = computed(() => {
     const map = new Map<string, Personality>();
     for (const personality of this.personalities()) {
@@ -1078,9 +1116,7 @@ export class ThreadListPanelComponent implements OnInit {
     this.markAllReadStatus.set('');
     try {
       const updated = await this.threads.markAllRead();
-      this.markAllReadStatus.set(
-        updated === 0 ? 'Nothing was unread' : `Marked ${updated} message${updated === 1 ? '' : 's'} as read`,
-      );
+      this.markAllReadStatus.set(updated === 0 ? 'Nothing was unread' : `Marked ${updated} message${updated === 1 ? '' : 's'} as read`);
     } catch (error) {
       const reason = apiErrorMessage(error, 'Request failed').replace(/\.$/, '');
       this.markAllReadError.set(`Could not mark threads as read (${reason}). No threads were changed.`);
@@ -1180,7 +1216,10 @@ export class ThreadListPanelComponent implements OnInit {
   commitTagInput(): void {
     const raw = this.tagInputValue().trim();
     if (!raw) return;
-    const pieces = raw.split(',').map(s => s.trim()).filter(Boolean);
+    const pieces = raw
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
     for (const piece of pieces) {
       if (!this.tryAddTag(piece)) {
         break;
@@ -1225,8 +1264,7 @@ export class ThreadListPanelComponent implements OnInit {
     }
     const ok = await this.threads.setTags(thread, this.tagEditChips());
     if (!ok) {
-      const msg =
-        this.threads.error()?.trim() || 'Could not save tags. Please try again.';
+      const msg = this.threads.error()?.trim() || 'Could not save tags. Please try again.';
       this.tagEditError.set(msg);
       return;
     }
@@ -1285,9 +1323,7 @@ export class ThreadListPanelComponent implements OnInit {
   personalityForThread(thread: Chat): Personality | null {
     const byId = thread.personality_id ? this.personalitiesById().get(thread.personality_id) : null;
     if (byId) return byId;
-    const byName = thread.personality_name?.trim()
-      ? this.personalitiesByName().get(thread.personality_name.trim().toLowerCase())
-      : null;
+    const byName = thread.personality_name?.trim() ? this.personalitiesByName().get(thread.personality_name.trim().toLowerCase()) : null;
     return byName ?? null;
   }
 }

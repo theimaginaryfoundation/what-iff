@@ -24,7 +24,11 @@ import { DataTableComponent } from './data-table.component';
         <th scope="col">WHEN</th>
       </ng-container>
       @for (row of rows(); track row) {
-        <tr><td></td><td>{{ row }}</td><td></td></tr>
+        <tr>
+          <td></td>
+          <td>{{ row }}</td>
+          <td></td>
+        </tr>
       }
     </ui-data-table>
   `,

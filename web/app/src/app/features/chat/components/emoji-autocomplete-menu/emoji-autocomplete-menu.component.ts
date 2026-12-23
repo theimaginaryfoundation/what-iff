@@ -15,12 +15,7 @@ import { EmojiSuggestion } from '../../helpers/emoji-shortcode.helpers';
   imports: [],
   template: `
     @if (suggestions().length) {
-      <div
-        class="emoji-menu"
-        role="listbox"
-        [attr.aria-activedescendant]="activeId()"
-        aria-label="Emoji suggestions"
-      >
+      <div class="emoji-menu" role="listbox" [attr.aria-activedescendant]="activeId()" aria-label="Emoji suggestions">
         @for (suggestion of suggestions(); track suggestion.id; let index = $index) {
           <button
             type="button"
@@ -40,53 +35,55 @@ import { EmojiSuggestion } from '../../helpers/emoji-shortcode.helpers';
       </div>
     }
   `,
-  styles: [`
-    .emoji-menu {
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.75rem;
-      box-shadow: 0 18px 45px rgb(0 0 0 / 0.18);
-      display: grid;
-      gap: 0.125rem;
-      max-height: 16rem;
-      overflow-y: auto;
-      padding: 0.375rem;
-    }
+  styles: [
+    `
+      .emoji-menu {
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.75rem;
+        box-shadow: 0 18px 45px rgb(0 0 0 / 0.18);
+        display: grid;
+        gap: 0.125rem;
+        max-height: 16rem;
+        overflow-y: auto;
+        padding: 0.375rem;
+      }
 
-    .emoji-menu__row {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      border-radius: 0.5rem;
-      color: var(--color-text-primary);
-      cursor: pointer;
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.375rem 0.5rem;
-      text-align: left;
-      width: 100%;
-    }
+      .emoji-menu__row {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.5rem;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        display: flex;
+        gap: 0.5rem;
+        padding: 0.375rem 0.5rem;
+        text-align: left;
+        width: 100%;
+      }
 
-    .emoji-menu__row--active,
-    .emoji-menu__row:hover {
-      background: var(--color-surface-muted);
-    }
+      .emoji-menu__row--active,
+      .emoji-menu__row:hover {
+        background: var(--color-surface-muted);
+      }
 
-    .emoji-menu__glyph {
-      font-size: 1.125rem;
-      line-height: 1;
-      width: 1.5rem;
-      text-align: center;
-    }
+      .emoji-menu__glyph {
+        font-size: 1.125rem;
+        line-height: 1;
+        width: 1.5rem;
+        text-align: center;
+      }
 
-    .emoji-menu__colons {
-      color: var(--color-text-secondary);
-      font-size: 0.8125rem;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  `],
+      .emoji-menu__colons {
+        color: var(--color-text-secondary);
+        font-size: 0.8125rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class EmojiAutocompleteMenuComponent {

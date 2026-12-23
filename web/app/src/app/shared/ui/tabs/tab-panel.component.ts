@@ -13,5 +13,7 @@ export class TabPanelComponent {
   readonly labelledBy = input.required<string>();
   private readonly tabs = inject(TabsComponent, { host: true });
 
-  isSelected(): boolean { return this.tabs.isSelected(this.labelledBy()); }
+  isSelected(): boolean {
+    return this.tabs.isSelected(this.labelledBy());
+  }
 }

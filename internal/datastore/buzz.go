@@ -519,7 +519,8 @@ func (d *Datastore) GetBuzzBinding(ctx context.Context, userID, id uuid.UUID) (*
 // UpdateBuzzBinding changes one of the user's bindings. Moving it to another chat checks that
 // chat is the user's.
 func (d *Datastore) UpdateBuzzBinding(ctx context.Context, userID, id uuid.UUID, p models.BuzzBindingPatch) (*models.BuzzBinding, error) {
-	if _, err := d.GetBuzzBinding(ctx, userID, id); err != nil {
+	current, err := d.GetBuzzBinding(ctx, userID, id)
+	if err != nil {
 		return nil, err
 	}
 	if p.ChatID != nil {
@@ -528,6 +529,11 @@ func (d *Datastore) UpdateBuzzBinding(ctx context.Context, userID, id uuid.UUID,
 		}
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
+		}
+		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
+			if err := d.dropToolBuzzPendingPosts(ctx, id, *p.ChatID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return d.patchBuzzBinding(ctx, id, p)
@@ -908,6 +914,24 @@ func (d *Datastore) ClearBuzzPendingPost(ctx context.Context, userID, bindingID,
 		Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("clear buzz pending post: %w", err)
+	}
+	return nil
+}
+
+// dropToolBuzzPendingPosts withdraws the posts post_to_buzz marked for a binding that is moving to
+// the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
+// channel belongs to, so what was allowed for the old thread does not carry over. A post from
+// newChatID itself needs none and stays, as do the owner's own composer requests.
+func (d *Datastore) dropToolBuzzPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
+	_, err := d.dbClient.BuzzPendingPost.Delete().
+		Where(
+			buzzpendingpost.SourceEQ(buzzpendingpost.SourceTool),
+			buzzpendingpost.ChatIDNEQ(newChatID),
+			buzzpendingpost.HasBindingWith(buzzbinding.ID(bindingID)),
+		).
+		Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("drop buzz pending posts: %w", err)
 	}
 	return nil
 }

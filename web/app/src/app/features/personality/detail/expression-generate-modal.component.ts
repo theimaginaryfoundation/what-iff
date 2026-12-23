@@ -19,10 +19,7 @@ import { catchError, map, switchMap } from 'rxjs/operators';
 
 import { PersonalityExpression } from '../../../core/models/personality.model';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
-import {
-  ExpressionCandidatesProgress,
-  parseExpressionCandidatesProgress,
-} from '../../../core/models/personality-media-job.model';
+import { ExpressionCandidatesProgress, parseExpressionCandidatesProgress } from '../../../core/models/personality-media-job.model';
 import { AuthImagePipe } from '../../../core/pipes/auth-image.pipe';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { PersonalityService } from '../../../core/services/personality.service';
@@ -99,18 +96,17 @@ function defaultCells(): GenerateCell[] {
           <div class="flex items-center gap-3">
             <div class="h-16 w-16 shrink-0 overflow-hidden rounded-md border border-border-base bg-(--color-surface-input)">
               @if (referenceThumbUrl(); as refUrl) {
-                <img
-                  class="h-full w-full object-cover"
-                  [src]="(refUrl | authImage | async) ?? ''"
-                  alt="Reference image"
-                  decoding="async"
-                />
+                <img class="h-full w-full object-cover" [src]="(refUrl | authImage | async) ?? ''" alt="Reference image" decoding="async" />
               } @else {
-                <div class="flex h-full w-full items-center justify-center px-1 text-center text-[0.625rem] text-(--color-text-muted)">No reference</div>
+                <div class="flex h-full w-full items-center justify-center px-1 text-center text-[0.625rem] text-(--color-text-muted)">
+                  No reference
+                </div>
               }
             </div>
             <div class="flex min-w-0 flex-1 flex-col gap-1.5">
-              <span class="text-sm font-medium text-(--color-text-primary)">Reference image <span class="font-normal text-(--color-text-secondary)">(optional)</span></span>
+              <span class="text-sm font-medium text-(--color-text-primary)"
+                >Reference image <span class="font-normal text-(--color-text-secondary)">(optional)</span></span
+              >
               <div class="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -118,7 +114,9 @@ function defaultCells(): GenerateCell[] {
                   [disabled]="busy()"
                   [attr.aria-expanded]="pickerOpen()"
                   (click)="togglePicker()"
-                >{{ pickerOpen() ? 'Hide gallery' : 'Choose from gallery' }}</button>
+                >
+                  {{ pickerOpen() ? 'Hide gallery' : 'Choose from gallery' }}
+                </button>
                 <label
                   class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border-base bg-(--color-surface-base) px-2.5 py-1 text-xs font-medium text-(--color-text-primary)"
                   [class.pointer-events-none]="busy() || uploading()"
@@ -138,7 +136,9 @@ function defaultCells(): GenerateCell[] {
                     class="px-1 text-xs text-(--color-text-secondary) underline-offset-2 hover:underline disabled:opacity-50"
                     [disabled]="busy()"
                     (click)="referenceImageId.set(null)"
-                  >Remove</button>
+                  >
+                    Remove
+                  </button>
                 }
               </div>
               <span class="text-[0.6875rem] text-(--color-text-muted)">Used to match art style and character design.</span>
@@ -148,7 +148,9 @@ function defaultCells(): GenerateCell[] {
           @if (pickerOpen()) {
             <div class="rounded-md border border-border-base bg-(--color-surface-input) p-2">
               <div class="mb-2 flex items-center justify-between gap-2">
-                <span class="text-[0.6875rem] text-(--color-text-secondary)">{{ pickerAllImages() ? 'All images' : 'This personality' }}</span>
+                <span class="text-[0.6875rem] text-(--color-text-secondary)">{{
+                  pickerAllImages() ? 'All images' : 'This personality'
+                }}</span>
                 <button type="button" class="text-[0.6875rem] font-medium text-(--color-accent)" (click)="togglePickerScope()">
                   {{ pickerAllImages() ? 'Only this personality' : 'Show all images' }}
                 </button>
@@ -158,7 +160,11 @@ function defaultCells(): GenerateCell[] {
               } @else if (pickerImages().length === 0) {
                 <p class="p-2 text-xs text-(--color-text-secondary)">No images yet — upload one instead.</p>
               } @else {
-                <ul class="grid max-h-48 gap-1.5 overflow-y-auto" style="grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));" role="list">
+                <ul
+                  class="grid max-h-48 gap-1.5 overflow-y-auto"
+                  style="grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));"
+                  role="list"
+                >
                   @for (image of pickerImages(); track image.id) {
                     <li role="listitem">
                       <button
@@ -170,7 +176,13 @@ function defaultCells(): GenerateCell[] {
                         [attr.aria-pressed]="image.id === referenceImageId()"
                         (click)="pickReference(image)"
                       >
-                        <img class="aspect-square w-full object-cover" [src]="(thumbUrl(image.id) | authImage | async) ?? ''" [alt]="image.name" loading="lazy" decoding="async" />
+                        <img
+                          class="aspect-square w-full object-cover"
+                          [src]="(thumbUrl(image.id) | authImage | async) ?? ''"
+                          [alt]="image.name"
+                          loading="lazy"
+                          decoding="async"
+                        />
                       </button>
                     </li>
                   }
@@ -181,7 +193,9 @@ function defaultCells(): GenerateCell[] {
         </section>
 
         @if (error()) {
-          <p class="rounded-md border border-red-500 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">{{ error() }}</p>
+          <p class="rounded-md border border-red-500 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">
+            {{ error() }}
+          </p>
         }
 
         <!-- 3×3 grid -->
@@ -227,7 +241,9 @@ function defaultCells(): GenerateCell[] {
                       uiTooltip="Keep: saved as this expression's image"
                       [disabled]="saving()"
                       (click)="setKeep(i, true)"
-                    ><ui-check-icon [size]="14" /></button>
+                    >
+                      <ui-check-icon [size]="14" />
+                    </button>
                     <button
                       type="button"
                       class="inline-flex h-7 w-7 items-center justify-center rounded-full border shadow"
@@ -242,7 +258,9 @@ function defaultCells(): GenerateCell[] {
                       uiTooltip="Discard: deleted on save, or replaced when you regenerate"
                       [disabled]="saving()"
                       (click)="setKeep(i, false)"
-                    ><ui-x-icon [size]="14" /></button>
+                    >
+                      <ui-x-icon [size]="14" />
+                    </button>
                   </div>
                 }
                 @if (replacesExisting(i)) {
@@ -250,7 +268,8 @@ function defaultCells(): GenerateCell[] {
                     class="absolute left-1 top-1 rounded bg-black/55 px-1 text-[0.5625rem] font-medium text-white"
                     tabindex="0"
                     uiTooltip="Saving replaces this expression's current image"
-                  >replaces</span>
+                    >replaces</span
+                  >
                 }
               </div>
               <input
@@ -280,13 +299,17 @@ function defaultCells(): GenerateCell[] {
               class="rounded-lg border border-(--color-border-default) px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated) disabled:opacity-50"
               [disabled]="busy()"
               (click)="discardAll()"
-            >Discard all</button>
+            >
+              Discard all
+            </button>
           } @else {
             <button
               type="button"
               class="rounded-lg border border-(--color-border-default) px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
               (click)="dismiss.emit()"
-            >{{ generating() ? 'Hide' : 'Cancel' }}</button>
+            >
+              {{ generating() ? 'Hide' : 'Cancel' }}
+            </button>
           }
           <button
             type="button"
@@ -312,7 +335,9 @@ function defaultCells(): GenerateCell[] {
               [disabled]="busy() || keptCount() === 0"
               uiTooltip="Save kept portraits as expressions; discarded ones are deleted"
               (click)="save()"
-            >{{ saving() ? 'Saving…' : 'Save ' + keptCount() }}</button>
+            >
+              {{ saving() ? 'Saving…' : 'Save ' + keptCount() }}
+            </button>
           }
         </div>
       </div>
@@ -372,9 +397,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
       return null;
     });
   });
-  readonly canGenerate = computed(() =>
-    this.keyErrors().every(e => e === null) && this.regenerateCount() > 0,
-  );
+  readonly canGenerate = computed(() => this.keyErrors().every(e => e === null) && this.regenerateCount() > 0);
   readonly referenceThumbUrl = computed(() => {
     const id = this.referenceImageId();
     return id ? this.thumbUrl(id) : null;
@@ -517,8 +540,8 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
           this.setGenerating(false);
           this.error.set(
             err?.status === 409
-              ? err?.error?.message ?? 'Another image job is already running.'
-              : err?.error?.message ?? err?.message ?? 'Generation failed.',
+              ? (err?.error?.message ?? 'Another image job is already running.')
+              : (err?.error?.message ?? err?.message ?? 'Generation failed.'),
           );
         },
       });

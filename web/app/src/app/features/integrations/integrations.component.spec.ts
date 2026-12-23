@@ -22,9 +22,7 @@ describe('IntegrationsComponent contributed tabs', () => {
   let tabs$: BehaviorSubject<IntegrationTab[]>;
 
   function create(access = true) {
-    tabs$ = new BehaviorSubject<IntegrationTab[]>([
-      { id: 'extra', label: 'Extra', tooltip: 'An extra tab', component: ExtraTabComponent },
-    ]);
+    tabs$ = new BehaviorSubject<IntegrationTab[]>([{ id: 'extra', label: 'Extra', tooltip: 'An extra tab', component: ExtraTabComponent }]);
     TestBed.configureTestingModule({
       imports: [IntegrationsComponent],
       providers: [
@@ -42,9 +40,7 @@ describe('IntegrationsComponent contributed tabs', () => {
   }
 
   function tabButton(el: HTMLElement, label: string): HTMLButtonElement | undefined {
-    return Array.from(el.querySelectorAll('nav button')).find((b) => b.textContent?.trim() === label) as
-      | HTMLButtonElement
-      | undefined;
+    return Array.from(el.querySelectorAll('nav button')).find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
   }
 
   it('shows a contributed tab and renders its component when selected', () => {

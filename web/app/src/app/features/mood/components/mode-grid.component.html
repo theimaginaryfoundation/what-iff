@@ -1,5 +1,10 @@
 @if (isLoading()) {
   <div class="mode-page__loading">Loading modes...</div>
+} @else if (errorText()) {
+  <div class="mode-page__empty" role="alert">
+    {{ errorText() }}
+    <ui-button size="xs" (activate)="retry.emit()">Try again</ui-button>
+  </div>
 } @else if (cards().length === 0) {
   <div class="mode-page__empty">
     {{ emptyText() }}
@@ -23,7 +28,8 @@
         (associationDropdownOpenRequest)="openAssociationDropdown.emit()"
         (associationDropdownCloseRequest)="closeAssociationDropdown.emit()"
         (addAssociation)="addAssociation.emit($event)"
-        (closeAssociationPicker)="closeAssociationPicker.emit()" />
+        (closeAssociationPicker)="closeAssociationPicker.emit()"
+      />
     }
   </div>
 }

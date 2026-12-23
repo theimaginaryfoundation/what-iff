@@ -41,21 +41,11 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
     '(keydown.escape)': 'onEscape($event)',
   },
   template: `
-    <div
-      class="composer__thread-popover"
-      role="dialog"
-      aria-label="Choose threads"
-      aria-describedby="thread-picker-help"
-    >
+    <div class="composer__thread-popover" role="dialog" aria-label="Choose threads" aria-describedby="thread-picker-help">
       <div class="composer__thread-header">
         <span class="composer__thread-count" aria-live="polite">{{ selected().length }} selected</span>
         <button type="button" class="composer__thread-done" (click)="done.emit()">Done</button>
-        <button
-          type="button"
-          class="composer__thread-cancel"
-          aria-label="Cancel and undo changes"
-          (click)="cancel()"
-        >✕</button>
+        <button type="button" class="composer__thread-cancel" aria-label="Cancel and undo changes" (click)="cancel()">✕</button>
       </div>
       <p id="thread-picker-help" class="composer__thread-help">
         Your personality can read attached threads, e.g. to recap what you decided there
@@ -78,7 +68,9 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
           [class.composer__thread-starred-filter--on]="starredOnly()"
           [attr.aria-pressed]="starredOnly()"
           (click)="starredOnly.set(!starredOnly())"
-        >★ Starred Only</button>
+        >
+          ★ Starred Only
+        </button>
       </div>
       @if (rows().length === 0) {
         <p class="composer__thread-empty">No threads match.</p>
@@ -94,11 +86,9 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
                 [attr.aria-pressed]="row.selected"
                 (click)="pick(row.thread)"
               >
-                <span
-                  class="composer__thread-check"
-                  [class.composer__thread-check--on]="row.selected"
-                  aria-hidden="true"
-                >{{ row.selected ? '✓' : '' }}</span>
+                <span class="composer__thread-check" [class.composer__thread-check--on]="row.selected" aria-hidden="true">{{
+                  row.selected ? '✓' : ''
+                }}</span>
                 <span class="composer__thread-avatar" [style.background]="row.color" aria-hidden="true">
                   @if (row.coverUrl; as coverUrl) {
                     @if (coverUrl | authImage | async; as avatarSrc) {
@@ -127,214 +117,214 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
           }
         </ul>
         @if (matchCount() > rows().length) {
-          <p class="composer__thread-limit">
-            Showing {{ rows().length }} of {{ matchCount() }} — search to find more
-          </p>
+          <p class="composer__thread-limit">Showing {{ rows().length }} of {{ matchCount() }} — search to find more</p>
         }
       }
     </div>
   `,
-  styles: [`
-    :host {
-      display: contents;
-    }
+  styles: [
+    `
+      :host {
+        display: contents;
+      }
 
-    .composer__thread-popover {
-      background: var(--color-surface-elevated, var(--color-surface-base));
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.75rem;
-      bottom: calc(100% + 0.5rem);
-      box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, black 20%, transparent);
-      display: flex;
-      flex-direction: column;
-      left: 0;
-      max-height: min(24rem, 55vh);
-      overflow: hidden;
-      position: absolute;
-      right: 0;
-      z-index: 58;
-    }
+      .composer__thread-popover {
+        background: var(--color-surface-elevated, var(--color-surface-base));
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.75rem;
+        bottom: calc(100% + 0.5rem);
+        box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, black 20%, transparent);
+        display: flex;
+        flex-direction: column;
+        left: 0;
+        max-height: min(24rem, 55vh);
+        overflow: hidden;
+        position: absolute;
+        right: 0;
+        z-index: 58;
+      }
 
-    .composer__thread-header {
-      align-items: center;
-      background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface-base));
-      border-bottom: 1px solid var(--color-border-base);
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.625rem 0.75rem;
-    }
+      .composer__thread-header {
+        align-items: center;
+        background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface-base));
+        border-bottom: 1px solid var(--color-border-base);
+        display: flex;
+        gap: 0.5rem;
+        padding: 0.625rem 0.75rem;
+      }
 
-    .composer__thread-count {
-      color: var(--color-accent);
-      font-size: 0.875rem;
-      font-weight: 700;
-      margin-right: auto;
-    }
+      .composer__thread-count {
+        color: var(--color-accent);
+        font-size: 0.875rem;
+        font-weight: 700;
+        margin-right: auto;
+      }
 
-    .composer__thread-done,
-    .composer__thread-cancel {
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      cursor: pointer;
-      font-size: 0.8125rem;
-      min-height: 2rem;
-      padding: 0.25rem 0.75rem;
-    }
+      .composer__thread-done,
+      .composer__thread-cancel {
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        cursor: pointer;
+        font-size: 0.8125rem;
+        min-height: 2rem;
+        padding: 0.25rem 0.75rem;
+      }
 
-    .composer__thread-done {
-      background: var(--color-accent);
-      border-color: var(--color-accent);
-      color: white;
-      font-weight: 600;
-    }
+      .composer__thread-done {
+        background: var(--color-accent);
+        border-color: var(--color-accent);
+        color: white;
+        font-weight: 600;
+      }
 
-    .composer__thread-cancel {
-      background: transparent;
-      color: var(--color-text-secondary);
-      padding-inline: 0.5rem;
-    }
+      .composer__thread-cancel {
+        background: transparent;
+        color: var(--color-text-secondary);
+        padding-inline: 0.5rem;
+      }
 
-    .composer__thread-help {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      margin: 0;
-      padding: 0.375rem 0.75rem 0;
-    }
+      .composer__thread-help {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        margin: 0;
+        padding: 0.375rem 0.75rem 0;
+      }
 
-    .composer__thread-toolbar {
-      border-bottom: 1px solid var(--color-border-base);
-      display: flex;
-      gap: 0.5rem;
-      padding: 0.5rem 0.75rem;
-    }
+      .composer__thread-toolbar {
+        border-bottom: 1px solid var(--color-border-base);
+        display: flex;
+        gap: 0.5rem;
+        padding: 0.5rem 0.75rem;
+      }
 
-    .composer__thread-search {
-      background: var(--color-surface-input, var(--color-surface-base));
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      color: var(--color-text-primary);
-      flex: 1 1 auto;
-      font-size: 0.8125rem;
-      min-width: 0;
-      padding: 0.5rem 0.75rem;
-    }
+      .composer__thread-search {
+        background: var(--color-surface-input, var(--color-surface-base));
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        color: var(--color-text-primary);
+        flex: 1 1 auto;
+        font-size: 0.8125rem;
+        min-width: 0;
+        padding: 0.5rem 0.75rem;
+      }
 
-    .composer__thread-starred-filter {
-      background: transparent;
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      color: var(--color-text-secondary);
-      cursor: pointer;
-      flex: 0 0 auto;
-      font-size: 0.8125rem;
-      padding: 0.5rem 0.75rem;
-      white-space: nowrap;
-    }
+      .composer__thread-starred-filter {
+        background: transparent;
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        flex: 0 0 auto;
+        font-size: 0.8125rem;
+        padding: 0.5rem 0.75rem;
+        white-space: nowrap;
+      }
 
-    .composer__thread-starred-filter--on {
-      background: var(--color-accent);
-      border-color: var(--color-accent);
-      color: white;
-      font-weight: 700;
-    }
+      .composer__thread-starred-filter--on {
+        background: var(--color-accent);
+        border-color: var(--color-accent);
+        color: white;
+        font-weight: 700;
+      }
 
-    .composer__thread-list {
-      list-style: none;
-      margin: 0;
-      overflow-y: auto;
-      padding: 0.25rem 0;
-    }
+      .composer__thread-list {
+        list-style: none;
+        margin: 0;
+        overflow-y: auto;
+        padding: 0.25rem 0;
+      }
 
-    .composer__thread-empty,
-    .composer__thread-limit {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      margin: 0;
-      padding: 0.75rem;
-    }
+      .composer__thread-empty,
+      .composer__thread-limit {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        margin: 0;
+        padding: 0.75rem;
+      }
 
-    .composer__thread-limit {
-      border-top: 1px solid var(--color-border-base);
-      padding-block: 0.5rem;
-    }
+      .composer__thread-limit {
+        border-top: 1px solid var(--color-border-base);
+        padding-block: 0.5rem;
+      }
 
-    .composer__thread-row {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      color: var(--color-text-primary);
-      cursor: pointer;
-      display: flex;
-      font-size: 0.875rem;
-      gap: 0.75rem;
-      padding: 0.5rem 0.75rem;
-      text-align: left;
-      width: 100%;
-    }
+      .composer__thread-row {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        display: flex;
+        font-size: 0.875rem;
+        gap: 0.75rem;
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+        width: 100%;
+      }
 
-    .composer__thread-row:hover:not(:disabled),
-    .composer__thread-row--selected {
-      background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-    }
+      .composer__thread-row:hover:not(:disabled),
+      .composer__thread-row--selected {
+        background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+      }
 
-    .composer__thread-check {
-      align-items: center;
-      border: 1px solid var(--color-border-base);
-      border-radius: 50%;
-      color: white;
-      display: inline-flex;
-      flex: 0 0 auto;
-      font-size: 0.75rem;
-      height: 1.5rem;
-      justify-content: center;
-      width: 1.5rem;
-    }
+      .composer__thread-check {
+        align-items: center;
+        border: 1px solid var(--color-border-base);
+        border-radius: 50%;
+        color: white;
+        display: inline-flex;
+        flex: 0 0 auto;
+        font-size: 0.75rem;
+        height: 1.5rem;
+        justify-content: center;
+        width: 1.5rem;
+      }
 
-    .composer__thread-check--on {
-      background: var(--color-accent);
-      border-color: var(--color-accent);
-    }
+      .composer__thread-check--on {
+        background: var(--color-accent);
+        border-color: var(--color-accent);
+      }
 
-    .composer__thread-avatar {
-      align-items: center;
-      border-radius: 50%;
-      color: white;
-      display: inline-flex;
-      flex: 0 0 auto;
-      font-size: 0.6875rem;
-      font-weight: 700;
-      height: 1.75rem;
-      justify-content: center;
-      overflow: hidden;
-      width: 1.75rem;
-    }
+      .composer__thread-avatar {
+        align-items: center;
+        border-radius: 50%;
+        color: white;
+        display: inline-flex;
+        flex: 0 0 auto;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        height: 1.75rem;
+        justify-content: center;
+        overflow: hidden;
+        width: 1.75rem;
+      }
 
-    .composer__thread-avatar img {
-      height: 100%;
-      object-fit: cover;
-      width: 100%;
-    }
+      .composer__thread-avatar img {
+        height: 100%;
+        object-fit: cover;
+        width: 100%;
+      }
 
-    .composer__thread-name {
-      font-weight: 600;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
+      .composer__thread-name {
+        font-weight: 600;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
 
-    .composer__thread-age {
-      color: var(--color-text-muted);
-      flex: 0 0 auto;
-      font-size: 0.8125rem;
-    }
+      .composer__thread-age {
+        color: var(--color-text-muted);
+        flex: 0 0 auto;
+        font-size: 0.8125rem;
+      }
 
-    .composer__thread-star {
-      color: var(--color-accent);
-      flex: 0 0 auto;
-      margin-left: auto;
-    }
-  `],
+      .composer__thread-star {
+        color: var(--color-accent);
+        flex: 0 0 auto;
+        margin-left: auto;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ThreadPickerPopoverComponent implements OnInit {
@@ -368,12 +358,13 @@ export class ThreadPickerPopoverComponent implements OnInit {
     const activeId = this.activeChatId();
     const starredOnly = this.starredOnly();
     return this.threads()
-      .filter(thread =>
-        !!thread.id &&
-        thread.id !== activeId &&
-        !thread.archived &&
-        (!starredOnly || !!thread.is_favorite) &&
-        (!q || thread.name.toLowerCase().includes(q)),
+      .filter(
+        thread =>
+          !!thread.id &&
+          thread.id !== activeId &&
+          !thread.archived &&
+          (!starredOnly || !!thread.is_favorite) &&
+          (!q || thread.name.toLowerCase().includes(q)),
       )
       .sort((a, b) => lastActivity(b) - lastActivity(a));
   });
@@ -386,21 +377,21 @@ export class ThreadPickerPopoverComponent implements OnInit {
     const selectedIds = new Set(this.selected().map(thread => thread.id));
     const getImageUrl = this.imageGallery.getImageUrl.bind(this.imageGallery);
     const now = Date.now();
-    return this.matches().slice(0, THREAD_PICKER_ROW_LIMIT).map(thread => {
-      const personality = thread.personality_id ? byId.get(thread.personality_id) ?? null : null;
-      const label = personality?.name ?? thread.personality_name ?? thread.name;
-      return {
-        thread,
-        selected: selectedIds.has(thread.id),
-        initials: avatarInitials(label),
-        color: personalityAccent(
-          personality ?? { id: thread.personality_id ?? '', name: label, accent_color: null },
-        ),
-        coverUrl: personalityCoverUrl(personality, [], getImageUrl),
-        thumbnailStyle: thumbnailCircleToImageStyle(personality?.thumbnail_circle),
-        age: threadAgeLabel(thread.last_message_time ?? thread.updated_at, now),
-      };
-    });
+    return this.matches()
+      .slice(0, THREAD_PICKER_ROW_LIMIT)
+      .map(thread => {
+        const personality = thread.personality_id ? (byId.get(thread.personality_id) ?? null) : null;
+        const label = personality?.name ?? thread.personality_name ?? thread.name;
+        return {
+          thread,
+          selected: selectedIds.has(thread.id),
+          initials: avatarInitials(label),
+          color: personalityAccent(personality ?? { id: thread.personality_id ?? '', name: label, accent_color: null }),
+          coverUrl: personalityCoverUrl(personality, [], getImageUrl),
+          thumbnailStyle: thumbnailCircleToImageStyle(personality?.thumbnail_circle),
+          age: threadAgeLabel(thread.last_message_time ?? thread.updated_at, now),
+        };
+      });
   });
 
   constructor() {

@@ -73,6 +73,7 @@ In the connected channel, **@mention the bot**, or **reply to one of its message
 - Discord threads inside a connected channel work too, and it answers in the same Discord thread.
 - It never pings anyone except the person it's replying to, and it ignores other bots unless you tick **Answer other bots** on the channel. Even then, bots can only tag it a few times in a row before a person has to speak again, so two personalities can't talk in circles.
 - Long answers are split into several messages, and files it creates come along as attachments.
+- Files posted with a tag reach your personality too: up to four at a time, 20 MB each.
 - If someone edits or deletes a message it already answered, it doesn't answer again. The next time it's tagged in that channel (or in another channel connected to the same relay thread), it's told what changed: the new wording, or that the message was deleted. It's told the same when one of its own replies is removed from the channel.
 - A tag still waiting for its turn is answered as edited, or skipped if it was deleted or the tag was edited out. Forgot to tag it? Edit your message within 10 minutes to add the tag, and it answers. Where **Answer to its name** is on, its name works the same way as a tag here.
 
@@ -81,13 +82,13 @@ In the connected channel, **@mention the bot**, or **reply to one of its message
 Every tag and every answer lands in the channel's relay thread in WhatIff. Messages from Discord are labelled with who said them and where, like *sam (Discord, #book-club): …*, so your personality always knows it's talking with someone other than you.
 
 ![The relay thread Discord · #book-club, marked Sandboxed, showing messages from sam and alice on Discord and the personality's answers, with a Post the next reply to #book-club · Night Owls checkbox above the message box](images/discord/relay-thread@2x.png)
-*A relay thread. Notice the **Sandboxed** badge, and the option to post your next reply to Discord.*
+*A relay thread. A shield at the top (a **Sandboxed** badge in this older screenshot) marks it as sandboxed. Notice the option to post your next reply to Discord.*
 
 You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel** above the message box and the next reply goes to Discord as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line: select it to choose channels, and it always names the ones your next reply will go to.
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. If the app tucks part of a reply into collapsed [**Progress notes**](advanced-reasoning.md), only the answer below them is posted. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
 
-Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-tag)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
+Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you move the channel to another thread before the reply is finished, the reply isn't posted there. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-tag)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
 
 Don't want it posting from a particular thread at all? Untick **Post To Discord** in that thread's **Tools** tab. It's listed there once the personality has a channel connected.
 
@@ -223,6 +224,9 @@ Running WhatIff on your own server? Discord works out of the box: the API server
 | `TOKEN_ENCRYPTION_SECRET` | Required. Bot tokens are encrypted with it, so no bot can be added without it. |
 | `DISCORD_GATEWAY_SINGLE_INSTANCE` | Set to `true` if you run a single API process. Otherwise, with several processes, they agree on which one talks to Discord using a database lock. |
 | `DISCORD_GATEWAY_LOCK_KEY` | The database lock used for that choice. Only change it if it clashes with something else; the default is `80920032`. |
+| `RELAY_BATCH_MAX` | How many tags can wait for one relay thread while it's busy (shared with Slack and Buzz). Default `8`. |
+| `RELAY_AGENT_MAX_DEPTH` | How many bot messages in a row it answers before it stops and waits for a person (shared). Default `3`. |
+| `RELAY_AGENT_TURNS_PER_HOUR` | The most bot-started replies per channel per hour (shared). Default `20`. |
 
 ## <a id="other-places"></a>Other Places Your Personality Can Live
 

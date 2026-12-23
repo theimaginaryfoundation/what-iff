@@ -73,14 +73,12 @@ import { SlackTabState } from './slack-tab.state';
           </li>
           <li>
             On <strong>OAuth &amp; Permissions</strong>, copy the <strong>Bot User OAuth Token</strong> (it starts with
-            <code>{{ botPrefix }}</code
-            >).
+            <code>{{ botPrefix }}</code>).
           </li>
           <li>
             On <strong>Basic Information</strong>, under <strong>App-Level Tokens</strong>, choose
             <strong>Generate Token and Scopes</strong>, add the <code>connections:write</code> scope, and copy the token (it starts with
-            <code>{{ appPrefix }}</code
-            >).
+            <code>{{ appPrefix }}</code>).
           </li>
           <li>Paste both here. What Iff checks them with Slack and stores them encrypted; they are never shown again.</li>
         </ol>

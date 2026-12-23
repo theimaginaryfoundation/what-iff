@@ -1,5 +1,6 @@
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 
 import { CreateMoodRequest, Mood, UpdateMoodRequest } from '../../../core/models/mood.model';
 import { Model } from '../../../core/models/model.model';
@@ -16,6 +17,7 @@ import { ModelService } from '../../../core/services/model.service';
 import { MoodService } from '../../../core/services/mood.service';
 import { PersonalityService } from '../../../core/services/personality.service';
 import { RitualService } from '../../../core/services/ritual.service';
+import { loadAllPages } from '../../../core/utils/load-all-pages';
 import { personalityCoverUrl } from '../../personality/helpers/cover-image.helpers';
 import { personalityAccent } from '../../personality/helpers/personality-vm.helpers';
 import { ModeEditModalState } from '../components/mode-edit-modal.component';
@@ -54,6 +56,8 @@ export class MoodListFacade {
   allModels = signal<Model[]>([]);
   allMCPServers = signal<MCPServer[]>([]);
   isLoading = signal(false);
+  loadError = signal<string | null>(null);
+  private moodsLoad: Subscription | null = null;
   isLoadingRituals = signal(false);
   isLoadingModels = signal(false);
   isLoadingMCPServers = signal(false);
@@ -101,9 +105,7 @@ export class MoodListFacade {
     }
     return map;
   });
-  readonly visibleMoods = computed(() =>
-    filterMoodsBySelectedPersonalities(this.moods(), this.selectedSidebarPersonalityIds()),
-  );
+  readonly visibleMoods = computed(() => filterMoodsBySelectedPersonalities(this.moods(), this.selectedSidebarPersonalityIds()));
   readonly ritualNameById = computed(() => {
     const map = new Map<string, string>();
     for (const ritual of this.allRituals()) {
@@ -228,6 +230,7 @@ export class MoodListFacade {
   }
 
   destroy(): void {
+    this.moodsLoad?.unsubscribe();
     document.body.style.overflow = '';
   }
 
@@ -241,24 +244,34 @@ export class MoodListFacade {
     }
   }
 
+  /** Loads every mode, since the personality filter runs here. A newer load replaces one still running. */
   loadMoods(): void {
+    this.moodsLoad?.unsubscribe();
     this.isLoading.set(true);
-    this.moodService.listMoods(1, 20).subscribe({
-      next: (res) => {
-        const nextMoods = (res.results as Mood[]).map(mood => ({
-          ...mood,
-          personality_ids: mood.personality_ids ?? [],
-        }));
-        this.moods.set(nextMoods);
+    this.loadError.set(null);
+    this.moodsLoad = loadAllPages((page, limit) => this.moodService.listMoods(page, limit)).subscribe({
+      next: moods => {
+        this.moods.set(moods.map(mood => ({ ...mood, personality_ids: mood.personality_ids ?? [] })));
         this.isLoading.set(false);
       },
-      error: () => this.isLoading.set(false),
+      error: () => {
+        this.loadError.set(`Could not load ${MODE_PLURAL.toLowerCase()}.`);
+        this.isLoading.set(false);
+      },
     });
+  }
+
+  /**
+   * After a save: a list still loading may have been read before it and would put the old version
+   * back, and a list that failed to load has nothing to add the change to. Either way, load again.
+   */
+  private reloadUnlessLoaded(): void {
+    if (this.isLoading() || this.loadError()) this.loadMoods();
   }
 
   loadPersonalities(): void {
     this.personalityService.listPersonalities(1, 100).subscribe({
-      next: (res) => this.personalities.set(res.results as Personality[]),
+      next: res => this.personalities.set(res.results as Personality[]),
       error: () => {},
     });
   }
@@ -280,9 +293,7 @@ export class MoodListFacade {
 
     this.moodService.getMood(id).subscribe({
       next: mood => {
-        this.moods.update(current =>
-          current.map(item => (item.id === mood.id ? { ...item, ...mood } : item)),
-        );
+        this.moods.update(current => current.map(item => (item.id === mood.id ? { ...item, ...mood } : item)));
         this.formName.set(mood.name);
         this.formDescription.set(mood.description);
         this.formPromptSnippet.set(mood.prompt_snippet);
@@ -376,6 +387,7 @@ export class MoodListFacade {
         this.moods.update(current =>
           current.map(mood => (mood.id === moodID ? { ...mood, ...updated, personality_ids: mood.personality_ids ?? [] } : mood)),
         );
+        this.reloadUnlessLoaded();
         this.editSaving.set(false);
         this.closeModeModal(true);
       },
@@ -436,9 +448,7 @@ export class MoodListFacade {
     const nextIDs = (mood.personality_ids ?? []).filter(id => id !== personalityID);
     this.moodService.attachToPersonalities(mood.id, { personality_ids: nextIDs }).subscribe({
       next: () => {
-        this.moods.update(current =>
-          current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)),
-        );
+        this.moods.update(current => current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)));
       },
       error: async () => {
         await this.confirmationService.alert({
@@ -480,9 +490,7 @@ export class MoodListFacade {
     const nextIDs = Array.from(new Set([...(mood.personality_ids ?? []), personalityID]));
     this.moodService.attachToPersonalities(mood.id, { personality_ids: nextIDs }).subscribe({
       next: () => {
-        this.moods.update(current =>
-          current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)),
-        );
+        this.moods.update(current => current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)));
         this.closeAssociationPicker();
       },
       error: async () => {
@@ -563,6 +571,7 @@ export class MoodListFacade {
       next: mood => {
         this.editSaving.set(false);
         this.moods.update(current => [{ ...mood, personality_ids: [] }, ...current]);
+        this.reloadUnlessLoaded();
         this.closeModeModal(false);
       },
       error: () => {
@@ -698,11 +707,7 @@ export class MoodListFacade {
       id: personality.id,
       name: personality.name,
       accentColor: personalityAccent(personality),
-      coverUrl: personalityCoverUrl(
-        personality,
-        [],
-        this.galleryService.getImageUrl.bind(this.galleryService),
-      ),
+      coverUrl: personalityCoverUrl(personality, [], this.galleryService.getImageUrl.bind(this.galleryService)),
       initials: initialsForName(personality.name),
     };
   }

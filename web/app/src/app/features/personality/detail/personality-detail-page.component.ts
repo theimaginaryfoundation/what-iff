@@ -183,8 +183,12 @@ export class PersonalityDetailPageComponent implements OnInit {
     this.editorSaving.set(true);
     // The explicit "Save changes" action is the one place the in-progress
     // draft is persisted — its fields become the overrides on top of the
-    // preserved personality.
-    const request = this.buildUpdateRequest(personality, { ...draft });
+    // preserved personality. The prompt and scratchpad go along only if edited
+    // here, so newer text saved by an agent or a job is not overwritten.
+    const changes: Partial<UpdatePersonalityRequest> = { ...draft };
+    if (!this.editorSession.isTextEdited('system_prompt')) delete changes.system_prompt;
+    if (!this.editorSession.isTextEdited('scratchpad')) delete changes.scratchpad;
+    const request = this.buildUpdateRequest(personality, changes);
     this.personalityService.updatePersonality(personality.id, request).subscribe({
       next: updated => {
         this.view.setPersonality(updated);

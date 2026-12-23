@@ -91,12 +91,10 @@ export class PersonalityCardService {
       concatMap(entry => {
         const file = new File([entry.content], entry.file_name, { type: 'text/markdown' });
         const description = entry.keys.length > 0 ? `Keywords: ${entry.keys.join(', ')}` : undefined;
-        return this.fileAttachmentService
-          .uploadPersonalityFileAttachment(personality.id, file, { description })
-          .pipe(
-            map((): string | null => null),
-            catchError(() => of(entry.name)),
-          );
+        return this.fileAttachmentService.uploadPersonalityFileAttachment(personality.id, file, { description }).pipe(
+          map((): string | null => null),
+          catchError(() => of(entry.name)),
+        );
       }),
       toArray(),
       map(failures => {

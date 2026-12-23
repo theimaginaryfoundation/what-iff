@@ -63,7 +63,7 @@ export function foldUnchanged(lines: DiffLine[]): DiffRow[] {
   });
   if (!keep.includes(true)) return lines.map(line => ({ kind: 'line', line }));
   const rows: DiffRow[] = [];
-  for (let i = 0; i < lines.length; ) {
+  for (let i = 0; i < lines.length;) {
     let end = i;
     while (end < lines.length && !keep[end]) end++;
     if (end - i >= MIN_FOLD) {
@@ -83,7 +83,7 @@ export function foldUnchanged(lines: DiffLine[]): DiffRow[] {
  */
 export function markChangedWords(lines: DiffLine[]): DiffLine[] {
   const out = [...lines];
-  for (let i = 0; i < out.length; ) {
+  for (let i = 0; i < out.length;) {
     if (out[i].kind === 'same') {
       i++;
       continue;

@@ -34,7 +34,7 @@ Everything follows from two independent questions.
 
 The mock backend is the default (`npm run e2e`) because it is the only one
 that is both free and deterministic: no provider keys, no token spend, and
-canned replies, per ADR 0x018. The local-LLM config exists to prove the same
+canned replies. The local-LLM config exists to prove the same
 flows survive a real streaming model. A downstream deployment config adds a
 third kind of row: a backend that is **real and persistent**, serving its own
 frontend, reached over the real network.

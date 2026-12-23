@@ -6,11 +6,15 @@ describe('utilityRoleUnavailableMessage', () => {
       'No model is chosen for Personality generation. Choose one in Settings, under Background models.',
     );
     expect(utilityRoleUnavailableMessage('utility_role_off', 'simple', true)).toContain('Simple tasks is switched off.');
-    expect(utilityRoleUnavailableMessage('utility_model_unavailable', 'simple', true)).toContain("The model chosen for Simple tasks can't be used any more.");
+    expect(utilityRoleUnavailableMessage('utility_model_unavailable', 'simple', true)).toContain(
+      "The model chosen for Simple tasks can't be used any more.",
+    );
   });
 
   it('only informs where the server chooses', () => {
-    expect(utilityRoleUnavailableMessage('utility_model_not_set', 'simple', false)).toBe("This server hasn't chosen a model for Simple tasks.");
+    expect(utilityRoleUnavailableMessage('utility_model_not_set', 'simple', false)).toBe(
+      "This server hasn't chosen a model for Simple tasks.",
+    );
   });
 
   it('leaves any other failure to the caller', () => {

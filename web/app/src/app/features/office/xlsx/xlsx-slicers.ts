@@ -1,4 +1,16 @@
-import { NS, OoxmlPackage, Relationship, attr, children, elementChildren, escapeXml, parseXml, relsPathFor, resolveTarget, serializeXml } from '../shared/ooxml';
+import {
+  NS,
+  OoxmlPackage,
+  Relationship,
+  attr,
+  children,
+  elementChildren,
+  escapeXml,
+  parseXml,
+  relsPathFor,
+  resolveTarget,
+  serializeXml,
+} from '../shared/ooxml';
 import { RangeRef, parseRangeA1 } from '../shared/a1';
 import { mergeDefinedNamesXml } from './xlsx-defined-names';
 import { SS } from './xlsx-pivot-xml';
@@ -98,7 +110,10 @@ export function parseSlicerCache(xml: string, path: string): SlicerCacheModel {
     sourceName: root.getAttribute('sourceName') ?? '',
     kind: tableCache ? 'table' : 'pivot',
     pivotCacheId: tabular?.getAttribute('pivotCacheId') ?? null,
-    pivotTables: Array.from(root.getElementsByTagNameNS(X14, 'pivotTable')).map(p => ({ tabId: p.getAttribute('tabId') ?? '', name: p.getAttribute('name') ?? '' })),
+    pivotTables: Array.from(root.getElementsByTagNameNS(X14, 'pivotTable')).map(p => ({
+      tabId: p.getAttribute('tabId') ?? '',
+      name: p.getAttribute('name') ?? '',
+    })),
     items: Array.from(root.getElementsByTagNameNS(X14, 'i')).map(i => ({
       x: Number(i.getAttribute('x') ?? 0),
       selected: i.getAttribute('s') === '1' || i.getAttribute('s') === 'true',
@@ -132,7 +147,13 @@ function itemsXml(items: readonly SlicerCacheItem[]): string {
   return `<items count="${items.length}">${items.map(i => `<i x="${i.x}"${i.selected ? ' s="1"' : ''}/>`).join('')}</items>`;
 }
 
-export function newPivotSlicerCacheXml(name: string, sourceName: string, pivotCacheId: string, pivotTables: readonly { tabId: string; name: string }[], items: readonly SlicerCacheItem[]): string {
+export function newPivotSlicerCacheXml(
+  name: string,
+  sourceName: string,
+  pivotCacheId: string,
+  pivotTables: readonly { tabId: string; name: string }[],
+  items: readonly SlicerCacheItem[],
+): string {
   const tables = pivotTables.map(p => `<pivotTable tabId="${escapeXml(p.tabId)}" name="${escapeXml(p.name)}"/>`).join('');
   return (
     `${XML_HEAD}<slicerCacheDefinition xmlns="${X14}" xmlns:mc="${MC}" mc:Ignorable="x" xmlns:x="${SS}" name="${escapeXml(name)}" sourceName="${escapeXml(sourceName)}">` +
@@ -176,7 +197,10 @@ export function parseTable(xml: string, path: string): TableModel {
     range: parseRangeA1(root.getAttribute('ref') ?? 'A1') ?? { startRow: 0, startColumn: 0, endRow: 0, endColumn: 0 },
     totalsRows: Number(root.getAttribute('totalsRowCount') ?? 0),
     headerRows: root.getAttribute('headerRowCount') === '0' ? 0 : 1,
-    columns: children(children(root, SS, 'tableColumns')[0], SS, 'tableColumn').map(c => ({ id: c.getAttribute('id') ?? '', name: c.getAttribute('name') ?? '' })),
+    columns: children(children(root, SS, 'tableColumns')[0], SS, 'tableColumn').map(c => ({
+      id: c.getAttribute('id') ?? '',
+      name: c.getAttribute('name') ?? '',
+    })),
     filters,
   };
 }
@@ -217,7 +241,10 @@ export function slicerAnchors(drawingXml: string): Map<string, SlicerAnchor> {
   const out = new Map<string, SlicerAnchor>();
   const root = parseXml(drawingXml).documentElement;
   for (const anchor of elementChildren(root)) {
-    const names = [...Array.from(anchor.getElementsByTagNameNS(SLE, 'slicer')), ...Array.from(anchor.getElementsByTagNameNS(SLE15, 'slicer'))];
+    const names = [
+      ...Array.from(anchor.getElementsByTagNameNS(SLE, 'slicer')),
+      ...Array.from(anchor.getElementsByTagNameNS(SLE15, 'slicer')),
+    ];
     const name = names[0]?.getAttribute('name');
     if (!name) continue;
     const marker = (tag: string): AnchorMarker => {
@@ -235,13 +262,18 @@ export function patchSlicerAnchor(drawingXml: string, name: string, anchor: Slic
   const doc = parseXml(drawingXml);
   const root = doc.documentElement;
   for (const el of elementChildren(root)) {
-    const found = [...Array.from(el.getElementsByTagNameNS(SLE, 'slicer')), ...Array.from(el.getElementsByTagNameNS(SLE15, 'slicer'))].some(s => s.getAttribute('name') === name);
+    const found = [...Array.from(el.getElementsByTagNameNS(SLE, 'slicer')), ...Array.from(el.getElementsByTagNameNS(SLE15, 'slicer'))].some(
+      s => s.getAttribute('name') === name,
+    );
     if (!found) continue;
     if (!anchor) {
       root.removeChild(el);
       break;
     }
-    for (const [tag, marker] of [['from', anchor.from], ['to', anchor.to]] as const) {
+    for (const [tag, marker] of [
+      ['from', anchor.from],
+      ['to', anchor.to],
+    ] as const) {
       const holder = children(el, XDR, tag)[0];
       if (!holder) continue;
       for (const key of ['col', 'colOff', 'row', 'rowOff'] as const) {
@@ -261,10 +293,7 @@ function markerXml(tag: string, m: AnchorMarker): string {
 /** The frame Excel draws a slicer from, with the fallback shape older readers show. */
 export function slicerAnchorXml(name: string, kind: 'pivot' | 'table', anchor: SlicerAnchor, shapeId: number): string {
   const requires = kind === 'table' ? 'sle15' : 'a14';
-  const ns =
-    kind === 'table'
-      ? `xmlns:sle15="${SLE15}"`
-      : 'xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"';
+  const ns = kind === 'table' ? `xmlns:sle15="${SLE15}"` : 'xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"';
   const a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
   return (
     `<xdr:twoCellAnchor xmlns:xdr="${XDR}" xmlns:a="${a}" editAs="oneCell">${markerXml('from', anchor.from)}${markerXml('to', anchor.to)}` +
@@ -302,11 +331,21 @@ export function emptySlicerPreserved(): SlicerPreserved {
 }
 
 export function hasSlicerParts(p: SlicerPreserved | undefined): boolean {
-  return !!p && (p.slicerCaches.length > 0 || p.timelineCaches.length > 0 || Object.keys(p.sheetSlicers).length > 0 || Object.keys(p.sheetTimelines).length > 0 || !!p.edits?.removeNames.length);
+  return (
+    !!p &&
+    (p.slicerCaches.length > 0 ||
+      p.timelineCaches.length > 0 ||
+      Object.keys(p.sheetSlicers).length > 0 ||
+      Object.keys(p.sheetTimelines).length > 0 ||
+      !!p.edits?.removeNames.length)
+  );
 }
 
 function relativeTo(fromPart: string, toPart: string): string {
-  const fromDir = fromPart.slice(0, fromPart.lastIndexOf('/') + 1).split('/').filter(Boolean);
+  const fromDir = fromPart
+    .slice(0, fromPart.lastIndexOf('/') + 1)
+    .split('/')
+    .filter(Boolean);
   const to = toPart.split('/');
   let i = 0;
   while (i < fromDir.length && i < to.length - 1 && fromDir[i] === to[i]) i++;
@@ -460,9 +499,12 @@ async function patchSheet(
     return `<x15:timelineRef r:id="${id}"/>`;
   });
   let exts = '';
-  if (pivotRefs.length) exts += `<ext xmlns:x14="${X14}" uri="${EXT_SHEET_PIVOT_SLICERS}"><x14:slicerList>${pivotRefs.join('')}</x14:slicerList></ext>`;
-  if (tableRefs.length) exts += `<ext xmlns:x15="${X15}" uri="${EXT_SHEET_TABLE_SLICERS}"><x14:slicerList xmlns:x14="${X14}">${tableRefs.join('')}</x14:slicerList></ext>`;
-  if (timelineRefs.length) exts += `<ext xmlns:x15="${X15}" uri="${EXT_SHEET_TIMELINES}"><x15:timelineRefs>${timelineRefs.join('')}</x15:timelineRefs></ext>`;
+  if (pivotRefs.length)
+    exts += `<ext xmlns:x14="${X14}" uri="${EXT_SHEET_PIVOT_SLICERS}"><x14:slicerList>${pivotRefs.join('')}</x14:slicerList></ext>`;
+  if (tableRefs.length)
+    exts += `<ext xmlns:x15="${X15}" uri="${EXT_SHEET_TABLE_SLICERS}"><x14:slicerList xmlns:x14="${X14}">${tableRefs.join('')}</x14:slicerList></ext>`;
+  if (timelineRefs.length)
+    exts += `<ext xmlns:x15="${X15}" uri="${EXT_SHEET_TIMELINES}"><x15:timelineRefs>${timelineRefs.join('')}</x15:timelineRefs></ext>`;
   xml = addExtensions(xml, 'worksheet', exts);
   xml = await placeFrames(pkg, sheetPath, xml, rels, nextId, preserved.edits?.anchors[name] ?? [], contentOverrides);
   if (!/xmlns:r=/.test(xml.slice(0, 800))) xml = xml.replace('<worksheet ', `<worksheet xmlns:r="${NS.r}" `);
@@ -492,7 +534,10 @@ async function placeFrames(
   let n = 1;
   while (pkg.has(`xl/drawings/drawingS${n}.xml`)) n++;
   const drawingPath = `xl/drawings/drawingS${n}.xml`;
-  pkg.put(drawingPath, `${XML_HEAD}<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${frames.join('')}</xdr:wsDr>`);
+  pkg.put(
+    drawingPath,
+    `${XML_HEAD}<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${frames.join('')}</xdr:wsDr>`,
+  );
   contentOverrides.push(`<Override PartName="/${drawingPath}" ContentType="${CT_DRAWING}"/>`);
   const id = nextId();
   rels.push({ id, type: REL_DRAWING, target: relativeTo(sheetPath, drawingPath), external: false });
@@ -518,15 +563,25 @@ async function patchWorkbook(pkg: OoxmlPackage, preserved: SlicerPreserved, wbXm
     return `<x15:timelineCacheRef r:id="${id}"/>`;
   });
   let bookExts = '';
-  if (pivotCaches.length) bookExts += `<ext xmlns:x14="${X14}" uri="${EXT_BOOK_PIVOT_SLICERS}"><x14:slicerCaches>${pivotCaches.join('')}</x14:slicerCaches></ext>`;
-  if (tableCaches.length) bookExts += `<ext xmlns:x15="${X15}" uri="${EXT_BOOK_TABLE_SLICERS}"><x15:slicerCaches xmlns:x14="${X14}">${tableCaches.join('')}</x15:slicerCaches></ext>`;
-  if (timelineCaches.length) bookExts += `<ext xmlns:x15="${X15}" uri="${EXT_BOOK_TIMELINES}"><x15:timelineCacheRefs>${timelineCaches.join('')}</x15:timelineCacheRefs></ext>`;
+  if (pivotCaches.length)
+    bookExts += `<ext xmlns:x14="${X14}" uri="${EXT_BOOK_PIVOT_SLICERS}"><x14:slicerCaches>${pivotCaches.join('')}</x14:slicerCaches></ext>`;
+  if (tableCaches.length)
+    bookExts += `<ext xmlns:x15="${X15}" uri="${EXT_BOOK_TABLE_SLICERS}"><x15:slicerCaches xmlns:x14="${X14}">${tableCaches.join('')}</x15:slicerCaches></ext>`;
+  if (timelineCaches.length)
+    bookExts += `<ext xmlns:x15="${X15}" uri="${EXT_BOOK_TIMELINES}"><x15:timelineCacheRefs>${timelineCaches.join('')}</x15:timelineCacheRefs></ext>`;
   wbXml = addExtensions(wbXml, 'workbook', bookExts);
   for (const name of preserved.edits?.removeNames ?? []) {
-    wbXml = wbXml.replace(new RegExp(`<definedName\\b[^>]*\\bname="${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>[^<]*</definedName>`), '');
+    wbXml = wbXml.replace(
+      new RegExp(`<definedName\\b[^>]*\\bname="${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>[^<]*</definedName>`),
+      '',
+    );
   }
   wbXml = wbXml.replace(/<definedNames>\s*<\/definedNames>/, '');
-  if (preserved.edits?.addNames.length) wbXml = mergeDefinedNamesXml(wbXml, preserved.edits.addNames.map(name => ({ name, value: '#N/A' })));
+  if (preserved.edits?.addNames.length)
+    wbXml = mergeDefinedNamesXml(
+      wbXml,
+      preserved.edits.addNames.map(name => ({ name, value: '#N/A' })),
+    );
   if (!/xmlns:r=/.test(wbXml.slice(0, 800))) wbXml = wbXml.replace('<workbook ', `<workbook xmlns:r="${NS.r}" `);
   pkg.put(WORKBOOK_PATH, wbXml);
   pkg.put(relsPathFor(WORKBOOK_PATH), relsXml(wbRels));

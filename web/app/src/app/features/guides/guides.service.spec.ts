@@ -2,7 +2,15 @@ import { TestBed } from '@angular/core/testing';
 
 import { GuideInfo, GuideManifest, GuidesService } from './guides.service';
 
-const guide = (file: string): GuideInfo => ({ slug: 'voice', title: 'Voice', heading: 'Voice', summary: '', intro: '', section: 's', file });
+const guide = (file: string): GuideInfo => ({
+  slug: 'voice',
+  title: 'Voice',
+  heading: 'Voice',
+  summary: '',
+  intro: '',
+  section: 's',
+  file,
+});
 const manifest = (file: string): GuideManifest => ({ sections: [{ id: 's', title: 'S' }], guides: [guide(file)], redirects: [] });
 
 describe('GuidesService', () => {

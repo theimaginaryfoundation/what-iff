@@ -99,26 +99,24 @@ export class CurrentTimezoneService {
     if (!zone || zone === this.known) return;
     this.known = zone;
     this.inFlight = true;
-    this.http
-      .put<CurrentTimezoneReport>(this.url, { timezone: zone, reported_at: new Date().toISOString() })
-      .subscribe({
-        next: report => {
-          if (report?.timezone_following_paused_at) {
-            this.pausedAt.set(report.timezone_following_paused_at);
-          } else if (report) {
-            // The zone the API kept: a report it ignored as older leaves its own, so the next
-            // visibility change sends this zone again instead of assuming the API has it.
-            this.known = (report.current_timezone ?? '').trim() || null;
-          }
-          this.settle();
-        },
-        // Best effort, no backoff on purpose: forget the zone so the next visibility change sends
-        // it again rather than assuming the API has it.
-        error: () => {
-          if (this.known === zone) this.known = null;
-          this.settle();
-        },
-      });
+    this.http.put<CurrentTimezoneReport>(this.url, { timezone: zone, reported_at: new Date().toISOString() }).subscribe({
+      next: report => {
+        if (report?.timezone_following_paused_at) {
+          this.pausedAt.set(report.timezone_following_paused_at);
+        } else if (report) {
+          // The zone the API kept: a report it ignored as older leaves its own, so the next
+          // visibility change sends this zone again instead of assuming the API has it.
+          this.known = (report.current_timezone ?? '').trim() || null;
+        }
+        this.settle();
+      },
+      // Best effort, no backoff on purpose: forget the zone so the next visibility change sends
+      // it again rather than assuming the API has it.
+      error: () => {
+        if (this.known === zone) this.known = null;
+        this.settle();
+      },
+    });
   }
 
   private settle(): void {

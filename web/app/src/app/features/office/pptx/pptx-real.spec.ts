@@ -40,9 +40,13 @@ async function packageProblems(data: Uint8Array): Promise<string[]> {
   const types = await pkg.xml('[Content_Types].xml');
   const defaults = new Set<string>();
   const overrides = new Set<string>();
-  for (const el of Array.from(types?.getElementsByTagNameNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Default') ?? []))
+  for (const el of Array.from(
+    types?.getElementsByTagNameNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Default') ?? [],
+  ))
     defaults.add((el.getAttribute('Extension') ?? '').toLowerCase());
-  for (const el of Array.from(types?.getElementsByTagNameNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Override') ?? []))
+  for (const el of Array.from(
+    types?.getElementsByTagNameNS('http://schemas.openxmlformats.org/package/2006/content-types', 'Override') ?? [],
+  ))
     overrides.add(el.getAttribute('PartName') ?? '');
   for (const path of pkg.paths()) {
     if (path === '[Content_Types].xml') continue;
@@ -94,7 +98,12 @@ describe.skipIf(!dir)('real pptx file', () => {
           importReport: report,
           saveReport: saved.report,
           slides: deck.slides.map(s => s.sourcePath),
-          editedShape: { sourceId: first.sourceId, name: first.name, was: plainText(first.text), now: backFirst ? plainText(backFirst.text) : null },
+          editedShape: {
+            sourceId: first.sourceId,
+            name: first.name,
+            was: plainText(first.text),
+            now: backFirst ? plainText(backFirst.text) : null,
+          },
           changed,
           missing,
           problems,
