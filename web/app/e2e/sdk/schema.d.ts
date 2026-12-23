@@ -9528,7 +9528,75 @@ export interface paths {
         };
         /**
          * Open an emailed export download link (public)
-         * @description The link an account or files export email carries when the deployment sets PUBLIC_API_URL. The token is signed by the server, names one export object and expires with the link (72 hours); it is the only credential, so no sign-in is needed, and it is only ever sent by email. A valid link redirects (302) to a freshly presigned storage URL that lives 15 minutes, or, on a local file store, serves the ZIP itself. Answers are no-store and no-referrer, and the path is kept out of traces. A use without a Range header is recorded as `downloaded` in the owner's account activity.
+         * @description The link an account or files export email carries when the deployment sets PUBLIC_API_URL. The token is signed by the server, names one export object and expires with the link (72 hours); it is the only credential, so no sign-in is needed, and it is only ever sent by email. A valid link answers with a small HTML page that starts the download and has a button for it. Clients that want the ZIP itself request `/export-download/{token}/file`. Answers are no-store, no-referrer and noindex, and the path is kept out of traces. Opening the page is not recorded as a download.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page that starts the download */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/html": string;
+                    };
+                };
+                /** @description Not a valid link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description The link has expired, or the export has been removed */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description The download could not be started */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/export-download/{token}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the export behind an emailed link (public)
+         * @description The ZIP an emailed export link leads to, for the link's page and for clients that are not browsers. The token is the one in the link and the only credential. Redirects (302) to a freshly presigned storage URL that lives 15 minutes, or, on a local file store, serves the ZIP itself. Answers are no-store, no-referrer and noindex, and the path is kept out of traces. A use without a Range header is recorded as `downloaded` in the owner's account activity.
          */
         get: {
             parameters: {

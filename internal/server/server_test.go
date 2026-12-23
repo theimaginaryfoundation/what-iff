@@ -108,11 +108,13 @@ func TestUnmatchedRoutesCarryCORSHeaders(t *testing.T) {
 	}
 }
 
-// A share link's public routes carry its key in the path, so they are never traced.
-func TestTraced_LeavesShareLinksOut(t *testing.T) {
+// Share links and export download links carry their credential in the path, so they are never traced.
+func TestTraced_LeavesLinksWithCredentialsOut(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/api/shared/AAAAAAAAAAAAAAAAAAAAAA":                  false,
 		"/api/shared/AAAAAAAAAAAAAAAAAAAAAA/files/index.html": false,
+		"/api/export-download/token":                          false,
+		"/api/export-download/token/file":                     false,
 		"/api/share-links/files/abc":                          true,
 		"/api/chat":                                           true,
 	} {
