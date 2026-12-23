@@ -114,7 +114,7 @@ type DiscordBinding struct {
 // DefaultDiscordListenDailyChecks and MaxDiscordListenDailyChecks bound a binding's daily
 // listening decisions (DiscordBinding.ListenDailyChecks).
 const (
-	DefaultDiscordListenDailyChecks = 20
+	DefaultDiscordListenDailyChecks = 100
 	MaxDiscordListenDailyChecks     = 500
 )
 

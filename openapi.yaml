@@ -17289,7 +17289,7 @@ components:
           type: integer
           minimum: 1
           maximum: 500
-          default: 20
+          default: 100
         allow_unrestricted:
           type: boolean
           description: Acknowledge binding an existing thread that is not sandboxed

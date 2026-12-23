@@ -47,7 +47,7 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			answer_agents bool NOT NULL DEFAULT false,
 			answer_name bool NOT NULL DEFAULT false,
 			listen bool NOT NULL DEFAULT false,
-			listen_daily_checks integer NOT NULL DEFAULT 20,
+			listen_daily_checks integer NOT NULL DEFAULT 100,
 			listen_checks integer NOT NULL DEFAULT 0,
 			listen_checks_day text NOT NULL DEFAULT '',
 			allow_unrestricted bool NOT NULL DEFAULT false,

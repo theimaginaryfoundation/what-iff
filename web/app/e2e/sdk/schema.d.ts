@@ -21065,7 +21065,7 @@ export interface components {
             answer_name: boolean;
             /** @default false */
             listen: boolean;
-            /** @default 20 */
+            /** @default 100 */
             listen_daily_checks: number;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;

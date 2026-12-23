@@ -96,7 +96,7 @@ func (DiscordBinding) Fields() []ent.Field {
 		// by default; it needs the Message Content intent. listen_daily_checks caps the
 		// decisions a day, and listen_checks counts them on listen_checks_day (UTC, YYYY-MM-DD).
 		field.Bool("listen").Default(false),
-		field.Int("listen_daily_checks").Default(20).Range(1, 500),
+		field.Int("listen_daily_checks").Default(100).Range(1, 500),
 		field.Int("listen_checks").Default(0).NonNegative(),
 		field.String("listen_checks_day").Default(""),
 		// The owner's explicit acknowledgement that this relay thread is NOT sandboxed,
