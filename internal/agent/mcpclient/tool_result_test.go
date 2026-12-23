@@ -99,6 +99,33 @@ func TestParseToolCallResult_Output(t *testing.T) {
 			output: "Resource link \"app.log\" file:///logs/app.log (text/plain) (not opened; its contents are not in this result)",
 		},
 		{
+			// mcp-ui style: the app's HTML embedded in the result. It is for a view to run, not
+			// for the model to read.
+			name: "embedded app interface is named, not pasted",
+			input: `{"content":[{"type":"text","text":"rendered"},` +
+				`{"type":"resource","resource":{"uri":"ui://widgets/chart.html","mimeType":"text/html","text":"<html><script>draw()</script></html>"}}]}`,
+			output: "rendered\nResource ui://widgets/chart.html (text/html) is an app interface; its contents are left out of this result.",
+		},
+		{
+			// The line about the link is this client's, not the server's text, so the data is kept.
+			name:       "structured content alongside a resource link only",
+			input:      `{"content":[{"type":"resource_link","uri":"file:///r.csv","name":"r.csv"}],"structuredContent":{"rows":2}}`,
+			output:     "Resource link \"r.csv\" file:///r.csv (not opened; its contents are not in this result)\nStructured content:\n{\"rows\":2}",
+			structured: `{"rows":2}`,
+		},
+		{
+			name:       "structured content alongside an embedded blob only",
+			input:      `{"content":[{"type":"resource","resource":{"uri":"x://a.bin","mimeType":"text/plain","blob":"aGVsbG8="}}],"structuredContent":{"size":5}}`,
+			output:     "Resource x://a.bin (text/plain) was attached as a file.\nStructured content:\n{\"size\":5}",
+			structured: `{"size":5}`,
+		},
+		{
+			name:       "structured content alongside text and a resource link is not appended",
+			input:      `{"content":[{"type":"text","text":"2 rows"},{"type":"resource_link","uri":"file:///r.csv"}],"structuredContent":{"rows":2}}`,
+			output:     "2 rows\nResource link file:///r.csv (not opened; its contents are not in this result)",
+			structured: `{"rows":2}`,
+		},
+		{
 			name:   "unusable resource blocks are named",
 			input:  `{"content":[{"type":"text","text":"see below"},{"type":"resource","resource":{"uri":"x://empty"}},{"type":"resource_link"},{"type":"resource_link"}]}`,
 			output: "see below\n(The tool returned 1 content block of type \"resource\", 2 content blocks of type \"resource_link\" that could not be shown here.)",
@@ -146,6 +173,21 @@ func TestCallToolResult_ErrTrimsRenderingOnly(t *testing.T) {
 		result := CallToolResult{IsError: true, Output: tt.output}
 		require.EqualError(t, result.Err(), tt.want)
 		require.Equal(t, tt.output, result.Output)
+	}
+}
+
+// A view tool's data goes to the model once, wherever the parser put it.
+func TestWithViewData_AddsStructuredContentOnce(t *testing.T) {
+	const data = "Structured content:\n{\"t\":55}"
+	for input, want := range map[string]string{
+		`{"content":[{"type":"text","text":"Weather"}],"structuredContent":{"t":55}}`:               "Weather\n\n" + data,
+		`{"content":[{"type":"resource_link","uri":"ui://w"}],"structuredContent":{"t":55}}`:        "Resource link ui://w (not opened; its contents are not in this result)\n" + data,
+		`{"content":[],"structuredContent":{"t":55}}`:                                               data,
+		`{"content":[{"type":"text","text":"failed"}],"isError":true,"structuredContent":{"t":55}}`: "failed",
+	} {
+		result, ok := New(loopbackHTTPClient(), nil).parseToolCallResult(json.RawMessage(input))
+		require.True(t, ok, input)
+		require.Equal(t, want, withViewData(result), input)
 	}
 }
 

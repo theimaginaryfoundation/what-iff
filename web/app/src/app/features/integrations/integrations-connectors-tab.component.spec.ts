@@ -240,6 +240,24 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.formName()).toBe('summary fallback');
   });
 
+  it('brings the form into view and focuses it when editing starts', () => {
+    const heading = fixture.nativeElement.querySelector('[data-testid=connector-form-heading]') as HTMLElement;
+    const scroll = vi.fn();
+    heading.scrollIntoView = scroll;
+    const rect = vi.spyOn(heading, 'getBoundingClientRect');
+    document.body.appendChild(fixture.nativeElement);
+    mcpServerService.getMCPServer.mockReturnValue(of(makeServer()));
+
+    rect.mockReturnValue({ top: 100, bottom: 120 } as DOMRect);
+    component.startEdit(makeServer());
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(heading);
+
+    rect.mockReturnValue({ top: 5000, bottom: 5020 } as DOMRect);
+    component.startEdit(makeServer());
+    expect(scroll).toHaveBeenCalledOnce();
+  });
+
   it('toggles rituals and reports ritual selection', () => {
     component.toggleRitual('r1', true);
     component.toggleRitual('r2', true);

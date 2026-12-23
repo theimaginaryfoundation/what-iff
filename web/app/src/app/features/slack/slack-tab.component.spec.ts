@@ -37,6 +37,7 @@ const binding: SlackBinding = {
   deny_user_ids: [],
   answer_agents: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   chat_sandboxed: true,
   status: 'active',
   created_at: '',
@@ -375,12 +376,16 @@ describe('SlackTabComponent', () => {
       expect(slack['updateBinding']).toHaveBeenCalledWith('b1', { answer_agents: true });
       await tick('slack-binding-inbound', false);
       expect(slack['updateBinding']).toHaveBeenLastCalledWith('b1', { inbound_enabled: false });
+      expect(q<HTMLInputElement>('slack-binding-post-without-asking')!.checked).toBe(false);
+      await tick('slack-binding-post-without-asking');
+      expect(slack['updateBinding']).toHaveBeenLastCalledWith('b1', { post_without_asking: true });
     });
 
     it.each([
       ['slack-binding-ack', false],
       ['slack-binding-inbound', true],
       ['slack-binding-agents', false],
+      ['slack-binding-post-without-asking', false],
     ])('puts %s back and says why when the save fails', async (id, saved) => {
       const { tick, q } = await create({ bindings: [{ ...binding, chat_sandboxed: false }] });
       slack['updateBinding'].mockReturnValueOnce(

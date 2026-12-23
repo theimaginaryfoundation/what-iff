@@ -180,6 +180,9 @@ Notes on these metrics:
 | `whatiff.scheduler.run.duration` | histogram, s | job | `outcome` (ran, failed) |
 | `whatiff.scheduler.lateness` | histogram, s | job | |
 
+The per-user run limit behind `skipped_congestion` and `deferred` logs what each decision was based
+on (`agent job run limit`, [ADR 0x064](adr/0x064-agent-job-run-limit.md)).
+
 Lateness is how long after the job's planned `next_run_at` a regular firing started. Manual runs
 and deferred retries are excluded.
 

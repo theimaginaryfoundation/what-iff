@@ -55,7 +55,9 @@ func (h *Handler) respondMCPAppError(w http.ResponseWriter, err error) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "App not found", err)
 	case errors.Is(err, agent.ErrInvalidMCPAppModelContext):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), err)
-	case errors.Is(err, mcpclient.ErrToolNotForApps):
+	case errors.Is(err, agent.ErrMCPAppViewsOff):
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Interactive views are turned off for this connector", err)
+	case errors.Is(err, mcpclient.ErrToolNotForApps), errors.Is(err, mcpclient.ErrAppReadOnly):
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, err.Error(), err)
 	case errors.Is(err, agent.ErrMCPAppUnavailable):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadGateway, handlerutils.CodeNotSet, "The app's connector could not be reached", err)

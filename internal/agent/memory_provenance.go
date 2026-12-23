@@ -51,8 +51,10 @@ func (a *Agent) memoryProvenanceForChat(ctx context.Context, userID uuid.UUID, c
 }
 
 // createMemoryOrigin is the origin create_memory writes with this turn: the chat's provenance and,
-// for an external memory, the Discord author of the message the turn answers (the tool's speaker
-// argument overrides it). The author is read when the tool runs; the relay attaches its link to
+// for an external memory, the relay platform and the author of the message the turn answers (the
+// tool's speaker argument overrides the author). The platform is the chat's only one
+// (chatContext.memoryPlatform): in a chat bound on several, a memory cannot be pinned to the right
+// one, so none is recorded. The author is read when the tool runs; the relay attaches its link to
 // the saved message only after the turn has started, so the lookup also accepts the chat's
 // inbound link that has no message yet (datastore.ExternalSpeakerForTurn).
 func (a *Agent) createMemoryOrigin(ctx context.Context, chatCtx *chatContext) models.MemoryOrigin {
@@ -61,7 +63,11 @@ func (a *Agent) createMemoryOrigin(ctx context.Context, chatCtx *chatContext) mo
 		return origin
 	}
 	origin.Provenance = chatCtx.memoryProvenance.OrDefault()
-	if !origin.External() || a.ds == nil || chatCtx.chat == nil {
+	if !origin.External() {
+		return origin
+	}
+	origin.Platform = chatCtx.memoryPlatform
+	if a.ds == nil || chatCtx.chat == nil {
 		return origin
 	}
 	speaker, err := a.ds.ExternalSpeakerForTurn(ctx, chatCtx.userID, chatCtx.chat.ID, chatCtx.triggerMessageID)
@@ -69,7 +75,7 @@ func (a *Agent) createMemoryOrigin(ctx context.Context, chatCtx *chatContext) mo
 		if a.logger == nil {
 			return origin
 		}
-		a.logger.Warn("could not read the Discord author of the triggering message",
+		a.logger.Warn("could not read the relay author of the triggering message",
 			zap.String("chat_message_id", chatCtx.triggerMessageID.String()), zap.Error(err))
 		return origin
 	}
@@ -83,23 +89,33 @@ func (c *chatContext) externalMemoryChat() bool {
 }
 
 // stampExtractedProvenance gives a checkpoint's extracted memories their provenance: every one is
-// external in a Discord relay thread; elsewhere none is, and a speaker means nothing.
-func stampExtractedProvenance(collapsed []memoryutil.CollapsedExtractedMemory, external bool) []memoryutil.CollapsedExtractedMemory {
+// external in a relay thread, with the platform it is relayed from; elsewhere none is, and a
+// speaker or platform means nothing.
+func stampExtractedProvenance(collapsed []memoryutil.CollapsedExtractedMemory, external bool, platform string) []memoryutil.CollapsedExtractedMemory {
 	for i := range collapsed {
 		if external {
 			collapsed[i].Provenance = models.MemoryProvenanceExternal
+			collapsed[i].Platform = platform
 			continue
 		}
 		collapsed[i].Provenance = models.MemoryProvenanceUser
 		collapsed[i].Speaker = ""
+		collapsed[i].Platform = ""
 	}
 	return collapsed
 }
 
 // relayMemoryExtractionNote is added to the extraction instructions in a relay thread, where
 // the extraction uses the speaker schema variant (models.ExtractedRelayMemory). platform is the
-// service the thread is relayed from ("Discord", "Buzz", "Slack").
+// service the thread is relayed from ("Discord", "Buzz", "Slack"), or "Discord DM" for the
+// owner's own DMs with the bot. What is learned there stays external like any relay's (it comes
+// from Discord, not from the app), but the speaker is the owner, so the note says so.
 func relayMemoryExtractionNote(platform string) string {
+	if platform == models.RelayPlatformDiscordDM {
+		return `This conversation is a private Discord DM between you and the account owner, relayed into this thread. The owner linked this DM to their account, so the person writing is the account owner, labelled by display name at the start of each message ("name (Discord DM): text"). What they say here is saved as coming from Discord.
+- Set speaker to their display name exactly as labelled before "(Discord DM".
+- Write each memory about the person it concerns, by name.`
+	}
 	if platform == "" {
 		platform = "Discord"
 	}
@@ -118,17 +134,26 @@ func memoryExtractionDeveloperNote(chatCtx *chatContext) string {
 	return msg
 }
 
-// relayPlatformForChat names the service a relay thread is relayed from, "" for an ordinary
-// chat or when it cannot be read (the note then defaults to Discord's wording).
-func (a *Agent) relayPlatformForChat(ctx context.Context, userID uuid.UUID, chat *models.Chat) string {
+// relayPlatformsForChat reads the platforms a relay thread is relayed from, once, and returns two
+// of their uses: relay, the first, for the extraction note and the prompt ("" for an ordinary
+// chat or when it cannot be read; the note then defaults to Discord's wording); and memory, the
+// platform the memories written there record, "" unless the thread is bound on just one
+// (models.SoleRelayPlatform).
+func (a *Agent) relayPlatformsForChat(ctx context.Context, userID uuid.UUID, chat *models.Chat) (relay, memory string) {
 	if chat == nil || chat.ID == uuid.Nil || a == nil || a.ds == nil {
-		return ""
+		return "", ""
 	}
-	platform, err := a.ds.RelayPlatformForChat(ctx, userID, chat.ID)
+	platforms, err := a.ds.RelayPlatformsForChat(ctx, userID, chat.ID)
 	if err != nil {
-		return ""
+		if a.logger != nil {
+			a.logger.Warn("could not read the relay platforms of the chat", zap.String("chat_id", chat.ID.String()), zap.Error(err))
+		}
+		return "", ""
 	}
-	return platform
+	if len(platforms) == 0 {
+		return "", ""
+	}
+	return platforms[0], models.SoleRelayPlatform(platforms)
 }
 
 var relayMemoryExtractionSchema = provider.GenerateSchema[models.ExtractedRelayMemoryResponse]()

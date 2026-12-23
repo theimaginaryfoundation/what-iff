@@ -73,7 +73,7 @@ export class AgentJobService {
     const params: any = { page: page.toString(), limit: limit.toString() };
 
     if (filters) {
-      if (filters.status) params.status = filters.status;
+      if (filters.status?.length) params.status = filters.status.join(',');
       if (filters.schedule_type) params.schedule_type = filters.schedule_type;
       if (filters.search) params.search = filters.search;
     }

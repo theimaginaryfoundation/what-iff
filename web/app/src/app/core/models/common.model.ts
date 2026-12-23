@@ -50,6 +50,7 @@ export type SpecificErrorCode =
   | 'audio_format_unsupported'
   | 'clip_too_long'
   | 'reauthentication_required'
+  | 'signup_restricted'
   | 'provider_unreachable'
   | 'provider_key_rejected'
   | 'provider_incompatible'

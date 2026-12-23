@@ -13,6 +13,7 @@ import (
 	"github.com/pgvector/pgvector-go"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/agentjobrun"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/ent/checkpointsnapshot"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
@@ -76,11 +77,12 @@ func seedAccount(t *testing.T, c *ent.Client, name string) uuid.UUID {
 	c.ChatSkillState.Create().SetChatID(ch.ID).SetRitualID(uuid.New()).SaveX(ctx)
 	c.AuditLog.Create().SetCategory("account_backup").SetAction("export").SetMessage("exported").
 		SetSubjectUserID(u.ID).SaveX(ctx)
+	c.AgentJobRun.Create().SetUserID(u.ID).SetSource(agentjobrun.SourceScheduled).SaveX(ctx)
 	return u.ID
 }
 
 type rowCounts struct {
-	users, chats, messages, toolCalls, memories, embeddings, attachments, chunks, snapshots, skillStates, audit int
+	users, chats, messages, toolCalls, memories, embeddings, attachments, chunks, snapshots, skillStates, audit, jobRuns int
 }
 
 func countRows(t *testing.T, c *ent.Client, userID uuid.UUID) rowCounts {
@@ -102,6 +104,7 @@ func countRows(t *testing.T, c *ent.Client, userID uuid.UUID) rowCounts {
 	n.snapshots = c.CheckpointSnapshot.Query().Where(func(s *entsql.Selector) { s.Where(entsql.EQ("user_id", userID)) }).CountX(ctx)
 	n.skillStates = c.ChatSkillState.Query().Where(func(s *entsql.Selector) { s.Where(entsql.In("chat_id", anys(chatIDs)...)) }).CountX(ctx)
 	n.audit = c.AuditLog.Query().Where(func(s *entsql.Selector) { s.Where(entsql.EQ("subject_user_id", userID)) }).CountX(ctx)
+	n.jobRuns = c.AgentJobRun.Query().Where(agentjobrun.UserID(userID)).CountX(ctx)
 	return n
 }
 

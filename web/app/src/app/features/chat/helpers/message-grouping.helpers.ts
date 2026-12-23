@@ -118,7 +118,8 @@ function normalizedModel(model?: string): string | undefined {
 }
 
 function hasRenderableMessageBody(message: ChatMessage): boolean {
-  return Boolean(message.message?.trim() || message.attachments?.length);
+  // An app view is drawn in the bubble, so a reply with only a view (a form to submit) keeps its bubble.
+  return Boolean(message.message?.trim() || message.attachments?.length || message.tool_calls?.some(call => call.app?.resource_uri));
 }
 
 function assistantPersonalityKey(message: ChatMessage): string | undefined {

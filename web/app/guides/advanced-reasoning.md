@@ -36,7 +36,7 @@ WhatIff shows only the choices your thread's model supports:
 
 When the model shares its thinking, you'll see it above the reply: **Thinking…** while it works, then a collapsed **Thought process** you can open afterward. In Advanced, the thinking appears inside **Working notes** instead.
 
-When a reply uses tools, your personality often says what it's doing along the way ("Let me check your notes…"). While the reply is coming in you see all of it. Once it's saved, those in-between lines fold into a collapsed **Progress notes** above the answer, so the answer is what you read first. Open it any time to see the steps. **Copy** copies just the answer, and **Listen** reads just the answer. Advanced replies keep their **Working notes** as before, and exports still include everything.
+When a reply uses tools, your personality often says what it's doing along the way ("Let me check your notes…"). While the reply is coming in you see all of it. Once it's saved, those in-between lines fold into a collapsed **Progress notes** above the answer, so the answer is what you read first. Open it any time to see the steps. **Copy** copies just the answer, and **Read aloud** reads just the answer. Advanced replies keep their **Working notes** as before, and exports still include everything.
 
 ### The Advanced loop
 

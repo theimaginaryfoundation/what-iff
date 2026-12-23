@@ -15,6 +15,7 @@ type fakeSlackToolStore struct {
 	bindings []models.SlackBinding
 	pending  []uuid.UUID
 	external bool // the chat is another relay's thread
+	fakeRelayChats
 }
 
 func (f *fakeSlackToolStore) IsExternalRelayChat(_ context.Context, _, chatID uuid.UUID) (bool, error) {
@@ -66,7 +67,7 @@ func TestSlackToolIsInTheCatalogAndNeedsChannels(t *testing.T) {
 	}
 	assert.True(t, names[slackPostToolName])
 	assert.True(t, names[discordPostToolName], "both relays' tools are registered")
-	assert.Contains(t, extraToolHandlersForChat(&Agent{}, testChat()), slackPostToolName)
+	assert.True(t, tools.ToolRequiresApproval(slackPostToolName), "its calls run through the approval gate")
 
 	store := &fakeSlackToolStore{}
 	withSlackToolStore(t, store)
@@ -155,4 +156,14 @@ func TestSlackSandboxedOrRelayThreadsReachOnlyTheirOwnChannel(t *testing.T) {
 	_, err := slackPost(context.Background(), store, chat, []byte(`{"channel":"#secret-plans"}`))
 	assert.Error(t, err)
 	assert.Empty(t, store.pending)
+}
+
+// slackPost resolves the channel and marks the reply, without the approval gate (tested in
+// relay_post_approval_test.go).
+func slackPost(ctx context.Context, store slackToolStore, chat *models.Chat, input []byte) (string, error) {
+	target, err := resolveSlackPost(ctx, store, chat, input)
+	if err != nil {
+		return "", err
+	}
+	return target.post(ctx)
 }

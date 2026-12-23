@@ -1033,6 +1033,7 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			confidence real NOT NULL DEFAULT 0.6,
 			provenance text NOT NULL DEFAULT 'user',
 			source_speaker text,
+			source_platform text,
 			chain_metadata json,
 			link_group_id uuid,
 			starred bool NOT NULL DEFAULT false,

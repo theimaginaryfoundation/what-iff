@@ -1463,6 +1463,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discord/bots/{id}/dm-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DiscordBotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start linking the owner's DMs with the bot
+         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new relay thread that answers only the Discord user who sent the code. The thread is not sandboxed: only the owner can write in it, so it reads the account like any of their chats. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the bot's DMs are linked: remove the dm binding to unlink first.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["DiscordBotID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Link started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DiscordDMLink"];
+                    };
+                };
+                401: components["responses"]["DiscordUnauthorized"];
+                404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
+                500: components["responses"]["DiscordServerError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/discord/bots/{id}/guilds": {
         parameters: {
             query?: never;
@@ -6125,8 +6172,15 @@ export interface paths {
                     page?: number;
                     /** @description Number of items per page (default 10) */
                     limit?: number;
-                    /** @description Filter by agent job status */
-                    status?: components["schemas"]["AgentJobStatus"];
+                    /**
+                     * @description Keep the jobs in any of these states, comma-separated or repeated. Omitted returns every job.
+                     * @example [
+                     *       "active",
+                     *       "needs_values",
+                     *       "failed"
+                     *     ]
+                     */
+                    status?: components["schemas"]["AgentJobStatus"][];
                     /** @description Filter by schedule type */
                     schedule_type?: components["schemas"]["AgentJobScheduleType"];
                     /** @description Search in title, prompt, or schedule input */
@@ -6147,6 +6201,15 @@ export interface paths {
                         "application/json": components["schemas"]["PaginatedResponse"] & {
                             results?: components["schemas"]["AgentJob"][];
                         };
+                    };
+                };
+                /** @description Unknown status */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Unauthorized */
@@ -13317,6 +13380,15 @@ export interface paths {
                         "application/json": components["schemas"]["MCPAppView"];
                     };
                 };
+                /** @description Interactive views are turned off for this connector */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description No such tool call in this chat, or it has no app */
                 404: {
                     headers: {
@@ -13356,7 +13428,7 @@ export interface paths {
         put?: never;
         /**
          * Run a tool for an MCP App view
-         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called.
+         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones.
          */
         post: {
             parameters: {
@@ -13399,7 +13471,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The connector does not let views call this tool */
+                /** @description The connector does not let views call this tool, this view may only read, or interactive views are turned off for this connector */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -19608,6 +19680,8 @@ export interface components {
             keys_from: "deployment" | "account";
             /** @description Providers the account has a key for right now, in provider order. Empty when none. */
             providers: components["schemas"]["ModelProvider"][];
+            /** @description How many connections of its own the account has (Custom, Ollama, LM Studio and the like). A key for a built-in provider is listed in `providers` instead, and is not counted here. */
+            connections: number;
             /** @description Whether an account may choose a provider's address (Custom, or a server on the same computer) when adding a connection. */
             custom_addresses: boolean;
         };
@@ -20279,6 +20353,8 @@ export interface components {
             resource_uri?: string;
             /** @description The tool's own name on its connector. */
             tool_name?: string;
+            /** @description True when the call ran on a turn nobody was watching (a job or a relay); its view may call only read-only tools. Absent otherwise. */
+            unattended?: boolean;
             /** @description The tool's raw CallToolResult (absent when it was too large to keep). */
             result?: {
                 [key: string]: unknown;
@@ -20876,8 +20952,13 @@ export interface components {
              */
             archived_by_chat_id?: string | null;
             provenance: components["schemas"]["MemoryProvenance"];
-            /** @description For an external memory, the Discord display name it came from, when known (unverified) */
+            /** @description For an external memory, the display name it came from, when known (unverified) */
             source_speaker?: string;
+            /**
+             * @description For an external memory, the relay platform it came from, when known. Absent for memories saved before it was recorded, and when merged memories came from different platforms.
+             * @enum {string}
+             */
+            source_platform?: "Discord" | "Buzz" | "Slack";
             /**
              * Format: float
              * @description Stored confidence in [0,1]. Create/patch accept coarse buckets (low/medium/high) that map to anchors 0.3/0.6/0.9; other signals may refine the float over time.
@@ -20895,7 +20976,7 @@ export interface components {
             updated_at: string;
         };
         /**
-         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a Discord relay thread (any thread bound to a Discord channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
+         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a relay thread (any thread bound to a Discord, Buzz or Slack channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker` and `source_platform`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
          * @enum {string}
          */
         MemoryProvenance: "user" | "external";
@@ -20984,10 +21065,21 @@ export interface components {
             last_error?: string;
             /** @description Link that adds the bot to a server with the permissions the relay needs */
             invite_url: string;
+            /**
+             * Format: date-time
+             * @description When the pending DM link code stops working; absent when no link is pending
+             */
+            dm_link_expires_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A started DM link. The owner sends the code to the bot in a Discord DM before it expires. */
+        DiscordDMLink: {
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         DiscordBotCreateRequest: {
             /** Format: uuid */
@@ -21003,7 +21095,7 @@ export interface components {
             /** @description Pause (false) or resume (true) the bot */
             enabled?: boolean;
         };
-        /** @description One Discord channel, seen by one bot, bound to a relay thread. */
+        /** @description One Discord channel, seen by one bot, bound to a relay thread. A binding of kind dm is the bot's DMs with its owner. */
         DiscordBinding: {
             /** Format: uuid */
             id: string;
@@ -21011,6 +21103,12 @@ export interface components {
             bot_id: string;
             /** Format: uuid */
             chat_id: string;
+            /**
+             * @description A server channel, or the bot's DMs with its owner (linked with a code from POST /discord/bots/{id}/dm-link)
+             * @enum {string}
+             */
+            kind: "channel" | "dm";
+            /** @description The server; empty for a dm binding */
             guild_id: string;
             channel_id: string;
             guild_name: string;
@@ -21029,8 +21127,10 @@ export interface components {
             listen: boolean;
             /** @description How many of those decisions the channel may use a day (UTC). Each costs one call on the simple background model; a decision to join also starts a turn. */
             listen_daily_checks: number;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
+            /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
+            post_without_asking: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
@@ -21069,6 +21169,11 @@ export interface components {
             listen_daily_checks: number;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
+            /**
+             * @description Let the personality post here from its other threads without asking the owner first
+             * @default false
+             */
+            post_without_asking: boolean;
         };
         DiscordBindingUpdateRequest: {
             /** Format: uuid */
@@ -21083,6 +21188,8 @@ export interface components {
             listen?: boolean;
             listen_daily_checks?: number;
             allow_unrestricted?: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread */
+            post_without_asking?: boolean;
             /** @description Clear a broken status after fixing the bot's access */
             reactivate?: boolean;
         };
@@ -21230,6 +21337,8 @@ export interface components {
             answer_agents: boolean;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed */
             allow_unrestricted: boolean;
+            /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
+            post_without_asking: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
@@ -21258,6 +21367,11 @@ export interface components {
             deny_pubkeys?: string[];
             answer_agents?: boolean;
             allow_unrestricted?: boolean;
+            /**
+             * @description Let the personality post here from its other threads without asking the owner first
+             * @default false
+             */
+            post_without_asking: boolean;
         };
         BuzzBindingUpdateRequest: {
             /** Format: uuid */
@@ -21268,6 +21382,8 @@ export interface components {
             answer_agents?: boolean;
             channel_name?: string;
             allow_unrestricted?: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread */
+            post_without_asking?: boolean;
             /** @description Clears a broken status */
             reactivate?: boolean;
         };
@@ -21393,6 +21509,8 @@ export interface components {
             answer_agents: boolean;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed. Without it the relay answers only sandboxed threads. */
             allow_unrestricted: boolean;
+            /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
+            post_without_asking: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
@@ -21425,6 +21543,11 @@ export interface components {
             answer_agents: boolean;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
+            /**
+             * @description Let the personality post here from its other threads without asking the owner first
+             * @default false
+             */
+            post_without_asking: boolean;
         };
         SlackBindingUpdateRequest: {
             /** Format: uuid */
@@ -21435,6 +21558,8 @@ export interface components {
             channel_name?: string;
             answer_agents?: boolean;
             allow_unrestricted?: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread */
+            post_without_asking?: boolean;
             /** @description Clear a broken status after fixing the app's access to the channel */
             reactivate?: boolean;
         };
@@ -21945,7 +22070,7 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "model_not_in_plan" | "job_interval_not_in_plan" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "model_not_in_plan" | "job_interval_not_in_plan" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "signup_restricted" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
         /** @description `details` of a `content_blocked` error (ADR 0x055): what the deployment's content moderation refused. A deployment that counts no strikes sends 0 for `strikes` and `strike_limit`. */
         ContentBlockedDetails: {
             /**
@@ -22029,7 +22154,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The personality already has a bot, the bot is already connected, or the channel is already bound for this bot */
+        /** @description The personality already has a bot, the bot is already connected, the channel is already bound for this bot, or the bot's DMs are already linked */
         DiscordConflict: {
             headers: {
                 [name: string]: unknown;

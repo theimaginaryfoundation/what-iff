@@ -21,7 +21,7 @@ Now it can just ask. A small card pops up above your message box with its questi
 While your personality is working on a reply, it can pause and send you one of two things:
 
 - **A question** (or up to four of them), usually with a few choices to pick from. You can always write your own answer instead.
-- **An approval request**: one action it wants to take, with details on what will change and whether it can be undone. You choose **Approve** or **Deny**.
+- **An approval request**: one action it wants to take, with details on what will change and whether it can be undone. You choose **Approve** or **Deny**. When it rewrites something long, like a personality's prompt, the card shows just the lines that change with the changed words highlighted; select **Show N unchanged lines** to read the rest.
 
 Your personality decides when to ask. It's told to check with you before anything you'd want to OK first, like sending something on your behalf, deleting or overwriting your data, spending money or anything hard to undo. It also asks when it needs a decision only you can make. But it's told *not* to pester you: if it can find something out itself, or there's a sensible default, it makes the call and tells you what it chose.
 
@@ -77,7 +77,7 @@ An approval card is titled **Approval needed**. It shows the action in one line,
 - **Add a note for the agent** opens a small box for anything extra, like "go ahead, but skip the archive folder". The note goes along with either answer.
 - An approval card has no ✕, because it needs a clear yes or no. If you don't answer, it times out (see below).
 
-> **Good to know:** mostly, your personality decides when to ask for approval. A few actions *always* ask, whatever it decides: creating a personality and changing one (see [Personalities](personalities.md#ask)). Those cards are titled **Approval required** and end with a line like "WhatIff will always ask you before updating a personality." You can't yet pick other tools to always ask. Until then, the easiest way to get a check-in is to ask for one: "ask me before you post anything" or "check with me before deleting."
+> **Good to know:** mostly, your personality decides when to ask for approval. A few actions *always* ask, whatever it decides: creating a personality and changing one (see [Personalities](personalities.md#ask)), and posting a reply from one of your own threads to a sandboxed [Discord](discord.md), [Slack](slack.md) or [Buzz](buzz.md) channel, unless you've ticked **Agents may post here without asking** for that channel. Those cards are titled **Approval required** and end with a line like "WhatIff will always ask you before updating a personality." You can't yet pick other tools to always ask. Until then, the easiest way to get a check-in is to ask for one: "ask me before you post anything" or "check with me before deleting."
 
 ## <a id="timeouts"></a>If You Step Away
 
@@ -113,7 +113,7 @@ A question needs someone there to answer it, so your personality only asks when 
 | You, in a thread in the app (ordinary or Advanced) | Yes. |
 | You, in a [relay thread](discord.md) (Discord, Slack or Buzz) | Yes. Messages you send from the app work just as in any other thread. |
 | Someone tagging it in Discord, Slack or Buzz | No. They can't see the card, so it doesn't get the option to ask. |
-| A scheduled job, webhook or other background run | No. Nobody's watching, so it works with what it has. Write job prompts that spell out the decisions you'd otherwise be asked about. |
+| A scheduled job, webhook or other background run | No. Nobody's watching, so it works with what it has. Write job prompts that spell out the decisions you'd otherwise be asked about. A job can post to a sandboxed channel only if **Agents may post here without asking** is ticked for it. |
 | A subagent working for your personality | No. |
 
 Asking works with every model that supports tools, including OpenAI models that use strict tool calling.
@@ -138,7 +138,10 @@ Some connector tools come with a small interactive view, like a chart, card or c
 - Apps are walled off from the rest of WhatIff: they can't see your other conversations, your account or your browser storage, and they can only reach the sites they declare.
 - If an app wants to open a web page, WhatIff asks first: **Open this link?**, naming the site. Choose **Open link** or **Cancel**.
 - If an app suggests a message, it goes into your message box for you to read and send yourself. It never talks to your personality behind your back.
+- Some connectors, like GitHub, show a form for you to check and submit before they change anything. The tool call says **See below**, and nothing happens until you submit the form.
 - Apps match your thread's theme and appear once the reply is saved, not while it's still being written. If one fails to load, choose **Try again**.
+- Scheduled jobs and replies started from Discord, Slack or Buzz keep apps that only show something, like a chart or a forecast, so they're there when you open the thread. Apps that would wait for you, like a form to confirm a change, don't appear in those replies, since nobody's around to fill them in.
+- Your personality can read what an app shows, so you can ask about it.
 
 ## <a id="cost"></a>What It Costs
 

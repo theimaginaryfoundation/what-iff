@@ -50,16 +50,6 @@ func TestRunAgentJobNow_RateLimitedIsNotSchedulerNotActive(t *testing.T) {
 	require.Empty(t, ds.messages, "a refused manual run posts nothing to the job's chat")
 }
 
-func TestRunAgentJobNow_RateLimitedWithoutTimesHasNoRetryAt(t *testing.T) {
-	m := runningManager(&congestionStoreStub{countToReturn: schedulerMaxExecutionsPerWindow + 3})
-
-	err := m.RunAgentJobNow(context.Background(), uuid.New(), uuid.New())
-
-	var limitErr *RunLimitError
-	require.ErrorAs(t, err, &limitErr)
-	require.Nil(t, limitErr.RetryAt)
-}
-
 // The up-front limit check is congestion control, not billing: if the count cannot be read, the
 // manual run is accepted and the in-run congestion check decides.
 func TestRunAgentJobNow_CountFailureAcceptsTheRun(t *testing.T) {
@@ -126,7 +116,7 @@ func TestHandleSchedulerCongestion_ManualRunSkipsWithoutDeferring(t *testing.T) 
 	ds := &congestionStoreStub{countToReturn: schedulerMaxExecutionsPerWindow}
 	m := &Manager{ds: ds, logger: zap.NewNop()}
 
-	blocked := m.handleSchedulerCongestion(
+	_, blocked := m.handleSchedulerCongestion(
 		context.Background(), uuid.New(), uuid.New(), uuid.New(),
 		&models.AgentJob{ScheduleType: models.AgentJobScheduleTypeCron},
 		time.Now().UTC(),

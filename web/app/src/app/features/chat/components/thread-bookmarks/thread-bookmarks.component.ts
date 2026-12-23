@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, ElementRef, input, output, signal, 
 
 import { MessageBookmark } from '../../../../core/models/message.model';
 import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
-import { StarIconComponent } from '../../../../shared/ui/icons/icons';
+import { BookmarkIconComponent } from '../../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
 /**
@@ -14,7 +14,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 @Component({
   selector: 'app-thread-bookmarks',
   standalone: true,
-  imports: [DatePipe, HelpHintComponent, StarIconComponent, TooltipDirective],
+  imports: [DatePipe, HelpHintComponent, BookmarkIconComponent, TooltipDirective],
   template: `
     @if (bookmarks().length) {
       <div class="tb">
@@ -31,7 +31,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
           placement="bottom"
           #trigger
         >
-          <ui-star-icon [size]="12" [filled]="true" />
+          <ui-bookmark-icon [size]="14" [filled]="true" edge="var(--bookmark-edge)" />
           <span>{{ bookmarks().length }}</span>
         </button>
 
@@ -75,7 +75,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
                     placement="left"
                     (click)="toggleRemoval(b, $event)"
                   >
-                    <ui-star-icon [size]="13" [filled]="!isPending(b.id)" />
+                    <ui-bookmark-icon [size]="13" [filled]="!isPending(b.id)" [edge]="isPending(b.id) ? null : 'var(--bookmark-edge)'" />
                   </button>
                 </li>
               }
@@ -89,15 +89,14 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
     }
   `,
   styles: [`
-    :host { --bookmark-gold: #e0a53a; }
     .tb { position: relative; display: inline-flex; }
 
     .tb__btn {
       align-items: center;
       background: transparent;
-      border: 1px solid color-mix(in srgb, var(--bookmark-gold) 45%, var(--color-border-base));
+      border: 1px solid color-mix(in srgb, var(--bookmark-edge) 55%, var(--color-border-base));
       border-radius: 0.5rem;
-      color: var(--bookmark-gold);
+      color: var(--color-text-secondary);
       cursor: pointer;
       display: inline-flex;
       font-size: 0.7rem;
@@ -105,13 +104,14 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       gap: 0.25rem;
       padding: 0.25rem 0.45rem;
     }
+    .tb__btn ui-bookmark-icon { color: var(--bookmark-gold); }
     .tb__btn--open,
     .tb__btn:hover { background: color-mix(in srgb, var(--bookmark-gold) 14%, transparent); }
 
     .tb__backdrop { inset: 0; position: fixed; z-index: 40; }
 
     .tb__panel {
-      background: var(--color-surface-raised, var(--color-surface-base));
+      background: var(--color-surface-elevated);
       border: 1px solid var(--color-border-base);
       border-radius: 0.6rem;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
@@ -176,7 +176,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       background: color-mix(in srgb, var(--bookmark-gold) 16%, transparent);
       opacity: 1;
     }
-    /* Marked for removal: hollow star, muted, so it reads as "will be removed" but is still here. */
+    /* Marked for removal: hollow icon, muted, so it reads as "will be removed" but is still here. */
     .tb__remove--pending { color: var(--color-text-muted); opacity: 1; }
 
     .tb__hint {
@@ -213,12 +213,12 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 export class ThreadBookmarksComponent {
   readonly bookmarks = input<MessageBookmark[]>([]);
   readonly jump = output<MessageBookmark>();
-  /** Emitted once, on menu close, with the ids the user left un-starred (empty emits are skipped). */
+  /** Emitted once, on menu close, with the ids the user left un-bookmarked (empty emits are skipped). */
   readonly commitRemovals = output<string[]>();
 
   readonly open = signal(false);
   readonly activeIndex = signal(0);
-  /** Ids the user has un-starred but not yet committed — removed only when the menu closes. */
+  /** Ids the user has un-bookmarked but not yet committed — removed only when the menu closes. */
   readonly pendingRemovals = signal<Set<string>>(new Set());
 
   private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
@@ -252,7 +252,7 @@ export class ThreadBookmarksComponent {
   }
 
   /**
-   * Toggle a bookmark's "remove" state without saving yet — the star hollows and the row dims but
+   * Toggle a bookmark's "remove" state without saving yet — the icon hollows and the row dims but
    * stays in the list. Nothing is persisted until the menu closes, so a mis-click 100s of messages
    * back is freely undoable (click again to restore) instead of an instant, obnoxious auto-save.
    * `stopPropagation` keeps the row's jump handler from also firing.

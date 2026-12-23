@@ -8,8 +8,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
+	"github.com/theimaginaryfoundation/what-iff/ent/memorymergeevent"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -27,7 +29,7 @@ func originOf(t *testing.T, ds *Datastore, id uuid.UUID) models.MemoryOrigin {
 	t.Helper()
 	row, err := ds.dbClient.Memory.Get(context.Background(), id)
 	require.NoError(t, err)
-	return models.OriginFrom(models.MemoryProvenance(row.Provenance), row.SourceSpeaker)
+	return models.OriginFrom(models.MemoryProvenance(row.Provenance), row.SourceSpeaker, row.SourcePlatform)
 }
 
 func setOrigin(t *testing.T, ds *Datastore, id uuid.UUID, o models.MemoryOrigin) {
@@ -37,6 +39,11 @@ func setOrigin(t *testing.T, ds *Datastore, id uuid.UUID, o models.MemoryOrigin)
 		upd = upd.SetSourceSpeaker(*s)
 	} else {
 		upd = upd.ClearSourceSpeaker()
+	}
+	if p := o.PlatformPtr(); p != nil {
+		upd = upd.SetSourcePlatform(*p)
+	} else {
+		upd = upd.ClearSourcePlatform()
 	}
 	require.NoError(t, upd.Exec(context.Background()))
 }
@@ -53,6 +60,11 @@ func createGlobalMemory(t *testing.T, ds *Datastore, userID uuid.UUID, content s
 
 func ext(speaker string) models.MemoryOrigin {
 	return models.MemoryOrigin{Provenance: pExternal, Speaker: speaker}
+}
+
+// extOn is an external origin with the relay platform it came from.
+func extOn(speaker, platform string) models.MemoryOrigin {
+	return models.MemoryOrigin{Provenance: pExternal, Speaker: speaker, Platform: platform}
 }
 
 func TestIsExternalRelayChat_IsAnyChatTheUsersBotIsBoundTo(t *testing.T) {
@@ -118,6 +130,8 @@ func TestUpsertChatSummaryMemory_RelayThreadSummaryIsExternal(t *testing.T) {
 	sum, err = f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
 	require.NoError(t, err)
 	require.Equal(t, pExternal, sum.Provenance)
+	require.NotNil(t, sum.SourcePlatform)
+	require.Equal(t, "Discord", *sum.SourcePlatform, "the summary records the platform it is relayed from")
 
 	// Unbinding or unsandboxing the thread later does not launder what was already said there.
 	require.NoError(t, f.ds.DeleteDiscordBot(ctx, f.owner, mustOnlyBot(t, f)))
@@ -126,6 +140,76 @@ func TestUpsertChatSummaryMemory_RelayThreadSummaryIsExternal(t *testing.T) {
 	sum, err = f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
 	require.NoError(t, err)
 	require.Equal(t, pExternal, sum.Provenance)
+	require.NotNil(t, sum.SourcePlatform)
+	require.Equal(t, "Discord", *sum.SourcePlatform, "and it still says where it was said")
+}
+
+// Nothing stops a chat being bound on two platforms. A memory can't then be pinned to the right
+// one, so none is recorded: the model reads "in a connected channel".
+func TestAChatBoundOnTwoPlatformsRecordsNoPlatform(t *testing.T) {
+	f := newSlackFixture(t)
+	ctx := context.Background()
+	slackBinding := f.binding(t, f.app(t, "A1", "T1").ID, "C1")
+	d := &discordFixture{ds: f.ds, owner: f.owner, other: f.other, persona: f.persona, chat: f.chat}
+	d.binding(t, d.bot(t).ID, "c1")
+
+	platforms, err := f.ds.RelayPlatformsForChat(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	require.Equal(t, []string{"Slack", "Discord"}, platforms)
+	require.Equal(t, "", models.SoleRelayPlatform(platforms))
+
+	require.NoError(t, f.ds.UpsertChatSummaryMemory(ctx, f.owner, f.chat, "talked about tea", []float32{1}))
+	sum, err := f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	require.Equal(t, pExternal, sum.Provenance)
+	require.Nil(t, sum.SourcePlatform, "a summary of both is pinned to neither")
+
+	// Down to Discord alone, it still retells both: it stays without a platform.
+	require.NoError(t, f.ds.DeleteSlackBinding(ctx, f.owner, slackBinding.ID))
+	require.NoError(t, f.ds.UpsertChatSummaryMemory(ctx, f.owner, f.chat, "and coffee", []float32{1}))
+	sum, err = f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	require.Nil(t, sum.SourcePlatform)
+}
+
+// The owner's Discord DM thread is one platform, not two: its extraction note speaks of a "Discord
+// DM", and what it saves records Discord, turn after turn.
+func TestADiscordDMThreadRecordsDiscord(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	_, err := f.ds.CreateDiscordBinding(ctx, f.owner, f.bot(t).ID, models.DiscordBindingCreate{ChatID: f.chat, Kind: models.DiscordBindingDM, ChannelID: "dm1"})
+	require.NoError(t, err)
+
+	platforms, err := f.ds.RelayPlatformsForChat(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	require.Equal(t, []string{models.RelayPlatformDiscordDM}, platforms)
+
+	for _, summary := range []string{"talked about tea", "and coffee"} {
+		require.NoError(t, f.ds.UpsertChatSummaryMemory(ctx, f.owner, f.chat, summary, []float32{1}))
+		sum, err := f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
+		require.NoError(t, err)
+		require.Equal(t, pExternal, sum.Provenance)
+		require.NotNil(t, sum.SourcePlatform)
+		require.Equal(t, "Discord", *sum.SourcePlatform)
+	}
+}
+
+// A summary that names a platform loses it once the chat is bound on another as well.
+func TestASummaryLosesItsPlatformWhenAnotherIsAdded(t *testing.T) {
+	f := newSlackFixture(t)
+	ctx := context.Background()
+	d := &discordFixture{ds: f.ds, owner: f.owner, other: f.other, persona: f.persona, chat: f.chat}
+	d.binding(t, d.bot(t).ID, "c1")
+	require.NoError(t, f.ds.UpsertChatSummaryMemory(ctx, f.owner, f.chat, "talked about tea", []float32{1}))
+	sum, err := f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	require.Equal(t, "Discord", *sum.SourcePlatform)
+
+	f.binding(t, f.app(t, "A1", "T1").ID, "C1")
+	require.NoError(t, f.ds.UpsertChatSummaryMemory(ctx, f.owner, f.chat, "and coffee on Slack", []float32{1}))
+	sum, err = f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	require.Nil(t, sum.SourcePlatform, "it now retells two platforms")
 }
 
 func TestCreateMemory_StoresProvenanceAndSpeakerOnlyForExternal(t *testing.T) {
@@ -135,14 +219,26 @@ func TestCreateMemory_StoresProvenanceAndSpeakerOnlyForExternal(t *testing.T) {
 	userID := uuid.New()
 	createTestUser(t, ds, userID)
 
-	alice := "alice"
-	created, err := ds.CreateMemory(ctx, userID, models.Memory{Content: "likes tea", Scope: "User", Provenance: pExternal, SourceSpeaker: &alice}, nil, uuid.Nil)
+	alice, slack := "alice", "Slack"
+	created, err := ds.CreateMemory(ctx, userID, models.Memory{Content: "likes tea", Scope: "User", Provenance: pExternal, SourceSpeaker: &alice, SourcePlatform: &slack}, nil, uuid.Nil)
 	require.NoError(t, err)
-	require.Equal(t, ext("alice"), originOf(t, ds, created.ID))
+	require.Equal(t, extOn("alice", "Slack"), originOf(t, ds, created.ID))
+	got, err := ds.GetMemory(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Slack", *got.SourcePlatform, "read back on the memory")
 
-	created, err = ds.CreateMemory(ctx, userID, models.Memory{Content: "own fact", Scope: "User", SourceSpeaker: &alice}, nil, uuid.Nil)
+	// Confirmed as the owner's: no outside speaker or platform is left.
+	verified := pUser
+	_, err = ds.UpdateMemory(ctx, userID, created.ID, models.MemoryPatch{Provenance: &verified})
 	require.NoError(t, err)
-	require.Equal(t, models.MemoryOrigin{Provenance: pUser}, originOf(t, ds, created.ID), "a user memory never carries a speaker")
+	require.Equal(t, models.MemoryOrigin{Provenance: pUser}, originOf(t, ds, created.ID))
+	row, err := ds.dbClient.Memory.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Nil(t, row.SourcePlatform)
+
+	created, err = ds.CreateMemory(ctx, userID, models.Memory{Content: "own fact", Scope: "User", SourceSpeaker: &alice, SourcePlatform: &slack}, nil, uuid.Nil)
+	require.NoError(t, err)
+	require.Equal(t, models.MemoryOrigin{Provenance: pUser}, originOf(t, ds, created.ID), "a user memory never carries a speaker or platform")
 
 	manual := createGlobalMemory(t, ds, userID, "typed in the manager")
 	require.Equal(t, pUser, manual.Provenance)
@@ -160,7 +256,7 @@ func TestMemoryProvenance_ListFilterPatchAndExportImport(t *testing.T) {
 
 	own := createGlobalMemory(t, ds, userID, "own")
 	external := createGlobalMemory(t, ds, userID, "heard on discord")
-	setOrigin(t, ds, external.ID, ext("alice"))
+	setOrigin(t, ds, external.ID, extOn("alice", "Buzz"))
 
 	filter := pExternal
 	page, err := ds.ListMemories(ctx, userID, 1, 50, models.MemoryFilters{Provenance: &filter})
@@ -183,6 +279,7 @@ func TestMemoryProvenance_ListFilterPatchAndExportImport(t *testing.T) {
 		case external.ID:
 			require.Equal(t, pExternal, r.Provenance)
 			require.Equal(t, "alice", *r.SourceSpeaker)
+			require.Equal(t, "Buzz", *r.SourcePlatform)
 		}
 	}
 	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
@@ -192,9 +289,9 @@ func TestMemoryProvenance_ListFilterPatchAndExportImport(t *testing.T) {
 	rows, err := dsDst.dbClient.Memory.Query().Where(entmemory.HasOwnerWith(user.ID(dst))).All(ctx)
 	require.NoError(t, err)
 	for _, r := range rows {
-		o := models.OriginFrom(models.MemoryProvenance(r.Provenance), r.SourceSpeaker)
+		o := models.OriginFrom(models.MemoryProvenance(r.Provenance), r.SourceSpeaker, r.SourcePlatform)
 		if r.Content == "heard on discord" {
-			require.Equal(t, ext("alice"), o)
+			require.Equal(t, extOn("alice", "Buzz"), o, "the platform survives an export and import")
 		} else {
 			require.Equal(t, models.MemoryOrigin{Provenance: pUser}, o)
 		}
@@ -264,6 +361,36 @@ func TestPersistMemoryMergeGroup_ExternalIfAnyMemberAndSpeakerOnlyWhenAllAgree(t
 	require.NoError(t, err)
 	require.Equal(t, ext("carol"), originOf(t, ds, mem.ID))
 	require.Equal(t, pExternal, mem.Provenance)
+}
+
+func TestPersistMemoryMergeGroup_KeepsAPlatformOnlyWhenAllAgree(t *testing.T) {
+	ds, userID, chatID := newFoldTestDatastore(t)
+	ctx := context.Background()
+
+	// Two people on one platform: the speaker goes, the platform stays.
+	a := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Has a dog", confidence: 0.6})
+	setOrigin(t, ds, a, extOn("alice", "Slack"))
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Has a dog"), 2, &a, nil, nil, uuid.Nil, nil, nil,
+		WithNewMemberOrigin(extOn("bob", "Slack")))
+	require.NoError(t, err)
+	require.Equal(t, models.MemoryOrigin{Provenance: pExternal, Platform: "Slack"}, originOf(t, ds, a))
+
+	// Another platform says it too: the platform goes, and undo brings it back.
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Has a dog"), 2, &a, nil, nil, uuid.Nil, nil, nil,
+		WithNewMemberOrigin(extOn("carol", "Discord")))
+	require.NoError(t, err)
+	require.Equal(t, models.MemoryOrigin{Provenance: pExternal}, originOf(t, ds, a))
+	events, err := ds.dbClient.MemoryMergeEvent.Query().Order(ent.Asc(memorymergeevent.FieldCreatedAt)).All(ctx)
+	require.NoError(t, err)
+	_, err = ds.UndoMemoryMergeEvent(ctx, userID, events[len(events)-1].ID)
+	require.NoError(t, err)
+	require.Equal(t, models.MemoryOrigin{Provenance: pExternal, Platform: "Slack"}, originOf(t, ds, a))
+
+	// A new-only group is created with the new members' platform.
+	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Plays go"), 1, nil, nil, foldTestVector(1), uuid.Nil, nil, nil,
+		WithNewMemberOrigin(extOn("dave", "Buzz")))
+	require.NoError(t, err)
+	require.Equal(t, extOn("dave", "Buzz"), originOf(t, ds, mem.ID))
 }
 
 func TestUndoFold_KeepsAProvenanceTheUserSetSinceTheFold(t *testing.T) {

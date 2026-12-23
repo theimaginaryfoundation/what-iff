@@ -15,6 +15,7 @@ type fakeBuzzToolStore struct {
 	bindings []models.BuzzBinding
 	pending  []uuid.UUID
 	external bool // the chat is another relay's thread
+	fakeRelayChats
 }
 
 func (f *fakeBuzzToolStore) IsExternalRelayChat(_ context.Context, _, chatID uuid.UUID) (bool, error) {
@@ -71,7 +72,7 @@ func TestBuzzToolIsInTheCatalogAndNeedsChannels(t *testing.T) {
 	names := catalogNames()
 	assert.True(t, names[buzzPostToolName])
 	assert.True(t, names[discordPostToolName], "both relays' tools are registered")
-	assert.Contains(t, extraToolHandlersForChat(&Agent{}, testChat()), buzzPostToolName)
+	assert.True(t, tools.ToolRequiresApproval(buzzPostToolName), "its calls run through the approval gate")
 
 	store := &fakeBuzzToolStore{}
 	withBuzzToolStore(t, store)
@@ -165,4 +166,14 @@ func TestBuzzSandboxedOrRelayThreadsReachOnlyTheirOwnChannel(t *testing.T) {
 	_, err := buzzPost(context.Background(), store, chat, []byte(`{"channel":"#secret-plans"}`))
 	assert.Error(t, err)
 	assert.Empty(t, store.pending)
+}
+
+// buzzPost resolves the channel and marks the reply, without the approval gate (tested in
+// relay_post_approval_test.go).
+func buzzPost(ctx context.Context, store buzzToolStore, chat *models.Chat, input []byte) (string, error) {
+	target, err := resolveBuzzPost(ctx, store, chat, input)
+	if err != nil {
+		return "", err
+	}
+	return target.post(ctx)
 }

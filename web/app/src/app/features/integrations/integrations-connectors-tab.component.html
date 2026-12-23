@@ -26,6 +26,9 @@
       </div>
     </div>
 
+    @if (!isLoading() && servers().length > 0) {
+      <app-marketplace-browse-link class="mb-4" kind="connector" variant="strip" />
+    }
     <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
       @if (isLoading()) {
         <div class="p-6 text-sm text-gray-600 dark:text-gray-400">Loading integrations...</div>
@@ -33,6 +36,7 @@
       @if (!isLoading() && servers().length === 0) {
         <div class="p-6 text-sm text-gray-600 dark:text-gray-400">
           No connectors configured.
+          <app-marketplace-browse-link kind="connector" variant="empty" />
         </div>
       }
 
@@ -72,7 +76,7 @@
                       : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'">
                     {{ server.status || 'active' }}
                   </span>
-                  <app-entity-marketplace-outlet class="ml-2 mt-2 align-middle" kind="connector" [entityId]="server.id" />
+                  <app-entity-marketplace-outlet class="ml-2 mt-2 align-middle" kind="connector" [entityId]="server.id" placement="header" />
                   @if (server.status_reason) {
                     <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-1">{{ server.status_reason }}</p>
                   }
@@ -125,7 +129,11 @@
   </div>
 
   <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 h-fit">
-    <h2 class="inline-flex items-center gap-1 text-sm font-semibold text-gray-900 dark:text-white mb-3">
+    <h2
+      #formHeading
+      tabindex="-1"
+      data-testid="connector-form-heading"
+      class="inline-flex scroll-mt-4 items-center gap-1 text-sm font-semibold text-gray-900 dark:text-white mb-3 outline-none">
       {{ editingServer() ? 'Edit connector' : 'Add connector' }}
       <ui-help-hint label="What is a connector?" heading="Connectors" guide="connectors" guideLabel="Read the connectors guide" align="end">
         A connector links an outside service (an MCP server) so your personalities can use its tools. After saving,

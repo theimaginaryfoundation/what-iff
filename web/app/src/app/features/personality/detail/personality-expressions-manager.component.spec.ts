@@ -8,6 +8,7 @@ import { NEVER, Subject, of, throwError } from 'rxjs';
 import { PersonalityExpressionsManagerComponent } from './personality-expressions-manager.component';
 import { PersonalityExpression } from '../../../core/models/personality.model';
 import { ExpressionAssignmentService } from '../../../core/services/expression-assignment.service';
+import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { PersonalityMediaJobService } from '../../../core/services/personality-media-job.service';
 import { PersonalityService } from '../../../core/services/personality.service';
@@ -238,6 +239,36 @@ describe('PersonalityExpressionsManagerComponent', () => {
             fixture.detectChanges();
             expect(component.viewer()).toBeNull();
             expect(dialog()).toBeNull();
+        });
+    });
+
+    describe('touch controls', () => {
+        const query = <T extends HTMLElement>(id: string) => fixture.nativeElement.querySelector(`[data-testid=${id}]`) as T;
+
+        it('opens the larger view on a tap, or the picker when there is no image', () => {
+            query('expression-slot-tap').click();
+            expect(component.viewer()?.key).toBe('happy');
+            component.closeViewer();
+
+            fixture.componentRef.setInput('expressions', [makeExpression()]);
+            fixture.detectChanges();
+            const assign = vi.spyOn(component, 'onAssign').mockImplementation(() => undefined);
+            query('expression-slot-tap').click();
+            expect(assign).toHaveBeenCalledOnce();
+            expect(component.viewer()).toBeNull();
+        });
+
+        it('deletes only after confirming', async () => {
+            assignment.remove.mockReturnValue(of(undefined) as never);
+            const confirm = vi.spyOn(TestBed.inject(ConfirmationService), 'confirm').mockResolvedValue(false);
+            query('expression-slot-delete-touch').click();
+            await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+            await fixture.whenStable();
+            expect(assignment.remove).not.toHaveBeenCalled();
+
+            confirm.mockResolvedValue(true);
+            query('expression-slot-delete-touch').click();
+            await vi.waitFor(() => expect(assignment.remove).toHaveBeenCalledOnce());
         });
     });
 

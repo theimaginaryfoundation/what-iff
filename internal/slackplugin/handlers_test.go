@@ -135,6 +135,9 @@ func (f *fakeStore) UpdateSlackBinding(_ context.Context, user, id uuid.UUID, p 
 	if p.AllowUnrestricted != nil {
 		b.AllowUnrestricted = *p.AllowUnrestricted
 	}
+	if p.PostWithoutAsking != nil {
+		b.PostWithoutAsking = *p.PostWithoutAsking
+	}
 	if p.Status != nil {
 		b.Status = *p.Status
 	}
@@ -152,7 +155,7 @@ func (f *fakeStore) UpdateSlackBinding(_ context.Context, user, id uuid.UUID, p 
 func (f *fakeStore) CreateSlackBinding(_ context.Context, _ uuid.UUID, appID uuid.UUID, in models.SlackBindingCreate) (*models.SlackBinding, error) {
 	b := &models.SlackBinding{ID: uuid.New(), AppID: appID, ChatID: in.ChatID, ChannelID: in.ChannelID, ChannelName: in.ChannelName,
 		IsPrivate: in.IsPrivate, InboundEnabled: in.InboundEnabled, AllowUserIDs: in.AllowUserIDs, DenyUserIDs: in.DenyUserIDs,
-		AllowUnrestricted: in.AllowUnrestricted, Status: models.SlackBindingActive}
+		AllowUnrestricted: in.AllowUnrestricted, PostWithoutAsking: in.PostWithoutAsking, Status: models.SlackBindingActive}
 	f.bindings[b.ID] = b
 	return b, nil
 }
@@ -429,4 +432,24 @@ func TestFingerprintChangesWithTokensOnly(t *testing.T) {
 	b.AppToken = "xapp-2"
 	assert.NotEqual(t, fingerprint(a), fingerprint(b))
 	assert.NotContains(t, fingerprint(a), "xapp", "tokens are not kept in the clear")
+}
+
+// "Agents may post here without asking" is off until set, and about the channel, not the thread, so
+// a move keeps it.
+func TestPostWithoutAskingIsOffUntilSetAndKeptByAMove(t *testing.T) {
+	r := newRig(t)
+	appID := r.createApp()
+	code, out := r.do(http.MethodPost, "/slack/bindings", map[string]any{"app_id": appID, "channel_id": "C1"})
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, false, out["post_without_asking"])
+	path := "/slack/bindings/" + out["id"].(string)
+	code, out = r.do(http.MethodPatch, path, map[string]any{"post_without_asking": true})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, true, out["post_without_asking"])
+
+	target := uuid.New()
+	r.store.chats[target] = &models.Chat{ID: target, ContextScope: models.ContextScopeSandbox}
+	code, out = r.do(http.MethodPatch, path, map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, true, out["post_without_asking"])
 }

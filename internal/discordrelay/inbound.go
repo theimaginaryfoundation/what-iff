@@ -25,6 +25,19 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	defer s.placeDone(ctx, placeKey(newest.target.Binding.ID, newest.msg.ChannelID))
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("discord_message_id", newest.msg.ID),
 		zap.Int("batch", len(batch)))
+	// Tags dropped before the prompt is fixed (below) are no longer queued: an edit or a
+	// redelivery may enqueue them again. Those taken are kept (forgetTagged). Only on a return
+	// before then: after it, the turn runs for minutes, and a dropped tag may be queued again.
+	batchIDs := make([]string, len(batch))
+	for i, w := range batch {
+		batchIDs[i] = w.msg.ID
+	}
+	sealed := false
+	defer func() {
+		if !sealed {
+			s.edits.forgetTagged(newest.target.Bot.ID, batchIDs...)
+		}
+	}()
 
 	// The tags may have waited behind a running turn for minutes; re-check against the
 	// binding and thread as they are now, and act on that state from here on. A binding
@@ -44,6 +57,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || (!addressed(w.reason) && !b.Listen) ||
 			!Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
+		}
+		if s.edits.dropped(newest.target.Bot.ID, w.msg.ID) {
+			continue // deleted in Discord while it waited, or its tag edited out
 		}
 		msgs = append(msgs, w.msg)
 		reasons = append(reasons, w.reason)
@@ -91,10 +107,74 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 	// Context a tag took along goes only with a message still answered: when the loop guard or
 	// the dedupe dropped every one, the context is let go too rather than answered on its own.
-	if !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerContext }) {
+	answered := func() bool {
+		return slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerContext })
+	}
+	if !answered() {
 		for _, tag := range tags {
 			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
 		}
+		return
+	}
+
+	// Files first: downloading them can take a while, and an edit or delete meanwhile still
+	// changes the tag.
+	type ingested struct {
+		attachments []*models.FileAttachment
+		notes       []string
+	}
+	files := make([]ingested, len(tags))
+	// Those posted with messages that addressed the persona first, then those it overheard, the
+	// newest first in each, so older chatter never takes the room of a tag's own.
+	room := MaxInboundAttachments
+	for _, toPersona := range []bool{true, false} {
+		for i := len(tags) - 1; i >= 0; i-- {
+			if addressed(tags[i].reason) != toPersona || s.edits.dropped(bot.ID, tags[i].msg.ID) {
+				continue // the other pass's, or deleted or untagged meanwhile: its files are not saved (seal drops it)
+			}
+			atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
+			files[i] = ingested{attachments: atts, notes: notes}
+			room -= len(atts)
+		}
+	}
+	// Then the tags as they now read and the chat's waiting notes, in one step (edits.go): from
+	// here on a change to them becomes a note for the next turn instead.
+	msgs = make([]InboundMessage, len(tags))
+	for i, tag := range tags {
+		msgs[i] = tag.msg
+	}
+	current, gone, notes := s.edits.seal(bot.ID, b.ChatID, msgs)
+	s.edits.forgetTagged(bot.ID, batchIDs...)
+	sealed = true
+	var (
+		kept        []recorded
+		lines       []string
+		attachments []*models.FileAttachment
+	)
+	for i, tag := range tags {
+		if gone[i] {
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID) // deleted in Discord while it waited
+			continue
+		}
+		kept = append(kept, recorded{msg: current[i], reason: tag.reason, link: tag.link})
+		attachments = append(attachments, files[i].attachments...)
+		line := PromptText(current[i], bot.BotUserID, b.ChannelName)
+		if len(files[i].notes) > 0 {
+			line += "\n" + strings.Join(files[i].notes, "\n")
+		}
+		lines = append(lines, line)
+	}
+	tags = kept
+	// The same again: the message the context came along with may have been dropped meanwhile. The
+	// context the chat never sees is unsealed, so a tag edited into it later is still answered.
+	if !answered() {
+		ids := make([]string, len(tags))
+		for i, tag := range tags {
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
+			ids[i] = tag.msg.ID
+		}
+		s.edits.putBackNotes(b.ChatID, notes)
+		s.edits.unseal(bot.ID, b.ChatID, ids)
 		return
 	}
 	last := tags[len(tags)-1].msg
@@ -109,31 +189,6 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 	}
 
-	// The turn's files: those posted with messages that addressed the persona first, then those it
-	// overheard, the newest first in each, so older chatter never takes the room of a tag's own.
-	files, notes := make([][]*models.FileAttachment, len(tags)), make([][]string, len(tags))
-	room := MaxInboundAttachments
-	for _, toPersona := range []bool{true, false} {
-		for i := len(tags) - 1; i >= 0; i-- {
-			if addressed(tags[i].reason) != toPersona {
-				continue
-			}
-			files[i], notes[i] = s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
-			room -= len(files[i])
-		}
-	}
-	var (
-		lines       []string
-		attachments []*models.FileAttachment
-	)
-	for i, tag := range tags {
-		attachments = append(attachments, files[i]...)
-		line := PromptText(tag.msg, bot.BotUserID, b.ChannelName)
-		if len(notes[i]) > 0 {
-			line += "\n" + strings.Join(notes[i], "\n")
-		}
-		lines = append(lines, line)
-	}
 	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerListen })
 	overheard := slices.ContainsFunc(tags, func(r recorded) bool { return !addressed(r.reason) })
 	prompt := relaykit.BatchPrompt(lines)
@@ -144,6 +199,8 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		// Someone addressed the persona after a conversation it overheard (a tag that took it along).
 		prompt = fmt.Sprintf(listenTagNote, len(lines)) + "\n" + strings.Join(lines, "\n")
 	}
+	// Edits and deletes of messages already in the thread, since its last turn, go first.
+	prompt = withNotes(notes, prompt)
 	if hint := s.guard.Hint(turnDepth); hint != "" {
 		prompt += "\n" + hint
 	}
@@ -162,9 +219,13 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	})
 	if err != nil {
 		log.Warn("discord relay: start turn", zap.Error(err))
-		for _, tag := range tags {
+		ids := make([]string, len(tags))
+		for i, tag := range tags {
 			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
+			ids[i] = tag.msg.ID
 		}
+		s.edits.putBackNotes(b.ChatID, notes)
+		s.edits.unseal(bot.ID, b.ChatID, ids)
 		if asker != nil {
 			s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
 		}

@@ -24,9 +24,12 @@ import {
   bindingLabel,
   needsRelayAcknowledgement,
 } from './discord.service';
+import { DiscordDmLinkComponent } from './discord-dm-link.component';
+import { RELAY_POST_WITHOUT_ASKING_HINT } from '../relay/relay-copy';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { DiscordInviteButtonComponent } from './discord-invite-button.component';
 
 /** Per-bot "connect a channel" form state. */
 interface ConnectForm {
@@ -59,7 +62,16 @@ interface AccessDraft {
 @Component({
   selector: 'app-discord-tab',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, FormsModule, RouterLink, RelayBindingThreadComponent, RelayIdChipsComponent],
+  imports: [
+    CheckboxComponent,
+    DatePipe,
+    FormsModule,
+    RouterLink,
+    DiscordDmLinkComponent,
+    DiscordInviteButtonComponent,
+    RelayBindingThreadComponent,
+    RelayIdChipsComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="space-y-6" data-testid="discord-tab">
@@ -169,14 +181,7 @@ interface AccessDraft {
               }
             </div>
             <div class="flex flex-wrap gap-2">
-              <a
-                class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                [href]="bot.invite_url"
-                target="_blank"
-                rel="noopener"
-              >
-                Invite to a server
-              </a>
+              <app-discord-invite-button [botId]="bot.id" [botName]="bot.bot_username || 'your bot'" [inviteUrl]="bot.invite_url" />
               <button
                 class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
                 [disabled]="busy()"
@@ -228,6 +233,17 @@ interface AccessDraft {
                 Remove
               </button>
             </div>
+          </div>
+
+          <!-- Direct messages -->
+          <div class="border-t border-gray-200 dark:border-gray-700">
+            <app-discord-dm-link
+              [bot]="bot"
+              [binding]="dmBindingFor(bot.id)"
+              (sent)="reload()"
+              (unlinked)="forgetBinding($event)"
+              (changed)="onBindingChanged($event)"
+            />
           </div>
 
           <!-- Channels -->
@@ -314,6 +330,17 @@ interface AccessDraft {
                         testId="discord-binding-agents"
                       />
                       Answer other bots
+                    </label>
+                    <label
+                      class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                      [title]="postWithoutAskingHint"
+                    >
+                      <ui-checkbox
+                        [checked]="b.post_without_asking"
+                        (change)="setPostWithoutAsking(b, $any($event.target))"
+                        testId="discord-binding-post-without-asking"
+                      />
+                      Agents may post here without asking
                     </label>
                     @if (bot.message_content) {
                       <label
@@ -529,6 +556,7 @@ export class DiscordTabComponent implements OnInit {
 
   readonly unrestrictedWarning = UNRESTRICTED_WARNING;
   readonly maxListenDailyChecks = MAX_LISTEN_DAILY_CHECKS;
+  readonly postWithoutAskingHint = RELAY_POST_WITHOUT_ASKING_HINT;
   readonly userIds = DISCORD_USER_IDS;
   readonly emptyAllowNote = EMPTY_ALLOW_NOTE;
 
@@ -576,8 +604,24 @@ export class DiscordTabComponent implements OnInit {
     return this.personas().find(p => p.id === id)?.name ?? 'a persona';
   }
 
+  /** The bot's channel bindings; its DMs have their own section (dmBindingFor). */
   bindingsFor(botId: string): DiscordBinding[] {
-    return this.bindings().filter(b => b.bot_id === botId);
+    return this.bindings().filter(b => b.bot_id === botId && b.kind !== 'dm');
+  }
+
+  /** The bot's linked DMs with its owner, if any. */
+  dmBindingFor(botId: string): DiscordBinding | null {
+    return this.bindings().find(b => b.bot_id === botId && b.kind === 'dm') ?? null;
+  }
+
+  /** A binding was changed elsewhere (the DM section); show it as the server returned it. */
+  onBindingChanged(updated: DiscordBinding): void {
+    this.replaceBinding(updated);
+  }
+
+  /** A binding was removed elsewhere (the DM section). */
+  forgetBinding(id: string): void {
+    this.bindings.update(list => list.filter(b => b.id !== id));
   }
 
   botStatusLabel(status: DiscordBot['status']): string {
@@ -646,7 +690,7 @@ export class DiscordTabComponent implements OnInit {
     const ok = await this.confirm.confirm({
       title: 'Remove bot',
       message:
-        'This disconnects all of its channels. The relay threads stay in your thread list. The Discord application itself is not deleted.',
+        'This disconnects all of its channels and unlinks its DMs. The relay threads stay in your thread list. The Discord application itself is not deleted.',
       confirmText: 'Remove',
       type: 'danger',
     });
@@ -785,6 +829,15 @@ export class DiscordTabComponent implements OnInit {
     await saveCheckbox(box, on =>
       this.run(
         async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { answer_agents: on }))),
+        'Could not update the channel.',
+      ),
+    );
+  }
+
+  async setPostWithoutAsking(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { post_without_asking: on }))),
         'Could not update the channel.',
       ),
     );

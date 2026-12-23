@@ -67,10 +67,7 @@ If a selected mode becomes invalid (detached or deleted), auto policy can recove
 ![Mode edit form and active mode indicator in chat](images/advanced-features/advanced-5.png)
 *Mode configuration and the active-mode indicator in chat.*
 
-You can see additional information about each past message in the chat, by mousing over the message. The right side will show the model and mode used for that turn.
-
-![Past chat message showing the model and mode used for that turn](images/advanced-features/advanced-6.png)
-*Hover over a past message to see which model and mode were used for that turn.*
+To see which model and mode wrote a past reply, hover over it (on a phone, tap it), then select **…**. The menu shows when it was **Sent**, and the **Model** and **Mode** used for that turn.
 
 ### Recommended usage patterns
 
@@ -99,8 +96,18 @@ Jobs can be created in two different ways:
 
 Once created, jobs can be updated from the job panel, so you can change any setting or run them manually whenever you want.
 
+### How often jobs can run
+
+You can start up to **10 job runs in any 30 minutes**, across all your jobs together. Scheduled runs, runs you start with **Run now** and `background` messages from [webhooks](webhooks.md) all count, even if they fail or you stop them. Each one stops counting 30 minutes after it started.
+
+At the limit, **Run now** tells you when to try again. A scheduled run may wait and retry a few minutes later; if there's still no room, it's skipped and a message in its thread says so. If that keeps happening, space your schedules out.
+
+This isn't a limit on how many jobs run at the same time. Different jobs can overlap, but a job never runs twice at once.
+
 ![Job list menu with examples](images/advanced-features/advanced-8.png)
-*Jobs panel — view all of your jobs and see the status of each.*
+*Jobs panel — view your jobs and see the status of each.*
+
+The page opens with **Active**, **Needs setup** and **Failed** ticked under **Status**. Paused and complete jobs are hidden, with a count and a **Show all** link under the list. Tick any mix of statuses you like; with none ticked, you see every job.
 
 Jobs enable a lot of exciting use cases where your personality can think without you being there. Some things early users have come up with:
 

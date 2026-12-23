@@ -36,6 +36,12 @@ type Store interface {
 	// loop guard; RenameDiscordChannel records a channel's current name on the bot's bindings.
 	LastInboundDiscordLink(ctx context.Context, bindingID uuid.UUID, since time.Time) (*models.DiscordMessageLink, error)
 	RenameDiscordChannel(ctx context.Context, botID uuid.UUID, channelID, name string) error
+	// FindInboundDiscordLinkByMessage and FindOutboundDiscordLinkByPosted find what an edited or
+	// deleted Discord message was to the relay: a message it took, or part of a reply it posted.
+	// ChatMessageInChat tells whether that message is in the binding's relay chat now.
+	FindInboundDiscordLinkByMessage(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	FindOutboundDiscordLinkByPosted(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	ChatMessageInChat(ctx context.Context, chatMessageID, chatID uuid.UUID) (bool, error)
 	// ListDiscordBindings lists the owner's bindings, to refresh their channel names from a
 	// server's full channel list (ChannelsSeen).
 	ListDiscordBindings(ctx context.Context, userID uuid.UUID) ([]models.DiscordBinding, error)
@@ -50,6 +56,12 @@ type Store interface {
 	// one of a binding's listening checks for a UTC day (false: the day's are used up).
 	DiscordListeningChannels(ctx context.Context, botID uuid.UUID) ([]string, error)
 	UseDiscordListenCheck(ctx context.Context, bindingID uuid.UUID, day string) (bool, error)
+	// RedeemDiscordDMLink uses up the owner's pending DM link code; CreateChat, LinkDiscordDM
+	// and DeleteChat make the DM binding and its relay thread (direct_messages.go).
+	RedeemDiscordDMLink(ctx context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error)
+	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
+	LinkDiscordDM(ctx context.Context, userID, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error)
+	DeleteChat(ctx context.Context, userID, id uuid.UUID) error
 }
 
 // Notices posted to Discord when a tag cannot be answered. They are neutral on
@@ -149,6 +161,8 @@ type Service struct {
 	listenMu       sync.Mutex
 	listening      map[string]*listenPlace
 	spoke          map[string]time.Time
+	// edits holds edits and deletes not yet delivered (edits.go).
+	edits editState
 }
 
 type inboundWork struct {
@@ -201,22 +215,19 @@ func (s *Service) setDefaults() {
 // with the other tags of its place to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
 	s.defaults()
-	reason, ok := Triggered(msg, botUserID)
+	reason, ok := s.trigger(ctx, botID, botUserID, msg)
 	if !ok {
-		// Not a tag. A message that names the bot may still be one, where its binding answers to
-		// its name (checked below). One with no text (the bot has no Message Content) or that names
-		// nobody is dropped here without a binding lookup; the bot's stored names cost at most one
-		// read per bot every botNamesTTL.
-		if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
-			// Nobody addressed the bot: where it listens, the message is part of the conversation.
-			s.hear(ctx, botID, botUserID, msg)
-			return
-		}
-		reason = TriggerName
+		// Nobody addressed the bot: where it listens, the message is part of the conversation.
+		s.hear(ctx, botID, botUserID, msg)
+		return
 	}
 	target, err := s.Store.FindDiscordBindingTarget(ctx, botID, msg.BindingChannelID())
 	if err != nil {
-		// Not a bound channel (the common case for a tag elsewhere) or a lookup error.
+		// Not a bound channel (the common case for a tag elsewhere) or a lookup error. A DM
+		// that is not linked yet may be the owner's link code.
+		if msg.DirectMessage {
+			s.linkDirectMessage(ctx, botID, msg)
+		}
 		return
 	}
 	b := target.Binding
@@ -244,6 +255,11 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
+	// Marked before it is queued, in one step with the check: an edit handled meanwhile
+	// (HandleEdit) or a redelivered event does not queue it again.
+	if !s.edits.markTagged(target.Bot.ID, msg.ID) {
+		return
+	}
 	// The tag's turn answers the place: where the bot listens, the conversation heard there since
 	// it last spoke comes along, so the persona sees what the tag is about, and it is not checked
 	// again. The queue is taken under listenMu, as a listening check's is, so a check that
@@ -259,6 +275,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if queued {
 		return
 	}
+	s.edits.forgetTagged(target.Bot.ID, msg.ID)
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
 	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
@@ -266,6 +283,20 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
 		go s.notice(ctx, target.Bot.Token, msg.ChannelID, msg.ID, NoticeBusy)
 	}
+}
+
+// trigger is why msg may be answered: it tags the bot (Triggered), or names it (TriggerName),
+// which counts only where the binding answers to its name: the caller checks that. A message with
+// no text (the bot has no Message Content) names nobody; the bot's stored names cost at most one
+// read per bot every botNamesTTL.
+func (s *Service) trigger(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) (TriggerReason, bool) {
+	if reason, ok := Triggered(msg, botUserID); ok {
+		return reason, true
+	}
+	if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+		return "", false
+	}
+	return TriggerName, true
 }
 
 // storedNames are the names botID answers to from the store (its persona's name and its last
@@ -304,19 +335,22 @@ func (s *Service) busyNoticeDue(bindingID uuid.UUID) bool {
 // threadOpen is the relay's fail-closed check that the bound thread may be driven from
 // Discord (relaykit.ThreadOpen): sandboxed, or acknowledged by the owner, read fresh on every
 // tag. When it closes, the reason is recorded on the binding so the app can show it; nothing
-// is posted to Discord.
+// is posted to Discord. The owner's DMs need no acknowledgement: only the owner can write there.
 func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget) bool {
 	b := t.Binding
 	chat, err := s.Store.GetChat(ctx, t.Bot.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
-		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
+		Acknowledged: b.AllowUnrestricted || b.Kind == models.DiscordBindingDM, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
 			_ = s.Store.SetDiscordBindingStatus(ctx, b.ID, models.DiscordBindingBroken, reason)
 		},
 		SetLastError: func(msg string) { _ = s.Store.SetDiscordBindingStatus(ctx, b.ID, b.Status, msg) },
 		Withdraw: func() {
+			if !b.AllowUnrestricted {
+				return // a DM's, which is not stored
+			}
 			if err := s.Store.WithdrawDiscordBindingAcknowledgement(ctx, b.ID); err != nil {
 				s.Logger.Warn("discord relay: could not withdraw a stale acknowledgement",
 					zap.String("binding_id", b.ID.String()), zap.Error(err))

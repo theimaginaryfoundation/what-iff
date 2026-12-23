@@ -1,4 +1,4 @@
-import { inject } from '@angular/core';
+import { inject, isDevMode } from '@angular/core';
 import { Router, Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/guards/auth.guard';
 import { personalitySetupGuard } from './core/guards/personality-setup.guard';
@@ -39,6 +39,16 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
   },
+  // Dev builds only: opens the real app over sample data (see features/dev-preview).
+  ...(isDevMode()
+    ? [
+        {
+          path: 'thread-preview',
+          canActivate: [() => import('./features/dev-preview/preview-backend').then(m => (m.startUiPreview(), false))],
+          children: []
+        }
+      ]
+    : []),
   {
     path: '',
     component: AppLayoutComponent,

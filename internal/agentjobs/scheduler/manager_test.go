@@ -87,12 +87,20 @@ func (f *fakeDatastoreProvider) RecordAgentJobRun(ctx context.Context, userID, i
 	return nil, nil
 }
 
-func (f *fakeDatastoreProvider) CountRecentSuccessfulAgentJobExecutions(ctx context.Context, userID uuid.UUID, since time.Time) (int, error) {
-	return 0, nil
+func (f *fakeDatastoreProvider) ReserveAgentJobRun(context.Context, models.AgentJobRunStart, int, time.Duration) (uuid.UUID, models.AgentJobRunWindow, error) {
+	return uuid.New(), models.AgentJobRunWindow{}, nil
 }
 
-func (f *fakeDatastoreProvider) ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error) {
-	return nil, nil
+func (f *fakeDatastoreProvider) DiscardAgentJobRun(context.Context, uuid.UUID, uuid.UUID) error {
+	return nil
+}
+
+func (f *fakeDatastoreProvider) AgentJobRunsSince(context.Context, uuid.UUID, time.Time) (models.AgentJobRunWindow, error) {
+	return models.AgentJobRunWindow{}, nil
+}
+
+func (f *fakeDatastoreProvider) CountActiveAgentJobs(context.Context, uuid.UUID, time.Time) (int, error) {
+	return 0, nil
 }
 
 func (f *fakeDatastoreProvider) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {

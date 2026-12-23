@@ -94,7 +94,7 @@ func TestHandleSchedulerCongestion_DeferRecordsDeferredOutcome(t *testing.T) {
 	ds := &congestionStoreStub{countToReturn: schedulerMaxExecutionsPerWindow}
 	m := &Manager{ds: ds, logger: zap.NewNop(), sched: &congestionSchedulerStub{}}
 
-	blocked := m.handleSchedulerCongestion(context.Background(), uuid.New(), uuid.New(), uuid.New(),
+	_, blocked := m.handleSchedulerCongestion(context.Background(), uuid.New(), uuid.New(), uuid.New(),
 		&models.AgentJob{ScheduleType: models.AgentJobScheduleTypeCron}, time.Now().UTC(),
 		executionOptions{recurrenceHint: recurrenceBucketLong})
 	require.True(t, blocked)

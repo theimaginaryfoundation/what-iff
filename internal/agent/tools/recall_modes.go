@@ -358,13 +358,13 @@ func summaryChunkResult(sum *models.Memory, chatID uuid.UUID) recallResult {
 	}
 }
 
-// summaryChunk renders a checkpoint summary as a recall chunk. A Discord relay thread's
-// summary retells what people outside the account said, so it carries the same unverified note an
-// external memory does.
+// summaryChunk renders a checkpoint summary as a recall chunk. A relay thread's summary retells
+// what people outside the account said, so it carries the same unverified note an external memory
+// does.
 func summaryChunk(sum *models.Memory, chatID uuid.UUID) recallChunk {
 	c := recallChunk{SourceType: "summary", Name: sum.ChatName, ConversationID: chatID.String(), Text: sum.Content}
 	if sum.Provenance.IsExternal() {
-		c.Provenance = memoryutil.ExternalProvenanceNote(nil)
+		c.Provenance = memoryutil.ExternalProvenanceNote(nil, sum.SourcePlatform)
 	}
 	return c
 }
@@ -1018,7 +1018,7 @@ func buildDistillMaterial(r retrieval) (material string, sources []string) {
 		}
 		text := m.Content
 		if m.Provenance.IsExternal() {
-			text += " [" + memoryutil.ExternalProvenanceNote(m.SourceSpeaker) + "]"
+			text += " [" + memoryutil.ExternalProvenanceNote(m.SourceSpeaker, m.SourcePlatform) + "]"
 		}
 		add(memorySourceLabel(m.ID), text)
 	}

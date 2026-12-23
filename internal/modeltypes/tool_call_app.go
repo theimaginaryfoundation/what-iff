@@ -16,6 +16,9 @@ type ToolCallApp struct {
 	ResourceURI string `json:"resource_uri"`
 	// ToolName is the tool's own name on the connector (not the mcp__ name the model used).
 	ToolName string `json:"tool_name"`
+	// Unattended is set when the call ran on a turn nobody was watching (a job, a relay). Its view
+	// shows a result, and may call only read-only tools (CallMCPAppTool).
+	Unattended bool `json:"unattended,omitempty"`
 	// Result is the tool's CallToolResult as the server sent it (content, structuredContent),
 	// capped; empty when it was too large to keep.
 	Result json.RawMessage `json:"result,omitempty"`

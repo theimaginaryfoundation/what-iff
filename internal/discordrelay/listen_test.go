@@ -310,8 +310,11 @@ func TestContextIsDroppedWhenItsTagWasAlreadyAnswered(t *testing.T) {
 	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
 	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
 	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "pizza tonight?"))
-	// Discord redelivers the tag (a gateway resume): it takes the chatter along, then turns out to
-	// be answered already.
+	// Discord redelivers the tag after the relay forgot taking it (a restart): it takes the chatter
+	// along, then turns out to be answered already.
+	h.svc.edits.mu.Lock()
+	h.svc.edits.tagged = nil
+	h.svc.edits.mu.Unlock()
 	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
 	h.reply(t, 0, "hi")
 

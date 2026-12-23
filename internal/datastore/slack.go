@@ -248,6 +248,10 @@ func (d *Datastore) CreateSlackBinding(ctx context.Context, userID, appID uuid.U
 	if err := d.requireOwnedChat(ctx, userID, in.ChatID); err != nil {
 		return nil, err
 	}
+	// A Discord DM thread is never shared with another relay (requireThreadFreeFor).
+	if err := requireThreadFreeFor(ctx, d.dbClient, in.ChatID, false, uuid.Nil); err != nil {
+		return nil, err
+	}
 	row, err := d.dbClient.SlackBinding.Create().
 		SetAppID(appID).
 		SetChatID(in.ChatID).
@@ -259,6 +263,7 @@ func (d *Datastore) CreateSlackBinding(ctx context.Context, userID, appID uuid.U
 		SetDenyUserIds(nonNilStrings(in.DenyUserIDs)).
 		SetAnswerAgents(in.AnswerAgents).
 		SetAllowUnrestricted(in.AllowUnrestricted).
+		SetPostWithoutAsking(in.PostWithoutAsking).
 		Save(ctx)
 	if err != nil {
 		if ent.IsConstraintError(err) {
@@ -334,6 +339,9 @@ func (d *Datastore) UpdateSlackBinding(ctx context.Context, userID, id uuid.UUID
 	}
 	if p.ChatID != nil {
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
+			return nil, err
+		}
+		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
 	}
@@ -416,6 +424,9 @@ func (d *Datastore) patchSlackBinding(ctx context.Context, id uuid.UUID, p model
 	}
 	if p.AllowUnrestricted != nil {
 		upd.SetAllowUnrestricted(*p.AllowUnrestricted)
+	}
+	if p.PostWithoutAsking != nil {
+		upd.SetPostWithoutAsking(*p.PostWithoutAsking)
 	}
 	if p.Status != nil {
 		upd.SetStatus(slackbinding.Status(*p.Status))
@@ -892,6 +903,7 @@ func slackBindingModel(r *ent.SlackBinding, appID uuid.UUID) *models.SlackBindin
 		DenyUserIDs:       nonNilStrings(r.DenyUserIds),
 		AnswerAgents:      r.AnswerAgents,
 		AllowUnrestricted: r.AllowUnrestricted,
+		PostWithoutAsking: r.PostWithoutAsking,
 		Status:            models.SlackBindingStatus(r.Status),
 		LastError:         r.LastError,
 		LastActivityAt:    r.LastActivityAt,

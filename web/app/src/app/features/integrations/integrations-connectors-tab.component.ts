@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ElementRef, OnInit, computed, effect, inject, signal, viewChild, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
@@ -19,6 +19,7 @@ import {
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
+import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
 import { IconButtonComponent } from '../../shared/ui/icon-button/icon-button.component';
@@ -35,7 +36,7 @@ import {
 @Component({
   selector: 'app-integrations-connectors-tab',
   standalone: true,
-  imports: [ButtonComponent, CheckboxComponent, IconButtonComponent, TrashIconComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent],
+  imports: [ButtonComponent, CheckboxComponent, IconButtonComponent, TrashIconComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent, MarketplaceBrowseLinkComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './integrations-connectors-tab.component.html'
 })
@@ -44,6 +45,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   private mcpServerService = inject(MCPServerService);
   private ritualService = inject(RitualService);
   private route = inject(ActivatedRoute);
+  private readonly formHeading = viewChild<ElementRef<HTMLElement>>('formHeading');
 
   isLoading = signal(false);
   isSaving = signal(false);
@@ -268,6 +270,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.setConnectorSettingsFor(full);
         this.selectedRitualIds.set(full.ritual_ids ? [...full.ritual_ids] : []);
         this.clearTestResult();
+        this.revealForm();
       },
       error: () => {
         this.editingServer.set(server);
@@ -291,8 +294,24 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.setConnectorSettingsFor(server);
         this.selectedRitualIds.set(server.ritual_ids ? [...server.ritual_ids] : []);
         this.clearTestResult();
+        this.revealForm();
       }
     });
+  }
+
+  /**
+   * Brings the form into view and moves focus to its heading. On a narrow screen the form is below
+   * the list, so without this a tap on Edit changes nothing the person can see (#664).
+   */
+  private revealForm(): void {
+    const heading = this.formHeading()?.nativeElement;
+    if (!heading) return;
+    const { top, bottom } = heading.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      heading.scrollIntoView?.({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+    heading.focus({ preventScroll: true });
   }
 
   isRitualSelected(ritualId: string): boolean {

@@ -222,6 +222,11 @@ describe('ContextToolsTabComponent', () => {
         });
     });
 
+    it('asks for the tools of the thread it shows', () => {
+        const toolService = TestBed.inject(ToolService) as MockedObject<ToolService>;
+        expect(toolService.listTools).toHaveBeenCalledWith('chat-1');
+    });
+
     it('does not reload the tools list when only disabled_tools changes', async () => {
         const toolService = TestBed.inject(ToolService) as MockedObject<ToolService>;
         toolService.listTools.mockClear();
@@ -257,6 +262,21 @@ describe('ContextToolsTabComponent', () => {
 
         expect(ritualService.unloadSkill).toHaveBeenCalledWith('chat-1', 'skill-1');
         expect(fixture.nativeElement.textContent).toContain('No skills loaded in this thread.');
+    });
+
+    it('reads every page of MCP servers, so any of them can be found', async () => {
+        const mcpService = TestBed.inject(MCPServerService) as unknown as { listAvailableForChat: ReturnType<typeof vi.fn> };
+        const server = (n: number) => ({ id: `srv-${n}`, name: `Server ${n}`, server_url: '', status: 'active' });
+        mcpService.listAvailableForChat.mockImplementation((_chat: string, page: number, limit: number) => of({
+            results: Array.from({ length: 130 }, (_, i) => server(i)).slice((page - 1) * limit, page * limit),
+            total_count: 130,
+            page,
+        }));
+        const other = TestBed.createComponent(ContextToolsTabComponent);
+        other.componentRef.setInput('chat', { id: 'chat-2', user_id: 'user-1', name: 'Other', created_at: '', updated_at: '' });
+        other.detectChanges();
+        await vi.waitFor(() => expect(other.componentInstance.available().length).toBe(130));
+        expect(mcpService.listAvailableForChat.mock.calls.filter(call => call[0] === 'chat-2').map(call => call[1])).toEqual([1, 2]);
     });
 
     it('switches to loaded tool call history', () => {

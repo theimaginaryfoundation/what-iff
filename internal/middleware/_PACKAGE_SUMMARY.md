@@ -8,6 +8,8 @@ HTTP **middleware** for the API: authentication, optional subscription gates, CO
 
 - **Auth (`auth.go`):** JWT/Cognito claim extraction (including API Gateway v2 context), validation, population of `UserIDKey`, `UserRoleKey`, `ClientTimezoneKey`, `UserPlanIDKey` on the request context.
   Paths for invite/login flows as implemented.
+- **First sign-in from an external identity:** the user is provisioned through `Datastore.GetOrCreateExternalUser`; provisioning errors map to clear statuses (400 missing email or bad username, 409 email or username conflict).
+  A new account outside the deployment's sign-up policy (`internal/signup`, `SIGNUP_ALLOWED_DOMAINS`) gets 403.
 - **Account lock (`auth.go`):** an account scheduled for deletion (`users.deletion_scheduled_for`, `internal/accountdeletion`) gets `403 account_pending_deletion` on every authenticated route except `AccountLockExempt` ones: `/api/account/deletion/...`, `GET /api/user/profile`, `POST /api/user/refresh`, and the account export (`POST /api/account/export`, `GET /api/account/export/{id}`), so the owner can still take their data out.
   The check reads the user row the middleware already loads, so it costs no query; webhook-token auth refuses a locked account's tokens the same way.
 - **Webhook auth (`webhook_auth.go`):** `WebhookAuthMiddleware` authenticates static `wht_` bearer tokens and puts the owner, role, timezone, token id and the token's scopes (`WebhookScopesKey`) on the context.

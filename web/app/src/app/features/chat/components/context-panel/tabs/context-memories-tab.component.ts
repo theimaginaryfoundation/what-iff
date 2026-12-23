@@ -101,6 +101,7 @@ type MemoryContextTab = 'thread' | 'global';
 
     <ui-modal
       [open]="editorOpen()"
+      [portal]="true"
       [labelledBy]="'memory-editor-title'"
       (dismiss)="closeEditor()"
     >

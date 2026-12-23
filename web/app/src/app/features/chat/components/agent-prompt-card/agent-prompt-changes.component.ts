@@ -1,24 +1,30 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 
 import { AgentPromptChange } from '../../../../core/models/job.model';
-import { DiffLine, lineDiff } from './prompt-diff';
+import { DiffLine, DiffRow, foldUnchanged, lineDiff, markChangedWords } from './prompt-diff';
 
 interface ChangeView {
   change: AgentPromptChange;
-  /** Long text being replaced: its line diff. */
-  diff?: DiffLine[];
+  /** Long text being replaced: its line diff, with unchanged stretches folded. */
+  diff?: DiffRow[];
 }
 
 /**
  * The exact change an enforced approval will make (ADR 0x042), field by field: long text in full
- * (as a line diff of before and after when it replaces something), short values as before → after.
+ * (as a line diff of before and after when it replaces something, unchanged stretches folded until
+ * asked for and the changed words marked), short values as before → after.
  * It shows what the server will save, not the agent's account of it.
  */
 @Component({
   selector: 'app-agent-prompt-changes',
   standalone: true,
+  imports: [NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <ng-template #lineView let-line>
+      <div class="line" [class.line--added]="line.kind === 'added'" [class.line--removed]="line.kind === 'removed'" [class.line--reworded]="!!line.parts"><span class="line__sign" aria-hidden="true">{{ sign(line) }}</span><span class="sr-only">{{ srPrefix(line) }}</span>@for (part of line.parts ?? []; track $index) {@if (part.changed) {<mark class="word">{{ part.text }}</mark>} @else {<span>{{ part.text }}</span>}} @empty {<span>{{ line.text || ' ' }}</span>}</div>
+    </ng-template>
     <dl class="changes" data-testid="agent-prompt-changes">
       @for (v of views(); track v.change.field) {
         <div class="change" [attr.data-field]="v.change.field">
@@ -26,8 +32,17 @@ interface ChangeView {
           <dd class="change__value">
             @if (v.diff) {
               <div class="change__text change__text--diff" role="group" [attr.aria-label]="v.change.label + ', before and after'">
-                @for (line of v.diff; track $index) {
-                  <div class="line" [class.line--added]="line.kind === 'added'" [class.line--removed]="line.kind === 'removed'"><span class="line__sign" aria-hidden="true">{{ sign(line) }}</span><span class="sr-only">{{ srPrefix(line) }}</span>{{ line.text || ' ' }}</div>
+                @for (row of v.diff; track $index) {
+                  @let foldKey = v.change.field + ':' + $index;
+                  @if (row.kind === 'line') {
+                    <ng-container [ngTemplateOutlet]="lineView" [ngTemplateOutletContext]="{ $implicit: row.line }" />
+                  } @else if (unfolded().has(foldKey)) {
+                    @for (line of row.lines; track $index) {
+                      <ng-container [ngTemplateOutlet]="lineView" [ngTemplateOutletContext]="{ $implicit: line }" />
+                    }
+                  } @else {
+                    <button type="button" class="fold" data-testid="diff-fold" (click)="unfold(foldKey)">Show {{ row.lines.length }} unchanged lines</button>
+                  }
                 }
               </div>
             } @else if (v.change.long) {
@@ -72,6 +87,12 @@ interface ChangeView {
     .line--added .line__sign { color: var(--success); }
     .line--removed { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--text-secondary); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 45%, transparent); }
     .line--removed .line__sign { color: var(--danger); text-decoration: none; }
+    .line--reworded { text-decoration: none; }
+    .word { border-radius: 0.1875rem; color: inherit; }
+    .line--added .word { background: color-mix(in srgb, var(--success) 32%, transparent); font-weight: 600; }
+    .line--removed .word { background: color-mix(in srgb, var(--danger) 26%, transparent); text-decoration: line-through; }
+    .fold { background: none; border: 0; border-block: 1px dashed var(--border); color: var(--text-secondary); cursor: pointer; display: block; font: inherit; margin: 0.125rem 0; padding: 0.25rem 1.25rem; text-align: left; width: 100%; }
+    .fold:hover { background: var(--bg-hover, transparent); color: var(--text-primary); }
     .sr-only { clip: rect(0 0 0 0); height: 1px; overflow: hidden; position: absolute; white-space: nowrap; width: 1px; }
   `],
 })
@@ -81,9 +102,16 @@ export class AgentPromptChangesComponent {
   readonly views = computed<ChangeView[]>(() =>
     this.changes().map(change => ({
       change,
-      diff: change.long && change.before !== undefined ? lineDiff(change.before, change.after) : undefined,
+      diff: change.long && change.before !== undefined ? foldUnchanged(markChangedWords(lineDiff(change.before, change.after))) : undefined,
     })),
   );
+
+  /** Folded stretches the reader opened, by field and row, so they stay open when the card re-renders. */
+  readonly unfolded = signal<ReadonlySet<string>>(new Set());
+
+  unfold(key: string): void {
+    this.unfolded.update(open => new Set(open).add(key));
+  }
 
   sign(line: DiffLine): string {
     return line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' ';

@@ -5,6 +5,7 @@ import { XIconComponent } from '../../../shared/ui/icons/icons';
 import { ModeSearchPickerComponent, ModeSearchPickerOption } from './mode-search-picker.component';
 import { LockableOption, LockedModelsDirective } from '../../../core/plan/locked-models.directive';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
+import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-marketplace-outlet.component';
 import {
   AGENT_LOOP_DESCRIPTIONS,
   AGENT_LOOP_OPTIONS,
@@ -16,6 +17,8 @@ import {
 
 export interface ModeEditModalState {
   mode: 'create' | 'edit' | null;
+  /** The mode being edited; null while creating. */
+  moodId?: string | null;
   open: boolean;
   loading: boolean;
   error: string | null;
@@ -35,7 +38,7 @@ export interface ModeEditModalState {
 @Component({
   selector: 'app-mode-edit-modal',
   standalone: true,
-  imports: [FormsModule, XIconComponent, ModeSearchPickerComponent, TooltipDirective, LockedModelsDirective],
+  imports: [FormsModule, XIconComponent, ModeSearchPickerComponent, TooltipDirective, LockedModelsDirective, EntityMarketplaceOutletComponent],
   templateUrl: './mode-edit-modal.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./mode-edit-modal.component.scss'],
@@ -72,8 +75,10 @@ export class ModeEditModalComponent {
   readonly agentLoopOptions = AGENT_LOOP_OPTIONS;
   readonly agentLoopDescriptions = AGENT_LOOP_DESCRIPTIONS;
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
+  /** Escape closes the editor, unless a dialog opened above it already took that press. */
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event?: Event): void {
+    if (event?.defaultPrevented) return;
     if (this.state().open) {
       this.dismissRequested.emit();
     }

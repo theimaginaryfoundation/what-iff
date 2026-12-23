@@ -196,7 +196,7 @@ There is no local Slack to run against, so trying the relay needs a real workspa
   Each persona uses one of a free workspace's 10 app slots.
 - Every message in every channel the app is in reaches the server, not only mentions; the app is in the channels its owner invited it to, so this is bounded by what they chose.
 - What the persona posts is a Slack message in someone else's workspace; deleting the relay thread in What Iff deletes nothing in Slack.
-- `post_to_slack` carries the same prompt-injection exposure as `post_to_discord` and `post_to_buzz` (ADR 0x025, Consequences), with the same limits.
+- `post_to_slack` carries the same prompt-injection exposure as `post_to_discord` and `post_to_buzz` (ADR 0x025, Consequences), with the same limits, the approval before a post into a sandboxed channel (ADR 0x025 §4, `post_without_asking` on the binding) among them.
 
 ## Not done yet
 
@@ -207,6 +207,4 @@ There is no local Slack to run against, so trying the relay needs a real workspa
 - Showing "via Slack · alice" on relayed messages in the app.
 - Offering the persona's portrait as a download next to the app's settings link (the portrait URL needs the owner's session, so a plain link does not work).
 - Checking, on the first hosted run, that relay turns stay out of the owner's own chat allowance: the private overlay treats every `metering.TurnSource` other than the app's as external, so `slack` should need nothing of its own.
-- The note an external memory carries in model context still says `said by <name> on Discord` whatever the relay (`memoryutil.ExternalProvenanceNote`); the memory stores the speaker but not the platform.
-  That predates this ADR (Buzz memories read the same) and needs the platform recorded on the memory, or a platform-neutral wording.
 - Slack Connect channels shared with other organisations: their members are answered like anyone else in the channel, and their files may need `files.info` before they can be fetched.

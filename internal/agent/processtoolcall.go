@@ -257,15 +257,19 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 		}
 		return "", nil, err
 	}
+	if out.UIResourceURI != "" {
+		// The tool has an MCP App (ADR 0x042): the saved call carries what the chat needs to show it.
+		// Before the error check: a server may hand the work to a form and mark that result isError so
+		// the model stops (GitHub's write tools do). The form is still the person's to submit.
+		app := mcpAppForResult(out)
+		app.Unattended = !chatCtx.attended()
+		chatCtx.recordMCPApp(toolUseIDFrom(ctx), app)
+	}
 	if err := out.Err(); err != nil {
 		// A tool-reported failure (isError) reaches the model as its error text and nothing else.
 		// Media in an error result is not kept: no handler returns attachments alongside an error,
 		// and keeping them would send them to the model, the sandbox turn files and the saved reply.
 		return "", nil, err
-	}
-	if out.UIResourceURI != "" {
-		// The tool has an MCP App (ADR 0x042): the saved call carries what the chat needs to show it.
-		chatCtx.recordMCPApp(toolUseIDFrom(ctx), mcpAppForResult(out))
 	}
 	return out.Output, out.GeneratedAttachments, nil
 }

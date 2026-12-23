@@ -97,5 +97,13 @@ describe('api-error.helpers', () => {
         it('is false when the request never produced an envelope', () => {
             expect(hasErrorCode(new Error('boom'), 'quota_exceeded')).toBe(false);
         });
+
+        it('reads the code through an Error that wraps the failed request as its cause', () => {
+            const failure = httpFailure(403, { message: 'Sign-up is closed.', code: 'signup_restricted' });
+            const rethrown = new Error('Sign-up is closed.', { cause: failure });
+
+            expect(hasErrorCode(rethrown, 'signup_restricted')).toBe(true);
+            expect(hasErrorCode(new Error('boom', { cause: 'not a response' }), 'signup_restricted')).toBe(false);
+        });
     });
 });

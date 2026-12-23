@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -102,6 +103,18 @@ type recordingSink struct {
 func (r *recordingSink) HandleInbound(_ context.Context, bot Bot, msg discordrelay.InboundMessage) {
 	r.mu.Lock()
 	r.seen = append(r.seen, bot.BotUserID+":"+msg.ID)
+	r.mu.Unlock()
+}
+
+func (r *recordingSink) HandleEdit(_ context.Context, bot Bot, msg discordrelay.InboundMessage) {
+	r.mu.Lock()
+	r.seen = append(r.seen, bot.BotUserID+":edit:"+msg.ID)
+	r.mu.Unlock()
+}
+
+func (r *recordingSink) HandleDelete(_ context.Context, bot Bot, d discordrelay.DeletedMessages) {
+	r.mu.Lock()
+	r.seen = append(r.seen, bot.BotUserID+":delete:"+strings.Join(d.IDs, ","))
 	r.mu.Unlock()
 }
 
@@ -206,7 +219,9 @@ func TestEventsReachTheSinkWithTheirBot(t *testing.T) {
 
 	d.deliver[a.ID].Message(discordrelay.InboundMessage{ID: "m1"})
 	d.deliver[a.ID].ChannelRenamed("c1", "lounge")
-	assert.Equal(t, []string{"111:m1", "111:rename:c1=lounge"}, sink.seen)
+	d.deliver[a.ID].Edited(discordrelay.InboundMessage{ID: "m1"})
+	d.deliver[a.ID].Deleted(discordrelay.DeletedMessages{ChannelID: "c1", IDs: []string{"m1", "m2"}})
+	assert.Equal(t, []string{"111:m1", "111:rename:c1=lounge", "111:edit:m1", "111:delete:m1,m2"}, sink.seen)
 }
 
 func TestChannelsSeenReachTheSinkWithTheirBot(t *testing.T) {
@@ -390,6 +405,21 @@ func TestReadingTheNicknameDoesNotRaceANicknameChange(t *testing.T) {
 		require.Len(t, in.BotNames, 2)
 	}
 	<-done
+}
+
+func TestToInboundMarksDirectMessages(t *testing.T) {
+	dm := ToInbound(nil, &discordgo.Message{ID: "m", ChannelID: "dm", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.True(t, dm.DirectMessage, "a message without a server is a DM")
+	server := ToInbound(nil, &discordgo.Message{ID: "m", GuildID: "g", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.False(t, server.DirectMessage)
+}
+
+func TestOnlyWrittenMessagesAreAnswerableInADM(t *testing.T) {
+	assert.True(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeDefault}))
+	assert.True(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeReply}))
+	assert.False(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeChannelPinnedMessage}), "a pin in a DM is not a message to answer")
+	assert.False(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeCall}))
+	assert.True(t, Answerable(&discordgo.Message{GuildID: "g", Type: discordgo.MessageTypeChannelPinnedMessage}), "server messages are unchanged")
 }
 
 func TestToInboundCarriesAttachments(t *testing.T) {

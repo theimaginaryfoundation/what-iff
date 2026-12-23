@@ -58,6 +58,7 @@ func createBuzzTestTables(t *testing.T, db *sql.DB) {
 			deny_pubkeys json NOT NULL,
 			answer_agents bool NOT NULL DEFAULT false,
 			allow_unrestricted bool NOT NULL DEFAULT false,
+			post_without_asking bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			last_error text,
 			last_activity_at datetime,
@@ -385,6 +386,31 @@ func TestBuzzRelayThreadsAreExternal(t *testing.T) {
 	ext, err = f.ds.IsExternalRelayChat(ctx, f.other, f.chat)
 	require.NoError(t, err)
 	assert.False(t, ext, "owner-scoped")
+}
+
+func TestABuzzChannelCannotShareADiscordDMThread(t *testing.T) {
+	f := newBuzzFixture(t)
+	ctx := context.Background()
+	bot, err := f.ds.CreateDiscordBot(ctx, f.owner, models.DiscordBotCreate{PersonalityID: f.persona, ApplicationID: "app", BotUserID: "111", Token: "t"})
+	require.NoError(t, err)
+	dmThread := uuid.New()
+	createTestChat(t, f.ds, dmThread, f.owner)
+	_, err = f.ds.LinkDiscordDM(ctx, f.owner, bot.ID, dmThread, models.DiscordInbound{DiscordMessageID: "m1", DiscordChannelID: "dm1", AuthorID: "42"})
+	require.NoError(t, err)
+
+	c := f.community(t, f.agent(t).ID)
+	_, err = f.ds.CreateBuzzBinding(ctx, f.owner, c.ID, models.BuzzBindingCreate{ChatID: dmThread, ChannelID: "chan-1"})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a Buzz channel cannot be connected to the DM thread")
+	b := f.binding(t, c.ID, "chan-2")
+	_, err = f.ds.UpdateBuzzBinding(ctx, f.owner, b.ID, models.BuzzBindingPatch{ChatID: &dmThread})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "nor moved onto it")
+
+	otherPersona := uuid.New()
+	createTestPersonality(t, f.ds, otherPersona, f.owner)
+	otherBot, err := f.ds.CreateDiscordBot(ctx, f.owner, models.DiscordBotCreate{PersonalityID: otherPersona, ApplicationID: "app2", BotUserID: "222", Token: "t"})
+	require.NoError(t, err)
+	_, err = f.ds.LinkDiscordDM(ctx, f.owner, otherBot.ID, f.chat, models.DiscordInbound{DiscordMessageID: "m2", DiscordChannelID: "dm2", AuthorID: "42"})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a DM link needs a thread no Buzz channel uses")
 }
 
 func TestBuzzPendingPostsAndCascade(t *testing.T) {

@@ -175,3 +175,19 @@ func TestListedBindingsSayWhetherTheirThreadIsSandboxedNow(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.True(t, *got[0].ChatSandboxed)
 }
+
+// "Agents may post here without asking" is about the channel, not the thread, so unlike the
+// acknowledgement a move leaves it as it was.
+func TestPostWithoutAskingIsSetOnItsOwnAndKeptByAMove(t *testing.T) {
+	bindingID, target := uuid.New(), uuid.New()
+	store := &stubStore{existing: &models.DiscordBinding{ID: bindingID, ChatID: uuid.New()}, unsandboxed: map[uuid.UUID]bool{}}
+	path := "/bindings/" + bindingID.String()
+	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPatch, path, map[string]any{"post_without_asking": true})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, store.patched[0].PostWithoutAsking)
+	assert.True(t, *store.patched[0].PostWithoutAsking)
+
+	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPatch, path, map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Nil(t, store.patched[1].PostWithoutAsking)
+}

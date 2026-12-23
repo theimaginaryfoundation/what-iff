@@ -251,6 +251,10 @@ export function enforcedApprovalNote(toolName: string | undefined): string {
       return 'WhatIff will always ask you before creating a personality.';
     case 'enable_connectors':
       return 'WhatIff asks you before turning on a connector, unless you let agents turn it on without asking (Tools > Connectors).';
+    case 'post_to_discord':
+    case 'post_to_slack':
+    case 'post_to_buzz':
+      return 'WhatIff asks you before an agent posts from another thread into a sandboxed channel, unless “Agents may post here without asking” is on for that channel (Tools > Discord, Slack or Buzz).';
     default:
       return 'WhatIff will always ask you before this runs.';
   }

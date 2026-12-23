@@ -54,6 +54,20 @@ describe('ToolCallComponent', () => {
         expect(toggle.getAttribute('aria-expanded')).toBe('true');
     });
 
+    it("points at a connector's form rather than calling it failed", () => {
+        fixture.componentRef.setInput('toolCall', {
+            ...toolCall,
+            tool_output: '',
+            tool_error: 'An interactive form has been shown to the user.',
+            app: { server_id: 's', resource_uri: 'ui://github/issue-write', tool_name: 'issue_write' },
+        });
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+
+        expect(host.querySelector('.tool-call__status')?.textContent).toBe('See below');
+        expect(host.querySelector('.tool-call__status-dot--error')).toBeNull();
+    });
+
     it('renders the failed state and error output branch', () => {
         fixture.componentRef.setInput('toolCall', {
             ...toolCall,
