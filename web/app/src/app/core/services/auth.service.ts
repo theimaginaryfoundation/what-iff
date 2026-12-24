@@ -115,8 +115,7 @@ export class AuthService {
   private verifySession(): void {
     // The user may sign out, or in again, before the answer: it then says nothing about the session
     // that is open by now. A rejected refresh has signed out already, too.
-    const endedBefore = this.endedSessions;
-    const sessionIsOver = () => this.endedSessions !== endedBefore;
+    const sessionIsOver = this.watchSession();
     this.http.get<UserResponse>(`${this.apiUrl}/profile`).subscribe({
       next: user => {
         if (!sessionIsOver()) this.setAuthState(user);
@@ -132,6 +131,15 @@ export class AuthService {
         }
       },
     });
+  }
+
+  /**
+   * Call as a request starts. The answer can come after its session ended, and must not sign anyone in
+   * then; the returned function says whether that happened.
+   */
+  private watchSession(): () => boolean {
+    const endedBefore = this.endedSessions;
+    return () => this.endedSessions !== endedBefore;
   }
 
   private endSession(): void {
@@ -197,8 +205,8 @@ export class AuthService {
     }
 
     // The user may sign out, or in again, before the answer: it then belongs to a session that is over.
-    const endedBefore = this.endedSessions;
-    const sessionIsOver = () => this.endedSessions !== endedBefore || !this.getRefreshToken();
+    const sessionEnded = this.watchSession();
+    const sessionIsOver = () => sessionEnded() || !this.getRefreshToken();
     // A password change replaces the pair of the same session, and that newer pair is the one to use.
     const newerRefreshToken = () => {
       const current = this.getRefreshToken();
@@ -236,18 +244,20 @@ export class AuthService {
   }
 
   updateProfile(updateData: UpdateUserRequest): Observable<UserResponse> {
+    const sessionIsOver = this.watchSession();
     return this.http.put<UserResponse>(`${this.apiUrl}/profile`, updateData).pipe(
       tap(user => {
-        this.setAuthState(user);
+        if (!sessionIsOver()) this.setAuthState(user);
       }),
       catchError(error => this.handleError(error)),
     );
   }
 
   updatePassword(passwordData: UpdatePasswordRequest): Observable<UpdatePasswordResponse> {
+    const sessionIsOver = this.watchSession();
     return this.http.put<UpdatePasswordResponse>(`${this.apiUrl}/password`, passwordData).pipe(
       tap(response => {
-        if (response.access_token && response.refresh_token) {
+        if (!sessionIsOver() && response.access_token && response.refresh_token) {
           this.storeTokens(response.access_token, response.refresh_token);
         }
       }),

@@ -153,7 +153,7 @@ describe('AuthService sign-out with unsaved edits', () => {
   });
 });
 
-describe('AuthService password change', () => {
+describe('AuthService account changes', () => {
   let http: HttpTestingController;
   let auth: AuthService;
 
@@ -168,6 +168,7 @@ describe('AuthService password change', () => {
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
         { provide: LoggerService, useValue: { error: vi.fn() } },
+        { provide: CurrentTimezoneService, useValue: { start: vi.fn(), stop: vi.fn() } },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -195,5 +196,28 @@ describe('AuthService password change', () => {
   it('leaves the stored tokens alone when the answer has none', () => {
     change({ message: 'ok' });
     expect(sessionStorage.getItem('access_token')).toBe('access');
+  });
+
+  it('stays signed out when a password change answers after signing out', () => {
+    auth.updatePassword({ current_password: 'old-password', new_password: 'new-password' }).subscribe();
+    auth.logout();
+    http.expectOne(`${environment.apiUrl}/user/password`).flush({ message: 'ok', access_token: 'access-2', refresh_token: 'refresh-2' });
+    expect(sessionStorage.getItem('access_token')).toBeNull();
+    expect(sessionStorage.getItem('refresh_token')).toBeNull();
+  });
+
+  it('shows the saved profile, unless it answers after signing out', () => {
+    const save = () => {
+      auth.updateProfile({ first_name: 'Ada' }).subscribe();
+      return http.expectOne(PROFILE_URL);
+    };
+    save().flush({ id: 'u1', username: 'ada', first_name: 'Ada' });
+    expect(auth.currentUser()?.first_name).toBe('Ada');
+
+    const late = save();
+    auth.logout();
+    late.flush({ id: 'u1', username: 'ada', first_name: 'Ada' });
+    expect(auth.isLoggedIn()).toBe(false);
+    expect(auth.currentUser()).toBeNull();
   });
 });
