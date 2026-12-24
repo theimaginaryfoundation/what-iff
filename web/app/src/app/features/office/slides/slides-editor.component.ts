@@ -30,6 +30,7 @@ import {
   Order,
   addElement,
   addSlide,
+  canDuplicate,
   deleteSlide,
   duplicateElement,
   duplicateSlide,
@@ -48,7 +49,7 @@ import {
   updateSlide,
 } from './deck-commands';
 import { SHAPE_PRESETS } from './shape-paths';
-import { ElementGeometry, PX_PER_PT, SlideCanvasComponent } from './slide-canvas.component';
+import { ElementGeometry, PX_PER_PT, SlideCanvasComponent, TextCommit } from './slide-canvas.component';
 import { SlideComments } from './slide-comments';
 import { textOffset } from './comment-text';
 import { COMMENT_SAVER } from '../../file-workspace/editors/file-editor';
@@ -96,6 +97,8 @@ export class SlidesEditorComponent implements FileEditor {
   private readonly writer = inject(PPTX_WRITER);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
+  private readonly canvas = viewChild<SlideCanvasComponent>('canvas');
+  private readonly notesInput = viewChild<ElementRef<HTMLTextAreaElement>>('notesInput');
   private readonly imageInput = viewChild<ElementRef<HTMLInputElement>>('imageInput');
 
   readonly file = input.required<FileAttachment>();
@@ -115,7 +118,10 @@ export class SlidesEditorComponent implements FileEditor {
     const all = [this.report(), this.exportReport()].flatMap(report => (report ? describeLosses(report) : []));
     return [...new Set(all)];
   });
-  readonly warnings = computed<readonly string[]>(() => this.report()?.warnings.map(w => w.feature) ?? []);
+  readonly warnings = computed<readonly string[]>(() => {
+    const all = [this.report(), this.exportReport()].flatMap(report => report?.warnings.map(w => w.feature) ?? []);
+    return [...new Set(all)];
+  });
   readonly noticeDismissed = signal(false);
 
   readonly deck = signal<Deck>(blankDeck('empty', 'Untitled'));
@@ -135,6 +141,7 @@ export class SlidesEditorComponent implements FileEditor {
   readonly fontSizes = FONT_SIZES;
   readonly shapeMenuOpen = signal(false);
 
+  readonly canDuplicate = computed(() => canDuplicate(this.selected()));
   readonly selectedIsText = computed(() => this.selected()?.kind === 'shape');
   readonly selectedBold = computed(() => !!firstRunValue(this.selected(), 'bold'));
   readonly selectedItalic = computed(() => !!firstRunValue(this.selected(), 'italic'));
@@ -513,7 +520,9 @@ export class SlidesEditorComponent implements FileEditor {
   }
 
   setNotes(notes: string): void {
-    this.commit(updateSlide(this.deck(), this.slide().id, { notes }), { history: false });
+    // The field reports its change on losing focus, also when Ctrl+S has already taken it.
+    if (notes === this.slide().notes) return;
+    this.commit(updateSlide(this.deck(), this.slide().id, { notes }));
   }
 
   // --- elements ----------------------------------------------------------------------------------
@@ -565,7 +574,7 @@ export class SlidesEditorComponent implements FileEditor {
 
   duplicateSelected(): void {
     const id = this.selectedId();
-    if (!id) return;
+    if (!id || !this.canDuplicate()) return;
     const { deck, element } = duplicateElement(this.deck(), this.slide().id, id);
     this.commit(deck);
     if (element) this.selectedId.set(element.id);
@@ -583,17 +592,12 @@ export class SlidesEditorComponent implements FileEditor {
     this.commit(updateElement(this.deck(), this.slide().id, el.id, { left: el.left + dx, top: el.top + dy }));
   }
 
-  onGestureStart(): void {
-    this.history.push(this.deck());
-    this.updateHistoryFlags();
-  }
-
   onRotationChange(change: { id: string; rotate: number }): void {
-    this.commit(updateElement(this.deck(), this.slide().id, change.id, { rotate: change.rotate }), { history: false });
+    this.commit(updateElement(this.deck(), this.slide().id, change.id, { rotate: change.rotate }));
   }
 
   onGeometryChange(change: { id: string; geometry: ElementGeometry }): void {
-    this.commit(updateElement(this.deck(), this.slide().id, change.id, change.geometry), { history: false });
+    this.commit(updateElement(this.deck(), this.slide().id, change.id, change.geometry));
   }
 
   onSelect(id: string | null): void {
@@ -608,7 +612,7 @@ export class SlidesEditorComponent implements FileEditor {
     this.editingId.set(id);
   }
 
-  onTextCommit(commit: { id: string; paragraphs: Paragraph[]; cell?: { row: number; col: number } }): void {
+  onTextCommit(commit: TextCommit): void {
     const current = this.slide().elements.find(el => el.id === commit.id);
     if (!current) return;
     let next: SlideElement | null = null;
@@ -623,11 +627,11 @@ export class SlidesEditorComponent implements FileEditor {
       next = setParagraphs(current, commit.paragraphs);
     }
     if (!next || JSON.stringify(next) === JSON.stringify(current)) {
-      if (!commit.cell) this.editingId.set(null);
+      if (!commit.cell && !commit.editing) this.editingId.set(null);
       return;
     }
     this.commit(updateElement(this.deck(), this.slide().id, commit.id, next));
-    if (!commit.cell) this.editingId.set(null);
+    if (!commit.cell && !commit.editing) this.editingId.set(null);
   }
 
   // --- formatting --------------------------------------------------------------------------------
@@ -729,10 +733,10 @@ export class SlidesEditorComponent implements FileEditor {
     this.setDirty(true);
   }
 
-  /** Applies a new deck; by default the previous one goes on the undo stack. */
-  private commit(deck: Deck, opts: { history?: boolean } = {}): void {
+  /** Applies a new deck; the previous one goes on the undo stack. */
+  private commit(deck: Deck): void {
     if (deck === this.deck()) return;
-    if (opts.history !== false) this.history.push(this.deck());
+    this.history.push(this.deck());
     this.deck.set(deck);
     this.updateHistoryFlags();
     this.setDirty(true);
@@ -762,7 +766,9 @@ export class SlidesEditorComponent implements FileEditor {
     }
     if (mod && !event.shiftKey && event.key.toLowerCase() === 's') {
       event.preventDefault();
-      if (!this.readOnly()) this.saveRequested.emit();
+      if (this.readOnly()) return;
+      this.commitTyping();
+      this.saveRequested.emit();
       return;
     }
     if (typing) return;
@@ -810,8 +816,15 @@ export class SlidesEditorComponent implements FileEditor {
     }
   }
 
+  /** Text and notes reach the deck when their field loses focus; a save in the middle of typing needs them now. */
+  private commitTyping(): void {
+    this.canvas()?.commitText();
+    const notes = this.notesInput()?.nativeElement;
+    if (notes && notes === this.document.activeElement) this.setNotes(notes.value);
+  }
+
   openLink(url: string): void {
-    if (/^https?:\/\//i.test(url)) this.document.defaultView?.open(url, '_blank', 'noopener');
+    if (/^(https?:\/\/|mailto:)/i.test(url)) this.document.defaultView?.open(url, '_blank', 'noopener');
   }
 }
 

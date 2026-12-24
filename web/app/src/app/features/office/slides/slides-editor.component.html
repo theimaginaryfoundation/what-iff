@@ -50,7 +50,9 @@
           <div class="slides__group" aria-label="Arrange">
             <button type="button" class="slides__tool" (click)="reorder('forward')" title="Bring forward">Forward</button>
             <button type="button" class="slides__tool" (click)="reorder('backward')" title="Send backward">Backward</button>
-            <button type="button" class="slides__tool" (click)="duplicateSelected()" title="Duplicate (Ctrl+D)">Duplicate</button>
+            @if (canDuplicate()) {
+              <button type="button" class="slides__tool" (click)="duplicateSelected()" title="Duplicate (Ctrl+D)">Duplicate</button>
+            }
             <button type="button" class="slides__tool slides__tool--danger" (click)="deleteSelected()" title="Delete">Delete</button>
           </div>
           @if (el.kind === "shape") {
@@ -218,6 +220,7 @@
         [attr.aria-label]="'Slide ' + (slideIndex() + 1) + ' of ' + deck().slides.length"
       >
         <app-slide-canvas
+          #canvas
           class="slides__canvas"
           [slide]="slide()"
           [size]="deck().size"
@@ -227,7 +230,6 @@
           [editingId]="editingId()"
           [label]="readOnly() ? 'Slide ' + (slideIndex() + 1) : ''"
           (select)="onSelect($event)"
-          (gestureStart)="onGestureStart()"
           (geometryChange)="onGeometryChange($event)"
           (rotationChange)="onRotationChange($event)"
           (requestEdit)="onRequestEdit($event)"
@@ -328,6 +330,7 @@
         } @else {
           <label class="slides__notes-label" for="slides-notes">Speaker notes</label>
           <textarea
+            #notesInput
             id="slides-notes"
             class="slides__notes-input"
             rows="3"

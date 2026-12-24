@@ -71,7 +71,7 @@ function collectRuns(node: Node, inherited: Omit<Run, 'text'>, out: Run[]): void
     }
     const props: Omit<Run, 'text'> = { ...inherited, ...runStyle(el) };
     if (tag === 'a') {
-      const href = el.getAttribute('href');
+      const href = el.getAttribute('href') ?? el.getAttribute('data-kept-link');
       if (href) props.link = href;
     }
     if (tag === 'b' || tag === 'strong') props.bold = true;
