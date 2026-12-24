@@ -180,6 +180,32 @@ describe('CommandPaletteService', () => {
       expect(ids).toEqual(['a', 'b']);
     });
 
+    it('follows commands registered, renamed and removed after the list was first read', () => {
+      const ids = () => service.commandResults().map(c => c.label);
+      expect(ids()).toEqual([]);
+      const dispose = service.registerCommand(makeCommand({ id: 'thread', label: 'Old name' }));
+      expect(ids()).toEqual(['Old name']);
+      dispose();
+      const disposeNew = service.registerCommand(makeCommand({ id: 'thread', label: 'New name' }));
+      expect(ids()).toEqual(['New name']);
+      dispose();
+      expect(ids()).toEqual(['New name']);
+      disposeNew();
+      expect(ids()).toEqual([]);
+    });
+
+    it('keeps the same list when a command is registered again unchanged, and runs the newest', () => {
+      const run = vi.fn().mockName('newest run');
+      service.registerCommand(makeCommand({ id: 'thread' }))();
+      const dispose = service.registerCommand(makeCommand({ id: 'thread' }));
+      const before = service.commandResults();
+      dispose();
+      service.registerCommand(makeCommand({ id: 'thread', run }));
+      expect(service.commandResults()).toBe(before);
+      service.runCommand('thread');
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
     it('filters and ranks commands when a query is set', () => {
       service.registerCommand(makeCommand({ id: 'a', label: 'New chat' }));
       service.registerCommand(makeCommand({ id: 'b', label: 'Toggle theme' }));
