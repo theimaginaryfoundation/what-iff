@@ -69,7 +69,26 @@ func (d *Datastore) CreateJob(ctx context.Context, userID uuid.UUID, jobModel mo
 		}
 	}()
 
-	// Create job
+	entJob, err := d.insertJobTx(ctx, tx, userID, jobModel)
+	if err != nil {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, err
+	}
+
+	// Commit transaction
+	if err := tx.Commit(); err != nil {
+		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
+		return nil, err
+	}
+
+	d.metrics.Add(ctx, telemetry.JobsEnqueued, 1, telemetry.AttrJobType.String(entJob.JobType))
+	return toJobModel(entJob), nil
+}
+
+// insertJobTx inserts a job for userID and returns it with its owner loaded.
+func (d *Datastore) insertJobTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, jobModel models.Job) (*ent.Job, error) {
 	jobCreate := tx.Job.Create().
 		SetJobType(jobModel.JobType).
 		SetReference(jobModel.Reference).
@@ -100,9 +119,6 @@ func (d *Datastore) CreateJob(ctx context.Context, userID uuid.UUID, jobModel mo
 	entJob, err := jobCreate.Save(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("create.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
@@ -111,23 +127,11 @@ func (d *Datastore) CreateJob(ctx context.Context, userID uuid.UUID, jobModel mo
 		Where(job.ID(entJob.ID)).
 		WithOwner().
 		Only(ctx)
-
 	if err != nil {
 		d.logger.Error(i18n.T("job.owner_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	d.metrics.Add(ctx, telemetry.JobsEnqueued, 1, telemetry.AttrJobType.String(entJob.JobType))
-	return toJobModel(entJob), nil
+	return entJob, nil
 }
 
 // recordJobStatusChange records how old a job was when it moved to a new status
@@ -1063,7 +1067,11 @@ func livePersonalityJob() predicate.Job {
 // FindActivePersonalityMediaJob returns the user's newest running personality
 // background job, if any.
 func (d *Datastore) FindActivePersonalityMediaJob(ctx context.Context, userID uuid.UUID) (*models.Job, error) {
-	j, err := d.dbClient.Job.Query().
+	return activePersonalityMediaJob(ctx, d.dbClient.Job, userID)
+}
+
+func activePersonalityMediaJob(ctx context.Context, jobs *ent.JobClient, userID uuid.UUID) (*models.Job, error) {
+	j, err := jobs.Query().
 		Where(
 			job.HasOwnerWith(user.ID(userID)),
 			job.JobTypeIn(

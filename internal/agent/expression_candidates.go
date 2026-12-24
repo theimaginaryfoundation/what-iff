@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
-	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
@@ -158,41 +157,16 @@ func (a *Agent) enqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 		}
 	}
 
-	active, err := a.ds.FindActivePersonalityMediaJob(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("find active personality media job: %w", err)
-	}
-	if active != nil {
-		return nil, &ErrPersonalityMediaJobActive{Job: active}
-	}
-
 	keys = append([]string(nil), keys...)
 	progress, err := json.Marshal(run.progress(keys, referenceImageID, nil))
 	if err != nil {
 		return nil, fmt.Errorf("encode expression candidates progress: %w", err)
 	}
 
-	newJob, err := a.ds.CreateJob(ctx, userID, models.Job{
-		JobType:   JobTypeExpressionGrid,
-		Reference: personalityID.String(),
-		Status:    models.JobStatusPending,
-		Progress:  string(progress),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create expression candidates job: %w", err)
-	}
-
-	detachedCtx, ok := middleware.CopyUserToIDContext(ctx, context.Background())
-	if !ok {
-		return nil, errors.New("user ID not found in context")
-	}
-
-	jobID := newJob.ID
-	go a.runPersonalityMediaJob(detachedCtx, newJob, func(runCtx context.Context) (uuid.UUID, error) {
+	job := models.Job{JobType: JobTypeExpressionGrid, Reference: personalityID.String(), Progress: string(progress)}
+	return a.enqueuePersonalityMediaJob(ctx, userID, job, func(runCtx context.Context, jobID uuid.UUID) (uuid.UUID, error) {
 		return a.runExpressionCandidatesJob(runCtx, userID, jobID, personalityID, keys, referenceImageID, run)
 	})
-
-	return newJob, nil
 }
 
 // runExpressionCandidatesJob is the background body of a candidate run: generate, then record the

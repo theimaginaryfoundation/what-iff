@@ -400,7 +400,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - **Tool-generated attachments** are saved with their message in `message.go`, and carry the `Folder` the tool chose (`generate_image`'s optional `folder`), so generated images can land in a gallery folder.
   A PNG among them is stored compacted (`imageutil.CompactPNGForStorage`, ADR 0x047 §9): near-lossless, about a third of a vendor's size; other formats are kept as sent.
   Personality portraits and expression-grid cells are stored the same way.
-- **Personality media jobs** (`runPersonalityMediaJob`): default grids, candidate runs, wizard portraits and personality generation share one slot per user.
+- **Personality media jobs** (`enqueuePersonalityMediaJob`, `runPersonalityMediaJob`): default grids, candidate runs, wizard portraits and personality generation share one slot per user.
+  A new one while the slot is taken is refused with `ErrPersonalityMediaJobActive`.
   A running job heartbeats its row every 30 seconds and is stopped after `personalityMediaJobTimeout` (20m), so a job without a recent write has lost its worker: the slot lookup skips it, and the server marks it failed.
 - **Default expression grid:** `GenerateDefaultExpressionGrid` (`expression_grid_generation.go`) — nano likeness from `SystemPrompt` + one medium `gpt-image-2.5-flare` 3×3 grid, splice **nine** cells (`SlicePNGGrid3x3`: after outer trim, width/height need not be multiples of 3; remainder pixels go on the last column/row so cells may differ by 1px), gallery upload + `UpsertPersonalityExpression` for `ExpressionGridKeys`.
   When the personality has a cover image, it is the direct reference for both the likeness pass and the image model (edit endpoint), as on the candidates path; without one the grid is prompt-only.

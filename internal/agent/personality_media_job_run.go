@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"time"
@@ -21,6 +22,40 @@ const personalityMediaJobTimeout = 20 * time.Minute
 // personalityMediaJobHeartbeat is how often a running job refreshes its row. The slot lookup skips
 // jobs without a write for datastore.PersonalityMediaJobStaleAfter. A var so tests can shorten it.
 var personalityMediaJobHeartbeat = chatTurnHeartbeatInterval
+
+// enqueuePersonalityMediaJob starts work in the background as job, unless another personality
+// background job of the user is running (ErrPersonalityMediaJobActive). work gets the job's id and
+// returns the job's result id.
+func (a *Agent) enqueuePersonalityMediaJob(
+	ctx context.Context,
+	userID uuid.UUID,
+	job models.Job,
+	work func(ctx context.Context, jobID uuid.UUID) (resultID uuid.UUID, err error),
+) (*models.Job, error) {
+	// Before the job exists: one created without a worker would hold the user's slot for nothing.
+	detachedCtx, ok := middleware.CopyUserToIDContext(ctx, context.Background())
+	if !ok {
+		return nil, errors.New("user ID not found in context")
+	}
+	job.Status = models.JobStatusPending
+	created, active, err := a.ds.CreatePersonalityMediaJob(ctx, userID, job)
+	if err != nil {
+		return nil, fmt.Errorf("create %s job: %w", job.JobType, err)
+	}
+	if active != nil {
+		return nil, &ErrPersonalityMediaJobActive{Job: active}
+	}
+	a.logger.Info("personality media job enqueued",
+		zap.String("job_id", created.ID.String()),
+		zap.String("job_type", created.JobType),
+		zap.String("user_id", userID.String()),
+		zap.String("reference", created.Reference))
+
+	go a.runPersonalityMediaJob(detachedCtx, created, func(runCtx context.Context) (uuid.UUID, error) {
+		return work(runCtx, created.ID)
+	})
+	return created, nil
+}
 
 // runPersonalityMediaJob executes work in the background with standard status transitions. work's
 // context ends after personalityMediaJobTimeout; the status writes around it are not bound by it, so

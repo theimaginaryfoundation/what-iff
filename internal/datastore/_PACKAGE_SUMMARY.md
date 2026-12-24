@@ -240,6 +240,7 @@ A write that links a row to an id from a request checks first that the id is the
   `MarkChatJobCancelled` only moves a non-terminal turn job to cancelled (clearing both drafts); a terminal job is left alone.
   `FailInterruptedJobs` also runs for `chat_message` and `agent_job_run` (30m staleness bound), so a turn orphaned by a crash is failed instead of resumed forever.
 - **Running personality jobs:** `FindActivePersonalityMediaJob`, `FindActivePersonalityGenerationJob` and `ResetFlow` count a job as running only while it is unfinished and written within `PersonalityMediaJobStaleAfter` (2m, `livePersonalityJob`), so one whose server stopped does not hold the user's slot.
+  `CreatePersonalityMediaJob` checks the slot and creates the job in one transaction under a per-user lock (`lockUserScopeTx`), and returns the running job instead when there is one.
 - **Per-chat turn order:** `ListPendingTurnJobsForChat` lists a chat's pending and processing turn jobs, oldest first, leaving out the asking job; the agent's turn gate polls it (read-only, no lock).
   The cutoff is the gate's stale bound: crash orphans past `inference_complete` are never reaped, and without it they could fill the row limit and hide a live turn.
   It filters on the status index (`StatusIn`), the owner foreign key column directly, and selects only the gate's fields, so the common case (no other live turn for the user) is one cheap query; the chat-message lookup runs only for message-keyed candidates.
