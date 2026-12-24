@@ -425,6 +425,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   The grid prompt needs nine labels, so it pads with default expressions, but only the requested cells are uploaded (`expressionCandidatesRun.uploadCount`): the person sees just what the agent asked for.
   It starts the same candidate run through `enqueueExpressionCandidatesJob`, tagged in its progress (`origin: "agent"`, `chat_id`, `requested`), which keeps the personality page's Generate modal from resuming it.
   The tool waits for the run (`awaitExpressionCandidatesJob`, up to 5 minutes) and returns the candidates, or `pending` when the turn stops or the wait runs out; the run carries on detached either way.
+  A failed status read is retried, not reported as a failed generation, because the run goes on and is billed.
   The web app renders the result as a card where the person keeps or discards each candidate through the modal's own calls.
   The card is the only way to keep one: there is no agent tool for it, and the result tells the agent not to ask over the card.
   `tool_progress.go` lets this one tool's live output past the 1000-rune preview cap so the card can parse it.

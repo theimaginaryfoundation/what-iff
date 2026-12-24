@@ -33,6 +33,8 @@ type fakeExpressionStore struct {
 	enqueueRef []*uuid.UUID
 	deleted    []uuid.UUID
 	sweepable  []*models.Job
+	// failGetJob makes that many reads of a job fail.
+	failGetJob int
 	// failDelete makes DeleteCandidates fail for these ids (they stay).
 	failDelete map[uuid.UUID]bool
 }
@@ -76,6 +78,10 @@ func (s *fakeExpressionStore) GetFileAttachment(_ context.Context, _, id uuid.UU
 func (s *fakeExpressionStore) GetJob(_ context.Context, _, id uuid.UUID) (*models.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failGetJob > 0 {
+		s.failGetJob--
+		return nil, errors.New("connection reset")
+	}
 	j, ok := s.jobs[id]
 	if !ok {
 		return nil, errors.New("job not found")
@@ -326,6 +332,22 @@ func TestGenerateExpressionsTool_StillRunningReturnsPending(t *testing.T) {
 	require.Equal(t, "pending", res.Status)
 	require.NotEmpty(t, res.JobID, "the card polls the job")
 	require.Contains(t, res.Instruction, "Don't generate again")
+}
+
+// The run carries on and is billed whatever the tool answers, so a failed read must not be reported
+// to the agent as a failed generation.
+func TestGenerateExpressionsTool_FailedStatusReadIsRetried(t *testing.T) {
+	oldPoll := generateExpressionsPollEvery
+	generateExpressionsPollEvery = 5 * time.Millisecond
+	t.Cleanup(func() { generateExpressionsPollEvery = oldPoll })
+
+	f := newExpressionToolFixture(t)
+	f.store.failGetJob = 2
+	out, err := f.a.generateExpressionsTool(context.Background(), f.chatCtx(true), []byte(`{"expressions":["happy"]}`))
+	require.NoError(t, err)
+	res := decodeGenerateResult(t, out)
+	require.Equal(t, "ready", res.Status)
+	require.Len(t, res.Candidates, 1)
 }
 
 func TestGenerateExpressionsTool_NeedsThePersonThere(t *testing.T) {

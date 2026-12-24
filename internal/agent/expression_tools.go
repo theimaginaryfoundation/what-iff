@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
+	"go.uber.org/zap"
 )
 
 // generate_expressions: the agent side of the Generate-expressions flow. The agent starts the same
@@ -199,10 +200,7 @@ func (a *Agent) generateExpressionsTool(ctx context.Context, chatCtx *chatContex
 		PersonalityName: person.Name,
 		JobID:           job.ID.String(),
 	}
-	done, err := a.awaitExpressionCandidatesJob(ctx, store, chat.UserID, job.ID)
-	if err != nil {
-		return "", err
-	}
+	done := a.awaitExpressionCandidatesJob(ctx, store, chat.UserID, job.ID)
 	switch {
 	case done == nil:
 		base.Status = "pending"
@@ -250,30 +248,27 @@ func generateExpressionsReadyInstruction(imagesShown bool) string {
 	return s + " On later turns this result is updated with what the user kept or discarded."
 }
 
-// awaitExpressionCandidatesJob polls the run until it ends. It returns nil, nil when the turn is
-// stopped or the wait runs out: the run carries on in the background and the card picks it up.
-func (a *Agent) awaitExpressionCandidatesJob(ctx context.Context, store expressionToolStore, userID, jobID uuid.UUID) (*models.Job, error) {
+// awaitExpressionCandidatesJob polls the run until it ends. It returns nil when the turn is stopped or
+// the wait runs out: the run carries on in the background and the card picks it up. For the same
+// reason a failed read is retried on the next poll: it says nothing about the run.
+func (a *Agent) awaitExpressionCandidatesJob(ctx context.Context, store expressionToolStore, userID, jobID uuid.UUID) *models.Job {
 	deadline := time.NewTimer(generateExpressionsMaxWait)
 	defer deadline.Stop()
 	tick := time.NewTicker(generateExpressionsPollEvery)
 	defer tick.Stop()
 	for {
 		j, err := store.GetJob(ctx, userID, jobID)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, nil
-			}
-			return nil, fmt.Errorf("read expression job: %w", err)
+		if err == nil && isTerminalJobStatus(j.Status) {
+			return j
 		}
-		switch j.Status {
-		case models.JobStatusComplete, models.JobStatusFailed, models.JobStatusCancelled:
-			return j, nil
+		if err != nil && ctx.Err() == nil {
+			a.logger.Warn("couldn't read the expression job; will retry", zap.String("job_id", jobID.String()), zap.Error(err))
 		}
 		select {
 		case <-ctx.Done():
-			return nil, nil
+			return nil
 		case <-deadline.C:
-			return nil, nil
+			return nil
 		case <-tick.C:
 		}
 	}
