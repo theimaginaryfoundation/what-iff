@@ -650,7 +650,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install dependencies
         uses: ./.github/actions/npm-ci-cached
