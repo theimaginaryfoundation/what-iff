@@ -982,7 +982,24 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 		update.SetResponseID(*chat.ResponseID)
 	}
 
+	// Only a change of model is checked and written. Callers save the whole record back, so the
+	// chat's own model rides along with a rename or an archive, and that model may have been
+	// retired, or be closed to this account, since it was picked.
+	modelChanged := false
 	if chat.ModelID != uuid.Nil {
+		unchanged, modelErr := tx.Chat.Query().
+			Where(entchat.ID(chat.ID), entchat.HasModelWith(entmodel.ID(chat.ModelID))).
+			Exist(ctx)
+		if modelErr != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(modelErr))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, modelErr
+		}
+		modelChanged = !unchanged
+	}
+	if modelChanged {
 		modelExists, modelErr := tx.Model.Query().
 			Where(entmodel.ID(chat.ModelID), entmodel.Deleted(false)).
 			Exist(ctx)
