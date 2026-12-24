@@ -234,6 +234,7 @@ A write that links a row to an id from a request checks first that the id is the
 - **Job backlog gauges:** `job_backlog.go`'s `JobBacklog` groups unfinished jobs by type and status (one grouped count on the indexed `status` column, plus one oldest-row read per group), and `RegisterJobBacklogGauges` samples it into `whatiff.jobs.backlog` and `whatiff.jobs.oldest_age` once per metrics export.
   Every API instance reports the same database-wide values, so dashboards take the max across instances, not the sum.
 - **Scheduler lock:** `scheduler_lock.go` supports single active scheduler instance in multi-replica deployments (see `internal/server` config flags).
+  `ErrNoAdvisoryLocks` tells a database without such locks from a try that failed, after which someone else may hold the lock.
 - **Chat list search/favorites/tags:** `chat.go` persists chat `tags` and `is_favorite`; tags are normalized/validated via shared model helpers.
   `ListChats` search matches chat **name**, **checkpoint_summary**, and individual **tags** (JSON array) with case-insensitive substring predicates.
   Favorite-count checks are a **best-effort UI guard** (non-locking count check, not a strict datastore invariant under races).

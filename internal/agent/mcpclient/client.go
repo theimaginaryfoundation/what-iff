@@ -58,6 +58,8 @@ type DiscoveryResult struct {
 	Errors map[uuid.UUID]string
 	// Cut is, for each connector whose tools/list stopped at a cap, how many tools were kept.
 	Cut map[uuid.UUID]int
+	// Cached is the connectors whose tools came from the cache, so whose server was not asked anything.
+	Cached map[uuid.UUID]bool
 	// NeedScopes is, for each connector whose server refused discovery for lack of access
 	// (InsufficientScopeError), the scopes it says it needs.
 	NeedScopes map[uuid.UUID][]string
@@ -70,6 +72,8 @@ type Client struct {
 	streamClient *http.Client
 	logger       *zap.Logger
 	ttl          time.Duration
+	// renewToken replaces an access token that stopped working; nil without a renewer.
+	renewToken TokenRenewer
 
 	mu    sync.RWMutex
 	cache map[string]cacheEntry
@@ -83,7 +87,9 @@ type cacheEntry struct {
 	// defs is every tool's definition by its own name, for an MCP App view's toolInfo.
 	defs map[string]AppToolDefinition
 	// cut is whether tools/list stopped at a cap.
-	cut     bool
+	cut bool
+	// cached is whether the entry was found in the cache, rather than just listed.
+	cached  bool
 	expires time.Time
 }
 
@@ -150,6 +156,7 @@ func connectionFingerprint(server *models.MCPServer) string {
 
 // SessionState holds per-request-flow MCP session IDs. Callers should scope it
 // to a single conversation turn when using turn-scoped session semantics.
+// It can also hold access tokens renewed during the turn, so it must not be logged or stored.
 //
 // It is intentionally a plain map and is mutated in-place by client calls; it is
 // not safe for concurrent use and must not be shared across goroutines.
@@ -181,6 +188,7 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, servers []*m
 		Tools:      make([]ConnectorTool, 0),
 		Errors:     make(map[uuid.UUID]string),
 		Cut:        make(map[uuid.UUID]int),
+		Cached:     make(map[uuid.UUID]bool),
 		NeedScopes: make(map[uuid.UUID][]string),
 	}
 	eligibleConnectors := 0
@@ -204,6 +212,9 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, servers []*m
 		}
 		if listing.cut {
 			res.Cut[s.ID] = len(listing.tools)
+		}
+		if listing.cached {
+			res.Cached[s.ID] = true
 		}
 		res.Tools = append(res.Tools, listing.tools...)
 	}
@@ -235,6 +246,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, server *models.MCPS
 	c.mu.RLock()
 	if e, ok := c.cache[cacheKey]; ok && now.Before(e.expires) {
 		c.mu.RUnlock()
+		e.cached = true
 		return e.forConnector(server), nil
 	}
 	c.mu.RUnlock()
@@ -284,7 +296,9 @@ func (c *Client) discoverConnectorTools(ctx context.Context, server *models.MCPS
 	c.mu.Lock()
 	// An edited connector gets a new key, so the entry under its old one is never replaced.
 	maps.DeleteFunc(c.cache, func(_ string, e cacheEntry) bool { return !now.Before(e.expires) })
-	c.cache[cacheKey] = entry
+	if sessions[renewalFailedKey(server)] == "" {
+		c.cache[cacheKey] = entry
+	}
 	c.mu.Unlock()
 	return entry.forConnector(server), nil
 }
@@ -336,6 +350,9 @@ func (c *Client) CallToolByFullNameDetailed(ctx context.Context, servers []*mode
 }
 
 func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context, servers []*models.MCPServer, fullName string, rawArgs json.RawMessage, sessions SessionState) (CallToolResult, error) {
+	if sessions == nil {
+		sessions = make(SessionState)
+	}
 	connectorKey, toolName, err := parseFullToolName(fullName)
 	if err != nil {
 		return CallToolResult{}, err
@@ -831,13 +848,16 @@ func (e *StatusError) Error() string {
 // ensureSession runs the initialize handshake for server once per SessionState. Sessions last
 // one turn, but the tool list is cached across turns, so a turn whose tools came from the cache
 // has not initialized yet; a server with sessions (Mcp-Session-Id) refuses calls made without one.
-func (c *Client) ensureSession(ctx context.Context, server *models.MCPServer, sessions SessionState) {
+// A failure is for the caller to look at; the request may work all the same.
+func (c *Client) ensureSession(ctx context.Context, server *models.MCPServer, sessions SessionState) error {
 	if sessions == nil || getSessionID(sessions, server) != "" || getProtocolVersion(sessions, server) != "" {
-		return
+		return nil
 	}
-	if err := c.initializeRPC(ctx, server, sessions); err != nil {
-		c.logger.Debug("mcp initialize failed; sending the request anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
+	err := c.initializeRPC(ctx, server, sessions)
+	if err != nil {
+		c.logger.Debug("mcp initialize failed", zap.String("server_id", server.ID.String()), zap.Error(err))
 	}
+	return err
 }
 
 // clearSession forgets server's session so the next ensureSession starts a new one.
@@ -849,20 +869,44 @@ func clearSession(sessions SessionState, server *models.MCPServer) {
 	delete(sessions, protocolVersionKey(server))
 }
 
-// inSession runs request in an initialized session. A 404 to a request that carried a session ID
-// means the server ended that session (MCP transports spec) and did not act on the request: start a
-// new session and run it once more.
+// inSession runs request in an initialized session, and runs it again after an answer that means the
+// server did not act on it and that a second try can help: at most once for each of these.
+//   - A 404 to a request that carried a session ID: the server ended that session (MCP transports
+//     spec), so a new one is started.
+//   - A refused or ended access token: it is replaced, and the session goes on.
+//
+// The handshake can be the first to meet the token's end; it is then made again too.
 func (c *Client) inSession(ctx context.Context, server *models.MCPServer, sessions SessionState, request func() error) error {
-	c.ensureSession(ctx, server, sessions)
-	hadSession := getSessionID(sessions, server) != ""
-	err := request()
-	var statusErr *StatusError
-	if hadSession && errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound {
-		clearSession(sessions, server)
-		c.ensureSession(ctx, server, sessions)
-		return request()
+	askedForToken := false
+	renewed := func(err error) bool {
+		if askedForToken || !tokenStoppedWorking(server, err) {
+			return false
+		}
+		askedForToken = true
+		return c.renewed(ctx, server, sessions, err)
 	}
-	return err
+	open := func() {
+		if renewed(c.ensureSession(ctx, server, sessions)) {
+			clearSession(sessions, server)
+			_ = c.ensureSession(ctx, server, sessions)
+		}
+	}
+	open()
+	restarted := false
+	for {
+		hadSession := getSessionID(sessions, server) != ""
+		err := request()
+		var statusErr *StatusError
+		switch {
+		case !restarted && hadSession && errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound:
+			restarted = true
+			clearSession(sessions, server)
+			open()
+		case renewed(err):
+		default:
+			return err
+		}
+	}
 }
 
 // rpcCallTool makes a tools/call in an initialized session.
@@ -1151,7 +1195,7 @@ func authHeaderForServer(server *models.MCPServer, now time.Time) (string, error
 		}
 		if server.OAuthAccessTokenExpiresAt != nil && now.After(server.OAuthAccessTokenExpiresAt.UTC()) {
 			if server.OAuthHasRefreshToken {
-				return "", fmt.Errorf("oauth access token is expired; a new one is requested automatically, so this may work again in a few minutes")
+				return "", errAccessTokenRanOut
 			}
 			return "", fmt.Errorf("oauth access token is expired; reauthenticate connector")
 		}

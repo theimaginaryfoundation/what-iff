@@ -328,6 +328,14 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	testsSaved := saved != nil && sameConnection(testServer, saved)
+	if testsSaved {
+		// Only a test of the saved connector may renew its access token: it stands for the connector.
+		testServer.UserID = saved.UserID
+		// Nothing renews the sign-in of an invalid or disabled connector, so the answer must not say so.
+		testServer.OAuthHasRefreshToken = saved.OAuthHasRefreshToken &&
+			saved.Status != models.MCPServerStatusInvalid && saved.Status != models.MCPServerStatusDisabled
+	}
 	toolCount, err := h.prober.ProbeConnection(r.Context(), testServer)
 	if err != nil {
 		h.logger.Warn("mcp test connection failed",
@@ -342,7 +350,7 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 		})
 		return
 	}
-	if saved != nil && sameConnection(testServer, saved) {
+	if testsSaved {
 		status, reason := models.MCPServerStatusActive, ""
 		if saved.Status == models.MCPServerStatusNeedsMoreAccess {
 			// Listing works, but a tool asked for more access: that stands until a sign-in.

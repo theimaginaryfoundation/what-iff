@@ -238,7 +238,15 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 			continue
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {
-			record(discoveryFailureStatus(s, errMsg), errMsg, 0, nil)
+			status, reason := discoveryFailureStatus(s, errMsg), errMsg
+			if failed := a.failedTokenRefresh(ctx, userID, s, errMsg); failed != nil {
+				status, reason = failed.Status, failed.StatusReason
+			}
+			record(status, reason, 0, nil)
+			continue
+		}
+		if out.Cached[s.ID] {
+			// Nothing was asked, so whatever was recorded since the tools were listed stands.
 			continue
 		}
 		// The connector answered, which is healthy even when it lists no tools.
@@ -355,6 +363,25 @@ func discoveryFailureStatus(server *models.MCPServer, errMsg string) string {
 	return models.MCPServerStatusRefreshError
 }
 
+// failedTokenRefresh returns a connector whose access token was refused as it is saved now, when the
+// last try to renew the token failed as well, perhaps moments ago in this turn. What that recorded says
+// more than the refusal it led to. Otherwise it returns nil.
+func (a *Agent) failedTokenRefresh(ctx context.Context, userID uuid.UUID, server *models.MCPServer, errMsg string) *models.MCPServer {
+	if server.AuthMode != models.MCPServerAuthModeOAuth || !server.OAuthHasRefreshToken || !accessTokenRefused(errMsg) {
+		return nil
+	}
+	current, err := a.ds.GetMCPServer(ctx, userID, server.ID)
+	if err != nil || current.StatusReason == "" || (current.OAuthRefreshFailCount == 0 && current.OAuthRefreshRetries == 0) {
+		return nil
+	}
+	switch current.Status {
+	case models.MCPServerStatusRefreshError, models.MCPServerStatusInvalid, models.MCPServerStatusNeedsMoreAccess:
+		return current
+	default:
+		return nil
+	}
+}
+
 func statusEligibleForDiscovery(status string) bool {
 	switch strings.TrimSpace(status) {
 	case models.MCPServerStatusActive, models.MCPServerStatusExpiring, models.MCPServerStatusRefreshError:
@@ -369,14 +396,24 @@ func statusEligibleForDiscovery(status string) bool {
 // closed account) while the sign-in server goes on handing out new ones, so a connector whose last
 // check failed, and whose refreshed token is then refused as well, needs the person.
 func newAccessTokenMayHelp(server *models.MCPServer, errMsg string) bool {
-	msg := strings.ToLower(errMsg)
-	if strings.Contains(msg, "oauth access token is expired") {
+	if !accessTokenRefused(errMsg) {
+		return false
+	}
+	if accessTokenRanOut(errMsg) {
 		return true
 	}
 	// A failed check leaves LastHealthyAt empty.
 	refreshedSinceFailedCheck := server.LastHealthyAt == nil && server.LastCheckedAt != nil &&
 		server.OAuthLastRefreshAt != nil && server.OAuthLastRefreshAt.After(*server.LastCheckedAt)
-	return strings.Contains(msg, "returned status 401") && !refreshedSinceFailedCheck
+	return !refreshedSinceFailedCheck
+}
+
+func accessTokenRanOut(errMsg string) bool {
+	return strings.Contains(strings.ToLower(errMsg), "oauth access token is expired")
+}
+
+func accessTokenRefused(errMsg string) bool {
+	return accessTokenRanOut(errMsg) || strings.Contains(strings.ToLower(errMsg), "returned status 401")
 }
 
 func isPermanentDiscoveryError(errMsg string) bool {

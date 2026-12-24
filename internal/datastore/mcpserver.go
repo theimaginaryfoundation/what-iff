@@ -130,6 +130,7 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		OAuthLastRefreshAt:         e.OauthLastRefreshAt,
 		OAuthRefreshFailCount:      e.OauthRefreshFailCount,
 		OAuthRefreshRetries:        e.OauthRefreshRetries,
+		OAuthRefreshRetryAt:        e.OauthRefreshRetryAt,
 		OAuthHasAccessToken:        strings.TrimSpace(e.OauthAccessToken) != "",
 		OAuthHasRefreshToken:       strings.TrimSpace(e.OauthRefreshToken) != "",
 		Status:                     strings.TrimSpace(e.Status),

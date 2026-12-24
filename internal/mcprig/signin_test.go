@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,10 +39,15 @@ func (r *rig) sweepWhenDue() {
 }
 
 // advisoryLocks stands in for the database's advisory locks, which SQLite does not have.
-type advisoryLocks struct{ held sync.Map }
+type advisoryLocks struct {
+	held sync.Map
+	// refused counts the tries that found a lock taken.
+	refused atomic.Int32
+}
 
 func (l *advisoryLocks) TryAcquireSchedulerLeaderLock(_ context.Context, key int64) (datastore.SchedulerLeaderLock, bool, error) {
 	if _, taken := l.held.LoadOrStore(key, true); taken {
+		l.refused.Add(1)
 		return nil, false, nil
 	}
 	return heldLock{l, key}, true, nil
