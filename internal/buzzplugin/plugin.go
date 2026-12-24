@@ -138,9 +138,13 @@ func apply(d plugins.Deps) {
 		Dial:        gw.dial,
 		Logger:      logger,
 		RetryEvery:  out.retryLockEvery,
+		OnLead:      svc.Recover,
 	}
 	// Applied during setup, before the server serves, so the handler sees it from the first request.
 	h.Changed = sup.Kick
+	if d.OnShutdown != nil {
+		d.OnShutdown(func(ctx context.Context) { svc.Drain(ctx, sup.Stop) })
+	}
 	go sup.Run(d.Lifecycle)
 	logger.Info("buzz relay: routes registered, gateway supervisor started")
 }

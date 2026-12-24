@@ -27,12 +27,15 @@ It talks to a community through `Relay` (the HTTP bridge) and the reconnecting W
   A replied-to message is quoted only when it is in the binding's channel.
 - **Channel names:** when a mention is answered, the channel's relay-signed metadata (kind 39000) is read at most every 10 minutes per binding, and a renamed channel is renamed on the binding (`RenameBuzzChannel`).
 - **Media (`media.go`):** Blossom uploads and members-only reads (BUD-11 auth with the community host), imeta tags, inbound attachments fetched from the community's own host only (at most `MaxInboundAttachments` attempts per batch, one note for the rest), and `PrepareMedia` (images re-encoded without metadata, which Buzz requires).
+- **Restarts (`restart.go`, ADR 0x025 §2):** `Drain` ends the relay's work when the server stops: posts in progress finish, and whoever's turn was cut off or whose mention was waiting gets `NoticeRestarted` once per thread, never a bot.
+  `Recover` runs when an instance starts leading: it posts the replies an ended server saved but did not post, and gives the notice for turns that ended without one.
+  An event that arrives while stopping is dropped unrecorded, since the next leader's subscription delivers it again.
 
 ## Key types and entry points
 
 - `Enabled`.
 - `Client`, `NewClient`, `Endpoint`, `ParseEndpoint`, `Signer`, `SignerFor`, `EndpointFor`, `Session`, `SessionConfig` (its `Timing` sets the pace; tests shorten it).
-- `Service`, `Store`, `Relay`, `TurnSource`, `NoticeFailed`, `NoticeBusy`, `UnrestrictedWarning`, `ThreadDeletedError`.
+- `Service`, `Store`, `Relay`, `TurnSource`, `NoticeFailed`, `NoticeBusy`, `NoticeRestarted`, `UnrestrictedWarning`, `ThreadDeletedError`.
 - `MessageEvent`, `ProfileEvent`, `TypingEvent`, `JoinEvent`, `ThreadOf`, `ReplyThread`, `ListChannels`, `MayConcern`, `PromptText`, `MediaOf`, `PrepareMedia`.
 - Subpackage `nostr`: keys, events, auth, attestations (see its summary).
 
@@ -58,4 +61,5 @@ It talks to a community through `Relay` (the HTTP bridge) and the reconnecting W
 
 ## Testing
 
+- `restart_test.go` covers who is told when the server stops, and an event left to the next one.
 - `service_test.go` drives the whole flow against fake `Store`, `Relay` and turn starter; `session_test.go` runs a session against a fake relay that drops every connection after REQ (backoff, the first since bound); `live_test.go` exercises the wire format against a real Buzz relay when `BUZZ_LIVE_RELAY` and `BUZZ_LIVE_OWNER_SECRET` are set (see the local rig notes in ADR 0x028).

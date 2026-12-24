@@ -9,6 +9,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 - **`init`:** registers the reply hook (which does nothing until the plugin is applied) and the plugin.
 - **`apply`:** returns at once unless `buzzrelay.Enabled()` (`BUZZ_RELAY_ENABLED=true`), reads `BUZZ_ALLOW_PRIVATE_RELAYS`, mounts the routes, builds the `buzzrelay.Service` with the turn policy from the environment (`relaykit.PolicyFromEnv`, ADR 0x031), and starts a `relaykit.Supervisor` over `ListActiveBuzzConnections` (lock key `DefaultLockKey` = 80920034, `BUZZ_GATEWAY_LOCK_KEY`, `BUZZ_GATEWAY_SINGLE_INSTANCE`).
+  The supervisor runs the service's `Recover` when it starts leading, and the server's shutdown runs its `Drain` (`plugins.Deps.OnShutdown`), which stops the supervisor.
 - **Gateway (`plugin.go`):** one `buzzrelay.Session` per community row, a subscription per bound channel (`b:<binding id>`); connection states are recorded on the community, and a subscription the relay closes for access marks its binding broken.
   Events that cannot concern the persona (`buzzrelay.MayConcern`) are dropped on the read loop, before a goroutine or a binding lookup.
   Each channel's subscription starts from its binding's resume point (`resumeMarks`: the newest event seen in it, in memory across re-dials and on the binding row as `last_event_at` across restarts, at most `maxResume` back), so a re-dial after another binding changes, or a deploy, does not lose mentions.

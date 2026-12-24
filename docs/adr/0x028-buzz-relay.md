@@ -63,7 +63,10 @@ A persona joins a community (`buzz_community`: the agent plus a relay URL) in on
   It reaches back at most an hour: a channel quiet for longer resumes from an hour ago, and mentions older than that are left unanswered rather than answered late.
   A binding the gateway stops listening to (its community or persona paused, inbound off, broken) loses its mark, in the same write that pauses or breaks it, so turning it back on does not answer what was said meanwhile, whichever process leads the gateway by then.
   A mark is written only while the binding is listened to, so a late write from a closing session cannot bring it back.
-  The mark moves when an event arrives, not when it is answered: mentions still waiting behind a running turn when the process stops can be lost.
+  The mark moves when an event arrives, not when it is answered, so it does not bring back a mention that was waiting behind a running turn when the process stopped.
+- A server that stops ends its work in order, and the next leader posts the replies and gives the notices it could not ([ADR 0x025](0x025-discord-relay.md) §2).
+  Whoever's mention was waiting is asked to ask again, like the person whose turn was cut off.
+  An event that arrives after the server began to stop is left unrecorded: the next leader's subscription delivers it again.
 - A connection that drops soon after subscribing does not reset the reconnect backoff; only one that stayed up for a minute does.
 - Events are verified (id and Schnorr signature) before anything else; an event whose signature does not check out, or whose id, pubkey or signature is not lowercase hex as NIP-01 requires, is dropped.
   Events that neither mention the persona nor reply in a thread are dropped on arrival, before any lookup.

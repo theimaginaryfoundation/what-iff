@@ -25,6 +25,7 @@ import (
 // fakeStore is an in-memory Store for one owner and one binding.
 type fakeStore struct {
 	mu         sync.Mutex
+	job        *models.Job // the newest of every turn (LatestTurnJob)
 	target     models.BuzzBindingTarget
 	links      []*models.BuzzMessageLink
 	messages   map[uuid.UUID]*models.ChatMessage

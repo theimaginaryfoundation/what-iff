@@ -19,6 +19,16 @@ import (
 // meanwhile. Each mention passes the loop guard first; the reply answers the newest.
 func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	s.defaults()
+	ctx, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	if s.turns.Closed() {
+		// Taken off the queue just as the server stopped.
+		s.tellRestarted(ctx, s.recordLeft(ctx, batch), &s.told)
+		return
+	}
 	newest := batch[len(batch)-1]
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("event_id", newest.ev.ID),
 		zap.Int("batch", len(batch)))
@@ -64,11 +74,6 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		return
 	}
 
-	type recorded struct {
-		w      inboundWork
-		link   *models.BuzzMessageLink
-		author string
-	}
 	var mentions []recorded
 	for i, w := range admitted {
 		if depths[i] < 0 {
@@ -97,10 +102,10 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	last := mentions[len(mentions)-1].w
 	// Who is told when the turn fails: the newest person in the batch. Never an agent, which
 	// would answer the notice; and only when there is no person in the batch is nobody told.
-	var asker *nostr.Event
+	var asker *recorded
 	for i := len(mentions) - 1; i >= 0; i-- {
 		if !mentions[i].w.agent {
-			asker = &mentions[i].w.ev
+			asker = &mentions[i]
 			break
 		}
 	}
@@ -129,6 +134,10 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		prompt += "\n" + hint
 	}
 
+	if s.turns.Closed() {
+		s.tellRestarted(ctx, linksOf(mentions), &s.told) // no turn starts on a stopping server
+		return
+	}
 	done := make(chan struct{})
 	resp, err := s.Turns.StartUserTurn(ctx, plugins.UserTurn{
 		// No timezone: the turn's timestamps use the server default, so the owner's local time
@@ -147,7 +156,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			_ = s.Store.DeleteBuzzLink(ctx, m.link.ID)
 		}
 		if asker != nil {
-			s.notice(ctx, t, *asker, NoticeFailed)
+			s.notice(ctx, t, asker.w.ev, NoticeFailed)
 		}
 		return
 	}
@@ -167,7 +176,14 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	jobID, _ := uuid.Parse(resp.JobID)
-	s.waitForReply(ctx, t, ep, signer, last, asker, jobID, done)
+	s.waitForReply(ctx, t, ep, signer, last, asker, jobID, done, func() { s.cutOff(ctx, t, mentions, resp.ID, jobID) })
+}
+
+// recorded is a mention of a batch that passed the loop guard and was recorded.
+type recorded struct {
+	w      inboundWork
+	link   *models.BuzzMessageLink
+	author string
 }
 
 // lastInbound is the binding's previous message for the loop guard (nil: none within its
@@ -229,7 +245,9 @@ func (s *Service) quoted(ctx context.Context, ep Endpoint, signer Signer, agentP
 	return s.names.name(ctx, s.Relay, ep, signer, parent.PubKey), parent.Content
 }
 
-func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, ep Endpoint, signer Signer, w inboundWork, asker *nostr.Event, jobID uuid.UUID, done <-chan struct{}) {
+// waitForReply waits until the turn's reply is posted (done) or it failed. cutOff ends the turn when
+// the server stops first.
+func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, ep Endpoint, signer Signer, w inboundWork, asker *recorded, jobID uuid.UUID, done <-chan struct{}, cutOff func()) {
 	ev := w.ev
 	reply := ReplyThread(ev)
 	s.typing(ctx, ep, signer, t.Binding.ChannelID, &reply)
@@ -248,6 +266,9 @@ func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, 
 		case <-deadline.C:
 			s.Logger.Warn("buzz relay: turn timed out", zap.String("job_id", jobID.String()))
 			return
+		case <-s.Stopping.Cut():
+			cutOff()
+			return
 		case <-typing.C:
 			s.typing(ctx, ep, signer, t.Binding.ChannelID, &reply)
 		case <-poll.C:
@@ -259,12 +280,15 @@ func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, 
 				continue
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
-				if asker != nil {
-					s.notice(ctx, t, *asker, NoticeFailed)
+				if asker != nil && s.claimNotice(ctx, asker.link.ID) {
+					s.notice(ctx, t, asker.w.ev, NoticeFailed)
 				}
 				return
 			}
 			if job.Status == models.JobStatusComplete {
+				if s.turns.Closed() {
+					cutOff() // the server may stop before the reply hook runs
+				}
 				return // the reply hook posts it; the thread's next mention need not wait
 			}
 		}
