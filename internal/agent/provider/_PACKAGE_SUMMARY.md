@@ -38,6 +38,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   `ApplyZAIReasoningEffort` (called on the zai path in `internal/agent`) raises `MaxTokens` to `ReasoningMaxOutputTokens` (2× `DefaultMaxContentLength`) and sets **`output_config.effort`** — the one lever z.ai honors.
   Unset behaves like `max`; `ZAIReasoningEffort` = `"high"` cut reasoning ~5× in testing (z.ai accepts only `low`/`high`/`max`; `medium` is rejected).
   `ClaudeAdapter.SetTruncationFallback` installs a one-shot retry: a non-beta call cut off at `max_tokens` with no reply text is discarded and re-issued once after the fallback mutates params (the zai path drops to `ZAIFallbackReasoningEffort` = `"low"`).
+  On the streaming path, a tool call whose input is cut off by `max_tokens` is dropped from the reply (`dropCutToolInput`), so the call is metered and ends as a length limit instead of failing on broken JSON.
   Native Anthropic sets no thinking/effort param, so reasoning stays off there.
 - **Gemini (OpenAI Chat Completions compatible):** Gemini models (`provider = "google"`) use a **separate** `GeminiProvider` + `GeminiAdapter` + `BuildGeminiParams`/`renderGeminiMessages` built on the openai-go **Chat Completions** API (not the Responses API), pointed at `DefaultGeminiBaseURL`.
   **`BuildOpenAIChatCompletionParams`** / `renderGeminiMessages` are also shared by Mistral, DeepSeek, Qwen, and Xiaomi.

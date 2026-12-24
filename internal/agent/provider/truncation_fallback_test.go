@@ -3,6 +3,9 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
@@ -87,6 +90,65 @@ func TestClaudeAdapter_NoFallbackWithoutTruncation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "fine", resp.Text)
 	require.Empty(t, resp.Reasoning)
+}
+
+// claudeCutToolSSE is a streamed reply that ends inside a tool call's input, after text (none
+// when empty).
+func claudeCutToolSSE(text []string, stopReason string) string {
+	index := strconv.Itoa(len(text))
+	cut := "event: content_block_start\ndata: " + `{"type":"content_block_start","index":` + index + `,"content_block":{"type":"tool_use","id":"toolu_1","name":"write_file","input":{}}}` + "\n\n" +
+		"event: content_block_delta\ndata: " + `{"type":"content_block_delta","index":` + index + `,"delta":{"type":"input_json_delta","partial_json":"{\"content\":\"half a fi"}}` + "\n\n" +
+		"event: content_block_stop\ndata: " + `{"type":"content_block_stop","index":` + index + `}` + "\n\n"
+	return strings.Replace(claudeSSE("msg_cut", nil, text, stopReason), "event: message_delta", cut+"event: message_delta", 1)
+}
+
+func TestClaudeAdapter_StreamedToolCallCutAtMaxTokens(t *testing.T) {
+	for _, text := range [][]string{nil, {"Writing the file."}} {
+		t.Run(fmt.Sprintf("text=%v", text), func(t *testing.T) {
+			srv := rawSSESequenceServer(t, []string{claudeCutToolSSE(text, "max_tokens")})
+			defer srv.Close()
+			a := newTestClaudeAdapter(srv.URL)
+			var streamed strings.Builder
+			a.SetTextDeltaHandler(func(d string) { streamed.WriteString(d) })
+
+			resp, uses, err := a.Call(context.Background())
+			require.NoError(t, err)
+			require.Empty(t, uses, "a call with half its input must not run")
+			require.Equal(t, "max_tokens", resp.StopReason)
+			require.Equal(t, strings.Join(text, ""), resp.Text)
+			require.Equal(t, strings.Join(text, ""), streamed.String())
+			require.Equal(t, []CallUsage{{InputTokens: 10, OutputTokens: 5}}, a.CallUsage())
+		})
+	}
+}
+
+func TestClaudeAdapter_StreamedToolCallCutAtMaxTokensUsesFallback(t *testing.T) {
+	srv := rawSSESequenceServer(t, []string{
+		claudeCutToolSSE(nil, "max_tokens"),
+		claudeSSE("msg_ok", nil, []string{"made it"}, "end_turn"),
+	})
+	defer srv.Close()
+	a := newTestClaudeAdapter(srv.URL)
+	a.SetTextDeltaHandler(func(string) {})
+	fallbacks := 0
+	a.SetTruncationFallback(func(*anthropic.MessageNewParams) { fallbacks++ })
+
+	resp, _, err := a.Call(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, fallbacks)
+	require.Equal(t, "made it", resp.Text)
+	require.Len(t, a.CallUsage(), 2)
+}
+
+// Broken tool input that is not a truncation is still a failed call.
+func TestClaudeAdapter_StreamedToolCallWithBrokenInputFails(t *testing.T) {
+	srv := rawSSESequenceServer(t, []string{claudeCutToolSSE(nil, "tool_use")})
+	defer srv.Close()
+	a := newTestClaudeAdapter(srv.URL)
+	a.SetTextDeltaHandler(func(string) {})
+
+	_, _, err := a.Call(context.Background())
+	require.ErrorContains(t, err, "error converting content block to JSON")
 }
 
 func chatCompletionReasoningTextJSON(id, reasoning, text, finish string) string {
