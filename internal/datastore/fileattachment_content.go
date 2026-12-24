@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
-	"github.com/theimaginaryfoundation/what-iff/ent/filechunk"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -111,34 +110,6 @@ func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts S
 		u.SetContentSha256(opts.SHA256)
 	}
 	return u
-}
-
-// ClearFileChunks removes the file's search chunks and resets its chunk status, so the chunking
-// pipeline (whose CreateFileChunks is otherwise idempotent) indexes the new content after a save.
-func (d *Datastore) ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-	if _, err := tx.FileChunk.Delete().
-		Where(filechunk.HasFileAttachmentWith(entfileattachment.ID(fileAttachmentID))).
-		Exec(ctx); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-	if _, err := tx.FileAttachment.Update().
-		Where(entfileattachment.ID(fileAttachmentID)).
-		ClearChunkStatus().
-		Save(ctx); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-	return tx.Commit()
 }
 
 // UpdateFileAttachmentName renames one of the user's gallery files. The name is normalized

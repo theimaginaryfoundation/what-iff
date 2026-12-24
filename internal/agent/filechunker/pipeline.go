@@ -143,10 +143,43 @@ func NewMockFileChunkPipeline(ds *datastore.Datastore, logger *zap.Logger) *File
 	return &FileChunkPipeline{ds: ds, logger: logger, skipEmbeddings: true}
 }
 
+// errSuperseded is a store step that wrote nothing because the file already has its index.
+var errSuperseded = errors.New("file already indexed")
+
 // ProcessAndStore extracts text from content, chunks it, embeds the chunks in batches, and stores them.
 // It updates chunk_status on the FileAttachment to "chunked" (on success) or "failed" (on error).
 // This method is safe to call from a goroutine — it logs errors rather than panicking.
+//
+// It is for a file indexed for the first time: one that already has a chunk_status is left alone.
 func (p *FileChunkPipeline) ProcessAndStore(ctx context.Context, fileAttachmentID uuid.UUID, content []byte, fileName string, contentType string) error {
+	return p.process(ctx, fileAttachmentID, content, fileName, contentType, func(chunks []datastore.FileChunkInput) error {
+		if len(chunks) == 0 {
+			return p.ds.SetFileChunkStatus(ctx, fileAttachmentID, fileattachment.ChunkStatusChunked)
+		}
+		err := p.ds.CreateFileChunks(ctx, fileAttachmentID, chunks)
+		if errors.Is(err, datastore.ErrAlreadyChunked) {
+			return errSuperseded
+		}
+		return err
+	})
+}
+
+// Reindex is ProcessAndStore for a file whose content was saved over: content, stored at s3Key,
+// replaces whatever is indexed. It stores nothing when the file has moved on to another version
+// by the time the embeddings are ready.
+func (p *FileChunkPipeline) Reindex(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string, content []byte, fileName string, contentType string) error {
+	return p.process(ctx, fileAttachmentID, content, fileName, contentType, func(chunks []datastore.FileChunkInput) error {
+		stored, err := p.ds.ReplaceFileChunks(ctx, fileAttachmentID, s3Key, chunks)
+		if err == nil && !stored {
+			return errSuperseded
+		}
+		return err
+	})
+}
+
+// process turns content into embedded chunks and hands them to store, which also sets the file's
+// chunk_status. A file with nothing to search is stored as no chunks.
+func (p *FileChunkPipeline) process(ctx context.Context, fileAttachmentID uuid.UUID, content []byte, fileName string, contentType string, store func([]datastore.FileChunkInput) error) error {
 	// 1. Check if the content type is supported.
 	if !Indexable(fileName, contentType) {
 		return fmt.Errorf("unsupported content type %q for file %q", contentType, fileName)
@@ -159,7 +192,7 @@ func (p *FileChunkPipeline) ProcessAndStore(ctx context.Context, fileAttachmentI
 			zap.String("file_name", fileName),
 			zap.String("file_attachment_id", fileAttachmentID.String()))
 		if p.ds != nil {
-			if err := p.ds.SetFileChunkStatus(ctx, fileAttachmentID, fileattachment.ChunkStatusChunked); err != nil {
+			if err := store(nil); err != nil && !errors.Is(err, errSuperseded) {
 				return fmt.Errorf("marking file as chunked in mock mode: %w", err)
 			}
 		}
@@ -198,7 +231,7 @@ func (p *FileChunkPipeline) ProcessAndStore(ctx context.Context, fileAttachmentI
 			zap.String("file_attachment_id", fileAttachmentID.String()))
 		// Set chunk_status to "chunked" so backfill doesn't reprocess empty files.
 		if p.ds != nil {
-			if err := p.ds.SetFileChunkStatus(ctx, fileAttachmentID, fileattachment.ChunkStatusChunked); err != nil {
+			if err := store(nil); err != nil && !errors.Is(err, errSuperseded) {
 				return fmt.Errorf("marking empty file as chunked: %w", err)
 			}
 		}
@@ -231,19 +264,19 @@ func (p *FileChunkPipeline) ProcessAndStore(ctx context.Context, fileAttachmentI
 
 	// 6. Store chunks. The datastore handles setting chunk_status to "chunked" on
 	//    success and "failed" on error.
-	// TODO: Add nil check for p.ds before calling CreateFileChunks. Currently all
+	// TODO: Add nil check for p.ds before calling store. Currently all
 	// callers provide a datastore, but defensive check would prevent nil panic.
 	doneStore := metrics.TimeFileStage(ctx, telemetry.FileOpUpload, telemetry.FileStageStore)
-	err = p.ds.CreateFileChunks(ctx, fileAttachmentID, chunkInputs)
-	alreadyChunked := errors.Is(err, datastore.ErrAlreadyChunked)
-	if alreadyChunked {
+	err = store(chunkInputs)
+	superseded := errors.Is(err, errSuperseded)
+	if superseded {
 		doneStore(nil)
 	} else {
 		doneStore(err)
 	}
 	if err != nil {
-		// Idempotency: if already chunked, treat as success.
-		if alreadyChunked {
+		// The file is indexed already, or from a newer version: nothing is missing, so it is a success.
+		if superseded {
 			metrics.RecordFileItems(ctx, telemetry.FileOpUpload, telemetry.FileItemChunk, telemetry.FileItemSkipped, len(chunkInputs))
 			p.logger.Info("file already chunked, skipping",
 				zap.String("file_name", fileName),

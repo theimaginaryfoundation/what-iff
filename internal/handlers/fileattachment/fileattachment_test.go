@@ -108,7 +108,9 @@ func (s stubStore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, old
 	return false, errors.New("swap not stubbed")
 }
 
-func (s stubStore) ClearFileChunks(context.Context, uuid.UUID) error { return nil }
+func (s stubStore) ClearFileChunks(context.Context, uuid.UUID, string) (bool, error) {
+	return true, nil
+}
 
 type stubAgent struct {
 	store storage.FileStore

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/ent/filechunk"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
@@ -78,24 +79,13 @@ func (d *Datastore) CreateFileChunks(ctx context.Context, fileAttachmentID uuid.
 		}
 	}()
 
-	// Create each chunk within the transaction
-	for i, chunk := range chunks {
-		_, err := tx.FileChunk.Create().
-			SetContent(chunk.Content).
-			SetEmbedding(pgvector.NewVector(chunk.Embedding)).
-			SetSequence(chunk.Sequence).
-			SetMetadata(chunk.Metadata).
-			SetFileAttachmentID(fileAttachmentID).
-			Save(ctx)
-		if err != nil {
-			d.logger.Error(i18n.T2("filechunk.create_failed", "ChunkIndex", i, "FileAttachmentID", fileAttachmentID.String()), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			// Mark the file attachment as failed
-			d.updateChunkStatus(ctx, fileAttachmentID, fileattachment.ChunkStatusFailed)
-			return err
+	if err := d.insertFileChunks(ctx, tx, fileAttachmentID, chunks); err != nil {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
+		// Mark the file attachment as failed
+		d.updateChunkStatus(ctx, fileAttachmentID, fileattachment.ChunkStatusFailed)
+		return err
 	}
 
 	// Update chunk_status to "chunked" on success
@@ -118,6 +108,75 @@ func (d *Datastore) CreateFileChunks(ctx context.Context, fileAttachmentID uuid.
 	}
 
 	return nil
+}
+
+func (d *Datastore) insertFileChunks(ctx context.Context, tx *ent.Tx, fileAttachmentID uuid.UUID, chunks []FileChunkInput) error {
+	for i, chunk := range chunks {
+		_, err := tx.FileChunk.Create().
+			SetContent(chunk.Content).
+			SetEmbedding(pgvector.NewVector(chunk.Embedding)).
+			SetSequence(chunk.Sequence).
+			SetMetadata(chunk.Metadata).
+			SetFileAttachmentID(fileAttachmentID).
+			Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T2("filechunk.create_failed", "ChunkIndex", i, "FileAttachmentID", fileAttachmentID.String()), zap.Error(err))
+			return err
+		}
+	}
+	return nil
+}
+
+// ClearFileChunks removes the file's search chunks and marks it as waiting to be indexed, so
+// search never returns the text of a version that was saved over. ReplaceFileChunks indexes the
+// new one. It does nothing and reports false when the file is not at s3Key: a later save has
+// replaced that version, and the chunks are its to manage.
+func (d *Datastore) ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string) (bool, error) {
+	return d.setFileChunks(ctx, fileAttachmentID, s3Key, fileattachment.ChunkStatusPending, nil)
+}
+
+// ReplaceFileChunks makes chunks, made from the version of the file stored at s3Key, the file's
+// search chunks, and marks it as indexed. No chunks is a file with nothing to search. Like
+// ClearFileChunks it does nothing and reports false when the file is no longer at s3Key, so of
+// two saves indexed at once the later one wins whichever finishes first.
+func (d *Datastore) ReplaceFileChunks(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string, chunks []FileChunkInput) (bool, error) {
+	return d.setFileChunks(ctx, fileAttachmentID, s3Key, fileattachment.ChunkStatusChunked, chunks)
+}
+
+func (d *Datastore) setFileChunks(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string, status fileattachment.ChunkStatus, chunks []FileChunkInput) (bool, error) {
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
+		return false, err
+	}
+	rollback := func(err error) (bool, error) {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return false, err
+	}
+	// The update comes first because it locks the row: a save or another indexing run waits here
+	// until this one is done.
+	n, err := tx.FileAttachment.Update().
+		Where(fileattachment.ID(fileAttachmentID), fileattachment.S3Key(s3Key)).
+		SetChunkStatus(status).
+		Save(ctx)
+	if err != nil || n == 0 {
+		return rollback(err)
+	}
+	if _, err := tx.FileChunk.Delete().
+		Where(filechunk.HasFileAttachmentWith(fileattachment.ID(fileAttachmentID))).
+		Exec(ctx); err != nil {
+		return rollback(err)
+	}
+	if err := d.insertFileChunks(ctx, tx, fileAttachmentID, chunks); err != nil {
+		return rollback(err)
+	}
+	if err := tx.Commit(); err != nil {
+		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
+		return false, err
+	}
+	return true, nil
 }
 
 // updateChunkStatus updates the chunk_status of a file attachment outside of a transaction.

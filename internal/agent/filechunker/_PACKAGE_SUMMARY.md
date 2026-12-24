@@ -13,7 +13,8 @@
   They include a web project's sources too: `.tsx`, `.mts`, `.jsx`, `.mjs`, `.scss` and `.sass` (ADR 0x050).
 - **`Indexable`:** whether a file can be indexed at all: text by the two checks above, or a document `internal/docextract` reads (Word, Excel, PowerPoint, notebooks), which `ProcessAndStore` turns into text first.
   A document that cannot be read fails with the reason and keeps no chunk status, so the read tools try it themselves and tell the model why.
-- A file workspace save re-runs `ProcessAndStore` after `datastore.ClearFileChunks` (`internal/filesave`), since `CreateFileChunks` is idempotent on `chunk_status`.
+- **`ProcessAndStore`** indexes a new upload, and leaves a file that already has a `chunk_status` alone.
+- **`Reindex`** indexes a version saved over the old one (`internal/filesave`): it replaces the chunks (`datastore.ReplaceFileChunks`), or stores nothing when the file has a newer version by then.
 
 ## Dependencies
 
@@ -23,7 +24,7 @@
 ## Non-obvious decisions
 
 - **`application/octet-stream`** with `.txt`-like extension may still be processed as text (see `pipeline_test.go` cases).
-- **Metrics:** `ProcessAndStore` times its `chunk`, `embed` and `store` stages on `whatiff.file.operation.duration` (operation `upload`) and records the chunk count by outcome on `whatiff.file.operation.items`, through `telemetry.Global()`.
+- **Metrics:** `ProcessAndStore` and `Reindex` time their `chunk`, `embed` and `store` stages on `whatiff.file.operation.duration` (operation `upload`) and records the chunk count by outcome on `whatiff.file.operation.items`, through `telemetry.Global()`.
   Chunks are embedded in batches of `embedBatchSize` (one `embedding.CreateEmbeddings` request per batch), so the `embed` stage grows with the number of batches, not chunks.
   Each batch request is recorded as its own gen_ai embeddings operation by the embedding package; a failed batch fails the whole file and counts all its chunks as failed.
 

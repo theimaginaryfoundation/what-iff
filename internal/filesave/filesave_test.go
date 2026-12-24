@@ -48,9 +48,13 @@ func (f *fakeStore) SwapFileObject(_ context.Context, userID, id uuid.UUID, oldK
 	return true, nil
 }
 
-func (f *fakeStore) ClearFileChunks(_ context.Context, id uuid.UUID) error {
+func (f *fakeStore) ClearFileChunks(_ context.Context, id uuid.UUID, s3Key string) (bool, error) {
+	if f.rows[id].S3Key != s3Key {
+		return false, nil
+	}
 	f.cleared = append(f.cleared, id)
-	return nil
+	f.rows[id].ChunkStatus = "pending"
+	return true, nil
 }
 
 func (f *fakeStore) ExistingFileAttachmentIDs(context.Context, []uuid.UUID) (map[uuid.UUID]bool, error) {
@@ -89,10 +93,11 @@ func (f *fakeFiles) DeleteFile(_ context.Context, key string) error {
 	return nil
 }
 
-type fakeChunker struct{ calls []string }
+type fakeChunker struct{ calls, keys []string }
 
-func (c *fakeChunker) ProcessAndStore(_ context.Context, _ uuid.UUID, content []byte, name, _ string) error {
+func (c *fakeChunker) Reindex(_ context.Context, _ uuid.UUID, s3Key string, content []byte, name, _ string) error {
 	c.calls = append(c.calls, name+"="+string(content))
+	c.keys = append(c.keys, s3Key)
 	return nil
 }
 
@@ -135,6 +140,7 @@ func TestReplace_SwapsReleasesReindexesAndNotifies(t *testing.T) {
 	require.True(t, st.swaps[0].MoveSharedRows)
 	require.Equal(t, []uuid.UUID{row.ID}, st.cleared)
 	require.Equal(t, []string{"notes.md=new text"}, ch.calls)
+	require.Equal(t, []string{got.S3Key}, ch.keys, "indexed as the version just saved")
 	require.Len(t, events, 1)
 	require.Equal(t, filechange.KindContent, events[0].Kind)
 	require.Equal(t, "users/u/chats/c/old.md", events[0].OldKey)
@@ -210,6 +216,44 @@ func TestReplace_IndexesADocumentThatNeverWas(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.Equal(t, []string{"lease.docx=v2"}, ch.calls)
+}
+
+// The background runs of quick saves may start in any order: only the newest content is indexed,
+// and the later save is indexed even though the earlier one left the file waiting.
+func TestReplace_QuickSavesIndexOnlyTheNewestContent(t *testing.T) {
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		userID := uuid.New()
+		row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "a.txt", FileType: "text/plain", S3Key: "k0", ChunkStatus: "chunked"}
+		s, st, _, ch := newService(t, row)
+		var runs []func()
+		s.rechunk = func(fn func()) { runs = append(runs, fn) }
+		for _, content := range []string{"v1", "v2"} {
+			_, err := s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte(content)})
+			require.NoError(t, err)
+		}
+		require.Len(t, runs, 2)
+		for _, i := range order {
+			runs[i]()
+		}
+		require.Equal(t, []string{"a.txt=v2"}, ch.calls)
+		require.Equal(t, []uuid.UUID{row.ID}, st.cleared)
+	}
+}
+
+func TestReplace_ContentTooLargeToIndexDropsTheOldIndex(t *testing.T) {
+	userID := uuid.New()
+	row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "a.txt", FileType: "text/plain", S3Key: "k0", ChunkStatus: "chunked"}
+	s, st, _, ch := newService(t, row)
+	s.MaxChunkBytes = 4
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte("too long")})
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{row.ID}, st.cleared, "search must not return the old text")
+	require.Empty(t, ch.calls)
+
+	_, err = s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte("ok")})
+	require.NoError(t, err)
+	require.Equal(t, []string{"a.txt=ok"}, ch.calls, "a smaller version is indexed again")
 }
 
 func TestReplace_ImageGetsAThumbnailAndStaysInTheImageStore(t *testing.T) {
