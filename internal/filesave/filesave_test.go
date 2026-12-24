@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/filechange"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
 
@@ -45,7 +46,24 @@ func (f *fakeStore) SwapFileObject(_ context.Context, userID, id uuid.UUID, oldK
 	row.S3Key, row.ContentVersion, row.ContentSHA256 = newKey, row.ContentVersion+1, opts.SHA256
 	size := opts.SizeBytes
 	row.SizeBytes = &size
+	if opts.MoveSharedRows {
+		for _, other := range f.rows {
+			if other.S3Key == oldKey && !other.ContextOnly {
+				other.S3Key = newKey
+			}
+		}
+	}
 	return true, nil
+}
+
+func (f *fakeStore) FileAttachmentIDsAtKey(_ context.Context, userID uuid.UUID, s3Key string) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	for id, row := range f.rows {
+		if row.UserID == userID && row.S3Key == s3Key && !row.ContextOnly {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 func (f *fakeStore) ClearFileChunks(_ context.Context, id uuid.UUID, s3Key string) (bool, error) {
@@ -266,6 +284,26 @@ func TestReplace_ImageGetsAThumbnailAndStaysInTheImageStore(t *testing.T) {
 	thumbKey := "users/" + userID.String() + "/images/thumbs/" + row.ID.String() + ".jpg"
 	require.NotEmpty(t, files.objects[thumbKey])
 	require.Equal(t, "image/jpeg", files.types[thumbKey])
+}
+
+func TestReplace_ImageCopiesGetTheNewThumbnailToo(t *testing.T) {
+	userID := uuid.New()
+	const key = "users/u/images/shared.png"
+	original := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: key}
+	reused := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: key, OriginalID: &original.ID}
+	onReply := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: key, ContextOnly: true}
+	s, _, files, _ := newService(t, original, reused, onReply)
+	for _, row := range []*models.FileAttachment{original, reused, onReply} {
+		files.objects[storage.FileKeyForImageThumbnail(userID, row.ID)] = []byte("old")
+	}
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: reused.ID, Content: tinyPNG(t)})
+	require.NoError(t, err)
+
+	saved := files.objects[storage.FileKeyForImageThumbnail(userID, reused.ID)]
+	require.NotEqual(t, []byte("old"), saved)
+	require.Equal(t, saved, files.objects[storage.FileKeyForImageThumbnail(userID, original.ID)])
+	require.Equal(t, []byte("old"), files.objects[storage.FileKeyForImageThumbnail(userID, onReply.ID)], "a reply keeps the picture it showed")
 }
 
 func TestReplace_StoreErrorsPassThrough(t *testing.T) {

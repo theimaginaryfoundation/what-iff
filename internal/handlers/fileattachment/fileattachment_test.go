@@ -108,6 +108,10 @@ func (s stubStore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, old
 	return false, errors.New("swap not stubbed")
 }
 
+func (s stubStore) FileAttachmentIDsAtKey(context.Context, uuid.UUID, string) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
 func (s stubStore) ClearFileChunks(context.Context, uuid.UUID, string) (bool, error) {
 	return true, nil
 }

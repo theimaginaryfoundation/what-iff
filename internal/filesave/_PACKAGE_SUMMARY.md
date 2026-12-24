@@ -6,7 +6,7 @@ Replaces the content of one of a user's files from the file workspace (ADR 0x043
 
 ## Responsibilities
 
-- **`Service.Replace`** uploads the body as a new object, swaps the row to it with `datastore.SwapFileObject` (every chat copy sharing the old object moves with it; context-only rows keep what the reply saw), releases the replaced object unless a row still references it, regenerates an image's thumbnail, re-indexes a file that was chunked for search, and announces the change through `internal/filechange`.
+- **`Service.Replace`** uploads the body as a new object, swaps the row to it with `datastore.SwapFileObject` (every chat copy sharing the old object moves with it; context-only rows keep what the reply saw), releases the replaced object unless a row still references it, regenerates an image's thumbnail (for its chat copies too, since thumbnails are stored per row), re-indexes a file that was chunked for search, and announces the change through `internal/filechange`.
 - **`Request.IfMatch`** is the `content_version` the editor loaded; a mismatch is a `*ConflictError` carrying the current version, and the uploaded object is dropped.
   Nil overwrites unconditionally (the "Overwrite" choice after a conflict).
 - **Refusals:** `ErrNotFound` (also for context-only rows), `ErrSkillFile` (skill bundle files belong to the skill editor), `ErrTypeMismatch` (a save keeps the file's type, so the body's media type must match it when given), `ErrInvalidImage`, `ErrTooLarge` (`MaxBytes`, the upload limit by default), `ErrNoStore`.
@@ -14,7 +14,7 @@ Replaces the content of one of a user's files from the file workspace (ADR 0x043
 ## Dependencies
 
 - **Inbound:** `internal/handlers/fileattachment`.
-- **Outbound:** `internal/datastore` (`SwapFileObject`, `ClearFileChunks`, `ReplaceFileChunks` through the chunker, `GetFileAttachment`, key references), `internal/storage` (object store, key builders, `ReleaseReplacedObject`), `internal/imageutil` (thumbnails), `internal/agent/filechunker` (re-indexing), `internal/filechange`.
+- **Outbound:** `internal/datastore` (`SwapFileObject`, `ClearFileChunks`, `ReplaceFileChunks` through the chunker, `GetFileAttachment`, `FileAttachmentIDsAtKey`, key references), `internal/storage` (object store, key builders, `ReleaseReplacedObject`), `internal/imageutil` (thumbnails), `internal/agent/filechunker` (re-indexing), `internal/filechange`.
 
 ## Non-obvious decisions
 

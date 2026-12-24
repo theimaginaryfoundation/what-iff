@@ -56,6 +56,7 @@ func (e *ConflictError) Error() string {
 type Store interface {
 	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
 	SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) (bool, error)
+	FileAttachmentIDsAtKey(ctx context.Context, userID uuid.UUID, s3Key string) ([]uuid.UUID, error)
 	ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string) (bool, error)
 	storage.AttachmentKeyRefs
 }
@@ -174,10 +175,7 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 	}
 	storage.ReleaseReplacedObject(context.WithoutCancel(ctx), s.logger, s.files, s.ds, att.S3Key, att)
 	if isImage {
-		// Best effort, like uploads: a missing thumbnail is regenerated on demand.
-		if err := s.files.UploadFile(ctx, storage.FileKeyForImageThumbnail(userID, att.ID), thumb, "image/jpeg"); err != nil {
-			s.logger.Warn("file save: thumbnail upload failed", zap.String("file_attachment_id", att.ID.String()), zap.Error(err))
-		}
+		s.storeThumbnails(ctx, userID, att.ID, key, thumb)
 	}
 	s.reindex(userID, att, key, req.Content)
 
@@ -187,6 +185,23 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 	}
 	filechange.Notify(ctx, filechange.Event{Kind: filechange.KindContent, UserID: userID, File: updated, OldKey: att.S3Key, ChatID: req.ChatID})
 	return updated, nil
+}
+
+// storeThumbnails writes the new thumbnail for every row the save moved to key. Thumbnails are
+// stored per row, so without this the file's chat copies (or its original, when a copy was saved)
+// would keep showing the old picture. Best effort, like uploads: a missing thumbnail is
+// regenerated on demand.
+func (s *Service) storeThumbnails(ctx context.Context, userID, id uuid.UUID, key string, thumb []byte) {
+	ids, err := s.ds.FileAttachmentIDsAtKey(ctx, userID, key)
+	if err != nil {
+		s.logger.Warn("file save: could not find the file's copies, updating one thumbnail only", zap.String("file_attachment_id", id.String()), zap.Error(err))
+		ids = []uuid.UUID{id}
+	}
+	for _, id := range ids {
+		if err := s.files.UploadFile(ctx, storage.FileKeyForImageThumbnail(userID, id), thumb, "image/jpeg"); err != nil {
+			s.logger.Warn("file save: thumbnail upload failed", zap.String("file_attachment_id", id.String()), zap.Error(err))
+		}
+	}
 }
 
 // reindex re-chunks a file that was indexed for search (or whose indexing was attempted), in the
