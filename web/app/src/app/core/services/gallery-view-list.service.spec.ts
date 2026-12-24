@@ -6,7 +6,7 @@ import { Subject, of, throwError } from 'rxjs';
 
 import { FileAttachment } from '../models/file-attachment.model';
 import { PaginatedResponse } from '../models/common.model';
-import { GALLERY_BATCH_LIMIT, ImageGalleryService } from './image-gallery.service';
+import { GALLERY_BATCH_LIMIT, GalleryDeleteResult, ImageGalleryService } from './image-gallery.service';
 import { GalleryViewService } from './gallery-view.service';
 import { GALLERY_LAYOUT_KEY } from '../../features/gallery/helpers/gallery-list.helpers';
 
@@ -237,12 +237,16 @@ describe('GalleryViewService list view and bulk actions', () => {
         remove(ids);
         return of(ids.length);
       });
+      api.deleteFiles.mockImplementation(ids => {
+        remove(ids);
+        return of({ deleted: [...ids], failed: [] });
+      });
       create();
     };
     const firstTen = Array.from({ length: 10 }, (_, i) => `f${i}`);
 
     it.each([
-      ['deleted', () => (remove(firstTen), firstTen.forEach(id => service.removeImage(id)))],
+      ['deleted', () => service.deleteFiles(firstTen)],
       ['moved', () => service.moveImages(firstTen, 'elsewhere')],
     ])('shows every remaining file once, in order, after some were %s', async (_how, leave) => {
       createWith(100);
@@ -251,18 +255,77 @@ describe('GalleryViewService list view and bulk actions', () => {
       expect(shown()).toEqual(stored.map(row => row.id));
     });
 
-    it('does so too when they were deleted while a page was loading', () => {
-      createWith(130);
-      const answer = page(stored.slice(40, 80), 130);
-      const loading = new Subject<PaginatedResponse<FileAttachment>>();
-      api.listImages.mockReturnValueOnce(loading);
-      service.loadNextPage();
-      remove(firstTen);
-      firstTen.forEach(id => service.removeImage(id));
-      loading.next(answer);
-      loading.complete();
-      for (let presses = 0; service.hasMore() && presses < 5; presses++) service.loadNextPage();
-      expect(shown()).toEqual(stored.map(row => row.id));
+    describe('while a page is loading', () => {
+      type Row = PaginatedResponse<FileAttachment>;
+      let pageAnswer: Subject<Row>;
+      let deleteAnswer: Subject<GalleryDeleteResult>;
+      const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+      const answer = <T>(subject: Subject<T>, value: T) => (subject.next(value), subject.complete());
+      const secondPage = () => page(stored.slice(40, 80), stored.length);
+      const loadRest = () => {
+        for (let presses = 0; service.hasMore() && presses < 5; presses++) service.loadNextPage();
+      };
+
+      beforeEach(() => {
+        createWith(120);
+        pageAnswer = new Subject();
+        deleteAnswer = new Subject();
+        api.listImages.mockReturnValueOnce(pageAnswer);
+        api.deleteFiles.mockReturnValueOnce(deleteAnswer);
+      });
+
+      it.each([
+        ['before the delete, answered first', false, true],
+        ['before the delete, answered last', false, false],
+        ['after the delete, answered first', true, true],
+        ['after the delete, answered last', true, false],
+      ])('shows every remaining file when the server read the page %s', async (_order, readAfter, pageFirst) => {
+        service.loadNextPage();
+        const before = secondPage();
+        const deleting = service.deleteFiles(firstTen);
+        remove(firstTen);
+        const read = readAfter ? secondPage() : before;
+        if (pageFirst) answer(pageAnswer, read);
+        answer(deleteAnswer, { deleted: firstTen, failed: [] });
+        await deleting;
+        if (!pageFirst) answer(pageAnswer, read);
+        await settle();
+
+        // The page asked for still loads, without another press.
+        expect(shown()).toHaveLength(40);
+        expect(service.isLoadingMore()).toBe(false);
+        loadRest();
+        expect(shown()).toEqual(stored.map(row => row.id));
+      });
+
+      it('waits with a page asked for during a delete, also when the delete fails', async () => {
+        const deleting = service.deleteFiles(firstTen);
+        api.listImages.mockClear();
+        service.loadNextPage();
+        expect(service.isLoadingMore()).toBe(true);
+        expect(api.listImages).not.toHaveBeenCalled();
+
+        deleteAnswer.error(new Error('offline'));
+        await deleting;
+        await settle();
+        expect(api.listImages).toHaveBeenCalledTimes(1);
+        answer(pageAnswer, secondPage());
+        loadRest();
+        expect(shown()).toEqual(stored.map(row => row.id));
+      });
+
+      it('counts right when the list was reloaded during a delete', async () => {
+        const deletion = new Subject<void>();
+        service.removeAfter('f0', deletion).subscribe();
+        remove(['f0']);
+        api.listImages.mockReset();
+        api.listImages.mockImplementation((n, limit) => of(page(stored.slice((n! - 1) * limit!, n! * limit!), stored.length)));
+        service.refresh();
+        answer(deletion, undefined);
+        expect(service.totalCount()).toBe(119);
+        loadRest();
+        expect(shown()).toEqual(stored.map(row => row.id));
+      });
     });
 
     it('lists a file once when an upload pushed it onto the next page', () => {

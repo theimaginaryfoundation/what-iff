@@ -1,6 +1,6 @@
 import { computed, Injectable, signal, inject } from '@angular/core';
-import { firstValueFrom, Subscription } from 'rxjs';
-import { finalize } from 'rxjs/operators';
+import { defer, firstValueFrom, Observable, Subscription } from 'rxjs';
+import { finalize, tap } from 'rxjs/operators';
 
 import { FileAttachment } from '../models/file-attachment.model';
 import { GALLERY_BATCH_LIMIT, GalleryKind, ImageGalleryService } from './image-gallery.service';
@@ -87,6 +87,10 @@ export class GalleryViewService {
    * that was never loaded).
    */
   private inflight: Subscription | null = null;
+  /** Deletes and moves the server has not answered yet. */
+  private filesLeaving = 0;
+  /** Whether "load more" waits for them. */
+  private nextPageWaiting = false;
 
   readonly filteredImages = computed(() => {
     const base = applyGalleryFilters(this.images(), this.filters());
@@ -168,6 +172,11 @@ export class GalleryViewService {
     if (!this.hasMore() || this.isLoadingMore() || this.isLoading()) {
       return;
     }
+    if (this.filesLeaving > 0) {
+      this.nextPageWaiting = true;
+      this.isLoadingMore.set(true);
+      return;
+    }
     const nextPage = this.currentPage() + 1;
     const activeFilters = this.filters();
     const associationMode = this.associationFilterMode();
@@ -188,8 +197,7 @@ export class GalleryViewService {
           // Rows may have moved between pages since the last one was read: keep each once, where it is shown.
           this.images.update(existing => [...new Map([...existing, ...nextRows].map(row => [row.id, row])).values()]);
           this.totalCount.set(response.total_count ?? this.totalCount());
-          // A file that left the list while this page loaded has set currentPage back.
-          this.currentPage.update(page => (page === nextPage - 1 ? nextPage : this.fullPagesShown()));
+          this.currentPage.set(nextPage);
         },
         error: () => {
           this.error.set('Failed to load more of the gallery.');
@@ -316,7 +324,11 @@ export class GalleryViewService {
    * does not stop the rest; what failed stays selected and the result names it. Only loaded files
    * are deleted. Resolves with how many went.
    */
-  async deleteFiles(ids: readonly string[]): Promise<number> {
+  deleteFiles(ids: readonly string[]): Promise<number> {
+    return firstValueFrom(this.whileFilesLeave(defer(() => this.sendDeletes(ids))));
+  }
+
+  private async sendDeletes(ids: readonly string[]): Promise<number> {
     const byId = new Map(this.images().map(row => [row.id, row] as const));
     const rows = ids.map(id => byId.get(id)).filter((row): row is FileAttachment => !!row);
     this.bulkResult.set(null);
@@ -359,17 +371,45 @@ export class GalleryViewService {
    * then has to start again after the last page still shown in full.
    */
   private rereadShiftedPages(): void {
-    this.currentPage.update(page => Math.min(page, this.fullPagesShown()));
+    this.currentPage.update(page => Math.min(page, Math.floor(this.images().length / this.pageSize)));
   }
 
-  private fullPagesShown(): number {
-    return Math.floor(this.images().length / this.pageSize);
+  /**
+   * Holds "load more" back while `change` deletes or moves files. The server may count a page from
+   * before or after the change, and the list cannot tell which files such a page left out.
+   */
+  private whileFilesLeave<T>(change: Observable<T>): Observable<T> {
+    return defer(() => {
+      this.filesLeaving++;
+      if (this.isLoadingMore() && !this.nextPageWaiting) {
+        this.cancelInflight();
+        this.nextPageWaiting = true;
+        this.isLoadingMore.set(true);
+      }
+      return change.pipe(
+        finalize(() => {
+          this.filesLeaving--;
+          if (this.filesLeaving > 0 || !this.nextPageWaiting) return;
+          this.nextPageWaiting = false;
+          this.isLoadingMore.set(false);
+          this.loadNextPage();
+        }),
+      );
+    });
   }
 
-  removeImage(id: string): void {
-    this.images.update(existing => existing.filter(row => row.id !== id));
-    this.totalCount.update(total => Math.max(0, total - 1));
-    this.rereadShiftedPages();
+  /** Takes a file off the list once `deletion`, the request that deletes it, went through. */
+  removeAfter(id: string, deletion: Observable<void>): Observable<void> {
+    return this.whileFilesLeave(deletion.pipe(tap(() => this.removeImage(id))));
+  }
+
+  private removeImage(id: string): void {
+    // After a reload that no longer lists the file, the total does not count it either.
+    if (this.images().some(row => row.id === id)) {
+      this.images.update(existing => existing.filter(row => row.id !== id));
+      this.totalCount.update(total => Math.max(0, total - 1));
+      this.rereadShiftedPages();
+    }
     this.selection.setAll([id], false);
     if (this.selectedImageId() === id) {
       this.selectedImageId.set(null);
@@ -452,7 +492,11 @@ export class GalleryViewService {
   }
 
   /** Files images in a folder ("" is the top level). Resolves true when the move went through. */
-  async moveImages(ids: readonly string[], rawFolder: string): Promise<boolean> {
+  moveImages(ids: readonly string[], rawFolder: string): Promise<boolean> {
+    return firstValueFrom(this.whileFilesLeave(defer(() => this.sendMoves(ids, rawFolder))));
+  }
+
+  private async sendMoves(ids: readonly string[], rawFolder: string): Promise<boolean> {
     const folder = normalizeFolderPath(rawFolder);
     if (folder === null) {
       this.folderError.set(folderPathError(rawFolder) ?? 'That folder name is not allowed');
@@ -600,6 +644,8 @@ export class GalleryViewService {
   private cancelInflight(): void {
     this.inflight?.unsubscribe();
     this.inflight = null;
+    this.nextPageWaiting = false;
+    this.isLoadingMore.set(false);
   }
 
   upsertImage(image: FileAttachment): void {
