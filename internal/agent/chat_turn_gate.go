@@ -32,7 +32,8 @@ import (
 // and a checkpoint moves that window only to just after the reply it summarized
 // (checkpointWindowStart), so a turn that runs while a checkpoint is in flight sees the old
 // summary and all the intermediate turns. Only one checkpoint runs per chat at a time
-// (claimChatCheckpoint), so a later turn's end-of-turn check does not start a second pass.
+// (claimCheckpoint), and the claim fails for a turn that loaded the chat before the last one
+// finished, so a later turn's end-of-turn check does not summarize the same messages again.
 //
 // Every live turn heartbeats its job row (chatTurnHeartbeatInterval), queued or running, so a job
 // whose worker died stops blocking after chatTurnStaleAfter. On shutdown the process finishes its

@@ -59,6 +59,9 @@ const (
 	BackgroundNoticeModelUnavailable = "model_unavailable"
 	// BackgroundNoticeModelNotSet: no model is chosen for the step's role, so it didn't run.
 	BackgroundNoticeModelNotSet = "model_not_set"
+	// BackgroundNoticeMemoriesNotSaved: the step found memories but some could not be stored, and
+	// they are not tried again.
+	BackgroundNoticeMemoriesNotSaved = "memories_not_saved"
 )
 
 // BackgroundNotice is background work on a chat that failed or fell back, shown to the

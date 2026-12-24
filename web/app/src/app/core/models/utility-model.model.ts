@@ -40,7 +40,8 @@ export interface UtilityModelChoice {
 }
 
 /** Why a background step on a chat didn't go as it should. */
-export type BackgroundNoticeCode = 'provider_not_configured' | 'provider_error' | 'model_unavailable' | 'model_not_set';
+export type BackgroundNoticeCode =
+  'provider_not_configured' | 'provider_error' | 'model_unavailable' | 'model_not_set' | 'memories_not_saved';
 
 /**
  * Background work on a chat that failed or fell back, until the same step succeeds. `step` is a

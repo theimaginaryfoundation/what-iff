@@ -395,6 +395,56 @@ func TestUnloadSkillsUnusedInSegment(t *testing.T) {
 		"a skill kept by its load_skill call keeps its allowed_tools; the unloaded skill's go")
 }
 
+// A skill that stays loaded keeps agent_file_read when it has files to read, as load_skill loads it.
+func TestUnloadToolsUnusedInSegment_KeepsFileReadForASkillWithFiles(t *testing.T) {
+	for _, withFiles := range []bool{true, false} {
+		a, ds, client, userID, chat := newSkillsAgentFixture(t)
+		ctx := context.Background()
+		skillTools := []string{"web_search"}
+		skill := createTestSkill(t, ds, userID, models.Ritual{Name: "With Files", AllowedTools: &skillTools})
+		_, err := ds.AddChatLoadedSkills(ctx, userID, chat.ID, []uuid.UUID{skill.ID})
+		require.NoError(t, err)
+		if withFiles {
+			_, err = ds.CreateSkillFile(ctx, userID, skill.ID, "skills/with-files/references", "a.md", datastore.SkillFileObject{Key: uuid.NewString(), FileType: "text/markdown"})
+			require.NoError(t, err)
+		}
+		require.NoError(t, ds.SetChatLoadedBuiltinTools(ctx, userID, chat.ID, []string{"web_search", agenttools.AgentFileReadToolSpec.Name}))
+		msg, err := client.ChatMessage.Create().SetMessage("hi").SetOrigin(chatmessage.OriginAssistant).SetChatID(chat.ID).Save(ctx)
+		require.NoError(t, err)
+		require.NoError(t, client.ToolCall.Create().SetToolName("web_search").SetToolInput(`{}`).SetChatMessageID(msg.ID).Exec(ctx))
+
+		a.unloadToolsUnusedInSegment(ctx, userID, chat.ID, nil)
+
+		want := []string{"web_search"}
+		if withFiles {
+			want = append(want, agenttools.AgentFileReadToolSpec.Name)
+		}
+		builtins, err := ds.ListChatLoadedBuiltinTools(ctx, userID, chat.ID)
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, builtins)
+	}
+}
+
+// When the loaded skills can't be read, which tools they need is unknown, so none is unloaded.
+func TestUnloadToolsUnusedInSegment_KeepsToolsWhenSkillsCannotBeRead(t *testing.T) {
+	a, ds, client, userID, chat := newSkillsAgentFixture(t)
+	ctx := context.Background()
+	skillTools := []string{"web_search", "fetch_page"}
+	skill := createTestSkill(t, ds, userID, models.Ritual{Name: "Unreadable", AllowedTools: &skillTools})
+	_, err := ds.AddChatLoadedSkills(ctx, userID, chat.ID, []uuid.UUID{skill.ID})
+	require.NoError(t, err)
+	require.NoError(t, ds.SetChatLoadedBuiltinTools(ctx, userID, chat.ID, skillTools))
+	client.Ritual.Intercept(ent.InterceptFunc(func(ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(context.Context, ent.Query) (ent.Value, error) { return nil, errCoverageTestSentinel })
+	}))
+
+	a.unloadToolsUnusedInSegment(ctx, userID, chat.ID, nil)
+
+	builtins, err := ds.ListChatLoadedBuiltinTools(ctx, userID, chat.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, skillTools, builtins)
+}
+
 func TestSlugsFromLoadSkillInputs(t *testing.T) {
 	require.Equal(t, []string{"a", "b", "c"}, slugsFromLoadSkillInputs([]string{`{"skills":["A ","b"]}`, "not json", `{"skills":["c","all"]}`}))
 }

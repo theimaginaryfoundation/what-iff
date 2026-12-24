@@ -28,9 +28,13 @@ func (a *Agent) unloadToolsUnusedInSegment(ctx context.Context, userID, chatID u
 	}
 	// Loaded skills follow the same rule (ADR 0x035 §4); the skill step runs first so a skill's
 	// allowed_tools are judged by the segment's calls, not by what this sweep removes. The skills
-	// that stay loaded keep their allowed_tools loaded, used or not.
+	// that stay loaded keep their tools loaded, used or not, so when they can't be read no tool goes.
 	keep := used
-	if keptTools := a.unloadSkillsUnusedInSegment(ctx, userID, chatID, segmentStart, used); len(keptTools) > 0 {
+	keptTools, ok := a.unloadSkillsUnusedInSegment(ctx, userID, chatID, segmentStart, used)
+	if !ok {
+		return
+	}
+	if len(keptTools) > 0 {
 		keep = make(map[string]struct{}, len(used)+len(keptTools))
 		for _, set := range []map[string]struct{}{used, keptTools} {
 			for name := range set {
