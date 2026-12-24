@@ -34,6 +34,8 @@ import {
   expressionNameFromKey,
   isValidExpressionKey,
 } from '../helpers/expressions.helpers';
+import { GalleryPickerMoreComponent } from '../../gallery/components/gallery-picker-more.component';
+import { GalleryPickerStore } from '../../gallery/gallery-picker.store';
 import { ProviderKeysService } from '../../../core/services/provider-keys.service';
 import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-copy';
@@ -75,6 +77,7 @@ function defaultCells(): GenerateCell[] {
     AsyncPipe,
     AuthImagePipe,
     FormsModule,
+    GalleryPickerMoreComponent,
     ModalComponent,
     SpinnerComponent,
     CheckIconComponent,
@@ -156,9 +159,9 @@ function defaultCells(): GenerateCell[] {
                   {{ pickerAllImages() ? 'Only this personality' : 'Show all images' }}
                 </button>
               </div>
-              @if (pickerLoading()) {
+              @if (picker.loading()) {
                 <p class="p-2 text-xs text-(--color-text-secondary)" role="status">Loading gallery…</p>
-              } @else if (pickerImages().length === 0) {
+              } @else if (pickerImages().length === 0 && !picker.failed()) {
                 <p class="p-2 text-xs text-(--color-text-secondary)">No images yet — upload one instead.</p>
               } @else {
                 <ul
@@ -188,6 +191,7 @@ function defaultCells(): GenerateCell[] {
                     </li>
                   }
                 </ul>
+                <app-gallery-picker-more [picker]="picker" />
               }
             </div>
           }
@@ -379,8 +383,8 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
 
   readonly pickerOpen = signal(false);
   readonly pickerAllImages = signal(false);
-  readonly pickerLoading = signal(false);
-  readonly pickerImages = signal<FileAttachment[]>([]);
+  readonly picker = new GalleryPickerStore(60);
+  readonly pickerImages = computed(() => [...this.picker.images()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)));
 
   private referenceInitialized = false;
   private pollSub: Subscription | null = null;
@@ -501,7 +505,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         next: attachment => {
           this.uploading.set(false);
           this.referenceImageId.set(attachment.id);
-          this.pickerImages.update(list => [attachment, ...list.filter(i => i.id !== attachment.id)]);
+          this.picker.images.update(list => [attachment, ...list.filter(i => i.id !== attachment.id)]);
         },
         error: err => {
           this.uploading.set(false);
@@ -511,23 +515,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
   }
 
   private loadPickerImages(): void {
-    this.pickerLoading.set(true);
-    const personalityId = this.pickerAllImages() ? undefined : this.personalityId();
-    this.imageGallery
-      .listImages(1, 60, { personalityId })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: res => {
-          const sorted = [...(res.results ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-          this.pickerImages.set(sorted);
-          this.pickerLoading.set(false);
-        },
-        error: () => {
-          this.pickerImages.set([]);
-          this.pickerLoading.set(false);
-          this.error.set('Failed to load image gallery.');
-        },
-      });
+    this.picker.reset({ personalityId: this.pickerAllImages() ? undefined : this.personalityId() });
   }
 
   // --- Generate ---

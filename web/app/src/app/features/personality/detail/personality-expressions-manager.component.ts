@@ -7,6 +7,8 @@ import { PersonalityExpression, UpdatePersonalityExpressionRequest } from '../..
 import { ExpressionAssignmentService, OptimisticContext } from '../../../core/services/expression-assignment.service';
 import { isValidExpressionKey, MergedExpression, slotsFromPersistedExpressions } from '../helpers/expressions.helpers';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
+import { GalleryPickerMoreComponent } from '../../gallery/components/gallery-picker-more.component';
+import { GalleryPickerStore } from '../../gallery/gallery-picker.store';
 import { PersonalityService } from '../../../core/services/personality.service';
 import { PersonalityMediaJobService } from '../../../core/services/personality-media-job.service';
 import { JobService } from '../../../core/services/job.service';
@@ -41,6 +43,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
     AuthImagePipe,
     NgClass,
     FormsModule,
+    GalleryPickerMoreComponent,
     ModalComponent,
     ExpressionGenerateModalComponent,
     HelpHintComponent,
@@ -431,10 +434,12 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
         </div>
       </div>
       <div class="max-h-[34rem] overflow-y-auto px-0.5">
-        @if (galleryLoading()) {
+        @if (picker.loading()) {
           <p class="p-4 text-sm text-(--color-text-secondary)" role="status">Loading gallery…</p>
         } @else if (filteredGalleryImages().length === 0) {
-          <p class="p-4 text-sm text-(--color-text-secondary)">No matching images for this personality.</p>
+          @if (!picker.failed()) {
+            <p class="p-4 text-sm text-(--color-text-secondary)">No matching images for this personality.</p>
+          }
         } @else {
           <ul class="grid gap-2 p-1" style="grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));" role="list">
             @for (image of filteredGalleryImages(); track image.id) {
@@ -459,6 +464,14 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
               </li>
             }
           </ul>
+        }
+        @if (galleryQuery().trim() && picker.hasMore()) {
+          <p class="px-4 pt-2 text-center text-xs text-(--color-text-secondary)" role="status">
+            Only the images loaded so far are searched. Load more to search older ones.
+          </p>
+        }
+        @if (!picker.loading()) {
+          <app-gallery-picker-more [picker]="picker" />
         }
       </div>
       <div modal-footer class="flex w-full items-center justify-between gap-2">
@@ -576,18 +589,19 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
 
   readonly isGalleryOpen = signal(false);
   readonly activeKey = signal<string | null>(null);
-  readonly galleryImages = signal<FileAttachment[]>([]);
-  readonly galleryLoading = signal(false);
+  readonly picker = new GalleryPickerStore(60);
   readonly galleryQuery = signal('');
   readonly galleryPersonalityOnly = signal(true);
   readonly filteredGalleryImages = computed(() => {
     const key = this.galleryQuery().trim().toLowerCase();
     const filtered = this.galleryPersonalityOnly()
-      ? this.galleryImages().filter(
-          image =>
-            (image.personalities ?? []).some(ref => ref.id === this.personalityId()) || image.personality_id === this.personalityId(),
-        )
-      : this.galleryImages();
+      ? this.picker
+          .images()
+          .filter(
+            image =>
+              (image.personalities ?? []).some(ref => ref.id === this.personalityId()) || image.personality_id === this.personalityId(),
+          )
+      : this.picker.images();
     const sorted = [...filtered].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     if (!key) return sorted;
     return sorted.filter(image => image.name.toLowerCase().includes(key));
@@ -798,20 +812,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
   }
 
   private loadGalleryImages(): void {
-    this.galleryLoading.set(true);
-    const personalityId = this.galleryPersonalityOnly() ? this.personalityId() : undefined;
-    this.imageGallery.listImages(1, 60, { personalityId }).subscribe({
-      next: response => {
-        this.galleryImages.set(response.results ?? []);
-        this.galleryLoading.set(false);
-      },
-      error: err => {
-        console.error('Failed to load gallery', err);
-        this.galleryImages.set([]);
-        this.galleryLoading.set(false);
-        this.flashError('Failed to load image gallery.');
-      },
-    });
+    this.picker.reset({ personalityId: this.galleryPersonalityOnly() ? this.personalityId() : undefined });
   }
 
   closeGallery(): void {

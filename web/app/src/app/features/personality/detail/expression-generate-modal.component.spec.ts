@@ -534,8 +534,31 @@ describe('ExpressionGenerateModalComponent', () => {
       render();
       expect(document.body.textContent).toContain('Loading gallery');
       pending.next({ total_count: 0, page: 1 });
-      expect(component.pickerLoading()).toBe(false);
+      expect(component.picker.loading()).toBe(false);
       expect(component.pickerImages()).toEqual([]);
+    });
+
+    it('loads older images on request', () => {
+      const all = Array.from({ length: 70 }, (_, i) => img(`i-${i}`, new Date(2026, 0, 100 - i).toISOString()));
+      gallery.listImages.mockImplementation((page: number, limit: number) =>
+        of({ results: all.slice((page - 1) * limit, page * limit), total_count: all.length, page }),
+      );
+      component.togglePicker();
+      render();
+      expect(component.pickerImages()).toHaveLength(60);
+      buttonByText('Load more')!.click();
+      render();
+      expect(component.pickerImages()).toHaveLength(70);
+      expect(buttonByText('Load more')).toBeUndefined();
+    });
+
+    it('shows the images of the scope picked last, whichever answers first', () => {
+      const slow = new Subject<{ results: FileAttachment[]; total_count: number; page: number }>();
+      gallery.listImages.mockReturnValueOnce(slow).mockReturnValueOnce(of({ results: [img('any', '')], total_count: 1, page: 1 }));
+      component.togglePicker();
+      component.togglePickerScope();
+      slow.next({ results: [img('own', '')], total_count: 1, page: 1 });
+      expect(component.pickerImages().map(i => i.id)).toEqual(['any']);
     });
 
     it('closing the picker does not reload', () => {
@@ -548,8 +571,10 @@ describe('ExpressionGenerateModalComponent', () => {
     it('reports gallery load failure', () => {
       gallery.listImages.mockReturnValue(throwError(() => new Error('x')));
       component.togglePicker();
-      expect(component.error()).toBe('Failed to load image gallery.');
-      expect(component.pickerLoading()).toBe(false);
+      render();
+      expect(document.body.textContent).toContain('Could not load your gallery images.');
+      expect(document.body.textContent).not.toContain('No images yet');
+      expect(component.picker.loading()).toBe(false);
     });
 
     it('opens the picker from the button and removes the reference', () => {
@@ -579,7 +604,7 @@ describe('ExpressionGenerateModalComponent', () => {
     it('uploads an image, selects it, and dedupes it into the picker list', () => {
       const pending = new Subject<FileAttachment>();
       gallery.importImage.mockReturnValue(pending);
-      component.pickerImages.set([img('up-1', ''), img('b', '')]);
+      component.picker.images.set([img('up-1', ''), img('b', '')]);
       component.onUpload(uploadEvent(new File(['x'], 'a.png', { type: 'image/png' })));
       expect(component.uploading()).toBe(true);
       render();
