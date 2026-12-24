@@ -258,7 +258,8 @@ export async function packageToDocument(pkg: OoxmlPackage, opts: DocxImportOptio
 function styleNumberingMap(stylesDoc: Document | null): Map<string, { numId: string; level: number }> {
   const out = new Map<string, { numId: string; level: number }>();
   if (!stylesDoc) return out;
-  const direct = new Map<string, { numId: string; level: number }>();
+  // null: the style switches off the numbering it would inherit.
+  const direct = new Map<string, { numId: string; level: number } | null>();
   const basedOn = new Map<string, string>();
   for (const el of Array.from(stylesDoc.documentElement.childNodes).filter(
     (n): n is Element => n.nodeType === 1 && (n as Element).localName === 'style',
@@ -268,6 +269,7 @@ function styleNumberingMap(stylesDoc: Document | null): Map<string, { numId: str
     if (!id) continue;
     const props = paragraphPropsFromPPr(child(el, NS.w, 'pPr'));
     if (props.numbering) direct.set(id, props.numbering);
+    else if (props.numberingOff) direct.set(id, null);
     const base = attr(child(el, NS.w, 'basedOn'), NS.w, 'val');
     if (base) basedOn.set(id, base);
   }
@@ -277,10 +279,8 @@ function styleNumberingMap(stylesDoc: Document | null): Map<string, { numId: str
     while (cur && !seen.has(cur)) {
       seen.add(cur);
       const n = direct.get(cur);
-      if (n) {
-        out.set(id, n);
-        break;
-      }
+      if (n) out.set(id, n);
+      if (n !== undefined) break;
       cur = basedOn.get(cur);
     }
   }

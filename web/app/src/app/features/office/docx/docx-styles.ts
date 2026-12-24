@@ -308,6 +308,8 @@ export interface ParagraphProps {
   styleId?: string;
   style?: DocParagraphStyle;
   numbering?: { numId: string; level: number };
+  /** Numbering the style would give is switched off here (numId 0). */
+  numberingOff?: boolean;
   /** The paragraph mark's own run properties (w:pPr/w:rPr). */
   markTextStyle?: DocTextStyle;
   sectPr?: Element | null;
@@ -377,7 +379,8 @@ export function paragraphPropsFromPPr(pPr: Element | null | undefined): Paragrap
   if (numPr) {
     const numId = wval(child(numPr, NS.w, 'numId'));
     const level = num(wval(child(numPr, NS.w, 'ilvl'))) ?? 0;
-    if (numId && numId !== '0') out.numbering = { numId, level };
+    if (numId === '0') out.numberingOff = true;
+    else if (numId) out.numbering = { numId, level };
   }
   const markTs = textStyleFromRPr(child(pPr, NS.w, 'rPr'));
   if (markTs) out.markTextStyle = markTs;
@@ -530,9 +533,10 @@ export function splitExtras(xml: string | undefined): { name: string; xml: strin
   return parseFragment(xml).map(el => ({ name: el.localName, xml: stripRootNamespaces(serializeXml(el)) }));
 }
 
-/** Property children in CT order: the ones we build, then the kept extras, each where the schema puts it. */
+/** Property children in CT order: the ones we build, then the kept extras we do not build, each where the schema puts it. */
 export function orderedProperties(built: { name: string; xml: string }[], extras: string | undefined, order: string[]): string {
-  const all = [...built, ...splitExtras(extras)];
+  const names = new Set(built.map(p => p.name));
+  const all = [...built, ...splitExtras(extras).filter(p => !names.has(p.name))];
   const rank = (name: string) => {
     const i = order.indexOf(name);
     return i === -1 ? order.length : i;

@@ -238,7 +238,9 @@ export class BodyBuilder {
     if (markRPr) props.markTextStyle = { ...props.markTextStyle, docxRPr: markRPr };
     const baseTs = this.paragraphBaseTextStyle(props);
     this.inlineContent(p, baseTs);
-    this.endParagraph(props, extrasXml(pPr, MODELLED_PPR), markExtras(pPr));
+    // Numbering switched off is no list to Univer, so it is kept with the extras; a list applied here replaces it.
+    const modelled = props.numberingOff ? new Set([...MODELLED_PPR].filter(name => name !== 'numPr')) : MODELLED_PPR;
+    this.endParagraph(props, extrasXml(pPr, modelled), markExtras(pPr));
     if (props.sectPr) this.ctx.onSection?.(props.sectPr, this.length);
   }
 
@@ -263,7 +265,8 @@ export class BodyBuilder {
       if (base) style.textStyle = base;
     }
     if (props.markTextStyle) style.paragraphMarkTextStyle = props.markTextStyle;
-    const numbering = props.numbering ?? (props.styleId ? this.ctx.styleNumbering.get(props.styleId) : undefined);
+    const fromStyle = props.styleId && !props.numberingOff ? this.ctx.styleNumbering.get(props.styleId) : undefined;
+    const numbering = props.numbering ?? fromStyle;
     if (numbering) {
       const listType = listTypeForNum(numbering.numId);
       if (this.ctx.knownLists.has(listType)) paragraph.bullet = { listType, listId: listType, nestingLevel: numbering.level };

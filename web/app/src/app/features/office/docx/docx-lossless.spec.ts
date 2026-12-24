@@ -191,6 +191,10 @@ const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
       `<w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/></w:trPr>${TC('D', '', 2000)}`,
     ]),
   },
+  {
+    name: 'numbering switched off',
+    body: P(`<w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr></w:pPr>${T('Abstract')}`),
+  },
   { name: 'symbols', body: P(`<w:r><w:sym w:font="Wingdings" w:char="F0FE"/><w:t xml:space="preserve"> done</w:t></w:r>`) },
   {
     name: 'alignment tabs',
@@ -395,5 +399,17 @@ describe('formatting in a saved Word file', () => {
   it('shows a ticked box for its Wingdings symbol', async () => {
     const { document } = await save(P('<w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r>'));
     expect(document.body.dataStream).toBe('☑\r\n');
+  });
+
+  it('leaves a paragraph out of its style numbering, until a list is applied', async () => {
+    const off = P(`<w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr>${T('Abstract')}`);
+    expect((await save(off)).document.body.paragraphs![0].bullet).toBeUndefined();
+    expect(
+      (await save(P(`<w:pPr><w:pStyle w:val="Unnumbered"/></w:pPr>${T('Appendix')}`))).document.body.paragraphs![0].bullet,
+    ).toBeUndefined();
+    const { xml } = await save(off, {
+      edit: doc => (doc.body.paragraphs![0].bullet = { listType: 'num1', listId: 'num1', nestingLevel: 0 }),
+    });
+    expect(xml.match(/<w:numId [^>]*>/g)).toEqual(['<w:numId w:val="1"/>']);
   });
 });
