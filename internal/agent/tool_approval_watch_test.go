@@ -11,8 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 // installApprovalWatch records the watched calls and their ends.
@@ -21,7 +23,7 @@ func installApprovalWatch(t *testing.T) (calls *[]approvalWatch, ends *[]approva
 	calls, ends = &[]approvalWatch{}, &[]approvalEnd{}
 	prev := watchToolApproval
 	t.Cleanup(func() { watchToolApproval = prev })
-	watchToolApproval = func(_ context.Context, _ *Agent, call approvalWatch) func(approvalEnd) {
+	watchToolApproval = func(_ context.Context, _ approvalWatchTools, call approvalWatch) func(approvalEnd) {
 		*calls = append(*calls, call)
 		return func(end approvalEnd) { *ends = append(*ends, end) }
 	}
@@ -60,7 +62,7 @@ func TestApprovalWatch_ReportsWhatThePersonDecided(t *testing.T) {
 func TestApprovalWatch_GetsACopyOfTheTurn(t *testing.T) {
 	installApprovalWatch(t)
 	var got approvalWatch
-	watchToolApproval = func(_ context.Context, _ *Agent, call approvalWatch) func(approvalEnd) {
+	watchToolApproval = func(_ context.Context, _ approvalWatchTools, call approvalWatch) func(approvalEnd) {
 		got = call
 		got.input, got.followUps, got.toolReads = bytes.Clone(call.input), slices.Clone(call.followUps), slices.Clone(call.toolReads)
 		call.input[0], call.followUps[0], call.toolReads[0] = 'X', "changed", toolRead{}
@@ -87,6 +89,18 @@ func TestApprovalWatch_GetsACopyOfTheTurn(t *testing.T) {
 	assert.Equal(t, `{"a":1}`, string(input))
 	assert.Equal(t, []string{"and quickly"}, h.chatCtx.steerNotes)
 	assert.Equal(t, []toolRead{{tool: "fetch_url", text: "a page"}}, h.chatCtx.toolReads)
+}
+
+func TestApprovalWatchTools(t *testing.T) {
+	bare := (&Agent{logger: zap.NewNop()}).approvalWatchTools(uuid.New(), uuid.New())
+	assert.NotNil(t, bare.logger)
+	assert.Nil(t, bare.askOpenAI, "no OpenAI provider")
+	assert.Nil(t, bare.recentMessages, "no store")
+
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: &provider.OpenAIProvider{}}
+	assert.NotNil(t, a.approvalWatchTools(uuid.New(), uuid.New()).askOpenAI)
+	a.mockLLM = true
+	assert.Nil(t, a.approvalWatchTools(uuid.New(), uuid.New()).askOpenAI, "a mock deployment sends nothing out")
 }
 
 func TestApprovalWatch_NoAnswerAndStop(t *testing.T) {
@@ -131,12 +145,12 @@ func TestApprovalWatch_SeesOnlyCallsThatReachThePerson(t *testing.T) {
 func TestApprovalWatch_APanicChangesNothing(t *testing.T) {
 	runs := installBuildGatedTool(t)
 	installApprovalWatch(t)
-	for name, watch := range map[string]func(context.Context, *Agent, approvalWatch) func(approvalEnd){
-		"at the start": func(context.Context, *Agent, approvalWatch) func(approvalEnd) { panic("boom") },
-		"at the end": func(context.Context, *Agent, approvalWatch) func(approvalEnd) {
+	for name, watch := range map[string]func(context.Context, approvalWatchTools, approvalWatch) func(approvalEnd){
+		"at the start": func(context.Context, approvalWatchTools, approvalWatch) func(approvalEnd) { panic("boom") },
+		"at the end": func(context.Context, approvalWatchTools, approvalWatch) func(approvalEnd) {
 			return func(approvalEnd) { panic("boom") }
 		},
-		"no end": func(context.Context, *Agent, approvalWatch) func(approvalEnd) { return nil },
+		"no end": func(context.Context, approvalWatchTools, approvalWatch) func(approvalEnd) { return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := runs.Load()

@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+	"github.com/openai/openai-go/v3/responses"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
 
@@ -39,6 +41,17 @@ type approvalWatch struct {
 	toolReads []toolRead
 }
 
+// approvalWatchTools is what a watcher may use to look into a call. It gets these instead of the
+// Agent, through which it could reach what the gate itself runs on.
+type approvalWatchTools struct {
+	logger *zap.Logger
+	// askOpenAI sends one request on the deployment's key. Nil when the deployment has no OpenAI
+	// (or runs on a mock or local model).
+	askOpenAI func(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, error)
+	// recentMessages returns up to n messages of the call's chat, newest first. Nil without a store.
+	recentMessages func(ctx context.Context, n int) ([]*models.ChatMessage, error)
+}
+
 // approvalEnd is how a watched call ended.
 type approvalEnd string
 
@@ -54,11 +67,10 @@ const (
 // watchToolApproval, when non-nil, is told of each call before the person is asked, and the function
 // it returns (which may be nil) is called once with how the call ended. It can only watch: it gets a
 // copy of the call and its turn, its answer is not read, and a panic in it is logged and ignored.
-// The Agent is the one every turn shares, for its providers, store and logger.
 //
 // Both run on the turn's goroutine, so they must return at once. Set it from an init(), before any
 // turn runs, and leave it: turns read it without a lock.
-var watchToolApproval func(ctx context.Context, a *Agent, call approvalWatch) func(approvalEnd)
+var watchToolApproval func(ctx context.Context, use approvalWatchTools, call approvalWatch) func(approvalEnd)
 
 // startApprovalWatch tells the seam about a call and returns the function that reports its end.
 func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, tool string, input []byte, pending *pendingApproval) func(approvalEnd) {
@@ -79,13 +91,37 @@ func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, to
 		ownConnection: chatCtx.connection != nil,
 		toolReads:     slices.Clone(chatCtx.toolReads),
 	}
+	use := a.approvalWatchTools(call.userID, call.chatID)
 	var ended func(approvalEnd)
-	a.guardApprovalWatch(tool, func() { ended = watchToolApproval(ctx, a, call) })
+	a.guardApprovalWatch(tool, func() { ended = watchToolApproval(ctx, use, call) })
 	return func(end approvalEnd) {
 		if ended != nil {
 			a.guardApprovalWatch(tool, func() { ended(end) })
 		}
 	}
+}
+
+func (a *Agent) approvalWatchTools(userID, chatID uuid.UUID) approvalWatchTools {
+	use := approvalWatchTools{logger: a.logger}
+	if a.OpenAIProvider != nil && !a.nonVendorLLM() {
+		use.askOpenAI = a.OpenAIProvider.CallWithRetry
+	}
+	if ds := a.ds; ds != nil {
+		use.recentMessages = func(ctx context.Context, n int) ([]*models.ChatMessage, error) {
+			page, err := ds.ListChatMessages(ctx, userID, chatID, 1, n, models.ChatMessageFilters{SkipTotal: true})
+			if err != nil {
+				return nil, err
+			}
+			var msgs []*models.ChatMessage
+			for _, row := range page.Results {
+				if m, ok := row.(*models.ChatMessage); ok {
+					msgs = append(msgs, m)
+				}
+			}
+			return msgs, nil
+		}
+	}
+	return use
 }
 
 func (a *Agent) guardApprovalWatch(tool string, f func()) {
