@@ -460,8 +460,16 @@ export class SlideCanvasComponent {
     selection?.addRange(range);
   }
 
+  /** A link in a text box or table cell: the host opens it, since following it here would leave the app. */
+  onTextLinkClick(event: MouseEvent): void {
+    const href = (event.target as Element).closest('a[href]')?.getAttribute('href');
+    if (!href) return;
+    event.preventDefault();
+    if (!this.interactive()) this.open.emit(href);
+  }
+
   onLinkClick(event: MouseEvent, el: SlideElement): void {
-    if (this.interactive() || !el.link) return;
+    if (this.interactive() || !el.link || (event.target as Element).closest('a[href]')) return;
     event.preventDefault();
     this.open.emit(el.link);
   }

@@ -822,7 +822,7 @@ export class SlidesEditorComponent implements FileEditor {
   }
 
   openLink(url: string): void {
-    if (/^https?:\/\//i.test(url)) this.document.defaultView?.open(url, '_blank', 'noopener');
+    if (/^(https?:\/\/|mailto:)/i.test(url)) this.document.defaultView?.open(url, '_blank', 'noopener');
   }
 }
 

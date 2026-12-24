@@ -204,6 +204,36 @@ describe('SlideCanvasComponent', () => {
     expect(commit).toHaveBeenCalledWith({ id: text.id, paragraphs: [{ align: 'left', runs: [{ text: 'Changed', bold: true }] }] });
   });
 
+  it('hands a link in text to the host instead of leaving the page', () => {
+    const run = { text: 'Site', link: 'https://example.com/a' };
+    const box = { ...newTextBox(0, 0, 200, 40), text: emptyTextBody([{ align: 'left', runs: [run] }]), link: 'https://example.com/shape' };
+    const table = {
+      ...newLine(0, 100, 300, 0, '#00FF00'),
+      kind: 'table',
+      colWidths: [100],
+      rowHeights: [25],
+      rows: [[{ text: box.text, fill: null, borders: {}, rowSpan: 1, colSpan: 1, covered: false }]],
+    } as unknown as TableElement;
+    const click = (el: HTMLElement) =>
+      [...el.querySelectorAll('a')].map(a => {
+        const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+        a.querySelector('span')!.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    const open = vi.fn();
+    const viewer = render(slideWith(box, table));
+    fixture.componentInstance.open.subscribe(open);
+    expect(click(viewer)).toEqual([true, true]);
+    expect(open.mock.calls).toEqual([['https://example.com/a'], ['https://example.com/a']]);
+
+    // While editing, a click selects.
+    const openEditing = vi.fn();
+    const editor = render(slideWith(box, table), { interactive: true });
+    fixture.componentInstance.open.subscribe(openEditing);
+    expect(click(editor)).toEqual([true, true]);
+    expect(openEditing).not.toHaveBeenCalled();
+  });
+
   it('leaves the text being typed alone when the canvas is checked again', () => {
     const text = newTextBox(0, 0, 200, 40, 'Hello');
     const el = render(slideWith(text), { interactive: true, selectedId: text.id, editingId: text.id });

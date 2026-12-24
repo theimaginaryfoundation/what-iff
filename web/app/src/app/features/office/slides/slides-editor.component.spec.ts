@@ -272,6 +272,15 @@ describe('SlidesEditorComponent', () => {
     el.remove();
   });
 
+  it('opens web and mail links from a slide in a new window, and nothing else', async () => {
+    await open(await samplePptx());
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    for (const url of ['https://example.com', 'mailto:pat@example.com', '#top', 'javascript:alert(1)'])
+      fixture.componentInstance.openLink(url);
+    expect(opened.mock.calls.map(call => call[0])).toEqual(['https://example.com', 'mailto:pat@example.com']);
+    opened.mockRestore();
+  });
+
   it('does not offer to duplicate a table, which a save could not write', async () => {
     const el = await open(await samplePptx(), false);
     const c = fixture.componentInstance;
