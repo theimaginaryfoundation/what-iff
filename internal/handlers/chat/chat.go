@@ -208,8 +208,8 @@ func (h *Handler) ListChats(w http.ResponseWriter, r *http.Request) {
 	queryParams := r.URL.Query()
 
 	// Parse pagination parameters
-	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
-	pageSize := handlerutils.ParseIntParam(queryParams.Get("limit"), 10)
+	page := handlerutils.PageParam(queryParams.Get("page"))
+	pageSize := handlerutils.PageSizeParam(queryParams.Get("limit"), 10, handlerutils.MaxPageSize)
 
 	// Parse filter parameters
 	name := queryParams.Get("name")
@@ -976,8 +976,8 @@ func (h *Handler) GetAvailableRituals(w http.ResponseWriter, r *http.Request) {
 	queryParams := r.URL.Query()
 
 	// Parse pagination parameters
-	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
-	pageSize := handlerutils.ParseIntParam(queryParams.Get("limit"), 10)
+	page := handlerutils.PageParam(queryParams.Get("page"))
+	pageSize := handlerutils.PageSizeParam(queryParams.Get("limit"), 10, handlerutils.MaxPageSize)
 
 	// Parse filter parameters
 	name := queryParams.Get("name")

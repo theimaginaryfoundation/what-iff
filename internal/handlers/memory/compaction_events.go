@@ -23,7 +23,7 @@ func (h *Handler) ListCompactionEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	queryParams := r.URL.Query()
-	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
+	page := handlerutils.PageParam(queryParams.Get("page"))
 	pageSize := handlerutils.ClampIntParam(queryParams.Get("limit"), 20, 1, 100)
 	var chatID, personalityID *uuid.UUID
 	if raw := queryParams.Get("chat_id"); raw != "" {

@@ -29,11 +29,8 @@ func (h *Handler) ListAgentEntities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	page := max(handlerutils.ParseIntParam(q.Get("page"), 1), 1)
-	limit := handlerutils.ParseIntParam(q.Get("limit"), 50)
-	if limit < 1 || limit > 200 {
-		limit = 50
-	}
+	page := handlerutils.PageParam(q.Get("page"))
+	limit := handlerutils.PageSizeParam(q.Get("limit"), 50, handlerutils.MaxPageSize)
 	filters := models.AgentEntityFilters{Limit: limit, Offset: (page - 1) * limit, Archived: q.Get("archived") == "true"}
 	if query := strings.TrimSpace(q.Get("query")); query != "" {
 		filters.Query = &query

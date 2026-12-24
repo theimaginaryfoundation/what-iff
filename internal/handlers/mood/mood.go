@@ -27,7 +27,7 @@ func (h *Handler) ListMoods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := handlerutils.ParseIntParam(r.URL.Query().Get("page"), 1)
+	page := handlerutils.PageParam(r.URL.Query().Get("page"))
 	limit := handlerutils.ClampIntParam(r.URL.Query().Get("limit"), 20, 1, 100)
 
 	var filters models.MoodFilters

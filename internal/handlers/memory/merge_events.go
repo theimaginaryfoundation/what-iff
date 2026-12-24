@@ -24,8 +24,8 @@ func (h *Handler) ListMemoryMergeEvents(w http.ResponseWriter, r *http.Request) 
 	}
 
 	queryParams := r.URL.Query()
-	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
-	pageSize := handlerutils.ParseIntParam(queryParams.Get("limit"), 20)
+	page := handlerutils.PageParam(queryParams.Get("page"))
+	pageSize := handlerutils.PageSizeParam(queryParams.Get("limit"), 20, handlerutils.MaxPageSize)
 
 	var filters models.MemoryMergeEventFilters
 	if raw := queryParams.Get("memory_id"); raw != "" {

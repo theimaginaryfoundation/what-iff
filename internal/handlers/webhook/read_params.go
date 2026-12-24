@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -32,6 +33,7 @@ func pagingFrom(q url.Values) (page, limit int, err error) {
 		if page, err = strconv.Atoi(raw); err != nil || page < 1 {
 			return 0, 0, fmt.Errorf("page must be a positive integer")
 		}
+		page = min(page, handlerutils.MaxPage)
 	}
 	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
 		if limit, err = strconv.Atoi(raw); err != nil || limit < 1 {

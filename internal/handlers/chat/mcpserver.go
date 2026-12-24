@@ -56,8 +56,8 @@ func (h *Handler) ListAvailableChatMCPServers(w http.ResponseWriter, r *http.Req
 	}
 
 	queryParams := r.URL.Query()
-	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
-	pageSize := handlerutils.ParseIntParam(queryParams.Get("limit"), 10)
+	page := handlerutils.PageParam(queryParams.Get("page"))
+	pageSize := handlerutils.PageSizeParam(queryParams.Get("limit"), 10, handlerutils.MaxPageSize)
 
 	filters := models.MCPServerFilters{}
 	if q := strings.TrimSpace(queryParams.Get("search")); q != "" {

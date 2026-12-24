@@ -12,6 +12,10 @@ info:
     ## Rate Limiting
     API requests may be rate-limited to ensure fair usage.
 
+    ## Page size
+    Most lists return at most 200 items a page (500 for a chat's messages), and a larger `limit` is
+    lowered to that.
+
     ## Request size
     Keep a JSON request body under 8 MiB; some endpoints take less (registering, signing in and
     refreshing a token take up to 16 KiB). A body over an endpoint's limit is normally answered with 413.

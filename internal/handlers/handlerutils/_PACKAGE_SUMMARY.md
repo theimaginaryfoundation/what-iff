@@ -23,6 +23,7 @@
   The last takes a code as its fourth argument: either a specific code from the models taxonomy, or `CodeNotSet` where none has been assigned yet, in which case the helper fills in the generic code for the status.
   A blank or whitespace-only code is treated as `CodeNotSet`.
   A 400 whose error is a `*http.MaxBytesError` goes out as a 413, so a handler answers a failed decode one way and an oversized body still gets the right status.
+- **`params.go`:** `PageParam` and `PageSizeParam` read a list's page and page size; a list should return at most `MaxPageSize` (200) rows a page unless its handler names another limit.
 - **`json.go`:** `JSONBody` is the request body readable up to `MaxJSONBodyBytes` (8 MiB), and `DecodeJSON` decodes through it.
   A JSON route should read its body through one of them, or through its own smaller `http.MaxBytesReader`, rather than from `r.Body` directly.
 
