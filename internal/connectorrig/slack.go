@@ -36,6 +36,7 @@ type Slack struct {
 	tickets  map[string]*SlackApp // Socket Mode URLs not used yet
 	uploads  map[string]*slackUpload
 	faults   map[string][]Fault
+	limited  map[string]time.Time // methods that refuse every call until then
 	calls    []string
 }
 
@@ -49,13 +50,15 @@ type SlackApp struct {
 	revoked        bool
 	socketRevoked  bool
 	sockets        []*slackSocket
-	// pending are envelopes the app has not acknowledged; they are sent again on its next
-	// connection, as Slack retries a delivery that failed.
+	// pending are envelopes the app has not acknowledged. Slack tries a delivery that failed three
+	// more times: about at once, after a minute and after five. The rig does not wait: what is still
+	// pending goes out on the app's next connection, which stands for the retry that comes then.
 	pending []*slackEnvelope
 }
 
 type slackChannel struct {
 	id, name string
+	private  bool
 	archived bool
 	members  map[string]bool
 	messages []*SlackMessage
@@ -83,9 +86,13 @@ type slackUpload struct {
 
 type slackEnvelope struct {
 	id      string
+	ts      string // the message it tells of
 	payload map[string]any
 	tries   int
 }
+
+// slackTries is how often Slack tries to deliver an event before it drops it.
+const slackTries = 4
 
 type slackSocket struct {
 	ws      *websocket.Conn
@@ -100,7 +107,7 @@ const SlackTeam = "T0RIG"
 // NewSlack starts an empty workspace.
 func NewSlack(t testing.TB) *Slack {
 	s := &Slack{t: t, closed: make(chan struct{}), users: map[string]string{}, channels: map[string]*slackChannel{},
-		files: map[string]slackFile{}, tickets: map[string]*SlackApp{}, uploads: map[string]*slackUpload{}, faults: map[string][]Fault{}}
+		files: map[string]slackFile{}, tickets: map[string]*SlackApp{}, uploads: map[string]*slackUpload{}, faults: map[string][]Fault{}, limited: map[string]time.Time{}}
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.serve))
 	t.Cleanup(func() {
 		close(s.closed)
@@ -127,10 +134,24 @@ func (s *Slack) id(prefix string) string {
 	return fmt.Sprintf("%s0RIG%04d", prefix, s.serial)
 }
 
+// slackEvents are the events an app can subscribe to and the scope each needs ("" for none): Slack
+// sends an app nothing its token may not read.
+var slackEvents = map[string]string{
+	"message.channels": "channels:history", "message.groups": "groups:history",
+	"channel_rename": "channels:read", "group_rename": "groups:read",
+	"channel_left": "channels:read", "group_left": "groups:read",
+	"app_uninstalled": "", "tokens_revoked": "",
+}
+
 // InstallApp installs an app with the scopes and event subscriptions of its manifest.
 func (s *Slack) InstallApp(name string, scopes, events []string) *SlackApp {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, e := range events {
+		if _, ok := slackEvents[e]; !ok {
+			s.t.Errorf("slack: the manifest subscribes to %q, which the rig does not know", e)
+		}
+	}
 	app := &SlackApp{Name: name, ID: s.id("A"), BotUserID: s.id("U"), BotID: s.id("B"), scopes: scopes, events: events}
 	app.BotToken, app.AppToken = "xoxb-"+app.ID, "xapp-1-"+app.ID
 	s.apps = append(s.apps, app)
@@ -147,17 +168,63 @@ func (s *Slack) AddPerson(name string) string {
 	return id
 }
 
+func (app *SlackApp) has(scope string) bool { return scope == "" || slices.Contains(app.scopes, scope) }
+
 // AddChannel creates a public channel with members (people's ids and apps' bot users).
 func (s *Slack) AddChannel(name string, members ...string) string {
+	return s.addChannel(name, false, members)
+}
+
+// AddPrivateChannel creates a private channel: apps see it only as members, and need the groups:*
+// scopes and events for it.
+func (s *Slack) AddPrivateChannel(name string, members ...string) string {
+	return s.addChannel(name, true, members)
+}
+
+func (s *Slack) addChannel(name string, private bool, members []string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ch := &slackChannel{id: s.id("C"), name: name, members: map[string]bool{}}
+	ch := &slackChannel{id: s.id("C"), name: name, private: private, members: map[string]bool{}}
 	for _, m := range members {
 		ch.members[m] = true
 	}
 	s.channels[ch.id] = ch
 	return ch.id
 }
+
+// Archive closes a channel.
+func (s *Slack) Archive(channel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.channels[channel].archived = true
+}
+
+// Rename renames a channel and tells the apps in it.
+func (s *Slack) Rename(channel, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := s.channels[channel]
+	ch.name = name
+	event := ch.kind("channel_rename", "group_rename")
+	for _, app := range s.apps {
+		if ch.members[app.BotUserID] {
+			s.deliver(app, event, map[string]any{"type": event, "event_ts": "1.1",
+				"channel": map[string]any{"id": ch.id, "name": name, "is_channel": !ch.private, "created": 1}})
+		}
+	}
+}
+
+// kind is what Slack calls something for this channel: one name for public channels and one for
+// private ones.
+func (ch *slackChannel) kind(public, private string) string {
+	if ch.private {
+		return private
+	}
+	return public
+}
+
+// historyScope is the scope an app needs to read the channel's messages.
+func (ch *slackChannel) historyScope() string { return ch.kind("channels:history", "groups:history") }
 
 // SlackPost is something said in a channel.
 type SlackPost struct {
@@ -218,27 +285,22 @@ func (s *Slack) publish(channel string, m *SlackMessage) string {
 
 func (s *Slack) announce(ch *slackChannel, m *SlackMessage) {
 	event := s.messageJSON(ch, m, false)
-	event["channel"], event["channel_type"], event["event_ts"] = ch.id, "channel", m.TS
+	event["channel"], event["channel_type"], event["event_ts"] = ch.id, ch.kind("channel", "group"), m.TS
 	for _, app := range s.apps {
 		if ch.members[app.BotUserID] {
-			s.deliver(app, "message.channels", event)
+			s.deliver(app, ch.kind("message.channels", "message.groups"), event)
 		}
 	}
 }
 
-// Emit sends an app an event that is not a message (tokens_revoked, channel_left).
-func (s *Slack) Emit(app *SlackApp, subscription string, event map[string]any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deliver(app, subscription, event)
-}
-
-// deliver queues an event for an app that subscribed to it and sends it if a socket is open.
+// deliver queues an event for an app that subscribed to it and may read it, and sends it if a
+// socket is open.
 func (s *Slack) deliver(app *SlackApp, subscription string, event map[string]any) {
-	if !slices.Contains(app.events, subscription) {
+	if !slices.Contains(app.events, subscription) || !app.has(slackEvents[subscription]) {
 		return
 	}
-	env := &slackEnvelope{id: s.id("Env"), payload: map[string]any{
+	ts, _ := event["ts"].(string)
+	env := &slackEnvelope{id: s.id("Env"), ts: ts, payload: map[string]any{
 		"token": "verification", "team_id": SlackTeam, "api_app_id": app.ID, "type": "event_callback",
 		"event": event, "event_id": s.id("Ev"), "event_time": time.Now().Unix(),
 		"authorizations":        []any{map[string]any{"team_id": SlackTeam, "user_id": app.BotUserID, "is_bot": true}},
@@ -247,13 +309,24 @@ func (s *Slack) deliver(app *SlackApp, subscription string, event map[string]any
 	app.pending = append(app.pending, env)
 	if n := len(app.sockets); n > 0 {
 		s.send(app.sockets[n-1], env)
+	} else {
+		env.tries = 2 // the first try and the retry at once find nobody
 	}
 }
 
+// WaitAcknowledged returns once app has acknowledged every event of message ts. Slack wants that
+// within three seconds, sends the event again until it comes, and may stop sending events to an app
+// that does not answer.
+func (s *Slack) WaitAcknowledged(app *SlackApp, ts string) {
+	s.t.Helper()
+	within(s.t, 10*time.Second, "the app to acknowledge message "+ts, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !slices.ContainsFunc(app.pending, func(e *slackEnvelope) bool { return e.ts == ts })
+	})
+}
+
 func (s *Slack) send(sock *slackSocket, env *slackEnvelope) {
-	if sock.quiet {
-		return
-	}
 	reason := ""
 	if env.tries > 0 {
 		reason = "timeout"
@@ -261,7 +334,9 @@ func (s *Slack) send(sock *slackSocket, env *slackEnvelope) {
 	msg := map[string]any{"envelope_id": env.id, "type": "events_api", "accepts_response_payload": false,
 		"retry_attempt": env.tries, "retry_reason": reason, "payload": env.payload}
 	env.tries++
-	sock.write(msg)
+	if !sock.quiet {
+		sock.write(msg)
+	}
 }
 
 func (sock *slackSocket) write(v any) {
@@ -361,12 +436,20 @@ func (s *Slack) Fail(method string, faults ...Fault) {
 	s.faults[method] = append(s.faults[method], faults...)
 }
 
-// RevokeBotToken ends the bot token, as removing the app does. Its socket stays up: app-level
-// tokens outlive it.
-func (s *Slack) RevokeBotToken(app *SlackApp) {
+// Uninstall removes an app from the workspace, which ends its bot token. Its socket stays up:
+// app-level tokens outlive it. Slack tells the app with app_uninstalled and tokens_revoked, in
+// either order; tell names those that arrive.
+func (s *Slack) Uninstall(app *SlackApp, tell ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	app.revoked = true
+	for _, event := range tell {
+		body := map[string]any{"type": event, "event_ts": "1.1"}
+		if event == "tokens_revoked" {
+			body["tokens"] = map[string]any{"oauth": []string{}, "bot": []string{app.BotUserID}}
+		}
+		s.deliver(app, event, body)
+	}
 }
 
 // RevokeAppToken ends the app-level token. A connection already open lasts until it is recycled.
@@ -380,8 +463,10 @@ func (s *Slack) RevokeAppToken(app *SlackApp) {
 func (s *Slack) Remove(app *SlackApp, channel string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.channels[channel].members, app.BotUserID)
-	s.deliver(app, "channel_left", map[string]any{"type": "channel_left", "channel": channel, "actor_id": "U0ADMIN1", "event_ts": "1.1"})
+	ch := s.channels[channel]
+	delete(ch.members, app.BotUserID)
+	event := ch.kind("channel_left", "group_left")
+	s.deliver(app, event, map[string]any{"type": event, "channel": channel, "actor_id": "U0ADMIN1", "event_ts": "1.1"})
 }
 
 // AskToReconnect sends the disconnect message Slack sends when it recycles a connection, and
@@ -488,8 +573,13 @@ func (s *Slack) serveAPI(w http.ResponseWriter, r *http.Request, name string) {
 	s.mu.Lock()
 	s.calls = append(s.calls, name)
 	fault := NoFault
-	if f := s.faults[name]; len(f) > 0 {
+	if time.Now().Before(s.limited[name]) {
+		fault = RateLimited
+	} else if f := s.faults[name]; len(f) > 0 {
 		fault, s.faults[name] = f[0], f[1:]
+		if fault == RateLimited {
+			s.limited[name] = time.Now().Add(time.Second)
+		}
 	}
 	var fields map[string]any
 	app, code := s.authorize(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), method)
@@ -537,7 +627,7 @@ func (s *Slack) authorize(token string, m slackMethod) (*SlackApp, string) {
 				return nil, "token_revoked"
 			case m.appTok:
 				return nil, "not_allowed_token_type"
-			case len(m.scopes) > 0 && !slices.ContainsFunc(m.scopes, func(sc string) bool { return slices.Contains(app.scopes, sc) }):
+			case len(m.scopes) > 0 && !slices.ContainsFunc(m.scopes, app.has):
 				return nil, "missing_scope"
 			}
 			return app, ""
@@ -649,6 +739,9 @@ func (s *Slack) page(ch *slackChannel, form url.Values, keep func(*SlackMessage)
 
 func (s *Slack) history(app *SlackApp, form url.Values) (map[string]any, string) {
 	ch, code := s.member(app, form.Get("channel"))
+	if code == "" && !app.has(ch.historyScope()) {
+		code = "missing_scope"
+	}
 	if code != "" {
 		return nil, code
 	}
@@ -660,6 +753,9 @@ func (s *Slack) history(app *SlackApp, form url.Values) (map[string]any, string)
 
 func (s *Slack) replies(app *SlackApp, form url.Values) (map[string]any, string) {
 	ch, code := s.member(app, form.Get("channel"))
+	if code == "" && !app.has(ch.historyScope()) {
+		code = "missing_scope"
+	}
 	if code != "" {
 		return nil, code
 	}
@@ -672,22 +768,43 @@ func (s *Slack) replies(app *SlackApp, form url.Values) (map[string]any, string)
 }
 
 func (s *Slack) channelJSON(app *SlackApp, ch *slackChannel) map[string]any {
-	return map[string]any{"id": ch.id, "name": ch.name, "is_channel": true, "is_private": false,
+	return map[string]any{"id": ch.id, "name": ch.name, "is_channel": true, "is_private": ch.private,
 		"is_archived": ch.archived, "is_member": ch.members[app.BotUserID], "num_members": len(ch.members)}
 }
 
-func (s *Slack) conversationsList(app *SlackApp, _ url.Values) (map[string]any, string) {
+func (s *Slack) conversationsList(app *SlackApp, form url.Values) (map[string]any, string) {
+	types := []string{"public_channel"}
+	if form.Get("types") != "" {
+		types = strings.Split(form.Get("types"), ",")
+	}
+	for _, kind := range types {
+		scope, ok := map[string]string{"public_channel": "channels:read", "private_channel": "groups:read"}[kind]
+		if !ok {
+			return nil, "invalid_types"
+		}
+		if !app.has(scope) {
+			return nil, "missing_scope"
+		}
+	}
 	list := []any{}
 	for _, ch := range s.channels {
-		list = append(list, s.channelJSON(app, ch))
+		hidden := ch.private && !ch.members[app.BotUserID] || ch.archived && form.Get("exclude_archived") == "true"
+		if slices.Contains(types, ch.kind("public_channel", "private_channel")) && !hidden {
+			list = append(list, s.channelJSON(app, ch))
+		}
 	}
 	return map[string]any{"channels": list, "response_metadata": map[string]any{"next_cursor": ""}}, ""
 }
 
 func (s *Slack) conversationsJoin(app *SlackApp, form url.Values) (map[string]any, string) {
 	ch := s.channels[form.Get("channel")]
-	if ch == nil {
+	switch {
+	case ch == nil || ch.private && !ch.members[app.BotUserID]:
 		return nil, "channel_not_found"
+	case ch.private:
+		return nil, "method_not_supported_for_channel_type"
+	case ch.archived:
+		return nil, "is_archived"
 	}
 	ch.members[app.BotUserID] = true
 	return map[string]any{"channel": s.channelJSON(app, ch)}, ""
@@ -828,6 +945,7 @@ func (s *Slack) serveSocket(w http.ResponseWriter, r *http.Request) {
 		"debug_info":      map[string]any{"host": "applink-rig", "build_number": 1, "approximate_connection_time": 18060},
 		"connection_info": map[string]any{"app_id": app.ID}})
 	app.sockets = append(app.sockets, sock)
+	app.pending = slices.DeleteFunc(app.pending, func(e *slackEnvelope) bool { return e.tries >= slackTries })
 	for _, env := range app.pending {
 		s.send(sock, env)
 	}

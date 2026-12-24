@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,9 +99,24 @@ func (r *slackRig) say(p connectorrig.SlackPost) string {
 	p.Text = strings.ReplaceAll(p.Text, "{vix}", "<@"+r.app.BotUserID+">")
 	ts := r.slack.Say(r.channel, p)
 	if r.Up() {
-		r.taken.Wait(r.t, ts, 1)
+		r.takenIn(ts)
 	}
 	return ts
+}
+
+// takenIn returns once the server has acknowledged a message to Slack and dealt with it.
+func (r *slackRig) takenIn(ts string) {
+	r.t.Helper()
+	r.taken.Wait(r.t, ts, 1)
+	r.slack.WaitAcknowledged(r.app, ts)
+}
+
+// bind connects the persona to another channel and returns the binding.
+func (r *slackRig) bind(channel, name string) models.SlackBinding {
+	r.t.Helper()
+	var b models.SlackBinding
+	r.Call(http.MethodPost, "/slack/bindings", map[string]any{"app_id": r.appID, "channel_id": channel, "channel_name": name}, &b)
+	return b
 }
 
 func deref(s *string) string {
@@ -119,10 +135,11 @@ func (r *slackRig) relay() *connectorrig.Relay {
 			r.say(connectorrig.SlackPost{User: r.alice, Text: text, Thread: id})
 		},
 		SayAsPersona: func(text string) {
-			r.taken.Wait(r.t, r.slack.SayAsApp(r.app, r.channel, "<@"+r.app.BotUserID+"> "+text), 1)
+			r.takenIn(r.slack.SayAsApp(r.app, r.channel, "<@"+r.app.BotUserID+"> "+text))
 		},
 		Redeliver: func(id string) {
 			r.taken.WaitAgain(r.t, id, func() { r.slack.Redeliver(r.channel, id) })
+			r.slack.WaitAcknowledged(r.app, id)
 		},
 		Posts: func() []connectorrig.Post {
 			var out []connectorrig.Post
@@ -136,7 +153,8 @@ func (r *slackRig) relay() *connectorrig.Relay {
 		Silence:   func() { r.slack.GoQuiet(r.app) },
 		Break:     func(f connectorrig.Fault) { r.slack.Fail("chat.postMessage", f) },
 		PostCalls: func() int { return r.slack.Calls("chat.postMessage") },
-		Revoke:    func() { r.slack.RevokeBotToken(r.app) },
+		// Without Slack's own word of it: the refused post must be enough.
+		Revoke: func() { r.slack.Uninstall(r.app) },
 		Problem: func() string {
 			var apps []models.SlackApp
 			var bindings []models.SlackBinding
@@ -199,7 +217,8 @@ func TestSlackPersonWhoWritesLikeAnAppsFooterIsAnswered(t *testing.T) {
 func TestSlackReplyToALongAnswerStillBeingPostedIsHeard(t *testing.T) {
 	r := newSlackRig(t)
 	relay := r.relay()
-	r.Model.On("tell me everything").Say(strings.Repeat("Everything there is to know. ", 200))
+	everything := strings.TrimSpace(strings.Repeat("Everything there is to know. ", 200))
+	r.Model.On("tell me everything").Say(everything)
 	r.Model.On("go on").Say("There is no more.")
 	r.slack.Fail("chat.postMessage", connectorrig.NoFault, connectorrig.RateLimited)
 	id := relay.Tag("tell me everything")
@@ -208,6 +227,10 @@ func TestSlackReplyToALongAnswerStillBeingPostedIsHeard(t *testing.T) {
 	relay.ReplyUnder(id, "go on")
 
 	relay.WaitForPost("There is no more.")
+	r.WaitForReplies()
+	parts := connectorrig.Texts(relay.Posts())
+	parts = slices.DeleteFunc(parts, func(p string) bool { return p == "There is no more." })
+	assert.Equal(t, strings.Fields(everything), strings.Fields(strings.Join(parts, " ")), "the slowed part went out when Slack said it may")
 }
 
 // A mention inside a conversation brings the message the thread is about.
@@ -223,12 +246,108 @@ func TestSlackMentionInAThreadQuotesItsFirstMessage(t *testing.T) {
 	assert.Contains(t, r.Model.Prompts()[0], "Should we ship on Friday?")
 }
 
-func TestSlackRemovalFromTheChannelIsShownToTheOwner(t *testing.T) {
+// Slack has separate scopes and events for private channels.
+func TestSlackPrivateChannelIsAnswered(t *testing.T) {
 	r := newSlackRig(t)
+	private := r.slack.AddPrivateChannel("leads", r.app.BotUserID, r.alice, r.bob)
+	r.bind(private, "leads")
+	r.channel = private
+	relay := r.relay()
+	r.Model.On("what do you think").Say("Ship it.")
+	root := r.say(connectorrig.SlackPost{User: r.bob, Text: "Should we ship on Friday?"})
 
-	r.slack.Remove(r.app, r.channel)
+	r.say(connectorrig.SlackPost{User: r.alice, Text: "{vix} what do you think?", Thread: root})
 
-	connectorrig.Eventually(t, "the problem on the connection", func() bool { return r.relay().Problem() == slackrelay.RemovedFromChannel })
+	assert.Equal(t, []connectorrig.Post{{Text: "Ship it.", Under: root}}, relay.Settle())
+	assert.Contains(t, r.Model.Prompts()[0], "Should we ship on Friday?")
+}
+
+func TestSlackOwnerPicksFromTheChannelsTheAppCanUse(t *testing.T) {
+	r := newSlackRig(t)
+	random := r.slack.AddChannel("random", r.alice)
+	r.slack.AddPrivateChannel("leads", r.app.BotUserID, r.alice)
+	r.slack.AddPrivateChannel("secret", r.alice)
+	r.slack.Archive(r.slack.AddChannel("old", r.alice))
+	channels := "/slack/apps/" + r.appID.String() + "/channels"
+
+	var listed []slackrelay.Channel
+	r.Call(http.MethodGet, channels, nil, &listed)
+
+	var names []string
+	for _, ch := range listed {
+		names = append(names, ch.Name)
+	}
+	assert.ElementsMatch(t, []string{"general", "random", "leads"}, names)
+
+	// A public one it is not in yet can be joined from the app.
+	r.Call(http.MethodPost, channels+"/"+random+"/join", nil, nil)
+	r.bind(random, "random")
+	r.channel = random
+	r.Model.On("hello").Say("Hello, random.")
+	r.relay().Tag("hello")
+	assert.Equal(t, []string{"Hello, random."}, connectorrig.Texts(r.relay().Settle()))
+}
+
+func TestSlackMessageBeingAnsweredCarriesTheWorkingReaction(t *testing.T) {
+	r := newSlackRig(t)
+	turn := r.Model.On("think").Wait("Done.")
+	reactions := func(ts string) []string { return r.slack.Reactions(r.channel, ts) }
+
+	ts := r.say(connectorrig.SlackPost{User: r.alice, Text: "{vix} think"})
+
+	connectorrig.Eventually(t, "the working reaction", func() bool { return slices.Equal(reactions(ts), []string{slackrelay.WorkingReaction}) })
+	turn.Release()
+	connectorrig.Eventually(t, "the reaction to go", func() bool { return len(reactions(ts)) == 0 })
+}
+
+// channelKinds runs a scenario in the public #general and in a private channel.
+func channelKinds(t *testing.T, scenario func(t *testing.T, r *slackRig)) {
+	t.Run("public", func(t *testing.T) { scenario(t, newSlackRig(t)) })
+	t.Run("private", func(t *testing.T) {
+		r := newSlackRig(t)
+		r.channel = r.slack.AddPrivateChannel("leads", r.app.BotUserID, r.alice, r.bob)
+		r.binding = r.bind(r.channel, "leads")
+		scenario(t, r)
+	})
+}
+
+// connection is the channel's connection as the owner's app shows it.
+func (r *slackRig) connection() models.SlackBinding {
+	r.t.Helper()
+	var all []models.SlackBinding
+	r.Call(http.MethodGet, "/slack/bindings", nil, &all)
+	i := slices.IndexFunc(all, func(b models.SlackBinding) bool { return b.ID == r.binding.ID })
+	require.GreaterOrEqual(r.t, i, 0)
+	return all[i]
+}
+
+func TestSlackRemovalFromTheChannelIsShownToTheOwner(t *testing.T) {
+	channelKinds(t, func(t *testing.T, r *slackRig) {
+		r.slack.Remove(r.app, r.channel)
+
+		connectorrig.Eventually(t, "the problem on the connection", func() bool { return deref(r.connection().LastError) == slackrelay.RemovedFromChannel })
+	})
+}
+
+func TestSlackRenamedChannelIsShownByItsNewName(t *testing.T) {
+	channelKinds(t, func(t *testing.T, r *slackRig) {
+		r.slack.Rename(r.channel, "launch")
+
+		connectorrig.Eventually(t, "the new name", func() bool { return r.connection().ChannelName == "launch" })
+	})
+}
+
+// Slack says so in two events; either is enough.
+func TestSlackUninstalledAppIsShownToTheOwner(t *testing.T) {
+	for _, event := range []string{"app_uninstalled", "tokens_revoked"} {
+		t.Run(event, func(t *testing.T) {
+			r := newSlackRig(t)
+
+			r.slack.Uninstall(r.app, event)
+
+			connectorrig.Eventually(t, "the problem on the app", func() bool { return r.relay().Problem() == slackrelay.AppUninstalledError })
+		})
+	}
 }
 
 func TestSlackRevokedAppTokenIsShownToTheOwner(t *testing.T) {
