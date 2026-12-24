@@ -61,7 +61,7 @@ func TestParseAnthropicArchive_HappyPath(t *testing.T) {
 		}
 	]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Empty(t, errs)
 	require.Len(t, convs, 1)
@@ -88,7 +88,7 @@ func TestParseAnthropicArchive_FallsBackToContentBlocks(t *testing.T) {
 		]
 	}]`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 1)
 	require.Len(t, convs[0].Messages, 1)
@@ -109,7 +109,7 @@ func TestParseAnthropicArchive_DropsUnknownSendersAndEmpty(t *testing.T) {
 		]
 	}]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 1)
 	require.Len(t, convs[0].Messages, 1)
@@ -127,7 +127,7 @@ func TestParseAnthropicArchive_TitleFallback(t *testing.T) {
 		"chat_messages": [{"sender":"human","text":"hi"}]
 	}]`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 1)
 	require.True(t, strings.HasPrefix(convs[0].Title, "Imported chat "))
@@ -141,7 +141,7 @@ func TestParseAnthropicArchive_SkipsConversationWithoutUUID(t *testing.T) {
 		"chat_messages": [{"sender":"human","text":"hi"}]
 	}]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Empty(t, convs)
 	require.NotEmpty(t, errs)
@@ -155,7 +155,7 @@ func TestParseAnthropicArchive_ContinuesAfterMalformedEntry(t *testing.T) {
 		{"uuid":"good-2","name":"Second","chat_messages":[{"sender":"human","text":"bye"}]}
 	]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 2)
 	require.Equal(t, "First", convs[0].Title)
@@ -179,7 +179,7 @@ func TestParseAnthropicArchive_NormalizesTitles(t *testing.T) {
 		{"uuid":"u3","name":"  Trimmed  ","chat_messages":[{"sender":"human","text":"hi"}]}
 	]`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 3)
 
@@ -234,7 +234,7 @@ func TestParseAnthropicArchive_TerminatesOnMalformedStream(t *testing.T) {
 
 			done := make(chan result, 1)
 			go func() {
-				convs, errs, err := parseAnthropicArchive(ctx, strings.NewReader(tc.body), fixedNow)
+				convs, errs, _, err := parseAnthropicArchive(ctx, strings.NewReader(tc.body), fixedNow)
 				done <- result{convs, errs, err}
 			}()
 
@@ -264,7 +264,7 @@ func TestParseAnthropicArchive_MalformedStreamKeepsEarlierConversations(t *testi
 		{"uuid":"good-2","name":"Second","chat_messages":[{"sender":"human","text":"bye"}]},
 		{"uuid":"trunc"`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "conversation entry 3")
 	require.Len(t, convs, 2)

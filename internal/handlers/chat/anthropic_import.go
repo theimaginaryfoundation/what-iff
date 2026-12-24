@@ -107,31 +107,25 @@ func (m anthropicMessage) messageText() string {
 }
 
 // parseAnthropicArchive stream-decodes an Anthropic conversations.json export into role-filtered
-// ImportConversations ready for persistence, returning per-conversation parse errors separately.
+// ImportConversations ready for persistence, returning per-conversation parse errors separately,
+// and how many conversations those errors lost (one with no messages to import is not a loss).
 // now must be in UTC and is used as the fallback when a timestamp is absent.
-func parseAnthropicArchive(ctx context.Context, r io.Reader, now time.Time) ([]models.ImportConversation, []string, error) {
+func parseAnthropicArchive(ctx context.Context, r io.Reader, now time.Time) (convs []models.ImportConversation, errs []string, failed int, err error) {
 	now = now.UTC()
 	dec := json.NewDecoder(r)
 
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading first JSON token: %w", err)
+		return nil, nil, 0, fmt.Errorf("reading first JSON token: %w", err)
 	}
 	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
-		return nil, nil, errors.New("expected a JSON array of conversations")
+		return nil, nil, 0, errors.New("expected a JSON array of conversations")
 	}
 
-	var (
-		convs []models.ImportConversation
-		errs  []string
-		idx   int
-	)
-
-	for dec.More() {
+	for idx := 1; dec.More(); idx++ {
 		if err := ctx.Err(); err != nil {
-			return convs, errs, err
+			return convs, errs, failed, err
 		}
-		idx++
 
 		var elem json.RawMessage
 		if err := dec.Decode(&elem); err != nil {
@@ -140,23 +134,27 @@ func parseAnthropicArchive(ctx context.Context, r io.Reader, now time.Time) ([]m
 			// unsupported. json.Decoder keeps that error permanently while More()
 			// goes on reporting data, so skipping the entry and continuing would
 			// spin forever and grow errs without bound. Stop and report instead.
-			return convs, errs, fmt.Errorf("conversation entry %d: %w", idx, err)
+			return convs, errs, failed, fmt.Errorf("conversation entry %d: %w", idx, err)
 		}
 
 		var raw anthropicConversation
 		if err := json.Unmarshal(elem, &raw); err != nil {
 			errs = append(errs, fmt.Sprintf("conversation entry %d: malformed or unsupported entry; skipped", idx))
+			failed++
 			continue
 		}
 
-		conv, convErrs := prepareAnthropicConversation(raw, now)
+		conv, convErrs, lost := prepareAnthropicConversation(raw, now)
 		errs = append(errs, convErrs...)
 		if conv != nil {
 			convs = append(convs, *conv)
 		}
+		if lost {
+			failed++
+		}
 	}
 
-	return convs, errs, nil
+	return convs, errs, failed, nil
 }
 
 // anthropicImportOrigin maps a Claude export chat_messages[].sender to a persistable MessageOrigin.
@@ -176,10 +174,9 @@ func anthropicImportOrigin(sender string) (origin models.MessageOrigin, ok bool,
 
 // prepareAnthropicConversation maps a single raw Anthropic conversation to an ImportConversation,
 // applying the same role-filtering and title-fallback rules as the OpenAI path. Returns nil when the
-// conversation has no usable messages or no stable ID.
-func prepareAnthropicConversation(raw anthropicConversation, now time.Time) (*models.ImportConversation, []string) {
-	var errs []string
-
+// conversation has no usable messages or no stable ID; lost is true only for the second, which has
+// messages that will not be imported.
+func prepareAnthropicConversation(raw anthropicConversation, now time.Time) (conv *models.ImportConversation, errs []string, lost bool) {
 	ts := now
 	if !raw.CreatedAt.IsZero() {
 		ts = raw.CreatedAt.UTC()
@@ -223,12 +220,12 @@ func prepareAnthropicConversation(raw anthropicConversation, now time.Time) (*mo
 
 	if len(msgs) == 0 {
 		errs = append(errs, fmt.Sprintf("conversation %q: no human/assistant messages after filtering; skipped", models.TruncateImportTitle(title)))
-		return nil, errs
+		return nil, errs, false
 	}
 
 	if raw.UUID == "" {
 		errs = append(errs, fmt.Sprintf("conversation %q: missing conversation UUID; skipped", models.TruncateImportTitle(title)))
-		return nil, errs
+		return nil, errs, true
 	}
 
 	createdAt := now
@@ -242,5 +239,5 @@ func prepareAnthropicConversation(raw anthropicConversation, now time.Time) (*mo
 		Source:     models.ChatSourceAnthropic,
 		ImportHash: models.ConversationImportHash(raw.UUID),
 		Messages:   msgs,
-	}, errs
+	}, errs, false
 }

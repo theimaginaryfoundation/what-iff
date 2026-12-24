@@ -11270,7 +11270,7 @@ export interface paths {
          *     **Asynchronous:** Because exports can be large, the upload is staged and the
          *     actual parse + persistence run as a background job. The endpoint responds `202 Accepted` with a
          *     Job; poll `GET /job/{id}` for status (`pending`/`processing`/`complete`/`failed`) and a JSON
-         *     `progress` payload (`{phase, source, total, imported, skipped}`) to drive a progress UI.
+         *     `progress` payload (`{phase, source, total, imported, skipped, failed}`) to drive a progress UI.
          *
          *     **Chunking:** Each upload is capped at ~60 MB. The web client splits larger `conversations.json`
          *     exports at conversation boundaries and uploads them sequentially.
@@ -11285,7 +11285,9 @@ export interface paths {
          *     (unarchiving) it, so a bulk restore does not summarize every thread.
          *
          *     **Error reporting:** Per-conversation parse and persistence failures are non-fatal and logged
-         *     server-side; aggregate counts are reflected in the job's `progress`.
+         *     server-side; `failed` in the job's `progress` counts the conversations that were lost. One with
+         *     no user or assistant messages has nothing to import and is not counted. A job that imported and
+         *     skipped nothing but has failures ends as `failed`.
          *
          *     A malformed or truncated archive is a different case: once the JSON stream itself cannot be
          *     read any further, no remaining conversation can be recovered, so the job ends as `failed`

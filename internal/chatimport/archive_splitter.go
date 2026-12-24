@@ -46,18 +46,22 @@ type ReaderSplitOptions struct {
 	ArrayField string
 }
 
-// SplitConversationArchiveFromReader reads r and returns all simplified conversations in memory,
+// SplitConversationArchiveFromReader reads r and returns its simplified conversations in memory,
 // without writing any files to disk.
 //
 // The input is expected to be either:
 // - a top-level JSON array: [ { ...conversation... }, ... ]
 // - a top-level JSON object containing an array field (e.g. { "conversations": [ ... ] })
-func SplitConversationArchiveFromReader(ctx context.Context, r io.Reader, opts ReaderSplitOptions) ([]SimplifiedConversation, error) {
+//
+// A conversation that cannot be read on its own (no id, a broken message graph, an unexpected type)
+// is left out, and skipped has one message for each. An error means the JSON stream itself is
+// corrupt, so nothing after that point can be read.
+func SplitConversationArchiveFromReader(ctx context.Context, r io.Reader, opts ReaderSplitOptions) ([]SimplifiedConversation, []string, error) {
 	if ctx == nil {
-		return nil, errors.New("SplitConversationArchiveFromReader: ctx is nil")
+		return nil, nil, errors.New("SplitConversationArchiveFromReader: ctx is nil")
 	}
 	if r == nil {
-		return nil, errors.New("SplitConversationArchiveFromReader: r is nil")
+		return nil, nil, errors.New("SplitConversationArchiveFromReader: r is nil")
 	}
 
 	// The export is typically one huge line; use a larger buffer than default.
@@ -66,49 +70,52 @@ func SplitConversationArchiveFromReader(ctx context.Context, r io.Reader, opts R
 
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, fmt.Errorf("SplitConversationArchiveFromReader: read first token: %w", err)
+		return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: read first token: %w", err)
 	}
 
 	delim, ok := tok.(json.Delim)
 	if !ok {
-		return nil, fmt.Errorf("SplitConversationArchiveFromReader: expected JSON array/object, got %T", tok)
+		return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: expected JSON array/object, got %T", tok)
 	}
 
 	switch delim {
 	case '[':
-		convs, err := splitArrayToSlice(ctx, dec)
+		convs, skipped, err := splitArrayToSlice(ctx, dec)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if tok, err := dec.Token(); err != nil {
-			return nil, fmt.Errorf("SplitConversationArchiveFromReader: read closing token: %w", err)
+			return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: read closing token: %w", err)
 		} else if d, ok := tok.(json.Delim); !ok || d != ']' {
-			return nil, fmt.Errorf("SplitConversationArchiveFromReader: expected ']', got %v", tok)
+			return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: expected ']', got %v", tok)
 		}
-		return convs, nil
+		return convs, skipped, nil
 
 	case '{':
 		foundArray := false
-		var convs []SimplifiedConversation
+		var (
+			convs   []SimplifiedConversation
+			skipped []string
+		)
 		for dec.More() {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			default:
 			}
 
 			keyTok, err := dec.Token()
 			if err != nil {
-				return nil, fmt.Errorf("SplitConversationArchiveFromReader: read key: %w", err)
+				return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: read key: %w", err)
 			}
 			key, ok := keyTok.(string)
 			if !ok {
-				return nil, fmt.Errorf("SplitConversationArchiveFromReader: expected string key, got %T", keyTok)
+				return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: expected string key, got %T", keyTok)
 			}
 
 			valTok, err := dec.Token()
 			if err != nil {
-				return nil, fmt.Errorf("SplitConversationArchiveFromReader: read value for key %q: %w", key, err)
+				return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: read value for key %q: %w", key, err)
 			}
 
 			isTarget := opts.ArrayField != "" && key == opts.ArrayField
@@ -121,61 +128,61 @@ func SplitConversationArchiveFromReader(ctx context.Context, r io.Reader, opts R
 			if isTarget {
 				d, ok := valTok.(json.Delim)
 				if !ok || d != '[' {
-					return nil, fmt.Errorf("SplitConversationArchiveFromReader: key %q is not an array", key)
+					return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: key %q is not an array", key)
 				}
 				foundArray = true
-				convs, err = splitArrayToSlice(ctx, dec)
+				convs, skipped, err = splitArrayToSlice(ctx, dec)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				if tok, err := dec.Token(); err != nil {
-					return nil, fmt.Errorf("SplitConversationArchiveFromReader: read closing ']': %w", err)
+					return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: read closing ']': %w", err)
 				} else if d, ok := tok.(json.Delim); !ok || d != ']' {
-					return nil, fmt.Errorf("SplitConversationArchiveFromReader: expected ']', got %v", tok)
+					return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: expected ']', got %v", tok)
 				}
 				continue
 			}
 
 			if err := skipValue(dec, valTok); err != nil {
-				return nil, fmt.Errorf("SplitConversationArchiveFromReader: skip key %q: %w", key, err)
+				return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: skip key %q: %w", key, err)
 			}
 		}
 		if tok, err := dec.Token(); err != nil {
-			return nil, fmt.Errorf("SplitConversationArchiveFromReader: read closing '}': %w", err)
+			return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: read closing '}': %w", err)
 		} else if d, ok := tok.(json.Delim); !ok || d != '}' {
-			return nil, fmt.Errorf("SplitConversationArchiveFromReader: expected '}', got %v", tok)
+			return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: expected '}', got %v", tok)
 		}
 		if !foundArray {
-			return nil, errors.New("SplitConversationArchiveFromReader: no conversations array found in top-level object")
+			return nil, nil, errors.New("SplitConversationArchiveFromReader: no conversations array found in top-level object")
 		}
-		return convs, nil
+		return convs, skipped, nil
 
 	default:
-		return nil, fmt.Errorf("SplitConversationArchiveFromReader: unsupported top-level delimiter %q", delim)
+		return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: unsupported top-level delimiter %q", delim)
 	}
 }
 
-func splitArrayToSlice(ctx context.Context, dec *json.Decoder) ([]SimplifiedConversation, error) {
-	var convs []SimplifiedConversation
-	for dec.More() {
+func splitArrayToSlice(ctx context.Context, dec *json.Decoder) (convs []SimplifiedConversation, skipped []string, err error) {
+	for idx := 1; dec.More(); idx++ {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		default:
 		}
 
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
-			return nil, fmt.Errorf("SplitConversationArchiveFromReader: decode element: %w", err)
+			return nil, nil, fmt.Errorf("SplitConversationArchiveFromReader: decode element %d: %w", idx, err)
 		}
 
 		conv, _, err := simplifyConversation(raw)
 		if err != nil {
-			return nil, err
+			skipped = append(skipped, fmt.Sprintf("conversation entry %d: malformed or unsupported entry; skipped (%v)", idx, err))
+			continue
 		}
 		convs = append(convs, conv)
 	}
-	return convs, nil
+	return convs, skipped, nil
 }
 
 type rawConversation struct {

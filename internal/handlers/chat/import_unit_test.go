@@ -89,7 +89,7 @@ func TestPrepareConversations_HappyPath(t *testing.T) {
 			{Role: "assistant", Text: "Hi", CreateTime: floatPtr(1700000002)},
 		}),
 	}
-	convs, errs := prepareConversations(raw, fixedNow)
+	convs, errs, _ := prepareConversations(raw, fixedNow)
 	require.Empty(t, errs)
 	require.Len(t, convs, 1)
 	require.Equal(t, "Chat A", convs[0].Title)
@@ -106,7 +106,7 @@ func TestPrepareConversations_SystemAndToolRolesSilentlyDropped(t *testing.T) {
 			{Role: "assistant", Text: "Hi"},
 		}),
 	}
-	convs, errs := prepareConversations(raw, fixedNow)
+	convs, errs, _ := prepareConversations(raw, fixedNow)
 	require.Len(t, convs, 1)
 	require.Len(t, convs[0].Messages, 2)
 	require.Empty(t, errs, "system/tool are expected ChatGPT roles and must not surface as import errors")
@@ -120,7 +120,7 @@ func TestPrepareConversations_UnknownRoleWarned(t *testing.T) {
 			{Role: "assistant", Text: "Hi"},
 		}),
 	}
-	convs, errs := prepareConversations(raw, fixedNow)
+	convs, errs, _ := prepareConversations(raw, fixedNow)
 	require.Len(t, convs, 1)
 	require.Len(t, convs[0].Messages, 2)
 	require.Len(t, errs, 1)
@@ -135,7 +135,7 @@ func TestPrepareConversations_EmptyTextDropped(t *testing.T) {
 			{Role: "assistant", Text: "Hi"},
 		}),
 	}
-	convs, errs := prepareConversations(raw, fixedNow)
+	convs, errs, _ := prepareConversations(raw, fixedNow)
 	require.Empty(t, errs)
 	require.Len(t, convs[0].Messages, 2)
 }
@@ -146,7 +146,7 @@ func TestPrepareConversations_EmptyConversationIDSkipped(t *testing.T) {
 			{Role: "user", Text: "Hello"},
 		}),
 	}
-	convs, errs := prepareConversations(raw, fixedNow)
+	convs, errs, _ := prepareConversations(raw, fixedNow)
 	require.Empty(t, convs)
 	require.Len(t, errs, 1)
 	require.Contains(t, errs[0], "missing conversation ID")
@@ -159,7 +159,7 @@ func TestPrepareConversations_AllFilteredSkipsConversation(t *testing.T) {
 			{Role: "tool", Text: "noise"},
 		}),
 	}
-	convs, errs := prepareConversations(raw, fixedNow)
+	convs, errs, _ := prepareConversations(raw, fixedNow)
 	require.Empty(t, convs)
 	require.Len(t, errs, 1) // skipped-conversation only; system/tool are silent
 	require.Contains(t, errs[0], "no user/assistant messages after filtering")
@@ -171,7 +171,7 @@ func TestPrepareConversations_SynthesisedTitle(t *testing.T) {
 			{Role: "user", Text: "Hello"},
 		}),
 	}
-	convs, errs := prepareConversations(raw, fixedNow)
+	convs, errs, _ := prepareConversations(raw, fixedNow)
 	require.Empty(t, errs)
 	require.Contains(t, convs[0].Title, "Imported chat")
 }
@@ -182,7 +182,7 @@ func TestPrepareConversations_SynthesisedTitleFallsBackToNow(t *testing.T) {
 			{Role: "user", Text: "Hello"},
 		}),
 	}
-	convs, _ := prepareConversations(raw, fixedNow)
+	convs, _, _ := prepareConversations(raw, fixedNow)
 	require.Contains(t, convs[0].Title, "2024-01-15 10:30")
 }
 
@@ -192,7 +192,7 @@ func TestPrepareConversations_MissingTimestampFallsBackToNow(t *testing.T) {
 			{Role: "user", Text: "Hello"},
 		}),
 	}
-	convs, _ := prepareConversations(raw, fixedNow)
+	convs, _, _ := prepareConversations(raw, fixedNow)
 	require.Equal(t, fixedNow, convs[0].CreatedAt)
 	require.Equal(t, fixedNow, convs[0].Messages[0].SentAt)
 }
@@ -203,8 +203,8 @@ func TestPrepareConversations_HashIsStableAcrossCalls(t *testing.T) {
 			{Role: "user", Text: "Hello"},
 		}),
 	}
-	c1, _ := prepareConversations(raw, fixedNow)
-	c2, _ := prepareConversations(raw, fixedNow.Add(24*time.Hour)) // different now
+	c1, _, _ := prepareConversations(raw, fixedNow)
+	c2, _, _ := prepareConversations(raw, fixedNow.Add(24*time.Hour)) // different now
 	require.Equal(t, c1[0].ImportHash, c2[0].ImportHash, "hash must not depend on import time")
 }
 
@@ -215,7 +215,7 @@ func TestPrepareConversations_OriginMapping(t *testing.T) {
 			{Role: "assistant", Text: "A"},
 		}),
 	}
-	convs, _ := prepareConversations(raw, fixedNow)
+	convs, _, _ := prepareConversations(raw, fixedNow)
 	require.Equal(t, models.MessageOriginUser, convs[0].Messages[0].Origin)
 	require.Equal(t, models.MessageOriginAssistant, convs[0].Messages[1].Origin)
 }
@@ -235,7 +235,7 @@ func TestPrepareConversations_NormalizesTitles(t *testing.T) {
 		conv("id-trim", "  Trimmed  ", floatPtr(1700000000), msgs),
 	}
 
-	convs, _ := prepareConversations(raw, fixedNow)
+	convs, _, _ := prepareConversations(raw, fixedNow)
 	require.Len(t, convs, 4)
 
 	require.LessOrEqual(t, len(convs[0].Title), models.MaxChatTitleBytes,

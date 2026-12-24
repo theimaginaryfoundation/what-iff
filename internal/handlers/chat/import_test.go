@@ -30,6 +30,7 @@ type importStore struct {
 	capturedConvs []models.ImportConversation
 	finalStatus   models.JobStatus
 	finalError    string
+	finalProgress models.ImportProgress
 	done          chan struct{}
 }
 
@@ -57,6 +58,19 @@ func (s *importStore) UpdateJobStatus(ctx context.Context, userID, id uuid.UUID,
 		close(s.done)
 	}
 	return &models.Job{ID: id, Status: status, Error: errorMsg}, nil
+}
+
+func (s *importStore) UpdateJobProgress(_ context.Context, _, _ uuid.UUID, progress string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return json.Unmarshal([]byte(progress), &s.finalProgress)
+}
+
+// progress returns the last progress the job reported.
+func (s *importStore) progress() models.ImportProgress {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finalProgress
 }
 
 // waitDone blocks until the background import reaches a terminal status, failing on timeout.
@@ -348,4 +362,59 @@ func TestImportChats_AllDuplicatesStillCompletes(t *testing.T) {
 	require.Equal(t, models.JobStatusComplete, store.status(),
 		"an all-duplicate re-import is a successful no-op, not a failure")
 	require.Empty(t, store.statusError())
+}
+
+// TestImportChats_ReportsConversationsThatFailed checks what becomes of conversations that are
+// lost in parsing or saving: the rest import and the job says how many did not, and a job where
+// nothing but losses is left fails. A conversation with no messages to import is not a loss, so an
+// export of only those completes.
+func TestImportChats_ReportsConversationsThatFailed(t *testing.T) {
+	t.Parallel()
+
+	const (
+		openAIGood   = `{"id":"good","title":"Good","current_node":"m1","mapping":{"m1":{"id":"m1","message":{"author":{"role":"user"},"content":{"content_type":"text","parts":["Hi"]}}}}}`
+		openAIBroken = `{"id":"broken","title":"Broken","current_node":"gone","mapping":{"m1":{"id":"m1"}}}`
+		openAIEmpty  = `{"id":"empty","title":"Empty","mapping":{}}`
+		claudeGood   = `{"uuid":"good","name":"Good","chat_messages":[{"sender":"human","text":"hi"}]}`
+		claudeBroken = `{"uuid":"broken","created_at":"not-a-date","chat_messages":[{"sender":"human","text":"hi"}]}`
+		claudeNoID   = `{"uuid":"","name":"No ID","chat_messages":[{"sender":"human","text":"hi"}]}`
+		claudeEmpty  = `{"uuid":"empty","name":"Empty","chat_messages":[]}`
+	)
+	oneSaveFails := func(_ context.Context, _ uuid.UUID, convs []models.ImportConversation) (*models.ImportResult, error) {
+		return &models.ImportResult{Imported: len(convs) - 1, Errors: []string{"database error"}}, nil
+	}
+	for name, tc := range map[string]struct {
+		payload  string
+		importFn func(context.Context, uuid.UUID, []models.ImportConversation) (*models.ImportResult, error)
+		status   models.JobStatus
+		imported int
+		failed   int
+	}{
+		"openai, one broken":        {"[" + openAIGood + "," + openAIBroken + "," + openAIEmpty + "]", noopImport, models.JobStatusComplete, 1, 1},
+		"openai, all broken":        {"[" + openAIBroken + "," + openAIEmpty + "]", noopImport, models.JobStatusFailed, 0, 0},
+		"openai, nothing to import": {"[" + openAIEmpty + "]", noopImport, models.JobStatusComplete, 0, 0},
+		"claude, two lost":          {"[" + claudeGood + "," + claudeBroken + "," + claudeNoID + "," + claudeEmpty + "]", noopImport, models.JobStatusComplete, 1, 2},
+		"claude, all broken":        {"[" + claudeEmpty + "," + claudeBroken + "]", noopImport, models.JobStatusFailed, 0, 0},
+		"claude, nothing to import": {"[" + claudeEmpty + "]", noopImport, models.JobStatusComplete, 0, 0},
+		"one not saved": {
+			"[" + claudeGood + "," + claudeGood + "," + claudeBroken + "]", oneSaveFails, models.JobStatusComplete, 1, 2,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := newImportStore(tc.importFn)
+			w := httptest.NewRecorder()
+			setupImportRouter(store).ServeHTTP(w, importRequest(t, uuid.New(), []byte(tc.payload)))
+			require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+
+			store.waitDone(t)
+			require.Equal(t, tc.status, store.status())
+			if tc.status == models.JobStatusFailed {
+				require.Equal(t, "Failed to import any conversations", store.statusError())
+				return
+			}
+			require.Equal(t, tc.imported, store.progress().Imported)
+			require.Equal(t, tc.failed, store.progress().Failed)
+		})
+	}
 }
