@@ -20,20 +20,15 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/evalkit"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-type stringList []string
-
-func (s *stringList) String() string     { return strings.Join(*s, ",") }
-func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
-
 func main() {
-	var variantSpecs, priceSpecs stringList
+	var variantSpecs, priceSpecs evalkit.StringList
 	fixturesDir := flag.String("fixtures", "cmd/summarizer-eval/fixtures", "directory of fixture JSON files")
 	only := flag.String("only", "", "run only fixtures whose name contains this")
 	historyPath := flag.String("history", "", "conversations.json to eval instead of the fixtures")
@@ -64,7 +59,7 @@ func main() {
 	flag.Parse()
 
 	if len(variantSpecs) == 0 {
-		variantSpecs = stringList{"current=builtin", "vix=cmd/summarizer-eval/prompts/vix-v1.txt"}
+		variantSpecs = evalkit.StringList{"current=builtin", "vix=cmd/summarizer-eval/prompts/vix-v1.txt"}
 	}
 	var variants []Variant
 	for _, spec := range variantSpecs {
@@ -106,11 +101,11 @@ func main() {
 		return
 	}
 
-	modelIDs := splitList(*model)
+	modelIDs := evalkit.SplitList(*model)
 	if len(modelIDs) == 0 {
 		modelIDs = []string{""}
 	}
-	prices, err := parsePrices(priceSpecs)
+	prices, err := evalkit.ParsePrices(priceSpecs)
 	if err != nil {
 		fail(err)
 	}
@@ -119,7 +114,7 @@ func main() {
 		for _, m := range modelIDs {
 			in, out := *priceIn, *priceOut
 			if p, ok := prices[m]; ok {
-				in, out = p[0], p[1]
+				in, out = p.In, p.Out
 			}
 			if m != "" {
 				fmt.Printf("%s: ", m)
@@ -130,7 +125,7 @@ func main() {
 	}
 
 	if *envFile != "" {
-		if err := loadEnvFile(*envFile); err != nil {
+		if err := evalkit.LoadEnvFile(*envFile); err != nil {
 			fail(err)
 		}
 	}
@@ -148,7 +143,7 @@ func main() {
 			arm.s, arm.Model = s, m
 			arm.PriceIn, arm.PriceOut = *priceIn, *priceOut
 			if p, ok := prices[m]; ok {
-				arm.PriceIn, arm.PriceOut = p[0], p[1]
+				arm.PriceIn, arm.PriceOut = p.In, p.Out
 			}
 			if len(modelIDs) > 1 {
 				arm.Name = m + "/" + v.Name
@@ -243,59 +238,6 @@ func writeOutputs(outDir string, rf runFile, meta reportMeta) {
 		fail(err)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s\n", filepath.Join(outDir, "report.md"))
-}
-
-func splitList(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// parsePrices reads "model=IN/OUT" specs (USD per million tokens).
-func parsePrices(specs []string) (map[string][2]float64, error) {
-	out := map[string][2]float64{}
-	for _, spec := range specs {
-		m, p, ok := strings.Cut(spec, "=")
-		in, op, ok2 := strings.Cut(p, "/")
-		a, err1 := strconv.ParseFloat(strings.TrimSpace(in), 64)
-		b, err2 := strconv.ParseFloat(strings.TrimSpace(op), 64)
-		if !ok || !ok2 || err1 != nil || err2 != nil {
-			return nil, fmt.Errorf("-price %q: want model=IN/OUT", spec)
-		}
-		out[strings.TrimSpace(m)] = [2]float64{a, b}
-	}
-	return out, nil
-}
-
-// loadEnvFile sets KEY=VALUE lines from path in this process's environment, without overriding
-// variables already set. It holds API keys: never log, print or wrap a value in an error here;
-// diagnostics may name keys only.
-func loadEnvFile(path string) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "export "))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		k, v = strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"'`)
-		if _, set := os.LookupEnv(k); !set {
-			if err := os.Setenv(k, v); err != nil {
-				return fmt.Errorf("env file: cannot set %s", k)
-			}
-		}
-	}
-	return nil
 }
 
 func fail(err error) {

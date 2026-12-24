@@ -9,12 +9,12 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
+	"github.com/theimaginaryfoundation/what-iff/internal/evalkit"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 )
 
@@ -52,7 +52,7 @@ type Check struct {
 	At   []int  `json:"at,omitempty"`
 	Note string `json:"note,omitempty"`
 
-	res []*regexp.Regexp
+	patterns evalkit.Patterns
 }
 
 // Rubric dimensions. Deterministic checks are tagged with one; the qualitative read uses all.
@@ -127,15 +127,9 @@ func (f *Fixture) validate() error {
 		if !contains(dimensions, c.Dimension) {
 			return fmt.Errorf("check %s: unknown dimension %q", c.ID, c.Dimension)
 		}
-		if len(c.Any) == 0 {
-			return fmt.Errorf("check %s: no patterns", c.ID)
-		}
-		for _, p := range c.Any {
-			re, err := regexp.Compile("(?i)" + p)
-			if err != nil {
-				return fmt.Errorf("check %s: %w", c.ID, err)
-			}
-			c.res = append(c.res, re)
+		var err error
+		if c.patterns, err = evalkit.CompilePatterns(c.Any); err != nil {
+			return fmt.Errorf("check %s: %w", c.ID, err)
 		}
 		for _, at := range c.At {
 			if at < 1 || at > len(f.Eras) {
@@ -153,16 +147,6 @@ func (c *Check) appliesAt(n, total int) bool {
 		return n == total
 	}
 	return containsInt(c.At, n)
-}
-
-// present reports whether any of c's patterns match summary, and the first match.
-func (c *Check) present(summary string) (bool, string) {
-	for _, re := range c.res {
-		if m := re.FindString(summary); m != "" {
-			return true, m
-		}
-	}
-	return false, ""
 }
 
 // --- conversations.json (a What Iff account export, or a Claude export) ---
@@ -365,23 +349,25 @@ func checkpointInput(f *Fixture, i int, instructions, existing string) agent.Sum
 	if len(history) > historyPageMessages {
 		history = history[len(history)-historyPageMessages:]
 	}
-	var carry []agent.SummaryEvalTurn
+	var carry []agent.EvalTurn
 	if i > 0 {
 		carry = carryOver(f.Eras[i-1].Turns)
 	}
 	return agent.SummaryEvalInput{
-		Instructions:      instructions,
-		PersonalityPrompt: f.PersonalityPrompt,
-		ExistingSummary:   existing,
-		Scratchpad:        f.Scratchpad,
-		CarryOver:         carry,
-		History:           history,
+		Instructions: instructions,
+		EvalConversation: agent.EvalConversation{
+			PersonalityPrompt: f.PersonalityPrompt,
+			ExistingSummary:   existing,
+			Scratchpad:        f.Scratchpad,
+			CarryOver:         carry,
+			History:           history,
+		},
 	}
 }
 
 // carryOver picks the last user/assistant pairs of the previous era, newest first until the turn
 // or size budget runs out, returned oldest first (the shape SelectCarryOverTurns produces).
-func carryOver(all []Turn) []agent.SummaryEvalTurn {
+func carryOver(all []Turn) []agent.EvalTurn {
 	// Tool results are not chat messages, so they never sit between a pair.
 	var prev []Turn
 	for _, t := range all {
@@ -396,7 +382,7 @@ func carryOver(all []Turn) []agent.SummaryEvalTurn {
 			i--
 		}
 	}
-	var out []agent.SummaryEvalTurn
+	var out []agent.EvalTurn
 	size := 0
 	for _, p := range pairs {
 		n := len(p[0].Text) + len(p[1].Text)
@@ -404,15 +390,15 @@ func carryOver(all []Turn) []agent.SummaryEvalTurn {
 			break
 		}
 		size += n
-		out = append([]agent.SummaryEvalTurn{{Role: "user", Text: p[0].Text}, {Role: "assistant", Text: p[1].Text}}, out...)
+		out = append([]agent.EvalTurn{{Role: "user", Text: p[0].Text}, {Role: "assistant", Text: p[1].Text}}, out...)
 	}
 	return out
 }
 
-func toEvalTurns(ts []Turn) []agent.SummaryEvalTurn {
-	out := make([]agent.SummaryEvalTurn, len(ts))
+func toEvalTurns(ts []Turn) []agent.EvalTurn {
+	out := make([]agent.EvalTurn, len(ts))
 	for i, t := range ts {
-		out[i] = agent.SummaryEvalTurn{Role: t.Role, Text: t.Text}
+		out[i] = agent.EvalTurn{Role: t.Role, Text: t.Text}
 	}
 	return out
 }

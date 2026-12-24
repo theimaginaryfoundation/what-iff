@@ -30,10 +30,15 @@ import (
 //     by an agent with archive_memory (then with the time, ADR 0x036). Only a fetch by id reaches
 //     an archived memory; it is not recalled until the user restores it.
 func FormatMemoryForContext(mem *models.Memory) string {
+	return FormatMemoryForContextAt(mem, time.Now())
+}
+
+// FormatMemoryForContextAt is FormatMemoryForContext with the memory's age counted at now.
+func FormatMemoryForContextAt(mem *models.Memory, now time.Time) string {
 	if mem == nil {
 		return ""
 	}
-	ageDays := int(time.Since(mem.CreatedAt).Hours() / 24)
+	ageDays := int(now.Sub(mem.CreatedAt).Hours() / 24)
 	meta := fmt.Sprintf("stored_at=%s age_days=%d",
 		mem.CreatedAt.UTC().Format(time.RFC3339), ageDays)
 	if math.Abs(mem.Confidence-models.DefaultMemoryConfidence) > 1e-9 {

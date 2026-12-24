@@ -59,16 +59,11 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 
 	// callUtility rather than CallUtility: memory extraction continues from this reply's
 	// stored response, so it needs the response ID.
-	reply, err := a.callUtility(ctx, provider.UtilityRequest{
-		Role:               provider.UtilityRoleMemory,
-		CallPath:           telemetry.CallPathScratchpad,
+	reply, err := a.callUtility(ctx, buildScratchpadUpdateRequest(userID, provider.UtilityRequest{
 		Instructions:       chatCtx.chat.SystemPrompt,
 		PreviousResponseID: *responseID,
-		History:            []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: scratchpadUpdateDeveloperMessage}},
-		Input:              prompt,
-		MaxOutputTokens:    scratchpadMaxTokens,
-		SafetyUserID:       userID.String(),
-	})
+		History:            chainedScratchpadHistory(),
+	}, prompt))
 	if err != nil {
 		a.logger.Error("failed to update scratchpad", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to update scratchpad: %w", err)
@@ -112,6 +107,37 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 	return update, nil
 }
 
+// buildScratchpadUpdateRequest is the scratchpad rewrite call over conversation, a request holding
+// only what the call continues: a rebuilt Context, or a stored response with its instructions and
+// chainedScratchpadHistory.
+func buildScratchpadUpdateRequest(userID uuid.UUID, conversation provider.UtilityRequest, prompt string) provider.UtilityRequest {
+	req := conversation
+	req.Role = provider.UtilityRoleMemory
+	req.CallPath = telemetry.CallPathScratchpad
+	req.Input = prompt
+	req.MaxOutputTokens = scratchpadMaxTokens
+	req.SafetyUserID = userID.String()
+	return req
+}
+
+// chainedScratchpadHistory is the developer note a scratchpad rewrite adds when it continues a
+// stored response.
+func chainedScratchpadHistory() []provider.UtilityMessage {
+	return []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: scratchpadUpdateDeveloperMessage}}
+}
+
+// buildScratchpadSummarizeRequest is the call that compresses an overlong scratchpad.
+func buildScratchpadSummarizeRequest(userID uuid.UUID, scratchpad string) provider.UtilityRequest {
+	return provider.UtilityRequest{
+		Role:            provider.UtilityRoleMemory,
+		CallPath:        telemetry.CallPathScratchpad,
+		Instructions:    fmt.Sprintf(scratchpadSummarizeInstructions+"\n\n TOKEN BUDGET: %d", provider.ScratchpadMaxContentLength),
+		Input:           buildScratchpadSummarizationInput(scratchpad),
+		MaxOutputTokens: provider.ScratchpadMaxContentLength,
+		SafetyUserID:    userID.String(),
+	}
+}
+
 func buildScratchpadSummarizationInput(scratchpad string) string {
 	return fmt.Sprintf("Please compress this scratchpad to fit the token budget while preserving key identity and durable user context.\n\nSCRATCHPAD:\n%s", scratchpad)
 }
@@ -127,16 +153,9 @@ func (a *Agent) summarizeScratchpad(ctx context.Context, userID uuid.UUID, respo
 	}
 
 	// we always use the mini model for scratchpad summarization because it is faster and cheaper, should not require deep personality context.
-	instructions := fmt.Sprintf(scratchpadSummarizeInstructions+"\n\n TOKEN BUDGET: %d", provider.ScratchpadMaxContentLength)
-	summarized, err := a.CallUtility(ctx, provider.UtilityRequest{
-		Role:               provider.UtilityRoleMemory,
-		CallPath:           telemetry.CallPathScratchpad,
-		Instructions:       instructions,
-		PreviousResponseID: *responseID,
-		Input:              buildScratchpadSummarizationInput(scratchpad),
-		MaxOutputTokens:    provider.ScratchpadMaxContentLength,
-		SafetyUserID:       userID.String(),
-	})
+	req := buildScratchpadSummarizeRequest(userID, scratchpad)
+	req.PreviousResponseID = *responseID
+	summarized, err := a.CallUtility(ctx, req)
 	if err != nil {
 		return "", fmt.Errorf("failed to summarize scratchpad: %w", err)
 	}
@@ -161,14 +180,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 	}
 	prompt := withLatestScratchpad(buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat)), personalityModel.Scratchpad, chatCtx.chat.Scratchpad)
 
-	reply, err := a.callUtility(ctx, provider.UtilityRequest{
-		Role:            provider.UtilityRoleMemory,
-		CallPath:        telemetry.CallPathScratchpad,
-		Context:         modelContext,
-		Input:           prompt,
-		MaxOutputTokens: scratchpadMaxTokens,
-		SafetyUserID:    userID.String(),
-	})
+	reply, err := a.callUtility(ctx, buildScratchpadUpdateRequest(userID, provider.UtilityRequest{Context: modelContext}, prompt))
 	// Memory extraction continues from this context, the way the chained path continues from
 	// this reply's stored response, so it keeps the prompt too.
 	modelContext.Append(provider.SegmentKindUserMessage, provider.RoleUser, prompt, false)
@@ -207,15 +219,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 
 // summarizeScratchpadClaude compresses an overlong scratchpad for the Claude archival path.
 func (a *Agent) summarizeScratchpadClaude(ctx context.Context, userID uuid.UUID, scratchpad string) (string, error) {
-	instructions := fmt.Sprintf(scratchpadSummarizeInstructions+"\n\n TOKEN BUDGET: %d", provider.ScratchpadMaxContentLength)
-	summarized, err := a.CallUtility(ctx, provider.UtilityRequest{
-		Role:            provider.UtilityRoleMemory,
-		CallPath:        telemetry.CallPathScratchpad,
-		Instructions:    instructions,
-		Input:           buildScratchpadSummarizationInput(scratchpad),
-		MaxOutputTokens: provider.ScratchpadMaxContentLength,
-		SafetyUserID:    userID.String(),
-	})
+	summarized, err := a.CallUtility(ctx, buildScratchpadSummarizeRequest(userID, scratchpad))
 	if err != nil {
 		return "", fmt.Errorf("failed to summarize Claude scratchpad: %w", err)
 	}

@@ -412,19 +412,11 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 	}
 
 	names := append(slices.Clone(newest.msg.BotNames), s.storedNames(ctx, bot.ID)...)
-	names = slices.DeleteFunc(names, func(n string) bool { return strings.TrimSpace(n) == "" })
-	slices.Sort(names)
-	lines := make([]string, len(join))
+	msgs := make([]InboundMessage, len(join))
 	for i, w := range join {
-		lines[i] = PromptText(w.msg, bot.BotUserID, b.ChannelName)
+		msgs[i] = w.msg
 	}
-	answer, err := s.Background.CallSimple(ctx, models.BackgroundCall{
-		UserID:          bot.OwnerID,
-		Instructions:    fmt.Sprintf(listenInstructions, strings.Join(slices.Compact(names), ", ")),
-		Input:           strings.Join(lines, "\n"),
-		MaxOutputTokens: listenMaxTokens,
-		Source:          TurnSource,
-	})
+	answer, err := s.Background.CallSimple(ctx, ListenDecisionCall(bot.OwnerID, names, msgs, bot.BotUserID, b.ChannelName))
 	if err != nil {
 		log.Warn("discord relay: listening check", zap.Error(err))
 		return nil
@@ -434,6 +426,25 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 	}
 	log.Info("discord relay: joining the conversation", zap.Int("messages", len(join)))
 	return join
+}
+
+// ListenDecisionCall is the background call that decides whether the persona, which goes by names,
+// joins the conversation msgs. It is exported for cmd/prompt-evals, which measures the prompt on
+// exactly this call.
+func ListenDecisionCall(ownerID uuid.UUID, names []string, msgs []InboundMessage, botUserID, channelName string) models.BackgroundCall {
+	names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return strings.TrimSpace(n) == "" })
+	slices.Sort(names)
+	lines := make([]string, len(msgs))
+	for i, m := range msgs {
+		lines[i] = PromptText(m, botUserID, channelName)
+	}
+	return models.BackgroundCall{
+		UserID:          ownerID,
+		Instructions:    fmt.Sprintf(listenInstructions, strings.Join(slices.Compact(names), ", ")),
+		Input:           strings.Join(lines, "\n"),
+		MaxOutputTokens: listenMaxTokens,
+		Source:          TurnSource,
+	}
 }
 
 // saysJoin reports whether a check's answer is the one word JOIN, in any capitals and give or take

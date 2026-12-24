@@ -33,19 +33,23 @@ func newRecallDistiller(a *Agent) *recallDistiller {
 	return &recallDistiller{a: a}
 }
 
+// buildRecallDistillRequest is the call that answers question from the retrieved material.
+func buildRecallDistillRequest(question, material string) provider.UtilityRequest {
+	return provider.UtilityRequest{
+		Role:            provider.UtilityRoleMemory,
+		CallPath:        telemetry.CallPathMemory,
+		Instructions:    recallDistillPrompt,
+		Input:           fmt.Sprintf("Question:\n%s\n\nMaterial:\n%s", strings.TrimSpace(question), strings.TrimSpace(material)),
+		MaxOutputTokens: recallDistillMaxOutputTokens,
+	}
+}
+
 func (d *recallDistiller) Distill(ctx context.Context, question, material string) (string, error) {
 	if d == nil || d.a == nil {
 		return "", fmt.Errorf("recall distiller: no agent")
 	}
 
-	userContent := fmt.Sprintf("Question:\n%s\n\nMaterial:\n%s", strings.TrimSpace(question), strings.TrimSpace(material))
-	out, err := d.a.CallUtility(ctx, provider.UtilityRequest{
-		Role:            provider.UtilityRoleMemory,
-		CallPath:        telemetry.CallPathMemory,
-		Instructions:    recallDistillPrompt,
-		Input:           userContent,
-		MaxOutputTokens: recallDistillMaxOutputTokens,
-	})
+	out, err := d.a.CallUtility(ctx, buildRecallDistillRequest(question, material))
 	if err != nil {
 		return "", err
 	}

@@ -262,7 +262,9 @@ func formatMemoryMergeCandidateList(candidates []memoryMergeCandidate) string {
 	return strings.TrimSpace(b.String())
 }
 
-func (a *Agent) inferMemoryMergeGroupsOnModel(ctx context.Context, userID uuid.UUID, personaInstructions string, candidates []memoryMergeCandidate) ([]models.MemoryMergeGroupProposal, error) {
+// buildMemoryMergeRequest is the merge grouping call over candidates, judged as the personality whose
+// system prompt is personaInstructions ("" for none).
+func buildMemoryMergeRequest(userID uuid.UUID, personaInstructions string, candidates []memoryMergeCandidate) provider.UtilityRequest {
 	// POV consistency: the agent's own persona system prompt is the top-level instruction, so
 	// the same self that formed these memories judges how they fold. The merge task rides as a
 	// developer message. When no persona is available we fall back to the task prompt alone.
@@ -273,7 +275,7 @@ func (a *Agent) inferMemoryMergeGroupsOnModel(ctx context.Context, userID uuid.U
 	} else {
 		history = []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: memoryMergeGroupingPrompt}}
 	}
-	text, err := a.CallUtility(ctx, provider.UtilityRequest{
+	return provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemoryMerge,
 		CallPath:        telemetry.CallPathMemory,
 		Instructions:    instructions,
@@ -286,7 +288,11 @@ func (a *Agent) inferMemoryMergeGroupsOnModel(ctx context.Context, userID uuid.U
 			Description: "Memory merge grouping JSON",
 			Schema:      memoryMergeGroupingSchema,
 		},
-	})
+	}
+}
+
+func (a *Agent) inferMemoryMergeGroupsOnModel(ctx context.Context, userID uuid.UUID, personaInstructions string, candidates []memoryMergeCandidate) ([]models.MemoryMergeGroupProposal, error) {
+	text, err := a.CallUtility(ctx, buildMemoryMergeRequest(userID, personaInstructions, candidates))
 	if err != nil {
 		return nil, err
 	}

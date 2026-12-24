@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -325,10 +326,10 @@ func TestExtractionLoopDeveloperNote_ListsLoadedMemoriesWithIDs(t *testing.T) {
 	chatCtx := extractionTestChat(false)
 	id := uuid.New()
 	chatCtx.liveMemories = []*models.Memory{{ID: id, Content: "Lives in Berlin", Scope: "User"}}
-	note := extractionLoopDeveloperNote(chatCtx)
+	note := extractionLoopDeveloperNote(chatCtx, time.Now())
 	assert.Contains(t, note, "memory:"+id.String()+" (User) Lives in Berlin")
 
-	empty := extractionLoopDeveloperNote(extractionTestChat(false))
+	empty := extractionLoopDeveloperNote(extractionTestChat(false), time.Now())
 	assert.Contains(t, empty, "No stored memories were loaded")
 }
 

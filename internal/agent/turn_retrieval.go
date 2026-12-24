@@ -233,16 +233,9 @@ func (a *Agent) loadExtendedRecall(ctx context.Context, progress *memoryLoadProg
 	return r
 }
 
-// getRetrievalPlan asks the utility model for the extended retrieval plan. A message with no
-// text has nothing to plan with.
-func (a *Agent) getRetrievalPlan(ctx context.Context, userID uuid.UUID, userMessage string) (models.RetrievalPlan, error) {
-	if a.testHooks.RetrievalPlan != nil {
-		return a.testHooks.RetrievalPlan(ctx, userMessage)
-	}
-	if strings.TrimSpace(userMessage) == "" {
-		return models.RetrievalPlan{}, nil
-	}
-	out, err := a.CallUtility(ctx, provider.UtilityRequest{
+// buildRetrievalPlanRequest is the extended retrieval plan call for userMessage.
+func buildRetrievalPlanRequest(userID uuid.UUID, userMessage string) provider.UtilityRequest {
+	return provider.UtilityRequest{
 		Role:            provider.UtilityRoleSimple,
 		CallPath:        telemetry.CallPathMemory,
 		Instructions:    MemoryQueryPrompt + "\n" + retrievalPlanPromptAddendum,
@@ -254,7 +247,19 @@ func (a *Agent) getRetrievalPlan(ctx context.Context, userID uuid.UUID, userMess
 			Description: "Retrieval plan JSON",
 			Schema:      retrievalPlanSchema,
 		},
-	})
+	}
+}
+
+// getRetrievalPlan asks the utility model for the extended retrieval plan. A message with no
+// text has nothing to plan with.
+func (a *Agent) getRetrievalPlan(ctx context.Context, userID uuid.UUID, userMessage string) (models.RetrievalPlan, error) {
+	if a.testHooks.RetrievalPlan != nil {
+		return a.testHooks.RetrievalPlan(ctx, userMessage)
+	}
+	if strings.TrimSpace(userMessage) == "" {
+		return models.RetrievalPlan{}, nil
+	}
+	out, err := a.CallUtility(ctx, buildRetrievalPlanRequest(userID, userMessage))
 	if err != nil {
 		return models.RetrievalPlan{}, err
 	}

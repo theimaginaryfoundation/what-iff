@@ -12,6 +12,16 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
+// utilityResponsesToolParams renders a utility call that can use tools for the Responses API.
+func utilityResponsesToolParams(model string, req provider.UtilityRequest, specs []tools.FunctionToolSpec) responses.ResponseNewParams {
+	params := provider.UtilityResponsesParams(model, req)
+	params.Tools = make([]responses.ToolUnionParam, 0, len(specs))
+	for _, spec := range specs {
+		params.Tools = append(params.Tools, tools.OpenAIToolUnionParam(spec))
+	}
+	return params
+}
+
 // utilityToolAdapter is a utility call that can use tools: the same request callUtilityOn renders
 // for the model's API, with specs as function tools, wrapped in the adapter a chat turn on that API
 // uses, so a caller can drive tool rounds (the extraction loop, ADR 0x058). The role's reasoning
@@ -68,12 +78,8 @@ func (a *Agent) utilityToolAdapter(ctx context.Context, t utilityTarget, req pro
 			return nil, t.missingProvider(fmt.Errorf("OpenAI model %q requested but no OpenAI provider is configured", t.name))
 		}
 		a.recordDroppedImages(ctx, t.name, req.Context)
-		params := provider.UtilityResponsesParams(t.name, req)
+		params := utilityResponsesToolParams(t.name, req, specs)
 		provider.ApplyOpenAIReasoning(&params, lite.reasoningEffort)
-		params.Tools = make([]responses.ToolUnionParam, 0, len(specs))
-		for _, spec := range specs {
-			params.Tools = append(params.Tools, tools.OpenAIToolUnionParam(spec))
-		}
 		return provider.NewOpenAIAdapter(a.OpenAIProvider, params), nil
 	default:
 		return nil, fmt.Errorf("model %q has no API for utility calls", t.name)

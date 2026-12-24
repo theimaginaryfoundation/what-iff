@@ -33,14 +33,7 @@ func (a *Agent) CallSimple(ctx context.Context, req models.BackgroundCall) (stri
 	ctx = metering.WithTurnSource(ctx, source)
 	// Tagged as a plugin completion, as Complete's calls are, so the decision stays attributable.
 	ctx = telemetry.WithCallPath(ctx, telemetry.CallPathCompletion)
-	out, err := a.meteredCompleteOn(ctx, t, tier, source, models.CompletionRequest{
-		UserID: req.UserID,
-		Messages: []models.CompletionMessage{
-			{Role: models.CompletionRoleSystem, Text: req.Instructions},
-			{Role: models.CompletionRoleUser, Text: req.Input},
-		},
-		MaxOutputTokens: req.MaxOutputTokens,
-	})
+	out, err := a.meteredCompleteOn(ctx, t, tier, source, BackgroundCompletion(req))
 	if err != nil {
 		return "", err
 	}
@@ -77,4 +70,16 @@ func (a *Agent) simpleTarget(ctx context.Context, userID uuid.UUID) (utilityTarg
 		return utilityTarget{}, "", &models.UtilityRoleUnavailableError{Role: role, Err: fmt.Errorf("%w: %w", models.ErrUtilityModelUnavailable, unusable)}
 	}
 	return utilityTarget{}, "", &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleNotSet}
+}
+
+// BackgroundCompletion is the completion CallSimple makes for req.
+func BackgroundCompletion(req models.BackgroundCall) models.CompletionRequest {
+	return models.CompletionRequest{
+		UserID: req.UserID,
+		Messages: []models.CompletionMessage{
+			{Role: models.CompletionRoleSystem, Text: req.Instructions},
+			{Role: models.CompletionRoleUser, Text: req.Input},
+		},
+		MaxOutputTokens: req.MaxOutputTokens,
+	}
 }
