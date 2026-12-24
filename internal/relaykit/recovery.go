@@ -171,11 +171,12 @@ func (r Recovery[L]) outcome(ctx context.Context, id *uuid.UUID, newest time.Tim
 }
 
 // SavedReply is the reply a turn's job has saved, or nil. A failed or cancelled job may name a
-// partial one, which is not an answer.
+// partial one, which is not an answer. Any other job names its reply only once the whole reply is
+// saved, a moment before its status says so (datastore.SettleTurnReply).
 func SavedReply(job *models.Job) *uuid.UUID {
 	switch job.Status {
-	case models.JobStatusInferenceComplete, models.JobStatusExpressionComplete, models.JobStatusCompactionComplete, models.JobStatusComplete:
-		return job.ResultID
+	case models.JobStatusFailed, models.JobStatusCancelled:
+		return nil
 	}
-	return nil
+	return job.ResultID
 }

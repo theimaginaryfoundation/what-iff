@@ -400,6 +400,36 @@ var relayScenarios = []struct {
 			return slices.ContainsFunc(r.Posts(), func(p Post) bool { return p.Under == waiting })
 		})
 	}},
+	{"a turn that ends while the server stops is answered before it is gone", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Finished.")
+		id := r.Tag("a long thought, please")
+		turn.WaitReached(t)
+		go func() {
+			for r.Connected() { // the relay closes its connections once it has begun to drain
+				time.Sleep(5 * time.Millisecond)
+			}
+			turn.Release()
+		}()
+
+		r.Stop()
+
+		assert.Equal(t, []Post{{Text: "Finished.", Under: id}}, r.Posts())
+		r.Start()
+		Eventually(t, "the new server's connection", r.Connected)
+		assert.Equal(t, []Post{{Text: "Finished.", Under: id}}, r.Settle())
+	}},
+	{"a turn the owner stopped is not answered after a restart either", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Never said.")
+		id := r.Tag("a long thought, please")
+		turn.WaitReached(t)
+		r.StopTurn()
+		r.WaitForPost(r.Notice)
+
+		r.Redeploy()
+		Eventually(t, "the new server's connection", r.Connected)
+
+		assert.Equal(t, []Post{{Text: r.Notice, Under: id}}, r.Settle())
+	}},
 	{"a reply being posted at a restart still arrives", func(t *testing.T, r *Relay) {
 		r.Model.On("slow post").Say("Worth the wait.")
 		r.Break(RateLimited)

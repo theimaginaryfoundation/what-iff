@@ -141,6 +141,14 @@ func (w *World) LoseTurn() {
 	require.Equal(w.T, 1, n)
 }
 
+// StopTurn presses Stop on the running turn, as the owner does in the app.
+func (w *World) StopTurn() {
+	w.T.Helper()
+	turn, err := w.DB.Job.Query().Where(job.StatusIn(job.StatusPending, job.StatusProcessing)).OnlyID(context.Background())
+	require.NoError(w.T, err)
+	w.call(http.MethodPost, "/job/"+turn.String()+"/cancel", nil, nil)
+}
+
 // SaveReply saves text as the reply of the turn a killed server was running, as if the server had
 // got that far. That server never hands it to the reply hooks, so WaitForReplies does not wait for it.
 func (w *World) SaveReply(thread uuid.UUID, text string) {

@@ -43,13 +43,16 @@ Every deploy stops a server that may be running turns, holding tags that wait fo
 The three relays share what happens then (`relaykit.Stopping`, `relaykit.Recovery`).
 
 - **A stopping server drains** (`plugins.Deps.OnShutdown`), for at most 10 s and beside the HTTP server's own shutdown, before the context its work runs on is cancelled.
+  The reply of a turn that ends meanwhile is posted by this server. Turns that are still running are marked as interrupted only once the drain is over.
   - It takes no new messages, closes its connections and hands the lock over at once.
   - Posts in progress finish. A post that is given up on (Discord's rate limit outlasts the drain, say) is recorded as failed when Discord certainly has nothing, so that it can be claimed again (§4). The relay waits out Discord's rate limits itself for this: discordgo's own wait does not end when the drain does.
   - A running turn has 5 s to end. After that, the person who asked gets a notice under their message asking them to ask again. Whoever's tag was waiting behind it gets the same notice at once.
 - **A new leader looks back 30 minutes** when it starts, for inbound links whose reply is neither posted nor claimed for posting, and whose author was not told.
-  - If the turn's job saved a reply, it posts it, through the usual claim.
+  - If the turn's job saved its whole reply, it posts it, through the usual claim.
+    The part of a reply that a failed or stopped turn keeps in the app is not an answer, and is not posted.
   - If the turn failed, or its job has shown no life for the time after which a turn counts as dead (`datastore.TurnJobStaleAfter`), it gives the notice.
     It looks again until that time has passed once, since a killed server's turn still looks alive at first.
+  - A turn the owner stopped is left alone.
   - A turn that answers several tags is looked at whole. When some of its authors got the notice and others did not (it was refused, say), the others get it too, even if a reply was saved since: nobody gets both.
   - This covers a server that was killed as well as one that ran out of time.
 - **One notice per person per thread**, however many of their messages went unanswered; a channel's own messages count as one thread.

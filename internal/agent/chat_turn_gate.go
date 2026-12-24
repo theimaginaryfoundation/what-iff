@@ -338,6 +338,7 @@ func (a *Agent) finishAbandonedTurnJob(job *models.Job) {
 // FailInFlightTurns finishes the turn jobs this process is running or queueing, for a shutdown
 // that will not let them complete: a turn that already saved its reply is marked complete, any
 // other failed, so neither the client nor later turns in the chat wait on a worker that is gone.
+// The workers are still running, so the row decides at the moment of the write.
 // Jobs the database already shows terminal are left alone. Best effort: errors are logged.
 func (a *Agent) FailInFlightTurns(ctx context.Context) {
 	g := a.chatTurnGate()
@@ -351,11 +352,7 @@ func (a *Agent) FailInFlightTurns(ctx context.Context) {
 		if err != nil || isTerminalJobStatus(current) {
 			continue
 		}
-		status, msg := models.JobStatusFailed, "Interrupted by a server shutdown"
-		if turn.replied || !blocksLaterTurns(current) {
-			status, msg = models.JobStatusComplete, ""
-		}
-		if err := finishInterruptedTurn(ctx, g.store, jobID, turn, status, msg); err != nil {
+		if err := finishInterruptedTurn(ctx, g.store, jobID, turn, turn.replied || !blocksLaterTurns(current)); err != nil {
 			a.logger.Warn("shutdown: failed to finish in-flight turn job", zap.String("job_id", jobID.String()), zap.Error(err))
 			continue
 		}
@@ -366,16 +363,17 @@ func (a *Agent) FailInFlightTurns(ctx context.Context) {
 	}
 }
 
-// finishInterruptedTurn ends a turn the shutdown interrupted. A failed Advanced run (ADR 0x026)
-// keeps the work in its draft as a partial reply, with the draft's generation metadata; any other
-// turn is ended as before (a Standard turn's failure banner offers a retry).
-func finishInterruptedTurn(ctx context.Context, store chatTurnStore, jobID uuid.UUID, turn inFlightTurn, status models.JobStatus, msg string) error {
-	if status == models.JobStatusFailed && turn.chatID != uuid.Nil {
+// finishInterruptedTurn ends a turn the shutdown interrupted. An Advanced run (ADR 0x026) that has
+// not replied keeps the work in its draft as a partial reply, with the draft's generation metadata;
+// a Standard turn that has not is only failed (its failure banner offers a retry).
+func finishInterruptedTurn(ctx context.Context, store chatTurnStore, jobID uuid.UUID, turn inFlightTurn, replied bool) error {
+	const msg = "Interrupted by a server shutdown"
+	if !replied && turn.chatID != uuid.Nil {
 		if handled, err := store.FinalizeAdvancedDraft(ctx, turn.userID, jobID, turn.chatID, false, msg, ""); err == nil && handled {
 			return nil
 		}
 	}
-	_, err := store.UpdateJobStatus(ctx, turn.userID, jobID, status, msg)
+	_, err := store.FinishTurnJobIfActive(ctx, turn.userID, jobID, replied, msg)
 	return err
 }
 

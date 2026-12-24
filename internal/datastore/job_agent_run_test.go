@@ -94,6 +94,23 @@ func TestFinalizeAdvancedDraft_RecordsFailureCode(t *testing.T) {
 	require.Equal(t, models.ErrCodeProviderNotConfigured, got.ErrorCode)
 }
 
+// A run whose reply is saved needs no partial one, though its draft is still there for a moment.
+func TestFinalizeAdvancedDraft_LeavesASavedReplyAlone(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	chatID := createJobTestChat(t, ds, userID, createJobTestModel(t, ds))
+	created, _ := advancedDraftJob(t, ds, userID)
+	require.NoError(t, ds.dbClient.Job.UpdateOneID(created.ID).SetResultID(uuid.New()).Exec(ctx))
+
+	handled, err := ds.FinalizeAdvancedDraft(ctx, userID, created.ID, chatID, false, "Interrupted by a server shutdown", "")
+	require.NoError(t, err)
+	require.False(t, handled)
+	require.Zero(t, ds.dbClient.ChatMessage.Query().CountX(ctx))
+	require.Equal(t, entjob.StatusProcessing, ds.dbClient.Job.GetX(ctx, created.ID).Status)
+}
+
 // A cancelled run's draft ends as cancelled; an empty draft makes no message.
 func TestConsumeDraftAgentRun_CancelledAndEmpty(t *testing.T) {
 	ds, cleanup := newFinalizeChatJobTestDatastore(t)

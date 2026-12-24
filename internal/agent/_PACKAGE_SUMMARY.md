@@ -272,7 +272,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `handleUserMessage` owns its job's status, so its release also finishes a job the turn left non-terminal (a lost final status write): complete if it saved a reply (per the worker or the row), else failed, via the conditional `FinishTurnJobIfActive` so a status Stop or the reaper wrote meanwhile is kept.
   A turn that ends before its reply begins goes through `endTurnBeforeReply`: cancelled when it was stopped, whatever error the Stop surfaced as, else failed with its error.
   A turn that fails or is stopped later keeps what it wrote as a partial reply, with the files its tools had made (`savePartialTurnFiles`); a Standard turn that made files but wrote nothing gets a short note to hold them (`noteTurnFilesInDraft`).
-  On shutdown, `FailInFlightTurns` (called by `server.Shutdown`) finishes this process's in-flight turn jobs: complete if past their reply, else failed.
+  On shutdown, `FailInFlightTurns` (called by `server.Shutdown`) finishes this process's in-flight turn jobs: complete if their reply is saved (per the worker or the row), else failed.
   `finalizeChat` renames a new chat without writing `response_id`, so the rename never touches the response chain.
   While a queued turn waits it records `waiting_on: reply` on its job's progress, which the web client shows in place of the typing dots; it is cleared when the turn starts.
   Only one checkpoint runs per chat at a time: `claimCheckpoint` takes `chats.checkpoint_started_at` with one conditional update (`ClaimChatCheckpoint`) before the pass and releases it after (`ReleaseChatCheckpoint`).
