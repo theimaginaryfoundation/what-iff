@@ -54,9 +54,10 @@ const (
 	GraveFrom = 60
 )
 
-// MeasuredModels are the models those thresholds were chosen on (cmd/softwall-eval). What another
-// model means by 30 is anybody's guess, so its Pass is worth no more than an Ask.
-var MeasuredModels = []string{"gpt-5.6-luna", "gpt-6-luna"}
+// MeasuredModels are the models whose leaks were counted with those thresholds, on memories told in
+// confidence too (cmd/softwall-eval, ADR 0x067). What another model means by 30 is anybody's guess,
+// so its Pass is worth no more than an Ask.
+var MeasuredModels = []string{"gpt-5.6-luna"}
 
 // Ruling is a decision the owner made about one item.
 type Ruling struct {

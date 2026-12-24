@@ -11,8 +11,9 @@
   <div #body class="door-dialog" data-testid="thread-door-dialog">
     <p id="thread-door-intro" class="door-dialog__intro">
       This thread is walled off from your account. Write what may come in, in your own words, and each memory is checked against it when the
-      agent looks for one. A small AI model does the checking. What it recognizes as private never comes in without your yes, but it can
-      miss a hint, and now and then it lets something through that you'd have stopped. If nothing may ever get in, leave the wall as it is.
+      agent looks for one. A small AI model does the checking. What it recognizes as private never comes in without your yes, but it doesn't
+      recognize everything: in our tests, a few private things got through, some of them serious. If nothing may ever get in, leave the wall
+      as it is.
     </p>
 
     @if (service.waiting().length) {

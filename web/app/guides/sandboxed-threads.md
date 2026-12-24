@@ -93,13 +93,15 @@ From then on, when the conversation needs something you probably told your perso
 
 When WhatIff recognizes something as private, such as your health, your money or somebody's secret, it never comes in just because your rule seems to allow it. You're always asked first. It can miss one, though, so read on before you open the door.
 
-Your answers stick to that exact memory, and they help with similar ones. If a memory you kept out is reworded later, it still doesn't come in unless you say so. If it's one you let in, the new wording is checked against your rule like any other. To change your mind, open the same window and select **Take back** under **Your answers**. To shut the door again, untick **Let memories in by this rule** and save.
+Your answers stick to that exact memory. The model also sees them when it checks others, but don't count on it learning from them. If a memory you kept out is reworded later, it still doesn't come in unless you say so. If it's one you let in, the new wording is checked against your rule like any other. To change your mind, open the same window and select **Take back** under **Your answers**. To shut the door again, untick **Let memories in by this rule** and save.
 
 **When you change your rule or who reads the thread,** some of what you let in waits for your answer again: everything if there are other readers now, and only the private things if you just changed the rule. What you kept out stays out. The window tells you how many before you save.
 
 **Before you open the door, know this:**
 
-- **It can be wrong.** Now and then something small slips through that you'd rather have kept, and things you'd have been fine with get stopped. It's much better at recognizing something private than at guessing that a present is a surprise. Private things written as a hint ("Tuesdays with Dr. M. are getting harder") are the hardest for it.
+- **It can be wrong, even about something serious.** In our test with 12 invented people, 4 of about 2,700 private memories came in without anyone being asked, each from a different person. One was a confession to a crime. It's more often wrong the other way: about one in four memories that would have been fine were stopped or asked about.
+- **It doesn't know who you are.** It isn't told your name. If you write fiction, be extra careful: it can take something about you for something about a character.
+- **Hints are hard for it.** Private things written as a hint ("Tuesdays with Dr. M. are getting harder") are the ones it misses most.
 - **It checks one memory at a time.** Two harmless ones can give something away together.
 - **It doesn't know today's date.** "Not until her birthday" won't work. Keep that one out yourself.
 - **What came in stays in.** A memory that was used becomes part of the thread, and everyone there can read it. Shutting the door doesn't take it back.
