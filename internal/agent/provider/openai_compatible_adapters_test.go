@@ -140,6 +140,35 @@ func TestOpenAICompatibleAdapters_Call_TextResponse(t *testing.T) {
 	}
 }
 
+// chatCompletionsSpecs is openAICompatSpecs plus Gemini, whose adapter is separate but answers the
+// same way to a final reply.
+func chatCompletionsSpecs() []openAICompatSpec {
+	return append(openAICompatSpecs(), openAICompatSpec{
+		name:              "gemini",
+		supportsStreaming: true,
+		newAdapter:        func(baseURL string) AgentAdapter { return newTestGeminiAdapter(baseURL) },
+	})
+}
+
+// The stop reason is how a cut-off reply is told apart from a finished one.
+func TestChatCompletionsAdapters_ReportStopReason(t *testing.T) {
+	for _, spec := range chatCompletionsSpecs() {
+		t.Run(spec.name, func(t *testing.T) {
+			srv, _ := sequencedJSONServer(t, []string{chatCompletionReasoningTextJSON("cmpl-1", "", "half an ans", "length")})
+			defer srv.Close()
+
+			a := spec.newAdapter(srv.URL)
+			resp, _, err := a.Call(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, "length", resp.StopReason)
+
+			resp, err = a.ForceFinalResponse(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, "length", resp.StopReason)
+		})
+	}
+}
+
 func TestOpenAICompatibleAdapters_Call_ToolUse(t *testing.T) {
 	for _, spec := range openAICompatSpecs() {
 		t.Run(spec.name, func(t *testing.T) {

@@ -114,6 +114,7 @@ func (c *GeminiProvider) ToGenerateResponse(resp *openai.ChatCompletion) *Genera
 		ID:           resp.ID,
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		StopReason:   chatCompletionFinishReason(resp),
 		CreatedAt:    resp.Created,
 		Text:         ExtractChatCompletionText(resp),
 	}

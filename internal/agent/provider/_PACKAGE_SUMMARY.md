@@ -96,7 +96,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **`UserNoteAppender` (`user_note.go`, ADR 0x042):** every built-in adapter can add a user turn right after the tool results it just appended (`AppendUserNote`); a follow-up the person sends mid-turn (steering) goes in that way.
   Claude adds a user message (merged with the tool-result turn), OpenAI Responses a user item after the function outputs, the Chat Completions adapters a user message after the tool messages (the shape `ForceFinalResponse` already sends).
 - **`GenerateResponse`:** Normalized completion type from either provider.
-  Carries **`StopReason`** — the provider's own verbatim account of why generation ended (`end_turn`, `max_tokens`, `refusal`, `incomplete`, …), sourced from `Message.StopReason` on Anthropic and from `IncompleteDetails.Reason` (falling back to `Status`) on the Responses API, and from `finish_reason` on the Xiaomi Chat Completions adapter (`length` = truncated).
+  Carries **`StopReason`** — the provider's own verbatim account of why generation ended (`end_turn`, `max_tokens`, `refusal`, `incomplete`, …), sourced from `Message.StopReason` on Anthropic and from `IncompleteDetails.Reason` (falling back to `Status`) on the Responses API, and from `finish_reason` on every Chat Completions adapter (`length` = truncated).
   The agent's empty-turn guard reads it to surface a clearer truncation message.
   **`CreatedAt`** is the provider's Unix timestamp (the Chat Completions adapters copy `created`; Claude uses now).
   The agent writes the chat's `last_message_time` from it through `CreatedTime()`, which falls back to now when it is zero.

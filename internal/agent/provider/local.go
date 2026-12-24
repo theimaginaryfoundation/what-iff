@@ -110,6 +110,7 @@ func (a *LocalAdapter) toGenerateResponse(resp *openai.ChatCompletion) *Generate
 		Text:         ExtractChatCompletionText(resp),
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		StopReason:   chatCompletionFinishReason(resp),
 		CreatedAt:    resp.Created,
 	}
 }
