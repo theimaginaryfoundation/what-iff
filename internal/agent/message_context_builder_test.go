@@ -320,15 +320,16 @@ func TestMessageContextBuilder_LoadHistoryOverride_UsedAndNotReversed(t *testing
 	}, nil)
 	require.NoError(t, err)
 
-	msgs := b.loadHistoryMessages(ctx, uid, cid, &excl, 50, nil, "log")
+	msgs, err := b.loadHistoryMessages(ctx, uid, cid, &excl, 50, nil, "log")
+	require.NoError(t, err)
 	require.Equal(t, excl, gotExcl)
 	require.Len(t, msgs, 2)
 	require.Equal(t, "first", msgs[0].Message)
 	require.Equal(t, "second", msgs[1].Message)
 }
 
-// fetchRecentMessages is best-effort: a datastore error must not propagate,
-// it must surface as an empty slice so callers can keep composing context.
+// fetchRecentMessages is best-effort: a datastore error comes with an empty slice, so callers can
+// keep composing context, and as errHistoryUnread, so they don't take the chat for an empty one.
 func TestFetchRecentMessages_DatastoreErrorReturnsEmptySlice(t *testing.T) {
 	t.Parallel()
 
@@ -339,7 +340,28 @@ func TestFetchRecentMessages_DatastoreErrorReturnsEmptySlice(t *testing.T) {
 
 	// No sqlmock expectations are configured, so the underlying query fails
 	// immediately, exercising the error/best-effort-empty-slice branch.
-	msgs := b.fetchRecentMessages(context.Background(), uuid.New(), uuid.New(), nil, 10, models.ChatMessageFilters{}, "test")
+	msgs, err := b.fetchRecentMessages(context.Background(), uuid.New(), uuid.New(), nil, 10, models.ChatMessageFilters{}, "test")
+	require.ErrorIs(t, err, errHistoryUnread)
 	require.NotNil(t, msgs)
 	require.Empty(t, msgs)
+}
+
+// A turn whose history cannot be read is still answered, and says so, for the checkpoint check.
+func TestBuildTurn_ReportsUnreadHistory(t *testing.T) {
+	t.Parallel()
+	checkpointed := time.Now().Add(-time.Hour)
+	for name, lastCheckpoint := range map[string]*time.Time{"history": nil, "carry-over": &checkpointed} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ds, _, cleanup := newTestDatastore(t) // no expectations: every query fails
+			defer cleanup()
+			b, err := newMessageContextBuilder(ds, &telemetry.Telemetry{Logger: zap.NewNop()}, nil, nil, nil)
+			require.NoError(t, err)
+			chat := &models.Chat{ID: uuid.New(), LastCheckpointAt: lastCheckpoint}
+			mc, built, err := b.buildTurn(context.Background(), messageContextBuildRequest{UserID: uuid.New(), Chat: chat, UserPrompt: "now"})
+			require.NoError(t, err)
+			require.NotEmpty(t, mc.Segments)
+			require.True(t, built.historyUnread)
+		})
+	}
 }

@@ -246,7 +246,7 @@ A write that links a row to an id from a request checks first that the id is the
   `TouchJob` is the turn heartbeat (refreshes `updated_at`).
   `FinishTurnJobIfActive` finishes a turn job its worker left non-terminal, deciding from the row (complete when the caller saw its reply, the row has a `result_id`, or its status is past `inference_complete`; failed otherwise) with writes conditional on the job still being non-terminal, so it never overwrites a status another instance wrote.
 - **Checkpoint window:** `UpdateChatCheckpointStateAndClearResponseID` takes the `last_checkpoint_at` to store (the agent passes just after the checkpointed reply, #268; zero means now).
-  `ClaimChatCheckpoint` / `ReleaseChatCheckpoint` (`chat_checkpoint_claim.go`) take and drop `chats.checkpoint_started_at` with one conditional update each, so only one checkpoint runs per chat at a time across instances; a claim older than the stale bound is taken over.
+  `ClaimChatCheckpoint` / `ReleaseChatCheckpoint` (`chat_checkpoint_claim.go`) take and drop `chats.checkpoint_started_at` with one conditional update each, so only one checkpoint runs per chat at a time across instances; a claim older than the stale bound is taken over, and a claim fails when the chat's checkpoint count has moved since the caller read it.
   `FirstChatMessageSentAtSince` finds the earliest message in a chat since a time, leaving out given ids, so the agent can tell whether a message arrived mid-turn.
 - **Jobs that follow the user:** `toAgentJobModel` sets `EffectiveTimezone` to the owner's `current_timezone` for a job with `follow_user_timezone`, else the job's `timezone`.
   Every agent-job query loads the owner edge for this.

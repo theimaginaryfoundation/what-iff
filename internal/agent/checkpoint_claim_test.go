@@ -19,7 +19,7 @@ func TestClaimCheckpoint_SkipsWhileAnotherIsRunning(t *testing.T) {
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 0))
 
 	a := newTestAgent(ds)
-	release, ok := a.claimCheckpoint(context.Background(), uuid.New(), uuid.New(), checkpointDecision{Trigger: checkpointTriggerTurnCount})
+	release, ok := a.claimCheckpoint(context.Background(), uuid.New(), uuid.New(), 0, checkpointDecision{Trigger: checkpointTriggerTurnCount})
 	require.False(t, ok)
 	require.Nil(t, release)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -36,7 +36,7 @@ func TestClaimCheckpoint_RunsAndReleasesTheClaim(t *testing.T) {
 	a := newTestAgent(ds)
 	// The turn's context ending must not leave the claim behind.
 	ctx, cancel := context.WithCancel(context.Background())
-	release, ok := a.claimCheckpoint(ctx, uuid.New(), uuid.New(), checkpointDecision{})
+	release, ok := a.claimCheckpoint(ctx, uuid.New(), uuid.New(), 0, checkpointDecision{})
 	require.True(t, ok)
 	cancel()
 	release()
@@ -53,7 +53,7 @@ func TestClaimCheckpoint_SkipsWhenTheClaimFails(t *testing.T) {
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnError(errCoverageTestSentinel)
 
 	a := newTestAgent(ds)
-	_, ok := a.claimCheckpoint(context.Background(), uuid.New(), uuid.New(), checkpointDecision{})
+	_, ok := a.claimCheckpoint(context.Background(), uuid.New(), uuid.New(), 0, checkpointDecision{})
 	require.False(t, ok)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

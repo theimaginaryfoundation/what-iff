@@ -266,6 +266,8 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `finalizeChat` renames a new chat without writing `response_id`, so the rename never touches the response chain.
   While a queued turn waits it records `waiting_on: reply` on its job's progress, which the web client shows in place of the typing dots; it is cleared when the turn starts.
   Only one checkpoint runs per chat at a time: `claimCheckpoint` takes `chats.checkpoint_started_at` with one conditional update (`ClaimChatCheckpoint`) before the pass and releases it after (`ReleaseChatCheckpoint`).
+  The claim also fails when the chat's checkpoint count is no longer the one the turn loaded: another checkpoint covered these messages while the turn ran.
+  A turn that could not read its history or carry-over is still answered, but runs no checkpoint (`chatContext.historyUnread`), since the summary would leave those messages out.
   A turn whose end-of-turn check finds a checkpoint already running skips it (`whatiff.chat.checkpoints.skipped`) and carries on with the saved summary; the check runs again at the end of the next turn.
   A claim older than `checkpointClaimStaleAfter` (10m, twice the checkpoint budget) is taken over, so a worker that died mid-checkpoint does not stop the chat's checkpoints for good.
   The gate serializes turns within a chat only: the scratchpad belongs to the personality.
@@ -583,6 +585,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `chat_turn_gate_test.go` — turn gate on an in-memory `chatTurnStore` (`agentTestHooks.ChatTurnStore`): waits until the older turn has replied (a turn past `inference_complete` does not block), terminal/stale/newer/other-chat jobs don't block, heartbeats, timeout, cancel (context and job cancelled while queued), per-chat wake, job-order serialization, the waiting note, shutdown finishing, scheduled-run tickets (including ending one at its reply).
 - `thread_rehydration_seed_test.go` — memory seeding reads a long thread's newest part, and a panic in it leaves the thread ready.
 - `thread_rehydration_recovery_test.go` — a turn takes over a summary whose worker died; shutdown releases this process's summaries.
+- `checkpoint_due_test.go` — a due checkpoint is skipped when another finished meanwhile or the turn could not read its history.
 - `checkpoint_claim_test.go` — the per-chat checkpoint claim: skipped while another runs or when the claim fails, released even if the turn's context ended.
 - `checkpoint_window_test.go` — the post-checkpoint history window start (#268): after the reply, before the user message when another message arrived mid-turn, and the fallbacks.
 - `message_test.go`, `message_timezone_test.go` — attachment labels, memories, tool-call context, human-readable `[sys:…]` timezone stamps (weekday + local offset).
