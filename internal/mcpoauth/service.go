@@ -385,8 +385,14 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 	if strings.TrimSpace(tokenRes.RefreshToken) != "" {
 		set.RefreshToken = tokenRes.RefreshToken
 	}
-	if tokenRes.ExpiresIn > 0 {
-		expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
+	lifetime := time.Duration(tokenRes.ExpiresIn) * time.Second
+	if lifetime <= 0 && server.OAuthAccessTokenExpiresAt != nil && server.OAuthLastRefreshAt != nil {
+		// Some providers say how long a token lasts on the sign-in only. Assuming the same again keeps
+		// the refreshes ahead of the expiry.
+		lifetime = server.OAuthAccessTokenExpiresAt.Sub(*server.OAuthLastRefreshAt)
+	}
+	if lifetime > 0 {
+		expiresAt := now.Add(lifetime)
 		set.AccessTokenExpiresAt = &expiresAt
 	}
 	// The old refresh token may be spent, so the new tokens are saved even when the app is stopping.

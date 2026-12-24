@@ -103,6 +103,21 @@ func TestRefreshDueConnectors_SavesTheNewTokens(t *testing.T) {
 	}
 }
 
+func TestRefreshDueConnectors_AssumesTheLastLifetimeWhenNoneIsGiven(t *testing.T) {
+	tokenURL, _ := tokenServer(t, http.StatusOK, `{"access_token":"at"}`)
+	timed, untimed := dueConnector(tokenURL), dueConnector(tokenURL)
+	issued := time.Now().Add(-50 * time.Minute)
+	expires := issued.Add(time.Hour)
+	timed.OAuthLastRefreshAt, timed.OAuthAccessTokenExpiresAt = &issued, &expires
+	store := newRefreshStore(timed, untimed)
+
+	New(store, loopbackHTTPClient(), nil, Config{}).RefreshDueConnectors(context.Background(), time.Hour, 3)
+
+	require.NotNil(t, store.saved[timed.ID].AccessTokenExpiresAt)
+	assert.WithinDuration(t, time.Now().Add(time.Hour), *store.saved[timed.ID].AccessTokenExpiresAt, time.Minute)
+	assert.Nil(t, store.saved[untimed.ID].AccessTokenExpiresAt)
+}
+
 func TestRefreshDueConnectors_OnlyARefusalCountsAgainstTheSignIn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status  int

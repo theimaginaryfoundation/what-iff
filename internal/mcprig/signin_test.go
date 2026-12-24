@@ -147,6 +147,24 @@ func TestMessageSentJustAfterTheTokenRanOut(t *testing.T) {
 	}
 }
 
+// expires_in is optional, so a provider may leave it out of one answer and not of another. The expiry
+// of an earlier token must not make a new one look expired.
+func TestSignInWhoseTokenHasNoExpiry(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: time.Second})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	tracker.signIn()
+	r.eventually("the token to run out", func() bool { return time.Now().After(*tracker.saved().OAuthAccessTokenExpiresAt) })
+
+	auth.Set(func(o *mcptest.AuthOptions) { o.NoExpiresIn, o.TokenLifetime = true, time.Hour })
+	tracker.signIn()
+
+	assert.Nil(t, tracker.saved().OAuthAccessTokenExpiresAt)
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+}
+
 // A server can refuse every token of a sign-in, for example because the account was closed, while the
 // sign-in server goes on handing out new ones. One new token is worth a try; after that only the
 // person can help, and the connector has to say so instead of looking healthy between messages.

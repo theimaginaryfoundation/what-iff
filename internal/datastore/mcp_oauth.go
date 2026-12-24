@@ -219,8 +219,12 @@ func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpSer
 			upd = upd.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
 		}
 	}
-	if set.AccessTokenExpiresAt != nil {
+	switch {
+	case set.AccessTokenExpiresAt != nil:
 		upd = upd.SetOauthAccessTokenExpiresAt(set.AccessTokenExpiresAt.UTC())
+	case hasAccessToken:
+		// The old token's expiry says nothing about this one.
+		upd = upd.ClearOauthAccessTokenExpiresAt()
 	}
 	if set.RefreshTokenExpiresAt != nil {
 		upd = upd.SetOauthRefreshTokenExpiresAt(set.RefreshTokenExpiresAt.UTC())
