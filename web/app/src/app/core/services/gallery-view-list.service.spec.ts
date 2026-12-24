@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import type { MockedObject } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -203,7 +204,9 @@ describe('GalleryViewService list view and bulk actions', () => {
       service.refresh();
       service.selectAllShown();
       api.moveImages.mockImplementation(ids =>
-        ids.length === 3 ? throwError(() => ({ error: { error: 'Too many files in one move' } })) : of(ids.length),
+        ids.length === 3
+          ? throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'Too many files in one move' } }))
+          : of(ids.length),
       );
 
       const ok = await service.moveImages(

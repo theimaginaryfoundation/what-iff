@@ -27,6 +27,7 @@ import {
   writeGalleryLayout,
 } from '../../features/gallery/helpers/gallery-list.helpers';
 import { SelectionModel } from '../../shared/ui/helpers/selection-model';
+import { apiErrorMessage } from '../utils/api-error.helpers';
 import { chunk } from '../utils/chunk.helpers';
 
 export type GalleryAssociationFilterMode = 'all' | 'global' | 'personality';
@@ -462,7 +463,7 @@ export class GalleryViewService {
     }
     if (failed) {
       this.selection.setAll([...moved], false);
-      this.folderError.set(describeFolderError(failure, 'Could not move the images.'));
+      this.folderError.set(apiErrorMessage(failure, 'Could not move the images.'));
       return false;
     }
     this.clearSelection();
@@ -503,7 +504,7 @@ export class GalleryViewService {
     try {
       await firstValueFrom(this.galleryService.moveFolder(from, to));
     } catch (error) {
-      this.folderError.set(describeFolderError(error, 'Could not move the folder.'));
+      this.folderError.set(apiErrorMessage(error, 'Could not move the folder.'));
       return false;
     }
     const rewrite = (path: string) => (isWithinFolder(path, from) ? `${to}${path.slice(from.length)}`.replace(/^\//, '') : path);
@@ -605,10 +606,4 @@ function sameFilters(a: GalleryFilters, b: GalleryFilters): boolean {
 function hasPersonalityAssociation(image: FileAttachment): boolean {
   if (image.personality_id) return true;
   return (image.personalities ?? []).length > 0;
-}
-
-/** The server's message for a refused move (it says why), else a plain fallback. */
-function describeFolderError(error: unknown, fallback: string): string {
-  const message = (error as { error?: { error?: unknown } } | null)?.error?.error;
-  return typeof message === 'string' && message.trim() !== '' ? message : fallback;
 }

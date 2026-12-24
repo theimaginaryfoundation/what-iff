@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { FileAttachment, PendingFileAttachment } from '../../../core/models/file-attachment.model';
 import { FileAttachmentService } from '../../../core/services/file-attachment.service';
+import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 
@@ -261,7 +262,7 @@ export class PersonalityAttachmentsListComponent implements OnChanges {
       },
       error: err => {
         console.error('Failed to upload', err);
-        const message = err?.message ?? 'Upload failed';
+        const message = apiErrorMessage(err, 'Upload failed');
         this.pending.update(current =>
           current.map((p, i) => (i === pendingIndex ? { ...p, isUploading: false, uploadError: message } : p)),
         );

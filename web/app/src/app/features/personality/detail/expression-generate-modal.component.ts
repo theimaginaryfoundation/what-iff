@@ -35,6 +35,7 @@ import {
   isValidExpressionKey,
 } from '../helpers/expressions.helpers';
 import { ProviderKeysService } from '../../../core/services/provider-keys.service';
+import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-copy';
 
 /** One cell of the 3×3 generate grid. */
@@ -500,7 +501,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         },
         error: err => {
           this.uploading.set(false);
-          this.error.set(err?.error?.message ?? 'Failed to upload reference image.');
+          this.error.set(apiErrorMessage(err, 'Failed to upload reference image.'));
         },
       });
   }
@@ -538,11 +539,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         next: enqueued => this.pollJob(enqueued.job_id),
         error: err => {
           this.setGenerating(false);
-          this.error.set(
-            err?.status === 409
-              ? (err?.error?.message ?? 'Another image job is already running.')
-              : (err?.error?.message ?? err?.message ?? 'Generation failed.'),
-          );
+          this.error.set(apiErrorMessage(err, err?.status === 409 ? 'Another image job is already running.' : 'Generation failed.'));
         },
       });
   }
@@ -569,7 +566,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
-          if (job.status === 'failed') {
+          if (job.status === 'failed' || job.status === 'cancelled') {
             this.setGenerating(false);
             this.error.set(
               utilityRoleUnavailableMessage(job.error_code, 'simple', this.providerKeys.accountsSupplyKeys()) ??
@@ -590,7 +587,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         },
         error: err => {
           this.setGenerating(false);
-          this.error.set(err?.message ?? 'Generation failed.');
+          this.error.set(apiErrorMessage(err, 'Generation failed.'));
         },
       });
   }
@@ -652,7 +649,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         error: err => {
           this.saving.set(false);
           this.busyChange.emit(false);
-          this.error.set(err?.error?.message ?? err?.message ?? 'Failed to save expressions.');
+          this.error.set(apiErrorMessage(err, 'Failed to save expressions.'));
         },
       });
   }

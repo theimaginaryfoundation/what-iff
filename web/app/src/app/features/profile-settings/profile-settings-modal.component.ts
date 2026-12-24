@@ -35,6 +35,7 @@ import { ThemeMode, ThemeService } from '../../core/services/theme.service';
 import { TextSizeService } from '../../core/services/text-size.service';
 import { isTextSize } from '../../core/services/text-size.helpers';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { hasDefaultModel } from '../../core/utils/default-model';
 import { isConnectionGroup } from '../chat/helpers/model-picker.helpers';
 import { TIMEZONE_MAX_LENGTH, detectBrowserTimezone, listTimezones, timezoneValidator } from '../../core/utils/timezone.helpers';
@@ -302,7 +303,7 @@ export class ProfileSettingsModalComponent {
       await this.mirrorExternalProfile(firstName, lastName);
       this.message.set({ type: 'success', text: 'Profile updated.' });
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to update profile.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to update profile.') });
     } finally {
       this.loadingAction.set(false);
     }
@@ -330,7 +331,7 @@ export class ProfileSettingsModalComponent {
       this.passwordForm.reset();
       this.message.set({ type: 'success', text: 'Password updated.' });
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to update password.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to update password.') });
     } finally {
       this.loadingAction.set(false);
     }
@@ -372,7 +373,7 @@ export class ProfileSettingsModalComponent {
       this.themeMode.set(this.themeService.mode());
       this.profileForm.markAsPristine();
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to load profile settings.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to load profile settings.') });
     } finally {
       this.loadingProfile.set(false);
     }
@@ -428,7 +429,7 @@ export class ProfileSettingsModalComponent {
       this.preferences.set(updated);
       this.message.set({ type: 'success', text: successMessage });
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to update defaults.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to update defaults.') });
     } finally {
       this.loadingAction.set(false);
     }
@@ -476,10 +477,5 @@ export class ProfileSettingsModalComponent {
     } catch (error) {
       this.logger.error('Profile saved, but the identity provider name could not be updated', error);
     }
-  }
-
-  private getErrorMessage(error: unknown, fallback: string): string {
-    const err = error as { error?: { error?: string; message?: string }; message?: string };
-    return err?.error?.error || err?.error?.message || err?.message || fallback;
   }
 }
