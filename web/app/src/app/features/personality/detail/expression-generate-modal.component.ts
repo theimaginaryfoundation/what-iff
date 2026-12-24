@@ -15,7 +15,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AsyncPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { forkJoin, Observable, of, Subscription } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { catchError, map, switchMap, tap } from 'rxjs/operators';
 
 import { PersonalityExpression } from '../../../core/models/personality.model';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
@@ -35,6 +35,7 @@ import {
   isValidExpressionKey,
 } from '../helpers/expressions.helpers';
 import { ProviderKeysService } from '../../../core/services/provider-keys.service';
+import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-copy';
 
 /** One cell of the 3×3 generate grid. */
@@ -356,6 +357,8 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
   readonly dismiss = output<void>();
   /** Emitted with the full refreshed expression list after keepers are saved. */
   readonly saved = output<readonly PersonalityExpression[]>();
+  /** Emitted when only some keepers could be saved: the list with those in place. The modal stays open for the rest. */
+  readonly partlySaved = output<readonly PersonalityExpression[]>();
   /** True while a job runs or a save is in flight (host disables conflicting actions). */
   readonly busyChange = output<boolean>();
 
@@ -381,6 +384,8 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
 
   private referenceInitialized = false;
   private pollSub: Subscription | null = null;
+  /** Candidate images that are now a saved expression's image, so nothing here may delete them. */
+  private readonly assignedImageIds = new Set<string>();
 
   readonly busy = computed(() => this.generating() || this.saving());
   readonly keys = computed(() => this.cells().map(c => expressionKeyFromName(c.name)));
@@ -625,12 +630,20 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
     this.saving.set(true);
     this.busyChange.emit(true);
 
-    const upserts: Observable<unknown>[] = [];
+    // Each one reports its own outcome: a failed upsert does not undo the ones already stored.
+    const upserts: Observable<{ row: PersonalityExpression } | { error: unknown }>[] = [];
     const discards: string[] = [];
     cells.forEach((cell, i) => {
       if (!cell.imageId) return;
       if (cell.keep) {
-        upserts.push(this.personalityApi.upsertExpression(this.personalityId(), keys[i], { image_id: cell.imageId }));
+        const imageId = cell.imageId;
+        upserts.push(
+          this.personalityApi.upsertExpression(this.personalityId(), keys[i], { image_id: imageId }).pipe(
+            tap(() => this.assignedImageIds.add(imageId)),
+            map(row => ({ row })),
+            catchError(error => of({ error })),
+          ),
+        );
       } else {
         discards.push(cell.imageId);
       }
@@ -638,23 +651,35 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
 
     forkJoin(upserts)
       .pipe(
-        switchMap(() => this.personalityApi.listExpressions(this.personalityId())),
+        switchMap(outcomes => {
+          const stored = outcomes.flatMap(o => ('row' in o ? [o.row] : []));
+          const failure = outcomes.find(o => 'error' in o);
+          if (stored.length === 0) return of({ rows: null, failure });
+          return this.personalityApi.listExpressions(this.personalityId()).pipe(
+            // They are stored even when the list cannot be read again: show them over the list at hand.
+            catchError(() => of(this.withStored(stored))),
+            map(rows => ({ rows, failure })),
+          );
+        }),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe({
-        next: rows => {
-          for (const id of discards) this.deleteImageQuietly(id);
-          this.saving.set(false);
-          this.busyChange.emit(false);
-          this.reset();
-          this.saved.emit(rows);
-        },
-        error: err => {
-          this.saving.set(false);
-          this.busyChange.emit(false);
-          this.error.set(err?.error?.message ?? err?.message ?? 'Failed to save expressions.');
-        },
+      .subscribe(({ rows, failure }) => {
+        this.saving.set(false);
+        this.busyChange.emit(false);
+        if (failure) {
+          this.error.set(apiErrorMessage(failure.error, 'Failed to save expressions.'));
+          if (rows) this.partlySaved.emit(rows);
+          return;
+        }
+        for (const id of discards) this.deleteImageQuietly(id);
+        this.reset();
+        this.saved.emit(rows ?? []);
       });
+  }
+
+  private withStored(stored: readonly PersonalityExpression[]): PersonalityExpression[] {
+    const keys = new Set(stored.map(row => row.expression_key));
+    return [...this.existingExpressions().filter(row => !keys.has(row.expression_key)), ...stored];
   }
 
   discardAll(): void {
@@ -682,6 +707,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
   }
 
   private deleteImageQuietly(imageId: string): void {
+    if (this.assignedImageIds.has(imageId)) return;
     this.imageGallery
       .deleteImage(imageId)
       .pipe(

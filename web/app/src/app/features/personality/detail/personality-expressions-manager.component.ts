@@ -279,6 +279,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
       (dismiss)="isGenerateOpen.set(false)"
       (busyChange)="generateBusy.set($event)"
       (saved)="onGenerateSaved($event)"
+      (partlySaved)="expressionsChanged.emit($event)"
     />
 
     <ui-modal [open]="viewer() !== null" [labelledBy]="viewerLabelId" size="xl" (dismiss)="closeViewer()">

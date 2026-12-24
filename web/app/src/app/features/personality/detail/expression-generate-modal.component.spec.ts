@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Subject, of, throwError } from 'rxjs';
 
@@ -178,7 +178,7 @@ describe('ExpressionGenerateModalComponent', () => {
   });
 
   it('keeps candidates when save fails', () => {
-    personalityApi.upsertExpression.mockReturnValue(throwError(() => ({ error: { message: 'nope' } })));
+    personalityApi.upsertExpression.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'nope' } })));
     component.generate();
     poll$.next(completedJob(ids('a')));
     component.save();
@@ -223,6 +223,64 @@ describe('ExpressionGenerateModalComponent', () => {
     poll$.next(completedJob(ids('a')));
     fixture.destroy();
     expect(gallery.deleteImage).toHaveBeenCalledTimes(9);
+  });
+
+  describe('when only some of a save goes through', () => {
+    const existing: PersonalityExpression = {
+      expression_key: 'proud',
+      label: null,
+      image_id: 'old',
+      image_url: null,
+      created_at: '',
+      updated_at: '',
+    };
+
+    beforeEach(() => {
+      fixture.componentRef.setInput('existingExpressions', [existing]);
+      personalityApi.upsertExpression.mockImplementation((_p: string, key: string, req: { image_id: string }) =>
+        key === KEYS[4] ? throwError(() => new Error('net down')) : of({ ...existing, expression_key: key, image_id: req.image_id }),
+      );
+      component.generate();
+      poll$.next(completedJob(ids('a')));
+    });
+
+    it('never deletes an image that is now an expression', () => {
+      component.save();
+      expect(component.error()).toBe('net down');
+      component.discardAll();
+      expect(gallery.deleteImage.mock.calls.map(c => c[0])).toEqual(['a-4']);
+    });
+
+    it('leaves the saved ones alone when the page is left', () => {
+      component.save();
+      fixture.destroy();
+      expect(gallery.deleteImage.mock.calls.map(c => c[0])).toEqual(['a-4']);
+    });
+
+    it('hands the saved ones to the page and stays open', () => {
+      const saved = vi.fn();
+      const partly = vi.fn();
+      component.saved.subscribe(saved);
+      component.partlySaved.subscribe(partly);
+      personalityApi.listExpressions.mockReturnValue(of([existing]));
+      component.save();
+      expect(partly).toHaveBeenCalledWith([existing]);
+      expect(saved).not.toHaveBeenCalled();
+      expect(component.saving()).toBe(false);
+    });
+  });
+
+  it('counts as saved when only reading the list back fails', () => {
+    const saved = vi.fn();
+    component.saved.subscribe(saved);
+    personalityApi.listExpressions.mockReturnValue(throwError(() => new Error('net down')));
+    component.generate();
+    poll$.next(completedJob(ids('a')));
+    component.save();
+    expect(saved.mock.calls[0][0]).toHaveLength(9);
+    expect(component.error()).toBeNull();
+    fixture.destroy();
+    expect(gallery.deleteImage).not.toHaveBeenCalled();
   });
 
   // --- Additional coverage ---
