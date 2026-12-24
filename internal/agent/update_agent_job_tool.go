@@ -22,6 +22,7 @@ import (
 // satisfies it. Every call is scoped to the owner, so a job id that is not theirs is not found.
 type agentJobUpdateStore interface {
 	jobThreadChats
+	jobSkills
 	GetAgentJob(ctx context.Context, userID, id uuid.UUID) (*models.AgentJob, error)
 	UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUID, title *string) (*models.AgentJob, error)
 	UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error)
@@ -190,12 +191,8 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	}
 	var skillIDs []uuid.UUID
 	if a.SkillIDs != nil {
-		for _, raw := range *a.SkillIDs {
-			id, err := uuid.Parse(strings.TrimSpace(raw))
-			if err != nil {
-				return fail(fmt.Sprintf("%q is not a skill id; use list (kind=\"skills\")", raw))
-			}
-			skillIDs = append(skillIDs, id)
+		if skillIDs, err = resolveJobSkills(ctx, u.store, userID, *a.SkillIDs); err != nil {
+			return fail(err.Error())
 		}
 	}
 	var preview *models.AgentJobSchedulePreview
@@ -338,31 +335,27 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	return marshalUpdateAgentJobToolResult(res)
 }
 
-// replaceSkills makes the job's attached skills exactly want: it detaches the ones not wanted and
-// attaches the new ones, leaving those in both alone.
+// replaceSkills makes the job's attached skills exactly want, whose ids are checked and distinct: it
+// attaches the new ones, then detaches the ones not wanted, leaving those in both alone. In that
+// order a write that fails leaves the job with a skill too many rather than without one it had.
 func (u *agentJobUpdater) replaceSkills(ctx context.Context, userID, jobID uuid.UUID, have []*models.Ritual, want []uuid.UUID) error {
-	wanted := make(map[uuid.UUID]bool, len(want))
-	for _, id := range want {
-		wanted[id] = true
-	}
 	attached := make(map[uuid.UUID]bool, len(have))
 	for _, r := range have {
-		if r == nil {
-			continue
-		}
-		attached[r.ID] = true
-		if !wanted[r.ID] {
-			if err := u.store.RemoveAgentJobRitual(ctx, userID, jobID, r.ID); err != nil {
-				return err
-			}
+		if r != nil {
+			attached[r.ID] = true
 		}
 	}
 	for _, id := range want {
 		if attached[id] {
+			delete(attached, id)
 			continue
 		}
-		attached[id] = true // a skill listed twice is attached once
 		if err := u.store.AddAgentJobRitual(ctx, userID, jobID, id); err != nil {
+			return err
+		}
+	}
+	for id := range attached {
+		if err := u.store.RemoveAgentJobRitual(ctx, userID, jobID, id); err != nil {
 			return err
 		}
 	}

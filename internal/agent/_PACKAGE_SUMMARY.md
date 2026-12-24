@@ -511,6 +511,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   `create_agent_job` and `update_agent_job` are neither offered nor accepted in a sandboxed chat (the job would run in a chat that is not sandboxed).
   Both take a `thread_id` (`resolveJobThread`): `"current"`, the id of one of the owner's conversations that is not sandboxed, or `"new"` for a dedicated thread made on the next run.
   `update_agent_job` is a patch (only the fields passed change: title, prompt, schedule, model, thread, skills, active/paused, parameters, parameter values, follow_user_timezone); every argument is checked before anything is written, and the result shows the job as it now stands.
+  Both tools refuse a skill id that is not one of the user's (`resolveJobSkills`), so a job is never made or left without a skill it was asked to have; a skill that then can't be attached to a new job is reported in `skills_not_attached`.
   Both job tools take job parameters (ADR 0x044, `agentjob_params_tool.go`): `parameters` (definitions; replaces them on update) and `parameter_values` as a list of `{name, value | items}`, since strict tool schemas can't describe a name-keyed object.
   On update, values merge over the stored ones and an empty one clears it; the prompt, definitions and values are written in one `UpdateAgentJobParameters` call.
   A result for a job still missing values carries `missing_parameters` and a note asking the model to get them from the user.
