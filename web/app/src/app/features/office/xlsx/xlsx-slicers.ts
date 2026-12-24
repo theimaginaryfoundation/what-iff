@@ -369,12 +369,12 @@ function relsXml(rels: Relationship[]): string {
 
 function addExtensions(xml: string, rootName: string, exts: string): string {
   if (!exts) return xml;
-  if (/<extLst\b[^>]*\/>/.test(xml)) return xml.replace(/<extLst\b[^>]*\/>/, `<extLst>${exts}</extLst>`);
+  if (/<extLst\b[^>]*\/>/.test(xml)) return xml.replace(/<extLst\b[^>]*\/>/, () => `<extLst>${exts}</extLst>`);
   if (/<\/extLst>\s*<\/[^>]*$/.test(xml) || xml.includes('</extLst>')) {
     const at = xml.lastIndexOf('</extLst>');
     return `${xml.slice(0, at)}${exts}${xml.slice(at)}`;
   }
-  return xml.replace(`</${rootName}>`, `<extLst>${exts}</extLst></${rootName}>`);
+  return xml.replace(`</${rootName}>`, () => `<extLst>${exts}</extLst></${rootName}>`);
 }
 
 /** Elements of a worksheet that follow `<drawing>`. */

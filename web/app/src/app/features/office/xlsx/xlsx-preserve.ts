@@ -480,8 +480,8 @@ export async function injectPreservedParts(bytes: Uint8Array, preserved: Preserv
     }
     if (entry.exts.length) {
       const extXml = entry.exts.join('');
-      if (/<extLst\b[^>]*\/>/.test(sheetXml)) sheetXml = sheetXml.replace(/<extLst\b[^>]*\/>/, `<extLst>${extXml}</extLst>`);
-      else if (/<\/extLst>/.test(sheetXml)) sheetXml = sheetXml.replace('</extLst>', `${extXml}</extLst>`);
+      if (/<extLst\b[^>]*\/>/.test(sheetXml)) sheetXml = sheetXml.replace(/<extLst\b[^>]*\/>/, () => `<extLst>${extXml}</extLst>`);
+      else if (/<\/extLst>/.test(sheetXml)) sheetXml = sheetXml.replace('</extLst>', () => `${extXml}</extLst>`);
       else sheetXml = insertBefore(sheetXml, `<extLst>${extXml}</extLst>`, []);
     }
     if (!/xmlns:r=/.test(sheetXml.slice(0, 800))) sheetXml = sheetXml.replace('<worksheet ', `<worksheet xmlns:r="${NS.r}" `);
@@ -538,7 +538,7 @@ export async function injectPreservedParts(bytes: Uint8Array, preserved: Preserv
   const overrides = Object.entries(preserved.parts)
     .map(([path, part]) => `<Override PartName="/${rename.get(path)}" ContentType="${part.contentType}"/>`)
     .join('');
-  ct = ct.replace('</Types>', `${overrides}</Types>`);
+  ct = ct.replace('</Types>', () => `${overrides}</Types>`);
   if (preserved.vbaProject) ct = ct.replace(`ContentType="${CT_WORKBOOK}"`, `ContentType="${CT_WORKBOOK_MACRO}"`);
   pkg.put('[Content_Types].xml', ct);
   return pkg.save(preserved.vbaProject ? XLSM_MIME : XLSX_MIME);
