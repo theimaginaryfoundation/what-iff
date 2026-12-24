@@ -2,6 +2,7 @@ package relaykit
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -119,6 +120,7 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 		}
 		t.newest, t.told, t.from = at, t.told || wasTold, append(t.from, l)
 	}
+	var ended []*turn
 	for _, t := range turns {
 		select {
 		case <-until:
@@ -133,13 +135,27 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 		if !ok {
 			return
 		}
-		reply, ended, job := r.outcome(work, t.id, t.newest)
+		reply, over, job := r.outcome(work, t.id, t.newest)
 		switch {
 		case reply != nil && !t.told: // else someone would get the notice and the reply
 			posted[*t.id] = r.Post(work, t.from, job, *reply)
-		case ended:
-			r.Tell(work, t.from, told)
+		case over:
+			ended = append(ended, t)
 		}
+		end()
+	}
+	// Newest first: someone with several gets one notice, under the newest (Told).
+	for _, t := range slices.Backward(ended) {
+		select {
+		case <-until:
+			return
+		default:
+		}
+		work, end, ok := r.Stopping.Begin(ctx)
+		if !ok {
+			return
+		}
+		r.Tell(work, t.from, told)
 		end()
 	}
 }

@@ -279,6 +279,29 @@ func TestRecoveryPostsTellsOrLeavesAloneByHowTheTurnEnded(t *testing.T) {
 	}
 }
 
+// Someone with a message in each of two ended turns is told once, so the newer turn comes first.
+func TestRecoveryTellsTheNewestTurnFirst(t *testing.T) {
+	at, first, second := time.Now().Add(-time.Hour), uuid.New(), uuid.New()
+	until := make(chan struct{})
+	var order []string
+	Recovery[leftover]{
+		Unanswered: func(context.Context, time.Time) ([]leftover, error) {
+			return []leftover{{"one", &first, at}, {"two", &second, at.Add(time.Minute)}, {"three", nil, at.Add(2 * time.Minute)}}, nil
+		},
+		Of: func(l leftover) (*uuid.UUID, time.Time, bool) { return l.turn, l.at, false },
+		Job: func(context.Context, uuid.UUID) (*models.Job, error) {
+			return &models.Job{Status: models.JobStatusFailed}, nil
+		},
+		Tell: func(_ context.Context, from []leftover, _ *Told) {
+			if order = append(order, from[0].name); len(order) == 3 {
+				close(until)
+			}
+		},
+		Stopping: &Stopping{}, Logger: zap.NewNop(), RecoveryTiming: RecoveryTiming{Every: time.Hour, Stale: time.Minute},
+	}.Run(t.Context(), until)
+	assert.Equal(t, []string{"three", "two", "one"}, order)
+}
+
 func TestRecoveryTakesATurnsMessagesTogetherAndEnds(t *testing.T) {
 	at, turn, reply := time.Now().Add(-time.Hour), uuid.New(), uuid.New()
 	var posts [][]leftover
