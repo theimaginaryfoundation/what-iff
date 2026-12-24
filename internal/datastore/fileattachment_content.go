@@ -101,16 +101,25 @@ func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, ol
 	return true, nil
 }
 
-// FileAttachmentIDsAtKey returns the user's rows stored at s3Key: a file and the chat copies that
+// FileAttachmentsAtKey returns the user's rows stored at s3Key: a file and the chat copies that
 // share its object. Context-only rows are left out, as they are from a save.
-func (d *Datastore) FileAttachmentIDsAtKey(ctx context.Context, userID uuid.UUID, s3Key string) ([]uuid.UUID, error) {
-	return d.dbClient.FileAttachment.Query().
+func (d *Datastore) FileAttachmentsAtKey(ctx context.Context, userID uuid.UUID, s3Key string) ([]*models.FileAttachment, error) {
+	rows, err := d.dbClient.FileAttachment.Query().
 		Where(
 			entfileattachment.HasOwnerWith(user.ID(userID)),
 			entfileattachment.S3Key(s3Key),
 			entfileattachment.ContextOnly(false),
 		).
-		IDs(ctx)
+		WithOwner().
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*models.FileAttachment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toFileAttachmentModel(r))
+	}
+	return out, nil
 }
 
 func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts SwapFileObjectOptions) *ent.FileAttachmentUpdate {

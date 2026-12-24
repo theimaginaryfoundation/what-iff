@@ -165,15 +165,27 @@ func (p *FileChunkPipeline) ProcessAndStore(ctx context.Context, fileAttachmentI
 }
 
 // Reindex is ProcessAndStore for a file whose content was saved over: content, stored at s3Key,
-// replaces whatever is indexed. It stores nothing when the file has moved on to another version
-// by the time the embeddings are ready.
-func (p *FileChunkPipeline) Reindex(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string, content []byte, fileName string, contentType string) error {
-	return p.process(ctx, fileAttachmentID, content, fileName, contentType, func(chunks []datastore.FileChunkInput) error {
-		stored, err := p.ds.ReplaceFileChunks(ctx, fileAttachmentID, s3Key, chunks)
-		if err == nil && !stored {
+// replaces whatever is indexed. fileAttachmentIDs (at least one) are the file's rows, which each
+// keep their own chunks; the content is embedded once for all of them. It stores nothing for a row
+// that has moved on to another version by the time the embeddings are ready.
+func (p *FileChunkPipeline) Reindex(ctx context.Context, fileAttachmentIDs []uuid.UUID, s3Key string, content []byte, fileName string, contentType string) error {
+	if len(fileAttachmentIDs) == 0 {
+		return nil
+	}
+	return p.process(ctx, fileAttachmentIDs[0], content, fileName, contentType, func(chunks []datastore.FileChunkInput) error {
+		var errs []error
+		anyStored := false
+		for _, id := range fileAttachmentIDs {
+			stored, err := p.ds.ReplaceFileChunks(ctx, id, s3Key, chunks)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("file attachment %s: %w", id, err))
+			}
+			anyStored = anyStored || stored
+		}
+		if len(errs) == 0 && !anyStored {
 			return errSuperseded
 		}
-		return err
+		return errors.Join(errs...)
 	})
 }
 

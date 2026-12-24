@@ -108,7 +108,7 @@ func (s stubStore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, old
 	return false, errors.New("swap not stubbed")
 }
 
-func (s stubStore) FileAttachmentIDsAtKey(context.Context, uuid.UUID, string) ([]uuid.UUID, error) {
+func (s stubStore) FileAttachmentsAtKey(context.Context, uuid.UUID, string) ([]*models.FileAttachment, error) {
 	return nil, nil
 }
 

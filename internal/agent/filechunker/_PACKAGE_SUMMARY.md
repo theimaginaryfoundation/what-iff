@@ -15,6 +15,7 @@
   A document that cannot be read fails with the reason and keeps no chunk status, so the read tools try it themselves and tell the model why.
 - **`ProcessAndStore`** indexes a new upload, and leaves a file that already has a `chunk_status` alone.
 - **`Reindex`** indexes a version saved over the old one (`internal/filesave`): it replaces the chunks (`datastore.ReplaceFileChunks`), or stores nothing when the file has a newer version by then.
+  It takes every row of the file that search covers and embeds the content once for all of them.
 
 ## Dependencies
 

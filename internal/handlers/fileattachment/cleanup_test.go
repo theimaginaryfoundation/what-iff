@@ -100,7 +100,7 @@ func (m *memRows) SwapFileObject(context.Context, uuid.UUID, uuid.UUID, string, 
 	return false, errors.New("not used here")
 }
 
-func (m *memRows) FileAttachmentIDsAtKey(context.Context, uuid.UUID, string) ([]uuid.UUID, error) {
+func (m *memRows) FileAttachmentsAtKey(context.Context, uuid.UUID, string) ([]*models.FileAttachment, error) {
 	return nil, nil
 }
 

@@ -56,14 +56,15 @@ func (f *fakeStore) SwapFileObject(_ context.Context, userID, id uuid.UUID, oldK
 	return true, nil
 }
 
-func (f *fakeStore) FileAttachmentIDsAtKey(_ context.Context, userID uuid.UUID, s3Key string) ([]uuid.UUID, error) {
-	var ids []uuid.UUID
-	for id, row := range f.rows {
+func (f *fakeStore) FileAttachmentsAtKey(_ context.Context, userID uuid.UUID, s3Key string) ([]*models.FileAttachment, error) {
+	var rows []*models.FileAttachment
+	for _, row := range f.rows {
 		if row.UserID == userID && row.S3Key == s3Key && !row.ContextOnly {
-			ids = append(ids, id)
+			cp := *row
+			rows = append(rows, &cp)
 		}
 	}
-	return ids, nil
+	return rows, nil
 }
 
 func (f *fakeStore) ClearFileChunks(_ context.Context, id uuid.UUID, s3Key string) (bool, error) {
@@ -111,11 +112,15 @@ func (f *fakeFiles) DeleteFile(_ context.Context, key string) error {
 	return nil
 }
 
-type fakeChunker struct{ calls, keys []string }
+type fakeChunker struct {
+	calls, keys []string
+	ids         [][]uuid.UUID
+}
 
-func (c *fakeChunker) Reindex(_ context.Context, _ uuid.UUID, s3Key string, content []byte, name, _ string) error {
+func (c *fakeChunker) Reindex(_ context.Context, ids []uuid.UUID, s3Key string, content []byte, name, _ string) error {
 	c.calls = append(c.calls, name+"="+string(content))
 	c.keys = append(c.keys, s3Key)
+	c.ids = append(c.ids, ids)
 	return nil
 }
 
@@ -234,6 +239,42 @@ func TestReplace_IndexesADocumentThatNeverWas(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.Equal(t, []string{"lease.docx=v2"}, ch.calls)
+}
+
+// Chunks belong to a row, and a chat copy usually has none: saving through the copy has to update
+// the original's, or search keeps finding the text that was saved over.
+func TestReplace_ThroughACopyReindexesTheOriginal(t *testing.T) {
+	userID := uuid.New()
+	original := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "notes.md", FileType: "text/markdown", S3Key: "k0", ChunkStatus: "chunked"}
+	chatCopy := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "notes.md", FileType: "text/markdown", S3Key: "k0", OriginalID: &original.ID}
+	s, st, _, ch := newService(t, original, chatCopy)
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: chatCopy.ID, Content: []byte("v2")})
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{original.ID}, st.cleared)
+	require.Equal(t, []string{"notes.md=v2"}, ch.calls)
+	require.Equal(t, [][]uuid.UUID{{original.ID}}, ch.ids, "a copy that was never indexed stays out of search")
+
+	// Rows that both have chunks are updated together.
+	chatCopy.ChunkStatus = "chunked"
+	_, err = s.Replace(context.Background(), userID, Request{ID: original.ID, Content: []byte("v3")})
+	require.NoError(t, err)
+	require.Len(t, ch.calls, 2, "the content is embedded once for both")
+	require.ElementsMatch(t, []uuid.UUID{original.ID, chatCopy.ID}, ch.ids[1])
+}
+
+// An upload has no chunk status until its background indexing ends. A save before that marks the
+// row, which makes the upload's run leave it alone, and indexes the saved text.
+func TestReplace_BeforeTheUploadIsIndexedIndexesTheSavedText(t *testing.T) {
+	userID := uuid.New()
+	row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "a.md", FileType: "text/markdown", S3Key: "k0"}
+	s, st, _, ch := newService(t, row)
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte("v2")})
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{row.ID}, st.cleared)
+	require.Equal(t, "pending", row.ChunkStatus)
+	require.Equal(t, []string{"a.md=v2"}, ch.calls)
 }
 
 // The background runs of quick saves may start in any order: only the newest content is indexed,
