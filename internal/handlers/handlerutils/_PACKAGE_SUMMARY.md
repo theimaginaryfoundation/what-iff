@@ -21,6 +21,7 @@
   `TriggerAsyncFileChunking` runs its embeddings as the attachment's owner (`apicontext.WithUserID`), so they use that account's provider key after the request has ended.
   Callers must not count uploads themselves.
   A caller that turns a processed upload away calls `AbandonFileAttachmentUpload`, which counts the failure and removes the temp file.
+- **`download.go`:** `SetAttachmentHeaders` names and types a download; every handler that sends a file uses it, so a name with accents or emoji arrives intact (`filename*`) and older clients still find a plain `filename="…"`.
 - **`httpresponse.go`:** The response helpers every handler writes through — `RespondWithJSON`, `RespondWithHTML`, `RespondWithNoContent`, and `RespondWithError` (`RespondWithErrorDetails` adds the envelope's structured `details`).
   The last takes a code as its fourth argument: either a specific code from the models taxonomy, or `CodeNotSet` where none has been assigned yet, in which case the helper fills in the generic code for the status.
   A blank or whitespace-only code is treated as `CodeNotSet`.

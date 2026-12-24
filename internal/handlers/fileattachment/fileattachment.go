@@ -214,8 +214,7 @@ func (h *Handler) GetFileAttachmentContent(w http.ResponseWriter, r *http.Reques
 		filename = attachment.ID.String()
 	}
 
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	handlerutils.SetAttachmentHeaders(w, filename, contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
