@@ -416,7 +416,7 @@ func (a *Agent) recordSpeech(ctx context.Context, d metering.Decision, userID, c
 	if chatID != uuid.Nil {
 		u.ChatID = chatID.String()
 	}
-	a.meter.Record(ctx, d, u)
+	a.meter.Record(context.WithoutCancel(ctx), d, u)
 }
 
 // speechFailureCode is the stable code a failed track carries.

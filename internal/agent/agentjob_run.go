@@ -426,6 +426,13 @@ func (a *Agent) handleEphemeralPrompt(
 	// reaches the run.
 	releaseStop()
 	ephemeralUserMessage.Tokens = resp.InputTokens
+	if !opts.skipUsageRecording {
+		a.recordTurnUsage(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, actionType, qd)
+	}
+	// A tracked job (an async webhook) stays stoppable until it ends, so the writes that record its
+	// saved reply are kept off the context a Stop cancels.
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
+	defer cancelSave()
 
 	// Update chat metadata for thread continuity + sorting.
 	chatCtx.chat.ResponseID = &resp.ID
@@ -434,7 +441,7 @@ func (a *Agent) handleEphemeralPrompt(
 
 	// Persist only thread continuity: chatCtx.chat carries this job's model/personality overrides
 	// and the turn-start copy of everything else, none of which may be written back (#347).
-	if err := a.ds.UpdateChatContinuity(ctx, userID, chatCtx.chat.ID, resp.ID, &lastMessageTime); err != nil {
+	if err := a.ds.UpdateChatContinuity(saveCtx, userID, chatCtx.chat.ID, resp.ID, &lastMessageTime); err != nil {
 		return nil, fmt.Errorf("failed to update chat metadata: %w", err)
 	}
 
@@ -445,20 +452,20 @@ func (a *Agent) handleEphemeralPrompt(
 	// draft tool calls) so a client following the ticket fetches the reply as it does a user turn's.
 	if trackingJob == nil {
 		if ticket != nil && a.ds != nil {
-			if err := a.advanceJobInferenceComplete(ctx, ticket, agentMessage.ID); err != nil {
+			if err := a.advanceJobInferenceComplete(saveCtx, ticket, agentMessage.ID); err != nil {
 				a.logger.Warn("failed to record the reply on the turn ticket", zap.String("job_id", ticket.ID.String()), zap.Error(err))
 			}
 		}
 		endTurn(nil)
 	}
-	if err := a.advanceJobInferenceComplete(ctx, trackingJob, agentMessage.ID); err != nil {
+	if err := a.advanceJobInferenceComplete(saveCtx, trackingJob, agentMessage.ID); err != nil {
 		return nil, fmt.Errorf("failed to advance agent job after inference: %w", err)
 	}
 
 	exprErr := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage)
 
 	donePostProcess := a.timeTurnStage(ctx, turnStagePostProcess)
-	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext, actionType, qd, opts.skipUsageRecording)
+	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext)
 	donePostProcess()
 
 	if exprErr != nil {

@@ -485,6 +485,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   metering implementation may be linked to enforce usage limits and record
   usage, while builds without one fall back to `metering.NoopMeter` (allow
   all, record nothing). See `internal/metering`.
+  `recordTurnUsage` charges a finished turn as soon as its reply is saved, before the expression pick, naming and checkpoint.
+  Every `Record` runs on a context that Stop or a closed request does not cancel, so work already done is always charged.
 - **Replayed memory lines (`memory_replay_filter.go`, ADR 0x036):** memory lines persisted on earlier turns are re-checked before an ordinary chat replays them, and one whose memory is no longer active (archived by an agent, the user or a merge) is dropped (`ActiveMemoryIDs`, one query, only when persisted memory ids exist).
   Lines without an id are kept, and a failed lookup keeps the replay as it was.
   A sandboxed chat uses its own, stricter re-check (`persistedMemoryFilter`).
@@ -558,6 +560,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `agent_hooks.go` — `agentTestHooks` groups test-only seams (memory/history overrides, image vendor preference).
   `assertNoTestHooksInProduction` runs under `NewAgent`, `handleUserMessage`, and `HandleAgentJobPrompt` when not inside `go test`.
 - `agentloop_test.go` — tool loop and adapter append behavior.
+- `turn_metering_test.go` — whole turns on the mock model against a recording meter: chat, scheduled, webhook and welcome turns, refused quota, a Stop once the reply is saved, and sub-agent charges.
 - `turn_settings_test.go` — turn-setting resolution (job → mode → thread, effort mapped to the model, the local-backend downgrade), the thread's active mode for ephemeral runs, and the metering helpers.
 - `connection_models_test.go` — over in-memory SQLite: an account's connection models found by name and ID, another account's never (mutation-checked); sub-agents on an OpenAI-compatible connection sending its key, or none, and never the deployment's environment key, and on an Anthropic-compatible one going through the Messages API; turned-off and foreign models refused; a job's model resolved, turned off, gone, or a retired catalog model; and a chat without a model running on the account's default, or on nothing when there is none.
 - `subagent_effort_test.go` — sub-agents inheriting the turn's effort on Qwen, Anthropic and z.ai, and sending nothing without one.
