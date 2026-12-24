@@ -159,6 +159,9 @@ func (s *Server) setupRoutes() {
 	if err != nil {
 		s.logger.Fatal("failed to configure token encryption", zap.Error(err))
 	}
+	if s.config.ProviderConnectionsPublicOnlyErr != nil {
+		s.logger.Fatal("invalid PROVIDER_CONNECTIONS_PUBLIC_ONLY", zap.Error(s.config.ProviderConnectionsPublicOnlyErr))
+	}
 	if s.config.SignupPolicyErr != nil {
 		s.logger.Fatal("invalid SIGNUP_ALLOWED_DOMAINS", zap.Error(s.config.SignupPolicyErr))
 	}
