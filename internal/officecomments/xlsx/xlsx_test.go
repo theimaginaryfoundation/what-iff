@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/officecomments"
+	"github.com/theimaginaryfoundation/what-iff/internal/officecomments/officecommentstest"
 )
 
 func TestList(t *testing.T) {
@@ -390,5 +391,52 @@ func TestABrokenPartFailsTheChangeRatherThanBeingWrittenOver(t *testing.T) {
 		if _, err := New().List(data); !errors.Is(err, c.want) {
 			t.Errorf("%s: list: %v", c.name, err)
 		}
+	}
+}
+
+// The part with a sheet's notes can be empty, or written by another program.
+func TestNotesPartsWrittenAnotherWay(t *testing.T) {
+	const (
+		main = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+		mc   = `"http://schemas.openxmlformats.org/markup-compatibility/2006"`
+		xr   = `"http://schemas.microsoft.com/office/spreadsheetml/2014/revision"`
+	)
+	single := func(s string) string { return strings.ReplaceAll(s, `"`, `'`) }
+	for name, body := range map[string]string{
+		"an empty root":            `<comments ` + main + `/>`,
+		"an empty root, declared":  `<comments ` + main + ` xmlns:mc=` + mc + ` mc:Ignorable="xr" xmlns:xr=` + xr + `/>`,
+		"no lists":                 `<comments ` + main + `></comments>`,
+		"empty lists":              `<comments ` + main + `><authors/><commentList/></comments>`,
+		"authors only":             `<comments ` + main + `><authors/></comments>`,
+		"single quotes":            single(`<comments ` + main + ` xmlns:mc=` + mc + ` mc:Ignorable="xr" xmlns:xr=` + xr + `/>`),
+		"other names ignored":      single(`<comments ` + main + ` xmlns:mc=` + mc + ` xmlns:x14="u" mc:Ignorable = "x14"/>`),
+		"compatibility, unused":    single(`<comments ` + main + ` xmlns:mc=` + mc + `><authors/></comments>`),
+		"its own prefixes":         `<m:comments xmlns:m="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:c=` + mc + ` xmlns:c14="u" c:Ignorable="c14"/>`,
+		"prefixes meaning another": `<comments ` + main + ` xmlns:mc="urn:1" xmlns:xr="urn:2"/>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			entries := commentedBook()
+			for i := range entries {
+				if entries[i].name == "xl/comments1.xml" {
+					entries[i].body = body
+				}
+			}
+			out, err := New().Reply(build(t, entries), tID1, officecomments.Comment{AuthorName: "Ann B", CreatedAt: when, Text: "New"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := officecommentstest.WellFormed(out); err != nil {
+				files, _ := parts(t, out)
+				t.Fatalf("%v\n%s", err, files["xl/comments1.xml"])
+			}
+			files, _ := parts(t, out)
+			root, err := scan([]byte(files["xl/comments1.xml"]), 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a, c := root.kid("authors"), root.kid("commentList"); a == nil || c == nil || a.start > c.start || len(a.kids("author")) != 1 || len(c.kids("comment")) != 1 {
+				t.Fatalf("%s", files["xl/comments1.xml"])
+			}
+		})
 	}
 }

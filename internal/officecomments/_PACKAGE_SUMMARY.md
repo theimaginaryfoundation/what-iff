@@ -11,7 +11,10 @@ Each format works on the file's bytes, writes what the browser writes, and leave
   `limits.go`: `Budget` reads zip entries within `MaxPartBytes` each and `MaxReadBytes` together, `MaxXMLDepth` caps nesting (`ErrTooLarge`), and `XMLText` drops the characters XML cannot hold, which every format's escaper applies.
   `Budget.ReadLarge` reads a part past `MaxPartBytes` within the total (an xlsx worksheet a note is linked from); `NotOffice` keeps a depth refusal `ErrTooLarge`.
   The pptx and xlsx packages record the first part they could not read or parse and fail the change on it (`pkg.err`), never taking it for a missing part; pptx caches the parts it read.
-  `officecommentstest.WellFormed` checks a package's parts with a strict parser, for the formats' tests.
+  `xmlcheck.go`: every part a change wrote is checked before the file is returned (`CheckChanged`), so a part Office would refuse is an error rather than the file's next version.
+  `CheckXML` also refuses what `encoding/xml` lets through: a second root element, text outside the root, an attribute written twice, and an undeclared prefix.
+  `TagAttrs` finds the attributes of a start tag as written, whichever quotes they use.
+  `officecommentstest.WellFormed` runs `CheckXML` on all of a package's parts, for the formats' tests.
 - **`docx`** — Word comments: comments.xml with commentsExtended, commentsIds, commentsExtensible and people.xml.
   Thread and comment ids are Word's durable ids, as the browser reads them.
   Add places a thread on quoted text in the body, splitting runs at its ends and writing the range markers and reference as the browser does.
@@ -42,5 +45,5 @@ Each format works on the file's bytes, writes what the browser writes, and leave
 ## Testing
 
 - Each format builds small packages in its tests: listing what the browser writes, Add, Reply and Resolve round trips, refusals, an agent author surviving, and untouched entries byte-identical.
-- Hostile input: control characters in comments and names (output checked with a strict parser), parts nested past the limit, a slide with no shape tree, a broken comment part (an error, not a second part), and a Word 2007 comment (`ErrOldComment`); `limits_test.go` covers the read budget.
+- Hostile input: control characters in comments and names (output checked with a strict parser), parts nested past the limit, a slide with no shape tree, a broken comment part (an error, not a second part), a Word 2007 comment (`ErrOldComment`), empty lists of comments, attributes quoted another way, and text ranges outside the text; `limits_test.go` covers the read budget.
 - `pptx` checks the context hash against the browser's vectors.

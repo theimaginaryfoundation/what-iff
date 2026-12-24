@@ -392,7 +392,14 @@ func (d *deck) addCMs(sl *slide, build func(p188, a string) string, slideEdits [
 		cms := build(p188, a)
 		if decls := ns.decls(); decls != "" {
 			// Declared on the list's root, as the browser writes it.
-			d.p.put(path, applyEdits(data, []edit{appendChild(data, root, cms), {Start: root.Start + 1 + len(qname(data, root)), End: root.Start + 1 + len(qname(data, root)), Text: decls}}))
+			name := len("<" + qname(data, root))
+			add := appendChild(data, root, cms)
+			if root.SelfClosing { // the edit writes the start tag again
+				add.Text = add.Text[:name] + decls + add.Text[name:]
+				d.p.put(path, applyEdits(data, []edit{add}))
+			} else {
+				d.p.put(path, applyEdits(data, []edit{add, {Start: root.Start + name, End: root.Start + name, Text: decls}}))
+			}
 		} else {
 			d.p.put(path, applyEdits(data, []edit{appendChild(data, root, cms)}))
 		}

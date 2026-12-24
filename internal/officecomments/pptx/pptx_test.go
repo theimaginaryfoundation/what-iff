@@ -546,3 +546,57 @@ func TestHostileInput(t *testing.T) {
 		t.Fatalf("broken part: %v", err)
 	}
 }
+
+// withPart is parts with one part's content replaced.
+func withPart(parts []part, name, body string) []part {
+	for i := range parts {
+		if parts[i].name == name {
+			parts[i].body = body
+		}
+	}
+	return parts
+}
+
+func TestATextRangeOutsideTheShapesText(t *testing.T) {
+	const modern = "ppt/comments/modernComment_100_0.xml"
+	files, _ := entries(t, build(t, commentedParts()))
+	for _, c := range []struct{ at, on string }{
+		{`cp="1" len="9223372036854775807"`, "uarterly plan"},
+		{`cp="9223372036854775807" len="9223372036854775807"`, "Title 1"},
+		{`cp="14" len="1"`, "Title 1"},
+		{`cp="-1" len="4"`, "Title 1"},
+		{`cp="10" len="-4"`, "Title 1"},
+	} {
+		data := build(t, withPart(commentedParts(), modern, strings.Replace(files[modern], `cp="10" len="4"`, c.at, 1)))
+		threads, err := New().List(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if threads[2].On != c.on {
+			t.Errorf("%s: on %q, want %q", c.at, threads[2].On, c.on)
+		}
+	}
+}
+
+// A slide's comment part can be an empty list, with the namespaces declared or not.
+func TestAddToAnEmptyListOfComments(t *testing.T) {
+	agent := officecomments.Comment{AuthorID: "agent:p-1", AuthorName: "Claude", Text: "Here"}
+	for _, list := range []string{
+		`<p188:cmLst xmlns:p188="` + nsP188 + `"/>`,
+		`<cmLst xmlns="` + nsP188 + `" />`,
+		`<p188:cmLst xmlns:p188="` + nsP188 + `" xmlns:a="` + nsA + `"/>`,
+		`<p188:cmLst xmlns:p188="` + nsP188 + `"></p188:cmLst>`,
+	} {
+		data := build(t, withPart(commentedParts(), "ppt/comments/modernComment_100_0.xml", head+list))
+		out, id, err := New().Add(data, officecomments.Anchor{Quote: "Quarterly", Slide: 1}, agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := officecommentstest.WellFormed(out); err != nil {
+			t.Fatalf("%s: %v", list, err)
+		}
+		if threads, err := New().List(out); err != nil || threads[0].ID != id || threads[0].On != "Quarterly" {
+			t.Fatalf("%s: %+v %v", list, threads, err)
+		}
+	}
+}

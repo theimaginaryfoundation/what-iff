@@ -179,7 +179,7 @@ func (s *story) paragraphSegments() [][]segment {
 	}, func(n *node) {
 		if n.is(nsW, "p") {
 			out = append(out, cur)
-			cur = nil
+			cur, text = nil, 0
 		}
 	})
 	return out

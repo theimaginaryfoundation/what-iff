@@ -63,13 +63,13 @@ func utf16Len(text string) int {
 	return len(utf16.Encode([]rune(text)))
 }
 
-// utf16Slice is text[start:start+length] in UTF-16 code units.
+// utf16Slice is text[start:start+length] in UTF-16 code units, or what the text has of it.
 func utf16Slice(text string, start, length int) string {
 	units := utf16.Encode([]rune(text))
-	if start > len(units) {
+	if start < 0 || length < 0 || start > len(units) {
 		return ""
 	}
-	end := min(start+length, len(units))
+	end := start + min(length, len(units)-start)
 	return string(utf16.Decode(units[start:end]))
 }
 

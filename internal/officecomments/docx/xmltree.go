@@ -3,7 +3,9 @@ package docx
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/officecomments"
@@ -47,6 +49,9 @@ func (n *node) attr(space, local string) (string, bool) {
 	}
 	return "", false
 }
+
+// contains reports whether x is written inside n.
+func (n *node) contains(x *node) bool { return n.start < x.start && x.end <= n.end }
 
 func (n *node) selfClosing() bool { return n.endStart == n.end }
 
@@ -139,12 +144,7 @@ type edit struct {
 // applyEdits applies edits that do not overlap; edits at the same place keep their order.
 func applyEdits(data []byte, edits []edit) []byte {
 	sorted := append([]edit(nil), edits...)
-	// Stable insertion sort by position: there are few edits.
-	for i := 1; i < len(sorted); i++ {
-		for j := i; j > 0 && sorted[j].from < sorted[j-1].from; j-- {
-			sorted[j], sorted[j-1] = sorted[j-1], sorted[j]
-		}
-	}
+	slices.SortStableFunc(sorted, func(a, b edit) int { return a.from - b.from })
 	var out bytes.Buffer
 	at := 0
 	for _, e := range sorted {
@@ -157,22 +157,25 @@ func applyEdits(data []byte, edits []edit) []byte {
 }
 
 // withNamespaces adds to a root element's start tag the declarations it lacks, as the browser does.
-func withNamespaces(data []byte, root *node, needed [][2]string) []edit {
-	tag := string(data[root.start:root.startEnd])
+// A root that uses one of the prefixes for something else cannot take the entries written with it.
+func withNamespaces(root *node, needed [][2]string) ([]edit, error) {
 	var add strings.Builder
 	for _, ns := range needed {
-		if !strings.Contains(tag, " xmlns:"+ns[0]+"=") {
+		switch space, ok := root.attr("xmlns", ns[0]); {
+		case !ok:
 			add.WriteString(` xmlns:` + ns[0] + `="` + ns[1] + `"`)
+		case space != ns[1]:
+			return nil, fmt.Errorf("%w: the prefix %s is taken", officecomments.ErrNotOffice, ns[0])
 		}
 	}
 	if add.Len() == 0 {
-		return nil
+		return nil, nil
 	}
 	at := root.startEnd - 1
 	if root.selfClosing() {
 		at--
 	}
-	return []edit{{at, at, add.String()}}
+	return []edit{{at, at, add.String()}}, nil
 }
 
 // appendChildren inserts xml as the root's last children, opening a self-closing root.

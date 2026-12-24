@@ -145,6 +145,9 @@ func (Format) Add(data []byte, at officecomments.Anchor, first officecomments.Co
 		}
 	}
 	startRun, endRun := startCut.el.parent, endCut.el.parent
+	if startRun != endRun && (startRun.contains(endRun) || endRun.contains(startRun)) {
+		return nil, "", officecomments.ErrBadAnchor // a run inside another cannot be split around it
+	}
 	var edits []edit
 	if startRun == endRun {
 		edits = append(edits, edit{startRun.start, startRun.end, rewriteRun(body.data, startRun, []cut{startCut, endCut})})

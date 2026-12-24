@@ -142,6 +142,9 @@ func (p *pkg) save() ([]byte, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
+	if err := officecomments.CheckChanged(p.changed); err != nil {
+		return nil, err
+	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	write := func(name string, data []byte, like *zip.File) error {
