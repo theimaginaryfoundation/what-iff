@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/browser/cdp"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -29,18 +30,6 @@ type Store interface {
 	CloseBrowserSession(ctx context.Context, id uuid.UUID, reason string) (bool, error)
 	ListExpiredBrowserSessions(ctx context.Context, idleSince, openedBefore time.Time) ([]*models.BrowserSession, error)
 }
-
-// Ended is a browser that was closed.
-type Ended struct {
-	UserID, ChatID uuid.UUID
-	Host           string
-	Duration       time.Duration
-	Reason         string
-}
-
-// SessionEnded, when a build sets it in init, hears of every closed browser, to meter them. It is
-// called once for each.
-var SessionEnded func(ctx context.Context, e Ended)
 
 // Limits bound how many browsers are open and for how long.
 type Limits struct {
@@ -64,6 +53,8 @@ const (
 var (
 	// ErrTooMany: the account or the deployment has as many browsers open as it may.
 	ErrTooMany = errors.New("too many browsers are open")
+	// ErrOutOfCredits: the meter refused the account another browser.
+	ErrOutOfCredits = errors.New("out of credits for the shared browser")
 	// ErrNotOpen: the thread has no open browser.
 	ErrNotOpen = datastore.ErrBrowserSessionNotFound
 	// ErrBadAddress is what an address OpenAt can't open matches; the error itself says why.
@@ -80,6 +71,7 @@ type Service struct {
 	host   Host
 	store  Store
 	limits Limits
+	meter  metering.Meter
 	logger *zap.Logger
 	// opening holds one lock for each account that is opening a browser on this instance.
 	opening keyedLocks
@@ -119,9 +111,13 @@ func (k *keyedLocks) lock(key uuid.UUID) (unlock func()) {
 	}
 }
 
-// NewService returns a Service on host.
-func NewService(host Host, store Store, limits Limits, logger *zap.Logger) *Service {
-	return &Service{host: host, store: store, limits: limits, logger: logger.Named("browser")}
+// NewService returns a Service on host. A nil meter allows every browser and records none.
+func NewService(host Host, store Store, limits Limits, meter metering.Meter, logger *zap.Logger) *Service {
+	logger = logger.Named("browser")
+	if meter == nil {
+		meter = metering.NoopMeter{Logger: logger}
+	}
+	return &Service{host: host, store: store, limits: limits, meter: meter, logger: logger}
 }
 
 // Get returns the thread's open browser, or ErrNotOpen.
@@ -139,6 +135,12 @@ func (s *Service) Open(ctx context.Context, userID, chatID uuid.UUID) (*models.B
 	}
 	if err := s.checkLimits(ctx, userID, 1); err != nil {
 		return nil, err
+	}
+	if d := s.checkMeter(ctx, userID); d.Err != nil {
+		s.logger.Error("could not check whether an account may open a browser", zap.Error(d.Err))
+		return nil, errors.New("the browser couldn't be started")
+	} else if !d.Allowed {
+		return nil, ErrOutOfCredits
 	}
 	remote, err := s.host.Open(ctx)
 	if err != nil {
@@ -207,6 +209,14 @@ func (s *Service) OpenAt(ctx context.Context, userID, chatID uuid.UUID, address 
 // Close ends a browser and deletes what it held.
 func (s *Service) Close(ctx context.Context, session *models.BrowserSession, reason string) error {
 	ctx = context.WithoutCancel(ctx)
+	// The caller may have read it a while ago, and when it was last used decides what is metered.
+	session, err := s.store.GetBrowserSession(ctx, session.ID)
+	if errors.Is(err, ErrNotOpen) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	first, err := s.store.CloseBrowserSession(ctx, session.ID, reason)
 	if err != nil || !first {
 		return err
@@ -214,12 +224,46 @@ func (s *Service) Close(ctx context.Context, session *models.BrowserSession, rea
 	if session.Host == s.host.Name() {
 		s.closeRemote(ctx, remoteOf(session))
 	}
-	duration := time.Since(session.CreatedAt)
-	s.logger.Info("browser closed", zap.String("browser_id", session.ID.String()), zap.String("reason", reason), zap.Duration("duration", duration))
-	if SessionEnded != nil {
-		SessionEnded(ctx, Ended{UserID: session.UserID, ChatID: session.ChatID, Host: session.Host, Duration: duration, Reason: reason})
+	open := s.openFor(session, reason, time.Now())
+	s.logger.Info("browser closed", zap.String("browser_id", session.ID.String()), zap.String("reason", reason), zap.Duration("open", open))
+	if reason != ClosedOverLimit { // They never got to use that one.
+		s.record(ctx, session, reason, open)
 	}
 	return nil
+}
+
+// openFor is how long a browser that closes now counts as open. The pass that closes unused ones
+// may come late, after an outage say, and a lost browser ended at some moment nobody saw: neither
+// is the account's to pay for.
+func (s *Service) openFor(session *models.BrowserSession, reason string, now time.Time) time.Duration {
+	end := now
+	if latest := session.LastUsedAt.Add(s.limits.Idle); end.After(latest) {
+		end = latest
+	}
+	if reason == ClosedLost && end.After(session.LastUsedAt) {
+		end = session.LastUsedAt
+	}
+	return max(0, min(end.Sub(session.CreatedAt), s.limits.MaxDuration))
+}
+
+func (s *Service) checkMeter(ctx context.Context, userID uuid.UUID) metering.Decision {
+	return s.meter.Check(metering.WithTurnSource(ctx, metering.TurnSourceApp), userID, "", models.ActionTypeSharedBrowser)
+}
+
+// record tells the meter about a closed browser. Only the caller whose close took effect gets
+// here, so each browser is recorded once.
+func (s *Service) record(ctx context.Context, session *models.BrowserSession, reason string, open time.Duration) {
+	// The decision from opening it is gone: another instance may have made it. One from now also
+	// has the account's current settings. Refused or not, the browser was used.
+	d := s.checkMeter(ctx, session.UserID)
+	if d.Err != nil {
+		s.logger.Error("recording a browser's use without the account's current state", zap.String("browser_id", session.ID.String()), zap.Error(d.Err))
+	}
+	s.meter.Record(ctx, d, metering.Usage{
+		UserID: session.UserID, ChatID: session.ChatID.String(), ActionType: models.ActionTypeSharedBrowser,
+		BrowserSeconds: open.Seconds(), BrowserHost: session.Host, Source: metering.TurnSourceApp,
+		Metadata: map[string]interface{}{"browser_session_id": session.ID.String(), "close_reason": reason},
+	})
 }
 
 func (s *Service) closeRemote(ctx context.Context, r Remote) {

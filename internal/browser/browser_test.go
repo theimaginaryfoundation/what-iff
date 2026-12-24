@@ -100,6 +100,7 @@ func startBrowser() (string, func(), error) {
 }
 
 type rig struct {
+	meter        *fakeMeter
 	t            *testing.T
 	service      *Service
 	store        *memStore
@@ -134,7 +135,7 @@ func newRig(t *testing.T) *rig {
 	realBrowser.once.Do(func() { realBrowser.endpoint, realBrowser.stop, realBrowser.err = startBrowser() })
 	require.NoError(t, realBrowser.err)
 
-	r := &rig{t: t, store: newMemStore(), user: uuid.New(), chat: uuid.New()}
+	r := &rig{t: t, store: newMemStore(), meter: &fakeMeter{}, user: uuid.New(), chat: uuid.New()}
 	mux := http.NewServeMux()
 	page := func(html string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
@@ -165,7 +166,7 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(proxy.Close)
 	host, err := NewChromiumHost(realBrowser.endpoint, proxy.URL)
 	require.NoError(t, err)
-	r.service = NewService(host, r.store, Limits{Idle: time.Minute, MaxDuration: time.Hour, PerUser: 2, Total: 50}, zaptest.NewLogger(t))
+	r.service = NewService(host, r.store, Limits{Idle: time.Minute, MaxDuration: time.Hour, PerUser: 2, Total: 50}, r.meter, zaptest.NewLogger(t))
 	t.Cleanup(func() {
 		if s, err := r.service.Get(context.Background(), r.user, r.chat); err == nil {
 			_ = r.service.Close(context.Background(), s, ClosedByUser)
@@ -432,9 +433,6 @@ func TestBrowser_PeopleDontShareCookiesAndCloseForgets(t *testing.T) {
 func TestService_LimitsAndExpiry(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	var ended []Ended
-	SessionEnded = func(_ context.Context, e Ended) { ended = append(ended, e) }
-	t.Cleanup(func() { SessionEnded = nil })
 	_, err := r.service.Open(ctx, r.user, r.chat)
 	require.NoError(t, err)
 	again, err := r.service.Open(ctx, r.user, r.chat)
@@ -450,7 +448,7 @@ func TestService_LimitsAndExpiry(t *testing.T) {
 	r.store.mu.Unlock()
 	r.service.closeExpired(ctx)
 	assert.Equal(t, ClosedIdle, r.store.reasons[second.ID])
-	require.Len(t, ended, 1)
+	require.Len(t, r.meter.recorded(), 1)
 	_, err = r.service.Get(ctx, r.user, r.chat)
 	assert.NoError(t, err, "the one in use stays")
 }

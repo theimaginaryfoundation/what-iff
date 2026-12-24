@@ -158,6 +158,12 @@ func TestHandler_SaysWhyItCantOpen(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Too many browsers are open right now")
 
+	r = newRig(t, &fakeBrowsers{openErr: browser.ErrOutOfCredits})
+	rec = r.call(http.MethodPost, "", "", r.chat.user)
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Contains(t, rec.Body.String(), models.ErrCodeQuotaExceeded)
+	assert.Contains(t, rec.Body.String(), "out of credits")
+
 	r = newRig(t, &fakeBrowsers{openErr: fmt.Errorf("%w", browser.ErrBadAddress)})
 	assert.Equal(t, http.StatusBadRequest, r.call(http.MethodPost, "", `{"url":"file:///etc"}`, r.chat.user).Code)
 

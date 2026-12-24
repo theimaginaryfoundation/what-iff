@@ -165,6 +165,8 @@ func (h *Handler) Open(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	session, err := h.browsers.OpenAt(ctx, userID, chatID, body.URL)
 	switch {
+	case errors.Is(err, browser.ErrOutOfCredits):
+		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, models.ErrCodeQuotaExceeded, "You're out of credits for the shared browser", nil)
 	case errors.Is(err, browser.ErrTooMany):
 		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, handlerutils.CodeNotSet, sentence(err), err)
 	case errors.Is(err, browser.ErrBadAddress):

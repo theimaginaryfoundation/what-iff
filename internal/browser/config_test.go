@@ -21,7 +21,7 @@ func clearEnv(t *testing.T) {
 
 func TestStart_IsOffWithoutAHost(t *testing.T) {
 	clearEnv(t)
-	s, err := Start(context.Background(), newMemStore(), zap.NewNop())
+	s, err := Start(context.Background(), newMemStore(), nil, zap.NewNop())
 	require.NoError(t, err)
 	assert.Nil(t, s)
 	_, _, err = HostFromEnv()

@@ -362,7 +362,7 @@ func (s *Server) setupRoutes() {
 		LockKey: s.config.MemoryEmbeddingBackfillLockKey,
 	}
 	// The shared browser (ADR 0x066): nil unless BROWSER_HOST is set.
-	browsers, err := browser.Start(s.lifecycleCtx, dataStore, s.logger)
+	browsers, err := browser.Start(s.lifecycleCtx, dataStore, agentCfg.Meter, s.logger)
 	if err != nil {
 		s.logger.Fatal("invalid shared browser configuration", zap.Error(err))
 	}

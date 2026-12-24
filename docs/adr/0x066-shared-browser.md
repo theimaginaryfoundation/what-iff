@@ -51,17 +51,28 @@ We need about thirty commands, and a full automation library would bring a depen
 | Host | Runs where | Isolation between people | For |
 |---|---|---|---|
 | `chromium` | a container next to the API (compose profile `browser`) | a browser context each: own cookies, cache and storage, in a shared Chromium | self-hosting, development |
-| `cloudflare` | Cloudflare Browser Run | a browser each, on Cloudflare's machines | a hosted deployment (candidate) |
+| `cloudflare` | Cloudflare Browser Run | a browser each, on Cloudflare's machines | a hosted deployment |
 
 Everything above the host (pane, tool, approvals) is the same, so another vendor is one file.
 
-**Which host the hosted deployment uses is still open.** Cloudflare is the first candidate because it adds no vendor, but it has a serious cost:
-Browser Run requests are always signed and identified as bot traffic, and that can't be turned off.
+**A hosted deployment uses Cloudflare (Gori's call, 2026-12-24).**
+It adds no vendor, gives strangers a browser each, and leaves us no Chromium to run for a crowd.
+
+The known drawback: Browser Run requests are always signed and identified as bot traffic, and that can't be turned off.
 Sites that refuse bots will refuse it, with nothing for the person to solve; shops, tickets and travel are the likeliest to.
 A Chromium of our own carries no such signature, though its datacenter address can still be challenged.
 
-So this is decided by measuring, not guessing: `go run ./cmd/browser-check` opens a list of sites through the configured host and reports which ones answer, challenge or refuse.
-Run it for each candidate, on the sites people actually use, before committing.
+So the choice is checked before launch: `go run ./cmd/browser-check` opens a list of sites through the configured host and reports which ones answer, challenge or refuse.
+Run it with a Cloudflare account, on the sites people actually use. If too many refuse, `chromium` with a container per person is the fallback, and only the host changes.
+
+**What Cloudflare costs** ([list price](https://developers.cloudflare.com/browser-run/pricing/), December 2026):
+
+- $0.09 per browser-hour, after 10 hours a month.
+- $2 a month for each concurrent browser above 10. The count is the average over the month of each day's peak, so it is neither per person nor per hour.
+
+If a share `p` of a day's browser-hours is open at once at the day's peak, the second part adds about `$2 × p / 30` to each browser-hour: 2 cents at 30%, and under 7 cents even if a whole day's use fell into the same hour.
+The hours are what costs, and an unused browser counts until it closes, so `BROWSER_IDLE_TIMEOUT` is the setting that saves money.
+An account may have 200 browsers open at once by default, and Cloudflare raises that on request. Our own `BROWSER_MAX_TOTAL` defaults to 10 and has to be raised too.
 
 A first run of the sample list (17 everyday sites, `chromium` in its container, from a home connection, one visit each) shows that our own Chromium isn't let in everywhere either: 12 answered, 2 asked for proof of a human (KAYAK, Allrecipes), 2 refused (Etsy, Yelp) and 1 cut the connection (OpenTable).
 We don't disguise the browser to get past a site that says no.
@@ -140,13 +151,31 @@ One browser per thread.
 It closes when the person closes it, after `BROWSER_IDLE_TIMEOUT` with nobody using it (default 10 minutes), or after `BROWSER_MAX_DURATION` (default 1 hour).
 Closing deletes its cookies and storage. **Sign-ins are not kept (Gori's call for v1).**
 
+### 9. Metering
+
+A browser costs its operator money for as long as it is open, whether the agent or the person uses it, so it is metered on its own and not as part of a turn.
+It goes through the same `metering.Meter` as everything else, with the action type `shared_browser`:
+
+- **Before one opens**, `Check` may refuse. The person sees that they are out of credits, and the agent is told so.
+- **When one closes**, `Record` gets the account, the chat, the host (`BrowserHost`), how long it was open (`BrowserSeconds`), and the session's id and close reason as metadata. Each browser is recorded once, whichever instance closes it.
+
+`BrowserSeconds` never exceeds `BROWSER_MAX_DURATION`, and stops `BROWSER_IDLE_TIMEOUT` after the last use even if the pass that closes browsers ran late.
+A browser that was lost counts only until its last use.
+
+A browser that is open when the account runs out stays open until it closes by itself, which the two limits above bound.
+This repository sets no price: without a linked meter, every browser is allowed and none is recorded.
+
 ## Not in this version
+
+- **The person's own Chrome.** A web page can't drive other tabs, but an extension can: [`chrome.debugger`](https://developer.chrome.com/docs/extensions/reference/api/debugger) speaks the protocol we already use, so it could be a third host, with a relay through the API.
+  It would cost nothing to run and should be refused by fewer sites.
+  But it needs an install, works only in Chrome and its relatives on a desktop, shows a warning bar while it runs, and lets the agent act in a browser that is signed in to everything.
+  At most an opt-in later, never the default.
 
 - **Keeping sign-ins.** The next step, and the one that makes repeat errands good.
   It means holding live sessions to people's accounts, so it needs its own decision: opt-in per site, encrypted with the account's key, listed and revocable, and gone with the account.
 - **Uploads and downloads.** Both cross between the page and the person's files.
 - **Unattended browsing** (a job that checks a page). It has nobody to approve, so it would need a read-only mode.
-- **Billing.** `browser.SessionEnded` tells a build who used a browser and for how long; this repository does nothing with it.
 
 ## Consequences
 

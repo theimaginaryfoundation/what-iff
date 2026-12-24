@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"go.uber.org/zap"
 )
 
@@ -18,8 +19,8 @@ import (
 func Enabled() bool { return strings.TrimSpace(os.Getenv("BROWSER_HOST")) != "" }
 
 // Start builds the Service the environment describes and runs its background work until ctx ends.
-// It returns nil when the feature is off, and an error when it is on but set up wrong.
-func Start(ctx context.Context, store Store, logger *zap.Logger) (*Service, error) {
+// A nil meter allows every browser. It returns nil when the feature is off, and an error when it is on but set up wrong.
+func Start(ctx context.Context, store Store, meter metering.Meter, logger *zap.Logger) (*Service, error) {
 	if !Enabled() {
 		return nil, nil
 	}
@@ -39,7 +40,7 @@ func Start(ctx context.Context, store Store, logger *zap.Logger) (*Service, erro
 			}
 		}()
 	}
-	s := NewService(host, store, limits, logger)
+	s := NewService(host, store, limits, meter, logger)
 	go s.Run(ctx)
 	logger.Info("shared browser enabled", zap.String("host", host.Name()), zap.Duration("idle_timeout", limits.Idle),
 		zap.Duration("max_duration", limits.MaxDuration), zap.Int("per_user", limits.PerUser), zap.Int("total", limits.Total))

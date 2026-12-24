@@ -11,7 +11,8 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 - **Hosts (`host.go`):** `Host` opens, reaches and closes a browser.
   `chromium` gives each person a browser context in one Chromium, with the guard proxy as its only way to the web; `cloudflare` opens a Browser Run browser for each.
 - **Guard proxy (`guardproxy.go`):** a forward proxy that connects to public addresses only, checked as each connection is made.
-- **Service (`service.go`):** one open browser per chat, limits, control (`agent` or `user`), live view tickets, and closing; `SessionEnded` is the seam a build meters browsers through.
+- **Service (`service.go`):** one open browser per chat, limits, control (`agent` or `user`), live view tickets, and closing.
+  It asks the `metering.Meter` before a browser opens and records each one when it closes.
 - **The agent's actions (`actions.go`):** `Prepare` checks an action and works out what the person must approve, without doing it; the returned `Step` does it, and refuses if the page changed in between.
 - **Rules (`rules.go`):** `ClickRisk` and `KeyRisk` say which steps are big, `Site` what counts as one site, `CheckURL` and `AddressOrSearch` what may be opened.
 - **Reading a page (`page.go`, `outline.go`, `picture.go`, `scripts.go`):** one tab for one call, the outline from the accessibility tree, and screenshots with secret fields painted over.
@@ -22,7 +23,7 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 ## Dependencies
 
 - **Inbound:** `internal/server` (starts it), `internal/agent` (the tool), `internal/handlers/browser` (routes), `cmd/browser-check`.
-- **Outbound:** `internal/datastore` (`browser_sessions`), `internal/netguard`, `internal/models`, a WebSocket library.
+- **Outbound:** `internal/datastore` (`browser_sessions`), `internal/netguard`, `internal/metering`, `internal/models`, a WebSocket library.
 
 ## Non-obvious decisions
 
@@ -31,6 +32,8 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 - A click is judged by what is at its point on the page (`target`), not by the element the agent named, and looked at again once the pointer is there: pages can put one thing over another.
 - `Element.Digest` covers everything a form holds in full; `Fields` is only what the card shows.
 - A message box that opens while nothing is connected can block its tab for good, so `attach` checks that the page answers, and `reopenTab` replaces one that doesn't.
+- A closed browser is recorded with a meter decision made at closing: the one from opening it may have been made by another instance.
+  `openFor` counts neither the time a late sweep added nor the time after a lost browser's last use.
 - `attack_test.go` holds pages written to get past the approvals; a change to the rules or scripts should add to them.
 - An element reference (`e42`) is a DOM node id and is good only for the document the agent last read.
 - Everything a page shows is labelled as page content for the model; secret fields' values are left out.

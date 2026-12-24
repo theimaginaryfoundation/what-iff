@@ -13124,7 +13124,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The account or the server has as many browsers open as it may */
+                /** @description The account or the server has as many browsers open as it may, or the account is out of credits (code `quota_exceeded`, only where usage is metered) */
                 429: {
                     headers: {
                         [name: string]: unknown;
