@@ -52,6 +52,16 @@ func TestNormalizeAndValidateChatTags(t *testing.T) {
 			want: []string{strings.Repeat("a", MaxChatTagLength)},
 		},
 		{
+			name: "the length limit counts characters, not bytes",
+			tags: []string{strings.Repeat("д", MaxChatTagLength), strings.Repeat("猫", MaxChatTagLength)},
+			want: []string{strings.Repeat("д", MaxChatTagLength), strings.Repeat("猫", MaxChatTagLength)},
+		},
+		{
+			name:    "non-ASCII tag too long",
+			tags:    []string{strings.Repeat("д", MaxChatTagLength+1)},
+			wantErr: "chat tags must be at most 10 characters",
+		},
+		{
 			name: "tag count exactly at the limit is valid",
 			tags: func() []string {
 				tags := make([]string, MaxChatTags)
