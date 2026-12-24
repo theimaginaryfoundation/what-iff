@@ -84,22 +84,21 @@ func TestResolveActiveMood_AutoPolicyNoMoodsReturnsNil(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestResolveActiveMood_ActiveMoodGetErrorClearFailsReturnsNilAfterLoggingBoth(t *testing.T) {
+func TestResolveActiveMood_ActiveMoodGetErrorReturnsNilWithoutClearing(t *testing.T) {
 	t.Parallel()
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
 	moodID := uuid.New()
 
-	// GetMood fails (first SELECT), then SetChatActiveMood's chat lookup also fails
-	// (second SELECT), so the stale active mood cannot be cleared; chat.ActiveMoodID
-	// stays set but autoPolicy is false, so resolveActiveMood returns nil.
-	mock.ExpectQuery("SELECT .*").WillReturnError(errCoverageTestSentinel)
+	// GetMood fails for a reason other than the mood being gone, so nothing is written, and no
+	// other mood is picked in its place.
 	mock.ExpectQuery("SELECT .*").WillReturnError(errCoverageTestSentinel)
 
 	a := newTestAgent(ds)
-	chatCtx := &chatContext{chat: &models.Chat{IsAutoMood: false, ActiveMoodID: &moodID}}
+	chatCtx := &chatContext{chat: &models.Chat{IsAutoMood: true, PersonalityID: uuid.New(), ActiveMoodID: &moodID}}
 	got := a.resolveActiveMood(context.Background(), uuid.New(), chatCtx, "hi", uuid.New())
 	require.Nil(t, got)
+	require.Equal(t, &moodID, chatCtx.chat.ActiveMoodID)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
