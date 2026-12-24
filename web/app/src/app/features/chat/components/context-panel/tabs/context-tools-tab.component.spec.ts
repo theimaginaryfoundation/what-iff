@@ -278,6 +278,23 @@ describe('ContextToolsTabComponent', () => {
       expect(fixture.componentInstance.error()).toBeNull();
     });
 
+    it('keeps another setting of the thread that changed while the tools were saving', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      const context = TestBed.inject(ContextPanelService);
+      const answer = new Subject<unknown>();
+      chatService.patchChat.mockReturnValueOnce(answer);
+      const chat = fixture.componentInstance.chat()!;
+      context.setActiveChat({ ...chat, context_depth: null });
+      const saved = fixture.componentInstance.toggleTool('web_search', false);
+      await new Promise(resolve => setTimeout(resolve));
+      context.setActiveChat({ ...chat, context_depth: 'extended' });
+      answer.next({ ...chat, context_depth: null, disabled_tools: ['web_search'] });
+      answer.complete();
+      await saved;
+
+      expect(context.threadUpdate()).toMatchObject({ context_depth: 'extended', disabled_tools: ['web_search'] });
+    });
+
     it('hands over a save that finishes after the tab closed, unless another thread is open', async () => {
       const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
       const context = TestBed.inject(ContextPanelService);

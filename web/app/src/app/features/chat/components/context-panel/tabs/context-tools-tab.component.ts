@@ -716,8 +716,10 @@ export class ContextToolsTabComponent implements OnChanges {
     try {
       const updated = await firstValueFrom(this.chatService.patchChat(chatId, { disabled_tools: [...wanted] }));
       // The session owns the chat: without this its older copy would come back and undo the change. The
-      // panel's thread decides, since this tab may have closed while the save was under way.
-      if (this.contextPanel.activeChat()?.id === chatId) this.contextPanel.publishThreadUpdate(updated);
+      // panel's thread decides, since this tab may have closed while the save was under way. Only the
+      // tools are taken from the answer: it may miss another setting changed while this was saving.
+      const active = this.contextPanel.activeChat();
+      if (active?.id === chatId) this.contextPanel.publishThreadUpdate({ ...active, disabled_tools: updated.disabled_tools });
       if (this.isShown(chatId)) this.error.set(null);
       if (this.pendingDisabled().get(chatId) === wanted) this.setPendingDisabled(chatId, null);
     } catch (error) {
