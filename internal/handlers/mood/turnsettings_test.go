@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -21,6 +22,7 @@ type fakeStore struct {
 	created *models.CreateMoodRequest
 	updated *models.UpdateMoodRequest
 	stored  *models.Mood
+	getErr  error
 }
 
 func (f *fakeStore) CreateMood(_ context.Context, _ uuid.UUID, req models.CreateMoodRequest) (*models.Mood, error) {
@@ -34,10 +36,13 @@ func (f *fakeStore) UpdateMood(_ context.Context, _ uuid.UUID, id uuid.UUID, req
 }
 
 func (f *fakeStore) GetMood(context.Context, uuid.UUID, uuid.UUID) (*models.Mood, error) {
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
 	if f.stored != nil {
 		return f.stored, nil
 	}
-	return nil, errors.New("unused")
+	return &models.Mood{}, nil
 }
 
 func moodRequest(t *testing.T, method, body string, handle func(*Handler) http.HandlerFunc, stored ...*models.Mood) (*fakeStore, *httptest.ResponseRecorder) {
@@ -46,6 +51,10 @@ func moodRequest(t *testing.T, method, body string, handle func(*Handler) http.H
 	if len(stored) > 0 {
 		store.stored = stored[0]
 	}
+	return store, serveMood(store, method, body, handle)
+}
+
+func serveMood(store *fakeStore, method, body string, handle func(*Handler) http.HandlerFunc) *httptest.ResponseRecorder {
 	h := NewHandler(store, zap.NewNop(), nil)
 	id := uuid.New()
 	req := httptest.NewRequest(method, "/mood/"+id.String(), strings.NewReader(body))
@@ -53,7 +62,7 @@ func moodRequest(t *testing.T, method, body string, handle func(*Handler) http.H
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
 	w := httptest.NewRecorder()
 	handle(h)(w, req)
-	return store, w
+	return w
 }
 
 // A mode's reasoning effort and agent loop (ADR 0x026) are validated and passed on; "" is "not set".
@@ -116,5 +125,17 @@ func TestUpdateMood_KeepsOmittedTurnSettings(t *testing.T) {
 	store, _ = moodRequest(t, http.MethodPut, `{"name":"Research","reasoning_effort":""}`, update, stored)
 	if store.updated.ReasoningEffort != nil || store.updated.AgentLoop == nil {
 		t.Fatalf("an explicit clear must clear, and only that key: %+v", store.updated.TurnSettingValues)
+	}
+
+	// When the stored mode can't be read, saving would clear the omitted settings.
+	for getErr, want := range map[error]int{
+		errors.New("connection refused"): http.StatusInternalServerError,
+		datastore.ErrMoodNotFound:        http.StatusNotFound,
+	} {
+		store := &fakeStore{getErr: getErr}
+		w := serveMood(store, http.MethodPut, `{"name":"Research"}`, update)
+		if w.Code != want || store.updated != nil {
+			t.Fatalf("GetMood error %v: status %d, saved %+v", getErr, w.Code, store.updated)
+		}
 	}
 }
