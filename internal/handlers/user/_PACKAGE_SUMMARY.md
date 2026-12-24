@@ -38,6 +38,8 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 
 ## Testing
 
+- `email_test.go` — what counts as an email address (`validEmail`).
+- `session_test.go` — refresh, registration and password change.
 - `user_test.go` — selected HTTP behaviors.
 - `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user, and passing `reported_at` through.
 - `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` or a default personality the user does not own is a 400.
