@@ -15731,6 +15731,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description chat_message_id or personality_id is not a UUID, or min_date or max_date is not an RFC 3339 date and time */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Unauthorized */
                 401: {
                     headers: {
@@ -16461,7 +16470,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description No such file */
+                /** @description No such file, or it has no stored content */
                 404: {
                     headers: {
                         [name: string]: unknown;

@@ -10560,6 +10560,12 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/FileAttachment'
+        '400':
+          description: chat_message_id or personality_id is not a UUID, or min_date or max_date is not an RFC 3339 date and time
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
           content:
@@ -11112,7 +11118,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: No such file
+          description: No such file, or it has no stored content
           content:
             application/json:
               schema:
