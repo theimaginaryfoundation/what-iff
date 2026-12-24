@@ -38,6 +38,14 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		return
 	}
 	last := mentions[len(mentions)-1].w
+	// Who is told when the turn fails: the newest person in the batch. Never an agent, which would
+	// answer the notice; when there is no person in the batch, nobody is told.
+	var asker *Message
+	for i := len(mentions) - 1; i >= 0 && asker == nil; i-- {
+		if !mentions[i].w.agent {
+			asker = &mentions[i].w.msg
+		}
+	}
 	prompt, attachments := s.buildTurn(ctx, t, mentions, turnDepth)
 
 	done := make(chan struct{})
@@ -57,8 +65,8 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		for _, m := range mentions {
 			_ = s.Store.DeleteSlackLink(ctx, m.link.ID)
 		}
-		if !last.agent {
-			s.notice(ctx, t, last.msg, NoticeFailed)
+		if asker != nil {
+			s.notice(ctx, t, *asker, NoticeFailed)
 		}
 		return
 	}
@@ -80,7 +88,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	jobID, _ := uuid.Parse(resp.JobID)
 	s.react(ctx, app, b.ChannelID, last.msg.TS, true)
 	defer s.react(context.WithoutCancel(ctx), app, b.ChannelID, last.msg.TS, false)
-	s.waitForReply(ctx, t, last, jobID, done)
+	s.waitForReply(ctx, t, asker, jobID, done)
 }
 
 // recorded is a mention of a batch that passed the loop guard and was recorded.
@@ -239,7 +247,7 @@ func (s *Service) react(ctx context.Context, app models.SlackAppCredentials, cha
 	}
 }
 
-func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget, w inboundWork, jobID uuid.UUID, done <-chan struct{}) {
+func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget, asker *Message, jobID uuid.UUID, done <-chan struct{}) {
 	poll := time.NewTicker(s.PollEvery)
 	defer poll.Stop()
 	deadline := time.NewTimer(s.TurnTimeout)
@@ -262,8 +270,8 @@ func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget,
 				continue
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
-				if !w.agent {
-					s.notice(ctx, t, w.msg, NoticeFailed)
+				if asker != nil {
+					s.notice(ctx, t, *asker, NoticeFailed)
 				}
 				return
 			}

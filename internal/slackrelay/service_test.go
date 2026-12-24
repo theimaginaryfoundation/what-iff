@@ -26,6 +26,7 @@ import (
 type fakeStore struct {
 	mu         sync.Mutex
 	target     models.SlackBindingTarget
+	jobFails   bool // every turn's job has failed
 	links      []*models.SlackMessageLink
 	messages   map[uuid.UUID]*models.ChatMessage
 	chat       *models.Chat
@@ -248,6 +249,9 @@ func (f *fakeStore) GetChatMessage(_ context.Context, _, id uuid.UUID) (*models.
 }
 
 func (f *fakeStore) GetJob(context.Context, uuid.UUID, uuid.UUID) (*models.Job, error) {
+	if f.jobFails {
+		return &models.Job{Status: models.JobStatusFailed}, nil
+	}
 	return &models.Job{Status: models.JobStatusProcessing}, nil
 }
 
@@ -698,6 +702,30 @@ func TestAFailedTurnPostsANeutralNotice(t *testing.T) {
 	h.store.mu.Lock()
 	defer h.store.mu.Unlock()
 	assert.Empty(t, h.store.links, "the inbound link is removed so a redelivery may try again")
+}
+
+// The notice goes to the newest person, not to an agent, which would answer it.
+func TestAFailedBatchTellsItsNewestPerson(t *testing.T) {
+	for name, fail := range map[string]func(h *harness){
+		"refused":       func(h *harness) { h.turns.err = errors.New("no credits") },
+		"failed midway": func(h *harness) { h.store.jobFails, h.svc.PollEvery = true, time.Millisecond },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			fail(h)
+			h.store.target.Binding.AnswerAgents = true
+			person, agent := h.msg("UALICE", "<@UVIX> hi"), h.msg("UNOVA", "<@UVIX> beep")
+			agent.BotID = "BNOVA"
+			h.svc.defaults()
+
+			h.svc.runInbound(h.ctx, []inboundWork{{target: h.store.target, msg: person}, {target: h.store.target, msg: agent}})
+
+			sent := h.slack.sent()
+			require.Len(t, sent, 1)
+			assert.Equal(t, NoticeFailed, sent[0].Text)
+			assert.Equal(t, person.TS, sent[0].ThreadTS)
+		})
+	}
 }
 
 func TestPostFailures(t *testing.T) {
