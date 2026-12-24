@@ -870,7 +870,8 @@ func memoryRecordIDs(data []byte) []uuid.UUID {
 // remapMemoryArchive rewrites account-export relationships to target-account IDs before the
 // generic memory importer validates ownership. Source memory IDs are rekeyed per target account
 // because Memory.ID is globally unique; chat references and personality section filenames change.
-// It rejects duplicate names, including names that collide after personality-ID remapping.
+// It rejects an archive that repeats an entry name. Personalities that were restored as one (the
+// importer matches them by name) have their entries joined under the destination's name.
 //
 // resolveNative reports which source memory ids already belong to the target user; those keep their
 // original id so the importer's id-dedup skips them (an idempotent round-trip into the origin
@@ -882,8 +883,13 @@ func remapMemoryArchive(zr *zip.Reader, targetUserID uuid.UUID, chatIDs, persona
 		data []byte
 	}
 	raw := make([]archiveEntry, 0, len(zr.File))
+	seenNames := make(map[string]struct{}, len(zr.File))
 	var allIDs []uuid.UUID
 	for _, zf := range zr.File {
+		if _, duplicate := seenNames[zf.Name]; duplicate {
+			return nil, fmt.Errorf("%w %q", errDuplicateMemoryArchiveEntry, zf.Name)
+		}
+		seenNames[zf.Name] = struct{}{}
 		data, err := readZipFile(zf, maxImportExpandedBytes)
 		if err != nil {
 			return nil, err
@@ -925,8 +931,12 @@ func remapMemoryArchive(zr *zip.Reader, targetUserID uuid.UUID, chatIDs, persona
 				}
 			}
 		}
-		if _, duplicate := entries[name]; duplicate {
-			return nil, fmt.Errorf("%w %q", errDuplicateMemoryArchiveEntry, name)
+		// Entries are one record a line, so two for the same destination join end to end.
+		if joined := entries[name]; len(joined) > 0 {
+			if joined[len(joined)-1] != '\n' {
+				joined = append(joined, '\n')
+			}
+			data = append(joined, data...)
 		}
 		entries[name] = data
 	}
