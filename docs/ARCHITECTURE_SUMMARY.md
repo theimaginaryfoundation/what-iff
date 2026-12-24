@@ -81,6 +81,8 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
 
   Run `npm install` first if `openapi-typescript` is missing; it arrived with the e2e restructure, so a `node_modules` from before then will not have it.
 - Served by nginx (`web/app/nginx.conf`) with a deliberate split cache policy: `index.html` is `no-cache` and the content-hashed `*.js`/`*.css` are `immutable`. The entry point names the hashed bundles, so letting it be cached keeps browsers on a previous deploy's JavaScript — deploys and local rebuilds then appear to have no effect.
+  Both images send security headers from an include file, repeated in every nginx location that sets a header of its own: `nginx-headers.conf` for the app (no sniffing, a short referrer, framing by itself only) and `nginx-headers.share.conf` for the share site (ADR 0x051 §5).
+  A deployment that serves the static build from a CDN sets the same headers there.
 
  ### Backend
  - Go API server rooted at `cmd/api-server/main.go` (HTTP server with graceful shutdown).

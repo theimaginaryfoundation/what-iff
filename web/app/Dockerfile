@@ -46,6 +46,11 @@ RUN npm run build:share:docker
 
 FROM nginx:1.27-alpine AS share
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY nginx-headers.share.conf /etc/nginx/security-headers.conf
+# The web apps site is the only one the share site frames; none when it is not set.
+ARG PREVIEW_URL=
+RUN origin="$(printf '%s' "${PREVIEW_URL}" | sed -nE 's!^(https?://[^/?#]+).*!\1!p')" && \
+    sed -i "s|__PREVIEW_ORIGIN__|${origin:-'none'}|" /etc/nginx/security-headers.conf
 COPY --from=share-builder /app/dist/share/browser /usr/share/nginx/html
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]
@@ -61,6 +66,7 @@ RUN env VERSION="${VERSION}" COMMIT="${COMMIT}" BUILT_AT="${BUILT_AT}" OVERLAY_C
 FROM nginx:1.27-alpine
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY nginx-headers.conf /etc/nginx/security-headers.conf
 COPY --from=app-builder /app/dist/what-iff/browser /usr/share/nginx/html
 
 EXPOSE 80
