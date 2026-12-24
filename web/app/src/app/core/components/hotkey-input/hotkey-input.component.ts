@@ -45,6 +45,8 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
   @Input() placeholder: string = '';
   @Input() disabled: boolean = false;
   @Input() showHelp: boolean = true;
+  /** The id of the element that names the field. A `<label>` around it would pass its clicks to the clear button. */
+  @Input() labelledBy: string = '';
 
   @Output() hotkeyChange = new EventEmitter<string>();
 
@@ -55,6 +57,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
   protected successMessage = signal<string>('');
   private currentKeys = new Set<string>();
   private keyTimeout: any;
+  private messageTimeout: any;
 
   // Form control integration
   private onChange = (value: string) => {};
@@ -73,6 +76,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
     if (this.keyTimeout) {
       clearTimeout(this.keyTimeout);
     }
+    clearTimeout(this.messageTimeout);
   }
 
   // ControlValueAccessor implementation
@@ -109,6 +113,9 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
 
   onKeyDown(event: KeyboardEvent): void {
     if (this.disabled) return;
+    // The clear button's own keys, and the plain keys that leave the field or its dialog.
+    if ((event.target as Element).closest?.('button')) return;
+    if ((event.key === 'Tab' || event.key === 'Escape') && !event.ctrlKey && !event.altKey && !event.metaKey) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -161,8 +168,7 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
   clearHotkeys(): void {
     if (this.disabled) return;
     this.setValue('');
-    this.successMessage.set('Hotkeys cleared');
-    setTimeout(() => this.successMessage.set(''), 2000);
+    this.showMessage('success', 'Hotkeys cleared');
   }
 
   // Helper methods
@@ -178,19 +184,29 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
     const validation = this.validateKeyCombination(keys);
 
     if (!validation.isValid) {
-      this.errorMessage.set(validation.error);
+      this.showMessage('error', validation.error);
       this.isRecording.set(false);
-      setTimeout(() => this.errorMessage.set(''), 3000);
       return;
     }
 
     // Format and set the hotkey
     const formattedHotkey = this.formatKeyCombination(keys);
     this.setValue(formattedHotkey);
-    this.successMessage.set('Hotkey set successfully');
+    this.showMessage('success', 'Hotkey set successfully');
     this.isRecording.set(false);
+  }
 
-    setTimeout(() => this.successMessage.set(''), 2000);
+  private showMessage(kind: 'error' | 'success', text: string): void {
+    this.errorMessage.set(kind === 'error' ? text : '');
+    this.successMessage.set(kind === 'success' ? text : '');
+    clearTimeout(this.messageTimeout);
+    this.messageTimeout = setTimeout(
+      () => {
+        this.errorMessage.set('');
+        this.successMessage.set('');
+      },
+      kind === 'error' ? 3000 : 2000,
+    );
   }
 
   private validateKeyCombination(keys: string[]): { isValid: boolean; error: string } {

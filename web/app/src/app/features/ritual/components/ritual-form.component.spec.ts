@@ -74,6 +74,14 @@ describe('RitualFormComponent', () => {
     expect(hint?.textContent).toContain("typing '/' and this name");
   });
 
+  it('names the hotkey field without a label around it, whose clicks would clear the hotkey', () => {
+    fixture.componentRef.setInput('ritual', ritual);
+    fixture.detectChanges();
+    const field = (fixture.nativeElement as HTMLElement).querySelector('app-hotkey-input [role="group"]')!;
+    expect(document.getElementById(field.getAttribute('aria-labelledby')!)?.textContent).toBe('Hotkey (optional)');
+    expect(field.closest('label')).toBeNull();
+  });
+
   it('toggles save validity and create/edit labels', () => {
     fixture.componentRef.setInput('creating', true);
     fixture.detectChanges();
