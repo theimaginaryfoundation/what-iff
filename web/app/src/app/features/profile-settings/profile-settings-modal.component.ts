@@ -215,6 +215,8 @@ export class ProfileSettingsModalComponent {
       } else {
         this.hasLoadedForOpen = false;
         this.message.set(null);
+        // The component outlives a close, so a typed password would still be here on the next open.
+        this.passwordForm.reset();
       }
     });
   }

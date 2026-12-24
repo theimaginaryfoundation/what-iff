@@ -654,6 +654,19 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
       expect(component.message()?.type).toBe('success');
     });
 
+    it('forgets typed passwords when it is closed without saving', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      const component = fixture.componentInstance;
+      await openAndWaitForProfile(fixture);
+      component.passwordForm.patchValue({ current_password: 'the-password', new_password: 'another-password' });
+
+      component.close();
+      fixture.detectChanges();
+      await openAndWaitForProfile(fixture);
+
+      expect(component.passwordForm.value).toEqual({ current_password: null, new_password: null, confirm_password: null });
+    });
+
     it('selects the offered browser timezone on click and saves it on Save Changes', async () => {
       mockBrowserTimezone('Europe/Berlin');
       user['timezone'] = 'America/New_York';
