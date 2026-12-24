@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -255,7 +256,7 @@ func resolveNew(preset Preset, req createRequest) (nc NewConnection, flavor Flav
 	if nc.Name == "" {
 		nc.Name = preset.Name
 	}
-	if len(nc.Name) > maxNameLen {
+	if utf8.RuneCountInString(nc.Name) > maxNameLen {
 		return nc, "", "", "Name must be at most 100 characters"
 	}
 	if preset.ID == PresetCustom {
@@ -369,7 +370,7 @@ func (h *Handler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	changes := Changes{}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
-		if name == "" || len(name) > maxNameLen {
+		if name == "" || utf8.RuneCountInString(name) > maxNameLen {
 			badRequest(w, h.logger, "Name must be 1 to 100 characters")
 			return
 		}
@@ -460,18 +461,14 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	inUse, err := h.store.defaultModelOn(r.Context(), userID, row.ID)
-	if err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to delete the provider connection", err)
-		return
-	}
-	if inUse {
+	// Its models go with it (ADR 0x027): a chat on one falls back to the
+	// default model, and a job on one fails clearly.
+	err := h.store.Delete(r.Context(), userID, row.ID)
+	if errors.Is(err, ErrDefaultModelInUse) {
 		h.respondDefaultInUse(w)
 		return
 	}
-	// Its models go with it (ADR 0x027): a chat on one falls back to the
-	// default model, and a job on one fails clearly.
-	if err := h.store.Delete(r.Context(), userID, row.ID); err != nil && !errors.Is(err, ErrNotFound) {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to delete the provider connection", err)
 		return
 	}

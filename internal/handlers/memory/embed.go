@@ -21,7 +21,7 @@ const (
 	memoryEmbedChunkSize = 100
 )
 
-// memoryWriteStore is the part of the datastore the create and patch handlers
+// memoryWriteStore is the part of the datastore the create, patch and pin handlers
 // use. It is an interface so the write-then-embed flow can be tested without a
 // database; NewHandler wires the real *datastore.Datastore.
 type memoryWriteStore interface {
@@ -29,6 +29,7 @@ type memoryWriteStore interface {
 	CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) ([]*models.Memory, []datastore.BatchCreateFailure, error)
 	UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID, patch models.MemoryPatch) (*models.Memory, error)
 	PatchMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchPatchMemoryInput) (*models.BatchPatchMemoryResult, error)
+	UpdateMemoryPin(ctx context.Context, userID, memoryID uuid.UUID, pinnedPersonalityID *uuid.UUID) (*models.Memory, error)
 	OwnedMemoriesMissingEmbedding(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) ([]models.MemoryEmbeddingCandidate, error)
 	SetMemoryEmbedding(ctx context.Context, memoryID uuid.UUID, content string, vec []float32) (bool, error)
 }

@@ -112,6 +112,7 @@ A write that links a row to an id from a request checks first that the id is the
   - MCP step-up: `MarkMCPServerNeedsMoreAccess` saves the scopes to ask for with the `needs_more_access` status (and, the first time, the sign-in baseline); `SaveMCPServerOAuthTokens` clears it on a sign-in (`AuthenticatedAt` set), records the scopes that sign-in asked for (`oauth_signin_scopes`), and keeps the status through a token refresh, which carries the old scopes.
     `MarkMCPServerOAuthExpiring` and a transient `MarkMCPServerOAuthRefreshFailure` leave `needs_more_access` alone (a terminal failure still sets `invalid`), so the refresh sweep can't clear it.
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.
+    `DeleteChat` removes them itself, since the table has no foreign key to cascade.
     `RetainChatLoadedTools` prunes every row of a chat to a kept set in one transaction (the checkpoint's unload step), and `ChatToolNamesUsedSince` (`toolcall.go`) lists the tools a chat's messages called since a time.
   - Models: `model.go`.
     `ListModels` is the deployment's own catalog (models with no `connection_id`); `ListModelsForUser` adds the models the user enabled on their own provider connections (ADR 0x027), each with its connection's name (`connection_name`).
@@ -290,7 +291,8 @@ A write that links a row to an id from a request checks first that the id is the
   Under a row lock it also sets `archived_at` and the archiving personality and conversation, and writes an `archive` merge event carrying them and the reason in the snapshot (`MemoryMergeEvent.Archival`).
   It refuses (`ErrMemoryNotArchivable`, text meant for the model) a memory already inactive (archived by an agent, the user or a merge), a checkpoint summary, a starred memory, or a reason over 500 characters; which memories a conversation may see is the tool's check.
   `UndoMemoryMergeEvent` on an `archive` event restores the memory (`ErrMemoryNotFound` when the user deleted it since).
-  `MemoryPatch.UnlessStarred` gives `update_memory` the same star check under a row lock (`ErrMemoryStarred`); the user's own edits, batch edits and deletes ignore stars on purpose.
+  `MemoryPatch.UnlessStarred` gives `update_memory` the same star check (`ErrMemoryStarred`); the user's own edits, batch edits and deletes ignore stars on purpose.
+  `UpdateMemory` writes every column from the row it read, so it locks that row first and a concurrent edit or merge is not undone.
   `UpdateMemory` setting it active (the Archived view's Unarchive) also restores it: it clears the archive columns and closes the open archive event, so that event cannot be undone over a later archive.
   `ActiveMemoryIDs` backs the agent's re-check of memory lines replayed from earlier turns, and `MemoryIDsCreatedInChat` (the sandbox re-check) requires an active memory too, so an archived memory is not replayed.
   No agent path deletes a memory; the user's own `DeleteMemory` is unchanged.
@@ -302,6 +304,7 @@ A write that links a row to an id from a request checks first that the id is the
   Personalities may be crossed; a personality move without an id pins a thread memory to its thread's personality.
   The one refused destination is a sandboxed thread the memory was not made in (moving in would expose it to that thread's people); refusals wrap `ErrMemoryScopeMove`.
   `PatchMemoriesBatch` rejects changes to actual Chat-scoped Thread memories before individual updates begin, preventing a mixed bulk Move from partially moving User memories.
+  With `all_or_none` the patches share one transaction and a failure changes nothing.
   In partial (`all_or_none=false`) mode, only `ErrMemoryNotFound` is skipped; other errors abort the batch so operators are not told a row was merely "missing" when the datastore failed.
 - **Account-activity audit projection:** audit rows use distinct `account_export`, `account_import`, and `chat_import` categories.
   Metadata remains encoded with its human-readable message for historical storage compatibility, but `ListAccountActivity` splits valid metadata into `AccountActivityEntry.Metadata`; an uninitialized datastore returns an error rather than appearing as an empty activity log.

@@ -4,15 +4,7 @@ import { Observable, BehaviorSubject, throwError, of, forkJoin } from 'rxjs';
 import { catchError, tap, map, concatMap, mergeMap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { clearRecentOpenedThreadIds } from '../../features/chat/helpers/thread-list.helpers';
-import {
-  Chat,
-  ChatContext,
-  ChatFilters,
-  CreateChatRequest,
-  PatchChatContextRequest,
-  PatchChatRequest,
-  UpdateChatRequest,
-} from '../models/chat.model';
+import { Chat, ChatContext, ChatFilters, CreateChatRequest, PatchChatContextRequest, PatchChatRequest } from '../models/chat.model';
 import { ChatMessageResponse } from '../models/message.model';
 import { PaginatedResponse } from '../models/common.model';
 import { Job } from '../models/job.model';
@@ -215,24 +207,6 @@ export class ChatService {
           }
         }
         this.chatsSubject.next(nextChats);
-
-        // Update active chat if it's the current one
-        const activeChat = this.activeChatSubject.getValue();
-        if (activeChat && activeChat.id === chatId) {
-          this.activeChatSubject.next(updatedChat);
-        }
-      }),
-      catchError(this.handleError),
-    );
-  }
-
-  updateChat(chatId: string, chatData: UpdateChatRequest): Observable<Chat> {
-    return this.http.put<Chat>(`${this.apiUrl}/${chatId}`, chatData).pipe(
-      tap(updatedChat => {
-        // Update in local chat list
-        const currentChats = this.chatsSubject.getValue();
-        const updatedChats = currentChats.map(chat => (chat.id === chatId ? updatedChat : chat));
-        this.chatsSubject.next(updatedChats);
 
         // Update active chat if it's the current one
         const activeChat = this.activeChatSubject.getValue();

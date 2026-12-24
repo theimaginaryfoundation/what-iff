@@ -382,7 +382,8 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 	query = query.
 		Offset(offset).
 		Limit(pageSize).
-		Order(ent.Desc(personality.FieldCreatedAt)).
+		// The id breaks ties, so paging neither skips nor repeats a personality.
+		Order(ent.Desc(personality.FieldCreatedAt, personality.FieldID)).
 		// Load attached mood IDs for the chat mood selector.
 		WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
 		WithCoverImage().
@@ -469,6 +470,8 @@ func (d *Datastore) personalityUsageStats(ctx context.Context, chats *ent.ChatCl
 		WithPersonality(func(q *ent.PersonalityQuery) {
 			q.Select(personality.FieldID)
 		}).
+		// Only what personalityLastUsedAt reads: a chat row carries its whole summary.
+		Select(entchat.FieldID, entchat.FieldLastMessageTime, entchat.FieldUpdatedAt).
 		All(ctx)
 	if err != nil {
 		return nil, err

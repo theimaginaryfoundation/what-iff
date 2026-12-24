@@ -43,6 +43,10 @@ func TestErrorReturnsReleaseTheirTransaction(t *testing.T) {
 			_, err := ds.GetUserPreferences(ctx, userID)
 			return err
 		}},
+		{"UpdateUserPreferences with no preferences", func() error {
+			_, err := ds.UpdateUserPreferences(ctx, userID, models.UserPreferences{Theme: "dark"})
+			return err
+		}},
 		{"CreateChat with no preferences", func() error {
 			_, err := ds.CreateChat(ctx, userID, models.Chat{Name: "c"})
 			return err

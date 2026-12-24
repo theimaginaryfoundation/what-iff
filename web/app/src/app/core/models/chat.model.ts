@@ -101,24 +101,6 @@ export interface CreateChatRequest {
   context_depth?: ContextDepth | null;
 }
 
-export interface UpdateChatRequest {
-  name: string;
-  last_message_time?: string;
-  model_id?: string;
-  personality_id?: string;
-  disabled_tools?: string[];
-  tags?: string[];
-  is_favorite?: boolean;
-  /** Only `account` is accepted on an existing thread (leaving the sandbox). */
-  context_scope?: ContextScope;
-  /** Omit to keep; `''` clears. */
-  reasoning_effort?: ReasoningEffortUpdate;
-  /** Omit to keep; `''` clears. */
-  agent_loop?: AgentLoopUpdate;
-  /** Omit to keep; `''` clears. */
-  context_depth?: ContextDepthUpdate;
-}
-
 export interface PatchChatRequest {
   name?: string;
   last_message_time?: string;
