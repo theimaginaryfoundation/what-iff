@@ -785,7 +785,8 @@ func (d *Datastore) DeleteFileAttachment(ctx context.Context, userID, id uuid.UU
 }
 
 // SetFileAttachmentS3Key sets the s3_key on an existing file attachment record.
-// This is a fire-and-forget helper called after a successful S3 upload.
+// When it fails the file may not be found again, so the caller must not treat the upload as stored;
+// storage.SaveAttachmentObject does this for a new attachment and cleans up after a failure.
 func (d *Datastore) SetFileAttachmentS3Key(ctx context.Context, userID, id uuid.UUID, s3Key string) error {
 	updated, err := d.dbClient.FileAttachment.Update().
 		Where(
