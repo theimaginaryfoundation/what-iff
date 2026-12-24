@@ -112,13 +112,11 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.SlackMessage
 		if l.MessageTS != nil {
 			ts = *l.MessageTS
 		}
-		told.Tell(noticeKey(l.BindingID, l.ThreadTS, ts, l.AuthorUserID), ts,
-			func() bool { return s.claimNotice(ctx, l.ID) },
+		told.Tell(ctx, noticeKey(l.BindingID, l.ThreadTS, ts, l.AuthorUserID), ts,
+			func(ctx context.Context) bool { return s.claimNotice(ctx, l.ID) },
 			func() bool { return s.notice(ctx, l.BindingID, l.ThreadTS, NoticeRestarted) },
-			func() {
-				record, cancel := relaykit.RecordContext(ctx)
-				defer cancel()
-				if err := s.Store.ReleaseSlackNotice(record, l.ID); err != nil {
+			func(ctx context.Context) {
+				if err := s.Store.ReleaseSlackNotice(ctx, l.ID); err != nil {
 					s.Logger.Warn("slack relay: release a restart notice", zap.Error(err))
 				}
 			})

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/buzzrelay/nostr"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 )
 
@@ -29,7 +30,11 @@ func (f *fakeStore) UnansweredBuzzLinks(context.Context, time.Time) ([]models.Bu
 	return out, nil
 }
 
-func (f *fakeStore) ClaimBuzzNotice(_ context.Context, id uuid.UUID) (bool, error) {
+func (f *fakeStore) ClaimBuzzNotice(ctx context.Context, id uuid.UUID) (bool, error) {
+	time.Sleep(f.claimTakes)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, l := range f.links {
@@ -41,7 +46,10 @@ func (f *fakeStore) ClaimBuzzNotice(_ context.Context, id uuid.UUID) (bool, erro
 	return false, nil
 }
 
-func (f *fakeStore) ReleaseBuzzNotice(_ context.Context, id uuid.UUID) error {
+func (f *fakeStore) ReleaseBuzzNotice(ctx context.Context, id uuid.UUID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, l := range f.links {
@@ -116,6 +124,29 @@ func TestARestartIsToldOnceToEachPersonInAThread(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{later.ID, bobs.ID, inThread.ID}, told, "never the agent, nor Alice twice in the channel")
 	assert.Equal(t, 1, h.turns.count(), "no turn starts on a stopping server")
+}
+
+// The older message's turn has ended, and its context with it, by the time the notice arrives that
+// covers both.
+func TestARestartNoticeCoversATurnThatEndedBeforeIt(t *testing.T) {
+	h := newHarness(t)
+	h.store.claimTakes = 30 * time.Millisecond
+	h.svc.TurnTimeout = time.Minute
+	h.svc.HandleEvent(h.ctx, h.target.Binding.ID, h.say(t, h.alice, "@Vix one", nil, h.agent.PublicKey()))
+	require.Eventually(t, func() bool { return h.turns.count() == 1 }, time.Second, 5*time.Millisecond)
+	h.svc.HandleEvent(h.ctx, h.target.Binding.ID, h.say(t, h.alice, "@Vix two", nil, h.agent.PublicKey()))
+
+	h.stop(t)
+
+	assert.Equal(t, []string{NoticeRestarted}, h.said())
+	left, err := h.store.UnansweredBuzzLinks(h.ctx, time.Time{})
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	h.store.job = &models.Job{ID: uuid.New(), Status: models.JobStatusFailed}
+	next := &Service{Store: h.store, Relay: h.relay, Turns: h.turns, Logger: h.svc.Logger,
+		Recovery: relaykit.RecoveryTiming{Every: 5 * time.Millisecond, Stale: time.Millisecond}}
+	next.Recover(h.ctx, make(chan struct{})) // ends by itself
+	assert.Equal(t, []string{NoticeRestarted}, h.said(), "the next server has nobody to tell")
 }
 
 // The next server asks the community for the last minute again, so a mention that comes while this

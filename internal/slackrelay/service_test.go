@@ -26,8 +26,9 @@ import (
 // fakeStore is an in-memory Store for one owner, one app and one binding.
 type fakeStore struct {
 	mu         sync.Mutex
-	job        *models.Job // the newest of every turn (LatestTurnJob)
-	running    *models.Job // what GetJob says; nil is a turn that goes on
+	job        *models.Job   // the newest of every turn (LatestTurnJob)
+	claimTakes time.Duration // how long taking a message for a notice takes
+	running    *models.Job   // what GetJob says; nil is a turn that goes on
 	target     models.SlackBindingTarget
 	links      []*models.SlackMessageLink
 	messages   map[uuid.UUID]*models.ChatMessage

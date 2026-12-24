@@ -114,13 +114,11 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.DiscordMessa
 			continue
 		}
 		under := InboundMessage{ChannelID: l.DiscordChannelID, ID: *l.DiscordMessageID}
-		told.Tell(noticeKey(l.BindingID, l.DiscordChannelID, l.AuthorID), under.ID,
-			func() bool { return s.claimNotice(ctx, l.ID) },
+		told.Tell(ctx, noticeKey(l.BindingID, l.DiscordChannelID, l.AuthorID), under.ID,
+			func(ctx context.Context) bool { return s.claimNotice(ctx, l.ID) },
 			func() bool { return s.channelNotice(ctx, l.BindingID, under, NoticeRestarted) },
-			func() {
-				record, cancel := relaykit.RecordContext(ctx)
-				defer cancel()
-				if err := s.Store.ReleaseDiscordNotice(record, l.ID); err != nil {
+			func(ctx context.Context) {
+				if err := s.Store.ReleaseDiscordNotice(ctx, l.ID); err != nil {
 					s.Logger.Warn("discord relay: release a restart notice", zap.Error(err))
 				}
 			})
