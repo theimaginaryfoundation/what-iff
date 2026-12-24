@@ -395,7 +395,7 @@ describe('ProfileComponent', () => {
         expect(component.isLoading()).toBe(false);
       });
 
-      it('should update profile with undefined for empty optional fields', async () => {
+      it('clears an emptied name, and leaves an empty timezone out', async () => {
         mockAuthService.updateProfile.mockReturnValue(of(mockUser));
 
         component.profileForm.patchValue({
@@ -412,8 +412,8 @@ describe('ProfileComponent', () => {
 
         expect(mockAuthService.updateProfile).toHaveBeenCalledWith({
           email: 'test@example.com',
-          first_name: undefined,
-          last_name: undefined,
+          first_name: '',
+          last_name: '',
           timezone: undefined,
         });
       });

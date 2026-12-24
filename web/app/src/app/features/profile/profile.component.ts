@@ -320,8 +320,8 @@ export class ProfileComponent implements OnInit {
       const timezoneValue = (this.profileForm.value.timezone ?? '').trim();
       const updateData: UpdateUserRequest = {
         email: (this.profileForm.value.email ?? '').trim(),
-        first_name: firstNameValue || undefined,
-        last_name: lastNameValue || undefined,
+        first_name: firstNameValue,
+        last_name: lastNameValue,
         timezone: timezoneValue || undefined,
       };
 

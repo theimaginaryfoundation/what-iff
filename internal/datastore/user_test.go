@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -346,13 +347,23 @@ func TestUpdateUserProfile(t *testing.T) {
 
 	t.Run("updates names and timezone", func(t *testing.T) {
 		got, err := ds.UpdateUserProfile(context.Background(), userA.ID, models.UpdateUserRequest{
-			FirstName: "Ada",
-			LastName:  "Lovelace",
+			FirstName: strPtr("Ada"),
+			LastName:  strPtr("Lovelace"),
 			Timezone:  "America/New_York",
 		})
 		require.NoError(t, err)
 		require.Equal(t, "Ada", got.FirstName)
 		require.Equal(t, "Lovelace", got.LastName)
+		require.Equal(t, "America/New_York", got.Timezone)
+	})
+
+	t.Run("a name left out is kept, and an empty one is cleared", func(t *testing.T) {
+		var req models.UpdateUserRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"last_name":""}`), &req))
+		got, err := ds.UpdateUserProfile(context.Background(), userA.ID, req)
+		require.NoError(t, err)
+		require.Equal(t, "Ada", got.FirstName)
+		require.Empty(t, got.LastName)
 		require.Equal(t, "America/New_York", got.Timezone)
 	})
 
@@ -391,7 +402,7 @@ func TestUpdateUserProfile(t *testing.T) {
 
 	t.Run("user not found", func(t *testing.T) {
 		_, err := ds.UpdateUserProfile(context.Background(), uuid.New(), models.UpdateUserRequest{
-			FirstName: "Ghost",
+			FirstName: strPtr("Ghost"),
 		})
 		require.ErrorIs(t, err, ErrUserNotFound)
 	})

@@ -12732,6 +12732,7 @@ components:
 
     UpdateUserRequest:
       type: object
+      description: A field left out is kept. An empty name is cleared; an empty email or timezone is kept.
       properties:
         email:
           type: string

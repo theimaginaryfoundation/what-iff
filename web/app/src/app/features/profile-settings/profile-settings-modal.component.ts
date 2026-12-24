@@ -292,8 +292,8 @@ export class ProfileSettingsModalComponent {
     const lastName = (this.profileForm.value.last_name ?? '').trim();
     const updateData: UpdateUserRequest = {
       email: (this.profileForm.value.email ?? '').trim(),
-      first_name: firstName || undefined,
-      last_name: lastName || undefined,
+      first_name: firstName,
+      last_name: lastName,
       timezone: (this.profileForm.value.timezone ?? '').trim() || undefined,
     };
     try {
