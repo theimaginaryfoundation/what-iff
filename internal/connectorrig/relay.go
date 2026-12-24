@@ -117,7 +117,8 @@ const (
 	AnswerLost
 	// ServerError: the platform answers 503 and does nothing.
 	ServerError
-	// RateLimited: the platform answers 429 and asks to wait a second.
+	// RateLimited: the platform answers 429 and asks to wait a second. Slack and Discord refuse every
+	// post until then.
 	RateLimited
 )
 
@@ -153,6 +154,7 @@ var relayScenarios = []struct {
 		r.Model.On("why seven").Say("It is lucky.")
 		id := r.Tag("pick a number")
 		r.WaitForPost("Seven.")
+		r.WaitForReplies()
 
 		r.ReplyUnder(id, "why seven?")
 
@@ -313,7 +315,14 @@ var relayScenarios = []struct {
 	{"during a rolling deployment one server holds the connection", func(t *testing.T, r *Relay) {
 		r.Model.On("who is it now").Say("Still me.")
 
-		r.RollingRedeploy(func() { assert.True(t, r.Connected(), "the new server waits its turn") })
+		r.RollingRedeploy(func() {
+			// Refused twice, the new server has asked, been told no, and gone on waiting.
+			before := r.Lock.Refused()
+			Eventually(t, "the new server to wait its turn", func() bool {
+				require.True(t, r.Connected(), "two servers hold the persona's connection")
+				return r.Lock.Refused() >= before+2
+			})
+		})
 		Eventually(t, "the new server's connection", r.Connected)
 		r.Tag("who is it now?")
 
@@ -358,12 +367,14 @@ var relayScenarios = []struct {
 const settled = "All settled."
 
 // Settle has the persona answer one more tag and returns its other posts. The thread's turns run one
-// after another, so by then whatever was said before has been dealt with.
+// after another, so by then every turn before has ended; its reply may still be going out, which
+// Settle waits for too.
 func (r *Relay) Settle() []Post {
 	r.T.Helper()
 	r.Model.On("settle up").Say(settled)
 	r.Tag("settle up")
 	r.WaitForPost(settled)
+	r.WaitForReplies()
 	return slices.DeleteFunc(r.Posts(), func(p Post) bool { return p.Text == settled })
 }
 

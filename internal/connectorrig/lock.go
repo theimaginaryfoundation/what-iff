@@ -12,6 +12,8 @@ import (
 type LeaderLock struct {
 	mu   sync.Mutex
 	held *heldLock
+	// refused is how often a server was told that another one leads.
+	refused int
 }
 
 // holder is the hold the lock is under now, or nil.
@@ -21,6 +23,13 @@ func (l *LeaderLock) holder() *heldLock {
 	return l.held
 }
 
+// Refused is how often a server asked for the lock while another held it.
+func (l *LeaderLock) Refused() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.refused
+}
+
 type heldLock struct{ from *LeaderLock }
 
 // TryAcquire implements relaykit.Locker.
@@ -28,6 +37,7 @@ func (l *LeaderLock) TryAcquire(context.Context) (relaykit.Lock, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held != nil {
+		l.refused++
 		return nil, false, nil
 	}
 	l.held = &heldLock{from: l}

@@ -32,6 +32,7 @@ const DefaultReply = "Hello from the persona."
 // Turn is the model's script for the turns whose message contains some words: one step per call,
 // the last one repeated.
 type Turn struct {
+	model *Model
 	words string
 	steps []step
 	next  int
@@ -138,31 +139,33 @@ func (m *Model) url() string { return m.srv.URL + "/v1" }
 func (m *Model) On(words string) *Turn {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	turn := &Turn{words: words}
+	turn := &Turn{model: m, words: words}
 	m.rules = append(m.rules, turn)
 	return turn
 }
 
-// Say answers with text.
-func (t *Turn) Say(text string) *Turn { t.steps = append(t.steps, step{text: text}); return t }
-
-// Use calls a tool with JSON arguments.
-func (t *Turn) Use(tool, args string) *Turn {
-	t.steps = append(t.steps, step{tool: tool, args: args})
+// then adds a step. The server may be asking the model meanwhile.
+func (t *Turn) then(s step) *Turn {
+	t.model.mu.Lock()
+	defer t.model.mu.Unlock()
+	t.steps = append(t.steps, s)
 	return t
 }
+
+// Say answers with text.
+func (t *Turn) Say(text string) *Turn { return t.then(step{text: text}) }
+
+// Use calls a tool with JSON arguments.
+func (t *Turn) Use(tool, args string) *Turn { return t.then(step{tool: tool, args: args}) }
 
 // Fail refuses the call, as a provider refuses a bad request: it is not worth a retry, so the turn
 // fails.
-func (t *Turn) Fail() *Turn {
-	t.steps = append(t.steps, step{status: http.StatusBadRequest})
-	return t
-}
+func (t *Turn) Fail() *Turn { return t.then(step{status: http.StatusBadRequest}) }
 
 // Wait answers with text once the returned Hold is released.
 func (t *Turn) Wait(text string) *Hold {
 	h := &Hold{Reached: make(chan struct{}), released: make(chan struct{})}
-	t.steps = append(t.steps, step{text: text, hold: h})
+	t.then(step{text: text, hold: h})
 	return h
 }
 

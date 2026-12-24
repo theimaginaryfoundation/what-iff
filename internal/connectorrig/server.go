@@ -23,8 +23,11 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	"github.com/theimaginaryfoundation/what-iff/ent/job"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/database"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"github.com/theimaginaryfoundation/what-iff/internal/server"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
@@ -48,8 +51,10 @@ type World struct {
 
 	dbPath string
 	log    *logBuffer
-	owner  models.LoginResponse
-	server *instance
+	// answered are the turns whose reply was handed to the reply hooks (chat job ids).
+	answered Taken
+	owner    models.LoginResponse
+	server   *instance
 }
 
 // instance is one API server process: its own database connections and its own lifecycle.
@@ -84,6 +89,11 @@ func NewWorld(t testing.TB) *World {
 	w.DB = client
 	t.Cleanup(func() { _ = client.Close() })
 	w.Model = newModel(t)
+	t.Cleanup(replyhook.Register(func(_ context.Context, ev replyhook.Event) {
+		if ev.JobID != nil {
+			w.answered.Add(ev.JobID.String())
+		}
+	}))
 	w.start()
 	t.Cleanup(func() { w.stop(true) })
 
@@ -92,9 +102,6 @@ func NewWorld(t testing.TB) *World {
 	}, &w.owner)
 	return w
 }
-
-// OwnerID is the account whose persona the scenario talks to.
-func (w *World) OwnerID() uuid.UUID { return w.owner.User.ID }
 
 // Redeploy stops the server as a deployment does and starts the next one on the same database.
 // The old process is dead afterwards: whatever it still had in hand is gone.
@@ -254,11 +261,35 @@ func (w *World) Replies(thread uuid.UUID) []string {
 	return out
 }
 
+// WaitForReplies returns once every reply saved so far has been dealt with: the reply hooks, which
+// post it to a platform, have returned. A turn counts as over before its reply is posted, so what a
+// scenario says about posts needs this first.
+func (w *World) WaitForReplies() {
+	w.T.Helper()
+	Eventually(w.T, "the saved replies to be posted", func() bool {
+		ids, err := w.DB.Job.Query().
+			Where(job.StatusEQ(job.StatusComplete), job.JobType(agent.JobTypeChatMessage), job.ResultIDNotNil()).
+			IDs(context.Background())
+		require.NoError(w.T, err)
+		for _, id := range ids {
+			if w.answered.count(id.String()) == 0 {
+				return false
+			}
+		}
+		return replyhook.Running() == 0
+	})
+}
+
 // Eventually waits until ok reports true, and fails the scenario with what (and why, when ok says)
 // after a generous deadline. Scenarios wait on conditions, never for a time.
 func Eventually(t testing.TB, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(waitFor)
+	within(t, waitFor, what, ok)
+}
+
+func within(t testing.TB, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for !ok() {
 		if time.Now().After(deadline) {
 			require.FailNow(t, "gave up waiting for "+what)
