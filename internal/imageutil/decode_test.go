@@ -133,6 +133,63 @@ func TestALargePhotoIsAccepted(t *testing.T) {
 	require.Equal(t, []int{1536, 2048}, []int{cfg.Width, cfg.Height}, "scaled, and turned upright")
 }
 
+// webpWithAlpha is testdata/lossy.webp, 150 by 100 pixels, with an opaque transparency plane of the
+// given size.
+func webpWithAlpha(t *testing.T, w, h int) []byte {
+	t.Helper()
+	lossy, err := os.ReadFile("testdata/lossy.webp")
+	require.NoError(t, err)
+	var body bytes.Buffer
+	chunk := func(name string, data []byte) {
+		body.WriteString(name)
+		_ = binary.Write(&body, binary.LittleEndian, uint32(len(data)))
+		body.Write(data)
+		if len(data)%2 == 1 {
+			body.WriteByte(0)
+		}
+	}
+	body.WriteString("WEBP")
+	chunk("VP8X", []byte{1 << 4, 0, 0, 0, byte(w - 1), byte((w - 1) >> 8), 0, byte(h - 1), byte((h - 1) >> 8), 0})
+	chunk("ALPH", append([]byte{0}, bytes.Repeat([]byte{0xFF}, w*h)...))
+	body.Write(lossy[12:])
+	return append(binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(body.Len())), body.Bytes()...)
+}
+
+// The transparency of a WebP has to be the size of its picture: the decoder does not check, and the
+// pixels could then not be read.
+func TestAWebPWhoseTransparencyIsAnotherSizeIsRefused(t *testing.T) {
+	uses := func(data []byte) map[string]error {
+		_, _, upload := NormalizeForUpload(bytes.NewReader(data), io.Discard, "a.webp", 64)
+		_, thumbnail := GenerateThumbnail(data, 64)
+		_, _, plain := Decode(data)
+		return map[string]error{"upload": upload, "thumbnail": thumbnail, "decode": plain}
+	}
+	for use, err := range uses(webpWithAlpha(t, 150, 100)) {
+		require.NoError(t, err, use)
+	}
+	for _, size := range [][2]int{{2, 2}, {150, 99}, {149, 100}, {300, 50}, {151, 101}} {
+		for use, err := range uses(webpWithAlpha(t, size[0], size[1])) {
+			require.ErrorIs(t, err, image.ErrFormat, "%s, %v", use, size)
+		}
+	}
+	require.True(t, decodeMemory.TryAcquire(maxDecodedBytes), "nothing is still held")
+	decodeMemory.Release(maxDecodedBytes)
+}
+
+// A decoder that panics is a file that cannot be read, and leaves the memory to other images.
+func TestADecoderThatPanicsIsAnError(t *testing.T) {
+	const magic = "a format whose decoder panics"
+	image.RegisterFormat("panics", magic,
+		func(io.Reader) (image.Image, error) { panic("index out of range") },
+		func(io.Reader) (image.Config, error) {
+			return image.Config{ColorModel: color.RGBAModel, Width: 8, Height: 8}, nil
+		})
+	_, _, err := Decode([]byte(magic))
+	require.ErrorIs(t, err, image.ErrFormat)
+	require.True(t, decodeMemory.TryAcquire(maxDecodedBytes), "nothing is still held")
+	decodeMemory.Release(maxDecodedBytes)
+}
+
 // The size worked out from the headers covers what the decoder takes, in every format.
 func TestDecodedBytesCoversTheDecoder(t *testing.T) {
 	const side = 1500

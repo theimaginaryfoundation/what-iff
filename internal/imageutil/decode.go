@@ -50,6 +50,15 @@ func Decode(data []byte) (image.Image, string, error) {
 // decode decodes the image r holds from its start, or returns ErrTooLarge when that would take more
 // than limit bytes. The caller calls done when it no longer uses the pixels, to let others start.
 func decode(r io.ReadSeeker, limit int64) (img image.Image, format string, done func(), err error) {
+	release := func() {}
+	// The files come from anyone, and some callers run where a panic would end the server: one in a
+	// decoder means only that this file cannot be read.
+	defer func() {
+		if p := recover(); p != nil {
+			release()
+			img, format, done, err = nil, "", nil, fmt.Errorf("%w: the decoder failed: %v", image.ErrFormat, p)
+		}
+	}()
 	size, alone, err := decodedBytes(r)
 	if err != nil {
 		return nil, "", nil, err
@@ -67,13 +76,13 @@ func decode(r io.ReadSeeker, limit int64) (img image.Image, format string, done 
 	if err := decodeMemory.Acquire(context.Background(), size); err != nil {
 		return nil, "", nil, err
 	}
-	done = func() { decodeMemory.Release(size) }
+	release = func() { decodeMemory.Release(size) }
 	img, format, err = image.Decode(r)
 	if err != nil {
-		done()
+		release()
 		return nil, "", nil, err
 	}
-	return img, format, done, nil
+	return img, format, release, nil
 }
 
 // decodedBytes is about how much memory the decoder of r's format takes for its pixels, from the
@@ -237,12 +246,14 @@ func jpegPlanes(frame []byte) (samples float64, copied bool) {
 // webpBytes is what a WebP image takes. Its frame has a size of its own, which the decoder goes by
 // whatever the size in the file's header, and transparency is decoded as a second picture. The
 // lossless decoder, which transparency uses too, keeps tables that a file of any size can fill.
+// Transparency has the size in the file's header, and the decoder does not check that the picture has
+// it too: reading the pixels of one that does not would panic, so it is refused.
 func webpBytes(r io.Reader) (size int64, lossless bool, err error) {
 	_, chunks, err := riff.NewReader(r)
 	if err != nil {
 		return 0, false, err
 	}
-	var alpha int64
+	var alpha, alphaW, alphaH int64
 	for {
 		id, length, data, err := chunks.Next()
 		if err != nil {
@@ -255,15 +266,22 @@ func webpBytes(r io.Reader) (size int64, lossless bool, err error) {
 				return 0, false, err
 			}
 			if head[0]&(1<<4) != 0 {
-				w := int64(head[4]) | int64(head[5])<<8 | int64(head[6])<<16
-				h := int64(head[7]) | int64(head[8])<<8 | int64(head[9])<<16
-				alpha = (w + 1) * (h + 1) * 9 // two pictures of four bytes a pixel, and the result
+				alphaW = 1 + (int64(head[4]) | int64(head[5])<<8 | int64(head[6])<<16)
+				alphaH = 1 + (int64(head[7]) | int64(head[8])<<8 | int64(head[9])<<16)
+				alpha = alphaW * alphaH * 9 // two pictures of four bytes a pixel, and the result
 			}
 		case "VP8 ":
 			frame := vp8.NewDecoder()
 			frame.Init(data, int(length))
 			head, err := frame.DecodeFrameHeader()
-			return alpha + int64(head.Width)*int64(head.Height)*3/2, alpha > 0, err
+			if err != nil {
+				return 0, false, err
+			}
+			w, h := int64(head.Width), int64(head.Height)
+			if alpha > 0 && (w != alphaW || h != alphaH) {
+				return 0, false, fmt.Errorf("%w: a WebP whose transparency is not the size of its picture", image.ErrFormat)
+			}
+			return alpha + w*h*3/2, alpha > 0, nil
 		case "VP8L":
 			cfg, err := vp8l.DecodeConfig(data)
 			return alpha + int64(cfg.Width)*int64(cfg.Height)*8, true, err // decoded into one picture, then another
