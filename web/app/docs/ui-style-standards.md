@@ -99,7 +99,7 @@ Render it only while the count is above 0 (both adopters do).
 | Loading | `ui-spinner` |
 | Person/persona picture | `ui-avatar` |
 | Markdown that may hold tables | `uiTableScroll` on `<markdown>` (`shared/ui/table-scroll`): wide tables scroll sideways instead of squeezing |
-| Markdown from messages or files | `uiRemotePictures` on `<markdown>` (`shared/ui/remote-pictures`): a picture on another site is a link, and shows when it is clicked. The sanitizer (`core/utils/remote-media.helpers.ts`) puts the link there everywhere; without the directive it opens a new tab |
+| Markdown from messages or files | `uiRemotePictures` on `<markdown>` (`shared/ui/remote-pictures`): a picture on another site is a link, and shows when it is clicked. The sanitizer (`core/utils/remote-media.helpers.ts`) puts the link there everywhere; without the directive, on the share site (`REMOTE_PICTURES_IN_PLACE`) and once a picture has failed to load, it opens a new tab |
 | Icons | `ui-*-icon` components in `shared/ui/icons` |
 | Behaviour | `shared/ui/helpers`: `SelectionModel`, focus trap, body scroll lock, keyboard helpers, initials |
 

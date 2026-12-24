@@ -81,6 +81,41 @@ describe('MessageContentComponent', () => {
     expect(host.querySelectorAll('.remote-picture')).toHaveLength(1);
   });
 
+  it('puts the link back when a picture does not load, to open in a new tab', async () => {
+    const url = 'https://pictures.example.com/refused.png';
+    const show = async (content: string) => {
+      fixture.componentRef.setInput('content', content);
+      fixture.detectChanges();
+      const host = fixture.nativeElement as HTMLElement;
+      await vi.waitFor(() => expect(host.querySelector('.remote-picture')).not.toBeNull());
+      return { host, link: host.querySelector<HTMLAnchorElement>('.remote-picture')! };
+    };
+    const { host, link } = await show(`![Chart](${url})`);
+    link.click();
+    host.querySelector('img')!.dispatchEvent(new Event('error'));
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelector('.remote-picture')).toBe(link);
+    expect(link.textContent).toBe('Open image from pictures.example.com: Chart');
+
+    const followed = (target: HTMLElement) => {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+      // Runs after the directive; keeps the test page where it is.
+      document.addEventListener('click', event => event.preventDefault(), { once: true });
+      const prevented = vi.spyOn(click, 'preventDefault');
+      target.dispatchEvent(click);
+      return prevented.mock.calls.length === 1;
+    };
+    expect(followed(link)).toBe(true);
+    expect(link.target).toBe('_blank');
+
+    // Rendered again, it is still a link.
+    fixture.componentRef.setInput('content', `![Chart](${url}) again`);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(host.textContent).toContain('again'));
+    await vi.waitFor(() => expect(host.querySelector('.remote-picture')?.textContent).toMatch(/^Open image/));
+    expect(host.querySelector('img')).toBeNull();
+  });
+
   it('sanitizes hostile markdown html', async () => {
     fixture.componentRef.setInput('content', '<script>alert(1)</script><img src="x" onerror="alert(2)">');
     fixture.detectChanges();

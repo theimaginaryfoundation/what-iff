@@ -12,6 +12,7 @@ import { CommentAgentHooks, CommentAgentService } from '../app/features/office/c
 import { PREVIEW_URL } from '../app/features/web-preview/preview-site.config';
 import { userPersonId } from '../app/features/office/comments/comment-threads';
 import { ShareFolderFiles } from './share-folder-files';
+import { REMOTE_PICTURES_IN_PLACE } from '../app/shared/ui/remote-pictures/remote-pictures.directive';
 import { shareEnvironment } from './share-environment';
 
 /**
@@ -41,6 +42,8 @@ export function readOnlyViewerProviders(): (Provider | EnvironmentProviders)[] {
     // [[Name]] entity links are the owner's: no lookup, no link to a Memories page the share site
     // doesn't have. The text shows as written.
     { provide: ENTITY_LINKS, useValue: false },
+    // The share site's policy allows no picture from another site: a link to one opens a new tab.
+    { provide: REMOTE_PICTURES_IN_PLACE, useValue: false },
     // The share's files stand in for the gallery's.
     { provide: FolderFiles, useExisting: ShareFolderFiles },
     // Notebooks show their saved outputs; nothing runs (the share site's policy would block a

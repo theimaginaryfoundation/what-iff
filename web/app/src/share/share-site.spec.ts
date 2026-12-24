@@ -3,12 +3,13 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { provideMarkdown } from 'ngx-markdown';
+import { SANITIZE, provideMarkdown } from 'ngx-markdown';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TextViewerComponent } from '../app/features/file-workspace/viewers/text-viewer.component';
 import { loadViewer } from '../app/features/file-workspace/viewers/registry';
 import { previewKindFor } from '../app/features/gallery/helpers/file-preview.helpers';
+import { markdownSanitizer } from '../app/core/utils/remote-media.helpers';
 import { FileAttachmentService } from '../app/core/services/file-attachment.service';
 import { CommentAgentService } from '../app/features/office/comments/comment-agent.service';
 
@@ -234,6 +235,41 @@ describe('the share site’s stand-ins', () => {
     expect(root.querySelector('.entity-link')).toBeNull();
     expect(root.querySelector('a[href^="/memories"]')).toBeNull();
     http.verify();
+  });
+
+  it('leave the link to a picture on another site to open in a new tab', async () => {
+    TestBed.configureTestingModule({
+      imports: [TextViewerComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        provideMarkdown({ sanitize: { provide: SANITIZE, useFactory: markdownSanitizer } }),
+        ...readOnlyViewerProviders(),
+      ],
+    });
+    const fixture = TestBed.createComponent(TextViewerComponent);
+    fixture.componentRef.setInput('file', sharedAttachment(f('notes.md', 'text/markdown')));
+    fixture.componentRef.setInput('blob', new Blob(['![Chart](https://pictures.example.com/shared.png)']));
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(root.querySelector('.remote-picture')).not.toBeNull();
+    });
+
+    const link = root.querySelector<HTMLAnchorElement>('.remote-picture')!;
+    let leftToBrowser = false;
+    root.addEventListener('click', event => {
+      leftToBrowser = !event.defaultPrevented;
+      event.preventDefault();
+    });
+    link.click();
+    expect(leftToBrowser).toBe(true);
+    expect(link.target).toBe('_blank');
+    expect(root.querySelector('.remote-picture')).toBe(link);
+    expect(root.querySelector('img')).toBeNull();
   });
 
   // Every kind the share site shows, through the viewer the app uses for it: none may send a request
