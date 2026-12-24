@@ -16,6 +16,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -83,10 +84,7 @@ func buildExpressionGridCanvasInstructions(keys []string) string {
 
 // truncateExpressionGridPrompt caps the image prompt at the model's accepted length.
 func truncateExpressionGridPrompt(prompt string) string {
-	if len(prompt) > 16000 {
-		return prompt[:16000]
-	}
-	return prompt
+	return utils.TruncateBytes(prompt, 16000)
 }
 
 // humanizeExpressionKey turns a URL-safe key into prompt prose.

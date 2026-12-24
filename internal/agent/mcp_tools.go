@@ -14,6 +14,7 @@ import (
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -219,6 +220,8 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 			continue
 		}
 		record := func(status, reason string, toolCount int, healthyAt *time.Time) {
+			// A failure's reason can quote the server, so it may hold bytes the database refuses.
+			reason = utils.StorableText(reason)
 			if err := a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, status, reason, toolCount, &now, healthyAt); err != nil {
 				a.logger.Warn("failed to record a connector's health",
 					zap.String("mcp_server_id", s.ID.String()), zap.String("status", status), zap.Error(err))

@@ -7,6 +7,7 @@ Small **shared utilities** with no business domain — currently text encoding n
 ## Responsibilities
 
 - **`DecodeTextToUTF8`:** Normalizes bytes to UTF-8, supporting UTF-8 (with optional BOM) and UTF-16 LE/BE when BOM is present (`textdecode.go`).
+- **`TruncateBytes`, `StorableText`** (`text.go`): a byte limit that never cuts a character in half, and outside text made safe for the database's text columns (no NUL bytes, no invalid UTF-8).
 - **`GetFileType`:** the upload allowlist (`fileutils.go`), extension to MIME type and whether the file is chunked for search.
   ADR 0x043 added `.ipynb` (`application/x-ipynb+json`), `.jsonl`, `.tsv`, `.yaml` and `.yml` (chunked).
   `.docx`, `.xlsx`, `.pptx` and `.ipynb` are chunked by the text `internal/docextract` reads out of them.
@@ -15,7 +16,7 @@ Small **shared utilities** with no business domain — currently text encoding n
 
 ## Dependencies
 
-- **Inbound:** `internal/agent/filechunker` and any upload path that must accept legacy encodings; `handlerutils.ProcessUpload` and `datastore.UpdateFileAttachmentName` (the type a renamed extension maps to).
+- **Inbound:** `internal/agent` (tool results and prompts), `internal/agent/filechunker` and any upload path that must accept legacy encodings; `handlerutils.ProcessUpload` and `datastore.UpdateFileAttachmentName` (the type a renamed extension maps to).
 - **Outbound:** Standard library only.
 
 ## Non-obvious decisions
@@ -25,6 +26,7 @@ Small **shared utilities** with no business domain — currently text encoding n
 ## Testing
 
 - `textdecode_test.go` — BOM and encoding cases.
+- `text_test.go` — cuts around multi-byte characters, and cleaned text.
 
 ## Related documentation
 
