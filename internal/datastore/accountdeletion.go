@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -430,7 +431,8 @@ func (d *Datastore) FinishAccountDeletionPurge(ctx context.Context, id uuid.UUID
 func (d *Datastore) FailAccountDeletionPurge(ctx context.Context, id uuid.UUID, owner, reason string, retryAt time.Time) error {
 	retryAt = retryAt.UTC()
 	if len(reason) > 1000 {
-		reason = reason[:1000]
+		// The cut can land inside a character, and Postgres refuses the row with half of one.
+		reason = strings.ToValidUTF8(reason[:1000], "")
 	}
 	n, err := d.dbClient.AccountDeletion.Update().
 		Where(accountdeletion.ID(id), accountdeletion.ClaimedBy(owner)).
