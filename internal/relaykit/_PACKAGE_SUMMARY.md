@@ -23,6 +23,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
 - **`Clock`:** the time source of the queue and the guard (`RealClock`), so tests use a fake one.
 - **`Replies`:** matches finished replies (the reply hook) with the inbound turns waiting for them.
   It remembers a release that came before its waiter, and keeps a reply whose inbound link is not attached yet (an orphan) until the relay can post it.
+- **`LogUnreadBinding`:** logs a reply that was not posted because its channel's connection could not be read; one the owner removed is not logged.
 - **`Throttle`:** at most one action per key per interval (the "busy" notice).
 - **`Supervisor[T]`:** one long-lived connection per target while holding a leader lock; it re-lists targets, reconnects on a changed fingerprint, and closes everything and releases the lock when it stops leading.
   `Kick` makes the leader reconcile now (after the owner bound a channel, say).

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -418,12 +419,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetDiscordBindingTarget(ctx, id)
-		if err != nil || target.Bot.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrDiscordBindingNotFound, id, ev.MessageID)
 			continue
 		}
-		if target.Binding.Status != models.DiscordBindingActive {
-			// Broken since the post was asked for (its thread was deleted, say).
-			s.Logger.Info("discord relay: binding not active; not posting", zap.String("binding_id", id.String()))
+		if target.Bot.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev, target.Binding.ChannelID, "", nil)
@@ -554,7 +554,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 // postInboundReply posts a finished reply back to the channel (or Discord thread) its inbound
 // link came from, and records the binding it went to.
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
-	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err == nil {
+	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrDiscordBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
 		replyTo := ""
 		// A conversation the persona joined is answered with an ordinary message: a reply would
 		// ping someone who never addressed the bot. The saved turn says so (it opens with

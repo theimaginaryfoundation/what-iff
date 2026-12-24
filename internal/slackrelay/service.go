@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -362,7 +363,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetSlackBindingTarget(ctx, id)
-		if err != nil || target.App.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrSlackBindingNotFound, id, ev.MessageID)
+			continue
+		}
+		if target.App.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev.MessageID, "", nil)
@@ -371,7 +376,9 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 
 // postInboundReply posts a finished reply into the thread its inbound link came from.
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.SlackMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
-	if target, err := s.Store.GetSlackBindingTarget(ctx, inbound.BindingID); err == nil {
+	if target, err := s.Store.GetSlackBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrSlackBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
 		linkID := inbound.ID
 		s.post(ctx, *target, ev.MessageID, inbound.ThreadTS, &linkID)
 		postedTo[target.Binding.ID] = true

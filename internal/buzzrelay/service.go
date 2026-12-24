@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/buzzrelay/nostr"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -333,7 +334,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetBuzzBindingTarget(ctx, id)
-		if err != nil || target.Agent.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrBuzzBindingNotFound, id, ev.MessageID)
+			continue
+		}
+		if target.Agent.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev.MessageID, nil, "", nil)
@@ -343,7 +348,9 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 // postInboundReply publishes a finished reply into the thread its inbound link came from,
 // mentioning the person who asked.
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.BuzzMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
-	if target, err := s.Store.GetBuzzBindingTarget(ctx, inbound.BindingID); err == nil {
+	if target, err := s.Store.GetBuzzBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrBuzzBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
 		var thread *ThreadRef
 		if inbound.EventID != nil {
 			root := inbound.ThreadRoot

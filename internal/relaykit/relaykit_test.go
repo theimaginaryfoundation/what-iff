@@ -2,6 +2,8 @@ package relaykit
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestTurnQueueRunsOneAtATimePerThreadAndBoundsTheQueue(t *testing.T) {
@@ -444,6 +447,17 @@ func TestPublicOnlyControl(t *testing.T) {
 type fakeConn struct{ closed atomic.Bool }
 
 func (c *fakeConn) Close() error { c.closed.Store(true); return nil }
+
+func TestOnlyAFailedLookupOfAConnectionIsLogged(t *testing.T) {
+	gone := errors.New("binding not found")
+	core, logs := observer.New(zap.InfoLevel)
+
+	LogUnreadBinding(zap.New(core), fmt.Errorf("read: %w", gone), gone, uuid.New(), uuid.New())
+	assert.Zero(t, logs.Len(), "the owner removed it")
+
+	LogUnreadBinding(zap.New(core), errors.New("database is busy"), gone, uuid.New(), uuid.New())
+	assert.Equal(t, 1, logs.FilterLevelExact(zap.ErrorLevel).Len())
+}
 
 func TestSupervisorReconcileFollowsFingerprints(t *testing.T) {
 	type target struct {
