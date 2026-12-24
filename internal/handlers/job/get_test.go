@@ -155,3 +155,16 @@ func TestGetJob(t *testing.T) {
 		}
 	})
 }
+
+// A job's status and result belong to the worker that runs it.
+func TestRegisterRoutes_NoRouteSetsAJobsStatusOrResult(t *testing.T) {
+	router := mux.NewRouter()
+	NewHandler(NewMockJobProvider(), zap.NewNop()).RegisterRoutes(router)
+	for _, path := range []string{"status", "result"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/job/"+uuid.NewString()+"/"+path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("PUT /job/{id}/%s = %d, want 404", path, rec.Code)
+		}
+	}
+}

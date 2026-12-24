@@ -1,14 +1,13 @@
 import { test, expect, waitForJobTerminal, importProgress } from './fixtures';
 import { buildChatgptExport } from '../fixtures/chatgpt-export';
-import { importChats, importChatsRaw, listAllArchivedChats, getJob, updateJobStatusRaw, type Job } from '../sdk/client';
+import { importChats, importChatsRaw, listAllArchivedChats } from '../sdk/client';
 
 /**
  * The `chat_import` job's terminal contract, straight against the API.
  *
  * These run in the `api` project against real Postgres, which is the point:
  * the `(owner_id, import_hash)` unique index that makes re-import a no-op
- * exists only there, and the ent enum that decides what an invalid job status
- * does is only enforced by a real database. The Go handler suite fakes both.
+ * exists only there. The Go handler suite fakes it.
  *
  * Every assertion below is about what the *client* is told. A job that
  * finished badly but reports `complete`, or one that reports a count the user
@@ -98,52 +97,5 @@ test.describe('chat import job', () => {
 
     const counts = titleCounts(await listAllArchivedChats(apiClient), archive.titles);
     expect([...counts.values()]).toStrictEqual([1, 1, 1, 1, 1]);
-  });
-
-  test.describe('an unknown job status', () => {
-    let job: Job;
-
-    test.beforeEach(async ({ apiClient }) => {
-      const archive = buildChatgptExport(1, 'e2e-status');
-      job = await waitForJobTerminal(apiClient, (await importChats(apiClient, archive.file)).id!, IMPORT_TERMINAL_TIMEOUT_MS);
-      expect(job.status).toBe('complete');
-    });
-
-    // openapi.yaml documents 400 for invalid request data on this path. Only
-    // the empty string is rejected there today: `datastore.ErrInvalidJobStatus`
-    // exists and the handler maps it to 400, but nothing in the real datastore
-    // ever returns it — an unrecognised status reaches ent's enum validator and
-    // comes back as a generic error, which the handler's else branch turns into
-    // 500. RED until the status is validated before the write.
-    for (const [label, body, reachesEnt] of [
-      ['an unrecognised value', { status: 'bogus' }, true],
-      ['a correct value in the wrong case', { status: 'Complete' }, true],
-      ['an empty string', { status: '' }, false],
-    ] as const) {
-      test(`is rejected with 400: ${label}`, async ({ apiClient }) => {
-        // `test.fail`, not `test.fixme`: the rest of this file's known-defect
-        // neighbours are skipped because they cannot run at all, whereas this
-        // one runs and demonstrates the defect correctly. Keeping it executing
-        // means the assertion cannot rot, and the run turns red the moment the
-        // validation lands — which is the notification that this expectation
-        // is now stale, not a new failure.
-        test.fail(reachesEnt, 'Unrecognised statuses reach ent and surface as 500 — see the defect note above');
-
-        const { status, body: responseBody } = await updateJobStatusRaw(apiClient, job.id!, body);
-
-        expect(status).toBe(400);
-        // Asserted separately from the 400 so a regression that maps every
-        // rejection to 500 is named as such, rather than reported only as
-        // "expected 400".
-        expect(status).not.toBe(500);
-
-        const error = responseBody as { message?: string; code?: string };
-        expect(error.message).toBeTruthy();
-        expect(error.code).toBeTruthy();
-
-        // A rejected write must not have been half-applied.
-        expect((await getJob(apiClient, job.id!)).status).toBe('complete');
-      });
-    }
   });
 });

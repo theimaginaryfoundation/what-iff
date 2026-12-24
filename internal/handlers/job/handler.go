@@ -38,13 +38,12 @@ func NewHandlerWithCanceller(provider providers.JobProvider, canceller JobCancel
 	}
 }
 
-// RegisterRoutes registers the job routes on the given router
+// RegisterRoutes registers the job routes on the given router. A job's status and result are the
+// worker's to write, so no route sets them; cancelling is the one change a client can ask for.
 func (h *Handler) RegisterRoutes(router *mux.Router) {
 	jobRouter := router.PathPrefix("/job").Subrouter()
 
 	jobRouter.HandleFunc("", h.ListJobs).Methods("GET")
 	jobRouter.HandleFunc("/{id}", h.GetJob).Methods("GET")
-	jobRouter.HandleFunc("/{id}/status", h.UpdateJobStatus).Methods("PUT")
-	jobRouter.HandleFunc("/{id}/result", h.SetJobResult).Methods("PUT")
 	jobRouter.HandleFunc("/{id}/cancel", h.CancelJob).Methods("POST")
 }

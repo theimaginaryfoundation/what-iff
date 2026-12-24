@@ -3,7 +3,7 @@ import { HttpClient, HttpErrorResponse, HttpResponse } from '@angular/common/htt
 import { Observable, BehaviorSubject, EMPTY, throwError, timer, exhaustMap, takeWhile, finalize, distinctUntilChanged } from 'rxjs';
 import { catchError, tap, map } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
-import { Job, JobFilters, JobStatus, ActiveChatMessageJob } from '../models/job.model';
+import { Job, JobFilters, ActiveChatMessageJob } from '../models/job.model';
 import { ChatMessage } from '../models/message.model';
 import { MessageService } from './message.service';
 import { PaginatedResponse } from '../models/common.model';
@@ -36,19 +36,6 @@ export class JobService {
 
   getJob(jobId: string): Observable<Job> {
     return this.http.get<Job>(`${this.apiUrl}/${jobId}`).pipe(catchError(this.handleError));
-  }
-
-  updateJobStatus(jobId: string, status: JobStatus, error?: string): Observable<Job> {
-    const updateData: any = { status };
-    if (error) {
-      updateData.error = error;
-    }
-
-    return this.http.put<Job>(`${this.apiUrl}/${jobId}/status`, updateData).pipe(catchError(this.handleError));
-  }
-
-  setJobResult(jobId: string, resultId: string): Observable<Job> {
-    return this.http.put<Job>(`${this.apiUrl}/${jobId}/result`, { result_id: resultId }).pipe(catchError(this.handleError));
   }
 
   cancelJob(jobId: string): Observable<Job> {

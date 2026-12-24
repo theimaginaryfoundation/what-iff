@@ -19,16 +19,12 @@ type MockJobProvider struct {
 	jobs map[uuid.UUID]*models.Job
 
 	// Mock behavior flags and error responses
-	shouldFailGetJob       bool
-	getJobError            error
-	shouldFailListJobs     bool
-	listJobsError          error
-	shouldFailUpdateStatus bool
-	updateStatusError      error
-	shouldFailSetResult    bool
-	setResultError         error
-	shouldFailCreateJob    bool
-	createJobError         error
+	shouldFailGetJob    bool
+	getJobError         error
+	shouldFailListJobs  bool
+	listJobsError       error
+	shouldFailCreateJob bool
+	createJobError      error
 }
 
 // NewMockJobProvider creates a new mock job provider
@@ -120,77 +116,6 @@ func (m *MockJobProvider) GetJob(ctx context.Context, userID, id uuid.UUID) (*mo
 	if job.UserID != userID {
 		return nil, datastore.ErrUnauthorized
 	}
-
-	return job, nil
-}
-
-// UpdateJobStatus mocks updating a job's status
-func (m *MockJobProvider) UpdateJobStatus(ctx context.Context, userID, id uuid.UUID, status models.JobStatus, errorMsg string) (*models.Job, error) {
-	// Return configured error if set to fail
-	if m.shouldFailUpdateStatus {
-		return nil, m.updateStatusError
-	}
-
-	job, exists := m.jobs[id]
-	if !exists {
-		return nil, datastore.ErrJobNotFound
-	}
-
-	// Check ownership
-	if job.UserID != userID {
-		return nil, datastore.ErrUnauthorized
-	}
-
-	// Validate status
-	validStatus := false
-	for _, s := range []models.JobStatus{
-		models.JobStatusPending,
-		models.JobStatusProcessing,
-		models.JobStatusInferenceComplete,
-		models.JobStatusExpressionComplete,
-		models.JobStatusCompactionComplete,
-		models.JobStatusComplete,
-		models.JobStatusCancelled,
-		models.JobStatusFailed,
-	} {
-		if status == s {
-			validStatus = true
-			break
-		}
-	}
-	if !validStatus {
-		return nil, datastore.ErrInvalidJobStatus
-	}
-
-	// Update job
-	job.Status = status
-	job.Error = errorMsg
-	job.UpdatedAt = time.Now()
-
-	return job, nil
-}
-
-// SetJobResult mocks setting a job's result ID
-func (m *MockJobProvider) SetJobResult(ctx context.Context, userID, id uuid.UUID, resultID uuid.UUID) (*models.Job, error) {
-	// Return configured error if set to fail
-	if m.shouldFailSetResult {
-		return nil, m.setResultError
-	}
-
-	job, exists := m.jobs[id]
-	if !exists {
-		return nil, datastore.ErrJobNotFound
-	}
-
-	// Check ownership
-	if job.UserID != userID {
-		return nil, datastore.ErrUnauthorized
-	}
-
-	// Update job
-	job.ResultID = &resultID
-	job.Status = models.JobStatusComplete
-	job.UpdatedAt = time.Now()
 
 	return job, nil
 }

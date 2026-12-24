@@ -32,8 +32,7 @@ var (
 	ErrInterviewQuestionNotFound = errors.New("interview question not found")
 
 	// Job-related errors
-	ErrJobNotFound      = errors.New("job not found")
-	ErrInvalidJobStatus = errors.New("invalid job status")
+	ErrJobNotFound = errors.New("job not found")
 
 	// AgentJob-related errors
 	ErrAgentJobNotFound     = errors.New("agent job not found")

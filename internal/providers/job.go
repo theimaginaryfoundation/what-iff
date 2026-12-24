@@ -18,10 +18,4 @@ type JobProvider interface {
 
 	// GetJob retrieves a single job by ID
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
-
-	// UpdateJobStatus updates the status of a job
-	UpdateJobStatus(ctx context.Context, userID, id uuid.UUID, status models.JobStatus, errorMsg string) (*models.Job, error)
-
-	// SetJobResult sets the result ID for a completed job
-	SetJobResult(ctx context.Context, userID, id uuid.UUID, resultID uuid.UUID) (*models.Job, error)
 }
