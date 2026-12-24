@@ -92,10 +92,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 		// Ensure unexpected panics do not leave jobs stuck in processing.
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				panicMessage := fmt.Sprintf("panic: %v", recovered)
-				_, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, panicMessage)
-				if failErr != nil {
-					a.logger.Error("failed to mark async webhook background job failed after panic",
+				// A run whose reply was already saved is complete: the panic was in the work after it.
+				persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(runCtx), jobTerminalPersistTimeout)
+				defer persistCancel()
+				if _, failErr := a.ds.FinishTurnJobIfActive(persistCtx, userID, jobID, false, turnBrokeOffMessage); failErr != nil {
+					a.logger.Error("failed to end async webhook background job after panic",
 						zap.String("job_id", jobID.String()),
 						zap.Error(failErr),
 					)
@@ -393,6 +394,10 @@ func (a *Agent) handleEphemeralPrompt(
 	qd := metering.Decision{Allowed: true}
 	if !opts.skipQuotaCheck {
 		qd = a.meter.Check(ctx, userID, chatCtx.modelSubscriptionTier, actionType)
+		if err := ctx.Err(); err != nil {
+			// Stopped while the context was being prepared: a meter that could not read is no refusal.
+			return nil, err
+		}
 		if !qd.Allowed {
 			a.recordQuotaRejection(ctx)
 			return nil, a.quotaExceeded(ctx, userID)
@@ -415,7 +420,7 @@ func (a *Agent) handleEphemeralPrompt(
 
 	agentMessage, resp, err := a.generateAssistantForMessage(ctx, userID, draftJob, ephemeralUserMessage, chatCtx, modelContext)
 	if err != nil {
-		a.finalizeEphemeralAdvancedDraft(ctx, userID, draftJob, chatID, err)
+		a.finalizeEphemeralAdvancedDraft(ctx, userID, draftJob, chatCtx, err)
 		return nil, err
 	}
 	if resp == nil {
@@ -555,17 +560,29 @@ func stoppedTurnError(ctx context.Context, err error) error {
 
 // finalizeEphemeralAdvancedDraft saves a failed or stopped agent-job Advanced run (ADR 0x026) as a
 // partial reply from its draft, as a chat turn's failure path does. A turn without an Advanced
-// draft is left to its caller's status handling.
-func (a *Agent) finalizeEphemeralAdvancedDraft(ctx context.Context, userID uuid.UUID, draftJob *models.Job, chatID uuid.UUID, cause error) {
+// draft is left to its caller's status handling. The files its tools made go on the partial.
+func (a *Agent) finalizeEphemeralAdvancedDraft(ctx context.Context, userID uuid.UUID, draftJob *models.Job, chatCtx *chatContext, cause error) {
 	if draftJob == nil || a.ds == nil {
 		return
 	}
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
 	defer cancel()
 	cancelled := errors.Is(cause, context.Canceled) || ctx.Err() != nil
-	if _, err := a.ds.FinalizeAdvancedDraft(persistCtx, userID, draftJob.ID, chatID, cancelled, cause.Error(), failureCode(cause)); err != nil {
+	chatID := chatCtx.chat.ID
+	handled, err := a.ds.FinalizeAdvancedDraft(persistCtx, userID, draftJob.ID, chatID, cancelled, cause.Error(), failureCode(cause))
+	if err != nil {
 		a.logger.Warn("failed to save the Advanced run's partial reply", zap.String("job_id", draftJob.ID.String()), zap.Error(err))
+		return
 	}
+	if !handled || failsWithoutPartial(cause) || len(chatCtx.pendingTurnFiles()) == 0 {
+		return
+	}
+	ended, err := a.ds.GetJob(persistCtx, userID, draftJob.ID)
+	if err != nil {
+		a.logger.Warn("failed to find the Advanced run's partial reply for its files", zap.String("job_id", draftJob.ID.String()), zap.Error(err))
+		return
+	}
+	a.savePartialTurnFiles(ctx, userID, chatID, ended.ResultID, chatCtx)
 }
 
 // ErrJobModelGone is returned for a job whose model no longer exists: a

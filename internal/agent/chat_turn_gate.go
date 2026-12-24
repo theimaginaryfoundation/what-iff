@@ -300,6 +300,10 @@ func (a *Agent) awaitUserChatTurn(ctx context.Context, job *models.Job, chatID u
 	}, nil
 }
 
+// turnBrokeOffMessage is the error of a turn that ended without saying why (a panic, or a status
+// write that failed). People read it, so the cause itself goes only to the log.
+const turnBrokeOffMessage = "Something went wrong and the reply could not be finished. Please try again."
+
 // finishAbandonedTurnJob marks job terminal when its turn ended without doing so: complete when
 // it already produced its reply (ResultID set at inference_complete, here or on the row), failed
 // otherwise. The write is conditional on the row still being non-terminal, so a status another
@@ -311,7 +315,7 @@ func (a *Agent) finishAbandonedTurnJob(job *models.Job) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), jobTerminalPersistTimeout)
 	defer cancel()
-	status, err := g.store.FinishTurnJobIfActive(ctx, job.UserID, job.ID, job.ResultID != nil, "turn ended without a final status")
+	status, err := g.store.FinishTurnJobIfActive(ctx, job.UserID, job.ID, job.ResultID != nil, turnBrokeOffMessage)
 	if err != nil {
 		a.logger.Error("failed to finish chat job left non-terminal", zap.String("job_id", job.ID.String()), zap.Error(err))
 		return
@@ -368,19 +372,27 @@ func finishInterruptedTurn(ctx context.Context, store chatTurnStore, jobID uuid.
 	return err
 }
 
-// failChatTurnWait records why a chat_message turn never started: cancelled when it was stopped
-// (its context ended, or its job was cancelled while queued), failed otherwise (the wait timed
-// out), which also flags the user message so the thread offers a retry.
-func (a *Agent) failChatTurnWait(ctx context.Context, job *models.Job, cause error) {
-	if errors.Is(cause, context.Canceled) || ctx.Err() != nil {
-		persistCtx, cancel := context.WithTimeout(context.Background(), jobTerminalPersistTimeout)
-		defer cancel()
-		if _, err := a.ds.UpdateJobStatus(persistCtx, job.UserID, job.ID, models.JobStatusCancelled, ""); err != nil {
-			a.logger.Error("failed to mark queued chat job cancelled", zap.String("job_id", job.ID.String()), zap.Error(err))
-		}
-		return
+// endTurnBeforeReply records why a turn ended before its reply began, and returns the error the
+// turn ends with: cancelled when it was stopped (its context ended, or its job was cancelled while
+// queued), failed with cause otherwise, which also flags the user message so the thread offers a
+// retry. A Stop surfaces as whatever step it interrupted, and has ended the turn's context, so the
+// context is checked as well as cause, and the writes use one of their own.
+func (a *Agent) endTurnBeforeReply(ctx context.Context, job *models.Job, cause error) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
+	defer cancel()
+	if !errors.Is(cause, context.Canceled) && ctx.Err() == nil {
+		a.setJobStatusFailed(persistCtx, job, cause)
+		return cause
 	}
-	a.setJobStatusFailed(ctx, job, cause)
+	if updated, err := a.ds.UpdateJobStatus(persistCtx, job.UserID, job.ID, models.JobStatusCancelled, ""); err != nil {
+		a.logger.Error("failed to mark stopped chat job cancelled", zap.String("job_id", job.ID.String()), zap.Error(err))
+	} else {
+		*job = *updated
+	}
+	if !errors.Is(cause, context.Canceled) {
+		cause = fmt.Errorf("%w: %w", context.Canceled, cause)
+	}
+	return cause
 }
 
 // beginEphemeralChatTurn takes this agent-job/webhook turn's place in its chat's queue and waits

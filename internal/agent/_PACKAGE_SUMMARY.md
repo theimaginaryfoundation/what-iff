@@ -259,6 +259,8 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   The run's queue ticket and its saved reply both record it (`job_run`, read with `models.JobRunFromContext`), so the web client can name the job, show its prompt and link to it.
   The context builder never reads it, so the prompt, which is never saved as a message, stays out of later turns.
   `handleUserMessage` owns its job's status, so its release also finishes a job the turn left non-terminal (a lost final status write): complete if it saved a reply (per the worker or the row), else failed, via the conditional `FinishTurnJobIfActive` so a status Stop or the reaper wrote meanwhile is kept.
+  A turn that ends before its reply begins goes through `endTurnBeforeReply`: cancelled when it was stopped, whatever error the Stop surfaced as, else failed with its error.
+  A turn that fails or is stopped later keeps what it wrote as a partial reply, with the files its tools had made (`savePartialTurnFiles`); a Standard turn that made files but wrote nothing gets a short note to hold them (`noteTurnFilesInDraft`).
   On shutdown, `FailInFlightTurns` (called by `server.Shutdown`) finishes this process's in-flight turn jobs: complete if past their reply, else failed.
   `finalizeChat` renames a new chat without writing `response_id`, so the rename never touches the response chain.
   While a queued turn waits it records `waiting_on: reply` on its job's progress, which the web client shows in place of the typing dots; it is cleared when the turn starts.
@@ -470,7 +472,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Per-turn side calls label themselves so they don't inherit the turn's path: mood auto-selection uses `mode_select` and the expression picker uses `expression_pick`.
 - **Job and turn metrics** (`job_telemetry.go`): every async job worker (chat send/retry, the sync webhook path, `agent_job_run`, the three personality media jobs, thread rehydration) records `whatiff.job.queue.wait` and runs under `telemetry.TrackJob`.
   Outcomes come from the worker's result: `quota` for `ErrQuotaExceeded`, `cancelled`/`timeout` for context errors, `panic` when the worker panics (the tracker's defer runs after the worker's own recover), else `success`/`failed`.
-  A new send and a retry share one goroutine body, `runAsyncChatMessageJob` (`message.go`), so both get the same panic guard (`recoverAsyncMessageJob` marks the job failed instead of crashing the process), cancel cleanup and outcome recording.
+  A new send and a retry share one goroutine body, `runAsyncChatMessageJob` (`message.go`), so both get the same panic guard (`recoverAsyncMessageJob` ends the job instead of crashing the process), cancel cleanup and outcome recording.
+  After a panic a turn whose reply was saved is complete; any other fails with a fixed message, its partial reply kept and its user message flagged for a retry (`endPanickedTurn`), and the panic itself goes only to the log.
   Chat turns record `whatiff.chat.turn.stage.duration` for a fixed stage set (`rehydration_wait`, `prepare_context` including `memory_enrichment`, `mood`, `build_context`, `inference`, `expression`, `post_process` including `chat_name` and `checkpoint_scratchpad`/`memory`/`summary`/`persist`), labeled by the turn's `call_path` (`user_chat` or `agent_job`).
   `rehydration_wait` and `expression` are recorded only when the turn actually waits or runs the picker, so skipped turns don't add zero samples.
   `turn_queue_wait` (per-chat turn gate) is likewise recorded only when a turn queued behind an earlier one.

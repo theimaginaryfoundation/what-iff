@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -14,6 +15,46 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 )
+
+const (
+	// partialTurnFilesTimeout bounds saving the files of a turn that ended early. It is longer than
+	// a status write (jobTerminalPersistTimeout) because it uploads.
+	partialTurnFilesTimeout = time.Minute
+	// partialTurnFilesMessage is the partial reply of a turn that ended before it wrote anything,
+	// when its tools had made files.
+	partialTurnFilesMessage = "_The reply stopped before it finished. The files it made are below._"
+)
+
+// noteTurnFilesInDraft gives a turn that is ending early a partial reply to hold the files its tools
+// made, when it streamed no text of its own: a partial is only saved for a draft that says
+// something. An Advanced run's partial is built from its notes and tool calls instead, and ignores
+// this text.
+func (a *Agent) noteTurnFilesInDraft(ctx context.Context, job *models.Job, chatCtx *chatContext) {
+	if len(chatCtx.pendingTurnFiles()) == 0 {
+		return
+	}
+	current, err := a.ds.GetJob(ctx, job.UserID, job.ID)
+	if err == nil && strings.TrimSpace(strings.Join(current.DraftDeltas, "")) == "" {
+		err = a.ds.AppendJobDraftDeltas(ctx, job.UserID, job.ID, []string{partialTurnFilesMessage})
+	}
+	if err != nil {
+		a.logger.Warn("failed to keep a reply for the files of a turn that ended early",
+			zap.String("job_id", job.ID.String()), zap.Error(err))
+	}
+}
+
+// savePartialTurnFiles saves the files a turn's tools made onto the partial reply of a turn that
+// failed or was stopped: they were made, and charged for, whether or not the reply was finished.
+// replyID is nil when the turn left no partial.
+func (a *Agent) savePartialTurnFiles(ctx context.Context, userID, chatID uuid.UUID, replyID *uuid.UUID, chatCtx *chatContext) {
+	files := chatCtx.pendingTurnFiles()
+	if replyID == nil || len(files) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), partialTurnFilesTimeout)
+	defer cancel()
+	a.saveTurnFiles(ctx, userID, &models.ChatMessage{ID: *replyID, ChatID: chatID}, files)
+}
 
 // saveTurnFiles saves the files a turn's tools made onto the assistant message reply (its reply, or
 // the partial one of a turn that ended early), and links the ones a tool only fetched to look at.

@@ -3,17 +3,23 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
+	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
@@ -133,4 +139,198 @@ func TestTurnEnding_ACompletedTurnKeepsItsFiles(t *testing.T) {
 	require.Len(t, replies, 1)
 	require.Len(t, replies[0].Edges.FileAttachments, 1)
 	require.Contains(t, f.files.objects, replies[0].Edges.FileAttachments[0].S3Key)
+}
+
+// stopDuringCall stops the turn while its nth model call runs. The call is logged just before it
+// starts, so the stop follows a moment later; the call itself waits much longer (mockWait).
+func (f *turnEndings) stopDuringCall(n int, stop context.CancelFunc) {
+	var calls atomic.Int32
+	f.a.logger = zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(zapcore.EncoderConfig{}), zapcore.AddSync(io.Discard), zap.InfoLevel),
+		zap.Hooks(func(e zapcore.Entry) error {
+			if e.Message == "making inference call" && int(calls.Add(1)) == n {
+				time.AfterFunc(100*time.Millisecond, stop)
+			}
+			return nil
+		}))
+}
+
+// Stop while the model is answering keeps what streamed and the files the turn had made.
+func TestTurnEnding_StopDuringTheReply(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, reply string
+		advanced          bool
+	}{
+		{name: "text had streamed", text: mockSay + mockMakeImage + mockWait, reply: "Here is the picture."},
+		{name: "nothing had streamed", text: mockMakeImage + mockWait, reply: partialTurnFilesMessage},
+		{name: "an Advanced run", text: mockSay + mockMakeImage + mockWait, reply: datastore.PartialAgentRunMessage, advanced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTurnEndings(t)
+			if tc.advanced {
+				require.NoError(t, f.client.Chat.UpdateOneID(f.chatID).SetAgentLoop("advanced").Exec(context.Background()))
+			}
+			job, msg := f.send(t, tc.text)
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			f.stopDuringCall(3, stop)
+			_, err := f.a.handleUserMessage(ctx, job, msg)
+			require.ErrorIs(t, err, context.Canceled)
+
+			ended := f.job(t, job.ID)
+			require.Equal(t, models.JobStatusCancelled, ended.Status)
+			replies := f.replies(t)
+			require.Len(t, replies, 1)
+			require.Equal(t, replies[0].ID, *ended.ResultID)
+			require.Equal(t, tc.reply, replies[0].Message)
+			require.Len(t, replies[0].Edges.FileAttachments, 1, "the picture was made and charged for")
+			require.Contains(t, f.files.objects, replies[0].Edges.FileAttachments[0].S3Key)
+		})
+	}
+}
+
+// Stop before the reply begins ends the turn as stopped: no error, no quota refusal, no message.
+func TestTurnEnding_StopWhileTheContextIsPrepared(t *testing.T) {
+	for name, stopAt := range map[string]func(f *turnEndings, stop context.CancelFunc){
+		"loading the model": func(f *turnEndings, stop context.CancelFunc) {
+			f.client.Model.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+				return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+					stop()
+					return next.Query(ctx, q)
+				})
+			}))
+		},
+		"loading memories": func(f *turnEndings, stop context.CancelFunc) {
+			f.a.testHooks.GetMemoriesOverride = func(ctx context.Context, _, _, _ uuid.UUID, _ string) ([]string, error) {
+				stop()
+				return nil, ctx.Err()
+			}
+		},
+		"checking the quota": func(f *turnEndings, stop context.CancelFunc) {
+			f.meter.allow = false
+			f.meter.onCheck = stop
+		},
+		"loading the history": func(f *turnEndings, stop context.CancelFunc) {
+			f.a.testHooks.LoadHistoryOverride = func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int, *time.Time, string) []*models.ChatMessage {
+				stop()
+				return nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTurnEndings(t)
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			stopAt(f, stop)
+			job, msg := f.send(t, "hello")
+			_, err := f.a.handleUserMessage(ctx, job, msg)
+			require.ErrorIs(t, err, context.Canceled)
+
+			ended := f.job(t, job.ID)
+			require.Equal(t, models.JobStatusCancelled, ended.Status)
+			require.Empty(t, ended.Error)
+			require.Empty(t, f.replies(t))
+			saved, err := f.ds.GetChatMessage(context.Background(), f.userID, msg.ID)
+			require.NoError(t, err)
+			require.Nil(t, saved.LastErrorMessage, "a stop is not a failure to retry")
+		})
+	}
+}
+
+// A turn that fails after its tools made files keeps them with what it had written.
+func TestTurnEnding_AFailedTurnKeepsItsFiles(t *testing.T) {
+	f := newTurnEndings(t)
+	refused := false
+	f.client.ChatMessage.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if origin, ok := m.Field(chatmessage.FieldOrigin); ok && origin == chatmessage.OriginAssistant && !refused {
+				refused = true // the reply itself is refused, its partial is not
+				return nil, errors.New("refused")
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	job, msg := f.send(t, mockSay+mockMakeImage+"done")
+	_, err := f.a.handleUserMessage(context.Background(), job, msg)
+	require.ErrorContains(t, err, "refused")
+	require.Equal(t, models.JobStatusFailed, f.job(t, job.ID).Status)
+	replies := f.replies(t)
+	require.Len(t, replies, 1)
+	require.Len(t, replies[0].Edges.FileAttachments, 1)
+}
+
+// A panic never reaches people as Go text. After the reply was saved the turn is still complete;
+// before that it fails like any other, keeping what it streamed and offering a retry.
+func TestTurnEnding_Panic(t *testing.T) {
+	run := func(t *testing.T, f *turnEndings, text string) (*models.Job, *models.ChatMessage) {
+		t.Helper()
+		job, msg := f.send(t, text)
+		ctx, cancel := context.WithCancel(context.Background())
+		f.a.runAsyncChatMessageJob(ctx, cancel, job, msg.ID, "processing", func() error {
+			_, err := f.a.handleUserMessage(ctx, job, msg)
+			return err
+		})
+		saved, err := f.ds.GetChatMessage(context.Background(), f.userID, msg.ID)
+		require.NoError(t, err)
+		return f.job(t, job.ID), saved
+	}
+
+	t.Run("after the reply was saved", func(t *testing.T) {
+		f := newTurnEndings(t)
+		f.meter.onRecord = func(u metering.Usage) {
+			if u.ActionType == models.ActionTypeChatMessage {
+				panic("boom")
+			}
+		}
+		job, msg := run(t, f, "hello")
+		require.Equal(t, models.JobStatusComplete, job.Status)
+		require.Empty(t, job.Error)
+		require.Nil(t, msg.LastErrorMessage)
+		require.Len(t, f.replies(t), 1)
+	})
+
+	t.Run("during the reply", func(t *testing.T) {
+		f := newTurnEndings(t)
+		previous := onToolUseGeneratedAttachmentsForChat
+		t.Cleanup(func() { onToolUseGeneratedAttachmentsForChat = previous })
+		onToolUseGeneratedAttachmentsForChat = func(*Agent, *models.Chat, provider.ToolUse, []*models.FileAttachment) { panic("boom") }
+		job, msg := run(t, f, mockSay+mockMakeImage+"done")
+		require.Equal(t, models.JobStatusFailed, job.Status)
+		require.Equal(t, turnBrokeOffMessage, job.Error)
+		require.NotNil(t, msg.LastErrorMessage, "the thread offers a retry")
+		require.Equal(t, turnBrokeOffMessage, *msg.LastErrorMessage)
+		replies := f.replies(t)
+		require.Len(t, replies, 1)
+		require.Equal(t, "Here is the picture.", replies[0].Message)
+		require.Equal(t, replies[0].ID, *job.ResultID)
+	})
+}
+
+// A background message (a webhook's, or an agent job's) has the same guard as a chat turn.
+func TestTurnEnding_PanicInABackgroundMessage(t *testing.T) {
+	f := newTurnEndings(t)
+	f.meter.onRecord = func(metering.Usage) { panic("boom") }
+	ctx := context.WithValue(context.Background(), middleware.UserIDKey, f.userID)
+	started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, "hello", nil, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return isTerminalJobStatus(f.job(t, started.ID).Status) }, 10*time.Second, 20*time.Millisecond)
+	job := f.job(t, started.ID)
+	require.Equal(t, models.JobStatusComplete, job.Status, "its reply was already saved")
+	require.Empty(t, job.Error)
+	require.Len(t, f.replies(t), 1)
+}
+
+// A stopped agent-job run that works in steps keeps its files on the partial reply, like a chat turn.
+func TestTurnEnding_AStoppedAdvancedJobRunKeepsItsFiles(t *testing.T) {
+	f := newTurnEndings(t)
+	require.NoError(t, f.client.Chat.UpdateOneID(f.chatID).SetAgentLoop("advanced").Exec(context.Background()))
+	ctx, stop := context.WithCancel(context.WithValue(context.Background(), middleware.UserIDKey, f.userID))
+	defer stop()
+	f.stopDuringCall(3, stop)
+	_, err := f.a.handleEphemeralPrompt(ctx, f.chatID, mockSay+mockMakeImage+mockWait, nil, nil, nil, nil,
+		models.ActionTypeJobRun, telemetry.CallPathAgentJob, ephemeralPromptOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+	replies := f.replies(t)
+	require.Len(t, replies, 1)
+	require.Equal(t, datastore.PartialAgentRunMessage, replies[0].Message)
+	require.Len(t, replies[0].Edges.FileAttachments, 1)
 }
