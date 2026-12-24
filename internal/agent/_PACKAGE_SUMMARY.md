@@ -269,7 +269,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   Only one checkpoint runs per chat at a time: `claimCheckpoint` takes `chats.checkpoint_started_at` with one conditional update (`ClaimChatCheckpoint`) before the pass and releases it after (`ReleaseChatCheckpoint`).
   The claim also fails when the chat's checkpoint count is no longer the one the turn loaded: another checkpoint covered these messages while the turn ran.
   A turn that could not read its history or carry-over is still answered, but runs no checkpoint (`chatContext.historyUnread`), since the summary would leave those messages out.
-  A turn whose end-of-turn check finds a checkpoint already running skips it (`whatiff.chat.checkpoints.skipped`) and carries on with the saved summary; the check runs again at the end of the next turn.
+  A turn whose end-of-turn check finds another checkpoint running, or finished since the turn loaded the chat, skips it (`whatiff.chat.checkpoints.skipped`) and carries on with the saved summary; the check runs again at the end of the next turn.
   A claim older than `checkpointClaimStaleAfter` (10m, twice the checkpoint budget) is taken over, so a worker that died mid-checkpoint does not stop the chat's checkpoints for good.
   The gate serializes turns within a chat only: the scratchpad belongs to the personality.
   `update_scratchpad` only appends notes (`datastore.AppendPersonalityScratchpad`, row-locked), and the checkpoint rewrite saves with `RewritePersonalityScratchpad`, which keeps notes appended while it was being generated; the rewrite prompt is given the stored scratchpad when notes were appended since the turn's context was built (`withLatestScratchpad`).
