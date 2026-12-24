@@ -556,6 +556,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Replaying the call-turn text as it was made a later turn read "the reply you are writing now will be posted" as applying to its own reply (#389); building the note from the input also fixes results stored before the rewording.
 - **Approval of relay posts (`relay_post_approval.go`, ADR 0x025):** the three `post_to_*` tools are approval-required tools with one shared prepare (`prepareRelayPost`, over `relayPostTools`).
   A call asks only when it targets another thread's channel whose bound thread is sandboxed, or cannot be read, and the binding's `post_without_asking` is off (`relayPostNeedsApproval`); any other call is pre-approved, so it runs unattended too.
+  Channels that could not be read are logged and reported as `errChannelsUnread` ("try again"), never as having no channels.
   Where nobody can approve, the refusal names the channel and the switch (`pendingApproval.unavailable`).
   Approving re-resolves the channel and refuses if its binding or thread changed meanwhile.
   `AvailableToolsForChat` adds these tools to the Tools tab's list where the chat's persona has a channel.
