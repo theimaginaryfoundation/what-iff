@@ -105,6 +105,13 @@ describe('chartSvg', () => {
     });
   });
 
+  it.each(['line', 'scatter', 'radar'] as const)('draws a %s chart of more values than a call takes arguments', type => {
+    const values = Array.from({ length: 200_000 }, (_, i) => i % 100);
+    const labels = type === 'scatter' ? values.map(String) : [];
+    const svg = chartSvg({ type, series: [{ name: 'S', labels, values }], colors: [] }, opts);
+    expect(svg.endsWith('</svg>')).toBe(true);
+  });
+
   it('survives a chart with no data', () => {
     const svg = chartSvg({ type: 'bar', series: [], colors: [] }, opts);
     expect(new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('parsererror')).toBeNull();

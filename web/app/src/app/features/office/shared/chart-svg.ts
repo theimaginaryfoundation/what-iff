@@ -63,9 +63,9 @@ export function chartSvg(chart: ChartData, opts: ChartSvgOptions): string {
     parts.push(
       `<text transform="translate(10 ${f(plot.y + plot.h / 2)}) rotate(-90)" text-anchor="middle" font-size="10" fill="${text}">${esc(chart.valueAxisTitle)}</text>`,
     );
-  if (chart.type === 'pie' || chart.type === 'doughnut') parts.push(...pie(chart, plot, color, text));
-  else if (chart.type === 'radar') parts.push(...radar(chart, plot, color, text));
-  else parts.push(...cartesian(chart, plot, color, text));
+  if (chart.type === 'pie' || chart.type === 'doughnut') parts.push(pie(chart, plot, color, text).join(''));
+  else if (chart.type === 'radar') parts.push(radar(chart, plot, color, text).join(''));
+  else parts.push(cartesian(chart, plot, color, text).join(''));
   if (showLegend) {
     const items =
       chart.type === 'pie' || chart.type === 'doughnut'
@@ -104,6 +104,10 @@ function niceMax(max: number): number {
   return nice * exp;
 }
 
+// A long series does not fit in the arguments of one call, so these go value by value.
+const lowest = (values: readonly number[], start: number) => values.reduce((a, b) => Math.min(a, b), start);
+const highest = (values: readonly number[], start: number) => values.reduce((a, b) => Math.max(a, b), start);
+
 interface ValueAxis {
   low: number;
   high: number;
@@ -112,11 +116,11 @@ interface ValueAxis {
 }
 
 /** An axis that holds zero and every value, with a grid line on zero. */
-function valueAxis(lowest: number, highest: number): ValueAxis {
-  if (!(lowest < 0)) return { low: 0, high: niceMax(Math.max(1, highest)), ticks: 4 };
-  const top = Math.max(0, highest);
-  const step = niceMax((top - lowest) / 4);
-  const below = Math.ceil(-lowest / step);
+function valueAxis(min: number, max: number): ValueAxis {
+  if (!(min < 0)) return { low: 0, high: niceMax(Math.max(1, max)), ticks: 4 };
+  const top = Math.max(0, max);
+  const step = niceMax((top - min) / 4);
+  const below = Math.ceil(-min / step);
   const above = Math.ceil(top / step);
   return { low: -below * step, high: above * step, ticks: below + above };
 }
@@ -131,7 +135,7 @@ function cartesian(chart: ChartData, plot: Plot, color: (i: number) => string, t
   const totals = (side: (a: number, b: number) => number) =>
     Array.from({ length: n }, (_, i) => series.reduce((a, s) => a + side(0, s.values[i] ?? 0), 0));
   const reach = stacked ? [...totals(Math.min), ...totals(Math.max)] : series.flatMap(s => s.values);
-  const { low, high, ticks } = valueAxis(Math.min(0, ...reach), Math.max(0, ...reach));
+  const { low, high, ticks } = valueAxis(lowest(reach, 0), highest(reach, 0));
   /** How far along the value axis a value is, from 0 to 1. */
   const along = (v: number) => (v - low) / (high - low);
   const xAt = (v: number) => plot.x + along(v) * plot.w;
@@ -185,7 +189,7 @@ function cartesian(chart: ChartData, plot: Plot, color: (i: number) => string, t
   } else if (chart.type === 'scatter' || chart.type === 'bubble') {
     const xs = series[0]?.labels.map(Number) ?? [];
     const finite = xs.filter(Number.isFinite);
-    const xAxis = valueAxis(Math.min(0, ...finite), Math.max(0, ...finite));
+    const xAxis = valueAxis(lowest(finite, 0), highest(finite, 0));
     series.forEach((s, si) => {
       s.values.forEach((v, i) => {
         const x = plot.x + (((Number(s.labels[i]) || 0) - xAxis.low) / (xAxis.high - xAxis.low)) * plot.w;
@@ -271,7 +275,8 @@ function radar(chart: ChartData, plot: Plot, color: (i: number) => string, text:
   const cx = plot.x + plot.w / 2;
   const cy = plot.y + plot.h / 2;
   const radius = Math.max(4, Math.min(plot.w, plot.h) / 2 - 12);
-  const max = niceMax(Math.max(1, ...chart.series.flatMap(s => s.values)));
+  const values = chart.series.flatMap(s => s.values);
+  const max = niceMax(highest(values, 1));
   for (let ring = 1; ring <= 4; ring++) {
     const r = (radius * ring) / 4;
     const pts = Array.from({ length: n }, (_, i) => {
