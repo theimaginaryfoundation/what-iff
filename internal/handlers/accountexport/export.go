@@ -24,7 +24,7 @@ import (
 // export's timeout; every export ahead of it has that timeout, so the wait ends too.
 func (h *Handler) runQueuedExport(ctx context.Context, userID, jobID uuid.UUID) {
 	report := func(p models.AccountExportProgress) { h.setProgress(ctx, userID, jobID, p) }
-	if err := waitExportSlot(ctx, h.exports, report); err != nil {
+	if err := waitExportSlot(ctx, h.exports, models.JobTypeAccountExport, report); err != nil {
 		telemetry.Global().TrackJob(ctx, models.JobTypeAccountExport)(telemetry.JobOutcomeFromError(err))
 		h.logger.Warn("account export: gave up waiting for a slot", zap.String("job_id", jobID.String()), zap.Error(err))
 		h.failExport(ctx, userID, jobID, "Export was interrupted while waiting for other exports to finish; please try again")

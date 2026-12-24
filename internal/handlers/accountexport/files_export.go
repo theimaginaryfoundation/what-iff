@@ -66,9 +66,8 @@ type filesExports struct {
 	limiter *cooldownLimiter
 	// slots bounds concurrent builds on this API task.
 	slots chan struct{}
-	// active guards one export per user on this task between the DB check and the job insert.
-	mu     sync.Mutex
-	active map[uuid.UUID]bool
+	// activeUsers guards one export per user on this task between the DB check and the job insert.
+	activeUsers
 	limits filesArchiveLimits
 	// timeout bounds one export (filesExportJobTimeout; tests shorten it).
 	timeout time.Duration
@@ -85,29 +84,11 @@ func newFilesExports(store filesExportStore) *filesExports {
 		store:     store,
 		limiter:   newCooldownLimiter(filesExportCooldown),
 		slots:     make(chan struct{}, maxConcurrentFilesExports),
-		active:    map[uuid.UUID]bool{},
 		limits:    defaultFilesArchiveLimits,
 		timeout:   filesExportJobTimeout,
 		heartbeat: filesExportHeartbeat,
 		tick:      filesExportTick,
 	}
-}
-
-// claim marks userID's export as running on this task; false when one already is.
-func (f *filesExports) claim(userID uuid.UUID) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.active[userID] {
-		return false
-	}
-	f.active[userID] = true
-	return true
-}
-
-func (f *filesExports) release(userID uuid.UUID) {
-	f.mu.Lock()
-	delete(f.active, userID)
-	f.mu.Unlock()
 }
 
 // User-facing job and error messages. They state facts only: how the links reach the user
@@ -437,13 +418,18 @@ func (h *Handler) completeFilesExport(ctx context.Context, userID, jobID uuid.UU
 
 // waitFilesSlot takes a build slot, refreshing the queued job while it waits.
 func (h *Handler) waitFilesSlot(ctx context.Context, userID, jobID uuid.UUID) error {
-	return waitExportSlot(ctx, h.files.slots, func(p models.AccountExportProgress) { h.setFilesProgress(ctx, userID, jobID, p) })
+	return waitExportSlot(ctx, h.files.slots, models.JobTypeAccountFilesExport, func(p models.AccountExportProgress) { h.setFilesProgress(ctx, userID, jobID, p) })
 }
 
 // waitExportSlot takes one of slots, or gives up with ctx's error when ctx ends first. While it
 // waits it reports the job as queued every filesExportHeartbeat, so the job never looks abandoned.
-// The reports are best effort: one that fails is logged and the wait goes on.
-func waitExportSlot(ctx context.Context, slots chan struct{}, report func(models.AccountExportProgress)) error {
+// The reports are best effort: one that fails is logged and the wait goes on. The wait is recorded
+// on JobQueueWait for jobType, however it ends.
+func waitExportSlot(ctx context.Context, slots chan struct{}, jobType string, report func(models.AccountExportProgress)) error {
+	start := time.Now()
+	defer func() {
+		telemetry.Global().RecordDuration(ctx, telemetry.JobQueueWait, time.Since(start), telemetry.AttrJobType.String(jobType))
+	}()
 	select {
 	case slots <- struct{}{}:
 		return nil

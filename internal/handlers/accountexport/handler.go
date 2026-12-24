@@ -86,6 +86,8 @@ type Handler struct {
 	// exports and imports are the build slots of this API task.
 	exports chan struct{}
 	imports chan struct{}
+	// exporting holds the users with an account export on this API task, waiting or running.
+	exporting activeUsers
 	// jobs tracks the running account exports and imports for Wait; files.wg has the files exports.
 	jobs sync.WaitGroup
 	// importTimeout bounds one account import, including its wait for a slot (importJobTimeout;
@@ -203,13 +205,27 @@ func (h *Handler) GetImport(w http.ResponseWriter, r *http.Request) {
 }
 
 // EnqueueExport creates a pending export Job and builds it in a background goroutine. Returns 202
-// with the Job. The user is emailed the download link on completion; the link is never returned here.
+// with the Job; 409 while the user's previous export is waiting or running on this task; 429 within
+// the cooldown. The user is emailed the download link on completion; the link is never returned here.
 func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
 		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
 		return
 	}
+	// An export can outlast the cooldown, and a second one would take another of this task's few
+	// slots from other users. The slots are per task, so the check is too: a job left behind by a
+	// task that died doesn't refuse the user's next export.
+	if !h.exporting.claim(userID) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "An export is already in progress.", nil)
+		return
+	}
+	started := false
+	defer func() {
+		if !started {
+			h.exporting.release(userID)
+		}
+	}()
 	recent, err := h.ds.HasRecentJobOfType(r.Context(), userID, models.JobTypeAccountExport, time.Now().Add(-exportCooldown))
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to check recent export requests", err)
@@ -242,7 +258,11 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 
 	// Detached from the request (the build outlives the response) but not from the server: a
 	// shutdown cancels it, and it is marked failed.
-	h.jobs.Go(func() { h.runQueuedExport(h.backgroundContext(), userID, job.ID) })
+	started = true
+	h.jobs.Go(func() {
+		defer h.exporting.release(userID)
+		h.runQueuedExport(h.backgroundContext(), userID, job.ID)
+	})
 
 	h.logger.Info("account export enqueued", zap.String("user_id", userID.String()), zap.String("job_id", job.ID.String()))
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
@@ -334,6 +354,32 @@ func (l *cooldownLimiter) forget(userID uuid.UUID) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.last, userID)
+}
+
+// activeUsers holds the users with a job of one kind on this API task. The zero value is ready.
+type activeUsers struct {
+	mu     sync.Mutex
+	active map[uuid.UUID]bool
+}
+
+// claim marks userID's job as running on this task; false when one already is.
+func (a *activeUsers) claim(userID uuid.UUID) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.active[userID] {
+		return false
+	}
+	if a.active == nil {
+		a.active = map[uuid.UUID]bool{}
+	}
+	a.active[userID] = true
+	return true
+}
+
+func (a *activeUsers) release(userID uuid.UUID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.active, userID)
 }
 
 // Wait returns once the exports and imports running in the background have ended, or with ctx's

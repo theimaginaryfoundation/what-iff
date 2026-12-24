@@ -9968,7 +9968,9 @@ export interface paths {
          *     access to the app account alone cannot exfiltrate the full account, since the download also
          *     requires access to the user's mailbox.
          *
-         *     Rate limited to one export per user per 10 minutes. A failed export can be retried at once.
+         *     At most one export per user per 10 minutes (`429`), and `409` while the user's previous one is
+         *     still waiting or running on the API instance that takes the request. A failed export can be
+         *     retried at once. Each API instance builds two at a time; others wait in the `queued` phase.
          */
         post: {
             parameters: {
@@ -9990,6 +9992,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An export is already in progress for this user */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };

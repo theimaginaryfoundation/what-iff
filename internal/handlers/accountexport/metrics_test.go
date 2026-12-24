@@ -73,6 +73,20 @@ func TestAcquireImportSlotGivesUpWhenContextEnds(t *testing.T) {
 		telemetry.AttrJobType.String(models.JobTypeAccountImport)))
 }
 
+// Exports queue too: the wait is recorded whether it ends with a slot or not.
+func TestWaitExportSlotRecordsQueueWait(t *testing.T) {
+	tm := telemetrytest.UseGlobal(t)
+	slots := make(chan struct{}, 1)
+	report := func(models.AccountExportProgress) {}
+	require.NoError(t, waitExportSlot(context.Background(), slots, models.JobTypeAccountExport, report))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, waitExportSlot(ctx, slots, models.JobTypeAccountExport, report), context.DeadlineExceeded)
+	require.Equal(t, uint64(2), tm.HistogramCount(t, telemetry.JobQueueWait.Name,
+		telemetry.AttrJobType.String(models.JobTypeAccountExport)))
+}
+
 // An account import that can't get a slot within its timeout ends as a failed job with a
 // timeout outcome instead of waiting forever, and leaves the busy slot alone.
 func TestRunAccountImportTimesOutWaitingForSlot(t *testing.T) {

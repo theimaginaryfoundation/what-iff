@@ -154,7 +154,7 @@ var JobsEnqueued = Counter{"whatiff.jobs.enqueued", "{job}", "Jobs created."}
 var JobDuration = Histogram{"whatiff.job.duration", unitSeconds, "Job run time.", BucketsJob}
 
 // JobQueueWait is time from creation until a job started running (only meaningful where work
-// actually waits, e.g. account imports and scheduled runs). Attributes: job_type.
+// actually waits, e.g. account imports and exports, and scheduled runs). Attributes: job_type.
 var JobQueueWait = Histogram{"whatiff.job.queue.wait", unitSeconds, "Time jobs waited before starting.", BucketsJob}
 
 // JobAgeAtStatus is time from job creation to each status change, e.g. how long until a chat

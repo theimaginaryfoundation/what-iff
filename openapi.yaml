@@ -6267,7 +6267,9 @@ paths:
         access to the app account alone cannot exfiltrate the full account, since the download also
         requires access to the user's mailbox.
 
-        Rate limited to one export per user per 10 minutes. A failed export can be retried at once.
+        At most one export per user per 10 minutes (`429`), and `409` while the user's previous one is
+        still waiting or running on the API instance that takes the request. A failed export can be
+        retried at once. Each API instance builds two at a time; others wait in the `queued` phase.
       tags: [Account Export]
       security:
         - bearerAuth: []
@@ -6280,6 +6282,12 @@ paths:
                 $ref: '#/components/schemas/Job'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: An export is already in progress for this user
           content:
             application/json:
               schema:

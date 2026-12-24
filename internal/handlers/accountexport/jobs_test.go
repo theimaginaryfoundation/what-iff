@@ -36,6 +36,7 @@ import (
 type jobServer struct {
 	t      *testing.T
 	h      *Handler
+	db     *sql.DB
 	store  *bundleStore
 	userID uuid.UUID
 }
@@ -62,7 +63,7 @@ func newJobServer(t *testing.T, sender email.Sender, lifecycle context.Context) 
 
 	store := &bundleStore{streamingStore: newStreamingStore(t)}
 	user := client.User.Create().SetUsername("ada").SetEmail("ada@example.com").SetPasswordHash("hash").SaveX(context.Background())
-	return &jobServer{t: t, store: store, userID: user.ID,
+	return &jobServer{t: t, db: db, store: store, userID: user.ID,
 		h: NewHandler(ds, zap.NewNop(), store, sender, false, nil, lifecycle)}
 }
 
@@ -205,6 +206,28 @@ func TestAccountExport_ShutdownEndsTheWaitForASlot(t *testing.T) {
 	shutdown()
 	require.Equal(t, models.JobStatusFailed, s.finished(rec).Status)
 	require.Len(t, s.h.exports, cap(s.h.exports), "the busy slots are untouched")
+}
+
+// An export can still be waiting or running when its cooldown has passed. Asking again must not
+// queue a second one, which could fill the slots other users are waiting for.
+func TestAccountExport_OneAtATimePerUser(t *testing.T) {
+	s := newJobServer(t, &captureSender{}, nil)
+	for range cap(s.h.exports) {
+		s.h.exports <- struct{}{}
+	}
+	first := s.requestExport()
+	cooldownPassed := func() {
+		s.h.limiter.forget(s.userID)
+		_, err := s.db.Exec("UPDATE jobs SET created_at = ?", time.Now().Add(-2*exportCooldown))
+		require.NoError(t, err)
+	}
+	cooldownPassed()
+	require.Equal(t, http.StatusConflict, s.requestExport().Code)
+
+	<-s.h.exports
+	require.Equal(t, models.JobStatusComplete, s.finished(first).Status)
+	cooldownPassed()
+	require.Equal(t, models.JobStatusComplete, s.finished(s.requestExport()).Status)
 }
 
 // importRequest is an upload of archive as the multipart form the import route takes.

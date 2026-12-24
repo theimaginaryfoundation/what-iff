@@ -436,9 +436,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 var errAccountImportInvalid = errors.New("account import archive rejected")
 
 // acquireImportSlot waits for one of the per-process import slots, recording the wait on
-// JobQueueWait (the only place in the API where background work queues), and returns the
-// function that frees the slot. It gives up with ctx's error when ctx ends first; the wait is
-// recorded either way.
+// JobQueueWait, and returns the function that frees the slot. It gives up with ctx's error when ctx
+// ends first; the wait is recorded either way.
 func (h *Handler) acquireImportSlot(ctx context.Context) (release func(), err error) {
 	start := time.Now()
 	defer func() {
