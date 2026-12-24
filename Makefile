@@ -492,6 +492,14 @@ check-skill-symlinks: ## Verify .claude/skills/ symlinks match .agents/skills/ a
 mock-e2e: ## Hermetic backend end-to-end test (isolated DB, mock LLM)
 	@./scripts/mock-e2e.sh
 
+.PHONY: test-postgres
+test-postgres: $(ENT_SENTINEL) ## Run the Go tests that need a real Postgres (isolated DB, or TEST_POSTGRES_DSN)
+	@./scripts/test-postgres.sh
+
+.PHONY: upgrade-e2e
+upgrade-e2e: $(ENT_SENTINEL) ## Start this build on a database an earlier build filled (UPGRADE_BASE=<commit>)
+	@./scripts/upgrade-e2e.sh
+
 MCPJAM_CLI_VERSION ?= 7.0.0
 
 .PHONY: mcp-apps-conformance

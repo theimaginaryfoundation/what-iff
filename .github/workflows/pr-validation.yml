@@ -232,6 +232,41 @@ jobs:
           path: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
+  # What only a real Postgres shows: the queries, ranking and locks SQLite
+  # cannot run, and whether this build starts on a database an earlier build
+  # filled. The other suites all start from an empty one.
+  postgres:
+    name: Postgres (queries, upgrade)
+    runs-on: ubuntu-latest
+
+    # The same setting `make build` compiles with, so validate's build cache
+    # already holds these packages.
+    env:
+      CGO_ENABLED: '0'
+
+    steps:
+      # Two commits deep: HEAD^1 is what the upgrade starts from. On a pull
+      # request HEAD is the merge commit, so that is the tip of main.
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # Restored only; validate saves it.
+      - name: Setup Go
+        uses: ./.github/actions/setup-go-cached
+        with:
+          name: validate
+
+      - name: Generate Ent code
+        run: make generate
+
+      - name: Run the Postgres tests
+        run: make test-postgres
+
+      - name: Upgrade a filled database
+        run: make upgrade-e2e UPGRADE_BASE=HEAD^1
+
   # Resolves the baked CI image's `e2e-ollama` target (docker/ci/Dockerfile,
   # published by ci-image.yml), which bundles the pinned Ollama binary and
   # model weights the smoke test below needs — same job as e2e-local-llm.yml,
