@@ -18,8 +18,9 @@ HTTP API for **agent jobs** — async/scheduled assistant work: CRUD, prompt/tit
 ## Non-obvious decisions
 
 - Schedule strings and timezones interact with `internal/agentjobs/schedule` — keep error messages aligned with UI.
-- **Update** checks every field and reads the schedule before its first write, so a refused request normally saves nothing.
-  The writes are still separate calls, so one the datastore refuses (a thread that is not the user's, a series whose runs are done) can leave earlier fields saved.
+- **Update** checks the whole request before its first write, so a refused one saves nothing: it reads the schedule, and asks the datastore about the thread, personality, model and repeat series (`CheckAgentJobUpdate`).
+  The prompt and parameters are checked by their own write, which comes first.
+  The writes are still separate calls, so one that fails, or is refused because something changed since the check, can leave earlier fields saved.
 - `follow_user_timezone` (create, and update when present) makes a recurring job run in the user's current timezone.
   It is never turned on by default.
   Jobs report `effective_timezone`; `timezone` stays the job's own zone, which the job falls back to.

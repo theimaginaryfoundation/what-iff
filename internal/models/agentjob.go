@@ -164,6 +164,14 @@ type AgentJobRunRecord struct {
 	Status *AgentJobStatus
 }
 
+// AgentJobUpdateCheck is the part of a job update that only the datastore can judge
+// (datastore.CheckAgentJobUpdate). Zero fields are not checked.
+type AgentJobUpdateCheck struct {
+	ChatID    *uuid.UUID
+	Overrides SetAgentJobOverridesPatch
+	Schedule  *AgentJobScheduleUpdate
+}
+
 // AgentJobFilters defines filters for listing AgentJobs.
 type AgentJobFilters struct {
 	// Statuses keeps the jobs in any of these states; empty keeps every job.

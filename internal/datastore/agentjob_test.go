@@ -776,6 +776,67 @@ func TestAgentJobRejectsAnotherAccountsConnectionModel(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidRequestBody)
 }
 
+// The check before an update finds what the writes would refuse, and changes nothing itself.
+func TestCheckAgentJobUpdate(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID, otherUserID := createAgentJobTestUser(t, ds), createAgentJobTestUser(t, ds)
+	mine := ds.dbClient.Chat.Create().SetName("mine").SetOwnerID(userID).SaveX(ctx).ID
+	theirs := ds.dbClient.Chat.Create().SetName("theirs").SetOwnerID(otherUserID).SaveX(ctx).ID
+	myPersonality := createAgentJobTestPersonality(t, ds, userID)
+	theirPersonality := createAgentJobTestPersonality(t, ds, otherUserID)
+	model := createAgentJobTestModel(t, ds)
+	missing := uuid.New()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	repeat := func(runs int) *models.AgentJobScheduleUpdate {
+		sched := repeatScheduleUpdate(30, runs, now)
+		return &sched
+	}
+	job, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
+	require.NoError(t, err)
+	job, err = ds.UpdateAgentJobSchedule(ctx, userID, job.ID, *repeat(5))
+	require.NoError(t, err)
+	for range 2 {
+		job, err = ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *job, RunAt: now, NextRunAt: job.NextRunAt})
+		require.NoError(t, err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		owner uuid.UUID
+		check models.AgentJobUpdateCheck
+		want  error
+	}{
+		{name: "nothing to check", owner: userID},
+		{name: "all allowed", owner: userID, check: models.AgentJobUpdateCheck{
+			ChatID:    &mine,
+			Overrides: models.SetAgentJobOverridesPatch{UpdatePersonality: true, PersonalityID: &myPersonality, UpdateModel: true, ModelID: &model},
+			Schedule:  repeat(3),
+		}},
+		{name: "another user's job", owner: otherUserID, want: ErrAgentJobNotFound},
+		{name: "another user's thread", owner: userID, check: models.AgentJobUpdateCheck{ChatID: &theirs}, want: ErrChatNotFound},
+		{name: "another user's personality", owner: userID,
+			check: models.AgentJobUpdateCheck{Overrides: models.SetAgentJobOverridesPatch{UpdatePersonality: true, PersonalityID: &theirPersonality}}, want: ErrInvalidRequestBody},
+		{name: "a missing model", owner: userID,
+			check: models.AgentJobUpdateCheck{Overrides: models.SetAgentJobOverridesPatch{UpdateModel: true, ModelID: &missing}}, want: ErrInvalidRequestBody},
+		{name: "a series that has had its runs", owner: userID, check: models.AgentJobUpdateCheck{Schedule: repeat(2)}, want: ErrAgentJobRepeatRunsDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ds.CheckAgentJobUpdate(ctx, tc.owner, job.ID, tc.check)
+			if tc.want == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tc.want)
+			}
+			after, err := ds.GetAgentJob(ctx, userID, job.ID)
+			require.NoError(t, err)
+			require.Equal(t, job, after)
+		})
+	}
+}
+
 func TestSetAgentJobOverrides_NoFieldsRequested(t *testing.T) {
 	ds, cleanup := newAgentJobTestDatastore(t)
 	defer cleanup()

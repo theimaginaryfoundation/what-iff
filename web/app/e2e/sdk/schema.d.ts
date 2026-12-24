@@ -6436,7 +6436,7 @@ export interface paths {
         };
         /**
          * Update agent job
-         * @description Updates an AgentJob. The prompt, parameter definitions and parameter values are saved together and checked against each other (ADR 0x044); the status becomes `needs_values` when an active job is saved with a parameter that has no value, and `active` again once a `needs_values` job's values are all set. Parameter problems answer 400 with code job_parameters_invalid and details (AgentJobParametersError). Every field is checked, and the schedule read, before anything is saved.
+         * @description Updates an AgentJob. The prompt, parameter definitions and parameter values are saved together and checked against each other (ADR 0x044); the status becomes `needs_values` when an active job is saved with a parameter that has no value, and `active` again once a `needs_values` job's values are all set. Parameter problems answer 400 with code job_parameters_invalid and details (AgentJobParametersError). An update refused for one field saves none of them.
          */
         put: {
             parameters: {
@@ -6490,7 +6490,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description AgentJob not found */
+                /** @description AgentJob not found, or no thread of yours has that chat_id */
                 404: {
                     headers: {
                         [name: string]: unknown;

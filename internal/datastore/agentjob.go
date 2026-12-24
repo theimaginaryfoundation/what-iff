@@ -462,13 +462,10 @@ func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.
 			tx.Rollback()
 			return nil, ErrInvalidAgentSchedule
 		}
-		done := 0
-		if repeatSeriesUnderWay(existing) {
-			done = existing.RepeatRunCount
-		}
-		if *sched.RepeatMaxRuns <= done {
+		done, err := repeatRunsKept(existing, sched)
+		if err != nil {
 			tx.Rollback()
-			return nil, &RepeatRunsDoneError{Done: done}
+			return nil, err
 		}
 		update.SetRepeatIntervalMinutes(*sched.RepeatIntervalMinutes).
 			SetRepeatMaxRuns(*sched.RepeatMaxRuns).
@@ -513,6 +510,64 @@ func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.
 // new repeat schedule continues it.
 func repeatSeriesUnderWay(e *ent.AgentJob) bool {
 	return e.ScheduleType == agentjob.ScheduleTypeRepeat && e.Status != agentjob.StatusComplete && e.Status != agentjob.StatusFailed
+}
+
+// repeatRunsKept is how many runs of the job's series a new repeat schedule keeps, or a
+// *RepeatRunsDoneError when the schedule asks for no more than those.
+func repeatRunsKept(e *ent.AgentJob, sched models.AgentJobScheduleUpdate) (int, error) {
+	done := 0
+	if repeatSeriesUnderWay(e) {
+		done = e.RepeatRunCount
+	}
+	if sched.RepeatMaxRuns != nil && *sched.RepeatMaxRuns <= done {
+		return 0, &RepeatRunsDoneError{Done: done}
+	}
+	return done, nil
+}
+
+// CheckAgentJobUpdate reports why the datastore would refuse part of a job update, and writes
+// nothing. An update is stored one field at a time, so a caller checks the whole of it first. It
+// returns the errors the writes themselves return: ErrAgentJobNotFound, ErrChatNotFound,
+// ErrInvalidRequestBody, ErrExperimentalModelNotAllowed or a *RepeatRunsDoneError.
+func (d *Datastore) CheckAgentJobUpdate(ctx context.Context, userID, id uuid.UUID, check models.AgentJobUpdateCheck) error {
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
+		return normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	existing, err := tx.AgentJob.Query().
+		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return ErrAgentJobNotFound
+	}
+	if err != nil {
+		d.logger.Error(i18n.T1("query.failed", "Entity", "agent job"), zap.Error(err))
+		return normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+	if check.ChatID != nil {
+		if err := d.ensureOwnedChatExistsTx(ctx, tx, userID, *check.ChatID); errors.Is(err, ErrChatNotFound) {
+			return err
+		} else if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
+			return normalizeAgentJobDatastoreUnexpectedError(err)
+		}
+	}
+	if err := validateAgentJobOverrideIDs(ctx, tx, userID, check.Overrides); err != nil {
+		if errors.Is(err, ErrInvalidRequestBody) || errors.Is(err, ErrExperimentalModelNotAllowed) {
+			return err
+		}
+		d.logger.Error("failed to validate agent job overrides", zap.Error(err))
+		return normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+	if check.Schedule != nil && check.Schedule.ScheduleType == models.AgentJobScheduleTypeRepeat {
+		if _, err := repeatRunsKept(existing, *check.Schedule); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UpdateAgentJobStatus updates the status of an AgentJob.

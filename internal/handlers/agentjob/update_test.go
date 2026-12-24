@@ -28,6 +28,8 @@ type fakeAgentJobProvider struct {
 	nextRunWrites           []*time.Time
 	lastSchedule            *models.AgentJobScheduleUpdate
 	scheduleErr             error
+	checkErr                error
+	lastCheck               models.AgentJobUpdateCheck
 	writes                  int // calls that change the job, whether or not they work
 }
 
@@ -42,6 +44,10 @@ func (f *fakeAgentJobProvider) GetAgentJob(ctx context.Context, userID, id uuid.
 		return nil, errors.New("job not set")
 	}
 	return f.job, nil
+}
+func (f *fakeAgentJobProvider) CheckAgentJobUpdate(_ context.Context, _, _ uuid.UUID, check models.AgentJobUpdateCheck) error {
+	f.lastCheck = check
+	return f.checkErr
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUID, title *string) (*models.AgentJob, error) {
 	f.writes++
@@ -291,5 +297,48 @@ func TestAgentJobExperimentalModelIsForbidden(t *testing.T) {
 	h.UpdateAgentJob(w, repeatUpdateRequest(t, userID, jobID, `{"model_id":"`+uuid.NewString()+`"}`))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected status %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+	}
+}
+
+// What only the datastore can judge is checked before the first write too, so an update refused for
+// its thread, model, personality or schedule saves none of the fields sent with it.
+func TestUpdateAgentJob_UpdateTheDatastoreRefusesSavesNothing(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	for name, tc := range map[string]struct {
+		field string
+		err   error
+		code  int
+		sent  func(models.AgentJobUpdateCheck) bool
+	}{
+		"model not enabled": {`"model_id":"` + id.String() + `"`, datastore.ErrExperimentalModelNotAllowed, http.StatusForbidden,
+			func(c models.AgentJobUpdateCheck) bool { return c.Overrides.UpdateModel && *c.Overrides.ModelID == id }},
+		"personality gone": {`"personality_id":"` + id.String() + `"`, datastore.ErrInvalidRequestBody, http.StatusBadRequest,
+			func(c models.AgentJobUpdateCheck) bool {
+				return c.Overrides.UpdatePersonality && *c.Overrides.PersonalityID == id
+			}},
+		"thread gone": {`"chat_id":"` + id.String() + `"`, datastore.ErrChatNotFound, http.StatusNotFound,
+			func(c models.AgentJobUpdateCheck) bool { return *c.ChatID == id }},
+		"series done": {`"schedule_input":"every 30 minutes, 5 times"`, &datastore.RepeatRunsDoneError{Done: 5}, http.StatusBadRequest,
+			func(c models.AgentJobUpdateCheck) bool { return *c.Schedule.RepeatMaxRuns == 5 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			userID, jobID := uuid.New(), uuid.New()
+			provider := &fakeAgentJobProvider{job: &models.AgentJob{ID: jobID, UserID: userID, Prompt: "p", Timezone: "UTC"}, checkErr: tc.err}
+			h := NewHandler(provider, repeatScheduleParser{}, nil, zap.NewNop())
+			w := httptest.NewRecorder()
+			h.UpdateAgentJob(w, repeatUpdateRequest(t, userID, jobID, `{"title":"New","prompt":"new",`+tc.field+`}`))
+
+			if w.Code != tc.code {
+				t.Fatalf("expected status %d, got %d: %s", tc.code, w.Code, w.Body.String())
+			}
+			if provider.writes != 0 {
+				t.Fatalf("expected nothing written, got %d writes", provider.writes)
+			}
+			if !tc.sent(provider.lastCheck) {
+				t.Fatalf("the refused field was not checked: %+v", provider.lastCheck)
+			}
+		})
 	}
 }
