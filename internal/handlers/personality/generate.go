@@ -195,7 +195,8 @@ func (h *Handler) CompleteFlow(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// RegenerateFlow re-runs generation asynchronously for an existing flow.
+// RegenerateFlow re-runs generation asynchronously for an existing flow. The current draft stays
+// until the run saves a new one, so it survives a run that can't start or fails.
 func (h *Handler) RegenerateFlow(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -225,22 +226,6 @@ func (h *Handler) RegenerateFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	if flow.Status != "generated" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Flow is not in generated state", nil)
-		return
-	}
-
-	req := models.UpdateFlowRequest{
-		CurrentStep:      flow.CurrentStep,
-		Answers:          flow.Answers,
-		ImageStyle:       flow.ImageStyle,
-		ReferenceImageID: flow.ReferenceImageID,
-	}
-	if _, err := h.ds.UpdateFlow(r.Context(), userID, flowID, req); err != nil {
-		if err == datastore.ErrFlowNotFound {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Flow not found", err)
-			return
-		}
-		h.logger.Error("failed to prepare flow for regenerate", zap.String("user_id", userID.String()), zap.String("flow_id", flowID.String()), zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to prepare flow for regeneration", err)
 		return
 	}
 

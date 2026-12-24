@@ -367,61 +367,55 @@ func TestCompleteFlow_ConflictReturnsActiveJob(t *testing.T) {
 	}
 }
 
-func TestRegenerateFlow_PreparesThenEnqueues(t *testing.T) {
+// The draft stays as it is until the new one is saved, so it survives a run that can't start or
+// fails. Clearing it up front, through UpdateFlow, would lose it.
+func TestRegenerateFlow_KeepsTheDraftUntilTheRunSaves(t *testing.T) {
 	t.Parallel()
 
-	userID := uuid.New()
-	flowID := uuid.New()
 	jobID := uuid.New()
-	updateCalled := false
-
-	store := &fakeStore{
-		getFlowFn: func(ctx context.Context, uid, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
-			return &models.PersonalityGenFlow{
-				ID:               fid,
-				Status:           "generated",
-				CurrentStep:      3,
-				Answers:          map[string]string{"general_description": "helpful fox"},
-				ImageStyle:       "auto",
-				ReferenceImageID: nil,
-			}, nil
+	for name, tc := range map[string]struct {
+		agent    PersonalityAgent
+		wantCode int
+	}{
+		"enqueued": {
+			agent: &fakePersonalityAgent{enqueuePersonalityGenerationJobFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Job, error) {
+				return &models.Job{ID: jobID, JobType: "personality_generation"}, nil
+			}},
+			wantCode: http.StatusAccepted,
 		},
-		updateFlowFn: func(ctx context.Context, uid uuid.UUID, fid uuid.UUID, req models.UpdateFlowRequest) (*models.PersonalityGenFlow, error) {
-			updateCalled = true
-			if req.CurrentStep != 3 {
-				t.Fatalf("expected step 3, got %d", req.CurrentStep)
+		"another media job is running": {
+			agent: &fakePersonalityAgent{enqueuePersonalityGenerationJobFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Job, error) {
+				return nil, &agent.ErrPersonalityMediaJobActive{Job: &models.Job{ID: jobID, JobType: "personality_portrait", Reference: uuid.NewString()}}
+			}},
+			wantCode: http.StatusConflict,
+		},
+		"no agent": {wantCode: http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeStore{
+				getFlowFn: func(_ context.Context, _, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
+					return &models.PersonalityGenFlow{ID: fid, Status: "generated", CurrentStep: 3, Answers: map[string]string{"general_description": "helpful fox"}}, nil
+				},
+				updateFlowFn: func(context.Context, uuid.UUID, uuid.UUID, models.UpdateFlowRequest) (*models.PersonalityGenFlow, error) {
+					t.Error("regenerate must not touch the draft")
+					return nil, errors.New("unexpected update")
+				},
 			}
-			return &models.PersonalityGenFlow{
-				ID:               fid,
-				Status:           "in_progress",
-				CurrentStep:      req.CurrentStep,
-				Answers:          req.Answers,
-				ImageStyle:       req.ImageStyle,
-				ReferenceImageID: req.ReferenceImageID,
-			}, nil
-		},
-	}
-	agent := &fakePersonalityAgent{
-		enqueuePersonalityGenerationJobFn: func(ctx context.Context, uid, fid uuid.UUID) (*models.Job, error) {
-			return &models.Job{ID: jobID, JobType: "personality_generation"}, nil
-		},
-	}
+			h := NewHandler(store, zap.NewNop(), nil)
+			h.personalityAgent = tc.agent
+			router := mux.NewRouter()
+			h.RegisterRoutes(router)
 
-	h := NewHandler(store, zap.NewNop(), nil)
-	h.personalityAgent = agent
-	router := mux.NewRouter()
-	h.RegisterRoutes(router)
+			req := httptest.NewRequest(http.MethodPost, "/personality/generate/"+uuid.NewString()+"/regenerate", nil)
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
 
-	req := httptest.NewRequest(http.MethodPost, "/personality/generate/"+flowID.String()+"/regenerate", nil)
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("expected %d, got %d: %s", http.StatusAccepted, w.Code, w.Body.String())
-	}
-	if !updateCalled {
-		t.Fatalf("expected flow prepare update before enqueue")
+			if w.Code != tc.wantCode {
+				t.Fatalf("expected %d, got %d: %s", tc.wantCode, w.Code, w.Body.String())
+			}
+		})
 	}
 }
 

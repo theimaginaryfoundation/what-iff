@@ -7405,7 +7405,8 @@ export interface paths {
         put?: never;
         /**
          * Restart async personality generation
-         * @description Enqueues a new background generation job for the same flow answers.
+         * @description Enqueues a new background generation job for the same flow answers. The current draft stays
+         *     in place until the job saves the new one, so it is kept if the job fails.
          */
         post: {
             parameters: {
