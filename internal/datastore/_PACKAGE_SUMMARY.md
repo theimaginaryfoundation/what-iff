@@ -88,6 +88,7 @@ A write that links a row to an id from a request checks first that the id is the
     `FileAttachmentFilters.Kind` narrows a list to images (`image/*`) or to every other file; empty or `all` does not narrow.
     `toFileAttachmentModel` derives **`Source`** (`generated`/`imported`, empty when the chat-message edge was not loaded): linked message origin decides (Assistant ⇒ generated, User ⇒ imported); unlinked rows are generated only for the pipelines' fixed names (`expression-*.png`, `personality-portrait.png`).
     `fileattachment_objects.go` backs object-store cleanup: `List{Chat,Personality,User}FileAttachmentObjectRefs` read the rows a cascade is about to delete, `ReferencedFileAttachmentKeys` reports which keys any remaining row (of any owner) still uses, since reference copies share one.
+    `ImagesInUse` (`fileattachment_uses.go`) reports which images something shows (an expression, a cover, a mode, a personality draft, a share link, a chat copy); those references are cleared when a file is deleted, so an automatic clean-up asks first.
     **`FileAttachmentFilters.ExcludeReferenceCopies`** (image gallery) drops `CreateFileAttachmentReference` clones in SQL — keeps the earliest row per `(owner, s3_key)`, backed by an `(s3_key, owner)` index — so counts/pagination and classification follow the original row.
   - Personalities & rituals: `personality.go`, `personality_gen_flow.go`, `ritual.go`.
     A personality update replaces the prompt and scratchpad unless `KeepSystemPrompt` / `KeepScratchpad` is set.

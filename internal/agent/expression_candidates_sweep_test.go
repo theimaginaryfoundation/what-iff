@@ -54,6 +54,20 @@ func TestSweepExpressionCandidates_DeletesOnlyUntouchedUnkeptOnes(t *testing.T) 
 	require.Len(t, p.Candidates, 9, "the record of the run is kept")
 }
 
+// The gallery offers a personality's candidates to every other personality too, and picking one does
+// not move or rename it.
+func TestSweepExpressionCandidates_KeepsImagesUsedElsewhere(t *testing.T) {
+	f := newExpressionToolFixture(t)
+	ids, j := f.candidateRun(t, ExpressionCandidatesOriginAgent, []string{"happy", "sad"})
+	f.store.sweepable = []*models.Job{j}
+	f.store.usedElsewhere = map[uuid.UUID]bool{ids["happy"]: true}
+
+	f.a.sweepExpressionCandidatesOnce(context.Background(), time.Now())
+
+	require.Equal(t, []uuid.UUID{ids["sad"]}, f.store.deleted)
+	require.NotNil(t, sweptAt(t, f, j.ID))
+}
+
 func TestSweepExpressionCandidates_ModalRunsToo(t *testing.T) {
 	f := newExpressionToolFixture(t)
 	ids, j := f.candidateRun(t, ExpressionCandidatesOriginModal, []string{"happy", "sad"})

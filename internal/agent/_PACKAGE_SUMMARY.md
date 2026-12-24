@@ -437,7 +437,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A stopped standard turn saves no tool calls, so the run (which carries on) would have no card: `ChatExpressionRuns` (`expression_chat_runs.go`) turns the chat's agent runs into what `GET /chat/{chatId}/expression-runs` lists, and the web app shows a card for each run no tool call shows.
   The agent is not told about such a run on later turns, as there is no result to replay.
   That is how the agent learns what the person chose on the card.
-  `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
+  `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person moved, renamed or attached to a message.
+  It also leaves any that something shows (`datastore.ImagesInUse`), which includes another personality, a mode or a share link.
   Untagged modal runs from before tagging are never swept.
   A run is marked `swept_at` only when every delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.

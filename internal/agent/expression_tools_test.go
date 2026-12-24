@@ -33,6 +33,8 @@ type fakeExpressionStore struct {
 	enqueueRef []*uuid.UUID
 	deleted    []uuid.UUID
 	sweepable  []*models.Job
+	// usedElsewhere are images something other than this personality shows.
+	usedElsewhere map[uuid.UUID]bool
 	// failGetJob makes that many reads of a job fail.
 	failGetJob int
 	// failDelete makes DeleteCandidates fail for these ids (they stay).
@@ -152,6 +154,25 @@ func (s *fakeExpressionStore) CandidateThumbnail(_ context.Context, _, id uuid.U
 
 func (s *fakeExpressionStore) ListSweepableExpressionCandidateJobs(context.Context, time.Time, int) ([]*models.Job, error) {
 	return s.sweepable, nil
+}
+
+func (s *fakeExpressionStore) ImagesInUse(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := map[uuid.UUID]bool{}
+	for _, id := range s.expressions {
+		kept[id] = true
+	}
+	if s.person != nil && s.person.CoverImageID != nil {
+		kept[*s.person.CoverImageID] = true
+	}
+	out := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if kept[id] || s.usedElsewhere[id] {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
 
 func (s *fakeExpressionStore) UpdateJobProgress(_ context.Context, _, id uuid.UUID, progress string) error {

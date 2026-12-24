@@ -57,6 +57,8 @@ type expressionToolStore interface {
 	// model with the result.
 	CandidateThumbnail(ctx context.Context, userID, imageID uuid.UUID) ([]byte, string)
 	// For the sweeper (SweepExpressionCandidates).
+	// ImagesInUse returns those of ids that something the account has shows.
+	ImagesInUse(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error)
 	ListSweepableExpressionCandidateJobs(ctx context.Context, cutoff time.Time, limit int) ([]*models.Job, error)
 	UpdateJobProgress(ctx context.Context, userID, id uuid.UUID, progress string) error
 }
