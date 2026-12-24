@@ -734,6 +734,16 @@ describe('ChatPageComponent', () => {
       expect(page.pendingRituals()).toEqual([]);
     });
 
+    it('attaches a file picked while the next thread is still loading to that thread', async () => {
+      chatService.getChat.mockReturnValue(new Subject<Chat>());
+      open('chat-2');
+      const file = new File(['a'], 'a.txt', { type: 'text/plain' });
+      fixture.componentInstance.onFilesSelected([file]);
+
+      expect(fileAttachmentService.uploadChatFileAttachment).toHaveBeenCalledWith('chat-2', file);
+      expect(attachedNames()).toEqual(['a.txt']);
+    });
+
     it('drops the export status, which is about the last thread', () => {
       fixture.componentInstance.exportActiveChat();
       expect(fixture.componentInstance.exportFeedback()).toBe('Export started.');

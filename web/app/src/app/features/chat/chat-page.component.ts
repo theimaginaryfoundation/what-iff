@@ -975,20 +975,21 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   }
 
   onFilesSelected(files: File[]): void {
-    const chat = this.session.thread();
-    if (!chat || files.length === 0) return;
+    // The thread the composer shows, which is known before the session has loaded it.
+    const threadId = this.routeThreadId();
+    if (!threadId || files.length === 0) return;
 
     const pending: PendingFileAttachment[] = files.map(file => createPendingFileAttachment({ file, isUploading: true }));
-    this.updateComposerItems(chat.id, items => ({ attachments: [...items.attachments, ...pending] }));
+    this.updateComposerItems(threadId, items => ({ attachments: [...items.attachments, ...pending] }));
     const finish = (item: PendingFileAttachment, result: Partial<PendingFileAttachment>) =>
-      this.updateComposerItems(chat.id, items => ({
+      this.updateComposerItems(threadId, items => ({
         attachments: items.attachments.map(existing => (existing === item ? { ...existing, ...result, isUploading: false } : existing)),
       }));
 
     for (const item of pending) {
       if (!item.file) continue;
       this.subscriptions.add(
-        this.fileAttachmentService.uploadChatFileAttachment(chat.id, item.file).subscribe({
+        this.fileAttachmentService.uploadChatFileAttachment(threadId, item.file).subscribe({
           next: attachment => finish(item, { attachment }),
           error: error => finish(item, { uploadError: apiErrorMessage(error, 'Upload failed') }),
         }),
