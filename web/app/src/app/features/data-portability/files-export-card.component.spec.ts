@@ -98,23 +98,13 @@ describe('FilesExportCardComponent', () => {
       await component.requestFilesExport();
       vi.advanceTimersByTime(100);
       expect(component.phase()).toBe('queued');
+      expect(component.message()).toBe('Reconnecting…');
       expect(component.running()).toBe(true);
       vi.advanceTimersByTime(2000);
       expect(component.phase()).toBe('complete');
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('keeps watching when one read of the status fails', async () => {
-    accountExport.getFilesExportStatus.mockReturnValueOnce(throwError(() => new Error('Bad gateway')));
-    const component = TestBed.createComponent(FilesExportCardComponent).componentInstance;
-
-    await component.requestFilesExport();
-
-    await vi.waitFor(() => expect(component.message()).toBe('Reconnecting…'));
-    expect(component.running()).toBe(true);
-    await vi.waitFor(() => expect(component.phase()).toBe('complete'), { timeout: 4000 });
   });
 
   it('reports a failed job with its message', async () => {
