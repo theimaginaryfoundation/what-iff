@@ -419,10 +419,11 @@ func (a *Agent) handleEphemeralPrompt(
 		return nil, fmt.Errorf("unexpected nil response")
 	}
 	// The reply is saved: a Stop from here on would cancel only the bookkeeping for a reply already
-	// in the thread (its continuity write, the ticket's result, post-processing), so it no longer
-	// reaches the run.
+	// in the thread (its continuity write, the ticket's result, the usage record, the checkpoint), so
+	// neither a late Stop nor a cancelled job reaches it.
 	releaseStop()
-	ephemeralUserMessage.Tokens = resp.InputTokens
+	ctx = context.WithoutCancel(ctx)
+	ephemeralUserMessage.Tokens = turnContextTokens(chatCtx, resp)
 
 	// Update chat metadata for thread continuity + sorting.
 	chatCtx.chat.ResponseID = &resp.ID
@@ -431,8 +432,9 @@ func (a *Agent) handleEphemeralPrompt(
 
 	// Persist only thread continuity: chatCtx.chat carries this job's model/personality overrides
 	// and the turn-start copy of everything else, none of which may be written back (#347).
+	// Best effort, as on a user's turn: the reply is in the thread, so the run did not fail.
 	if err := a.ds.UpdateChatContinuity(ctx, userID, chatCtx.chat.ID, resp.ID, &lastMessageTime); err != nil {
-		return nil, fmt.Errorf("failed to update chat metadata: %w", err)
+		a.logger.Warn("failed to update chat continuity after an agent job's reply", zap.String("chat_id", chatID.String()), zap.Error(err))
 	}
 
 	// The reply and the chat's response chain are saved, so a turn queued behind this one may start;
@@ -448,18 +450,21 @@ func (a *Agent) handleEphemeralPrompt(
 		}
 		endTurn(nil)
 	}
-	if err := a.advanceJobInferenceComplete(ctx, trackingJob, agentMessage.ID); err != nil {
-		return nil, fmt.Errorf("failed to advance agent job after inference: %w", err)
+	// A phase that can't be recorded fails the job, but only after the post-processing, which records
+	// the reply's usage.
+	phaseErr := a.advanceJobInferenceComplete(ctx, trackingJob, agentMessage.ID)
+	if phaseErr != nil {
+		phaseErr = fmt.Errorf("failed to advance agent job after inference: %w", phaseErr)
+	} else if err := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage); err != nil {
+		phaseErr = fmt.Errorf("agent job expression phase: %w", err)
 	}
-
-	exprErr := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage)
 
 	donePostProcess := a.timeTurnStage(ctx, turnStagePostProcess)
 	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext, actionType, qd, opts.skipUsageRecording)
 	donePostProcess()
 
-	if exprErr != nil {
-		return nil, fmt.Errorf("agent job expression phase: %w", exprErr)
+	if phaseErr != nil {
+		return nil, phaseErr
 	}
 	if err := a.advanceChatJobStatus(ctx, trackingJob, models.JobStatusCompactionComplete); err != nil {
 		return nil, fmt.Errorf("advance agent job to compaction_complete: %w", err)

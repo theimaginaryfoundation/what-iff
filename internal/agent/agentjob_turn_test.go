@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/hook"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -117,4 +118,72 @@ func TestAgentJobRunFailsWhenItsPersonalityCannotBeRead(t *testing.T) {
 	require.ErrorContains(t, err, "personality")
 	require.Empty(t, f.recalledAs)
 	require.Empty(t, f.meter.records)
+}
+
+// Once the reply is in the thread the run has succeeded and is paid for, whatever happens to the
+// bookkeeping that follows.
+func TestAgentJobRunSurvivesAFailedContinuityWrite(t *testing.T) {
+	f := newJobTurnFixture(t)
+	f.client.Chat.Use(func(next ent.Mutator) ent.Mutator {
+		return hook.ChatFunc(func(ctx context.Context, m *ent.ChatMutation) (ent.Value, error) {
+			if _, ok := m.ResponseID(); ok {
+				return nil, errors.New("datastore unavailable")
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+
+	reply, err := f.a.HandleAgentJobPrompt(f.ctx, f.chatID, "good morning", nil, nil, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, entjob.StatusComplete, f.ticket(t).Status)
+	require.Len(t, f.meter.records, 1)
+	require.Equal(t, reply.ID.String(), f.meter.records[0].MessageID)
+}
+
+// A tracked job whose status can't be written after the reply fails, with the reply's usage recorded.
+func TestTrackedAgentJobRunRecordsUsageWhenItsStatusCannotBeWritten(t *testing.T) {
+	f := newJobTurnFixture(t)
+	job, err := f.ds.CreateJob(f.ctx, f.userID, models.Job{JobType: JobTypeAgentJobRun, Reference: f.chatID.String(), Status: models.JobStatusProcessing, DraftDeltas: []string{}})
+	require.NoError(t, err)
+	f.client.Job.Use(func(next ent.Mutator) ent.Mutator {
+		return hook.JobFunc(func(ctx context.Context, m *ent.JobMutation) (ent.Value, error) {
+			if status, ok := m.Status(); ok && status == entjob.StatusInferenceComplete {
+				return nil, errors.New("datastore unavailable")
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+
+	_, err = f.a.HandleAgentJobPrompt(f.ctx, f.chatID, "good morning", nil, nil, nil, job)
+	require.ErrorContains(t, err, "after inference")
+	require.Len(t, f.meter.records, 1)
+}
+
+// Cancelling the job as its reply is saved is too late to undo the reply, so the run finishes.
+func TestAgentJobRunFinishesWhenCancelledAfterItsReply(t *testing.T) {
+	f := newJobTurnFixture(t)
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	f.client.ChatMessage.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			v, err := next.Mutate(ctx, m)
+			if tx, terr := m.(*ent.ChatMessageMutation).Tx(); terr == nil {
+				tx.OnCommit(func(next ent.Committer) ent.Committer {
+					return ent.CommitFunc(func(ctx context.Context, tx *ent.Tx) error {
+						defer cancel()
+						return next.Commit(ctx, tx)
+					})
+				})
+			}
+			return v, err
+		})
+	})
+
+	_, err := f.a.handleEphemeralPrompt(ctx, f.chatID, "good morning", nil, nil, nil, nil, models.ActionTypeJobRun, telemetry.CallPathAgentJob, ephemeralPromptOptions{})
+	require.Error(t, ctx.Err())
+	require.NoError(t, err)
+	require.Len(t, f.meter.records, 1)
+	chat, err := f.ds.GetChat(f.ctx, f.userID, f.chatID)
+	require.NoError(t, err)
+	require.NotNil(t, chat.ResponseID)
 }
