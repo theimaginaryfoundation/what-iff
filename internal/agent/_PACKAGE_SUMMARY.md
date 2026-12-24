@@ -55,6 +55,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   **Logging:** a failure the server reported itself (`*mcpclient.ToolReportedError`) is logged at Warn as `mcp tool reported a failure` with metadata only (tool name/id, round, chat and user ids, input and error sizes); never its text or input, which can hold personal data (the text is still stored on the tool call's `ToolError`).
   Every other tool failure keeps the `tool call failed` Error log (`logToolFailure` in `agentloop.go`).
   `unload_tools` is not scope-gated so stale state can still be cleared.
+  It takes full names or connector-local ones (`loadedToolNamed`); without `mcp_server_id`, a local name loaded from two connectors is reported rather than guessed at.
 - **Agent prompts (ADR 0x042, `agent_prompt.go`):** a turn that needs the person writes an `agent_prompt` row, shows it on the job's progress (`ChatTurnProgress.Prompt`) and waits (`awaitPrompt`: polls the row, woken at once by `AnswerPrompt` on the same instance), up to `AGENT_PROMPT_TIMEOUT` (10m).
   Only an interactive web turn has a `promptJob` (`interactivePromptJob`); elsewhere nobody can answer.
   In a relay thread that means a turn sent from the app (`metering.TurnSourceApp`), not one the relay started.
