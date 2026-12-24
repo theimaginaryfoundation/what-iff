@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -11,7 +12,9 @@ import (
 
 // skipForAccountAccess skips a run whose account the build refuses or could not check
 // (datastore.CheckAccountAccess), and reports whether it did. No run is recorded and nothing is
-// posted: the job stays active, and its runs pick up again once the account is allowed.
+// posted, and the job stays active: a recurring job asks again at its next run. A refused one-off
+// job has used up its trigger, so it waits for the scheduler's next start, as one of an account
+// scheduled for deletion does.
 func (m *Manager) skipForAccountAccess(ctx context.Context, job *models.AgentJob, opts executionOptions, err error) bool {
 	var refused *datastore.AccountRefusedError
 	switch {
@@ -21,9 +24,11 @@ func (m *Manager) skipForAccountAccess(ctx context.Context, job *models.AgentJob
 	case errors.Is(err, datastore.ErrAccountCheckFailed):
 		m.logger.Warn("skipping agent job run: could not check the account",
 			zap.String("agent_job_id", job.ID.String()), zap.Error(err))
-		// A one-off job has used up its trigger; reconcile gives it another, so it still runs.
+		// A one-off job has used up its trigger; reconcile gives it another once it is off the
+		// schedule. That waits for this run's claim to lapse, in case it cannot be released: a new
+		// run that found the job claimed would use up its trigger too.
 		if job.ScheduleType == models.AgentJobScheduleTypeAt && !opts.manual {
-			m.cleanupScheduledAgentJob(job.ID)
+			time.AfterFunc(m.claimLease(), func() { m.cleanupScheduledAgentJob(job.ID) })
 		}
 	default:
 		return false

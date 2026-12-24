@@ -32,7 +32,7 @@
   One-off jobs have no later run, so they fail.
 - **Accounts that may not run (`job.go`, `account_access.go`):** a run is skipped, with no run recorded and no message, when its account is scheduled for deletion, refused by the build, or could not be checked (`Datastore.CheckAccountAccess`).
   The job stays active and its later runs ask again.
-  A one-off job that could not be checked gets a new trigger from the next reconcile; a refused one waits for the scheduler's next start.
+  A one-off job that could not be checked gets a new trigger from reconcile once the skipped run's claim has lapsed (5 minutes); a refused one waits for the scheduler's next start.
 - **Run failure text:** `last_error` and the assistant message posted on a failed run use `providerkeys.FailureText`, so a missing provider key reads "No OpenAI API key is set." rather than the transport error.
   There is no separate status value or column; keep the marker and the helper in sync.
 - **Manual runs (`run_now.go`, [ADR 0x053](../../../docs/adr/0x053-manual-job-runs-on-any-instance.md)):** `RunAgentJobNow` works on every instance while the manager is running (`running`, set by `Start` or for the whole of `Run`, leader or follower).
@@ -80,7 +80,7 @@
 
 - `run_claim_test.go` — the run claim: shared by two managers over one store, per job, a lapsed claim taken over, renewal during a long run, a run without the claim skipped before it loads the job, and Run now refused up front while the job is running.
 - `run_limit_test.go` — whole runs over the real datastore with a scripted agent: every outcome counts once, deferred retries, duplicate dispatch, concurrent runs on two instances, crashed runs, plan refusals, running jobs kept apart from the rate, and the diagnostic log.
-- `account_access_test.go` — a run whose account is refused or could not be checked leaves no trace, whether the scheduler or the agent finds out.
+- `account_access_test.go` — a run whose account is refused or could not be checked leaves no trace, whether the scheduler or the agent finds out, and a one-off job that could not be checked runs later.
 - `run_now_test.go` — manual runs: accepted on a follower, refused with `ErrSchedulerNotActive` only when not running, a rate-limited run is a `*RunLimitError` (never `ErrSchedulerNotActive`), reset-time arithmetic.
 - `manager_test.go`, `job_test.go` — scheduling and execution behavior with fakes/mocks; `job_test.go` also covers the last error a stopped run records.
 - `timezone_test.go` — following the user's timezone, the no-rerun guard (west, east, hourly), the eastbound catch-up (early and late sign-in, hourly), the fingerprint, and storing the next run on reconcile.

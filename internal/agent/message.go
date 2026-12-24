@@ -891,7 +891,7 @@ func (a *Agent) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid
 	if err != nil {
 		return nil, err
 	}
-	if err := a.refuseLockedAccount(detachedCtx, userID); err != nil {
+	if err := a.ds.CheckAccountAccess(detachedCtx, userID); err != nil {
 		return nil, err
 	}
 

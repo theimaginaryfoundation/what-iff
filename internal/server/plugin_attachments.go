@@ -29,9 +29,10 @@ type agentAttachmentIngester struct {
 	logger   *zap.Logger
 }
 
-// attachmentDatastore is the slice of the datastore the ingester uses: the chat ownership check
+// attachmentDatastore is the slice of the datastore the ingester uses: the account and chat checks
 // and the attachment records StoreChatAttachment writes.
 type attachmentDatastore interface {
+	CheckAccountAccess(ctx context.Context, userID uuid.UUID) error
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
 	handlerutils.AttachmentRecords
 }
@@ -74,6 +75,9 @@ func (i agentAttachmentIngester) IngestAttachment(ctx context.Context, up plugin
 	}
 	if i.ds == nil {
 		return nil, errAttachmentNotConfigured
+	}
+	if err := i.ds.CheckAccountAccess(ctx, up.UserID); err != nil {
+		return nil, err
 	}
 	// Ownership: the chat must belong to the user, as the upload route's chat lookup requires.
 	// Only a missing chat becomes a plugin-level error; anything else is an internal failure.

@@ -12,7 +12,7 @@ import (
 // refuseLockedAccount stops a turn for an account scheduled for deletion
 // (internal/accountdeletion) with datastore.ErrAccountPendingDeletion. The API refuses a locked
 // account's own requests before they get here; this catches what acts for an account without
-// one: scheduled agent jobs, webhook and relay turns (Discord, Slack, Buzz), retries.
+// one: scheduled agent jobs, webhook and relay turns (Discord, Slack, Buzz).
 //
 // A failed lookup lets the turn go on: the lock is a pause, and a turn that cannot read the
 // database fails on its own reads anyway.
@@ -32,4 +32,11 @@ func (a *Agent) refuseLockedAccount(ctx context.Context, userID uuid.UUID) error
 			zap.String("user_id", userID.String()), zap.Error(err))
 	}
 	return a.ds.CheckAccountAccess(ctx, userID)
+}
+
+// stoppedForAccount reports whether a turn did not start because the build refuses its account or
+// could not check it (datastore.CheckAccountAccess).
+func stoppedForAccount(err error) bool {
+	var refused *datastore.AccountRefusedError
+	return errors.As(err, &refused) || errors.Is(err, datastore.ErrAccountCheckFailed)
 }

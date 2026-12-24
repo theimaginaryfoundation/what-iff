@@ -521,9 +521,11 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A block is a `*models.ContentBlockedError` (`ErrContentBlocked`); a seam error is `ErrModerationUnavailable` (fail closed is the build's choice).
   A failed run records `content_blocked` / `moderation_unavailable` on its job (`failureCode`) and keeps no partial reply (`failsWithoutPartial`); a streamed draft may already have been read.
   The app's send and retry routes and the webhook user mode answer 451 / 503 through `handlerutils.RespondIfModerationRefused`.
-- **Accounts that may not run (`account_lock.go`):** `refuseLockedAccount` stops every new turn, retry, regenerate, webhook or job run and `CallSimple` for an account scheduled for deletion, or one the build refuses (`Datastore.CheckAccountAccess`).
+- **Accounts that may not run (`account_lock.go`):** `refuseLockedAccount` stops every new turn, regenerate, webhook or job run and `CallSimple` for an account scheduled for deletion, or one the build refuses (`Datastore.CheckAccountAccess`).
   A deletion lock that cannot be read lets the turn go on; a failed account check stops it.
+  `RetryUserChatMessage`, which only a request that passed the lock reaches, asks for the build's check alone.
   The app's and the webhook's send routes answer 403 / 503 through `handlerutils.RespondIfAccountRefused`, and a run refused as it starts records the refusal's code on its job (`failureCode`).
+  A webhook background run the account check stops as it starts is not counted in the run log (`stoppedForAccount`).
 - **Tool allowlist seam (`tool_allowlist_seam.go`):** `toolAllowlistForChat`, unset here, lets another build give a chat turn a fixed set of tools by name; nil means no restriction.
   `buildTurnToolPolicy` applies it after every other rule and before the tools-enabled early return, disabling each catalog tool it leaves out, so vendor-native web search follows `web_search`.
   The turn-only tools (`turnOnlyToolSpecs`) and MCP tools are filtered by `restrictToAllowlist` where their specs are assembled, on every path (including the Responses and mock paths); MCP tools are admitted only by full name.
@@ -567,7 +569,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `advanced_loop_test.go` — the Advanced loop on the scripted mock adapter: one-step answers, plan-driven continuation, the inner cap ending a step, the stall guard, step and quota limits, compaction into a fresh adapter and the growth/window rule, the structured run record, per-step metering and drafts, the limit summary, the carried-over plan, the transcript's per-call discard, usage reporting, and `runGeneration`'s Advanced wiring.
 - `job_telemetry_test.go` — job outcome mapping (success, quota, cancelled, timeout, failed, panic), media job tracking, bounded tool labels, quota rejections and turn stage labels.
 - `context_rebuild_test.go` — model switch / async job input shapes; persisted additional context from history.
-- `account_lock_test.go` — every way to start a turn refusing an account the build refuses or could not check, with nothing stored.
+- `account_lock_test.go` — every way to start a turn refusing an account the build refuses or could not check, with nothing stored, and a background run whose check fails as it starts.
 - `context_breakdown_test.go` — `buildContextBreakdown` totals/budget/model stamping and nil-input guards for the Context X-ray.
 - `message_context_builder_test.go` — builder ordering; `mergeAdditionalContextItems` dedupe.
 - `expression_generation_test.go` — expression picker JSON / markdown-fence parsing helpers.

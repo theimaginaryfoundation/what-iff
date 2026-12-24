@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	_ "unsafe" // for go:linkname
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
@@ -42,6 +45,26 @@ func TestAgentCompleterRejectsACompletionWithoutAUser(t *testing.T) {
 	var s plugins.Completer = agentTurnStarter{}
 	_, err := s.Complete(context.Background(), models.CompletionRequest{ModelID: uuid.New()})
 	assert.ErrorIs(t, err, errTurnMissingTarget)
+}
+
+// The datastore's hook, which a build sets from inside that package.
+//
+//go:linkname checkAccountAccess github.com/theimaginaryfoundation/what-iff/internal/datastore.checkAccountAccess
+var checkAccountAccess func(ctx context.Context, d *datastore.Datastore, userID uuid.UUID) error
+
+func TestAgentCompleterChecksTheAccountFirst(t *testing.T) {
+	prev := checkAccountAccess
+	t.Cleanup(func() { checkAccountAccess = prev })
+	complete := func(result error) error {
+		checkAccountAccess = func(context.Context, *datastore.Datastore, uuid.UUID) error { return result }
+		_, err := agentTurnStarter{agent: &agent.Agent{}}.Complete(context.Background(), models.CompletionRequest{UserID: uuid.New()})
+		return err
+	}
+	refused := &datastore.AccountRefusedError{Code: "account_paused", Message: "This account is paused."}
+	assert.ErrorIs(t, complete(refused), refused)
+	assert.ErrorIs(t, complete(errors.New("db down")), datastore.ErrAccountCheckFailed)
+	// Allowed: the agent gets the request, and turns it away for having no messages.
+	assert.ErrorIs(t, complete(nil), models.ErrInvalidCompletionRequest)
 }
 
 func TestAgentBackgroundCallerRejectsACallWithoutAUser(t *testing.T) {

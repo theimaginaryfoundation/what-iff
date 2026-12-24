@@ -3,7 +3,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 	_ "unsafe" // for go:linkname
 
 	"github.com/google/uuid"
@@ -69,4 +72,34 @@ func TestTurns_AccountAccess(t *testing.T) {
 	page, err := s.ds.ListChatMessages(ctx, s.userID, chat.ID, 1, 10, models.ChatMessageFilters{})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 2, "nothing was stored or taken back")
+}
+
+// A background run asks again as it starts. A check that fails then ends its job without the cause,
+// and the run is not counted (stoppedForAccount).
+func TestAsyncPrompt_AccountCheckFailsAsTheRunStarts(t *testing.T) {
+	a, s, chat := newSupersedeTurns(t)
+	ctx := middleware.ContextWithUser(context.Background(), s.userID, "")
+	prev := checkAccountAccess
+	t.Cleanup(func() { checkAccountAccess = prev })
+	var checks atomic.Int32
+	checkAccountAccess = func(_ context.Context, _ *datastore.Datastore, id uuid.UUID) error {
+		if id != s.userID || checks.Add(1) == 1 {
+			return nil
+		}
+		return errors.New("db down")
+	}
+
+	resp, err := a.HandleWelcomeMessagePromptAsync(ctx, chat.ID, "hi", nil, nil)
+	require.NoError(t, err)
+	var job *models.Job
+	require.Eventually(t, func() bool {
+		job, err = s.ds.GetJob(ctx, s.userID, resp.ID)
+		return err == nil && job.Status == models.JobStatusFailed
+	}, 10*time.Second, 20*time.Millisecond)
+	require.Equal(t, datastore.ErrAccountCheckFailed.Error(), job.Error)
+
+	require.True(t, stoppedForAccount(fmt.Errorf("%w: db down", datastore.ErrAccountCheckFailed)))
+	require.True(t, stoppedForAccount(&datastore.AccountRefusedError{Code: "account_paused"}))
+	require.False(t, stoppedForAccount(ErrTurnStopped))
+	require.False(t, stoppedForAccount(nil))
 }
