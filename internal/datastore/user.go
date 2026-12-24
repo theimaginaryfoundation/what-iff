@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -124,8 +125,8 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 		}
 	}()
 
-	// Check if username already exists
-	exists, err := tx.User.Query().Where(user.Username(userReq.Username)).Exist(ctx)
+	// Check if username already exists. Names and addresses are compared ignoring case, as sign-in does.
+	exists, err := tx.User.Query().Where(user.UsernameEqualFold(userReq.Username)).Exist(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("user.username_check_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -142,7 +143,7 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 	}
 
 	// Check if email already exists
-	exists, err = tx.User.Query().Where(user.Email(userReq.Email)).Exist(ctx)
+	exists, err = tx.User.Query().Where(user.EmailEqualFold(userReq.Email)).Exist(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("user.email_check_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -301,32 +302,40 @@ func getDefaultModelName() string {
 	return models.DefaultModelName
 }
 
-// GetUserByCredentials gets a user by username/email and password
-func (d *Datastore) GetUserByCredentials(ctx context.Context, credentials models.UserLoginRequest) (*models.UserResponse, *models.TokenPair, error) {
-	// Try to find by username or email
-	u, err := d.dbClient.User.Query().
-		Where(
-			user.Or(
-				user.UsernameEqualFold(credentials.Username),
-				user.EmailContainsFold(credentials.Username),
-			),
-		).
+// userByPassword returns the account that identifier (a username or an email, ignoring case) and
+// password belong to, or ErrInvalidCredentials.
+//
+// More than one account can match: a username may equal another account's email, and accounts may
+// differ only by case. The password decides between them, so no account's name can keep another
+// from signing in. Exact spellings are tried first, for accounts that share a password.
+func (d *Datastore) userByPassword(ctx context.Context, identifier, password string) (*ent.User, error) {
+	email := strings.TrimSpace(identifier)
+	matches, err := d.dbClient.User.Query().
+		Where(user.Or(user.UsernameEqualFold(identifier), user.EmailEqualFold(email))).
+		Order(ent.Asc(user.FieldCreatedAt)).
 		WithPreferences().
 		WithRoles().
-		Only(ctx)
-
-	if ent.IsNotFound(err) {
-		return nil, nil, ErrInvalidCredentials
-	}
-
+		All(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "user"), zap.Error(err))
-		return nil, nil, err
+		return nil, err
 	}
 
-	// Check password
-	if !auth.CheckPassword(credentials.Password, u.PasswordHash) {
-		return nil, nil, ErrInvalidCredentials
+	exact := func(u *ent.User) bool { return u.Username == identifier || u.Email == email }
+	sort.SliceStable(matches, func(i, j int) bool { return exact(matches[i]) && !exact(matches[j]) })
+	for _, u := range matches {
+		if auth.CheckPassword(password, u.PasswordHash) {
+			return u, nil
+		}
+	}
+	return nil, ErrInvalidCredentials
+}
+
+// GetUserByCredentials gets a user by username/email and password
+func (d *Datastore) GetUserByCredentials(ctx context.Context, credentials models.UserLoginRequest) (*models.UserResponse, *models.TokenPair, error) {
+	u, err := d.userByPassword(ctx, credentials.Username, credentials.Password)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Generate tokens
@@ -528,7 +537,7 @@ func (d *Datastore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, pro
 		// Check if email already exists for another user
 		exists, err := d.dbClient.User.Query().
 			Where(
-				user.Email(profile.Email),
+				user.EmailEqualFold(profile.Email),
 				user.IDNEQ(userID),
 			).
 			Exist(ctx)
