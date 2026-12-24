@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,7 +53,10 @@ func (s *refreshStore) GetMCPServer(_ context.Context, _, id uuid.UUID) (*models
 	return nil, datastore.ErrMCPServerNotFound
 }
 
-func (s *refreshStore) SaveMCPServerOAuthTokens(_ context.Context, _, id uuid.UUID, set models.MCPOAuthTokenSet) error {
+func (s *refreshStore) SaveMCPServerOAuthTokens(ctx context.Context, _, id uuid.UUID, set models.MCPOAuthTokenSet) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.saved[id] = set
 	return s.saveErr
 }
@@ -170,6 +174,24 @@ func TestRefreshDueConnectors_OneFailureDoesNotStopTheRest(t *testing.T) {
 	assert.Equal(t, "at", store.saved[works.ID].AccessToken)
 }
 
+// The rig covers a stop during the request too, but its database may not notice a cancelled save.
+func TestRefreshDueConnectors_SavesWhatItGotWhenTheAppStops(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		stop()
+		_, _ = w.Write([]byte(`{"access_token":"at"}`))
+	}))
+	t.Cleanup(tokens.Close)
+	first, second := dueConnector(tokens.URL), dueConnector(tokens.URL)
+	store := newRefreshStore(first, second)
+
+	New(store, loopbackHTTPClient(), nil, Config{}).RefreshDueConnectors(ctx, time.Hour, 3)
+
+	assert.Equal(t, "at", store.saved[first.ID].AccessToken)
+	assert.NotContains(t, store.saved, second.ID)
+	assert.Empty(t, store.failures)
+}
+
 // The list is minutes old by the time its last connectors are refreshed.
 func TestRefreshDueConnectors_SkipsConnectorsThatMovedOn(t *testing.T) {
 	tokenURL, requests := tokenServer(t, http.StatusOK, `{"access_token":"at"}`)
@@ -194,6 +216,44 @@ func TestRefreshDueConnectors_FailedSaveIsNotARefusal(t *testing.T) {
 	New(store, loopbackHTTPClient(), nil, Config{}).RefreshDueConnectors(context.Background(), time.Hour, 1)
 
 	assert.Empty(t, store.failures)
+}
+
+// slowStore takes a while to read a connector, and finds it deleted.
+type slowStore struct {
+	*refreshStore
+	reads int
+}
+
+func (s *slowStore) GetMCPServer(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
+	s.reads++
+	time.Sleep(maxSweepTime * 2 / 3)
+	return nil, datastore.ErrMCPServerNotFound
+}
+
+func TestRefreshDueConnectors_LeavesTheRestToTheNextSweepAfterAWhile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &slowStore{refreshStore: newRefreshStore(dueConnector(""), dueConnector(""), dueConnector(""), dueConnector(""))}
+
+		New(store, loopbackHTTPClient(), nil, Config{}).RefreshDueConnectors(context.Background(), time.Hour, 3)
+
+		assert.Equal(t, 2, store.reads)
+	})
+}
+
+type brokenLocker struct{}
+
+func (brokenLocker) TryAcquireSchedulerLeaderLock(context.Context, int64) (datastore.SchedulerLeaderLock, bool, error) {
+	return nil, false, errors.New("this database has no advisory locks")
+}
+
+func TestSweep_RefreshesWithoutALockWhereThereIsNone(t *testing.T) {
+	tokenURL, _ := tokenServer(t, http.StatusOK, `{"access_token":"at"}`)
+	server := dueConnector(tokenURL)
+	store := newRefreshStore(server)
+
+	NewSweeper(New(store, loopbackHTTPClient(), nil, Config{}), brokenLocker{}, 0, 0, 0).Sweep(context.Background())
+
+	assert.Equal(t, "at", store.saved[server.ID].AccessToken)
 }
 
 func TestRefreshRetryDelay(t *testing.T) {

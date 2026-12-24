@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 // createMCPServerTestSchema creates the mcp_servers table plus the chat_mcp_servers and
@@ -996,6 +997,41 @@ func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
 	}
 }
 
+// An invalid connector is not tried again by itself, so a change of how it connects has to revive it.
+func TestUpdateMCPServer_ChangedConnectionRevivesAnInvalidConnector(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+	created, err := ds.CreateMCPServer(ctx, userID, baseMCPServerModel())
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		change  func(*models.MCPServer)
+		token   models.MCPServerAuthTokenUpdate
+		secret  models.MCPOAuthSecretUpdate
+		revived bool
+	}{
+		"another name":    {change: func(s *models.MCPServer) { s.Name = "Renamed" }},
+		"another address": {change: func(s *models.MCPServer) { s.ServerURL = "https://elsewhere.example.com/mcp" }, revived: true},
+		"another header": {change: func(s *models.MCPServer) {
+			s.CustomHeaders = []modeltypes.MCPCustomHeader{{Name: "X-Workspace", Value: "web"}}
+		}, revived: true},
+		"another key":           {token: models.MCPServerAuthTokenUpdate{Provided: true, Value: "new"}, revived: true},
+		"another client secret": {secret: models.MCPOAuthSecretUpdate{Provided: true, Value: "new"}, revived: true},
+	} {
+		require.NoError(t, ds.UpdateMCPServerRuntimeState(ctx, userID, created.ID, models.MCPServerStatusInvalid, "refused", 0, nil, nil))
+		next, err := ds.GetMCPServer(ctx, userID, created.ID)
+		require.NoError(t, err)
+		if tc.change != nil {
+			tc.change(next)
+		}
+		got, err := ds.UpdateMCPServer(ctx, userID, *next, tc.token, tc.secret, nil)
+		require.NoError(t, err, name)
+		require.Equal(t, tc.revived, got.Status == models.MCPServerStatusActive, name)
+	}
+}
+
 func TestMCPServer_FixedArguments_RoundTripAndClear(t *testing.T) {
 	ds, cleanup := newMCPServerTestDatastore(t)
 	defer cleanup()
@@ -1054,8 +1090,9 @@ func TestMCPServerOAuthRefresh_LeavesNewerTokensAlone(t *testing.T) {
 	save := func(set models.MCPOAuthTokenSet) error {
 		return ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, set)
 	}
-	first := &models.MCPOAuthSignIn{RefreshToken: "rt-1"}
-	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-1", RefreshToken: "rt-1"}))
+	began := time.Now().UTC().Add(-time.Hour)
+	first := &models.MCPOAuthSignIn{RefreshToken: "rt-1", AuthenticatedAt: &began}
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-1", RefreshToken: "rt-1", AuthenticatedAt: &began}))
 
 	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-2", RefreshToken: "rt-2", Replaces: first}))
 	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "late", RefreshToken: "late", Replaces: first}), ErrMCPOAuthTokensReplaced)

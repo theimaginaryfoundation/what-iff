@@ -400,6 +400,16 @@ func TestTestMCPServerConnection_ValidationAndFailure(t *testing.T) {
 	})
 }
 
+func TestSameConnection_NeedsTheSameAuthMode(t *testing.T) {
+	saved := &models.MCPServer{ServerURL: "https://example.com/mcp"}
+	header := &models.MCPServer{ServerURL: "https://example.com/mcp", AuthMode: models.MCPServerAuthModeHeader}
+	oauth := &models.MCPServer{ServerURL: "https://example.com/mcp", AuthMode: models.MCPServerAuthModeOAuth}
+
+	require.True(t, sameConnection(header, saved), "header is what no mode means")
+	require.False(t, sameConnection(oauth, saved))
+	require.False(t, sameConnection(header, oauth))
+}
+
 func TestTestMCPServerConnection_SuccessWithConnectorIDUpdatesRuntimeStatus(t *testing.T) {
 	t.Parallel()
 

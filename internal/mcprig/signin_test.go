@@ -454,13 +454,21 @@ func TestConnectionTestOfUnsavedSettings(t *testing.T) {
 	broken := tracker.saved()
 	assert.Equal(t, models.MCPServerStatusInvalid, broken.Status)
 
-	assert.True(t, tracker.test(map[string]any{"authentication": "Bearer right"}))
-	assert.Equal(t, broken.Status, tracker.saved().Status)
-	assert.Equal(t, broken.StatusReason, tracker.saved().StatusReason)
-	assert.Zero(t, tracker.saved().ToolCount)
+	open := r.server(mcptest.Options{}, searchTool())
+	stillBroken := func(form map[string]any) {
+		t.Helper()
+		assert.True(t, tracker.test(form))
+		assert.Equal(t, broken.Status, tracker.saved().Status)
+		assert.Equal(t, broken.StatusReason, tracker.saved().StatusReason)
+		assert.Zero(t, tracker.saved().ToolCount)
+	}
+	stillBroken(map[string]any{"authentication": "Bearer right"})
+	stillBroken(map[string]any{"server_url": open.URL, "authentication": nil})
+	srv.Set(func(o *mcptest.Options) { o.Headers = map[string]string{"X-Workspace": "web"} })
+	stillBroken(map[string]any{"custom_headers": []map[string]any{{"name": "X-Workspace", "value": "web"}}})
 
 	// The server takes the saved key after all: testing it is a way out of invalid.
-	srv.Set(func(o *mcptest.Options) { o.Headers["Authorization"] = "Bearer wrong" })
+	srv.Set(func(o *mcptest.Options) { o.Headers = map[string]string{"Authorization": "Bearer wrong"} })
 	assert.True(t, tracker.test(nil))
 	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
 	assert.Equal(t, 1, tracker.saved().ToolCount)
@@ -490,6 +498,22 @@ func TestConnectorMovedToAnotherServer(t *testing.T) {
 	next.Intercept(nil)
 	tracker.signIn()
 	tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))
+	assert.Equal(t, "two boards", tn.shown(1).Text)
+}
+
+// A connector with a key offers the new server's tools after a move, too.
+func TestConnectorWithAKeyMovedToAnotherServer(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	opts := mcptest.Options{Headers: map[string]string{"Authorization": "Bearer key"}}
+	tracker := r.connect(r.server(opts, searchTool()), settings{"authentication": "Bearer key"})
+	r.say("get ready", tracker.loads("search"), says("Ready."))
+
+	next := r.server(opts, mcptest.Tool{Name: "list_boards", Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("two boards") }})
+	r.must("PATCH", tracker.path(), map[string]any{"server_url": next.URL, "authentication": "Bearer key"}, nil)
+
+	tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))
+	assert.False(t, tn.rounds[0].offers(tracker.tool("search")))
 	assert.Equal(t, "two boards", tn.shown(1).Text)
 }
 
