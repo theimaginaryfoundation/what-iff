@@ -133,7 +133,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `Agent.CallSimple` (`background_call.go`) is the same metered completion (`meteredCompleteOn`, shared with `Complete`) on the model chosen for the simple background role (the account's, then the deployment's, past an unusable one, with the role's reasoning effort), refused for an account scheduled for deletion, handed to plugins as `plugins.Deps.Background`.
   It has no chat, memory, tools or stored reply, and sends no sampling settings.
   The model must pass `turnModel` and be a chat model; a connection model goes through its connection.
-  It is gated and recorded through the meter as a `chat_message` on that model with the caller's source (`metering.WithTurnSource`), one `CallUsage`, `CallsReported` set.
+  It is gated and recorded through the meter as a `chat_message` on that model with the caller's source (`metering.WithTurnSource`), one `CallUsage` that sums the calls the adapter reports, `CallsReported` set.
   Routing follows `callUtilityOn`: Messages API (no JSON mode, so `CompletionJSONInstruction` joins the system text), Chat Completions (Gemini through its adapter), or the Responses API (unstored; it takes no stop sequences, so the reply is cut with `CutAtStop`).
   Errors are `ErrTurnModelUnavailable`, `ErrCompletionModelUnreachable` (nothing sent), `ErrQuotaExceeded`, or `*CompletionCallError` carrying the provider's HTTP status and its message with a connection's key redacted.
 - **Maintenance prompts:** Chat naming, personality generation, conversation summaries, memory extraction, scratchpad summarize/update.
@@ -305,6 +305,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A provider call can succeed at the transport level and still carry no text (stream closed after `message_start`, truncation before any text, a content block shape the extractor does not recognise); persisting that produced a turn that looked answered but was empty, with no error and no retry offered — and because `AppendHistoryTurn` skips empty content, the blank row then vanished from the rebuilt context on the next turn.
   The failure is logged with `stop_reason` and `output_tokens`, which distinguish "text was generated and dropped in extraction" from "nothing came back".
   An **output-length truncation** (`stop_reason` `max_tokens` / `max_output_tokens`, via `isTruncationStopReason`) — common on tool-use-heavy GLM/Claude turns that spend the whole `DefaultMaxContentLength` budget on reasoning or a partial tool call before emitting any text — gets its own clearer, actionable user-facing message ("…cut off at the length limit…please try again") instead of the raw diagnostic dump; there is nothing to clip because no text block was produced.
+  A Claude tool call that the limit cuts off fails the turn even when the reply has text, because `ClaudeAdapter.Call` returns the error itself; the streamed text is kept as a partial reply.
   `LocalProvider` deliberately uses its own real HTTP client while `AgentConfig.HTTPClient` (deny transport) covers every other provider.
   That local client gets `AgentConfig.LLMCallTimeouts` through `provider.WithCallTimeouts`; the server has already applied the same limits to `HTTPClient`.
   Downstream consumers key off `Agent.nonVendorLLM()` (mock **or** local) for deliberate skip/fake behavior — memory enrichment no-ops (`getMemoriesForEnrichment`), chat naming uses `mockChatName`, and checkpoint evaluation (`postMessageProcessing`) plus expression classification (`applyExpressionPhase`) are skipped — so nothing unexpectedly reaches the deny transport.
@@ -448,7 +449,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   It is a separate developer segment (a user message on Claude and Chat Completions), not text in the reply, so a model does not copy it into replies (ADR 0x038's caution), and the carry-over middle trim never touches it.
   It is ordered by step, time and id and derived only from stored rows, so it is cacheable and the same on every rebuild.
   Without it a real receipt and an invented one replayed the same, and models learned to write receipts without calling the tool.
-  Within a turn, `generate_image` attaches each image's thumbnail (`FileAttachment.Thumbnail`); `toolResultImagesFromAttachments` shows the model that, and the save stores it as the gallery thumbnail.
+  Within a turn, `generate_image` attaches each image's thumbnail (`FileAttachment.Thumbnail`); `toolResultImagesFromAttachments` shows the model that, when it takes images, and the save stores it as the gallery thumbnail.
   A tool can also show a picture that is not a file of the reply (the `diagram` tool's preview, `tools.AddResultImage`): `executeToolUseWithRecovery` collects them per call and `shownToolImages` sends them to vision models only.
   Tool images without one (MCP screenshots, `find_context` fetches) still go at full size.
   Uploads are no longer mirrored to OpenAI's Files API, so there is no `file_id` path.
@@ -558,6 +559,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `agent_hooks.go` — `agentTestHooks` groups test-only seams (memory/history overrides, image vendor preference).
   `assertNoTestHooksInProduction` runs under `NewAgent`, `handleUserMessage`, and `HandleAgentJobPrompt` when not inside `go test`.
 - `agentloop_test.go` — tool loop and adapter append behavior.
+- `cut_tool_call_test.go` — a Claude reply cut off inside a tool call fails the turn although it streamed text.
 - `turn_settings_test.go` — turn-setting resolution (job → mode → thread, effort mapped to the model, the local-backend downgrade), the thread's active mode for ephemeral runs, and the metering helpers.
 - `connection_models_test.go` — over in-memory SQLite: an account's connection models found by name and ID, another account's never (mutation-checked); sub-agents on an OpenAI-compatible connection sending its key, or none, and never the deployment's environment key, and on an Anthropic-compatible one going through the Messages API; turned-off and foreign models refused; a job's model resolved, turned off, gone, or a retired catalog model; and a chat without a model running on the account's default, or on nothing when there is none.
 - `subagent_effort_test.go` — sub-agents inheriting the turn's effort on Qwen, Anthropic and z.ai, and sending nothing without one.

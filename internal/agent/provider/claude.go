@@ -51,6 +51,7 @@ func NewClaudeProviderWithBaseURL(apiKey, baseURL string, tel *telemetry.Telemet
 		// for 429/500/529 responses. Streaming calls turn this off per request
 		// and retry in retryLLMCall instead, so there is only one layer.
 		option.WithMaxRetries(2),
+		option.WithMiddleware(StopFutileRetries),
 	}
 	if strings.TrimSpace(baseURL) != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))
@@ -296,12 +297,17 @@ func (c *ClaudeProvider) messagesNewStreaming(
 		finalMsg     anthropic.Message
 		deltaEmitted bool
 		streamUsage  anthropicStreamUsage
+		cutInputErr  error
 	)
 	for stream.Next() {
 		ev := stream.Current()
 		streamUsage.observe(ev.RawJSON())
 		if err := finalMsg.Accumulate(ev); err != nil {
-			return nil, deltaEmitted, err
+			if !emptyCutToolInput(&finalMsg, ev) {
+				return nil, deltaEmitted, err
+			}
+			// Whether this is a truncation is only known once message_delta brings the stop reason.
+			cutInputErr = err
 		}
 		if handleClaudeTextDeltaEvent(ev, onTextDelta) {
 			deltaEmitted = true
@@ -327,9 +333,49 @@ func (c *ClaudeProvider) messagesNewStreaming(
 	if finalMsg.ID == "" {
 		return nil, deltaEmitted, fmt.Errorf("stream finished without message_start event")
 	}
+	if cutInputErr != nil && finalMsg.StopReason != anthropic.StopReasonMaxTokens {
+		return nil, deltaEmitted, cutInputErr
+	}
 	streamUsage.apply(&finalMsg.Usage)
 	recordClaudeOutcome(call, anthropicUsage(finalMsg.Usage), string(finalMsg.StopReason))
 	return &finalMsg, deltaEmitted, nil
+}
+
+// emptyCutToolInput replaces the input of the block that ev closes with an empty object when that
+// block is a tool call whose input is not complete JSON, and reports whether it did. A reply that
+// reaches max_tokens inside a tool call ends that way, and the SDK cannot accumulate such a block.
+// The rest of the message is still good: its text, its finished tool calls, and the usage and stop
+// reason yet to come. ClaudeAdapter.Call then takes the call out (dropCutToolCall).
+func emptyCutToolInput(msg *anthropic.Message, ev anthropic.MessageStreamEventUnion) bool {
+	if ev.Type != "content_block_stop" || len(msg.Content) == 0 {
+		return false
+	}
+	block := &msg.Content[len(msg.Content)-1]
+	if !isClaudeToolCall(*block) || json.Valid(block.Input) {
+		return false
+	}
+	block.Input = json.RawMessage(`{}`)
+	return true
+}
+
+// dropCutToolCall removes a tool call the output limit cut off from the end of msg and returns its
+// name, or "" when there is none. Such a call has an empty input: emptyCutToolInput left it so, or
+// the limit came before any input. It must not run, as the model never finished asking for it.
+func dropCutToolCall(msg *anthropic.Message) string {
+	if msg == nil || msg.StopReason != anthropic.StopReasonMaxTokens || len(msg.Content) == 0 {
+		return ""
+	}
+	last := len(msg.Content) - 1
+	block := msg.Content[last]
+	if !isClaudeToolCall(block) || strings.TrimSpace(string(block.Input)) != "{}" {
+		return ""
+	}
+	msg.Content = msg.Content[:last]
+	return block.Name
+}
+
+func isClaudeToolCall(block anthropic.ContentBlockUnion) bool {
+	return block.Type == "tool_use" || block.Type == "server_tool_use"
 }
 
 // betaMessagesNewStreaming is messagesNewStreaming for the Beta Messages API.

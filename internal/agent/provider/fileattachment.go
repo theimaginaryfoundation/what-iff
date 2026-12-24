@@ -22,6 +22,9 @@ var sandboxLinkRegex = regexp.MustCompile(`\[[^\]]*\]\(sandbox:/mnt/data/[^)]+\)
 // Split text into sentences by looking for sentence-ending punctuation followed by whitespace or end of string
 var sentenceRegex = regexp.MustCompile(`([.!?]+)\s+`)
 
+// inlineSpacesRegex matches a run of spaces or tabs inside a line, not its indentation.
+var inlineSpacesRegex = regexp.MustCompile(`(\S)[ \t]{2,}`)
+
 func (a *OpenAIProvider) SaveMessageAttachments(ctx context.Context, userID, chatMessageID uuid.UUID, resp *responses.Response) error {
 	for _, output := range resp.Output {
 		switch output.Type {
@@ -98,9 +101,10 @@ func (a *OpenAIProvider) saveImageAttachment(ctx context.Context, userID, chatMe
 // StripOpenAIFileLinks removes sentences containing OpenAI sandbox file download links
 // from the provided text. This prevents users from seeing broken sandbox:/mnt/data/* links
 // since we create our own FileAttachments for user access.
-// The function preserves newlines and markdown formatting.
+// Text without such a link is returned unchanged; otherwise newlines, indentation and markdown
+// formatting are kept.
 func StripOpenAIFileLinks(text string) string {
-	if text == "" {
+	if !sandboxLinkRegex.MatchString(text) {
 		return text
 	}
 
@@ -108,11 +112,8 @@ func StripOpenAIFileLinks(text string) string {
 	matches := sentenceRegex.FindAllStringIndex(text, -1)
 
 	if len(matches) == 0 {
-		// No sentence separators found, treat entire text as one sentence
-		if sandboxLinkRegex.MatchString(text) {
-			return ""
-		}
-		return text
+		// No sentence separators found: the entire text is the sentence with the link.
+		return ""
 	}
 
 	var result strings.Builder
@@ -144,11 +145,6 @@ func StripOpenAIFileLinks(text string) string {
 		}
 	}
 
-	output := result.String()
-
-	// Normalize multiple spaces to single spaces, but preserve newlines for markdown
-	// This regex matches 2+ spaces or tabs (but not newlines)
-	output = regexp.MustCompile(`[ \t]+`).ReplaceAllString(output, " ")
-
-	return strings.TrimSpace(output)
+	// Removing a sentence can leave the spaces from both sides of it.
+	return strings.TrimSpace(inlineSpacesRegex.ReplaceAllString(result.String(), "$1 "))
 }

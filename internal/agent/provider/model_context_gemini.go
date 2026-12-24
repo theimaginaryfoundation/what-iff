@@ -43,11 +43,7 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			// developer context.
 			messages = append(messages, openai.UserMessage(seg.Content))
 		case SegmentKindHistoryTurn:
-			if seg.Role == RoleAssistant {
-				messages = append(messages, openai.AssistantMessage(seg.Content))
-			} else {
-				messages = append(messages, openai.UserMessage(seg.Content))
-			}
+			appendGeminiHistoryTurn(&messages, seg)
 		case SegmentKindHistoryToolCalls:
 			// No developer role here, and a system message mid-conversation is not accepted
 			// everywhere: a user message after the assistant turn, like the other developer context.
@@ -67,6 +63,36 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 		}
 	}
 	return messages
+}
+
+// appendGeminiHistoryTurn maps a prior turn. An assistant message cannot carry images here, so
+// the ones a reply had follow it in a captioned user message, as on the other providers.
+func appendGeminiHistoryTurn(messages *[]openai.ChatCompletionMessageParamUnion, seg ModelContextSegment) {
+	hasImages := toolResultHasImageBytes(seg.UserImages)
+	switch {
+	case seg.Role == RoleAssistant:
+		if !hasImages || strings.TrimSpace(seg.Content) != "" {
+			*messages = append(*messages, openai.AssistantMessage(seg.Content))
+		}
+		if hasImages {
+			appendGeminiUserTurn(messages, HistoryAssistantImageCaption, seg.UserImages)
+		}
+	case hasImages:
+		appendGeminiUserTurn(messages, seg.Content, seg.UserImages)
+	default:
+		*messages = append(*messages, openai.UserMessage(seg.Content))
+	}
+}
+
+// appendChatCompletionToolImages adds the images a round's tools produced as captioned user
+// messages. It is called after the whole round's tool messages, which must stay together: these
+// APIs take only text in a tool message.
+func appendChatCompletionToolImages(messages *[]openai.ChatCompletionMessageParamUnion, results []ToolResult) {
+	for _, r := range results {
+		if toolResultHasImageBytes(r.Images) {
+			appendGeminiUserTurn(messages, GeneratedToolImageCaption, r.Images)
+		}
+	}
 }
 
 // appendGeminiUserTurn maps a user-role segment (final user message or expression portrait)

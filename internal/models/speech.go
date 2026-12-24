@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
@@ -332,7 +333,7 @@ func NormalizeSpeechVoices(in []SpeechVoice) ([]SpeechVoice, error) {
 		if name == "" {
 			name = id
 		}
-		if id == "" || len(id) > maxSpeechVoiceIDLen || len(name) > maxSpeechVoiceName {
+		if id == "" || utf8.RuneCountInString(id) > maxSpeechVoiceIDLen || utf8.RuneCountInString(name) > maxSpeechVoiceName {
 			return nil, ErrInvalidSpeechVoices
 		}
 		if seen[id] {

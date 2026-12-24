@@ -39,9 +39,29 @@ func mistralDeltaContent(rawDelta string) (text, reasoning string) {
 	return mistralContent(gjson.Get(rawDelta, "content"))
 }
 
-// mistralSender is a reasoningChatSender that reads Mistral's content chunks.
+// mistralToolAck is the assistant message mistralMessageOrder adds.
+const mistralToolAck = "I have the tool results."
+
+// mistralMessageOrder returns messages with a short assistant message between a tool message and a
+// user message that directly follows it. Mistral refuses that order: only the assistant or another
+// tool message may follow a tool message. The agent sends it for the images a tool made, a
+// follow-up sent mid-turn, and the request for a final answer.
+func mistralMessageOrder(messages []openai.ChatCompletionMessageParamUnion) []openai.ChatCompletionMessageParamUnion {
+	out := make([]openai.ChatCompletionMessageParamUnion, 0, len(messages)+1)
+	for i, m := range messages {
+		if i > 0 && m.OfUser != nil && messages[i-1].OfTool != nil {
+			out = append(out, openai.AssistantMessage(mistralToolAck))
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// mistralSender is a reasoningChatSender that reads Mistral's content chunks and sends the message
+// order Mistral accepts (mistralMessageOrder).
 func mistralSender(tel *telemetry.Telemetry, client *openai.Client) reasoningChatSender {
 	return func(ctx context.Context, params openai.ChatCompletionNewParams, onText, onReasoning func(string)) (*openai.ChatCompletion, string, error) {
+		params.Messages = mistralMessageOrder(params.Messages)
 		if onText == nil {
 			resp, err := chatCompletionsNew(ctx, tel, telemetry.DependencyMistral, client, params)
 			if err != nil {

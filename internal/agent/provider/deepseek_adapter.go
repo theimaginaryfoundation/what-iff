@@ -26,7 +26,7 @@ type DeepSeekAdapter struct {
 }
 
 func NewDeepSeekProvider(apiKey, baseURL string, tel *telemetry.Telemetry, httpClient *http.Client) *DeepSeekProvider {
-	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2)}
+	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2), option.WithMiddleware(StopFutileRetries)}
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultDeepSeekBaseURL
 	}

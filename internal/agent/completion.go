@@ -193,7 +193,7 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 		if resp == nil {
 			return nil, errors.New("completion returned no response")
 		}
-		out = provider.CompletionFromGenerate(resp)
+		out = provider.CompletionFromGenerate(adapter, resp)
 	case t.usesResponsesAPI():
 		if a.OpenAIProvider == nil {
 			return nil, t.completionClientError(providerNotConfigured("OpenAI model %q requested but no OpenAI provider is configured", t.name))

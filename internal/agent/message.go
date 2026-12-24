@@ -306,7 +306,7 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 	}
 	// Clients are built without a credential; cfg.HTTPClient supplies one per
 	// request. A client built outside this constructor would bypass that.
-	oaiOpts := []option.RequestOption{}
+	oaiOpts := []option.RequestOption{option.WithMiddleware(provider.StopFutileRetries)}
 	if cfg.HTTPClient != nil {
 		oaiOpts = append(oaiOpts, option.WithHTTPClient(cfg.HTTPClient))
 	}

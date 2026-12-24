@@ -2,6 +2,8 @@ package provider
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/invopop/jsonschema"
 )
@@ -50,10 +52,8 @@ func ensureOpenAICompliance(schema map[string]interface{}) {
 
 		// For OpenAI structured output, all properties must be required
 		if properties, ok := schema[propertiesKey].(map[string]interface{}); ok {
-			var requiredFields []string
-			for propName := range properties {
-				requiredFields = append(requiredFields, propName)
-			}
+			// Sorted, so the schema is the same text every time and prompt caches can match it.
+			requiredFields := slices.Sorted(maps.Keys(properties))
 			if len(requiredFields) > 0 {
 				schema[requiredKey] = requiredFields
 			}

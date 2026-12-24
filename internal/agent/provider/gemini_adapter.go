@@ -130,8 +130,8 @@ func (a *GeminiAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 	return nil, toolUses, nil
 }
 
-// AppendToolResults appends one tool-role message per result so the next Call has
-// full context.
+// AppendToolResults appends one tool-role message per result, then the images the
+// tools produced, so the next Call has full context.
 func (a *GeminiAdapter) AppendToolResults(results []ToolResult) {
 	for i, r := range results {
 		toolName := a.toolNameForResult(r.ID, i)
@@ -144,6 +144,7 @@ func (a *GeminiAdapter) AppendToolResults(results []ToolResult) {
 		)
 		a.params.Messages = append(a.params.Messages, geminiToolResultMessage(r, toolName))
 	}
+	appendChatCompletionToolImages(&a.params.Messages, results)
 }
 
 func (a *GeminiAdapter) toolNameForResult(toolCallID string, index int) string {
@@ -173,6 +174,9 @@ func (a *GeminiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 		return nil, WrapProviderCallError(models.SafetyViolationProviderGoogle, "Gemini final-response call failed", err)
 	}
 	a.addUsage(chatCompletionUsage(resp))
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("Gemini API returned no choices")
+	}
 	out := a.toGenerateResponse(resp)
 	a.finalText = &out.Text
 	return out, nil

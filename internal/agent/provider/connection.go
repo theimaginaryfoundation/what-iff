@@ -37,7 +37,7 @@ type ConnectionChatProvider struct {
 // dependency labels its calls in telemetry (telemetry.Dependency*), and safety
 // names it in a recorded safety refusal.
 func NewConnectionChatProvider(key, baseURL, dependency string, safety models.SafetyViolationProvider, tel *telemetry.Telemetry, httpClient *http.Client) *ConnectionChatProvider {
-	opts := []option.RequestOption{option.WithBaseURL(baseURL), option.WithMaxRetries(2)}
+	opts := []option.RequestOption{option.WithBaseURL(baseURL), option.WithMaxRetries(2), option.WithMiddleware(StopFutileRetries)}
 	if strings.TrimSpace(key) != "" {
 		opts = append(opts, option.WithAPIKey(key))
 	}
@@ -82,7 +82,7 @@ func (noReasoningReplay) finalTurn(text, _ string) openai.ChatCompletionMessageP
 // NewConnectionClaudeProvider builds an Anthropic Messages client for a
 // connection that speaks that API. dependency labels its calls in telemetry.
 func NewConnectionClaudeProvider(key, baseURL, dependency string, tel *telemetry.Telemetry, httpClient *http.Client) *ClaudeProvider {
-	opts := []anthropicoption.RequestOption{anthropicoption.WithBaseURL(baseURL), anthropicoption.WithMaxRetries(2)}
+	opts := []anthropicoption.RequestOption{anthropicoption.WithBaseURL(baseURL), anthropicoption.WithMaxRetries(2), anthropicoption.WithMiddleware(StopFutileRetries)}
 	if strings.TrimSpace(key) != "" {
 		opts = append(opts, anthropicoption.WithAPIKey(key))
 	}

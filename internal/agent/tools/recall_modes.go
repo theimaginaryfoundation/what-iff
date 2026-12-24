@@ -479,9 +479,9 @@ func (t *RecallTool) fetchUnchunkedText(ctx context.Context, fa *models.FileAtta
 // fetchImage loads an image attachment's bytes and returns it as a tool-result attachment,
 // routing it through the same context-attachment path as generate_image: the agent loop turns any
 // FileAttachment with an image FileType + base64 FileContent into a vision payload
-// (toolResultImagesFromAttachments), and the Claude adapter places tool-result images on a
-// following *user* turn via AppendToolResults — Anthropic rejects image blocks on assistant/tool
-// turns, so no adapter changes are needed here as long as FileContent is set.
+// (toolResultImagesFromAttachments), and the adapters place tool-result images on a
+// following *user* turn via AppendToolResults, since assistant and tool turns cannot carry them
+// on every API, so no adapter changes are needed here as long as FileContent is set.
 func (t *RecallTool) fetchImage(ctx context.Context, userID uuid.UUID, fa *models.FileAttachment) (string, []*models.Memory, []*models.FileAttachment, error) {
 	data, contentType := storage.ResolveAttachmentImageBytes(ctx, t.logger, t.fileStore, userID, fa, false)
 	if len(data) == 0 {
