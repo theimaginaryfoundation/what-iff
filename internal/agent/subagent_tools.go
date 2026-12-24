@@ -17,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"go.uber.org/zap"
 )
 
 type runSubagentToolArgs struct {
@@ -141,7 +142,7 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 			if err != nil {
 				return marshalSubagentToolResult(runSubagentToolResult{
 					Success: false,
-					Error:   err.Error(),
+					Error:   modelReferenceMessage(a.logger, err),
 				})
 			}
 			overrideModel = m
@@ -150,7 +151,7 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 			if err != nil {
 				return marshalSubagentToolResult(runSubagentToolResult{
 					Success: false,
-					Error:   fmt.Sprintf("model %q not found by UUID or name: %v", modelInput, err),
+					Error:   modelReferenceMessage(a.logger, err),
 				})
 			}
 			overrideModel = m
@@ -227,9 +228,15 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	}
 	qd := a.meter.Check(ctx, chatCtx.chat.UserID, subModelTier, models.ActionTypeJobRun)
 	if !qd.Allowed {
+		reason := "active subscription or quota required for subagent"
+		if qd.Err != nil {
+			// The meter could not decide, which says nothing about the account's plan.
+			a.logger.Error("run_subagent: quota check failed", zap.String("user_id", chatCtx.chat.UserID.String()), zap.Error(qd.Err))
+			reason = "the account's quota could not be checked; try again"
+		}
 		return marshalSubagentToolResult(runSubagentToolResult{
 			Success: false,
-			Error:   "active subscription or quota required for subagent",
+			Error:   reason,
 		})
 	}
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -71,6 +72,51 @@ func TestRunSubagentTool_SaysWhenTheSkillsCannotBeRead(t *testing.T) {
 	require.Empty(t, bodies())
 }
 
+// A meter that could not decide is not a refusal on quota, and the model is not told it is.
+func TestRunSubagentTool_TellsAMeterFailureFromNoQuota(t *testing.T) {
+	a, chatCtx, _, _, bodies := newSkillRefsFixture(t)
+
+	a.meter = &pendingMeter{err: errors.New("meter database away")}
+	res := runSubagentCall(t, a, chatCtx, map[string]any{"message": "hi"})
+	require.False(t, res.Success)
+	require.Contains(t, res.Error, "try again")
+	require.NotContains(t, res.Error, "subscription")
+	require.NotContains(t, res.Error, "database away")
+
+	a.meter = &pendingMeter{allow: false}
+	res = runSubagentCall(t, a, chatCtx, map[string]any{"message": "hi"})
+	require.Contains(t, res.Error, "active subscription or quota required")
+	require.Empty(t, bodies())
+}
+
+// run_subagent passes on why a model name was not resolved, but not a database error's text.
+func TestRunSubagentTool_SaysWhyAModelWasNotResolved(t *testing.T) {
+	a, chatCtx, _, _, _ := newSkillRefsFixture(t)
+	ctx := withTestUtilityModels(context.Background())
+	for _, name := range []string{"gpt-9-large", "gpt-9-small"} {
+		_, err := a.ds.AdminCreateModel(ctx, models.CreateModelRequest{Name: name, DisplayName: name, Provider: "openai"})
+		require.NoError(t, err)
+	}
+	res := runSubagentCall(t, a, chatCtx, map[string]any{"message": "hi", "model": "gpt-9"})
+	require.Contains(t, res.Error, "ambiguous (2 prefix matches)")
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	for name, run := range map[string]func() (string, error){
+		"run_subagent": func() (string, error) {
+			return a.runSubagentTool(cancelled, chatCtx, []byte(`{"message":"hi","model":"gpt-9"}`))
+		},
+		"run_subagent, by id": func() (string, error) {
+			return a.runSubagentTool(cancelled, chatCtx, []byte(`{"message":"hi","model":"`+uuid.NewString()+`"}`))
+		},
+	} {
+		out, err := run()
+		require.NoError(t, err, name)
+		require.Contains(t, out, "try again", name)
+		require.NotContains(t, out, "canceled", name)
+	}
+}
+
 // The skills index in the prompt names skills by slug, so a slug works as well as an id.
 func TestRunSubagentTool_TakesASkillBySlug(t *testing.T) {
 	a, chatCtx, open, _, bodies := newSkillRefsFixture(t)
@@ -91,8 +137,8 @@ func TestCreateAgentJobTool_RefusesUnknownSkillsAndTakesSlugs(t *testing.T) {
 	require.NoError(t, err)
 	srv, _ := bodyRecorder(t, `{"id":"r","object":"response","status":"completed","output":[{"type":"message","id":"m","role":"assistant","status":"completed","content":[{"type":"output_text","text":`+string(parsed)+`,"annotations":[]}]}]}`)
 	a.OpenAIProvider = newHTTPTestOpenAIProvider(srv.URL)
-	create := func(skillIDs ...string) createAgentJobToolResult {
-		raw, err := json.Marshal(map[string]any{"schedule_input": "every day at 9am", "prompt": "go", "skill_ids": skillIDs})
+	create := func(model string, skillIDs ...string) createAgentJobToolResult {
+		raw, err := json.Marshal(map[string]any{"schedule_input": "every day at 9am", "prompt": "go", "model_override": model, "skill_ids": skillIDs})
 		require.NoError(t, err)
 		out, err := a.createAgentJobTool(ctx, chatCtx.chat, raw)
 		require.NoError(t, err)
@@ -101,14 +147,18 @@ func TestCreateAgentJobTool_RefusesUnknownSkillsAndTakesSlugs(t *testing.T) {
 		return res
 	}
 
-	res := create(open.ID.String(), "no-such-skill")
+	res := create("", open.ID.String(), "no-such-skill")
 	require.False(t, res.Success)
 	require.Contains(t, res.Error, `"no-such-skill"`)
 
-	res = create("release-notes")
+	res = create("", "release-notes")
 	require.True(t, res.Success, res.Error)
 	job, err := a.ds.GetAgentJob(ctx, chatCtx.userID, uuid.MustParse(res.AgentJobID))
 	require.NoError(t, err)
 	require.Len(t, job.Rituals, 1)
 	require.Equal(t, open.ID, job.Rituals[0].ID)
+
+	res = create("no-such-model")
+	require.False(t, res.Success)
+	require.Equal(t, `model_override: model "no-such-model" not found`, res.Error)
 }

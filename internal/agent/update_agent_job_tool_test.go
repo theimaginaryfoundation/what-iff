@@ -264,7 +264,10 @@ func newJobUpdateFixture(t *testing.T) *jobUpdateFixture {
 			if id, ok := f.models[ref]; ok {
 				return id, nil
 			}
-			return uuid.Nil, errors.New("not found")
+			if ref == "database-away" {
+				return uuid.Nil, errors.New("failed to list models: pq: connection refused")
+			}
+			return uuid.Nil, modelReferenceError("model \"gpt\" is ambiguous (2 prefix matches)")
 		},
 		logger: zap.NewNop(),
 	}
@@ -441,6 +444,21 @@ func TestUpdateAgentJobRefusesBadArgumentsWithoutWriting(t *testing.T) {
 			assert.Empty(t, f.store.writes)
 		})
 	}
+}
+
+// The model can act on "ambiguous" by naming the model better; a database failure is not a missing
+// model, and its text is not for the model to see.
+func TestUpdateAgentJobSaysWhyAModelWasNotResolved(t *testing.T) {
+	f := newJobUpdateFixture(t)
+	res := f.run(t, fmt.Sprintf(`{"job_id":%q,"model_override":"gpt"}`, f.job.ID))
+	assert.Contains(t, res.Error, "ambiguous (2 prefix matches)")
+	assert.NotContains(t, res.Error, "not found")
+
+	res = f.run(t, fmt.Sprintf(`{"job_id":%q,"model_override":"database-away"}`, f.job.ID))
+	assert.Contains(t, res.Error, "try again")
+	assert.NotContains(t, res.Error, "not found")
+	assert.NotContains(t, res.Error, "connection refused")
+	assert.Empty(t, f.store.writes)
 }
 
 func TestUpdateAgentJobSaysWhatChangedWhenALaterWriteFails(t *testing.T) {

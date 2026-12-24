@@ -183,7 +183,7 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 		if ref := strings.TrimSpace(*a.ModelOverride); ref != "" {
 			id, err := u.resolveModel(ctx, ref)
 			if err != nil {
-				return fail("model_override not found: " + ref)
+				return fail("model_override: " + modelReferenceMessage(u.logger, err))
 			}
 			overrides.ModelID = &id
 		}

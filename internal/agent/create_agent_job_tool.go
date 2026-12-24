@@ -181,7 +181,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		if err != nil {
 			return marshalAgentJobToolResult(createAgentJobToolResult{
 				Success: false,
-				Error:   "model_override not found: " + chosenModel,
+				Error:   "model_override: " + modelReferenceMessage(a.logger, err),
 			})
 		}
 		modelID := m.ID
