@@ -43,6 +43,17 @@ func TestUploadFileAttachmentRejectsAnUnparseableBody(t *testing.T) {
 	require.Equal(t, int64(1), uploadCount(tm, t, "other", telemetry.FileUploadFailure))
 }
 
+func TestUploadFileAttachmentNamesTheLimitForAFileOverIt(t *testing.T) {
+	rec := httptest.NewRecorder()
+
+	_, _, err := UploadFileAttachment(rec, multipartUploadRequest(t, "big.txt", make([]byte, MaxUploadBytes)), zap.NewNop(), uuid.New())
+
+	var tooLarge *http.MaxBytesError
+	require.ErrorAs(t, err, &tooLarge)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "File too large (max 30MB)")
+}
+
 func TestUploadFileAttachmentRejectsARequestWithoutTheAttachmentPart(t *testing.T) {
 	tm := telemetrytest.UseGlobal(t)
 	var body bytes.Buffer

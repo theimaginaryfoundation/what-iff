@@ -2,6 +2,7 @@ package handlerutils
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -34,6 +35,8 @@ const (
 	// internalErrorMessage is what a client sees when the failure is ours and
 	// there is nothing actionable to say.
 	internalErrorMessage = "Something went wrong. Please try again"
+	// bodyTooLargeMessage is what a client sees for a request body over its route's limit.
+	bodyTooLargeMessage = "The request is too large"
 	// internalErrorJSON is the last-resort body, used only if marshalling the
 	// envelope itself somehow fails. Hand-written so it needs no encoder.
 	internalErrorJSON = `{"error":"Something went wrong. Please try again",` +
@@ -97,6 +100,9 @@ const CodeNotSet = ""
 // err is deliberately logged and never placed in the response: it routinely
 // carries driver and constraint text that should not reach a client. The
 // response body says only what the handler chose to say via message.
+//
+// A 400 whose err is a *http.MaxBytesError is sent as a 413 instead: the body was over the limit
+// it was read with (JSONBody).
 func RespondWithError(w http.ResponseWriter, logger *zap.Logger, statusCode int, code, message string, err error) {
 	RespondWithErrorDetails(w, logger, statusCode, code, message, nil, err)
 }
@@ -105,6 +111,12 @@ func RespondWithError(w http.ResponseWriter, logger *zap.Logger, statusCode int,
 // client (models.ErrorResponse.Details), for a specific code whose contract
 // includes them. nil details are omitted.
 func RespondWithErrorDetails(w http.ResponseWriter, logger *zap.Logger, statusCode int, code, message string, details any, err error) {
+	// Decoding a body that is over its limit fails like malformed JSON does, and handlers answer both
+	// with a 400. Said here once: such a request was too large, not malformed.
+	var tooLarge *http.MaxBytesError
+	if statusCode == http.StatusBadRequest && errors.As(err, &tooLarge) {
+		statusCode, code, message = http.StatusRequestEntityTooLarge, CodeNotSet, bodyTooLargeMessage
+	}
 	// Trimmed rather than compared to CodeNotSet directly: a caller passing " "
 	// or a stray tab means the same thing as passing nothing, and Code has no
 	// omitempty, so letting whitespace through would put it on the wire.
