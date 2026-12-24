@@ -13,6 +13,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
   `Error` carries Slack's error code (and `Retry-After` on a 429; for `missing_scope`, the `Needed` and `Provided` scopes Slack names, shown in `Error()`); `IsAuthError`, `IsChannelError` and `IsTransient` classify it.
   Every connection goes through the public-address dial guard, and the bot token is sent to `files.slack.com` and nowhere else.
 - **Socket Mode (`socket.go`):** one WebSocket per app: open a URL, wait for `hello`, acknowledge every envelope before handling it, ping, and reconnect on `disconnect` (Slack's periodic refresh) or a lost connection, with backoff.
+  Only a connection that Slack asked to replace, or that stayed up `stableAfter` (a minute), resets the backoff.
   A refused app-level token stops the session (`SocketInvalidToken`).
   `SocketAppID` reads the app id from a `hello`, which is how the routes check two pasted tokens are one app's.
 - **Events (`events.go`):** `EventCallback`, `Message` (thread root, whether it is in a thread, its time from `ts`, mentions, plain subtypes, from a bot), `File`, `ChannelRef`.

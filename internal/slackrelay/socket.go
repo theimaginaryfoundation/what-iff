@@ -88,6 +88,10 @@ var (
 	readTimeout  = 90 * time.Second
 	minBackoff   = time.Second
 	maxBackoff   = 2 * time.Minute
+	// stableAfter is how long a connection must stay up for its loss to reset the backoff.
+	// Otherwise a Slack that says hello and then drops the connection would be redialled every
+	// second.
+	stableAfter = time.Minute
 )
 
 // NewDialer is the WebSocket dialer the plugin uses: TLS, and public addresses only (checked
@@ -124,6 +128,7 @@ func (s *Socket) run(ctx context.Context) {
 	defer close(s.done)
 	backoff := s.cfg.Timing.MinBackoff
 	for ctx.Err() == nil {
+		began := time.Now()
 		connected, err := s.connectOnce(ctx)
 		if ctx.Err() != nil {
 			return
@@ -140,8 +145,9 @@ func (s *Socket) run(ctx context.Context) {
 		case err != nil:
 			s.setState(SocketError, err.Error())
 		}
-		if connected {
-			backoff, wait = s.cfg.Timing.MinBackoff, s.cfg.Timing.MinBackoff // it worked for a while; start over
+		if connected && (err == nil || time.Since(began) >= stableAfter) {
+			// Slack asked for a new connection, or this one worked for a while: start over.
+			backoff, wait = s.cfg.Timing.MinBackoff, s.cfg.Timing.MinBackoff
 		} else if backoff *= 2; backoff > maxBackoff {
 			backoff = maxBackoff
 		}
@@ -191,6 +197,9 @@ func dial(ctx context.Context, opener Opener, dialer *websocket.Dialer, appToken
 	if err != nil {
 		return nil, nil, fmt.Errorf("slack socket: dial: %w", err)
 	}
+	// Closed when ctx ends, so that nobody closing a session waits out helloTimeout.
+	stop := context.AfterFunc(ctx, func() { _ = ws.Close() })
+	defer stop()
 	ws.SetReadLimit(4 << 20)
 	_ = ws.SetReadDeadline(time.Now().Add(helloTimeout))
 	for {
@@ -229,6 +238,7 @@ func (s *Socket) connectOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer ws.Close()
+	// Fires at once when ctx ended since dial stopped watching it.
 	stop := context.AfterFunc(ctx, func() { _ = ws.Close() })
 	defer stop()
 	s.setState(SocketActive, "")
