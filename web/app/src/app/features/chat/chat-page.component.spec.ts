@@ -853,6 +853,23 @@ describe('ChatPageComponent', () => {
     });
   });
 
+  it('syncs the thread once for the events that fire together on a return to the app', () => {
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      const sync = vi.spyOn(fixture.componentInstance.session, 'syncActiveThread');
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      expect(sync).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(1000);
+      window.dispatchEvent(new Event('online'));
+      expect(sync).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not reload the scratchpad after each of its own saves once a checkpoint has run', async () => {
     fixture.detectChanges();
     const scratchpad = TestBed.inject(ScratchpadService);
