@@ -44,7 +44,10 @@ There is one Gateway connection per bot, and with more than one API instance exa
 - **`discord_message_link`**: one row per message that crossed the boundary: the What Iff message, the binding, `direction`, the Discord message ids, and for inbound messages the author id and display name. Unique on (binding, inbound Discord message id): the dedupe key for retries and leader handover. It is also the inbound message's provenance (who said it), and the outbound delivery record.
 - **`discord_pending_post`**: "post the next reply in this thread to this binding", set by the composer toggle or the `post_to_discord` tool and consumed by the reply hook. It expires after 30 minutes.
 
-Persona and thread are plain UUID columns, so the `Personality` and `Chat` schemas stay unaware of the relay; a deleted persona or thread shows up as a broken binding.
+Persona and thread are plain UUID columns, so the `Personality` and `Chat` schemas stay unaware of the relay.
+Deleting a persona pauses its bot and marks the bot's bindings broken, with the reason: its relay threads would otherwise be answered by the owner's default persona, under the deleted one's name.
+The Slack and Buzz relays do the same.
+A deleted thread shows up as a broken binding at the next tag.
 
 ### 4. Output mirroring
 

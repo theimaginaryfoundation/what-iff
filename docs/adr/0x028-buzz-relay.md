@@ -199,8 +199,8 @@ The relay can be tried end to end without the Buzz desktop app:
   Creating and managing communities from the app (host = community, NIP-FI letting What Iff mint identity assertions, as sketched in the 2026-10-22 design notes) stays out of scope.
 - Moving data into or out of a sandbox on purpose (ADR 0x025's open item), which Buzz makes more pressing: promoting a room's learnings to the owner's account, and giving a room a curated brief.
 - Agent-to-agent conversation and its loop guards, shared with the Discord follow-up (done in [ADR 0x031](0x031-relay-turn-batching-and-loop-guard.md), with batching of queued mentions).
-- Deleting a persona or a relay thread leaves its Buzz identity or binding in place (as for Discord): the gateway keeps connecting, and mentions try to start turns in a missing chat until the binding is marked broken.
-  Cleaning these up belongs with the same fix for Discord.
+- Deleting a relay thread leaves its binding in place (as for Discord): the gateway keeps connecting, and mentions try to start turns in a missing chat until the binding is marked broken.
+  Cleaning this up belongs with the same fix for Discord.
 - DMs, reactions, edits and deletes from Buzz, forum channels, canvases and artifacts, and NIP-AE engrams.
 - Checking, on the first hosted run, that relay turns stay out of the owner's own chat allowance: the private overlay treats every `metering.TurnSource` other than the app's as external, so `buzz` should need nothing of its own.
 - Sharing the composer toggle and key-chip components between the two relays.

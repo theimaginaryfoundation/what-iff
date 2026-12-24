@@ -286,6 +286,15 @@ var relayScenarios = []struct {
 		Eventually(t, "a new connection", r.Connected)
 		assert.Empty(t, r.Settle(), "what it wrote while paused stays in the app")
 	}},
+	{"a deleted persona does not answer", func(t *testing.T, r *Relay) {
+		r.Call("DELETE", "/personality/"+r.Persona.String(), nil, nil)
+
+		r.Tag("are you still there?")
+
+		assert.Contains(t, r.Problem(), "persona was deleted")
+		assert.Empty(t, r.Posts())
+		assert.Empty(t, r.Model.Asked(), "no other persona answers in its name")
+	}},
 	{"a thread that is no longer sandboxed is not answered from", func(t *testing.T, r *Relay) {
 		r.Call("PATCH", "/chat/"+r.Thread.String(), map[string]any{"context_scope": "account"}, nil)
 
