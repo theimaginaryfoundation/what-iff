@@ -592,8 +592,9 @@ func (d *Datastore) LastInboundSlackLink(ctx context.Context, bindingID uuid.UUI
 
 // SlackThreadContinues reports whether a message in a Slack thread continues a conversation
 // with the persona there, so it is answered without a mention: the persona posted in that
-// thread (a sent reply), and answered the same author there. (Slack has no reply to one message
-// inside a thread, so this stands in for Buzz's direct-reply rule.) Both are needed: a batched
+// thread, and answered the same author there. (Slack has no reply to one message inside a
+// thread, so this stands in for Buzz's direct-reply rule.) A reply still being posted counts:
+// people answer the first part of a long one while the rest goes out. Both are needed: a batched
 // turn answers several askers in one thread only, so an asker whose own thread got no reply
 // has not started a conversation there.
 func (d *Datastore) SlackThreadContinues(ctx context.Context, bindingID uuid.UUID, threadTS, author string) (bool, error) {
@@ -605,7 +606,7 @@ func (d *Datastore) SlackThreadContinues(ctx context.Context, bindingID uuid.UUI
 			slackmessagelink.HasBindingWith(slackbinding.ID(bindingID)),
 			slackmessagelink.DirectionEQ(slackmessagelink.DirectionOutbound),
 			slackmessagelink.ThreadTs(threadTS),
-			slackmessagelink.StatusEQ(slackmessagelink.StatusSent),
+			slackmessagelink.StatusIn(slackmessagelink.StatusSent, slackmessagelink.StatusPending),
 		).
 		Exist(ctx)
 	if err != nil || !posted {

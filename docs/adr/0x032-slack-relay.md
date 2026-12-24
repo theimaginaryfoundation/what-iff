@@ -88,7 +88,7 @@ As for Discord and Buzz, persona and thread are plain UUID columns, and the stor
 
 ### 4. Inbound
 
-- A message in a bound channel starts a turn when it **mentions the persona's bot** (`<@U…>`), or when it is **in a thread the persona has replied in, from someone the persona answered in that thread** (`SlackThreadContinues`: a sent reply in the thread, and an inbound message there from the same author).
+- A message in a bound channel starts a turn when it **mentions the persona's bot** (`<@U…>`), or when it is **in a thread the persona has replied in, from someone the persona answered in that thread** (`SlackThreadContinues`: a reply in the thread, sent or being sent, and an inbound message there from the same author).
   A batched turn replies in one thread only, so someone whose top-level mention was batched into it has not started a conversation in their own thread.
   Anyone else in the thread mentions the persona.
   Slack has no reply to a single message inside a thread, so "someone it answered there" stands in for Buzz's direct-reply rule.

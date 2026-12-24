@@ -185,6 +185,22 @@ func TestSlackPostThroughThePersonasOwnAppIsNotAnswered(t *testing.T) {
 	assert.Len(t, r.Model.Prompts(), 1)
 }
 
+// Slack takes about one message a second per channel, so a long reply is still going out when
+// people start to answer it.
+func TestSlackReplyToALongAnswerStillBeingPostedIsHeard(t *testing.T) {
+	r := newSlackRig(t)
+	relay := r.relay()
+	r.Model.On("tell me everything").Say(strings.Repeat("Everything there is to know. ", 200))
+	r.Model.On("go on").Say("There is no more.")
+	r.slack.Fail("chat.postMessage", connectorrig.NoFault, connectorrig.RateLimited)
+	id := relay.Tag("tell me everything")
+	connectorrig.Eventually(t, "Slack to slow the second part down", func() bool { return r.slack.Calls("chat.postMessage") == 2 })
+
+	relay.ReplyUnder(id, "go on")
+
+	relay.WaitForPost("There is no more.")
+}
+
 // A mention inside a conversation brings the message the thread is about.
 func TestSlackMentionInAThreadQuotesItsFirstMessage(t *testing.T) {
 	r := newSlackRig(t)
