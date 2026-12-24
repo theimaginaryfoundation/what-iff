@@ -93,7 +93,7 @@ func TestSplitFromReader_SkipsConversationsItCannotRead(t *testing.T) {
 		"not an object":           `"text"`,
 		"current node is missing": `{"id": "bad", "current_node": "x", "mapping": {"a": {"id": "a"}}}`,
 		"parent cycle":            `{"id": "bad", "current_node": "a", "mapping": {"a": {"id": "a", "parent": "b"}, "b": {"id": "b", "parent": "a"}}}`,
-		"no leaf":                 `{"id": "bad", "mapping": {"a": {"id": "a", "children": ["a"]}}}`,
+		"no leaf":                 `{"id": "bad", "mapping": {"a": {"id": "a", "message": {"author": {"role": "user"}}, "children": ["a"]}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			convs, skipped, err := SplitConversationArchiveFromReader(context.Background(),

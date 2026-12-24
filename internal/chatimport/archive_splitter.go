@@ -252,6 +252,9 @@ func linearizeMessages(mapping map[string]rawMapNode, currentNode string) ([]Sim
 		start = pickBestLeaf(mapping)
 	}
 	if start == "" {
+		if !hasMessage(mapping) {
+			return nil, nil // a thread nobody wrote in has only its root node
+		}
 		return nil, errors.New("no current_node and no leaf node found")
 	}
 
@@ -286,6 +289,15 @@ func linearizeMessages(mapping map[string]rawMapNode, currentNode string) ([]Sim
 		reversed[i], reversed[j] = reversed[j], reversed[i]
 	}
 	return reversed, nil
+}
+
+func hasMessage(mapping map[string]rawMapNode) bool {
+	for _, n := range mapping {
+		if n.Message != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func pickBestLeaf(mapping map[string]rawMapNode) string {

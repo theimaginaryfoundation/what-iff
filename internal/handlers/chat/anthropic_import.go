@@ -17,27 +17,32 @@ const (
 	importFormatAnthropic = "anthropic"
 )
 
-// formatProbe captures the discriminating keys of the first conversation in an export so we can
-// route to the correct parser. OpenAI exports key messages under a "mapping" graph and carry a
-// "conversation_id"; Anthropic exports carry a flat "chat_messages" array.
+// formatProbe captures the discriminating keys of one conversation in an export so we can route to
+// the correct parser. OpenAI exports key messages under a "mapping" graph and carry a
+// "conversation_id"; Anthropic exports carry a flat "chat_messages" array. Only the presence of a
+// key matters, so the values are not decoded: a malformed one must not decide the format.
 type formatProbe struct {
 	Mapping        json.RawMessage `json:"mapping"`
-	ConversationID *string         `json:"conversation_id"`
+	ConversationID json.RawMessage `json:"conversation_id"`
 	ChatMessages   json.RawMessage `json:"chat_messages"`
 }
 
+// format returns the export format the conversation shows, or "" when it has none of the keys.
 func (p formatProbe) format() string {
-	if len(p.ChatMessages) > 0 {
+	switch {
+	case len(p.ChatMessages) > 0:
 		return importFormatAnthropic
+	case len(p.Mapping) > 0 || len(p.ConversationID) > 0:
+		return importFormatOpenAI
+	default:
+		return ""
 	}
-	// "mapping"/"conversation_id" (or anything else) is handled by the OpenAI parser, which also
-	// tolerates object-wrapped archives.
-	return importFormatOpenAI
 }
 
-// detectImportFormat sniffs the leading JSON structure to decide which parser to use without
-// consuming the whole (potentially very large) stream. Callers must re-open / seek the source to
-// the start before parsing for real.
+// detectImportFormat sniffs the leading JSON structure to decide which parser to use. It reads up
+// to the first conversation that shows its format, normally the first one, so a broken entry at the
+// start does not turn the export away. Callers must re-open / seek the source to the start before
+// parsing for real.
 func detectImportFormat(r io.Reader) (string, error) {
 	dec := json.NewDecoder(r)
 	tok, err := dec.Token()
@@ -55,11 +60,26 @@ func detectImportFormat(r io.Reader) (string, error) {
 		if !dec.More() {
 			return "", errors.New("export contains no conversations")
 		}
-		var probe formatProbe
-		if err := dec.Decode(&probe); err != nil {
-			return "", fmt.Errorf("probing first conversation: %w", err)
+		sawObject := false
+		for dec.More() {
+			var elem json.RawMessage
+			if err := dec.Decode(&elem); err != nil {
+				return "", fmt.Errorf("probing conversations: %w", err)
+			}
+			var probe formatProbe
+			if err := json.Unmarshal(elem, &probe); err != nil {
+				continue // not an object; the parser reports it
+			}
+			sawObject = true
+			if format := probe.format(); format != "" {
+				return format, nil
+			}
 		}
-		return probe.format(), nil
+		if !sawObject {
+			return "", errors.New("unrecognized export: the array has no conversations")
+		}
+		// Nothing tells the formats apart, so there is nothing for either parser to import.
+		return importFormatOpenAI, nil
 	case '{':
 		// Object-wrapped archive (e.g. {"conversations": [...]}). Only OpenAI exports use this shape.
 		return importFormatOpenAI, nil

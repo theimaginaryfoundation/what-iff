@@ -41,6 +41,13 @@ func TestDetectImportFormat_Empty(t *testing.T) {
 	require.Error(t, err)
 }
 
+// A list of plain values is some other file, so the upload is refused instead of starting a job.
+func TestDetectImportFormat_NoObjects(t *testing.T) {
+	t.Parallel()
+	_, err := detectImportFormat(strings.NewReader(`["a", 1]`))
+	require.Error(t, err)
+}
+
 func TestDetectImportFormat_Garbage(t *testing.T) {
 	t.Parallel()
 	_, err := detectImportFormat(strings.NewReader(`not json`))

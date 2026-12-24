@@ -27,7 +27,7 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
   Query `archived=true` lists archived threads only; omit or `false` for active threads (default).
   Query `source=openai|anthropic` filters to imported threads (used by the post-import thread picker, sorted by recency via the default `last_message_time DESC` order).
 - Chat create/update/patch accepts `tags` (max 10 items, max 10 chars each, no empty tags), `is_favorite`, and **`archived`** on PATCH to archive or restore.
-- **Conversation import (`POST /chat/import`, `import.go`/`anthropic_import.go`):** Accepts a multipart `conversations.json` from an **OpenAI** or **Anthropic** export (format auto-detected by `detectImportFormat`).
+- **Conversation import (`POST /chat/import`, `import.go`/`anthropic_import.go`):** Accepts a multipart `conversations.json` from an **OpenAI** or **Anthropic** export (format auto-detected by `detectImportFormat`, from the first conversation that shows it, so a broken first entry does not refuse the file).
   The upload is spooled to a temp file (capped ~60MB; larger exports are split client-side) and parsed + persisted as **archived** threads in a detached background job (`JobTypeChatImport`); the handler returns `202` with the Job and writes `models.ImportProgress` JSON to `Job.progress` (phase/source/total/imported/skipped/failed) for the client to poll.
   The background run is bounded by `chatImportJobTimeout` (30 minutes, like account import); a run that times out is failed with a timeout message written on a fresh context, so the job never stays `processing`.
   OpenAI parsing uses `internal/chatimport`; Anthropic parsing is in-package.

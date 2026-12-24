@@ -375,10 +375,13 @@ func TestImportChats_ReportsConversationsThatFailed(t *testing.T) {
 		openAIGood   = `{"id":"good","title":"Good","current_node":"m1","mapping":{"m1":{"id":"m1","message":{"author":{"role":"user"},"content":{"content_type":"text","parts":["Hi"]}}}}}`
 		openAIBroken = `{"id":"broken","title":"Broken","current_node":"gone","mapping":{"m1":{"id":"m1"}}}`
 		openAIEmpty  = `{"id":"empty","title":"Empty","mapping":{}}`
+		openAIBlank  = `{"id":"blank","title":"Blank","current_node":null,"mapping":{"root":{"id":"root","message":null,"children":[]}}}`
+		openAIBadID  = `{"conversation_id":5,"mapping":{}}`
 		claudeGood   = `{"uuid":"good","name":"Good","chat_messages":[{"sender":"human","text":"hi"}]}`
 		claudeBroken = `{"uuid":"broken","created_at":"not-a-date","chat_messages":[{"sender":"human","text":"hi"}]}`
 		claudeNoID   = `{"uuid":"","name":"No ID","chat_messages":[{"sender":"human","text":"hi"}]}`
 		claudeEmpty  = `{"uuid":"empty","name":"Empty","chat_messages":[]}`
+		claudeNoKey  = `{"uuid":"nokey","name":"No messages key"}`
 	)
 	oneSaveFails := func(_ context.Context, _ uuid.UUID, convs []models.ImportConversation) (*models.ImportResult, error) {
 		return &models.ImportResult{Imported: len(convs) - 1, Errors: []string{"database error"}}, nil
@@ -392,9 +395,14 @@ func TestImportChats_ReportsConversationsThatFailed(t *testing.T) {
 	}{
 		"openai, one broken":        {"[" + openAIGood + "," + openAIBroken + "," + openAIEmpty + "]", noopImport, models.JobStatusComplete, 1, 1},
 		"openai, all broken":        {"[" + openAIBroken + "," + openAIEmpty + "]", noopImport, models.JobStatusFailed, 0, 0},
-		"openai, nothing to import": {"[" + openAIEmpty + "]", noopImport, models.JobStatusComplete, 0, 0},
+		"openai, nothing to import": {"[" + openAIEmpty + "," + openAIBlank + "]", noopImport, models.JobStatusComplete, 0, 0},
+		"openai, blank thread":      {"[" + openAIGood + "," + openAIBlank + "]", noopImport, models.JobStatusComplete, 1, 0},
+		"openai, broken id first":   {"[" + openAIBadID + "," + openAIGood + "]", noopImport, models.JobStatusComplete, 1, 1},
+		"openai, not an object":     {`["x",` + openAIGood + "]", noopImport, models.JobStatusComplete, 1, 1},
 		"claude, two lost":          {"[" + claudeGood + "," + claudeBroken + "," + claudeNoID + "," + claudeEmpty + "]", noopImport, models.JobStatusComplete, 1, 2},
 		"claude, all broken":        {"[" + claudeEmpty + "," + claudeBroken + "]", noopImport, models.JobStatusFailed, 0, 0},
+		"claude, no messages first": {"[" + claudeNoKey + "," + claudeGood + "]", noopImport, models.JobStatusComplete, 1, 0},
+		"claude, not an object":     {`["x",` + claudeGood + "]", noopImport, models.JobStatusComplete, 1, 1},
 		"claude, nothing to import": {"[" + claudeEmpty + "]", noopImport, models.JobStatusComplete, 0, 0},
 		"one not saved": {
 			"[" + claudeGood + "," + claudeGood + "," + claudeBroken + "]", oneSaveFails, models.JobStatusComplete, 1, 2,
