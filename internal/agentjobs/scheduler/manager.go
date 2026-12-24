@@ -85,7 +85,7 @@ type executionStore interface {
 	DiscardAgentJobRun(ctx context.Context, userID, id uuid.UUID) error
 	AgentJobRunsSince(ctx context.Context, userID uuid.UUID, since time.Time) (models.AgentJobRunWindow, error)
 	CountActiveAgentJobs(ctx context.Context, userID uuid.UUID, now time.Time) (int, error)
-	RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error)
+	RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error)
 	RecordAgentJobSkip(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time, reason string) error
 	SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error)
 	ClaimAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID, now, until time.Time) (bool, error)

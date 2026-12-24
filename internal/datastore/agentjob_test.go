@@ -934,7 +934,7 @@ func TestRecordAgentJobRun_SuccessUpdatesRunMetadata(t *testing.T) {
 	lastRunAt := time.Now().UTC().Truncate(time.Second)
 	nextRunAt := lastRunAt.Add(24 * time.Hour)
 
-	got, err := ds.RecordAgentJobRun(ctx, userID, created.ID, lastRunAt, "", &nextRunAt, "", nil)
+	got, err := ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: lastRunAt, NextRunAt: &nextRunAt})
 	require.NoError(t, err)
 	require.Equal(t, 1, got.RunCount)
 	require.NotNil(t, got.LastRunAt)
@@ -945,7 +945,7 @@ func TestRecordAgentJobRun_SuccessUpdatesRunMetadata(t *testing.T) {
 	require.Equal(t, models.AgentJobStatusActive, got.Status)
 
 	// A second run increments the count again and can clear next_run_at.
-	got, err = ds.RecordAgentJobRun(ctx, userID, created.ID, lastRunAt, "", nil, "", nil)
+	got, err = ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: lastRunAt})
 	require.NoError(t, err)
 	require.Equal(t, 2, got.RunCount)
 	require.Nil(t, got.NextRunAt)
@@ -961,7 +961,7 @@ func TestRecordAgentJobRun_ErrorAndStatusChange(t *testing.T) {
 	require.NoError(t, err)
 
 	newStatus := models.AgentJobStatusFailed
-	got, err := ds.RecordAgentJobRun(ctx, userID, created.ID, time.Now(), "", nil, "provider timeout", &newStatus)
+	got, err := ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now(), Error: "provider timeout", Status: &newStatus})
 	require.NoError(t, err)
 	require.Equal(t, models.AgentJobStatusFailed, got.Status)
 	require.Equal(t, "provider timeout", got.LastError)
@@ -972,7 +972,7 @@ func TestRecordAgentJobRun_NotFound(t *testing.T) {
 	defer cleanup()
 
 	userID := createAgentJobTestUser(t, ds)
-	_, err := ds.RecordAgentJobRun(context.Background(), userID, uuid.New(), time.Now(), "", nil, "", nil)
+	_, err := ds.RecordAgentJobRun(context.Background(), userID, models.AgentJobRunRecord{Job: models.AgentJob{ID: uuid.New()}, RunAt: time.Now()})
 	require.ErrorIs(t, err, ErrAgentJobNotFound)
 }
 
@@ -986,7 +986,7 @@ func TestRecordAgentJobRun_WrongOwner(t *testing.T) {
 	created, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
 	require.NoError(t, err)
 
-	_, err = ds.RecordAgentJobRun(ctx, otherUserID, created.ID, time.Now(), "", nil, "", nil)
+	_, err = ds.RecordAgentJobRun(ctx, otherUserID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now()})
 	require.ErrorIs(t, err, ErrAgentJobNotFound)
 }
 
@@ -1260,13 +1260,13 @@ func TestRecordAgentJobRun_StoresRunTimezone(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, created.LastRunTimezone)
 
-	got, err := ds.RecordAgentJobRun(ctx, userID, created.ID, time.Now(), "America/Los_Angeles", nil, "", nil)
+	got, err := ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now(), Timezone: "America/Los_Angeles"})
 	require.NoError(t, err)
 	require.NotNil(t, got.LastRunTimezone)
 	require.Equal(t, "America/Los_Angeles", *got.LastRunTimezone)
 
 	// "" leaves the stored timezone alone.
-	got, err = ds.RecordAgentJobRun(ctx, userID, created.ID, time.Now(), "", nil, "", nil)
+	got, err = ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now()})
 	require.NoError(t, err)
 	require.Equal(t, "America/Los_Angeles", *got.LastRunTimezone)
 }

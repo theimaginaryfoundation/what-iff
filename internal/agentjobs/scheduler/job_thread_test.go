@@ -86,3 +86,33 @@ func TestFirstRunInANewThreadSendsTheJobsSkills(t *testing.T) {
 
 	assert.Equal(t, [][]uuid.UUID{{skill.ID}}, f.agent.skills)
 }
+
+// A one-off job rescheduled from inside its own run (the agent can do that) runs again at its new time.
+func TestOneOffJobRescheduledDuringItsRunStaysScheduled(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	ctx := context.Background()
+	runAt, tomorrow := time.Now().Add(-time.Second), time.Now().Add(24*time.Hour)
+	thread := f.client.Chat.Create().SetName("thread").SetOwnerID(f.userID).SaveX(ctx)
+	job, err := f.ds.CreateAgentJob(ctx, f.userID, models.AgentJob{
+		Prompt: "once", ScheduleInput: "now", ScheduleType: models.AgentJobScheduleTypeAt, RunAt: &runAt, NextRunAt: &runAt,
+		Timezone: "UTC", Status: models.AgentJobStatusActive, ChatID: &thread.ID,
+	})
+	require.NoError(t, err)
+	f.agent.run = func(int) error {
+		_, err := f.ds.UpdateAgentJobSchedule(ctx, f.userID, job.ID, models.AgentJobScheduleUpdate{
+			ScheduleInput: "tomorrow", ScheduleType: models.AgentJobScheduleTypeAt, RunAt: &tomorrow, NextRunAt: &tomorrow, Timezone: "UTC",
+		})
+		return err
+	}
+
+	m.executeAgentJob(ctx, f.userID, job.ID)
+
+	got, err := f.ds.GetAgentJob(ctx, f.userID, job.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentJobStatusActive, got.Status)
+	require.NotNil(t, got.NextRunAt)
+	assert.WithinDuration(t, tomorrow, *got.NextRunAt, time.Second)
+	assert.Equal(t, 1, got.RunCount)
+	assert.NotNil(t, got.LastRunAt)
+}

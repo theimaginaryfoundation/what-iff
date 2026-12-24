@@ -64,7 +64,7 @@ func (s *congestionStoreStub) CountActiveAgentJobs(context.Context, uuid.UUID, t
 	return 1, nil
 }
 
-func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
+func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error) {
 	return nil, nil
 }
 

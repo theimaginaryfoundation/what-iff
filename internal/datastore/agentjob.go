@@ -1030,9 +1030,11 @@ func (d *Datastore) RecordAgentJobSkip(ctx context.Context, userID, id uuid.UUID
 	return nil
 }
 
-// RecordAgentJobRun updates AgentJob run metadata after an execution attempt. lastRunTimezone is
-// the timezone the schedule ran in ("" leaves the stored one alone).
-func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
+// RecordAgentJobRun stores how a run of a job ended. The run itself (when, how it went, the run
+// count) is always stored. The next run and status it leads to are stored only when the job still has
+// the schedule the run had: a schedule saved while the job was running has set its own.
+func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error) {
+	id := run.Job.ID
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -1044,57 +1046,45 @@ func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID,
 			panic(v)
 		}
 	}()
-
-	update := tx.AgentJob.Update().
-		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
-		SetLastRunAt(lastRunAt).
-		AddRunCount(1)
-	if tz := strings.TrimSpace(lastRunTimezone); tz != "" {
-		update.SetLastRunTimezone(tz)
-	}
-
-	// Never "clear then set" next_run_at in one UPDATE.
-	if nextRunAt == nil {
-		update.ClearNextRunAt()
-	} else {
-		update.SetNextRunAt(*nextRunAt)
-	}
-
-	if strings.TrimSpace(runError) == "" {
-		update.ClearLastError()
-	} else {
-		update.SetLastError(runError)
-	}
-
-	if newStatus != nil {
-		update.SetStatus(agentjob.Status(*newStatus))
-	}
-
-	affected, err := update.Save(ctx)
-	if err != nil {
+	fail := func(err error) (*models.AgentJob, error) {
 		d.logger.Error(i18n.T("agentjob.record_run_failed"), zap.Error(err))
 		tx.Rollback()
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+
+	update := tx.AgentJob.Update().
+		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+		SetLastRunAt(run.RunAt).
+		AddRunCount(1)
+	if tz := strings.TrimSpace(run.Timezone); tz != "" {
+		update.SetLastRunTimezone(tz)
+	}
+	if strings.TrimSpace(run.Error) == "" {
+		update.ClearLastError()
+	} else {
+		update.SetLastError(run.Error)
+	}
+	affected, err := update.Save(ctx)
+	if err != nil {
+		return fail(err)
 	}
 	if affected == 0 {
 		tx.Rollback()
 		return nil, ErrAgentJobNotFound
 	}
-	// A run of a repeat job also counts towards its series (ADR 0x060).
-	if _, err := tx.AgentJob.Update().
-		Where(agentjob.ID(id), agentjob.ScheduleTypeEQ(agentjob.ScheduleTypeRepeat)).
-		AddRepeatRunCount(1).
-		Save(ctx); err != nil {
-		d.logger.Error(i18n.T("agentjob.record_run_failed"), zap.Error(err))
-		tx.Rollback()
-		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
-	}
 
+	// Read only now: the update above holds the row, so the schedule cannot change before the commit.
 	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
-		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
-		tx.Rollback()
-		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+		return fail(err)
+	}
+	after := tx.AgentJob.UpdateOneID(id)
+	applyRunToSchedule(after, run, *toAgentJobModel(entJob))
+	if err := after.Exec(ctx); err != nil {
+		return fail(err)
+	}
+	if entJob, err = loadAgentJobTx(ctx, tx, id); err != nil {
+		return fail(err)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -1103,6 +1093,36 @@ func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID,
 	}
 
 	return toAgentJobModel(entJob), nil
+}
+
+// applyRunToSchedule moves the stored job on after run: its next run and status, and its series count
+// for a repeat job (ADR 0x060).
+func applyRunToSchedule(update *ent.AgentJobUpdateOne, run models.AgentJobRunRecord, stored models.AgentJob) {
+	// A repeat schedule saved over a series under way continues it, so the run still counts; a
+	// different count means a new series was started.
+	inSeries := run.Job.ScheduleType == models.AgentJobScheduleTypeRepeat &&
+		stored.ScheduleType == models.AgentJobScheduleTypeRepeat &&
+		stored.RepeatRunCount == run.Job.RepeatRunCount
+	if inSeries {
+		update.AddRepeatRunCount(1)
+	}
+
+	next, status := stored.NextRunAt, (*models.AgentJobStatus)(nil)
+	if run.Job.SameSchedule(stored) {
+		next, status = run.NextRunAt, run.Status
+	} else if inSeries && stored.RepeatRunsLeft() <= 1 {
+		// The new number of runs is what this run brought the series to.
+		complete := models.AgentJobStatusComplete
+		next, status = nil, &complete
+	}
+	if next == nil {
+		update.ClearNextRunAt()
+	} else {
+		update.SetNextRunAt(*next)
+	}
+	if status != nil {
+		update.SetStatus(agentjob.Status(*status))
+	}
 }
 
 // AddAgentJobRitual attaches a ritual to an agent job. The job must belong to userID; the ritual

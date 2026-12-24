@@ -65,12 +65,20 @@ func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID, agentJobID uuid.UUID, runAt time.Time, runTZ string, nextRunAt *time.Time, errText string, statusUpdate *models.AgentJobStatus) {
-	if _, err := m.ds.RecordAgentJobRun(ctx, userID, agentJobID, runAt, runTZ, nextRunAt, errText, statusUpdate); err != nil {
+// recordAgentJobRunAttempt stores how a run ended. A job that is then no longer active (a finished
+// one-off job, one paused because its schedule cannot be computed) leaves the scheduler at once;
+// reconcile would take it out later.
+func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) {
+	stored, err := m.ds.RecordAgentJobRun(ctx, userID, run)
+	if err != nil {
 		m.logger.Error("failed to record agent job run",
-			zap.String("agent_job_id", agentJobID.String()),
+			zap.String("agent_job_id", run.Job.ID.String()),
 			zap.Error(err),
 		)
+		return
+	}
+	if stored != nil && stored.Status != models.AgentJobStatusActive {
+		m.cleanupScheduledAgentJob(stored.ID)
 	}
 }
 
@@ -345,16 +353,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		recordRun(ctx, runOutcomeChatResolveFailed)
 		nextRunAt, scheduleErrText = m.recordedNextRun(*job, nextRunAt, scheduleErrText, time.Now())
 		statusUpdate, errText := deriveStatusAndErrorText(job, chatErr, scheduleErrText)
-		m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
-
-		// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-		if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
-			m.cleanupScheduledAgentJob(agentJobID)
-		}
-		// For terminal one-off outcomes, clear from scheduler quickly (reconcile will also handle).
-		if statusUpdate != nil && (*statusUpdate == models.AgentJobStatusComplete || *statusUpdate == models.AgentJobStatusFailed) {
-			m.cleanupScheduledAgentJob(agentJobID)
-		}
+		m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+			Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), NextRunAt: nextRunAt, Error: errText, Status: statusUpdate,
+		})
 		return
 	}
 
@@ -438,17 +439,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 			m.notifyOnce(ctx, userID, *chatID, job, errText)
 		}
 	}
-	m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
-
-	// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-	if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
-		m.cleanupScheduledAgentJob(agentJobID)
-	}
-
-	// For terminal one-off outcomes, clear from scheduler quickly (reconcile will also handle).
-	if statusUpdate != nil && (*statusUpdate == models.AgentJobStatusComplete || *statusUpdate == models.AgentJobStatusFailed) {
-		m.cleanupScheduledAgentJob(agentJobID)
-	}
+	m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+		Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), NextRunAt: nextRunAt, Error: errText, Status: statusUpdate,
+	})
 }
 
 // handleSchedulerCongestion enforces per-user sliding-window execution limits. A run that may go

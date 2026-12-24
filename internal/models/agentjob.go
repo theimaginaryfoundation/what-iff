@@ -120,6 +120,50 @@ func (j AgentJob) RepeatRunsLeft() int {
 	return max(*j.RepeatMaxRuns-j.RepeatRunCount, 0)
 }
 
+// SameSchedule reports whether j and other run at the same times, so what a run worked out from one
+// (the next run, whether the job is done) still holds for the other. ScheduleInput is not compared:
+// it only words the schedule. A repeat job is also told apart by its next run, which is all that
+// says when its series starts.
+func (j AgentJob) SameSchedule(other AgentJob) bool {
+	if j.ScheduleType != other.ScheduleType {
+		return false
+	}
+	switch j.ScheduleType {
+	case AgentJobScheduleTypeAt:
+		return equalTimes(j.RunAt, other.RunAt)
+	case AgentJobScheduleTypeRepeat:
+		return equalPtr(j.RepeatIntervalMinutes, other.RepeatIntervalMinutes) &&
+			equalPtr(j.RepeatMaxRuns, other.RepeatMaxRuns) &&
+			equalTimes(j.NextRunAt, other.NextRunAt)
+	default:
+		return equalPtr(j.Schedule, other.Schedule) && j.ScheduleTimezone() == other.ScheduleTimezone()
+	}
+}
+
+func equalPtr[T comparable](a, b *T) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
+}
+
+func equalTimes(a, b *time.Time) bool {
+	return a == b || (a != nil && b != nil && a.Equal(*b))
+}
+
+// AgentJobRunRecord is what a run stores on its job when it ends (datastore.RecordAgentJobRun).
+type AgentJobRunRecord struct {
+	// Job is the job as it was when the run started. NextRunAt and Status were worked out from its
+	// schedule, so they are stored only while the job still has that schedule.
+	Job   AgentJob
+	RunAt time.Time
+	// Timezone is the timezone the schedule ran in ("" leaves the stored one alone).
+	Timezone string
+	// NextRunAt is the job's next run (nil when it has none).
+	NextRunAt *time.Time
+	// Error is why the run failed, or another reason to show on the job ("" clears it).
+	Error string
+	// Status is the job's new status (nil leaves it alone).
+	Status *AgentJobStatus
+}
+
 // AgentJobFilters defines filters for listing AgentJobs.
 type AgentJobFilters struct {
 	// Statuses keeps the jobs in any of these states; empty keeps every job.
