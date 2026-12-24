@@ -62,8 +62,8 @@ The known drawback: Browser Run requests are always signed and identified as bot
 Sites that refuse bots will refuse it, with nothing for the person to solve; shops, tickets and travel are the likeliest to.
 A Chromium of our own carries no such signature, though its datacenter address can still be challenged.
 
-So the choice is checked before launch: `go run ./cmd/browser-check` opens a list of sites through the configured host and reports which ones answer, challenge or refuse.
-Run it with a Cloudflare account, on the sites people actually use. If too many refuse, `chromium` with a container per person is the fallback, and only the host changes.
+So the choice was checked: `go run ./cmd/browser-check` opens a list of sites through the configured host and reports which ones answer, challenge or refuse.
+Run it again on the sites people actually use before launch. If too many refuse, `chromium` with a container per person is the fallback, and only the host changes.
 
 **What Cloudflare costs** ([list price](https://developers.cloudflare.com/browser-run/pricing/), December 2026):
 
@@ -74,7 +74,16 @@ If a share `p` of a day's browser-hours is open at once at the day's peak, the s
 The hours are what costs, and an unused browser counts until it closes, so `BROWSER_IDLE_TIMEOUT` is the setting that saves money.
 An account may have 200 browsers open at once by default, and Cloudflare raises that on request. Our own `BROWSER_MAX_TOTAL` defaults to 10 and has to be raised too.
 
-A first run of the sample list (17 everyday sites, `chromium` in its container, from a home connection, one visit each) shows that our own Chromium isn't let in everywhere either: 12 answered, 2 asked for proof of a human (KAYAK, Allrecipes), 2 refused (Etsy, Yelp) and 1 cut the connection (OpenTable).
+The sample list has 17 everyday sites. One visit to each on 2026-12-24, with our own Chromium on a home connection:
+
+| | `cloudflare` | `chromium` |
+|---|---|---|
+| Answered | 13 | 12 |
+| Asked for proof of a human | 1 (KAYAK) | 2 (KAYAK, Allrecipes) |
+| Refused | 3 (Etsy, Yelp, and Allrecipes, which answered 402: it wants bots to pay) | 2 (Etsy, Yelp) |
+| Cut the connection | 0 | 1 (OpenTable) |
+
+So on this list the bot label made little difference. It is a small list, one visit each and front pages only.
 We don't disguise the browser to get past a site that says no.
 
 ### 3. Keeping pages out of our network
@@ -149,6 +158,7 @@ A browser can't put our `Authorization` header on a WebSocket, so the app first 
 
 One browser per thread.
 It closes when the person closes it, after `BROWSER_IDLE_TIMEOUT` with nobody using it (default 10 minutes), or after `BROWSER_MAX_DURATION` (default 1 hour).
+The browser of a deleted thread closes within a minute, or as soon as its owner opens another and is at the limit.
 Closing deletes its cookies and storage. **Sign-ins are not kept (Gori's call for v1).**
 
 ### 9. Metering

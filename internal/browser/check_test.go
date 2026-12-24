@@ -26,6 +26,7 @@ func TestJudge(t *testing.T) {
 		{200, "Please verify that you are a real user", "", Challenged},
 		{403, "Access Denied", "You don't have permission", Refused},
 		{429, "", "", Refused},
+		{402, "", "", Refused},
 		{404, "Not here", "", Failed},
 		{200, "How captchas work", "", Challenged},
 		{200, "News", long + "Our captcha story", Answered},

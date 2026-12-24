@@ -46,7 +46,7 @@ func judge(status int, title, text string) Verdict {
 		return Challenged
 	case refusalWords.MatchString(title) || (short && refusalWords.MatchString(text)):
 		return Refused
-	case status == 401 || status == 403 || status == 429 || status == 503:
+	case status == 401 || status == 402 || status == 403 || status == 429 || status == 503:
 		return Refused
 	case status >= 400:
 		return Failed

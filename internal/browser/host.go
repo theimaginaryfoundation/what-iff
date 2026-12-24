@@ -201,12 +201,35 @@ func (h *cloudflareHost) request(ctx context.Context, method, path string, out a
 	return doJSON(req, out)
 }
 
+// maxOpenWait is the longest Retry-After worth waiting out: a free account may start a browser
+// every 20 seconds. A longer one means a used-up allowance.
+const maxOpenWait = 25 * time.Second
+
+// requestWhenAllowed is request, but waits when Cloudflare says to try again in a moment.
+func (h *cloudflareHost) requestWhenAllowed(ctx context.Context, method, path string, out any) error {
+	for {
+		err := h.request(ctx, method, path, out)
+		var status *httpStatusError
+		if !errors.As(err, &status) || status.code != http.StatusTooManyRequests || status.retryAfter <= 0 || status.retryAfter > maxOpenWait {
+			return err
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < status.retryAfter {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(status.retryAfter):
+		}
+	}
+}
+
 func (h *cloudflareHost) Open(ctx context.Context) (Remote, error) {
 	var opened struct {
 		SessionID string `json:"sessionId"`
 	}
 	path := "/browser?keep_alive=" + strconv.FormatInt(h.keepAlive.Milliseconds(), 10)
-	if err := h.request(ctx, http.MethodPost, path, &opened); err != nil {
+	if err := h.requestWhenAllowed(ctx, http.MethodPost, path, &opened); err != nil {
 		return Remote{}, fmt.Errorf("cloudflare browser: %w", err)
 	}
 	if opened.SessionID == "" {
@@ -253,6 +276,8 @@ func (h *cloudflareHost) Close(ctx context.Context, r Remote) error {
 type httpStatusError struct {
 	code int
 	body string
+	// retryAfter is when the host said to try again, 0 if it didn't.
+	retryAfter time.Duration
 }
 
 func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.code, e.body) }
@@ -268,7 +293,8 @@ func doJSON(req *http.Request, out any) error {
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
-		return &httpStatusError{code: resp.StatusCode, body: truncate(strings.TrimSpace(string(body)), 300)}
+		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return &httpStatusError{code: resp.StatusCode, body: truncate(strings.TrimSpace(string(body)), 300), retryAfter: time.Duration(seconds) * time.Second}
 	}
 	if out == nil {
 		return nil
