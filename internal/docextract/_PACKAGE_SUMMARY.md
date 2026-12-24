@@ -31,6 +31,10 @@ Reads the text out of documents that are not text files, so a model can read the
 - **Files are untrusted (`limits`).**
   The size of the file, the number of zip entries, what each and all of them inflate to, one XML token, XML nesting, text kept in memory, the output and the time are all capped.
   Sizes are counted while inflating, whatever the zip's headers claim.
+- **Memory is bounded where a file can stand for more than it holds.**
+  Styles, lists, cell formats, relationships, sheets and slides are capped by number (`limits.kept`), since a short tag can take much more memory than its text.
+  A sheet's row is measured before it is put together, because its cells can all refer to one long shared text; a table is read `maxColumns` wide; and one paragraph or cell is kept up to the output limit.
+- **What a file may name.**
   A part with a DTD is refused, and relationships are followed only to parts whose names match a known pattern.
 - **Over a limit with text already read, the result is that text with `Truncated` set;** with none, an error.
   The same goes for running out of time.
@@ -41,7 +45,8 @@ Reads the text out of documents that are not text files, so a model can read the
 
 ## Testing
 
-- `docextract_test.go` — each format against files built in `fixtures_test.go`, refusals, every limit, a zip bomb, cancellation and timeouts, and two fuzz targets (`FuzzExtract`, `FuzzXMLParts`).
+- `docextract_test.go` — each format against files built in `fixtures_test.go`, refusals, every limit, a zip bomb, cancellation and timeouts, and two fuzz targets (`FuzzExtract`, `FuzzXMLParts`) that also check time, memory and output size.
+- `limits_test.go` — how much memory files take that repeat, define or join a lot.
 
 ## Related
 

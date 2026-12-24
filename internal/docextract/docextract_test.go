@@ -314,7 +314,8 @@ func TestResultCacheDropsTheOldest(t *testing.T) {
 	require.Len(t, c.results, recentSize)
 }
 
-// FuzzExtract checks that no input makes a reader panic, run on, or go over the output limit.
+// FuzzExtract checks that no input makes a reader panic, run on, take much memory, or go over the
+// output limit.
 func FuzzExtract(f *testing.F) {
 	kinds := []Kind{KindDOCX, KindXLSX, KindPPTX, KindIPYNB}
 	f.Add(uint8(0), sampleDOCX(f))
@@ -349,7 +350,14 @@ func FuzzXMLParts(f *testing.F) {
 func checkFuzzed(t *testing.T, kind Kind, data []byte, lim limits) {
 	t.Helper()
 	start := time.Now()
-	got, err := extract(context.Background(), kind, data, lim)
+	var (
+		got Text
+		err error
+	)
+	used := allocated(func() { got, err = extract(context.Background(), kind, data, lim) })
+	if used > 256<<20 {
+		t.Fatalf("%d bytes allocated for a file of %d", used, len(data))
+	}
 	if err != nil && strings.Contains(err.Error(), "panic") {
 		t.Fatal(err)
 	}
