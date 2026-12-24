@@ -22834,7 +22834,7 @@ export interface components {
             ids: string[];
             patch: components["schemas"]["MemoryPatchRequest"];
             /**
-             * @description When true, stop on the first failure. Already-patched rows from earlier ids in the request are kept (per-id transactions). When false, skip missing ids; unexpected errors still fail the request.
+             * @description When true, fail the whole patch if any id fails (single transaction), so nothing is changed. When false, skip missing ids; unexpected errors still fail the request.
              * @default false
              */
             all_or_none: boolean;
