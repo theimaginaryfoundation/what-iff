@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import { Observable, Subject, of, tap, map } from 'rxjs';
 import { environment } from '@environments/environment';
+import { loadAllPages } from '../utils/load-all-pages';
 import {
   Personality,
   PersonalityPromptChange,
@@ -62,6 +63,11 @@ export class PersonalityService {
     if (filters?.personality_ids?.length) params = params.set('personality_ids', filters.personality_ids.join(','));
 
     return this.http.get<PaginatedPersonalityResponse>(this.apiUrl, { params });
+  }
+
+  /** Every personality, for screens that search the list themselves or look up a name or avatar in it. */
+  listAllPersonalities(): Observable<Personality[]> {
+    return loadAllPages((page, limit) => this.listPersonalities(page, limit));
   }
 
   getPromptDefaults(): Observable<PromptDefaults> {

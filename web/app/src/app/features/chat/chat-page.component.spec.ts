@@ -69,7 +69,7 @@ describe('ChatPageComponent', () => {
     loadStarters: ReturnType<typeof vi.fn>;
   };
   let personalityService: {
-    listPersonalities: ReturnType<typeof vi.fn>;
+    listAllPersonalities: ReturnType<typeof vi.fn>;
     invalidate: ReturnType<typeof vi.fn>;
     changes$: Subject<PersonalityChange>;
   };
@@ -134,11 +134,11 @@ describe('ChatPageComponent', () => {
       models$: new BehaviorSubject([]).asObservable(),
     };
     personalityService = {
-      listPersonalities: vi.fn().mockName('PersonalityService.listPersonalities'),
+      listAllPersonalities: vi.fn().mockName('PersonalityService.listAllPersonalities'),
       invalidate: vi.fn().mockName('PersonalityService.invalidate'),
       changes$: new Subject<PersonalityChange>(),
     };
-    personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    personalityService.listAllPersonalities.mockReturnValue(of([]));
     fileAttachmentService = {
       uploadChatFileAttachment: vi.fn().mockName('FileAttachmentService.uploadChatFileAttachment'),
     } as unknown as FileAttachmentServiceMock;
@@ -520,11 +520,11 @@ describe('ChatPageComponent', () => {
 
     it('reloads its personality list when a personality changes elsewhere', () => {
       fixture.detectChanges();
-      const before = personalityService.listPersonalities.mock.calls.length;
+      const before = personalityService.listAllPersonalities.mock.calls.length;
 
       personalityService.changes$.next({ kind: 'created', personality: makeTestPersonality({ id: 'new' }) });
 
-      expect(personalityService.listPersonalities.mock.calls.length).toBe(before + 1);
+      expect(personalityService.listAllPersonalities.mock.calls.length).toBe(before + 1);
     });
   });
 

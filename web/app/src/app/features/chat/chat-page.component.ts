@@ -1232,8 +1232,8 @@ ${text}`
 
   private reloadPersonalities(): void {
     this.subscriptions.add(
-      this.personalityService.listPersonalities(1, 100).subscribe(response => {
-        this.personalities.set(response.results ?? []);
+      this.personalityService.listAllPersonalities().subscribe(personalities => {
+        this.personalities.set(personalities);
       }),
     );
   }
