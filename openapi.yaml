@@ -14855,7 +14855,7 @@ components:
             notices together. Missing for a step this server doesn't know.
         code:
           type: string
-          enum: [provider_not_configured, provider_error, model_unavailable, model_not_set]
+          enum: [provider_not_configured, provider_error, model_unavailable, model_not_set, memories_not_saved]
           description: >-
             Why. `provider_not_configured`: the account has no key for
             `provider` (or the deployment can't reach it at all).
@@ -14865,7 +14865,8 @@ components:
             its key removed, or experimental after the account opted out); on a
             `fallback_<role>` step the role ran on its next choice, and on any
             other step it had none, so the step didn't run. `model_not_set`: no model is chosen for the role, so the
-            step didn't run. A role switched off makes no notice.
+            step didn't run. `memories_not_saved`: the step found memories but
+            some could not be stored, and they are not tried again. A role switched off makes no notice.
         provider:
           type: string
           description: The provider the step went to, when known.
