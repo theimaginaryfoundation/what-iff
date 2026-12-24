@@ -51,7 +51,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
   Slack redelivers an envelope that is not acknowledged within a few seconds, so the socket acknowledges before handing the event on; redeliveries are deduplicated on the message `ts`.
 - **No subscription per channel.**
   Slack sends an app every message of every channel it is in, so the gateway's fingerprint is the tokens alone and the binding is looked up per event: binding a channel needs no reconnect.
-- **Thread continuations** need no mention when the persona posted in that thread (or is posting: a long reply goes out in parts) and answered the same author there (`Store.SlackThreadContinues`); Slack has no reply to a single message inside a thread, and a batched turn replies in one thread only.
+- **Thread continuations** need no mention when the persona posted in that thread (the first part of a long reply is enough) and answered the same author there (`Store.SlackThreadContinues`); Slack has no reply to a single message inside a thread, and a batched turn replies in one thread only.
 - **`app_mention` is not subscribed**: a mention also arrives as a message event, and both would answer it twice.
 - **Integrations are never answered**: a message with no user behind it (an incoming webhook's `bot_message`) has nobody to answer, and no notice is ever posted to a bot.
 - **Messages older than their binding are never answered.**

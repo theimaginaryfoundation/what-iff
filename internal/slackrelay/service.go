@@ -28,6 +28,8 @@ type Store interface {
 	FindInboundSlackLink(ctx context.Context, chatMessageID uuid.UUID) (*models.SlackMessageLink, error)
 	SlackThreadContinues(ctx context.Context, bindingID uuid.UUID, threadTS, author string) (bool, error)
 	StartOutboundSlackLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadTS string, replyTo *uuid.UUID) (*models.SlackMessageLink, bool, error)
+	// RecordSlackPartsPosted records what of a long reply is in the channel while the rest goes out.
+	RecordSlackPartsPosted(ctx context.Context, linkID uuid.UUID, threadTS string, postedTS []string) error
 	FinishOutboundSlackLink(ctx context.Context, linkID uuid.UUID, threadTS string, postedTS []string, postErr error) error
 	ConsumeSlackPendingPosts(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
 	SetSlackBindingStatus(ctx context.Context, id uuid.UUID, status models.SlackBindingStatus, lastError string) error
@@ -434,6 +436,12 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 		posted = append(posted, ts)
 		if thread == "" {
 			thread = ts // the rest goes in the first part's thread
+		}
+		if i < len(parts)-1 || len(files) > 0 {
+			// People answer this part while the rest goes out (SlackThreadContinues).
+			if rerr := s.Store.RecordSlackPartsPosted(ctx, link.ID, thread, posted); rerr != nil {
+				log.Warn("slack relay: record a posted part", zap.Error(rerr))
+			}
 		}
 	}
 	if err == nil {

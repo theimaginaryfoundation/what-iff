@@ -151,6 +151,17 @@ func (f *fakeStore) StartOutboundSlackLink(_ context.Context, bindingID, msgID u
 	return l, true, nil
 }
 
+func (f *fakeStore) RecordSlackPartsPosted(_ context.Context, id uuid.UUID, threadTS string, posted []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.ID == id {
+			l.ThreadTS, l.PostedTS = threadTS, slices.Clone(posted)
+		}
+	}
+	return nil
+}
+
 func (f *fakeStore) FinishOutboundSlackLink(_ context.Context, id uuid.UUID, threadTS string, posted []string, err error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
