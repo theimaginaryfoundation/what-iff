@@ -94,7 +94,8 @@ func (f *fakeStore) GetBuzzConnection(_ context.Context, user, id uuid.UUID) (*m
 	if f.readErr != nil {
 		return nil, f.readErr
 	}
-	return c, nil
+	read := *c // a copy, as a row read from the database is
+	return &read, nil
 }
 
 func (f *fakeStore) GetBuzzCommunity(_ context.Context, user, id uuid.UUID) (*models.BuzzCommunity, error) {
@@ -119,7 +120,8 @@ func (f *fakeStore) UpdateBuzzCommunity(_ context.Context, user, id uuid.UUID, p
 	if p.PolicyVersion != nil {
 		c.Community.PolicyVersion = p.PolicyVersion
 	}
-	return &c.Community, nil
+	updated := c.Community
+	return &updated, nil
 }
 
 // SetBuzzCommunityState leaves a paused community paused, as the datastore does.
