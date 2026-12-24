@@ -68,6 +68,9 @@ export class MoodListFacade {
   editLoading = signal(false);
   editingMoodId = signal<string | null>(null);
   editError = signal<string | null>(null);
+  /** The mode's details could not be read, so there is nothing to edit or save. */
+  editLoadFailed = signal(false);
+  private editLoad: Subscription | null = null;
   editSaving = signal(false);
 
   formName = signal('');
@@ -177,6 +180,7 @@ export class MoodListFacade {
     open: this.isEditModalOpen(),
     loading: this.editLoading(),
     error: this.editError(),
+    loadFailed: this.editLoadFailed(),
     saving: this.editSaving(),
     name: this.formName(),
     description: this.formDescription(),
@@ -286,13 +290,13 @@ export class MoodListFacade {
       void this.router.navigate(['/mode', id]);
     }
     this.modalMode.set('edit');
+    this.clearForm();
     this.editLoading.set(true);
-    this.editError.set(null);
     this.isEditModalOpen.set(true);
     document.body.style.overflow = 'hidden';
     this.editingMoodId.set(id);
 
-    this.moodService.getMood(id).subscribe({
+    this.editLoad = this.moodService.getMood(id).subscribe({
       next: mood => {
         this.moods.update(current => current.map(item => (item.id === mood.id ? { ...item, ...mood } : item)));
         this.formName.set(mood.name);
@@ -319,17 +323,41 @@ export class MoodListFacade {
       },
       error: () => {
         this.editLoading.set(false);
+        this.editLoadFailed.set(true);
         this.editError.set(`Failed to load ${this.modeSingular.toLowerCase()} details.`);
       },
     });
+  }
+
+  /** Empties the form and stops a load still filling it, so one mode's values never show or save under another. */
+  private clearForm(): void {
+    this.editLoad?.unsubscribe();
+    this.editLoadFailed.set(false);
+    this.editError.set(null);
+    this.editFormSnapshot.set(null);
+    this.formName.set('');
+    this.formDescription.set('');
+    this.formPromptSnippet.set('');
+    this.formRecommendedModel.set('');
+    this.formReasoningEffort.set('');
+    this.formAgentLoop.set('');
+    this.formImageIds.set([]);
+    this.formRitualIds.set([]);
   }
 
   closeEditMood(restoreRoute = true): void {
     this.closeModeModal(restoreRoute);
   }
 
+  /** Reads the open mode again after its details failed to load. */
+  retryEditMood(): void {
+    const id = this.editingMoodId();
+    if (id) this.openEditMoodModal(id, false);
+  }
+
   closeModeModal(restoreRoute = true): void {
     const closingMode = this.modalMode();
+    this.editLoad?.unsubscribe();
     this.isEditModalOpen.set(false);
     this.modalMode.set(null);
     this.editingMoodId.set(null);
@@ -361,7 +389,9 @@ export class MoodListFacade {
       return;
     }
     const moodID = this.editingMoodId();
-    if (!moodID) return;
+    const snap = this.editFormSnapshot();
+    // Every field is sent, so without the mode's own values loaded a save would blank them.
+    if (!moodID || !snap) return;
     const name = this.formName().trim();
     if (!name) {
       this.editError.set('Name is required.');
@@ -380,9 +410,8 @@ export class MoodListFacade {
     };
     // The server keeps an omitted turn setting, so send only the ones the user changed: a stored
     // value this client does not recognise is then left as it is rather than cleared.
-    const snap = this.editFormSnapshot();
-    if (!snap || this.formReasoningEffort() !== snap.reasoningEffort) updateReq.reasoning_effort = this.formReasoningEffort() || null;
-    if (!snap || this.formAgentLoop() !== snap.agentLoop) updateReq.agent_loop = this.formAgentLoop() || null;
+    if (this.formReasoningEffort() !== snap.reasoningEffort) updateReq.reasoning_effort = this.formReasoningEffort() || null;
+    if (this.formAgentLoop() !== snap.agentLoop) updateReq.agent_loop = this.formAgentLoop() || null;
     this.moodService.updateMood(moodID, updateReq).subscribe({
       next: updated => {
         this.moods.update(current =>
@@ -526,16 +555,8 @@ export class MoodListFacade {
     this.modalMode.set('create');
     this.isEditModalOpen.set(true);
     this.editLoading.set(false);
-    this.editError.set(null);
     this.editingMoodId.set(null);
-    this.formName.set('');
-    this.formDescription.set('');
-    this.formPromptSnippet.set('');
-    this.formRecommendedModel.set('');
-    this.formReasoningEffort.set('');
-    this.formAgentLoop.set('');
-    this.formImageIds.set([]);
-    this.formRitualIds.set([]);
+    this.clearForm();
     this.editFormSnapshot.set({
       name: '',
       description: '',

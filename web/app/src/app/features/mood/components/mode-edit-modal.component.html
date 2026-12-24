@@ -6,6 +6,8 @@
       </button>
       @if (state().loading) {
         <div class="mode-modal__loading">Loading mode...</div>
+      } @else if (state().loadFailed) {
+        <p class="mode-modal__error" role="alert">{{ state().error }}</p>
       } @else {
         @if (state().error) {
           <p class="mode-modal__error">{{ state().error }}</p>
@@ -176,16 +178,20 @@
         </section>
       }
       <footer class="mode-modal__footer">
-        @if (state().mode === "edit") {
+        @if (state().mode === "edit" && !state().loadFailed) {
           <button type="button" class="mode-btn mode-btn--danger" (click)="deleteMode.emit()">Delete</button>
         } @else {
           <span></span>
         }
         <div class="mode-modal__footer-actions">
           <button type="button" class="mode-btn mode-btn--secondary" (click)="close.emit()">Cancel</button>
-          <button type="button" class="mode-btn mode-btn--primary" (click)="save.emit()" [disabled]="state().saving">
-            {{ state().saving ? "Saving..." : "Save" }}
-          </button>
+          @if (state().loadFailed) {
+            <button type="button" class="mode-btn mode-btn--primary" (click)="retryLoad.emit()">Try again</button>
+          } @else {
+            <button type="button" class="mode-btn mode-btn--primary" (click)="save.emit()" [disabled]="state().saving || state().loading">
+              {{ state().saving ? "Saving..." : "Save" }}
+            </button>
+          }
         </div>
       </footer>
     </div>
