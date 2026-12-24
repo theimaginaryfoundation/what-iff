@@ -10,6 +10,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	entchatmcptoolstate "github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
 	entchatskillstate "github.com/theimaginaryfoundation/what-iff/ent/chatskillstate"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
@@ -1193,6 +1194,15 @@ func (d *Datastore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error 
 	// Skill states carry the chat ID without a foreign key, so nothing cascades to them.
 	if _, err := tx.ChatSkillState.Delete().Where(entchatskillstate.ChatID(id)).Exec(ctx); err != nil {
 		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat skill state"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
+	// Loaded-tool states carry the chat ID without a foreign key too.
+	if _, err := tx.ChatMCPToolState.Delete().Where(entchatmcptoolstate.ChatID(id)).Exec(ctx); err != nil {
+		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat tool state"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}

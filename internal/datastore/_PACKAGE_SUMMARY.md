@@ -112,6 +112,7 @@ A write that links a row to an id from a request checks first that the id is the
   - MCP step-up: `MarkMCPServerNeedsMoreAccess` saves the scopes to ask for with the `needs_more_access` status (and, the first time, the sign-in baseline); `SaveMCPServerOAuthTokens` clears it on a sign-in (`AuthenticatedAt` set), records the scopes that sign-in asked for (`oauth_signin_scopes`), and keeps the status through a token refresh, which carries the old scopes.
     `MarkMCPServerOAuthExpiring` and a transient `MarkMCPServerOAuthRefreshFailure` leave `needs_more_access` alone (a terminal failure still sets `invalid`), so the refresh sweep can't clear it.
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.
+    `DeleteChat` removes them itself, since the table has no foreign key to cascade.
     `RetainChatLoadedTools` prunes every row of a chat to a kept set in one transaction (the checkpoint's unload step), and `ChatToolNamesUsedSince` (`toolcall.go`) lists the tools a chat's messages called since a time.
   - Models: `model.go`.
     `ListModels` is the deployment's own catalog (models with no `connection_id`); `ListModelsForUser` adds the models the user enabled on their own provider connections (ADR 0x027), each with its connection's name (`connection_name`).
