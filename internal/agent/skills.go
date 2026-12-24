@@ -34,6 +34,9 @@ type turnSkills struct {
 	byID    map[uuid.UUID]*models.Ritual
 	// loaded are the skills the agent loaded in this chat, oldest load first.
 	loaded []*models.Ritual
+	// preloaded are the mode's and this message's skills, which stay active whatever the model loads
+	// or unloads. One of them may be loaded too.
+	preloaded []*models.Ritual
 	// active is loaded ∪ the mode's skills ∪ this message's skills, deduplicated and sorted by slug.
 	active []*models.Ritual
 	// usedEarlier marks skills a message of this thread invoked, or the agent loaded before, so the
@@ -79,11 +82,11 @@ func (s *turnSkills) isLoaded(id uuid.UUID) bool {
 	return false
 }
 
-// recomputeActive rebuilds active from loaded plus the preloaded (mode and message) skills.
-func (s *turnSkills) recomputeActive(preloaded []*models.Ritual) {
+// recomputeActive rebuilds active from loaded plus preloaded.
+func (s *turnSkills) recomputeActive() {
 	seen := map[uuid.UUID]struct{}{}
 	var out []*models.Ritual
-	for _, group := range [][]*models.Ritual{s.loaded, preloaded} {
+	for _, group := range [][]*models.Ritual{s.loaded, s.preloaded} {
 		for _, r := range group {
 			if r == nil {
 				continue
@@ -240,8 +243,8 @@ func (a *Agent) prepareTurnSkills(ctx context.Context, userID uuid.UUID, chatCtx
 			}
 		}
 	}
-	preloaded = append(preloaded, chatCtx.activeMoodRituals...)
-	s.recomputeActive(preloaded)
+	s.preloaded = append(preloaded, chatCtx.activeMoodRituals...)
+	s.recomputeActive()
 
 	// Skills a message of this thread invoked.
 	if used, err := a.ds.ListChatMessageRitualIDs(ctx, userID, chatID); err != nil {
@@ -561,7 +564,7 @@ func (a *Agent) loadSkillTool(ctx context.Context, chatCtx *chatContext, input [
 		}
 		s.usedEarlier[r.ID] = struct{}{}
 	}
-	s.recomputeActive(append(a.messageAndMoodSkills(chatCtx), s.active...))
+	s.recomputeActive()
 
 	// Connectors: the loaded skills' connectors join the turn's scope for load_tools.
 	a.refreshMCPScope(ctx, chatCtx)
@@ -628,19 +631,6 @@ func (a *Agent) skillResourcePaths(ctx context.Context, chatCtx *chatContext, r 
 		paths = append(paths, f.Folder+"/"+f.Name)
 	}
 	return paths
-}
-
-// messageAndMoodSkills are the turn's preloaded skills (this message's and the mode's), which stay
-// active whatever the model loads or unloads.
-func (a *Agent) messageAndMoodSkills(chatCtx *chatContext) []*models.Ritual {
-	s := chatCtx.skills
-	var out []*models.Ritual
-	for _, r := range s.active {
-		if !s.isLoaded(r.ID) {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 func loadableSkillSlugs(s *turnSkills) []string {
@@ -834,9 +824,8 @@ func (a *Agent) unloadSkillTool(ctx context.Context, chatCtx *chatContext, input
 			keep = append(keep, r)
 		}
 	}
-	preloaded := a.messageAndMoodSkills(chatCtx)
 	s.loaded = keep
-	s.recomputeActive(preloaded)
+	s.recomputeActive()
 	sort.Strings(res.Unloaded)
 	res.Note = "Unloaded. Their instructions are left out from the next turn; load them again if the task returns to them."
 	return marshalSkillLifecycleResult(res)
