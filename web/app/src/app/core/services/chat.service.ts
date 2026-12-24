@@ -11,7 +11,6 @@ import {
   CreateChatRequest,
   PatchChatContextRequest,
   PatchChatRequest,
-  UpdateChatRequest,
 } from '../models/chat.model';
 import { ChatMessageResponse } from '../models/message.model';
 import { PaginatedResponse } from '../models/common.model';
@@ -215,24 +214,6 @@ export class ChatService {
           }
         }
         this.chatsSubject.next(nextChats);
-
-        // Update active chat if it's the current one
-        const activeChat = this.activeChatSubject.getValue();
-        if (activeChat && activeChat.id === chatId) {
-          this.activeChatSubject.next(updatedChat);
-        }
-      }),
-      catchError(this.handleError),
-    );
-  }
-
-  updateChat(chatId: string, chatData: UpdateChatRequest): Observable<Chat> {
-    return this.http.put<Chat>(`${this.apiUrl}/${chatId}`, chatData).pipe(
-      tap(updatedChat => {
-        // Update in local chat list
-        const currentChats = this.chatsSubject.getValue();
-        const updatedChats = currentChats.map(chat => (chat.id === chatId ? updatedChat : chat));
-        this.chatsSubject.next(updatedChats);
 
         // Update active chat if it's the current one
         const activeChat = this.activeChatSubject.getValue();
