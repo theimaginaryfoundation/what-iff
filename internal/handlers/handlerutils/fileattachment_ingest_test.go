@@ -43,7 +43,10 @@ func (f *fakeRecords) CreateFileAttachment(_ context.Context, _ uuid.UUID, fa mo
 	return &fa, nil
 }
 
-func (f *fakeRecords) DeleteFileAttachment(_ context.Context, _, id uuid.UUID) error {
+func (f *fakeRecords) DeleteFileAttachment(ctx context.Context, _, id uuid.UUID) error {
+	if ctx.Err() != nil {
+		return ctx.Err() // as the database would
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, id)
@@ -67,9 +70,13 @@ type recordingFileStore struct {
 	mu       sync.Mutex
 	uploaded map[string][]byte
 	err      error
+	onUpload func() // called as an upload starts, when set
 }
 
 func (s *recordingFileStore) UploadFile(_ context.Context, key string, content []byte, _ string) error {
+	if s.onUpload != nil {
+		s.onUpload()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
@@ -82,7 +89,12 @@ func (s *recordingFileStore) UploadFile(_ context.Context, key string, content [
 	return nil
 }
 func (s *recordingFileStore) DownloadFile(context.Context, string) ([]byte, error) { return nil, nil }
-func (s *recordingFileStore) DeleteFile(context.Context, string) error             { return nil }
+func (s *recordingFileStore) DeleteFile(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.uploaded, key)
+	return nil
+}
 
 var _ storage.FileStore = (*recordingFileStore)(nil)
 

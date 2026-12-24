@@ -68,10 +68,10 @@ func TestUploadFileAttachmentMetricsCountFailures(t *testing.T) {
 	require.Equal(t, int64(1), uploadCount(tm, t, "other", telemetry.FileUploadFailure))
 
 	// An object store failure after a good upload is also a failed upload.
-	tmp, err := os.CreateTemp(t.TempDir(), "upload-*")
-	require.NoError(t, err)
-	require.NoError(t, tmp.Close())
-	require.Error(t, UploadToS3(context.Background(), failingFileStore{}, "key", tmp.Name(), "text/plain"))
+	attachment, tempPath := prepared(t, "notes.txt", []byte("hi"))
+	_, err = StoreChatAttachment(context.Background(), zap.NewNop(), AttachmentStorage{Records: &fakeRecords{}, Files: failingFileStore{}},
+		uuid.New(), uuid.New(), attachment, tempPath)
+	require.Error(t, err)
 	require.Equal(t, int64(1), uploadCount(tm, t, "text", telemetry.FileUploadFailure))
 	require.Zero(t, tm.CounterValue(t, telemetry.FileUploads.Name, telemetry.AttrOutcome.String(telemetry.FileUploadSuccess)))
 }
