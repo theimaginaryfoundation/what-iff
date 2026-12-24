@@ -15,7 +15,7 @@ import {
   updateSlide,
 } from '../slides/deck-commands';
 import { OoxmlPackage } from '../shared/ooxml';
-import { ChartElement, Deck, ImageElement, ShapeElement, TableElement, blankDeck, emptyTextBody, plainText } from './deck-model';
+import { ChartElement, Deck, ImageElement, Run, ShapeElement, TableElement, blankDeck, emptyTextBody, plainText } from './deck-model';
 import { deckToPptx, normalizePackage } from './pptx-export';
 import { pptxToDeck } from './pptx-import';
 import { htmlToParagraphs, paragraphsToRuns } from './pptx-text';
@@ -410,6 +410,48 @@ describe('pptx patch export', () => {
     expect(changed).not.toContain('ppt/slides/slide2.xml');
     const back = await pptxToDeck(bytes, { id: 'deck', name: 'sample.pptx' }, parse);
     expect(back.deck.slides.map(s => s.notes)).toEqual(['Changed notes', 'New notes\nSecond line']);
+  });
+
+  /** The sample with its first text box's body replaced, and that box edited and saved. */
+  async function saveBody(txBody: string, edit: (runs: Run[]) => Run[], rels = '') {
+    const pkg = await OoxmlPackage.open(await samplePptx());
+    pkg.put('ppt/slides/slide1.xml', (await pkg.text('ppt/slides/slide1.xml'))!.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, txBody));
+    const relsPath = 'ppt/slides/_rels/slide1.xml.rels';
+    pkg.put(relsPath, (await pkg.text(relsPath))!.replace('</Relationships>', `${rels}</Relationships>`));
+    const original = await pkg.save('application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    const { deck } = await pptxToDeck(original, { id: 'deck', name: 'sample.pptx' }, parse);
+    const slide = deck.slides[0];
+    const box = slide.elements[0] as ShapeElement;
+    const [first, ...rest] = box.text!.paragraphs;
+    const text = { ...box.text!, paragraphs: [{ ...first, runs: edit(first.runs) }, ...rest] };
+    const { bytes, report } = await deckToPptx(updateElement(deck, slide.id, box.id, { text }), { original, imported: deck });
+    const back = await pptxToDeck(bytes, { id: 'deck', name: 'sample.pptx' }, parse);
+    const parts = await partsOf(bytes);
+    const xml = /<p:txBody>[\s\S]*?<\/p:txBody>/.exec(parts.get('ppt/slides/slide1.xml')!)![0];
+    return { runs: shapes(back.deck, 0)[0].text!.paragraphs[0].runs, before: first.runs, xml, rels: parts.get(relsPath)!, report };
+  }
+
+  it('turns off formatting that a run inherits, and leaves it off in runs beside the edited one', async () => {
+    const run = (text: string, attrs = '') => `<a:r><a:rPr lang="en-US" sz="1800"${attrs}/><a:t>${text}</a:t></a:r>`;
+    const inherited = '<a:lvl1pPr><a:defRPr b="1" i="1" u="sng" strike="sngStrike" baseline="30000"/></a:lvl1pPr>';
+    const off = ' b="0" i="0" u="none" strike="noStrike" baseline="0"';
+    const body = (runs: string, style = inherited) => `<p:txBody><a:bodyPr/><a:lstStyle>${style}</a:lstStyle><a:p>${runs}</a:p></p:txBody>`;
+    const plain = { bold: undefined, italic: undefined, underline: undefined, strike: undefined, baseline: undefined };
+
+    const all = await saveBody(body(run('Title')), runs => runs.map(r => ({ ...r, ...plain })));
+    expect(all.before[0].bold).toBe(true);
+    expect(all.xml).toContain(`<a:rPr lang="en-US" sz="1800"${off}>`);
+    expect(all.runs[0].bold).toBeUndefined();
+
+    const beside = await saveBody(body(run('Loud ') + run('quiet', off)), ([a, b]) => [{ ...a, text: 'Louder ' }, b]);
+    expect(beside.runs.map(r => [r.text, r.bold])).toEqual([
+      ['Louder ', true],
+      ['quiet', undefined],
+    ]);
+    expect(beside.xml).toContain(`<a:rPr lang="en-US" sz="1800"${off}>`);
+
+    const none = await saveBody(body(run('Plain'), ''), ([a]) => [{ ...a, text: 'Plainer' }]);
+    expect(none.xml).toContain(`<a:rPr lang="en-US" sz="1800">`);
   });
 
   it('keeps animations and custom geometry through an unrelated edit', async () => {

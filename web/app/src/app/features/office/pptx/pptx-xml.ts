@@ -317,6 +317,8 @@ export function patchParagraphs(txBody: Element, paragraphs: Paragraph[], import
     const pPr = paragraphProperties(doc, child(template, A, 'pPr'), para, was, imported !== undefined && i < (imported?.length ?? 0));
     if (pPr) p.appendChild(pPr);
     const templateRuns = template ? children(template, A, 'r') : [];
+    // Runs that look alike are one run in the model, so the state each had is known by paragraph.
+    const wasRuns = imported?.[Math.min(i, oldPs.length - 1)]?.runs ?? [];
     const endRPr = child(template, A, 'endParaRPr');
     para.runs.forEach((run, j) => {
       const base = child(templateRuns[Math.min(j, templateRuns.length - 1)] ?? null, A, 'rPr') ?? endRPr ?? fallbackRPr;
@@ -324,11 +326,11 @@ export function patchParagraphs(txBody: Element, paragraphs: Paragraph[], import
       pieces.forEach((piece, k) => {
         if (k > 0) {
           const br = p.appendChild(doc.createElementNS(A, 'a:br'));
-          br.appendChild(runProperties(doc, base, run, ctx));
+          br.appendChild(runProperties(doc, base, run, wasRuns, ctx));
         }
         if (piece === '' && pieces.length > 1) return;
         const r = p.appendChild(doc.createElementNS(A, 'a:r'));
-        r.appendChild(runProperties(doc, base, run, ctx));
+        r.appendChild(runProperties(doc, base, run, wasRuns, ctx));
         r.appendChild(doc.createElementNS(A, 'a:t')).textContent = xmlSafe(piece);
       });
     });
@@ -393,25 +395,37 @@ function spacing(doc: Document, pPr: Element, name: 'spcBef' | 'spcAft', points:
   pts.setAttribute('val', String(Math.round(points * 100)));
 }
 
-/** Run properties from a template with the model run's formatting set on top. */
-export function runProperties(doc: Document, template: Element | null, run: Run, ctx: SlideWriteContext): Element {
+/** The run properties that are on or off: how the model says so, and the values the file uses. */
+const TOGGLES: { name: string; isOn: (run: Run) => boolean; on: (run: Run) => string; off: string }[] = [
+  { name: 'b', isOn: run => !!run.bold, on: () => '1', off: '0' },
+  { name: 'i', isOn: run => !!run.italic, on: () => '1', off: '0' },
+  { name: 'u', isOn: run => !!run.underline, on: () => 'sng', off: 'none' },
+  { name: 'strike', isOn: run => !!run.strike, on: () => 'sngStrike', off: 'noStrike' },
+  { name: 'baseline', isOn: run => !!run.baseline, on: run => (run.baseline === 'super' ? '30000' : '-25000'), off: '0' },
+];
+
+/**
+ * Run properties from a template with the model run's formatting set on top. An absent property is
+ * inherited from the placeholder or master, so one that is off says so where the template did or
+ * where the paragraph had it on (`wasRuns`, as imported).
+ */
+function runProperties(doc: Document, template: Element | null, run: Run, wasRuns: Run[], ctx: SlideWriteContext): Element {
   const rPr = template ? (template.cloneNode(true) as Element) : doc.createElementNS(A, 'a:rPr');
   if (rPr.localName !== 'rPr') {
     // An endParaRPr template becomes a run's rPr.
     const fresh = doc.createElementNS(A, 'a:rPr');
     for (const a of Array.from(rPr.attributes)) fresh.setAttribute(a.name, a.value);
     for (const k of Array.from(rPr.childNodes)) fresh.appendChild(k.cloneNode(true));
-    return runProperties(doc, fresh, run, ctx);
+    return runProperties(doc, fresh, run, wasRuns, ctx);
   }
   if (!rPr.hasAttribute('lang')) rPr.setAttribute('lang', 'en-US');
   rPr.removeAttribute('dirty');
   rPr.removeAttribute('err');
-  setOrRemove(rPr, 'b', run.bold ? '1' : null);
-  setOrRemove(rPr, 'i', run.italic ? '1' : null);
-  setOrRemove(rPr, 'u', run.underline ? 'sng' : null);
-  setOrRemove(rPr, 'strike', run.strike ? 'sngStrike' : null);
+  for (const { name, isOn, on, off } of TOGGLES) {
+    if (isOn(run)) rPr.setAttribute(name, on(run));
+    else if (rPr.hasAttribute(name) || wasRuns.some(isOn)) rPr.setAttribute(name, off);
+  }
   setOrRemove(rPr, 'sz', run.fontSize ? Math.round(run.fontSize * 100) : null);
-  setOrRemove(rPr, 'baseline', run.baseline === 'super' ? '30000' : run.baseline === 'sub' ? '-25000' : null);
   if (run.color) {
     removeChildren(rPr, FILLS);
     rPr.appendChild(solidFill(doc, run.color));
