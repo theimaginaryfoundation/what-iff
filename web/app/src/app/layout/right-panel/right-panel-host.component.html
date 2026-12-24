@@ -1,8 +1,30 @@
-@if (workspace.dockedOpen()) {
+@if (workspace.dockedOpen() || browser.dockedOpen()) {
   <div class="app-right-panel app-right-panel--workspace">
-    @defer (on immediate) {
-      <app-file-workspace-panel />
-    }
+    <div class="app-right-panel__stack">
+      @if (browser.sharesColumn()) {
+        <div class="app-right-panel__switch" role="group" aria-label="Show beside the thread">
+          <button type="button" [attr.aria-pressed]="!browser.inFront()" (click)="browser.showFile()">
+            {{ workspace.file()?.name ?? "File" }}
+          </button>
+          <button type="button" [attr.aria-pressed]="browser.inFront()" (click)="browser.show()">Browser</button>
+        </div>
+      }
+      @if (workspace.dockedOpen()) {
+        <!-- Kept while the browser is in front, so an editor keeps its unsaved changes. -->
+        <div class="app-right-panel__pane" [hidden]="browser.inFront()">
+          @defer (on immediate) {
+            <app-file-workspace-panel />
+          }
+        </div>
+      }
+      @if (browser.inFront()) {
+        <div class="app-right-panel__pane">
+          @defer (on immediate) {
+            <app-browser-panel />
+          }
+        </div>
+      }
+    </div>
     @if (visible()) {
       <aside class="app-right-panel__flyout" aria-label="Context panel">
         <app-context-panel />

@@ -282,6 +282,12 @@
   color: var(--color-accent);
 }
 
+// A browser is open in this thread.
+.chat-page__close--on {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
 .chat-page__context-toggle {
   display: none;
 }

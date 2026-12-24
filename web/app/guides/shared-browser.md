@@ -30,6 +30,9 @@ There are two ways in:
 - **Ask.** Name the errand, and your personality opens the browser when it needs one. On a large screen it appears beside the thread. On a phone or tablet it would cover the thread, so you'll see "A browser is open in this thread." above your message box instead. Select **Show browser** to look.
 - **Open it yourself.** Select the globe button at the top of the thread, then type an address or a search.
 
+![A thread titled Friday dinner on the left, where Vix has picked a 19:00 table and asks whether to request the booking. On the right, the Browser pane shows a restaurant's booking form with 19:00 selected](images/shared-browser/beside-the-thread@2x.png)
+*Vix picked a time and stopped before sending. The line at the bottom says what it did last.*
+
 You get the usual controls: back, forward, reload, an address bar, and tabs once there's more than one. Drag the pane's edge to resize it, or use **Expand the browser** to give it the whole window.
 
 The ✕ only hides the pane. The browser stays open, and the globe button brings it back. **Close browser** really closes it.
@@ -41,6 +44,9 @@ Each thread has its own browser, and you can have two open at once.
 You can both use the page at the same time. The line at the bottom says what your personality did last, and a pointer shows where it clicked.
 
 When you want the page to yourself, select **Take over**. Until you select **Give back**, your personality can't act in the browser *or see it*.
+
+![The bar at the bottom of the browser, reading You're in control, Vix can't see or use this until you give it back, with a Give back button](images/shared-browser/take-over@2x.png)
+*While you're in control, your personality can't look.*
 
 Sometimes it asks you to take a turn, because a site wants a sign-in, a payment or proof that you're human. A card titled **Your turn in the browser** says what it needs. Do the step in the browser, then select **Give back** in the pane, or answer **Done** on the card. If you'd rather not, choose **Not now**.
 

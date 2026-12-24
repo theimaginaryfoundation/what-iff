@@ -127,6 +127,8 @@ interface AssistantVisual {
       .message-list__lane {
         display: grid;
         gap: 1rem;
+        /* One long tool-call line must not widen the whole column. */
+        grid-template-columns: minmax(0, 1fr);
         margin-inline: auto;
         max-width: min(100%, 120rem);
         min-width: 0;

@@ -219,3 +219,26 @@ func TestTicketWorksOnce(t *testing.T) {
 	_, err = r.service.Redeem(ctx, ticket)
 	require.ErrorIs(t, err, ErrNotOpen)
 }
+
+// A page's message box blocks its page. If the view that was showing it goes away, the page must not
+// stay blocked: it is answered no, and the next view works.
+func TestLive_AMessageBoxEndsWithTheView(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.open("/")
+	r.approveSite()
+	v := r.view()
+	v.send(map[string]any{"type": "resize", "width": 900, "height": 700})
+	v.state("the shop", func(m map[string]any) bool { return m["title"] == "Shop" })
+	s, err := r.service.Get(context.Background(), r.user, r.chat)
+	require.NoError(t, err)
+	p, err := r.service.connect(context.Background(), s)
+	require.NoError(t, err)
+	require.NoError(t, p.eval(context.Background(), `(() => { setTimeout(() => { document.title = confirm("Still there?") ? "yes" : "no" }, 300) })()`, nil))
+	p.Close()
+	v.until("the question", func(m map[string]any) bool { return m["type"] == "dialog" })
+	_ = v.ws.Close()
+
+	r.view().state("the page, answered no", func(m map[string]any) bool { return m["title"] == "no" })
+	assert.Contains(t, r.must(Action{Kind: "read"}), "Title: no")
+}

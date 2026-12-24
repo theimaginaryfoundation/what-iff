@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/browser/cdp"
@@ -54,6 +55,8 @@ type Page struct {
 
 	mu      sync.Mutex
 	dialogs []string
+	// dialogOpen is whether the page is blocked by a message box this connection was told of.
+	dialogOpen atomic.Bool
 }
 
 // attach connects to the tab in front.
@@ -65,6 +68,13 @@ func attach(ctx context.Context, conn *cdp.Conn, r Remote) (*Page, error) {
 		return nil, err
 	}
 	p := &Page{conn: conn, remote: r, sessionID: attached.SessionID}
+	conn.OnEvent(func(e cdp.Event) {
+		if e.SessionID == p.sessionID && e.Method == "Page.javascriptDialogOpening" {
+			p.dialogOpen.Store(true)
+		} else if e.SessionID == p.sessionID && e.Method == "Page.javascriptDialogClosed" {
+			p.dialogOpen.Store(false)
+		}
+	})
 	// The setting lasts as long as the connection that made it, so every one makes it.
 	deny := map[string]any{"behavior": "deny"}
 	if r.ContextID != "" {
@@ -83,8 +93,16 @@ func (p *Page) call(ctx context.Context, method string, params, out any) error {
 // post sends a command without waiting for it (cdp.Conn.Post).
 func (p *Page) post(method string, params any) error { return p.conn.Post(p.sessionID, method, params) }
 
-// Close ends the connection, not the tab.
-func (p *Page) Close() { p.conn.Close() }
+// Close ends the connection, not the tab. A message box still open is answered no first: only a
+// connection that saw it open can answer it, so the page would stay blocked for whoever comes next.
+func (p *Page) Close() {
+	if p.dialogOpen.Load() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = p.call(ctx, "Page.handleJavaScriptDialog", map[string]any{"accept": false}, nil)
+	}
+	p.conn.Close()
+}
 
 // answerDialogs keeps a page's alert or question from blocking the agent's action: an alert is
 // acknowledged, a question is answered no, and both are reported with the action's result.

@@ -82,6 +82,8 @@ import { ThreadListService } from '../../core/services/thread-list.service';
 import { ThreadListPanelComponent } from './components/thread-list-panel/thread-list-panel.component';
 import { ContextPanelService, ContextPanelTab } from './services/context-panel.service';
 import { ThreadSandboxService } from './services/thread-sandbox.service';
+import { BrowserChatBarComponent } from '../browser/browser-chat-bar.component';
+import { BrowserPaneService } from '../browser/browser-pane.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ScratchpadService } from './services/scratchpad.service';
 import { ContextPanelToggleComponent } from './components/context-panel/context-panel-toggle.component';
@@ -93,6 +95,7 @@ import {
   ChevDownIconComponent,
   EditIconComponent,
   FileIconComponent,
+  GlobeIconComponent,
   LayersIconComponent,
   NoteIconComponent,
   ShieldIconComponent,
@@ -124,6 +127,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
   standalone: true,
   imports: [
     AgentPromptCardComponent,
+    BrowserChatBarComponent,
     CommonModule,
     BackgroundNoticesComponent,
     ChatSendOutletComponent,
@@ -148,6 +152,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     ChevDownIconComponent,
     EditIconComponent,
     FileIconComponent,
+    GlobeIconComponent,
     LayersIconComponent,
     FileIconComponent,
     NoteIconComponent,
@@ -399,6 +404,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   };
   private readonly activeHotkeyListeners = new Map<string, (event: KeyboardEvent) => void>();
   readonly workspace = inject(FileWorkspaceService);
+  readonly browser = inject(BrowserPaneService);
   /** The composer's Sketch page is open (ADR 0x047 §7). */
   readonly sketchOpen = signal(false);
   private readonly composer = viewChild(ChatComposerComponent);
