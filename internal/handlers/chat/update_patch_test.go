@@ -926,6 +926,66 @@ func TestPatchChat_PersonalityChangeResetsPinnedMood(t *testing.T) {
 	}
 }
 
+// PUT cannot name a mood, so a personality change must drop the pinned one for it too.
+func TestUpdateChat_PersonalityChangeResetsPinnedMood(t *testing.T) {
+	t.Parallel()
+
+	chatID := uuid.New()
+	newPersonalityID, pinnedMoodID := uuid.New(), uuid.New()
+	var saved models.Chat
+	h := NewHandler(&fakeStore{
+		getChatFn: func(_ context.Context, _, id uuid.UUID) (*models.Chat, error) {
+			return &models.Chat{ID: id, Name: "before", PersonalityID: uuid.New(), ActiveMoodID: &pinnedMoodID}, nil
+		},
+		updateChatFn: func(_ context.Context, _ uuid.UUID, chat models.Chat) (*models.Chat, error) {
+			saved = chat
+			return &chat, nil
+		},
+	}, zap.NewNop(), nil, HandlerConfig{})
+
+	rr := serveChatUpdate(h, http.MethodPut, chatID, `{"name":"after","personality_id":"`+newPersonalityID.String()+`"}`)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d body=%s", rr.Code, rr.Body.String())
+	}
+	if saved.PersonalityID != newPersonalityID || saved.ActiveMoodID != nil || !saved.IsAutoMood {
+		t.Fatalf("expected the new personality with an automatic mood, got %+v", saved)
+	}
+}
+
+func TestChatUpdate_UnavailableModelIsBadRequest(t *testing.T) {
+	t.Parallel()
+
+	h := NewHandler(&fakeStore{
+		getChatFn: func(_ context.Context, _, id uuid.UUID) (*models.Chat, error) {
+			return &models.Chat{ID: id, Name: "before"}, nil
+		},
+		updateChatFn: func(context.Context, uuid.UUID, models.Chat) (*models.Chat, error) {
+			return nil, datastore.ErrModelNotFound
+		},
+	}, zap.NewNop(), nil, HandlerConfig{})
+
+	for _, method := range []string{http.MethodPut, http.MethodPatch} {
+		rr := serveChatUpdate(h, method, uuid.New(), `{"name":"after","model_id":"`+uuid.NewString()+`"}`)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "model is not available") {
+			t.Fatalf("%s: expected a 400 naming the model, got %d body=%s", method, rr.Code, rr.Body.String())
+		}
+	}
+}
+
+func serveChatUpdate(h *Handler, method string, chatID uuid.UUID, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "/api/chat/"+chatID.String(), strings.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+	req = mux.SetURLVars(req, map[string]string{"id": chatID.String()})
+	rr := httptest.NewRecorder()
+	if method == http.MethodPut {
+		h.UpdateChat(rr, req)
+	} else {
+		h.PatchChat(rr, req)
+	}
+	return rr
+}
+
 func TestPatchChat_PersonalityChangeKeepsExplicitMood(t *testing.T) {
 	t.Parallel()
 

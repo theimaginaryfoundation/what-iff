@@ -538,93 +538,24 @@ func (h *Handler) UpdateChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate required fields
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
+	// PUT is a patch whose name is required.
+	if strings.TrimSpace(req.Name) == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Chat name is required", nil)
 		return
 	}
-
-	// Load existing chat so omitted fields don't get reset by JSON default values.
-	existing, err := h.ds.GetChat(r.Context(), userID, chatID)
-	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
-		return
-	} else if err != nil {
-		h.logger.Error("failed to get chat for update",
-			zap.String("user_id", userID.String()),
-			zap.String("chat_id", chatID.String()),
-			zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update chat", err)
-		return
-	}
-
-	updated := *existing
-	updated.ID = chatID
-	updated.Name = name
-	updated.LastMessageTime = req.LastMessageTime
-	if req.ModelID != nil {
-		updated.ModelID = *req.ModelID
-	}
-	if req.PersonalityID != nil {
-		updated.PersonalityID = *req.PersonalityID
-	}
-	if req.DisabledTools != nil {
-		updated.DisabledTools = *req.DisabledTools
-	}
-	if req.Tags != nil {
-		normalizedTags, err := modeltypes.NormalizeAndValidateChatTags(*req.Tags)
-		if err != nil {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-			return
-		}
-		updated.Tags = normalizedTags
-	}
-	if req.IsFavorite != nil {
-		updated.IsFavorite = req.IsFavorite
-	} else {
-		// Shallow copy of *existing aliases IsFavorite; nil means "omit" for datastore.
-		updated.IsFavorite = nil
-	}
-	if req.ContextScope != nil {
-		if !h.applyContextScopeChange(w, existing, &updated, *req.ContextScope) {
-			return
-		}
-	}
-	if !h.applyTurnSettingChanges(w, &updated, req.ReasoningEffort, req.AgentLoop) {
-		return
-	}
-	if !h.applyContextDepthChange(w, &updated, req.ContextDepth) {
-		return
-	}
-
-	// Update chat
-	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
-	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
-		return
-	} else if err == datastore.ErrPersonalityNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
-		return
-	} else if err == datastore.ErrMoodNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid mood for chat personality", err)
-		return
-	} else if err == datastore.ErrFavoriteLimitExceeded {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "You can only favorite up to 10 chats", err)
-		return
-	} else if err == datastore.ErrExperimentalModelNotAllowed {
-		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Experimental models are not enabled for this account", err)
-		return
-	} else if err != nil {
-		h.logger.Error("failed to update chat",
-			zap.String("user_id", userID.String()),
-			zap.String("chat_id", chatID.String()),
-			zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update chat", err)
-		return
-	}
-
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, chat)
+	h.saveChatPatch(w, r, userID, chatID, chatPatchRequest{
+		Name:            &req.Name,
+		LastMessageTime: req.LastMessageTime,
+		ModelID:         req.ModelID,
+		PersonalityID:   req.PersonalityID,
+		DisabledTools:   req.DisabledTools,
+		Tags:            req.Tags,
+		IsFavorite:      req.IsFavorite,
+		ContextScope:    req.ContextScope,
+		ReasoningEffort: req.ReasoningEffort,
+		AgentLoop:       req.AgentLoop,
+		ContextDepth:    req.ContextDepth,
+	})
 }
 
 // PatchChat partially updates an existing chat.
@@ -658,18 +589,24 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Must include at least one field to patch.
-	if req.Name == nil && req.LastMessageTime == nil && req.ModelID == nil && req.PersonalityID == nil && req.DisabledTools == nil && req.Tags == nil && req.IsFavorite == nil && req.ActiveMoodID == nil && req.IsAutoMood == nil && !req.ClearActiveMood && req.Archived == nil && req.ContextScope == nil && req.ReasoningEffort == nil && req.AgentLoop == nil && req.ContextDepth == nil {
+	if req == (chatPatchRequest{}) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "No fields to update", nil)
 		return
 	}
 
+	h.saveChatPatch(w, r, userID, chatID, req)
+}
+
+// saveChatPatch applies the sent fields of req to the stored chat, saves it and writes the
+// response, for both PUT and PATCH.
+func (h *Handler) saveChatPatch(w http.ResponseWriter, r *http.Request, userID, chatID uuid.UUID, req chatPatchRequest) {
 	// Load existing chat so omitted fields don't get reset.
 	existing, err := h.ds.GetChat(r.Context(), userID, chatID)
 	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
 		return
 	} else if err != nil {
-		h.logger.Error("failed to get chat for patch",
+		h.logger.Error("failed to get chat for update",
 			zap.String("user_id", userID.String()),
 			zap.String("chat_id", chatID.String()),
 			zap.Error(err))
@@ -677,21 +614,60 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	updated, ok := h.applyChatPatch(w, existing, req)
+	if !ok {
+		return
+	}
+
+	// Update chat
+	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
+	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
+		return
+	} else if err == datastore.ErrPersonalityNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
+		return
+	} else if err == datastore.ErrModelNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That model is not available", err)
+		return
+	} else if err == datastore.ErrMoodNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid mood for chat personality", err)
+		return
+	} else if err == datastore.ErrFavoriteLimitExceeded {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "You can only favorite up to 10 chats", err)
+		return
+	} else if err == datastore.ErrExperimentalModelNotAllowed {
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Experimental models are not enabled for this account", err)
+		return
+	} else if err != nil {
+		h.logger.Error("failed to update chat",
+			zap.String("user_id", userID.String()),
+			zap.String("chat_id", chatID.String()),
+			zap.Error(err))
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update chat", err)
+		return
+	}
+
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, chat)
+}
+
+// applyChatPatch returns a copy of existing with the sent fields of req applied. When it returns
+// false the response has been written.
+func (h *Handler) applyChatPatch(w http.ResponseWriter, existing *models.Chat, req chatPatchRequest) (models.Chat, bool) {
 	updated := *existing
-	updated.ID = chatID
 
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Chat name is required", nil)
-			return
+			return updated, false
 		}
 		updated.Name = name
 	}
 
-	if req.LastMessageTime != nil {
-		updated.LastMessageTime = req.LastMessageTime
-	}
+	// Nil means "omitted" to the datastore: writing the loaded time back would undo the one a turn
+	// running meanwhile has just stored.
+	updated.LastMessageTime = req.LastMessageTime
 
 	if req.ModelID != nil {
 		updated.ModelID = *req.ModelID
@@ -710,15 +686,12 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 		normalizedTags, err := modeltypes.NormalizeAndValidateChatTags(*req.Tags)
 		if err != nil {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-			return
+			return updated, false
 		}
 		updated.Tags = normalizedTags
 	}
-	if req.IsFavorite != nil {
-		updated.IsFavorite = req.IsFavorite
-	} else {
-		updated.IsFavorite = nil
-	}
+	// Nil means "omitted" to the datastore, which then skips the favorite limit check.
+	updated.IsFavorite = req.IsFavorite
 
 	if req.ClearActiveMood {
 		updated.ActiveMoodID = nil
@@ -741,42 +714,17 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ContextScope != nil {
 		if !h.applyContextScopeChange(w, existing, &updated, *req.ContextScope) {
-			return
+			return updated, false
 		}
 	}
 	if !h.applyTurnSettingChanges(w, &updated, req.ReasoningEffort, req.AgentLoop) {
-		return
+		return updated, false
 	}
 	if !h.applyContextDepthChange(w, &updated, req.ContextDepth) {
-		return
+		return updated, false
 	}
 
-	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
-	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
-		return
-	} else if err == datastore.ErrPersonalityNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
-		return
-	} else if err == datastore.ErrMoodNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid mood for chat personality", err)
-		return
-	} else if err == datastore.ErrFavoriteLimitExceeded {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "You can only favorite up to 10 chats", err)
-		return
-	} else if err == datastore.ErrExperimentalModelNotAllowed {
-		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Experimental models are not enabled for this account", err)
-		return
-	} else if err != nil {
-		h.logger.Error("failed to patch chat",
-			zap.String("user_id", userID.String()),
-			zap.String("chat_id", chatID.String()),
-			zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update chat", err)
-		return
-	}
-
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, chat)
+	return updated, true
 }
 
 // startRehydrationIfNeeded starts the one-time summary for an unarchived imported thread that has
