@@ -23,17 +23,16 @@ const (
 // them with the message. Files that cannot be added (deleted, hidden by the workspace's plan,
 // a type the app does not take, too large, too many, a failed download) are named in notes
 // for the persona to pass on, rather than dropped silently. room is how many more files the
-// turn takes (a batched turn shares MaxInboundAttachments across its mentions).
-func (s *Service) ingestInbound(ctx context.Context, app models.SlackAppCredentials, chatID uuid.UUID, m Message, room int) (atts []*models.FileAttachment, notes []string) {
+// turn may try (a batched turn shares MaxInboundAttachments across its mentions), and tried how
+// many of those this message used: a failed download counts, so failures cannot hold the thread's
+// queue one download after another.
+func (s *Service) ingestInbound(ctx context.Context, app models.SlackAppCredentials, chatID uuid.UUID, m Message, room int) (atts []*models.FileAttachment, tried int, notes []string) {
 	if len(m.Files) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if s.Ingest == nil {
-		return nil, []string{fmt.Sprintf("[%d file(s) posted with this message could not be added here]", len(m.Files))}
+		return nil, 0, []string{fmt.Sprintf("[%d file(s) posted with this message could not be added here]", len(m.Files))}
 	}
-	// The cap is on downloads tried, not files added, so failures cannot hold the thread's
-	// queue one download after another.
-	tried := 0
 	for i, f := range m.Files {
 		name := f.Name
 		if name == "" {
@@ -87,5 +86,5 @@ func (s *Service) ingestInbound(ctx context.Context, app models.SlackAppCredenti
 			skip("it could not be saved")
 		}
 	}
-	return atts, notes
+	return atts, tried, notes
 }

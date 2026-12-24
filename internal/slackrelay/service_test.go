@@ -273,9 +273,14 @@ type fakeSlack struct {
 	posts     []post
 	reactions []string // "+eyes@ts", "-eyes@ts"
 	uploads   []upload
-	users     map[string]User
-	parents   map[string]Message
-	files     map[string][]byte
+	downloads int   // calls of Download
+	lookupErr error // fails UserInfo
+	// uploadErrs and shareErrs fail the next uploads and shares; shares counts the latter's calls.
+	uploadErrs, shareErrs []error
+	shares                int
+	users                 map[string]User
+	parents               map[string]Message
+	files                 map[string][]byte
 	// errs is returned by PostMessage, one per call, before it succeeds.
 	errs []error
 	// accepted, with errs, is an answer lost on the way back: the message is posted all the same.
@@ -355,6 +360,7 @@ func (s *fakeSlack) ThreadParent(_ context.Context, _, _, threadTS string) (*Mes
 func (s *fakeSlack) Download(_ context.Context, _, rawURL string, _ int64) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.downloads++
 	if d, ok := s.files[rawURL]; ok {
 		return d, nil
 	}
@@ -999,4 +1005,23 @@ func TestFilesPostedWithAMention(t *testing.T) {
 	prompt := h.turns.prompt(0)
 	assert.Contains(t, prompt, `[File "gone.png" was not added: it was deleted]`)
 	assert.Contains(t, prompt, `[File "huge.mov" was not added: too large]`)
+}
+
+// The cap is on downloads tried, over all the mentions of a turn: failures would otherwise hold
+// the thread's queue one download after another.
+func TestFailedFilesCountTowardsTheCap(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Ingest = &fakeIngest{}
+	work := func(n int) inboundWork {
+		m := h.msg("UALICE", "<@UVIX> look")
+		for i := range n {
+			m.Files = append(m.Files, File{ID: fmt.Sprint(i), Name: "gone.png", URLPrivateDownload: "https://files.slack.com/gone.png"})
+		}
+		return inboundWork{target: h.store.target, msg: m}
+	}
+	h.svc.defaults()
+
+	h.svc.runInbound(h.ctx, []inboundWork{work(3), work(20)})
+
+	assert.Equal(t, MaxInboundAttachments, h.slack.downloads)
 }

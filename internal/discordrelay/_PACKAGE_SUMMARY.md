@@ -42,6 +42,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   A tag added by an edit goes without the copy overheard before it, which would be recorded in its place.
   Where the binding has `answer_name`, naming the bot counts as tagging it in both (`Service.trigger`, which `HandleInbound` uses too).
 - **Attachments in (`attachments_in.go`):** fetches files posted with a tag (a batched turn shares one per-message budget) from Discord's CDN only (`CDNFetcher`: HTTPS, an allow-listed host, public addresses checked after DNS on every connection) and saves them through `plugins.AttachmentIngester`.
+  The budget counts downloads tried, so failures cannot hold a thread's queue.
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
   Whoever creates the outbound link sends the reply (`StartOutboundDiscordLink` is the claim), and every part carries the same `nonce` on each attempt with `enforce_nonce` (`postNonce`), so a part whose answer was lost is not posted twice.
   A failed post that certainly left nothing in Discord (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed (`relaykit.Unconfirmed`).

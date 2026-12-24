@@ -127,9 +127,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			if addressed(tags[i].reason) != toPersona || s.edits.dropped(bot.ID, tags[i].msg.ID) {
 				continue // the other pass's, or deleted or untagged meanwhile: its files are not saved (seal drops it)
 			}
-			atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
+			atts, tried, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
 			files[i] = ingested{attachments: atts, notes: notes}
-			room -= len(atts)
+			room -= tried
 		}
 	}
 	// Then the tags as they now read and the chat's waiting notes, in one step (edits.go): from

@@ -140,6 +140,7 @@ func (s *Service) buildTurn(ctx context.Context, t models.SlackBindingTarget, me
 		lines       []string
 		attachments []*models.FileAttachment
 		quotedRoots = map[string]bool{}
+		room        = MaxInboundAttachments
 	)
 	for _, m := range mentions {
 		quoteAuthor, quote := "", ""
@@ -147,7 +148,8 @@ func (s *Service) buildTurn(ctx context.Context, t models.SlackBindingTarget, me
 			quotedRoots[root] = true
 			quoteAuthor, quote = s.quoted(ctx, app, m.w.msg, names)
 		}
-		atts, notes := s.ingestInbound(ctx, app, b.ChatID, m.w.msg, MaxInboundAttachments-len(attachments))
+		atts, tried, notes := s.ingestInbound(ctx, app, b.ChatID, m.w.msg, room)
+		room -= tried
 		attachments = append(attachments, atts...)
 		line := PromptText(PlainText(m.w.msg.Text, app.BotUserID, names), m.author, b.ChannelName, quoteAuthor, quote)
 		if len(notes) > 0 {

@@ -735,6 +735,27 @@ func TestInboundFilesAreCappedOnAttempts(t *testing.T) {
 	assert.Contains(t, prompt, fmt.Sprintf("[%d more file(s) were not added", 500-MaxInboundAttachments))
 }
 
+func TestFilesTriedForOneMentionCountForTheNext(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Ingest = unsupported{}
+	work := func(id string, n int) inboundWork {
+		ev := nostr.Event{Kind: KindStreamMessage, CreatedAt: time.Now().Unix(), Content: "@vix look " + id,
+			Tags: nostr.Tags{{"h", "chan-1"}, {"p", h.agent.PublicKey()}}}
+		for i := range n {
+			ev.Tags = append(ev.Tags, []string{"imeta", fmt.Sprintf("url https://acme.example/media/%s-%d.bin", id, i), "m application/octet-stream"})
+		}
+		require.NoError(t, ev.Sign(h.alice))
+		return inboundWork{target: h.store.target, ev: ev}
+	}
+	h.svc.defaults()
+
+	h.svc.runInbound(h.ctx, []inboundWork{work("one", 3), work("two", 3)})
+
+	h.relay.mu.Lock()
+	defer h.relay.mu.Unlock()
+	assert.Equal(t, MaxInboundAttachments, h.relay.fetches)
+}
+
 type fileReader map[string][]byte
 
 func (f fileReader) DownloadFile(_ context.Context, key string) ([]byte, error) { return f[key], nil }
