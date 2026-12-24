@@ -4,9 +4,7 @@ import {
   Observable,
   BehaviorSubject,
   throwError,
-  timer,
   switchMap,
-  takeWhile,
   distinctUntilChanged,
   tap,
   map,
@@ -15,12 +13,11 @@ import {
   firstValueFrom,
 } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { Job, JobStatus } from '../models/job.model';
+import { Job } from '../models/job.model';
 import { JobService } from './job.service';
 import { apiErrorMessage } from '../utils/api-error.helpers';
+import { isTerminalJobStatus, pollJobUntilTerminal } from '../utils/poll-job';
 import { ActivePersonalityMediaJob, PersonalityMediaJobConflict, PersonalityMediaJobResponse } from '../models/personality-media-job.model';
-
-const TERMINAL: JobStatus[] = ['complete', 'failed'];
 
 @Injectable({ providedIn: 'root' })
 export class PersonalityMediaJobService {
@@ -98,15 +95,14 @@ export class PersonalityMediaJobService {
     );
   }
 
+  /** Follows a job to its end; `cancelled` ends it as `failed` does. */
   pollUntilTerminal(jobId: string, pollingInterval = 2000): Observable<Job> {
-    return timer(0, pollingInterval).pipe(
-      switchMap(() => this.jobService.getJob(jobId)),
+    return pollJobUntilTerminal(() => this.jobService.getJob(jobId), pollingInterval).pipe(
       distinctUntilChanged(
         (a, b) => a.status === b.status && (a.result_id ?? '') === (b.result_id ?? '') && (a.error ?? '') === (b.error ?? ''),
       ),
-      takeWhile(job => !TERMINAL.includes(job.status), true),
       switchMap(job => {
-        if (!TERMINAL.includes(job.status)) {
+        if (!isTerminalJobStatus(job.status)) {
           return of(job);
         }
         return this.refreshActiveJob().pipe(

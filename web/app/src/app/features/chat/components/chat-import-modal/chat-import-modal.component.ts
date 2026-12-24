@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, effect, inject, input, output, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { EmptyError, Subject, firstValueFrom, forkJoin, timer } from 'rxjs';
-import { switchMap, takeUntil } from 'rxjs/operators';
+import { EmptyError, Subject, firstValueFrom, forkJoin, lastValueFrom } from 'rxjs';
+import { switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { ChatService } from '../../../../core/services/chat.service';
 import { JobService } from '../../../../core/services/job.service';
+import { pollJobUntilTerminal } from '../../../../core/utils/poll-job';
 import { Chat } from '../../../../core/models/chat.model';
 import { ChatImportProgress, Job } from '../../../../core/models/job.model';
 import { ModalComponent } from '../../../../shared/ui/modal/modal.component';
@@ -662,7 +663,7 @@ export class ChatImportModalComponent implements OnInit {
           aggTotal,
           importRunID,
         );
-        if (finalJob.status === 'failed') {
+        if (finalJob.status === 'failed' || finalJob.status === 'cancelled') {
           this.errorMsg.set(finalJob.error || 'The import job failed.');
           this.stage.set('error');
           return;
@@ -713,33 +714,26 @@ export class ChatImportModalComponent implements OnInit {
   ): Promise<{ finalJob: Job; lastImported: number; lastSkipped: number }> {
     let lastImported = 0;
     let lastSkipped = 0;
-    for (;;) {
-      if (importRunID !== this.importRunID) {
-        throw new EmptyError();
-      }
-      const job = await firstValueFrom(this.jobService.getJob(jobId));
-      if (importRunID !== this.importRunID) {
-        throw new EmptyError();
-      }
-
+    const showProgress = (job: Job) => {
       const chunkProgress = this.parseProgress(job);
-      if (chunkProgress) {
-        lastImported = chunkProgress.imported;
-        lastSkipped = chunkProgress.skipped;
-        this.progress.set({
-          ...chunkProgress,
-          imported: aggImported + chunkProgress.imported,
-          skipped: aggSkipped + chunkProgress.skipped,
-          total: aggTotal > 0 ? aggTotal : aggImported + aggSkipped + chunkProgress.imported + chunkProgress.skipped,
-        });
-      }
-
-      if (job.status === 'complete' || job.status === 'failed') {
-        return { finalJob: job, lastImported, lastSkipped };
-      }
-
-      await firstValueFrom(timer(1500));
+      if (!chunkProgress) return;
+      lastImported = chunkProgress.imported;
+      lastSkipped = chunkProgress.skipped;
+      this.progress.set({
+        ...chunkProgress,
+        imported: aggImported + chunkProgress.imported,
+        skipped: aggSkipped + chunkProgress.skipped,
+        total: aggTotal > 0 ? aggTotal : aggImported + aggSkipped + chunkProgress.imported + chunkProgress.skipped,
+      });
+    };
+    const finalJob = await lastValueFrom(
+      pollJobUntilTerminal(() => this.jobService.getJob(jobId), 1500).pipe(takeUntil(this.importAbort$), tap(showProgress)),
+    );
+    // Closing the modal ends the polling early, with whatever the job was doing then.
+    if (importRunID !== this.importRunID) {
+      throw new EmptyError();
     }
+    return { finalJob, lastImported, lastSkipped };
   }
 
   private parseProgress(job: Job): ChatImportProgress | null {
