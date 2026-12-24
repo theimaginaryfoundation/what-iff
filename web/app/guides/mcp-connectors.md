@@ -127,7 +127,7 @@ Here's where each value comes from:
 2. Find it in your connector list and select **Authenticate**. WhatIff takes you to the service's sign-in page.
 3. Sign in and approve access. You'll land back on **Tools** with a confirmation message if authentication succeeds. WhatIff automatically lists the connector's available tools; the status and tool count update when that check finishes.
 
-**Who can finish a sign-in?** Only the WhatIff account that started it. After you approve, the service sends you back to WhatIff, which checks that you're signed in with that same account before it connects anything. If you're asked to sign in to WhatIff at that point (it can happen when you started from the mobile app and approved in your phone's browser), use the account you started from, within ten minutes. Never approve access from a sign-in link somebody else sent you.
+**Who can finish a sign-in?** Only the WhatIff account that started it. After you approve, the service sends you back to WhatIff, which checks that you're signed in with that same account before it connects anything. If you're asked to sign in to WhatIff at that point (it can happen when you started from the mobile app and approved in your phone's browser), use the account you started from, within ten minutes. If WhatIff says the sign-in isn't confirmed yet, for example because your connection dropped, select **Try again**. Never approve access from a sign-in link somebody else sent you.
 
 From here, WhatIff keeps you signed in by renewing access quietly in the background, as long as the service supports it (it needs to issue a refresh token). If renewal ever stops working, the connector's button changes to **Reauthenticate**; select it to sign in again, and you're back in business.
 

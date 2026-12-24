@@ -75,10 +75,23 @@ describe('ConnectorSignInPageComponent', () => {
     expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
-  it.each([0, 401, 404, 502])('keeps the answer after a %i, and finishes when tried again', async status => {
+  it('says why a sign-in did not work out, wherever it was started', async () => {
+    api.finishOAuth.mockReturnValue(
+      of({ success: false, message: 'The provider declined.', redirect_url: 'https://app.example.com/chat/1?oauth_status=error' }),
+    );
+    const page = await render(btoa(JSON.stringify(answer)));
+    expect(page.querySelector('[role="alert"]')?.textContent).toBe('The provider declined.');
+    expect(page.querySelector('h1')?.textContent).toBe("The connector wasn't connected");
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(button(page, 'retry')).toBeNull();
+    expect(keptSignInAnswer()).toBeNull();
+  });
+
+  it.each([0, 401, 404, 409, 502])('keeps the answer after a %i, and finishes when tried again', async status => {
     api.finishOAuth.mockReturnValueOnce(refused(status));
     const page = await render(btoa(JSON.stringify(answer)));
     expect(keptSignInAnswer()).toEqual(answer);
+    expect(page.querySelector('h1')?.textContent).toBe("The sign-in isn't confirmed yet");
 
     button(page, 'retry')!.click();
     await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalledWith('/chat/1?oauth_status=success', { replaceUrl: true }));

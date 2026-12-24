@@ -55,7 +55,7 @@ type State = 'working' | 'signed-out' | 'done' | 'failed';
             <p role="status">You can close this tab and go back to the one you started from.</p>
           }
           @case ('failed') {
-            <h1 id="connector-sign-in-title">The connector wasn't connected</h1>
+            <h1 id="connector-sign-in-title">{{ canRetry() ? "The sign-in isn't confirmed yet" : "The connector wasn't connected" }}</h1>
             <p role="alert" data-testid="connector-sign-in-error">{{ message() }}</p>
             <div class="connector-sign-in__actions">
               @if (canRetry()) {
@@ -181,14 +181,18 @@ export class ConnectorSignInPageComponent implements OnInit {
   private async finish(answer: MCPServerSignInAnswer): Promise<void> {
     let back: URL;
     try {
-      const { redirect_url } = await firstValueFrom(this.api.finishOAuth(answer));
+      const { success, message, redirect_url } = await firstValueFrom(this.api.finishOAuth(answer));
+      if (!success) {
+        // Shown here, as not every page a sign-in can start from has a place for it.
+        this.fail(message);
+        return;
+      }
       back = new URL(redirect_url, window.location.origin);
     } catch (error: unknown) {
       this.fail(apiErrorMessage(error, 'Could not finish the sign-in.'), mayFinishLater(error));
       return;
     }
     dropSignInAnswer();
-    // The page the sign-in was started from shows the result, from the address's parameters.
     await this.router.navigateByUrl(back.pathname + back.search, { replaceUrl: true });
   }
 

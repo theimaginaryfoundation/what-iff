@@ -23,8 +23,9 @@ export function parseSignInAnswer(fragment: string | null): MCPServerSignInAnswe
 
 /**
  * Whether the same answer may still be taken after this error. The server turns a sign-in down for good
- * with a 400 or a 403; anything else (no network, a server that is restarting, an ended session) says
- * nothing about it.
+ * with a 400 or a 403; anything else (no network, a server that is restarting, an ended session, a 409
+ * while an earlier request is finishing it) says nothing about it. Asked again, the server tells how a
+ * sign-in went whose first answer was lost.
  */
 export function mayFinishLater(error: unknown): boolean {
   return error instanceof HttpErrorResponse && error.status !== 400 && error.status !== 403;
