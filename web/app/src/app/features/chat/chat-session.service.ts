@@ -473,6 +473,7 @@ export class ChatSessionService implements OnDestroy {
     this.loadingOlderMessages.set(false);
     this.showThread(null);
     this._model.set(null);
+    this._error.set(null);
     this.messageService.setCurrentChatId(null);
     this.messageService.clearMessages();
     this.draft.set('');

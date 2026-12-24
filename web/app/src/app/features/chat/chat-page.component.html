@@ -333,6 +333,9 @@
         </div>
       </section>
     } @else {
+      @if (session.error()) {
+        <p class="chat-page__error" role="alert">{{ session.error() }}</p>
+      }
       <app-thread-list-panel
         class="chat-page__thread-manager"
         [activeThreadId]="session.thread()?.id ?? null"

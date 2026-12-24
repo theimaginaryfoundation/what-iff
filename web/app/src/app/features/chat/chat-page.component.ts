@@ -119,6 +119,16 @@ const PORTRAIT_SOURCE_WIDTH = 200;
 const PORTRAIT_SOURCE_HEIGHT = 267;
 const HEADER_AVATAR_SIZE = 44;
 const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
+const EXPORT_FEEDBACK_MS = 6000;
+
+/** What is attached to a thread's next message. */
+interface ComposerItems {
+  attachments: PendingFileAttachment[];
+  /** Rituals (skills) to send with it. */
+  rituals: Ritual[];
+}
+
+const NO_COMPOSER_ITEMS: ComposerItems = { attachments: [], rituals: [] };
 
 @Component({
   selector: 'app-chat-page',
@@ -368,17 +378,24 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly threadNameDraft = signal('');
   readonly threadSummary = signal('');
   readonly summaryModalOpen = signal(false);
-  readonly pendingAttachments = signal<PendingFileAttachment[]>([]);
+  /**
+   * Files and skills waiting for each thread's next message. Kept per thread, since this page stays
+   * when the user moves between threads: they wait in their own thread and go out with no other.
+   */
+  private readonly composerItems = signal<Readonly<Record<string, ComposerItems>>>({});
+  private readonly openComposerItems = computed(() => this.composerItems()[this.routeThreadId() ?? ''] ?? NO_COMPOSER_ITEMS);
+  readonly pendingAttachments = computed(() => this.openComposerItems().attachments);
+  readonly pendingRituals = computed(() => this.openComposerItems().rituals);
   private readonly pendingGalleryImageId = signal<string | null>(null);
   private readonly pendingWelcomeChatId = signal<string | null>(null);
   private galleryAttachInFlight = false;
   private welcomeRequestInFlight = false;
   /** Prevents the gallery-attach effect from starting duplicate reference calls. */
   private galleryAttachScheduled = false;
-  /** Rituals (skills) to attach to the next outgoing user message. */
-  readonly pendingRituals = signal<Ritual[]>([]);
+
   readonly hotkeyRituals = signal<Ritual[]>([]);
   private clearCopyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private clearExportFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Coalesces the focus/visibility/online refresh triggers, which often fire together. */
   private lastThreadRefreshAt = 0;
   private static readonly THREAD_REFRESH_THROTTLE_MS = 1000;
@@ -496,7 +513,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly accountPreferences = toSignal(inject(UserPreferencesService).preferences$, { initialValue: null });
   private readonly introChat = inject(IntroChatService);
   /** The thread id in the current route, or null on bare /chat. */
-  private routeThreadId: string | null = null;
+  private readonly routeThreadId = signal<string | null>(null);
   /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
   private pageDestroyed = false;
   private readonly providerKeys = inject(ProviderKeysService);
@@ -539,7 +556,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly syncComposerInsert = effect(() => {
     const pending = this.contextPanel.composerInsert();
     if (!pending) return;
-    this.session.draft.set(pending);
+    untracked(() => this.appendToDraft(pending));
     this.contextPanel.consumeComposerInsert();
   });
 
@@ -576,7 +593,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       .pipe(take(1))
       .subscribe({
         next: attachment => {
-          this.onGalleryAttachment(attachment);
+          this.attachToThread(thread.id, attachment);
           this.pendingGalleryImageId.set(null);
           this.galleryAttachInFlight = false;
           this.galleryAttachScheduled = false;
@@ -677,18 +694,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.sendGate.refresh();
     // An MCP App asked to send a message (ui/message, ADR 0x042): it goes in the composer for the
     // person to read and send, never straight to the agent.
-    this.subscriptions.add(
-      this.mcpApps.composerText$.subscribe(text => {
-        const current = this.session.draft().trim();
-        this.session.draft.set(
-          current
-            ? `${current}
-
-${text}`
-            : text,
-        );
-      }),
-    );
+    this.subscriptions.add(this.mcpApps.composerText$.subscribe(text => this.appendToDraft(text)));
     this.subscriptions.add(
       this.router.events
         .pipe(
@@ -714,7 +720,8 @@ ${text}`
     this.subscriptions.add(
       this.route.paramMap.subscribe(params => {
         const id = params.get('id');
-        this.routeThreadId = id;
+        this.routeThreadId.set(id);
+        this.setExportFeedback(null);
         if (id) {
           this.threadList.setActiveThreadId(id);
           this.session.setActive(id);
@@ -778,6 +785,7 @@ ${text}`
       clearTimeout(this.clearCopyFeedbackTimer);
       this.clearCopyFeedbackTimer = null;
     }
+    if (this.clearExportFeedbackTimer) clearTimeout(this.clearExportFeedbackTimer);
     if (this.clearBookmarkJumpStatusTimer) {
       clearTimeout(this.clearBookmarkJumpStatusTimer);
       this.clearBookmarkJumpStatusTimer = null;
@@ -802,7 +810,7 @@ ${text}`
   private async openIntroChatIfNew(): Promise<void> {
     const chat = await this.introChat.openIntroChat();
     // The person may have opened a thread, or left the chat page, meanwhile.
-    if (!chat || this.routeThreadId || this.pageDestroyed) return;
+    if (!chat || this.routeThreadId() || this.pageDestroyed) return;
     this.threadList.setActiveThreadId(chat.id);
     await this.router.navigate(['/chat', chat.id], { replaceUrl: true });
     void this.threadList.refresh();
@@ -854,6 +862,7 @@ ${text}`
     if (this.sendGate.blocked()) {
       return;
     }
+    const threadId = this.routeThreadId();
     const attachments = this.pendingAttachments();
     if (attachments.some(attachment => attachment.isUploading || attachment.uploadError)) {
       this.session.draft.set(text);
@@ -873,10 +882,27 @@ ${text}`
     }
     this.sendGate.sendSucceeded();
     this.contextPanel.refreshFiles();
-    // Only drop what went out: files attached while the POST was in flight belong to the next message.
-    this.pendingAttachments.update(current => current.filter(attachment => !attachments.includes(attachment)));
-    this.pendingRituals.set([]);
-    this.contextPanel.clearComposerThreadReferences();
+    if (!threadId) return;
+    // Only drop what went out: anything added while the POST was in flight belongs to the next message.
+    this.updateComposerItems(threadId, items => ({
+      attachments: items.attachments.filter(attachment => !attachments.includes(attachment)),
+      rituals: items.rituals.filter(ritual => !rituals.includes(ritual)),
+    }));
+    // Attached threads are dropped when their chat is left, so the ones here now are another chat's.
+    if (this.routeThreadId() === threadId) this.contextPanel.clearComposerThreadReferences();
+  }
+
+  private updateComposerItems(threadId: string, change: (items: ComposerItems) => Partial<ComposerItems>): void {
+    this.composerItems.update(all => {
+      const items = all[threadId] ?? NO_COMPOSER_ITEMS;
+      return { ...all, [threadId]: { ...items, ...change(items) } };
+    });
+  }
+
+  /** Adds text from elsewhere (the scratchpad, an MCP App) after whatever is already typed. */
+  private appendToDraft(text: string): void {
+    const current = this.session.draft().trim();
+    this.session.draft.set(current ? `${current}\n\n${text}` : text);
   }
 
   /**
@@ -902,7 +928,8 @@ ${text}`
   }
 
   onPendingRitualsChange(next: readonly Ritual[]): void {
-    this.pendingRituals.set([...next]);
+    const threadId = this.routeThreadId();
+    if (threadId) this.updateComposerItems(threadId, () => ({ rituals: [...next] }));
   }
 
   onRetryGeneration(): void {
@@ -925,41 +952,45 @@ ${text}`
     if (!chat || files.length === 0) return;
 
     const pending: PendingFileAttachment[] = files.map(file => createPendingFileAttachment({ file, isUploading: true }));
-    this.pendingAttachments.update(current => [...current, ...pending]);
+    this.updateComposerItems(chat.id, items => ({ attachments: [...items.attachments, ...pending] }));
+    const finish = (item: PendingFileAttachment, result: Partial<PendingFileAttachment>) =>
+      this.updateComposerItems(chat.id, items => ({
+        attachments: items.attachments.map(existing => (existing === item ? { ...existing, ...result, isUploading: false } : existing)),
+      }));
 
     for (const item of pending) {
       if (!item.file) continue;
       this.subscriptions.add(
         this.fileAttachmentService.uploadChatFileAttachment(chat.id, item.file).subscribe({
-          next: attachment => {
-            this.pendingAttachments.update(current =>
-              current.map(existing => (existing === item ? { ...existing, attachment, isUploading: false } : existing)),
-            );
-          },
-          error: error => {
-            const message = apiErrorMessage(error, 'Upload failed');
-            this.pendingAttachments.update(current =>
-              current.map(existing => (existing === item ? { ...existing, isUploading: false, uploadError: message } : existing)),
-            );
-          },
+          next: attachment => finish(item, { attachment }),
+          error: error => finish(item, { uploadError: apiErrorMessage(error, 'Upload failed') }),
         }),
       );
     }
   }
 
   onGalleryAttachment(attachment: FileAttachment): void {
+    const threadId = this.routeThreadId();
+    if (threadId) this.attachToThread(threadId, attachment);
+  }
+
+  private attachToThread(threadId: string, attachment: FileAttachment): void {
     // Already on the message (the same file added twice from the Files tab or gallery).
-    if (this.pendingAttachments().some(item => item.attachment?.id === attachment.id)) return;
+    if (this.composerItems()[threadId]?.attachments.some(item => item.attachment?.id === attachment.id)) return;
     const pending = createPendingFileAttachment({
       clientKey: `attachment:${attachment.id}`,
       attachment,
       isUploading: false,
     });
-    this.pendingAttachments.update(current => [...current, pending]);
+    this.updateComposerItems(threadId, items => ({ attachments: [...items.attachments, pending] }));
   }
 
   onAttachmentRemoved(key: string): void {
-    this.pendingAttachments.update(current => current.filter(item => pendingAttachmentKey(item) !== key));
+    const threadId = this.routeThreadId();
+    if (!threadId) return;
+    this.updateComposerItems(threadId, items => ({
+      attachments: items.attachments.filter(item => pendingAttachmentKey(item) !== key),
+    }));
   }
 
   async copyMessage(message: ChatMessage | Event): Promise<void> {
@@ -1143,11 +1174,11 @@ ${text}`
   exportActiveChat(): void {
     const chat = this.session.thread();
     if (!chat) return;
-    this.exportFeedback.set('Preparing export...');
+    this.setExportFeedback('Preparing export...');
     this.subscriptions.add(
       this.chatService.exportChat(chat.id).subscribe({
-        next: () => this.exportFeedback.set('Export started.'),
-        error: error => this.exportFeedback.set(error?.message ?? 'Export failed.'),
+        next: () => this.setExportFeedback('Export started.', EXPORT_FEEDBACK_MS),
+        error: error => this.setExportFeedback(error?.message ?? 'Export failed.', EXPORT_FEEDBACK_MS),
       }),
     );
   }
@@ -1246,6 +1277,13 @@ ${text}`
       next[index] = personality;
       return next;
     });
+  }
+
+  /** Shows how the export is going; cleared after clearAfterMs when given. */
+  private setExportFeedback(message: string | null, clearAfterMs?: number): void {
+    this.exportFeedback.set(message);
+    if (this.clearExportFeedbackTimer) clearTimeout(this.clearExportFeedbackTimer);
+    this.clearExportFeedbackTimer = clearAfterMs ? setTimeout(() => this.exportFeedback.set(null), clearAfterMs) : null;
   }
 
   private setCopyFeedback(message: string): void {
@@ -1363,11 +1401,8 @@ ${text}`
   }
 
   private addRitualViaHotkey(ritual: Ritual): void {
-    this.pendingRituals.update(current => {
-      if (current.some(r => r.id === ritual.id)) {
-        return current;
-      }
-      return [...current, ritual];
-    });
+    const current = this.pendingRituals();
+    if (current.some(r => r.id === ritual.id)) return;
+    this.onPendingRitualsChange([...current, ritual]);
   }
 }

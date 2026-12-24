@@ -20,6 +20,8 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { makeTestPersonality } from '../../core/models/personality.test-fixtures';
 import { Chat } from '../../core/models/chat.model';
 import { FileAttachment } from '../../core/models/file-attachment.model';
+import { ChatMessageResponse } from '../../core/models/message.model';
+import { Ritual } from '../../core/models/ritual.model';
 import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
@@ -655,6 +657,104 @@ describe('ChatPageComponent', () => {
       }),
     );
     expect(fixture.componentInstance.pendingAttachments().map(a => a.attachment?.id)).toEqual(['att-second.txt']);
+  });
+
+  describe('moving between threads', () => {
+    const skill = { id: 'skill-1', name: 'Plan', hotkeys: '' } as Ritual;
+    const attachedNames = () => fixture.componentInstance.pendingAttachments().map(item => item.file?.name ?? item.attachment?.name);
+    const open = (id: string) => params$.next(convertToParamMap({ id }));
+
+    beforeEach(() => {
+      chatService.getChat.mockImplementation((id: string) => of({ ...chat, id }));
+      fixture.detectChanges();
+    });
+
+    it('leaves files and skills with the thread they were added to, even one still uploading', async () => {
+      const uploading = new Subject<FileAttachment>();
+      fileAttachmentService.uploadChatFileAttachment.mockReturnValue(uploading);
+      const page = fixture.componentInstance;
+      page.onFilesSelected([new File(['a'], 'a.txt', { type: 'text/plain' })]);
+      page.onPendingRitualsChange([skill]);
+
+      open('chat-2');
+      uploading.next(fileAttachment());
+      await page.send('hello');
+
+      const sent = messageService.sendMessage.mock.calls[0];
+      expect(sent[0]).toBe('chat-2');
+      expect(sent[1].attachments).toBeUndefined();
+      expect(sent[1].rituals).toBeUndefined();
+
+      open('chat-1');
+      expect(attachedNames()).toEqual(['a.txt']);
+      expect(page.pendingAttachments()[0].isUploading).toBe(false);
+      expect(page.pendingRituals()).toEqual([skill]);
+    });
+
+    it("clears what a send took from its own thread, not what the next thread's message holds", async () => {
+      const post$ = new Subject<ChatMessageResponse>();
+      messageService.sendMessage.mockReturnValue(post$);
+      const page = fixture.componentInstance;
+      const contextPanel = TestBed.inject(ContextPanelService);
+      page.onPendingRitualsChange([skill]);
+      const sending = page.send('hello');
+
+      open('chat-2');
+      fixture.detectChanges();
+      page.onPendingRitualsChange([skill]);
+      contextPanel.toggleComposerThreadReference({ ...chat, id: 'chat-3' });
+      post$.next({ id: 'msg-1', job_id: '', type: 'message' });
+      post$.complete();
+      await sending;
+
+      expect(page.pendingRituals()).toEqual([skill]);
+      expect(contextPanel.composerThreadReferences().map(thread => thread.id)).toEqual(['chat-3']);
+      open('chat-1');
+      expect(page.pendingRituals()).toEqual([]);
+    });
+
+    it('drops the export status, which is about the last thread', () => {
+      fixture.componentInstance.exportActiveChat();
+      expect(fixture.componentInstance.exportFeedback()).toBe('Export started.');
+      open('chat-2');
+      expect(fixture.componentInstance.exportFeedback()).toBeNull();
+    });
+  });
+
+  it('clears the export status after a while', () => {
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      fixture.componentInstance.exportActiveChat();
+      vi.advanceTimersByTime(6000);
+      expect(fixture.componentInstance.exportFeedback()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('attaches a file that was handed over before the page opened', () => {
+    TestBed.inject(ContextPanelService).requestComposerAttachment(fileAttachment({ id: 'handed-over' }));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.pendingAttachments().map(item => item.attachment?.id)).toEqual(['handed-over']);
+  });
+
+  it('adds the scratchpad copy after the text already typed', () => {
+    fixture.detectChanges();
+    fixture.componentInstance.session.draft.set('half a message');
+
+    TestBed.inject(ContextPanelService).requestComposerInsert('scratchpad notes');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.session.draft()).toBe('half a message\n\nscratchpad notes');
+  });
+
+  it('says why a thread could not be opened, above the thread list', () => {
+    chatService.getChat.mockReturnValue(throwError(() => new Error('Chat not found')));
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('app-thread-list-panel')).not.toBeNull();
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('Chat not found');
   });
 
   it('leaves the composer textarea editable while a reply is in flight, with sending and other controls locked', async () => {
