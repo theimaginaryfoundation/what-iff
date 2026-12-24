@@ -92,6 +92,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **`reasoningChatAdapter` (`reasoning_chat_adapter.go`):** the shared adapter core for DeepSeek, Qwen and Mistral.
   It captures reasoning (`reasoning_content`, streamed through the `onReasoningDelta` hook), streams it live, and replays it on the assistant turn it belongs to through an `assistantReasoningReplay` (`reasoning_content` for DeepSeek/Qwen; DeepSeek returns 400 on a tool round without it).
   Mistral's reasoning models send content as typed chunks: `mistral_content.go` parses them (`chatCompletionStreamHooks.parseContent`, which rebuilds the final content from parsed text) and replays thinking as a chunk (`mistralChunkReplay`).
+  Mistral refuses a user message directly after a tool message, so `mistralMessageOrder` puts a short assistant message between them on every request.
 - **OpenAI reasoning summaries** need a verified organization: `OPENAI_REASONING_SUMMARIES=off` stops requesting them, and an OpenAI refusal for that reason turns them off for the process and resends (`OpenAIAdapter.send`).
 - **Context overflow:** `IsContextOverflowError` (`context_overflow.go`) recognises each provider's "input does not fit the window" refusal, which the Advanced loop recovers from by compacting.
 - **Advanced-loop adapter interfaces (ADR 0x026):** every adapter `runGeneration` drives embeds `usageLog` (optional `UsageReporter.CallUsage`, each call's input/cached/cache-write/output/reasoning tokens, including a call discarded by a truncation retry) and implements `Continuer.ContinueWith`, which records the last final reply in the adapter's history (OpenAI: already server-side via `previous_response_id`) and appends a user turn.
@@ -226,7 +227,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - `mock_adapter_test.go` — echo/fixed/scripted modes, delta concatenation (unicode, no-space, newline-heavy), mid-stream cancellation.
 - `reasoning_effort_test.go` — the effort mappings per provider, OpenAI summary extraction, and streamed summary deltas.
 - `continuation_test.go`, `chat_completions_replay_test.go` — `ContinueWith` on the Claude (with and without thinking replay), OpenAI and Chat Completions adapters, and DeepSeek/Qwen reasoning replay on tool rounds.
-- `mistral_content_test.go` — Mistral thinking chunks in streamed and non-streamed content, and chunk replay on tool rounds.
+- `mistral_content_test.go` — Mistral thinking chunks in streamed and non-streamed content, chunk replay on tool rounds, and the assistant message between tool results and a user message.
   `call_timeouts_test.go` — each limit against `httptest` servers (slow response, stalled and endless streams), a healthy stream outliving `Request`, caller cancel staying a cancel, and a stalled Claude stream timing out after one attempt.
   `deny_transport_test.go` — proves an `httptest` server is never reached, including through a real openai-go client built on the deny client.
 - `utility_params_test.go` — each request shape's Responses rendering against the hand-built params it replaced, a conversation continued from a `ModelContext`, the Messages and Chat Completions renderings (developer turns, images, structured output), no sampling settings on any API, and data URL splitting.

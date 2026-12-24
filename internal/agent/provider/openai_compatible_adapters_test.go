@@ -294,6 +294,10 @@ func TestChatCompletionsAdapters_AppendToolResults_SendsImages(t *testing.T) {
 				require.Len(t, msgs, 3)
 				return
 			}
+			if spec.name == "mistral" {
+				require.Equal(t, map[string]any{"role": "assistant", "content": mistralToolAck}, msgs[3])
+				msgs = append(msgs[:3:3], msgs[4:]...)
+			}
 			require.Len(t, msgs, 4, "the assistant turn, two tool messages and one user message")
 			require.Equal(t, "tool", msgs[1]["role"])
 			require.Equal(t, "tool", msgs[2]["role"])
