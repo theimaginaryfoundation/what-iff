@@ -6268,7 +6268,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`), or the model is experimental and the account has not enabled those */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6279,6 +6279,15 @@ export interface paths {
                 };
                 /** @description Chat not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Schedule parsing needs a model the account can't use: `provider_not_configured` (no key for its provider, named in `details`), or `utility_model_not_set` / `utility_role_off` / `utility_model_unavailable` (the simple role has no model chosen, is switched off, or its chosen model can't be used; `details.role` names it) */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6427,7 +6436,7 @@ export interface paths {
         };
         /**
          * Update agent job
-         * @description Updates an AgentJob. The prompt, parameter definitions and parameter values are saved together and checked against each other (ADR 0x044); the status becomes `needs_values` when an active job is saved with a parameter that has no value, and `active` again once a `needs_values` job's values are all set. Parameter problems answer 400 with code job_parameters_invalid and details (AgentJobParametersError).
+         * @description Updates an AgentJob. The prompt, parameter definitions and parameter values are saved together and checked against each other (ADR 0x044); the status becomes `needs_values` when an active job is saved with a parameter that has no value, and `active` again once a `needs_values` job's values are all set. Parameter problems answer 400 with code job_parameters_invalid and details (AgentJobParametersError). Every field is checked, and the schedule read, before anything is saved.
          */
         put: {
             parameters: {
@@ -6472,7 +6481,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`), or the model is experimental and the account has not enabled those */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6483,6 +6492,15 @@ export interface paths {
                 };
                 /** @description AgentJob not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Schedule parsing needs a model the account can't use: `provider_not_configured` (no key for its provider, named in `details`), or `utility_model_not_set` / `utility_role_off` / `utility_model_unavailable` (the simple role has no model chosen, is switched off, or its chosen model can't be used; `details.role` names it) */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };

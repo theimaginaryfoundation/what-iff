@@ -28,6 +28,7 @@ type fakeAgentJobProvider struct {
 	nextRunWrites           []*time.Time
 	lastSchedule            *models.AgentJobScheduleUpdate
 	scheduleErr             error
+	writes                  int // calls that change the job, whether or not they work
 }
 
 func (f *fakeAgentJobProvider) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob) (*models.AgentJob, error) {
@@ -43,13 +44,16 @@ func (f *fakeAgentJobProvider) GetAgentJob(ctx context.Context, userID, id uuid.
 	return f.job, nil
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUID, title *string) (*models.AgentJob, error) {
+	f.writes++
 	return nil, errors.New("not implemented")
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error) {
+	f.writes++
 	f.updatePromptCalled = true
 	return nil, errors.New("unexpected call")
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
+	f.writes++
 	f.lastSchedule = &sched
 	if f.scheduleErr != nil {
 		return nil, f.scheduleErr
@@ -63,6 +67,7 @@ func (f *fakeAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userI
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {
+	f.writes++
 	if f.job == nil {
 		return nil, errors.New("not implemented")
 	}
@@ -71,9 +76,11 @@ func (f *fakeAgentJobProvider) UpdateAgentJobStatus(ctx context.Context, userID,
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {
+	f.writes++
 	return nil, errors.New("not implemented")
 }
 func (f *fakeAgentJobProvider) SetAgentJobFollowUserTimezone(ctx context.Context, userID, id uuid.UUID, follow bool) (*models.AgentJob, error) {
+	f.writes++
 	f.lastFollow = &follow
 	if f.job == nil {
 		return nil, errors.New("job not set")
@@ -83,12 +90,14 @@ func (f *fakeAgentJobProvider) SetAgentJobFollowUserTimezone(ctx context.Context
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error) {
+	f.writes++
 	f.nextRunWrites = append(f.nextRunWrites, nextRunAt)
 	updated := *f.job
 	updated.NextRunAt = nextRunAt
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) SetAgentJobOverrides(ctx context.Context, userID, id uuid.UUID, patch models.SetAgentJobOverridesPatch) (*models.AgentJob, error) {
+	f.writes++
 	f.lastOverridesPatch = patch
 	if f.setAgentJobOverridesErr != nil {
 		return nil, f.setAgentJobOverridesErr
@@ -268,5 +277,19 @@ func TestUpdateAgentJob_SetsFollowUserTimezone(t *testing.T) {
 	}
 	if provider.lastFollow != nil {
 		t.Fatal("expected follow_user_timezone to be left alone when omitted")
+	}
+}
+
+// A model the account has not enabled is a 403 with its reason, as on a chat.
+func TestAgentJobExperimentalModelIsForbidden(t *testing.T) {
+	t.Parallel()
+	userID, jobID := uuid.New(), uuid.New()
+	provider := &fakeAgentJobProvider{job: &models.AgentJob{ID: jobID, UserID: userID, Prompt: "p", Timezone: "UTC"}, setAgentJobOverridesErr: datastore.ErrExperimentalModelNotAllowed}
+	h := NewHandler(provider, nil, nil, zap.NewNop())
+
+	w := httptest.NewRecorder()
+	h.UpdateAgentJob(w, repeatUpdateRequest(t, userID, jobID, `{"model_id":"`+uuid.NewString()+`"}`))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
 	}
 }

@@ -7,7 +7,7 @@ HTTP API for **agent jobs** — async/scheduled assistant work: CRUD, prompt/tit
 ## Responsibilities
 
 - **`Handler`:** Routes under `/api/agent-job/...` (see `handler.go`): list, get, create, update (including schedule parsing via `parse_schedule.go`), delete, status updates.
-  Schedule parsing that can't run for want of a key or of a model for the simple role answers 409 with the cause's code (`provider_not_configured`, `utility_model_not_set`, `utility_role_off`, `utility_model_unavailable`), not 400.
+  Schedule parsing (`Handler.parseSchedule`, shared by parse, create and update) that can't run for want of a key or of a model for the simple role answers 409 with the cause's code (`provider_not_configured`, `utility_model_not_set`, `utility_role_off`, `utility_model_unavailable`), not 400.
 - Uses **`internal/providers.AgentJobProvider`** pattern where interfaces isolate datastore.
 
 ## Dependencies
@@ -18,6 +18,8 @@ HTTP API for **agent jobs** — async/scheduled assistant work: CRUD, prompt/tit
 ## Non-obvious decisions
 
 - Schedule strings and timezones interact with `internal/agentjobs/schedule` — keep error messages aligned with UI.
+- **Update** checks every field and reads the schedule before its first write, so a refused request normally saves nothing.
+  The writes are still separate calls, so one the datastore refuses (a thread that is not the user's, a series whose runs are done) can leave earlier fields saved.
 - `follow_user_timezone` (create, and update when present) makes a recurring job run in the user's current timezone.
   It is never turned on by default.
   Jobs report `effective_timezone`; `timezone` stays the job's own zone, which the job falls back to.
@@ -34,6 +36,7 @@ HTTP API for **agent jobs** — async/scheduled assistant work: CRUD, prompt/tit
 - `list_test.go` — `status` parsing, and the 400 for an unknown one.
 - `run_test.go` — run now refuses a job missing parameter values (409).
 - `update_test.go` — update flows, including partial `personality_id` / `model_id` patches and **400** on invalid overrides.
+- `parse_schedule_test.go` — the 409 when no model can read a schedule, on all three routes, and refused updates saving nothing.
 - `run_test.go` — run now: status gates, 503 for a missing or inactive scheduler, 429 with details for a rate-limited run.
 
 ## Related documentation
