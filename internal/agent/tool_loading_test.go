@@ -119,8 +119,7 @@ func TestDispatchRefusesUnloadedBuiltinTool(t *testing.T) {
 
 func TestBuiltinToolsLoadAndUnloadFlow(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, chatCtx, mcpServerID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	a.prepareTurnLoadableTools(ctx, chatCtx, gatedOffered("web_search", "generate_image", "recall"))
@@ -170,8 +169,7 @@ func TestBuiltinToolsLoadAndUnloadFlow(t *testing.T) {
 
 func TestBuiltinToolsUnloadAllClearsBuiltinRow(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	a.prepareTurnLoadableTools(ctx, chatCtx, gatedOffered("web_search", "generate_image"))
@@ -191,8 +189,7 @@ func TestBuiltinToolsUnloadAllClearsBuiltinRow(t *testing.T) {
 // A tool loaded in one round is sent from the next round of the same turn.
 func TestHandleAgentLoop_ToolLoadedMidTurnIsSentNextRound(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	offered := gatedOffered("web_search", agenttools.LoadToolsToolSpec.Name)
@@ -231,8 +228,7 @@ func TestHandleAgentLoop_UngatedContextIsNotScoped(t *testing.T) {
 // A built-in tool loaded in one turn is still loaded, and sent, in the chat's next turn.
 func TestBuiltinToolStaysLoadedNextTurn(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, turn1, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	offered := gatedOffered("generate_image", agenttools.LoadToolsToolSpec.Name)

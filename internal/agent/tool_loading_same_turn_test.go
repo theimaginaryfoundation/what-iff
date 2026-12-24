@@ -67,8 +67,7 @@ func toolNamesFromBody(body map[string]any, nameOf func(tool map[string]any) str
 func sameTurnFixture(t *testing.T) (*Agent, *chatContext, string, []agenttools.FunctionToolSpec) {
 	t.Helper()
 	ctx := context.Background()
-	mcpSrv := newTestMCPRPCServer()
-	t.Cleanup(mcpSrv.Close)
+	mcpSrv := newTestMCPServer(t)
 	a, chatCtx, serverID, cleanup := newMCPLifecycleAgentFixture(t, mcpSrv.URL)
 	t.Cleanup(cleanup)
 	policy := turnToolPolicy{toolsEnabled: true, disabledTools: map[string]bool{}}
