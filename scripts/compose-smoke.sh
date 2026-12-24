@@ -67,7 +67,9 @@ up --build
 step "checking the web app"
 [[ "$(curl -fsS "${WEB}/")" == *'<app-root'* ]] || { echo "❌ ${WEB}/ is not the app"; exit 1; }
 [[ "$(curl -fsS "${WEB}/chat")" == *'<app-root'* ]] || { echo "❌ a page address does not load the app"; exit 1; }
-if compose exec -T web grep -rlE '__(API_URL|AUTH_MODE)__' /usr/share/nginx/html; then
+# The names come from the file the web Dockerfile fills in, so a new one is covered.
+placeholders="$(grep -oE '__[A-Z_]+__' web/app/src/environments/environment.docker.ts | sort -u | paste -sd '|' -)"
+if compose exec -T web grep -rlE "$placeholders" /usr/share/nginx/html; then
   echo "❌ the files above still hold a build placeholder"
   exit 1
 fi
