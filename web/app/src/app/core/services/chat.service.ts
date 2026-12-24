@@ -4,14 +4,7 @@ import { Observable, BehaviorSubject, throwError, of, forkJoin } from 'rxjs';
 import { catchError, tap, map, concatMap, mergeMap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { clearRecentOpenedThreadIds } from '../../features/chat/helpers/thread-list.helpers';
-import {
-  Chat,
-  ChatContext,
-  ChatFilters,
-  CreateChatRequest,
-  PatchChatContextRequest,
-  PatchChatRequest,
-} from '../models/chat.model';
+import { Chat, ChatContext, ChatFilters, CreateChatRequest, PatchChatContextRequest, PatchChatRequest } from '../models/chat.model';
 import { ChatMessageResponse } from '../models/message.model';
 import { PaginatedResponse } from '../models/common.model';
 import { Job } from '../models/job.model';
