@@ -189,7 +189,7 @@ func (s *recordingStore) DownloadFile(context.Context, string) ([]byte, error) {
 func (s *recordingStore) DeleteFile(context.Context, string) error             { return nil }
 
 // A thumbnail the caller already made is stored as is; without one, it is generated.
-func TestUploadBytesToGalleryPathUsesTheGivenThumbnail(t *testing.T) {
+func TestUploadThumbnailUsesTheGivenThumbnail(t *testing.T) {
 	t.Parallel()
 
 	var pic bytes.Buffer
@@ -198,12 +198,11 @@ func TestUploadBytesToGalleryPathUsesTheGivenThumbnail(t *testing.T) {
 	thumbKey := storage.FileKeyForImageThumbnail(userID, attID)
 
 	store := &recordingStore{files: map[string][]byte{}}
-	UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), []byte("premade"))
+	UploadThumbnail(t.Context(), store, zap.NewNop(), userID, attID, pic.Bytes(), []byte("premade"))
 	require.Equal(t, []byte("premade"), store.files[thumbKey])
-	require.Equal(t, pic.Bytes(), store.files[storage.FileKeyForImage(userID, attID, "a.png")])
 
 	store = &recordingStore{files: map[string][]byte{}}
-	UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), nil)
+	UploadThumbnail(t.Context(), store, zap.NewNop(), userID, attID, pic.Bytes(), nil)
 	_, format, err := image.Decode(bytes.NewReader(store.files[thumbKey]))
 	require.NoError(t, err)
 	require.Equal(t, "jpeg", format)

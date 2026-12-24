@@ -133,29 +133,13 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// UploadBytesToGalleryPath uploads data to the canonical gallery path for an
-// image attachment, and its thumbnail: thumb when the caller already made one,
-// otherwise one generated here. Both are best-effort: failures are logged but
-// never returned.
-func UploadBytesToGalleryPath(
-	ctx context.Context,
-	fileStore storage.FileStore,
-	logger *zap.Logger,
-	userID, attachmentID uuid.UUID,
-	filename, contentType string,
-	data, thumb []byte,
-) {
-	if fileStore == nil || len(data) == 0 {
+// UploadThumbnail stores an image attachment's thumbnail: thumb when the caller already made one,
+// otherwise one generated from the image in data. Best-effort: a failure is logged, and the image
+// is shown full size instead.
+func UploadThumbnail(ctx context.Context, fileStore storage.FileStore, logger *zap.Logger, userID, attachmentID uuid.UUID, data, thumb []byte) {
+	if fileStore == nil {
 		return
 	}
-
-	imageKey := storage.FileKeyForImage(userID, attachmentID, filename)
-	if err := fileStore.UploadFile(ctx, imageKey, data, contentType); err != nil {
-		logger.Warn("imageutil: failed to upload image to gallery path",
-			zap.String("attachment_id", attachmentID.String()),
-			zap.Error(err))
-	}
-
 	if len(thumb) == 0 {
 		var err error
 		if thumb, err = GenerateThumbnail(data, DefaultThumbnailMaxPx); err != nil {

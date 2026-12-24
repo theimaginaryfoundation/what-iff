@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessagecontextitem"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/personalityexpression"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -241,6 +242,25 @@ func (d *Datastore) SetChatMessageLastError(ctx context.Context, userID, message
 		return ErrChatMessageNotFound
 	}
 	return nil
+}
+
+// AppendToChatMessage adds text to the end of a user-owned message, as a paragraph of its own.
+func (d *Datastore) AppendToChatMessage(ctx context.Context, userID, messageID uuid.UUID, text string) error {
+	owned := []predicate.ChatMessage{
+		chatmessage.ID(messageID),
+		chatmessage.HasChatWith(entchat.HasOwnerWith(user.ID(userID))),
+	}
+	msg, err := d.dbClient.ChatMessage.Query().Where(owned...).Select(chatmessage.FieldMessage).Only(ctx)
+	if ent.IsNotFound(err) {
+		return ErrChatMessageNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if msg.Message != "" {
+		text = msg.Message + "\n\n" + text
+	}
+	return d.dbClient.ChatMessage.Update().Where(owned...).SetMessage(text).Exec(ctx)
 }
 
 // createContextItemsBulk inserts context items for a chat message within an existing transaction.
