@@ -170,7 +170,8 @@ Pivots on one cache are rewritten together, so if one of them is view-only (calc
 A layout that would grow over other cells asks first, whether it comes from an edit, a refresh or a slicer; a slicer that cannot apply leaves everything as it was and says why.
 
 **Slicers.** Pivot-backed and table-backed slicers are read, kept and written back, and filter from the panel.
-A pivot slicer recomputes every pivot it drives; a table slicer hides rows and writes the table's `filterColumn`.
+A pivot slicer recomputes every pivot it drives; a table slicer hides rows on the table's sheet, which need not be the slicer's, and writes the `filterColumn` of its own column.
+The table's other filters stay in the file and keep their rows hidden. The editor reads only lists of values; which rows a condition, a colour or dates hide is taken from what is hidden when the file opens.
 They draw as pictures at their anchors. Univer's float DOM needs a React component, so they are not clickable on the grid.
 
 ### 9. Documents
@@ -276,6 +277,7 @@ Python loads from jsDelivr at run time, the kernel's default, rather than self-h
   - Timelines are kept but not shown.
   - Comments anchored to drawings are not written, and new comments are authored "WhatIff user", because Univer's current user is not wired to the signed-in user.
   - Renaming a sheet orphans its kept drawing and chart references.
+  - A row that both a table slicer and a filter the editor cannot work out hide in the file shows again when the slicer is cleared, until the filter is reapplied in Excel.
 - **Documents.**
   - Table borders cannot be edited here, because Univer has no command for them.
   - Shading and text formatting from table styles are not applied, including banded rows and header-row colours; only their borders are.

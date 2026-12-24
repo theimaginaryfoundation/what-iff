@@ -84,8 +84,10 @@ export interface TableModel {
   totalsRows: number;
   headerRows: number;
   columns: { id: string; name: string }[];
-  /** Filtered columns by offset in the table: the labels shown. A blank is "(blank)". */
+  /** Columns filtered by a list of values, by offset in the table: the labels shown. A blank is "(blank)". */
   filters: Record<number, string[]>;
+  /** Columns filtered some other way: a condition, top ten, a colour, dates. Kept, but not worked out here. */
+  otherFilters: number[];
 }
 
 export interface AnchorMarker {
@@ -182,13 +184,21 @@ export function updateSlicerCacheXml(xml: string, items: readonly SlicerCacheIte
 export function parseTable(xml: string, path: string): TableModel {
   const root = parseXml(xml).documentElement;
   const filters: Record<number, string[]> = {};
+  const otherFilters: number[] = [];
   const auto = children(root, SS, 'autoFilter')[0];
   for (const column of children(auto, SS, 'filterColumn')) {
+    const offset = Number(column.getAttribute('colId') ?? 0);
+    const parts = elementChildren(column);
+    // A column with nothing in it only hides its button.
+    if (!parts.length) continue;
     const set = children(column, SS, 'filters')[0];
-    if (!set) continue;
+    if (!set || parts.length > 1 || elementChildren(set).some(el => el.localName !== 'filter')) {
+      otherFilters.push(offset);
+      continue;
+    }
     const labels = children(set, SS, 'filter').map(f => f.getAttribute('val') ?? '');
     if (set.getAttribute('blank') === '1') labels.push('(blank)');
-    filters[Number(column.getAttribute('colId') ?? 0)] = labels;
+    filters[offset] = labels;
   }
   return {
     path,
@@ -202,11 +212,15 @@ export function parseTable(xml: string, path: string): TableModel {
       name: c.getAttribute('name') ?? '',
     })),
     filters,
+    otherFilters,
   };
 }
 
-/** Replaces a table's filters; a table with none yet gets an autoFilter over its data. */
-export function updateTableFiltersXml(xml: string, filters: Record<number, string[]>): string {
+/**
+ * Sets the value filters of some of a table's columns, by offset, or takes them off with `null`. Other
+ * columns' filters stay as they are. A table with no filters yet gets an autoFilter over its data.
+ */
+export function updateTableFiltersXml(xml: string, changes: Record<number, string[] | null>): string {
   const doc = parseXml(xml);
   const root = doc.documentElement;
   const ref = root.getAttribute('ref') ?? '';
@@ -217,21 +231,18 @@ export function updateTableFiltersXml(xml: string, filters: Record<number, strin
     // autoFilter comes before sortState, tableColumns and the rest (CT_Table).
     root.insertBefore(auto, elementChildren(root)[0] ?? null);
   }
-  for (const old of children(auto, SS, 'filterColumn')) auto.removeChild(old);
-  const columns = Object.keys(filters)
-    .map(Number)
-    .sort((a, b) => a - b)
-    .map(col => {
-      const labels = filters[col];
-      const blank = labels.includes('(blank)');
-      const values = labels.filter(l => l !== '(blank)').map(l => `<filter val="${escapeXml(l)}"/>`);
-      return `<filterColumn colId="${col}"><filters${blank ? ' blank="1"' : ''}>${values.join('')}</filters></filterColumn>`;
-    })
-    .join('');
-  if (columns) {
-    const wrapped = parseXml(`<w xmlns="${SS}">${columns}</w>`).documentElement;
-    const later = elementChildren(auto)[0] ?? null;
-    for (const el of elementChildren(wrapped)) auto.insertBefore(doc.importNode(el, true), later);
+  const offsetOf = (column: Element) => Number(column.getAttribute('colId') ?? 0);
+  for (const [key, labels] of Object.entries(changes)) {
+    const offset = Number(key);
+    for (const old of children(auto, SS, 'filterColumn')) if (offsetOf(old) === offset) auto.removeChild(old);
+    if (!labels) continue;
+    const blank = labels.includes('(blank)');
+    const values = labels.filter(l => l !== '(blank)').map(l => `<filter val="${escapeXml(l)}"/>`);
+    const xmlOf = `<filterColumn colId="${offset}"><filters${blank ? ' blank="1"' : ''}>${values.join('')}</filters></filterColumn>`;
+    const column = elementChildren(parseXml(`<w xmlns="${SS}">${xmlOf}</w>`).documentElement)[0];
+    // In the order of the columns, and before what follows them in an autoFilter.
+    const later = elementChildren(auto).find(el => el.localName !== 'filterColumn' || offsetOf(el) > offset);
+    auto.insertBefore(doc.importNode(column, true), later ?? null);
   }
   return `${XML_HEAD}${serializeXml(root)}`;
 }

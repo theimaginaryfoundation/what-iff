@@ -19,7 +19,7 @@ import {
   updateSlicerCacheXml,
   updateTableFiltersXml,
 } from '../../xlsx/xlsx-slicers';
-import { PreservedParts, contentTypeFor } from '../../xlsx/xlsx-preserve';
+import { PreservedParts, contentTypeFor, sheetOfTable } from '../../xlsx/xlsx-preserve';
 import { BLANK_LABEL, PivotConfig, compareLabels, itemLabel } from '../pivots/pivot-engine';
 import { PivotWorkspace } from '../pivots/pivot-workspace';
 import { SheetGrid } from '../sheet-grid';
@@ -77,7 +77,10 @@ export class SlicerWorkspace {
   private pictures: SlicerPictures | null = null;
   private readonly caches = new Map<string, SlicerCacheModel>();
   private readonly removedNames: string[] = [];
-  private readonly tableFiltersDirty = new Set<string>();
+  /** The columns, by table path and offset, whose filter a slicer has set or cleared: what flush writes. */
+  private readonly changedFilters = new Map<string, Set<number>>();
+  /** Rows, by table path, that a filter on a column without a slicer hides. No slicer shows them. */
+  private readonly heldRows = new Map<string, ReadonlySet<number>>();
 
   constructor(
     private readonly preserved: PreservedParts,
@@ -170,15 +173,81 @@ export class SlicerWorkspace {
       list.map(entry => {
         const marker = entry.excluded[0];
         if (!marker?.startsWith('\u0000shown:')) return entry;
-        const shown = new Set(JSON.parse(marker.slice(7)) as string[]);
-        return { ...entry, excluded: this.labels(entry).filter(l => !shown.has(l)) };
+        return { ...entry, excluded: this.excludedByFilter(entry, JSON.parse(marker.slice(7)) as string[]) };
       }),
     );
+    for (const table of this.tables) {
+      if (!Object.keys(table.filters).length && !table.otherFilters.length) continue;
+      const sheet = sheetOfTable(this.preserved, table.path);
+      const { startRow, endRow } = this.bodyRows(table);
+      const hidden: number[] = [];
+      for (let row = startRow; sheet && row <= endRow; row++) if (grid.isRowHidden(sheet, row)) hidden.push(row);
+      this.holdRows(table, hidden, this.slicersOf(table));
+    }
   }
 
   detach(): void {
     this.grid = null;
     this.pictures = null;
+  }
+
+  private tableOf(entry: Pick<SlicerEntry, 'tablePath'>): TableModel | undefined {
+    return this.tables.find(t => t.path === entry.tablePath);
+  }
+
+  private slicersOf(table: TableModel): SlicerEntry[] {
+    return this.entries().filter(e => e.tablePath === table.path);
+  }
+
+  /** The labels a column's filter leaves out. */
+  private excludedByFilter(entry: SlicerEntry, shown: readonly string[]): string[] {
+    const labels = this.labels(entry);
+    const excluded = labels.filter(l => !shown.includes(l));
+    const table = this.tableOf(entry);
+    if (!table || excluded.length < labels.length || !labels.length) return excluded;
+    // The file lists values as they are formatted ("$25"), so a list that matches nothing here cannot
+    // be read as labels. Taking it at its word would hide every row.
+    const offset = this.offsetOf(table, entry);
+    delete table.filters[offset];
+    table.otherFilters.push(offset);
+    return [];
+  }
+
+  private offsetOf(table: TableModel, entry: SlicerEntry): number {
+    return table.columns.findIndex(c => c.name === entry.field);
+  }
+
+  /**
+   * Works out which of `hidden` the table's other filters hide. A list of values says so itself. The
+   * rest cannot be worked out here, so theirs are the rows none of `slicers` leaves out.
+   */
+  private holdRows(table: TableModel, hidden: Iterable<number>, slicers: readonly SlicerEntry[]): void {
+    const sheet = sheetOfTable(this.preserved, table.path);
+    const owned = new Set(this.slicersOf(table).map(e => this.offsetOf(table, e)));
+    const lists = Object.entries(table.filters)
+      .filter(([offset]) => !owned.has(Number(offset)))
+      .map(([offset, shown]) => ({ offset: Number(offset), shown: new Set(shown) }));
+    if (!this.grid || !sheet || (!lists.length && !table.otherFilters.length)) {
+      this.heldRows.delete(table.path);
+      return;
+    }
+    const body = this.bodyRows(table);
+    const values = this.grid.values(sheet, {
+      ...body,
+      startColumn: table.range.startColumn,
+      endColumn: table.range.startColumn + table.columns.length - 1,
+    });
+    const label = (row: number, offset: number) => itemLabel(values[row - body.startRow]?.[offset] ?? null);
+    // A row that shows passes every filter, so a list one of them fails holds formatted values.
+    const visible = values.map((_, i) => body.startRow + i).filter(row => !this.grid!.isRowHidden(sheet, row));
+    const readable = lists.filter(l => visible.every(row => l.shown.has(label(row, l.offset))));
+    const unreadable = table.otherFilters.length > 0 || readable.length < lists.length;
+    const held = [...hidden].filter(
+      row =>
+        readable.some(l => !l.shown.has(label(row, l.offset))) ||
+        (unreadable && !slicers.some(s => s.excluded.includes(label(row, this.offsetOf(table, s))))),
+    );
+    this.heldRows.set(table.path, new Set(held));
   }
 
   private text(path: string): string | null {
@@ -204,13 +273,14 @@ export class SlicerWorkspace {
         ? live
         : [...(this.pivots.caches.get(pivot.cachePath)?.fields.find(f => f.name === entry.field)?.items ?? [])].sort(compareLabels);
     }
-    const table = this.tables.find(t => t.path === entry.tablePath);
-    if (!table || !this.grid) return [];
+    const table = this.tableOf(entry);
+    const sheet = table && sheetOfTable(this.preserved, table.path);
+    if (!table || !sheet || !this.grid) return [];
     const offset = table.columns.findIndex(c => c.name === entry.field);
     const body = this.bodyRows(table);
     if (offset < 0 || body.endRow < body.startRow) return [];
     const column = table.range.startColumn + offset;
-    const values = this.grid.values(entry.sheet, { startRow: body.startRow, endRow: body.endRow, startColumn: column, endColumn: column });
+    const values = this.grid.values(sheet, { startRow: body.startRow, endRow: body.endRow, startColumn: column, endColumn: column });
     return [...new Set(values.map(r => itemLabel(r[0] ?? null)))].sort(compareLabels);
   }
 
@@ -281,31 +351,41 @@ export class SlicerWorkspace {
     return null;
   }
 
-  /** Rows hide when any of the table's slicers leaves them out, or a filter no slicer owns does. */
+  /** Rows hide when any of the table's slicers leaves them out, or a filter on another column does. */
   private applyToTable(entry: SlicerEntry): void {
     const grid = this.grid;
-    const table = this.tables.find(t => t.path === entry.tablePath);
-    if (!grid || !table) return;
-    this.tableFiltersDirty.add(table.path);
+    const table = this.tableOf(entry);
+    const sheet = table && sheetOfTable(this.preserved, table.path);
+    if (!grid || !table || !sheet) return;
+    this.takeOverFilter(table, this.offsetOf(table, entry));
     const body = this.bodyRows(table);
-    const slicers = this.entries().filter(e => e.tablePath === table.path);
+    const held = this.heldRows.get(table.path);
     const excludedBy = new Map<number, Set<string>>();
-    for (const slicer of slicers) {
-      const offset = table.columns.findIndex(c => c.name === slicer.field);
+    for (const slicer of this.slicersOf(table)) {
+      const offset = this.offsetOf(table, slicer);
       if (offset >= 0 && slicer.excluded.length) excludedBy.set(offset, new Set(slicer.excluded));
     }
     const width = table.columns.length;
-    const values = grid.values(entry.sheet, {
+    const values = grid.values(sheet, {
       startRow: body.startRow,
       endRow: body.endRow,
       startColumn: table.range.startColumn,
       endColumn: table.range.startColumn + width - 1,
     });
     values.forEach((row, i) => {
-      const hide = [...excludedBy].some(([offset, set]) => set.has(itemLabel(row[offset] ?? null)));
       const at = body.startRow + i;
-      if (hide !== grid.isRowHidden(entry.sheet, at)) grid.setRowsHidden(entry.sheet, at, 1, hide);
+      const hide = !!held?.has(at) || [...excludedBy].some(([offset, set]) => set.has(itemLabel(row[offset] ?? null)));
+      if (hide !== grid.isRowHidden(sheet, at)) grid.setRowsHidden(sheet, at, 1, hide);
     });
+  }
+
+  /** A slicer's choice replaces whatever filter its column had, and a save writes it. */
+  private takeOverFilter(table: TableModel, offset: number): void {
+    const changed = this.changedFilters.get(table.path) ?? new Set<number>();
+    this.changedFilters.set(table.path, changed.add(offset));
+    if (!table.otherFilters.includes(offset)) return;
+    table.otherFilters = table.otherFilters.filter(o => o !== offset);
+    this.holdRows(table, this.heldRows.get(table.path) ?? [], []);
   }
 
   /** What a new slicer can attach to. */
@@ -314,7 +394,7 @@ export class SlicerWorkspace {
       .editable()
       .map(e => ({ id: e.id, label: `Pivot: ${e.name}`, kind: 'pivot' as const, fields: this.pivots.fieldsOf(e), sheet: e.sheet }));
     const tables = this.tables.flatMap(t => {
-      const sheet = Object.entries(this.preserved.bySheet).find(([, part]) => part.tables.includes(t.path))?.[0];
+      const sheet = sheetOfTable(this.preserved, t.path);
       return sheet ? [{ id: t.path, label: `Table: ${t.name}`, kind: 'table' as const, fields: t.columns.map(c => c.name), sheet }] : [];
     });
     return [...pivots, ...tables];
@@ -351,7 +431,12 @@ export class SlicerWorkspace {
       if (pivot?.config.hidden[field]?.length) entry.excluded = [...pivot.config.hidden[field]];
       this.pivots.useForSlicer(target.id, field);
     }
+    const table = this.tableOf(entry);
+    const shown = table && !this.slicersOf(table).some(e => e.field === field) ? table.filters[this.offsetOf(table, entry)] : undefined;
+    if (shown) entry.excluded = this.excludedByFilter(entry, shown);
     this.entries.update(list => [...list, entry]);
+    // What the column's own filter hid is this slicer's now.
+    if (table && shown) this.holdRows(table, this.heldRows.get(table.path) ?? [], [entry]);
     this.pictures?.add(entry, this.itemsFor(entry));
     return entry;
   }
@@ -408,6 +493,8 @@ export class SlicerWorkspace {
       if (drawingPath && drawing) this.put(drawingPath, patchSlicerAnchor(drawing, name, null));
     }
     this.entries.update(list => list.filter(e => e.name !== name));
+    const table = this.tableOf(entry);
+    if (table) delete table.filters[this.offsetOf(table, entry)];
   }
 
   /** Writes changed state into the parts; rebuilds the edits the reference pass applies. */
@@ -437,7 +524,7 @@ export class SlicerWorkspace {
         if (cache && xml) this.put(cache.path, updateSlicerCacheXml(xml, this.cacheItems(entry)));
       }
     }
-    for (const path of this.tableFiltersDirty) this.writeTableFilters(path);
+    for (const [path, offsets] of this.changedFilters) this.writeTableFilters(path, offsets);
     book.edits = { addNames, removeNames: [...this.removedNames], anchors };
     this.entries.update(list => list.map(e => ({ ...e, dirty: false })));
   }
@@ -508,21 +595,21 @@ export class SlicerWorkspace {
     this.entries.update(list => list.map(e => (e.name === entry.name ? { ...e, partPath } : e)));
   }
 
-  private writeTableFilters(path: string): void {
+  private writeTableFilters(path: string, offsets: ReadonlySet<number>): void {
     const table = this.tables.find(t => t.path === path);
     const xml = this.text(path);
     if (!table || !xml) return;
-    const filters: Record<number, string[]> = { ...table.filters };
-    for (const entry of this.entries().filter(e => e.tablePath === path)) {
-      const offset = table.columns.findIndex(c => c.name === entry.field);
-      if (offset < 0) continue;
-      if (entry.excluded.length) {
-        const excluded = new Set(entry.excluded);
-        filters[offset] = this.labels(entry).filter(l => !excluded.has(l));
-      } else delete filters[offset];
+    const changes: Record<number, string[] | null> = {};
+    for (const offset of offsets) {
+      const slicer = this.slicersOf(table)
+        .filter(e => e.excluded.length && this.offsetOf(table, e) === offset)
+        .at(-1);
+      const excluded = new Set(slicer?.excluded);
+      changes[offset] = slicer ? this.labels(slicer).filter(l => !excluded.has(l)) : null;
+      if (changes[offset]) table.filters[offset] = changes[offset];
+      else delete table.filters[offset];
     }
-    this.put(path, updateTableFiltersXml(xml, filters));
-    table.filters = filters;
+    this.put(path, updateTableFiltersXml(xml, changes));
   }
 }
 

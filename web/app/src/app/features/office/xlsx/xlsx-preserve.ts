@@ -149,6 +149,11 @@ export function emptyPreservedSheet(): PreservedSheet {
   return { pivotTables: [], tables: [], exts: [], threadedComments: false, slicers: false };
 }
 
+/** The sheet a table is on, by name. A slicer or a pivot that reads the table can be on another one. */
+export function sheetOfTable(preserved: PreservedParts, tablePath: string): string | null {
+  return Object.entries(preserved.bySheet).find(([, part]) => part.tables.includes(tablePath))?.[0] ?? null;
+}
+
 /** Collects everything to carry from the original package, per sheet name and for the workbook. */
 export async function collectPreservedParts(pkg: OoxmlPackage): Promise<PreservedParts> {
   const slicers = emptySlicerPreserved();
