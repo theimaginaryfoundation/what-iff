@@ -162,10 +162,7 @@ func (a *Agent) settleUnfinishedAdvancedRun(ctx context.Context, userID, chatID 
 			}
 		}
 	}
-	chatCtx.webSearchCount = a.turnWebSearchCount(adapter, toolCalls)
-	if opts.vendorWebSearches != nil && !a.FirstPartyWebSearch() {
-		chatCtx.webSearchCount = opts.vendorWebSearches()
-	}
+	a.countTurnWebSearches(chatCtx, adapter, opts, toolCalls)
 	if chatCtx.skipUsageRecording || a.meter == nil {
 		return
 	}

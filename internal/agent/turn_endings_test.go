@@ -57,6 +57,7 @@ func newTurnEndings(t *testing.T) *turnEndings {
 	a.telemetry = &telemetry.Telemetry{Logger: zap.NewNop()}
 	a.lifecycleCtx = ctx
 	a.meter = f.meter
+	a.tokenCounter = provider.NewTokenCounter()
 	a.fileStore = f.files
 	a.OpenAIProvider = newHTTPTestOpenAIProvider(images.URL)
 	a.runningJobCancels = map[uuid.UUID]runningJobCancel{}
@@ -154,7 +155,8 @@ func (f *turnEndings) stopDuringCall(n int, stop context.CancelFunc) {
 		}))
 }
 
-// Stop while the model is answering keeps what streamed and the files the turn had made.
+// Stop while the model is answering keeps what streamed and the files the turn had made, and
+// records the call it cut short along with the ones that finished.
 func TestTurnEnding_StopDuringTheReply(t *testing.T) {
 	for _, tc := range []struct {
 		name, text, reply string
@@ -170,7 +172,7 @@ func TestTurnEnding_StopDuringTheReply(t *testing.T) {
 				require.NoError(t, f.client.Chat.UpdateOneID(f.chatID).SetAgentLoop("advanced").Exec(context.Background()))
 			}
 			job, msg := f.send(t, tc.text)
-			ctx, stop := context.WithCancel(context.Background())
+			ctx, stop := context.WithCancel(metering.WithTurnSource(context.Background(), metering.TurnSourceWebhook))
 			defer stop()
 			f.stopDuringCall(3, stop)
 			_, err := f.a.handleUserMessage(ctx, job, msg)
@@ -184,6 +186,25 @@ func TestTurnEnding_StopDuringTheReply(t *testing.T) {
 			require.Equal(t, tc.reply, replies[0].Message)
 			require.Len(t, replies[0].Edges.FileAttachments, 1, "the picture was made and charged for")
 			require.Contains(t, f.files.objects, replies[0].Edges.FileAttachments[0].S3Key)
+
+			var turn []metering.Usage
+			calls := 0
+			for _, u := range f.meter.recorded() {
+				if u.ActionType == models.ActionTypeChatMessage {
+					turn = append(turn, u)
+					calls += len(u.Calls)
+					require.Equal(t, metering.TurnSourceWebhook, u.Source)
+				}
+			}
+			require.NotEmpty(t, turn)
+			last := turn[len(turn)-1]
+			require.Equal(t, true, last.Metadata["cancelled"])
+			require.True(t, last.CallsReported)
+			require.Equal(t, 3, calls, "two finished calls, and the one Stop cut short")
+			cut := last.Calls[len(last.Calls)-1]
+			require.Equal(t, last.Tokens, cut.InputTokens)
+			require.Positive(t, cut.InputTokens)
+			require.Zero(t, cut.OutputTokens, "it had written nothing yet")
 		})
 	}
 }
@@ -333,4 +354,25 @@ func TestTurnEnding_AStoppedAdvancedJobRunKeepsItsFiles(t *testing.T) {
 	require.Len(t, replies, 1)
 	require.Equal(t, datastore.PartialAgentRunMessage, replies[0].Message)
 	require.Len(t, replies[0].Edges.FileAttachments, 1)
+}
+
+// The provider ran a stopped turn's web searches, so they are recorded with it.
+func TestTurnEnding_AStoppedTurnRecordsItsWebSearches(t *testing.T) {
+	f := newTurnEndings(t)
+	job, msg := f.send(t, "hello")
+	ctx, stop := context.WithCancel(metering.WithTurnSource(context.Background(), metering.TurnSourceApp))
+	chatCtx, err := f.a.prepareUserTurnContext(ctx, f.userID, msg, nil)
+	require.NoError(t, err)
+	stop()
+	adapter := provider.NewMockAdapter(provider.MockAdapterConfig{Mode: provider.MockModeEcho, EchoText: "hello"})
+	_, _, err = f.a.runGeneration(ctx, f.userID, job, msg, chatCtx, adapter, generationOptions{provider: "mock", vendorWebSearches: func() int { return 2 }})
+	require.ErrorIs(t, err, context.Canceled)
+
+	f.a.recordCancelledChatUsage(context.WithoutCancel(ctx), job, msg, chatCtx, &provider.ModelContext{}, metering.Decision{Allowed: true}, err, nil)
+	records := f.meter.recorded()
+	require.Len(t, records, 2)
+	require.Equal(t, models.ActionTypeChatMessage, records[0].ActionType)
+	require.Len(t, records[0].Calls, 1, "the first call, cut short")
+	require.Equal(t, models.ActionTypeWebSearch, records[1].ActionType)
+	require.Equal(t, 2, records[1].WebSearchCount)
 }

@@ -22,7 +22,13 @@ func (a *Agent) handleAgentLoop(
 	chatCtx *chatContext,
 	adapter provider.AgentAdapter,
 ) (*provider.GenerateResponse, []*models.ToolCall, []*models.FileAttachment, error) {
-	result, toolCalls, attachments, _, err := a.runToolRounds(ctx, chatCtx, adapter, toolRoundsOptions{})
+	opts := toolRoundsOptions{}
+	if chatCtx != nil {
+		// A call that failed was cut short, so it stays in flight for a Stop's usage record.
+		opts.beforeCall = func() error { chatCtx.callInFlight = true; return nil }
+		opts.afterCall = func(err error) { chatCtx.callInFlight = err != nil }
+	}
+	result, toolCalls, attachments, _, err := a.runToolRounds(ctx, chatCtx, adapter, opts)
 	return result, toolCalls, attachments, err
 }
 
@@ -37,10 +43,11 @@ type toolRoundsOptions struct {
 	// skipPostAttachments leaves appendPostToolLoopGeneratedAttachments to the caller, which
 	// runs the rounds many times but finishes the turn once.
 	skipPostAttachments bool
-	// beforeCall and afterCall run around every model call. An error from beforeCall stops the
-	// rounds before that call: runToolRounds returns it with the tool calls already made.
+	// beforeCall and afterCall run around every model call, afterCall with the call's error. An
+	// error from beforeCall stops the rounds before that call: runToolRounds returns it with the
+	// tool calls already made.
 	beforeCall func() error
-	afterCall  func()
+	afterCall  func(err error)
 	// onToolCalls runs after each round's tools have run, with that round's tool calls (step
 	// already set), in the order the model asked for them.
 	onToolCalls func(calls []*models.ToolCall)
@@ -84,11 +91,12 @@ func (a *Agent) runToolRounds(
 		}
 		result, toolUses, err := adapter.Call(ctx)
 		if opts.afterCall != nil {
-			opts.afterCall()
+			opts.afterCall(err)
 		}
 		if err != nil {
-			// Return what the earlier rounds did with the error: an Advanced run saves those
-			// tool calls with its partial (Stop mid-step is the common case).
+			// Return what the earlier rounds did with the error: an Advanced run saves those tool
+			// calls with its partial (Stop mid-step is the common case), and their web searches
+			// are metered.
 			return nil, allToolCalls, allGeneratedAttachments, false, err
 		}
 		if result != nil && len(toolUses) > 0 {
@@ -128,10 +136,10 @@ func (a *Agent) runToolRounds(
 			}
 			final, err := adapter.ForceFinalResponse(ctx)
 			if opts.afterCall != nil {
-				opts.afterCall()
+				opts.afterCall(err)
 			}
 			if err != nil {
-				return nil, nil, nil, false, fmt.Errorf("failed to force final response: %w", err)
+				return nil, allToolCalls, allGeneratedAttachments, false, fmt.Errorf("failed to force final response: %w", err)
 			}
 			return final, allToolCalls, finishAttachments(), false, nil
 		}

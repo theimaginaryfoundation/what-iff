@@ -1073,9 +1073,12 @@ type chatContext struct {
 	// callsReported says calls is the complete per-call usage of the turn so far (the adapter
 	// reports it); metering.Usage.CallsReported.
 	callsReported bool
-	// callInFlight is set while an Advanced run's model call is running, so a Stop's usage record
+	// callInFlight is set while a model call is running or was cut short, so a Stop's usage record
 	// estimates that one call and nothing when Stop lands between calls.
 	callInFlight bool
+	// textBeforeCall is the text a stopped or failed Standard turn streamed in the calls that
+	// finished: what is left of its partial reply is what the call cut short wrote.
+	textBeforeCall string
 	// modelReasoningSupport is the model row's reasoning support (models.Model.ReasoningSupport,
 	// which honours an admin override); "" derives it from the provider and name.
 	modelReasoningSupport models.ReasoningSupport
@@ -1316,7 +1319,7 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		}
 	}
 	if err != nil {
-		// The turn's own context may have ended with it.
+		// The turn's own context may have ended with it; its values (the turn's source) still apply.
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
 		defer cancel()
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
@@ -1568,6 +1571,9 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 		chatCtx.setCalls(rep.CallUsage())
 	}
 	if err != nil {
+		a.countTurnWebSearches(chatCtx, adapter, opts, toolCalls)
+		text, roundStart, _ := draftBuffer.liveText()
+		chatCtx.textBeforeCall = text[:roundStart]
 		return nil, nil, fmt.Errorf("%s agent loop failed: %w", opts.provider, err)
 	}
 	if result == nil {
@@ -1584,10 +1590,7 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 // finishGeneration is runGeneration after the loop, shared with the Advanced loop: web-search
 // accounting, tool-call merge and metrics, the empty-turn guard, and the save.
 func (a *Agent) finishGeneration(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, chatCtx *chatContext, adapter provider.AgentAdapter, opts generationOptions, result *provider.GenerateResponse, toolCalls []*models.ToolCall, generatedAttachments []*models.FileAttachment) (*models.ChatMessage, *provider.GenerateResponse, error) {
-	chatCtx.webSearchCount = a.turnWebSearchCount(adapter, toolCalls)
-	if opts.vendorWebSearches != nil && !a.FirstPartyWebSearch() {
-		chatCtx.webSearchCount = opts.vendorWebSearches()
-	}
+	a.countTurnWebSearches(chatCtx, adapter, opts, toolCalls)
 
 	if opts.mergeToolCalls != nil {
 		toolCalls = opts.mergeToolCalls(toolCalls)
@@ -1965,6 +1968,7 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 
 	result, toolCalls, generatedAttachments, err := a.handleAgentLoop(ctx, chatCtx, adapter)
 	if err != nil {
+		a.countTurnWebSearches(chatCtx, adapter, generationOptions{}, toolCalls)
 		return nil, nil, fmt.Errorf("local model agent loop failed: %w", err)
 	}
 	if result == nil {
@@ -3892,6 +3896,10 @@ func estimateOpenAICancelUsage(modelContext *provider.ModelContext, partialOutpu
 	return inputEstimate, outputEstimate, true
 }
 
+// cancelUsageLocalEstimate is the token_source of a stopped call whose tokens are counted here,
+// because the provider reported none.
+const cancelUsageLocalEstimate = "openai_local_estimate"
+
 func cancelledInputTokensForBilling(
 	err error,
 	chatCtx *chatContext,
@@ -3906,7 +3914,7 @@ func cancelledInputTokensForBilling(
 	}
 	if chatCtx != nil && !models.IsAnthropicModel(chatCtx.modelProvider, chatCtx.model) {
 		if in, out, estimated := estimateOpenAICancelUsage(modelContext, partialOutputText, counter); estimated {
-			return in, "openai_local_estimate", out, true, false
+			return in, cancelUsageLocalEstimate, out, true, false
 		}
 	}
 	if ok && usage.Source != "" {
@@ -3940,7 +3948,10 @@ func (a *Agent) recordCancelledChatUsage(
 				zap.Error(err))
 		} else {
 			partialMsg = msg
-			partialText = msg.Message
+			if msg.Message != partialTurnFilesMessage && msg.Message != datastore.PartialAgentRunMessage {
+				// Those two are the app's words, not output of the model.
+				partialText = msg.Message
+			}
 		}
 	}
 	inputTokens, tokenSource, outputTokens, outputKnown, providerUsageAvailable := cancelledInputTokensForBilling(
@@ -3966,24 +3977,36 @@ func (a *Agent) recordCancelledChatUsage(
 		Model:      chatCtx.model,
 		ChatID:     userMessage.ChatID.String(),
 		Tokens:     inputTokens,
+		Source:     metering.TurnSourceFromContext(ctx),
 		OwnKey:     a.ownKey(chatCtx.connection),
 		Metadata:   metadata,
 	})
-	if chatCtx.turnSettings.Advanced() {
-		// An Advanced run is metered call by call (its steps are already recorded): add the one
-		// call Stop cut short, when there was one, as an estimate; nothing when Stop landed
-		// between calls.
+	if chatCtx.callInFlight {
+		// Adapters report only the calls that finished: add the one Stop cut short as an estimate.
+		// There is none when Stop landed between calls.
 		u.Tokens = inputTokens
-		if chatCtx.callInFlight {
+		if chatCtx.callsReported {
 			call := metering.CallUsage{Model: chatCtx.model, InputTokens: inputTokens}
 			if outputKnown {
 				call.OutputTokens = outputTokens
+			}
+			if tokenSource == cancelUsageLocalEstimate {
+				// Estimated from the whole partial: leave out what the finished calls wrote.
+				if n, err := a.tokenCounter.CountTokens(chatCtx.textBeforeCall); err == nil {
+					call.OutputTokens = max(0, call.OutputTokens-int64(n))
+				}
 			}
 			u.Calls = append(u.Calls, call)
 			metadata["in_flight_call_estimated"] = true
 		}
 	}
 	a.meter.Record(ctx, qd, u)
+	if !chatCtx.turnSettings.Advanced() {
+		// An Advanced run's web searches were metered as it ended (settleUnfinishedAdvancedRun).
+		if usage, ok := a.webSearchUsage(chatJob.UserID, userMessage.ChatID, chatCtx, recordAction); ok {
+			a.meter.Record(ctx, qd, usage)
+		}
+	}
 	if partialMsg == nil || !outputKnown {
 		return
 	}
