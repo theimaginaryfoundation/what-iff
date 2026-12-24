@@ -9,6 +9,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/memory"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // memoryOfChat matches the memories that belong to chatID in the sandbox sense: created in it AND
@@ -68,6 +69,26 @@ func (d *Datastore) ActiveMemoryIDs(ctx context.Context, userID uuid.UUID, ids [
 	}
 	for _, id := range found {
 		out[id] = struct{}{}
+	}
+	return out, nil
+}
+
+// ActiveMemories returns those of ids that are the user's memories and still active, as they are
+// now (no edges). The checkpoint's merge step reads its candidates again with it before folding.
+func (d *Datastore) ActiveMemories(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]*models.Memory, error) {
+	rows, err := d.dbClient.Memory.Query().
+		Where(
+			memory.IDIn(ids...),
+			memory.HasOwnerWith(user.ID(userID)),
+			memory.StatusEQ(memory.StatusActive),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]*models.Memory, len(rows))
+	for _, row := range rows {
+		out[row.ID] = toMemoryModel(row)
 	}
 	return out, nil
 }

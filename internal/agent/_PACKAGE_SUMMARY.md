@@ -157,7 +157,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A fallback notice is recorded only when an unusable choice was passed over for one that ran (`choiceUnusable`), and a checkpoint with no memory model records why for each step it would have run (`checkpointNoticeSteps`), so every notice it leaves can clear.
   A turn's own calls (memory query, chat naming, mood selection, the expression pick) save how they went at once (`recordTurnUtility`), each as its own step, so one succeeding never clears another's failure; a client shows a role's notices together.
   Work a person starts (Generate personality, the expression grid) fails with `utility_model_not_set` or `utility_role_off` as its job's code (`failureCode`, from `models.UtilityRoleUnavailableError`, which names the role).
-  The memory step counts as succeeded when its extraction call does: a failed merge-grouping call or embedding inside it is handled there (exact grouping, a later backfill) and doesn't become a notice.
+  The memory step counts as succeeded when what its extraction call found is stored: a failed merge-grouping call is handled there (exact grouping) and doesn't become a notice, while a new memory that could not be embedded or written is lost, so it does (`errMemoriesNotStored`, code `memories_not_saved` unless the cause is a missing key).
   A conversation sent to the Responses API goes ahead without the images that API can't take; `recordDroppedImages` logs a warning and counts each on `whatiff.gen_ai.images_dropped` by reason, so a drop is visible rather than silent.
   A failed call's error starts with the provider it went to (`utilityTarget.callError`; a connection model is named by its preset), since the call site no longer fixes the provider.
   `callUtilityTarget` makes a call on a model already resolved.
@@ -462,6 +462,9 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   **`checkpointArchivalContext`** appends the just-completed assistant reply before cloning (inference `ModelContext` predates that turn; OpenAI gets it via `PreviousResponseID`).
   The summarizer uses the **pristine** original `ModelContext` plus explicit `AssistantReply` through unified `summarizeConversationForCheckpoint` (the memory-role utility model, same prompt as OpenAI); it must not reuse the scratchpad clone.
   OpenAI summarizer threads off assistant `ResponseID`; Claude has no OpenAI thread ID.
+- **Checkpoint merge candidates (`memory.go`, `memory_merge_infer.go`):** `refreshStoredCandidates` reads the loaded and replayed memories again before grouping, so an archived one is left out and an edited one is judged by its current text.
+  `normalizeMergeGroups` drops what the grouping model gets wrong (a candidate in two groups, or twice in one, an empty group, a link of one), and `ensureAllCandidatesCovered` picks up whatever that leaves out, so each new fact is stored once.
+  A fold whose survivor was archived in the meantime stores its new members on their own (`memoryFoldPlan.NewMembersAlone`), and a link member that can't be embedded doesn't keep the others from being stored.
 - **Checkpoint memory merge embeddings:** `planFoldGroup` (`memory_merge_infer.go`) sets `NeedsEmbedding` when there is no survivor or when the canonical content differs from the survivor's, and `applyMemoryCompactionPlan` (`memory.go`) embeds the canonical content before `PersistMemoryMergeGroup`.
   The datastore then decides whether the survivor is rewritten (never when starred).
   Candidates carry `Starred` from the turn's loaded memories, so the planner skips that embedding for a survivor it can see is starred.

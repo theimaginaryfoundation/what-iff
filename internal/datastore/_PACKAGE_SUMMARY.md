@@ -295,6 +295,7 @@ A write that links a row to an id from a request checks first that the id is the
   `MemoryPatch.UnlessStarred` gives `update_memory` the same star check under a row lock (`ErrMemoryStarred`); the user's own edits, batch edits and deletes ignore stars on purpose.
   `UpdateMemory` setting it active (the Archived view's Unarchive) also restores it: it clears the archive columns and closes the open archive event, so that event cannot be undone over a later archive.
   `ActiveMemoryIDs` backs the agent's re-check of memory lines replayed from earlier turns, and `MemoryIDsCreatedInChat` (the sandbox re-check) requires an active memory too, so an archived memory is not replayed.
+  `ActiveMemories` returns the memories themselves, for the checkpoint's merge step.
   No agent path deletes a memory; the user's own `DeleteMemory` is unchanged.
 - **Memory scope versus source chat:** `Memory.Scope` controls retrieval scope (`User`, `Chat`, or `Summary`); the optional `chat` edge records a memory's source conversation and is valid for User-scoped Global and Personality memories too.
   Moves preserve that provenance edge.
