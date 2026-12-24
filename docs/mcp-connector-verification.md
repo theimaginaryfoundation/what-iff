@@ -1,10 +1,51 @@
 # Verify an MCP connector
 
-These tests exercise What Iff's in-process MCP client against a stateful connector.
+There are two ways to test a connector: scenarios against a fake server, which run with every `go test ./...`, and a check against the real one, which you start yourself.
+
+## Add a scenario
+
+`internal/mcprig` runs whole turns: it adds a connector over the API, sends a message, and checks what the server received, what the model was shown and what was saved.
+Only the MCP server and the model are fake.
+A connector's tool that loads slowly, asks for more access or has an unusual schema is described in a few lines:
+
+```go
+func TestTrackerFilesAnIssue(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	srv := r.server(mcptest.Options{SSE: true}, mcptest.Tool{
+		Name:        "create",
+		InputSchema: args(map[string]any{"title": text("Title")}, "title"),
+		Run:         func(*mcptest.Call) mcptest.Result { return mcptest.Text("filed as #7") },
+	})
+	tracker := r.connect(srv, nil)
+	create := tracker.tool("create")
+
+	tn := r.say("file it",
+		tracker.loads("create"),
+		calls(create, map[string]any{"title": "Crash"}),
+		says("It is filed."))
+
+	assert.Equal(t, "filed as #7", tn.shown(1).Text)
+	assert.Equal(t, map[string]any{"title": "Crash"}, srv.Calls("create")[0].Arguments)
+}
+```
+
+1. Copy the tool's definition from the connector (`make test-mcp-inventory`, below, prints it) and set `mcptest.Options` to how the server behaves.
+2. `connect` saves the connector and turns it on in the chat; `add` only saves it. Settings go in as the API takes them: `settings{"fixed_arguments": …}`.
+3. The arguments after the message are the model's script, one step per request. `shown(i)` is what the model was shown for its call in step `i`, counting from 0.
+4. Loop over `vendors` when the scenario depends on what is sent to the model: a schema, a name, a result.
+5. For a failure no option covers, answer the message yourself with `srv.Intercept`.
+
+Run them with `go test ./internal/mcprig`, and with `MCPRIG_LOG=1` to see the app's log.
+When a connector breaks in a way the scenarios did not catch, teach the fake to refuse or do the same thing first, so the scenario fails, and then fix it.
+
+## Check the real connector
+
+The tests below exercise What Iff's in-process MCP client against a stateful connector.
 Normal `make test` / `make test-ci` runs use local HTTP fixtures and require no live endpoint or credentials.
 The same scenario runner is available behind the `mcp_live` build tag for an explicitly selected connector.
 
-## Inventory first
+### Inventory first
 
 Set `MCP_SMOKE_URL` to the HTTP MCP endpoint configured for the connector.
 If authentication is needed, load its complete existing `Authorization` header into `MCP_SMOKE_AUTH_HEADER` through your local secret mechanism.
@@ -22,7 +63,7 @@ It makes no `tools/call` requests.
 Review the manifest before sharing it: server-provided schemas and defaults may contain deployment-specific information.
 The current client's discovery behavior is used, including its existing transport, session handling, and pagination limits.
 
-## Configure a disposable-document test
+### Configure a disposable-document test
 
 Save a plan outside the checkout or in the ignored root file `mcp-smoke.local.json`.
 Use the actual advertised tool names, argument schemas, and result paths from your connector.
@@ -110,7 +151,7 @@ Set the endpoint and authorization environment variables separately through your
 Without the build tag, live tests are excluded even when the environment contains those variables.
 With the tag but no write opt-in, the round-trip test skips; the Make target instead fails when required configuration is missing.
 
-## Receipts and failure handling
+### Receipts and failure handling
 
 The lifecycle is identity → create → independent read → update → independent read → rejected request → unchanged-state read → ownership read → delete → missing-document read.
 The rejected request must produce an MCP tool-level `isError: true`; an HTTP or JSON-RPC error cannot masquerade as a passing negative test.
@@ -131,7 +172,7 @@ Failed ownership checks stop deletion and leave cleanup marked failed.
 If a create response provides no usable ID, completion is uncertain: the test records `unknown_created_id` and never retries or deletes by a guessed name.
 Reconcile that run's unique marker before starting another write test.
 
-## What passing establishes
+### What passing establishes
 
 The fixture suite verifies HTTP JSON, SSE replies with preceding notifications, MCP sessions, structured results, legacy JSON text, stale writes, explicit errors, rejected mutations, target checks, cleanup, and cancellation.
 A live pass establishes that this checkout's MCP client can perform the configured document lifecycle through the selected endpoint.

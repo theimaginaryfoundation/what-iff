@@ -105,6 +105,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
   `connector_diagnostics_validation_test.go` verifies useful diagnostics without exposing file paths, malformed values, endpoints or response bodies.
 - `connector_live_test.go` is excluded unless built with `mcp_live` and additionally requires explicit environment configuration for writes.
   See [connector verification](../../../docs/mcp-connector-verification.md) for Make targets, plan format, local receipts, and scope.
+- `mcptest` is the shared fake MCP server; `internal/mcprig` runs whole turns against it, through every model API.
+  Prefer them to a new hand-written server when a test needs more than one method.
 
 ## Related
 
