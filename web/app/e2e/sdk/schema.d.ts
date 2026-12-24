@@ -21346,7 +21346,9 @@ export interface components {
             chat_id?: string;
             /** @default true */
             inbound_enabled: boolean;
+            /** @description Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
@@ -21365,7 +21367,9 @@ export interface components {
             /** Format: uuid */
             chat_id?: string;
             inbound_enabled?: boolean;
+            /** @description Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             channel_name?: string;
             guild_name?: string;
@@ -21720,7 +21724,9 @@ export interface components {
             chat_id?: string;
             /** @default true */
             inbound_enabled: boolean;
+            /** @description Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
@@ -21733,7 +21739,9 @@ export interface components {
             /** Format: uuid */
             chat_id?: string;
             inbound_enabled?: boolean;
+            /** @description Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             channel_name?: string;
             answer_agents?: boolean;

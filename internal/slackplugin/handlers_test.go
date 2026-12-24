@@ -320,18 +320,38 @@ func TestUpdateAppTokens(t *testing.T) {
 	assert.Equal(t, "invalid_token", out["status"])
 }
 
+func TestBindingListsRefuseWhatIsNoMemberID(t *testing.T) {
+	r := newRig(t)
+	appID := r.createApp()
+	code, saved := r.do(http.MethodPost, "/slack/bindings", map[string]any{"app_id": appID, "channel_id": "C1", "allow_user_ids": []string{"U012ALICE"}})
+	require.Equal(t, http.StatusCreated, code, saved)
+	threads := len(r.store.createdCh)
+
+	for _, list := range []string{"allow_user_ids", "deny_user_ids"} {
+		for _, bad := range []string{"not an id", "C1234567", "walter", "will", "U12"} {
+			ids := []string{"U012BOB01", bad}
+			code, out := r.do(http.MethodPost, "/slack/bindings", map[string]any{"app_id": appID, "channel_id": "C2", list: ids})
+			require.Equal(t, http.StatusBadRequest, code, out)
+			assert.Contains(t, out["message"], ": "+bad)
+			code, out = r.do(http.MethodPatch, "/slack/bindings/"+saved["id"].(string), map[string]any{list: []string{bad}})
+			require.Equal(t, http.StatusBadRequest, code, out)
+		}
+	}
+	assert.Len(t, r.store.createdCh, threads, "no thread is left behind")
+}
+
 func TestBindingCreatesASandboxedThreadAndRefusesAnOpenOne(t *testing.T) {
 	r := newRig(t)
 	appID := r.createApp()
 
 	code, out := r.do(http.MethodPost, "/slack/bindings", map[string]any{"app_id": appID, "channel_id": "C1", "channel_name": "#general",
-		"allow_user_ids": []string{" u012alice ", "U012ALICE", "not an id", "C123", "walter", "will", "U12"}})
+		"allow_user_ids": []string{" u012alice ", "U012ALICE", ""}})
 	require.Equal(t, http.StatusCreated, code, out)
 	require.Len(t, r.store.createdCh, 1)
 	assert.Equal(t, models.ContextScopeSandbox, r.store.createdCh[0].ContextScope)
 	assert.Equal(t, "Slack · #general", r.store.createdCh[0].Name)
 	assert.Equal(t, r.store.persona.ID, r.store.createdCh[0].PersonalityID)
-	assert.Equal(t, []any{"U012ALICE"}, out["allow_user_ids"], "ids are cleaned and de-duplicated; names are not ids")
+	assert.Equal(t, []any{"U012ALICE"}, out["allow_user_ids"], "ids are cleaned and de-duplicated")
 	assert.Equal(t, true, out["chat_sandboxed"])
 
 	open := uuid.New()

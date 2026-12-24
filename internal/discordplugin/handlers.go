@@ -518,6 +518,14 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		h.bad(w, fmt.Sprintf("listen_daily_checks must be between 1 and %d", models.MaxDiscordListenDailyChecks))
 		return
 	}
+	allow, ok := h.userIDs(w, req.AllowUserIDs)
+	if !ok {
+		return
+	}
+	deny, ok := h.userIDs(w, req.DenyUserIDs)
+	if !ok {
+		return
+	}
 	creds, err := h.Store.GetDiscordBotCredentials(r.Context(), userID, req.BotID)
 	if err != nil {
 		h.fail(w, err, "Failed to load the Discord bot")
@@ -565,8 +573,8 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		GuildName:         strings.TrimSpace(req.GuildName),
 		ChannelName:       strings.TrimPrefix(strings.TrimSpace(req.ChannelName), "#"),
 		InboundEnabled:    inbound,
-		AllowUserIDs:      cleanIDs(req.AllowUserIDs),
-		DenyUserIDs:       cleanIDs(req.DenyUserIDs),
+		AllowUserIDs:      allow,
+		DenyUserIDs:       deny,
 		AnswerAgents:      req.AnswerAgents,
 		AnswerName:        req.AnswerName,
 		Listen:            req.Listen,
@@ -653,11 +661,17 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 		Listen: req.Listen, ListenDailyChecks: req.ListenDailyChecks,
 	}
 	if req.AllowUserIDs != nil {
-		ids := cleanIDs(*req.AllowUserIDs)
+		ids, ok := h.userIDs(w, *req.AllowUserIDs)
+		if !ok {
+			return
+		}
 		p.AllowUserIDs = &ids
 	}
 	if req.DenyUserIDs != nil {
-		ids := cleanIDs(*req.DenyUserIDs)
+		ids, ok := h.userIDs(w, *req.DenyUserIDs)
+		if !ok {
+			return
+		}
 		p.DenyUserIDs = &ids
 	}
 	if req.Reactivate {
@@ -909,18 +923,23 @@ func cleanToken(t string) string {
 	return strings.TrimSpace(t)
 }
 
-// cleanIDs trims, drops empties and non-numeric entries (Discord ids are
-// snowflakes), and de-duplicates.
-func cleanIDs(ids []string) []string {
+// userIDs normalises an allow or deny list of Discord user ids (snowflakes, so digits only),
+// de-duplicated. A bad entry is a 400 naming it, rather than being
+// dropped: an empty allow list means anyone, and a deny list without it lets that person in.
+func (h *Handler) userIDs(w http.ResponseWriter, in []string) ([]string, bool) {
 	seen := map[string]bool{}
 	out := []string{}
-	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" || seen[id] || strings.Trim(id, "0123456789") != "" {
+	for _, raw := range in {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
 			continue
+		}
+		if strings.Trim(id, "0123456789") != "" {
+			h.bad(w, "Not a Discord user id: "+strings.TrimSpace(raw))
+			return nil, false
 		}
 		seen[id] = true
 		out = append(out, id)
 	}
-	return out
+	return out, true
 }
