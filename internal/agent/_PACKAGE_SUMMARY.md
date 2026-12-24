@@ -133,7 +133,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `Agent.CallSimple` (`background_call.go`) is the same metered completion (`meteredCompleteOn`, shared with `Complete`) on the model chosen for the simple background role (the account's, then the deployment's, past an unusable one, with the role's reasoning effort), refused for an account scheduled for deletion, handed to plugins as `plugins.Deps.Background`.
   It has no chat, memory, tools or stored reply, and sends no sampling settings.
   The model must pass `turnModel` and be a chat model; a connection model goes through its connection.
-  It is gated and recorded through the meter as a `chat_message` on that model with the caller's source (`metering.WithTurnSource`), one `CallUsage`, `CallsReported` set.
+  It is gated and recorded through the meter as a `chat_message` on that model with the caller's source (`metering.WithTurnSource`), one `CallUsage` that sums the calls the adapter reports, `CallsReported` set.
   Routing follows `callUtilityOn`: Messages API (no JSON mode, so `CompletionJSONInstruction` joins the system text), Chat Completions (Gemini through its adapter), or the Responses API (unstored; it takes no stop sequences, so the reply is cut with `CutAtStop`).
   Errors are `ErrTurnModelUnavailable`, `ErrCompletionModelUnreachable` (nothing sent), `ErrQuotaExceeded`, or `*CompletionCallError` carrying the provider's HTTP status and its message with a connection's key redacted.
 - **Maintenance prompts:** Chat naming, personality generation, conversation summaries, memory extraction, scratchpad summarize/update.
