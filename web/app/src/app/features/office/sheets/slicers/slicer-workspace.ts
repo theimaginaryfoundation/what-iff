@@ -393,8 +393,10 @@ export class SlicerWorkspace {
 
   /** What a new slicer can attach to. */
   targets(): { id: string; label: string; kind: 'pivot' | 'table'; fields: string[]; sheet: string }[] {
+    // A pivot that was never laid out is not written, so a slicer in the file could not point at it.
     const pivots = this.pivots
       .editable()
+      .filter(e => !e.isNew || e.dirty)
       .map(e => ({ id: e.id, label: `Pivot: ${e.name}`, kind: 'pivot' as const, fields: this.pivots.fieldsOf(e), sheet: e.sheet }));
     const tables = this.tables.flatMap(t => {
       const sheet = sheetOfTable(this.preserved, t.path);

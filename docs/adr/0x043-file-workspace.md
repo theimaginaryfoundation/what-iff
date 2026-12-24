@@ -169,7 +169,7 @@ The panel assigns fields to Rows, Columns, Values and Filters, with 11 aggregati
 An untouched pivot stays byte-identical. An edited one regenerates its layout XML and sets `refreshOnLoad`, so Excel rebuilds it on open.
 Pivots on one cache are rewritten together, so if one of them is view-only (calculations, filters, formatting tied to items) the rest are too.
 A layout that would grow over other cells asks first, whether it comes from an edit, a refresh or a slicer; a slicer that cannot apply leaves everything as it was and says why.
-A new pivot is not written until it has been laid out: before that its parts only hold its name, and a table definition without a location is not valid.
+A new pivot is not written until it has been laid out: before that its parts only hold its name, and a table definition without a location is not valid. Until then it takes no slicer either.
 
 **Slicers.** Pivot-backed and table-backed slicers are read, kept and written back, and filter from the panel.
 A pivot slicer recomputes every pivot it drives; a table slicer hides rows on the table's sheet, which need not be the slicer's, and writes the `filterColumn` of its own column.

@@ -457,6 +457,8 @@ describe('pivots and slicers, opened and saved', () => {
       { sheet: 'Pivot', row: 10, column: 0 },
     );
     if ('error' in made) throw new Error(made.error);
+    // Nor can a slicer be put on it yet.
+    expect(ctx.slicers.targets().map(t => t.label)).toEqual(['Pivot: Sales', 'Table: SalesTable']);
     const first = await save(ctx);
     await expectConsistent(first.pkg);
     expect(first.pkg.paths().filter(p => /pivotTable2|pivotCacheDefinition2/.test(p))).toEqual([]);
@@ -468,6 +470,7 @@ describe('pivots and slicers, opened and saved', () => {
     await expectConsistent(second.pkg);
     expect(second.pkg.has('xl/pivotTables/pivotTable2.xml')).toBe(true);
     expect(second.report.dropped).toEqual([]);
+    expect(ctx.slicers.targets().map(t => t.label)).toContain(`Pivot: ${made.entry.name}`);
   });
 
   it('refuses a source without proper headers', async () => {
