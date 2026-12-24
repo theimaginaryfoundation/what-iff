@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/attemptlimit"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -42,8 +43,8 @@ func limitedHandler(store userStore) (h *Handler, advance func(time.Duration)) {
 		return a, a != ""
 	})
 	now := time.Now()
-	for _, l := range []*attemptLimiter{h.limits.signInByAccount, h.limits.signInByAddress, h.limits.register} {
-		l.now = func() time.Time { return now }
+	for _, l := range []*attemptlimit.Limiter{h.limits.signInByAccount, h.limits.signInByAddress, h.limits.register} {
+		l.Now = func() time.Time { return now }
 	}
 	return h, func(d time.Duration) { now = now.Add(d) }
 }
@@ -115,12 +116,4 @@ func TestRegistrationsFromOneAddressAreLimited(t *testing.T) {
 	require.Equal(t, http.StatusCreated, register("b"))
 	advance(registerWindow)
 	require.Equal(t, http.StatusCreated, register("a"))
-}
-
-func TestAttemptLimiterMemoryIsBounded(t *testing.T) {
-	l := newAttemptLimiter(1, time.Minute)
-	for i := range maxTrackedKeys + 100 {
-		l.take(fmt.Sprint(i))
-	}
-	require.LessOrEqual(t, len(l.windows), maxTrackedKeys)
 }
