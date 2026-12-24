@@ -1,13 +1,15 @@
 import { HttpInterceptorFn, HttpErrorResponse, HttpRequest } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { catchError, switchMap } from 'rxjs/operators';
 import { throwError, from } from 'rxjs';
 import { AuthService, isRejectedRefresh } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
+import { LoggerService } from '../services/logger.service';
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const authService = inject(AuthService);
   const externalAuth = inject(ExternalAuthProvider);
+  const logger = inject(LoggerService);
 
   // Try to get a usable token for this request
   return from(
@@ -65,19 +67,22 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
           if (authService.hasExternalSession()) {
             return from(externalAuth.fetchSession(true)).pipe(
-              map(tokens => {
-                authService.syncExternalTokens(tokens, 'after 401 refresh');
-                const newToken = authService.getAccessToken();
-                if (!newToken) {
-                  throw new Error('Missing external session token after refresh');
+              // The provider could not be asked, which says nothing about the session: keep it. The
+              // caller gets a failed connection and not the 401, which it would take for a rejected
+              // session.
+              catchError((renewalError: unknown) => {
+                logger.error('Could not renew the external session; keeping it', renewalError);
+                return throwError(() => new HttpErrorResponse({ status: 0, url: req.url }));
+              }),
+              switchMap(tokens => {
+                // No session: the stored token is the one the server just rejected.
+                if (!tokens?.idToken) {
+                  void authService.logoutExternal();
+                  return throwError(() => error);
                 }
-                return newToken;
+                authService.syncExternalTokens(tokens, 'after 401 refresh');
+                return retryWith(tokens.idToken);
               }),
-              catchError(() => {
-                void authService.logoutExternal();
-                return throwError(() => error);
-              }),
-              switchMap(retryWith),
             );
           }
 

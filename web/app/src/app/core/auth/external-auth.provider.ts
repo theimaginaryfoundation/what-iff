@@ -33,7 +33,10 @@ export abstract class ExternalAuthProvider {
   /** Configure the provider SDK. Called once during app startup. */
   abstract configure(): void;
 
-  /** Current session tokens, or null when there is no active session. */
+  /**
+   * Current session tokens, or null when there is no active session. The app signs out on a null, so
+   * reject instead when the provider cannot tell, as when it is out of reach.
+   */
   abstract fetchSession(forceRefresh?: boolean): Promise<ExternalSessionTokens | null>;
 
   abstract signUp(username: string, password: string, attributes: Record<string, string>): Promise<ExternalSignUpResult>;
