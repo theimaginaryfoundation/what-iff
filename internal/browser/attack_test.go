@@ -248,6 +248,8 @@ func TestBrowser_FillsDateFieldsAndChecksThatTextTook(t *testing.T) {
 	h := newHostile(t, map[string]string{"/": `<html lang=en><input type=date aria-label=Day><input type=time aria-label=When><input type=number aria-label=Num>
 		<input aria-label=Plain oninput="heard.textContent='heard '+this.value"><p id=heard></p><div contenteditable=true role=textbox aria-label=Rich>old</div>`})
 	out := h.visit("/")
+	assert.Contains(t, out, `date field (YYYY-MM-DD) "Day"`)
+	assert.Contains(t, out, `time field (HH:MM) "When"`)
 	for name, value := range map[string]string{"Day": "2027-01-15", "When": "10:30", "Num": "42", "Plain": "hey", "Rich": "fresh"} {
 		h.must(Action{Kind: "type", NodeID: h.ref(out, name), Text: value})
 		assert.Contains(t, h.must(Action{Kind: "read"}), value, name)

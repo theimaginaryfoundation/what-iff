@@ -154,7 +154,16 @@ func (o *outliner) controlsUnder(n axNode, depth int) {
 
 func (o *outliner) control(n axNode, role, name string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[e%d] %s", n.DOMID, strings.ToLower(role))
+	kind := strings.ToLower(role)
+	switch role { // The forms typeJS wants.
+	case "Date":
+		kind = "date field (YYYY-MM-DD)"
+	case "InputTime":
+		kind = "time field (HH:MM)"
+	case "DateTime":
+		kind = "date and time field"
+	}
+	fmt.Fprintf(&b, "[e%d] %s", n.DOMID, kind)
 	if name != "" {
 		fmt.Fprintf(&b, " %q", truncate(name, 200))
 	}
