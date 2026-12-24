@@ -63,6 +63,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - **Request timeouts:** `ReadTimeout` and `WriteTimeout` (15 s each) run from the request's headers and cover the whole body and the handler's work.
   Routes with large bodies or slow calls extend them through `handlerutils` (`AllowSlowUpload`, `AllowSlowDownload`, `RefreshResponseWriteDeadline`).
   That needs every `ResponseWriter` wrapper to have an `Unwrap` method, as `statusRecorder` does.
+  Share links are open to anyone, so they keep these limits.
 - **HTTP metrics:** `otelmux` uses a **noop** `MeterProvider` so it does not emit semconv HTTP histograms (body size ×2 + duration); `metricsMiddleware` alone records `http_server_request_duration` with **`http.route`** = mux path template (normalized) or path regexp, else **`unmatched`** — never the raw URL path (avoids ID-shaped cardinality); **`http.status_class`** is `1xx`–`5xx` or `other`.
 
 ## Testing

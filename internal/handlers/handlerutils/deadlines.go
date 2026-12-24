@@ -13,7 +13,8 @@ import (
 // work, so a route that moves a large file or waits on another service asks for more time here.
 //
 // Ask before the slow part starts: a deadline that has already passed cannot be moved. Ask after
-// the caller is authorized, so that only they can hold a connection for longer.
+// the caller is authorized, so that only they can hold a connection for longer. Routes open to
+// anyone keep the server's own limits.
 
 const (
 	// slowestTransferRate is the connection speed, in bytes a second, that large transfers are
