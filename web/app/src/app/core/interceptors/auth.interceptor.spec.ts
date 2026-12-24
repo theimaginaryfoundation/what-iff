@@ -344,6 +344,23 @@ describe('authInterceptor with an external provider', () => {
     expect(auth.logoutExternal).not.toHaveBeenCalled();
   });
 
+  it.each([null, { accessToken: 'access' }])(
+    'signs out and passes the 401 on, without a retry, when the session is over (%j)',
+    async tokens => {
+      externalAuth.fetchSession.mockResolvedValue(tokens);
+      const result = firstValueFrom(TestBed.inject(HttpClient).get(`${API}/chats`)).catch((e: unknown) => e);
+      await tick();
+      const request = backend.expectOne(`${API}/chats`);
+      expect(request.request.headers.get('Authorization')).toBe('Bearer id-token');
+      request.flush({}, { status: 401, statusText: 'Unauthorized' });
+      await tick();
+
+      backend.expectNone(`${API}/chats`);
+      expect(((await result) as HttpErrorResponse).status).toBe(401);
+      expect(auth.logoutExternal).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('signs out and passes the 401 on when the session cannot be renewed', async () => {
     externalAuth.fetchSession.mockImplementation((force?: boolean) =>
       force ? Promise.reject(new Error('expired')) : Promise.resolve({ accessToken: 'access', idToken: 'id-token' }),

@@ -66,6 +66,10 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
           if (authService.hasExternalSession()) {
             return from(externalAuth.fetchSession(true)).pipe(
               map(tokens => {
+                // No session: the stored token is the one the server just rejected.
+                if (!tokens?.idToken) {
+                  throw new Error('The external session is over');
+                }
                 authService.syncExternalTokens(tokens, 'after 401 refresh');
                 const newToken = authService.getAccessToken();
                 if (!newToken) {
