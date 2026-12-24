@@ -238,6 +238,7 @@ func (f *fakeStore) GetPersonality(context.Context, uuid.UUID, uuid.UUID) (*mode
 
 // fakeRelay records what is published and answers profile and id queries.
 type fakeRelay struct {
+	calls     int // of Publish
 	mu        sync.Mutex
 	published []nostr.Event
 	profiles  map[string]Profile
@@ -257,6 +258,7 @@ type fakeRelay struct {
 func (r *fakeRelay) Publish(_ context.Context, _ Endpoint, _ Signer, ev *nostr.Event) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.calls++
 	if len(r.errs) > 0 {
 		err := r.errs[0]
 		r.errs = r.errs[1:]
@@ -622,6 +624,27 @@ func TestAParentFromAnotherChannelIsNotQuoted(t *testing.T) {
 	h.svc.HandleEvent(h.ctx, h.target.Binding.ID, ask)
 	require.Eventually(t, func() bool { return h.turns.count() == 1 }, time.Second, 5*time.Millisecond)
 	assert.Equal(t, "alice (Buzz, #general): what does this say?", h.turns.turns[0].Message.Message)
+}
+
+func TestAPausedPersonaStopsTyping(t *testing.T) {
+	h := newHarness(t)
+	h.svc.TypingEvery, h.svc.TurnTimeout = 5*time.Millisecond, 5*time.Second
+	typed := func() int {
+		h.relay.mu.Lock()
+		defer h.relay.mu.Unlock()
+		return h.relay.calls
+	}
+	h.svc.HandleEvent(h.ctx, h.target.Binding.ID, h.say(t, h.alice, "hi", nil, h.agent.PublicKey()))
+	require.Eventually(t, func() bool { return typed() > 2 }, time.Second, time.Millisecond)
+
+	h.store.mu.Lock()
+	h.store.target.Agent.Status = models.BuzzAgentDisabled
+	h.store.mu.Unlock()
+
+	time.Sleep(30 * time.Millisecond) // one may be under way
+	before := typed()
+	time.Sleep(60 * time.Millisecond)
+	assert.Equal(t, before, typed())
 }
 
 func TestAnUnsandboxedThreadIsClosedUntilAcknowledged(t *testing.T) {

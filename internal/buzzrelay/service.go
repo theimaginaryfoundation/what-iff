@@ -515,12 +515,22 @@ func (s *Service) recordPublishError(ctx context.Context, t models.BuzzBindingTa
 	}
 }
 
+// liveTarget is the binding as it is now, or nil when nothing may be posted through it or it cannot
+// be read.
+func (s *Service) liveTarget(ctx context.Context, bindingID uuid.UUID) *models.BuzzBindingTarget {
+	fresh, err := s.Store.GetBuzzBindingTarget(ctx, bindingID)
+	if err != nil || fresh == nil || !fresh.Live() {
+		return nil
+	}
+	return fresh
+}
+
 // notice publishes a short reply to the triggering message; failures are ignored. The binding
 // is read again first: a notice can come long after the turn started, and nothing is posted
 // once the persona or community is paused or the binding broken.
 func (s *Service) notice(ctx context.Context, t models.BuzzBindingTarget, ev nostr.Event, text string) {
-	fresh, err := s.Store.GetBuzzBindingTarget(ctx, t.Binding.ID)
-	if err != nil || fresh == nil || !fresh.Live() {
+	fresh := s.liveTarget(ctx, t.Binding.ID)
+	if fresh == nil {
 		return
 	}
 	t = *fresh

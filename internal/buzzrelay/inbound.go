@@ -251,7 +251,9 @@ func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, 
 			s.Logger.Warn("buzz relay: turn timed out", zap.String("job_id", jobID.String()))
 			return
 		case <-typing.C:
-			s.typing(ctx, ep, signer, t.Binding.ChannelID, &reply)
+			if s.liveTarget(ctx, t.Binding.ID) != nil { // paused meanwhile: no reply will come
+				s.typing(ctx, ep, signer, t.Binding.ChannelID, &reply)
+			}
 		case <-poll.C:
 			if jobID == uuid.Nil {
 				continue

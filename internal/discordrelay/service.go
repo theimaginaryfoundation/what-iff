@@ -605,9 +605,19 @@ func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 // notice can come long after the turn started, and nothing is posted once the bot is paused or the
 // binding broken.
 func (s *Service) channelNotice(ctx context.Context, bindingID uuid.UUID, msg InboundMessage, text string) {
-	if fresh, err := s.Store.GetDiscordBindingTarget(ctx, bindingID); err == nil && fresh != nil && fresh.Live() {
+	if fresh := s.liveTarget(ctx, bindingID); fresh != nil {
 		s.notice(ctx, fresh.Bot.Token, msg.ChannelID, msg.ID, text)
 	}
+}
+
+// liveTarget is the binding as it is now, or nil when nothing may be posted through it or it cannot
+// be read.
+func (s *Service) liveTarget(ctx context.Context, bindingID uuid.UUID) *models.DiscordBindingTarget {
+	fresh, err := s.Store.GetDiscordBindingTarget(ctx, bindingID)
+	if err != nil || fresh == nil || !fresh.Live() {
+		return nil
+	}
+	return fresh
 }
 
 // notice posts a short reply to the triggering message; failures are ignored.

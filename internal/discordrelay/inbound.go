@@ -307,7 +307,9 @@ func (s *Service) waitForReply(ctx context.Context, t models.DiscordBindingTarge
 			s.Logger.Warn("discord relay: turn timed out", zap.String("job_id", jobID.String()))
 			return
 		case <-typing.C:
-			_ = s.Discord.Typing(ctx, bot.Token, msg.ChannelID)
+			if fresh := s.liveTarget(ctx, t.Binding.ID); fresh != nil { // paused meanwhile: no reply will come
+				_ = s.Discord.Typing(ctx, fresh.Bot.Token, msg.ChannelID)
+			}
 		case <-poll.C:
 			if jobID == uuid.Nil {
 				continue
