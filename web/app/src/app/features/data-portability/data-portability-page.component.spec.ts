@@ -6,6 +6,7 @@ import { of, throwError } from 'rxjs';
 import { ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY, AccountExportService } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { ThreadListService } from '../../core/services/thread-list.service';
 import { AccountArchiveService } from './account-archive.service';
 import { DataPortabilityPageComponent } from './data-portability-page.component';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
@@ -14,6 +15,7 @@ describe('DataPortabilityPageComponent', () => {
   let router: { navigate: ReturnType<typeof vi.fn> };
   let confirmation: { confirm: ReturnType<typeof vi.fn> };
   let personalities: { invalidate: ReturnType<typeof vi.fn>; listPersonalities: ReturnType<typeof vi.fn> };
+  let threadList: { refresh: ReturnType<typeof vi.fn> };
   let accountExport: {
     getActivity: ReturnType<typeof vi.fn>;
     getImportStatus: ReturnType<typeof vi.fn>;
@@ -29,6 +31,7 @@ describe('DataPortabilityPageComponent', () => {
       invalidate: vi.fn().mockName('PersonalityService.invalidate'),
       listPersonalities: vi.fn().mockReturnValue(of({ results: [{ id: 'p-1', name: 'Nova' }] })),
     };
+    threadList = { refresh: vi.fn().mockResolvedValue(undefined) };
     accountExport = {
       getActivity: vi.fn().mockReturnValue(of([])),
       getImportStatus: vi.fn().mockReturnValue(of({ status: 'complete', progress: '{"message":"Import complete."}' })),
@@ -43,6 +46,7 @@ describe('DataPortabilityPageComponent', () => {
         { provide: Router, useValue: router },
         { provide: ConfirmationService, useValue: confirmation },
         { provide: PersonalityService, useValue: personalities },
+        { provide: ThreadListService, useValue: threadList },
         { provide: AccountArchiveService, useValue: { inspect: vi.fn() } },
         { provide: AccountExportService, useValue: accountExport },
         {
@@ -62,6 +66,16 @@ describe('DataPortabilityPageComponent', () => {
   });
 
   afterEach(() => sessionStorage.clear());
+
+  it('refreshes the activity log and the thread list after a chat import', () => {
+    const page = TestBed.createComponent(DataPortabilityPageComponent).componentInstance;
+    accountExport.getActivity.mockClear();
+
+    page.onChatsImported();
+
+    expect(accountExport.getActivity).toHaveBeenCalledTimes(1);
+    expect(threadList.refresh).toHaveBeenCalledTimes(1);
+  });
 
   it('opens the CSV memory import with the personalities its rows may name', () => {
     const fixture = TestBed.createComponent(DataPortabilityPageComponent);
