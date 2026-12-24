@@ -29,6 +29,7 @@ type fakeProvider struct {
 	tokenUpdate    models.MCPServerAuthTokenUpdate
 	secretUpdate   models.MCPOAuthSecretUpdate
 	page, pageSize int
+	updateErr      error
 }
 
 type runtimeUpdateCall struct {
@@ -57,6 +58,9 @@ func (f *fakeProvider) ListMCPServers(_ context.Context, _ uuid.UUID, page, page
 }
 func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, token models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
 	f.updated, f.tokenUpdate, f.secretUpdate = &server, token, secret
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
 	return &server, nil
 }
 func (f *fakeProvider) UpdateMCPServerRuntimeState(_ context.Context, userID, mcpServerID uuid.UUID, status, reason string, toolCount int, checkedAt, healthyAt *time.Time) error {

@@ -654,6 +654,11 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "MCP server not found", err)
 		return
 	}
+	if errors.Is(err, datastore.ErrMCPServerMoved) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"This connector's address was changed at the same time, so nothing was saved. Load it again, then repeat your change.", nil)
+		return
+	}
 	if errors.Is(err, datastore.ErrInvalidRequestBody) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid ritual_ids", err)
 		return

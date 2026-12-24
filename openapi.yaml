@@ -10238,6 +10238,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: The connector's address was changed at the same time; nothing was saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       summary: Partially update MCP server configuration
       description: |
@@ -10283,6 +10289,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: MCP server not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The connector's address was changed at the same time; nothing was saved
           content:
             application/json:
               schema:

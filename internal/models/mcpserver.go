@@ -64,6 +64,10 @@ type MCPServer struct {
 	// means the connector sends nothing extra.
 	FixedArguments map[string]any `json:"fixed_arguments,omitempty"`
 
+	// SavedFor is where the connector's saved secrets belonged when the store read it. Leave it as it is
+	// when editing: UpdateMCPServer refuses a copy whose connector has been moved since.
+	SavedFor MCPServerAddresses `json:"-"`
+
 	// OAuthRefreshRetries counts the token refreshes in a row that got no usable answer.
 	OAuthRefreshRetries int `json:"-"`
 
@@ -133,6 +137,13 @@ type MCPServerAuthTokenUpdate struct {
 	Provided bool
 	Clear    bool
 	Value    string
+}
+
+// MCPServerAddresses are the addresses a connector's saved secrets belong to: the header token and
+// custom header values to ServerURL, the OAuth client secret to OAuthTokenURL.
+type MCPServerAddresses struct {
+	ServerURL     string
+	OAuthTokenURL string
 }
 
 // MCPOAuthSecretUpdate controls tri-state updates for encrypted OAuth client secret.

@@ -15321,6 +15321,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -15443,6 +15452,15 @@ export interface paths {
                 };
                 /** @description MCP server not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };

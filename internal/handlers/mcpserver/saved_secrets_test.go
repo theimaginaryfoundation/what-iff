@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
@@ -110,4 +111,15 @@ func TestUpdateMCPServer_OwnClientSecretStaysWithItsTokenAddress(t *testing.T) {
 		require.Equal(t, want, rr.Code, rr.Body.String())
 		require.Equal(t, want == http.StatusOK, provider.updated != nil)
 	}
+}
+
+func TestUpdateMCPServer_MovedMeanwhileIsAConflict(t *testing.T) {
+	t.Parallel()
+	provider := &fakeProvider{updateErr: datastore.ErrMCPServerMoved, getFn: func(_ context.Context, _, id uuid.UUID) (*models.MCPServer, error) {
+		return &models.MCPServer{ID: id, Name: "n", Description: "d", ServerURL: "https://8.8.4.4/mcp", AuthMode: models.MCPServerAuthModeHeader}, nil
+	}}
+	rr := httptest.NewRecorder()
+	newRouter(provider, &fakeProber{}).ServeHTTP(rr, newAuthedRequest(t, http.MethodPatch, "/mcp-servers/"+uuid.NewString(), []byte(`{"name":"renamed"}`)))
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "nothing was saved")
 }
