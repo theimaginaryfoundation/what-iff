@@ -412,7 +412,14 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 	s.defaults()
 	ctx, end, ok := s.Stopping.Begin(ctx)
 	if !ok {
-		return // the next server posts it (Recover)
+		// Too late to post. The next server posts a reply to someone in Discord (Recover). A post the
+		// owner asked for is lost, but not left to go out with a later reply they did not mean.
+		record, cancel := relaykit.RecordContext(ctx)
+		defer cancel()
+		if _, err := s.Store.ConsumeDiscordPendingPosts(record, ev.UserID, ev.ChatID); err != nil {
+			s.Logger.Warn("discord relay: drop pending posts", zap.Error(err))
+		}
+		return
 	}
 	defer end()
 	postedTo := map[uuid.UUID]bool{}
