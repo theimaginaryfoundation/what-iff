@@ -467,21 +467,26 @@ func (a *Agent) handleEphemeralPrompt(
 		}
 		endTurn(nil)
 	}
-	// A phase that can't be recorded fails the job, but only after the post-processing, which records
-	// the reply's usage.
+	// A phase that can't be recorded fails the job, but only after the usage record and the
+	// post-processing, which the saved reply still needs.
 	phaseErr := a.advanceJobInferenceComplete(ctx, trackingJob, agentMessage.ID)
 	if phaseErr != nil {
 		phaseErr = fmt.Errorf("failed to advance agent job after inference: %w", phaseErr)
 	} else {
 		// The prompt was ephemeral, so there is no saved user message to point at.
 		a.fireReplyHook(userID, agentMessage, nil, trackingJob, callPath)
+	}
+	if !opts.skipUsageRecording {
+		a.recordTurnUsage(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, actionType, qd)
+	}
+	if phaseErr == nil {
 		if err := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage); err != nil {
 			phaseErr = fmt.Errorf("agent job expression phase: %w", err)
 		}
 	}
 
 	donePostProcess := a.timeTurnStage(ctx, turnStagePostProcess)
-	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext, actionType, qd, opts.skipUsageRecording)
+	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext)
 	donePostProcess()
 
 	if phaseErr != nil {

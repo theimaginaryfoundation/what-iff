@@ -46,6 +46,8 @@ type Handler struct {
 	cfg      HandlerConfig
 	// importTimeout bounds one background chat import (chatImportJobTimeout; tests shorten it).
 	importTimeout time.Duration
+	// imports bounds the chat imports this process stages and runs.
+	imports *importGate
 	// files overrides agent.FileStore() for object cleanup; tests set it, nil uses the agent's.
 	files storage.FileStore
 }
@@ -72,6 +74,7 @@ func NewHandler(ds Store, logger *zap.Logger, agent *agent.Agent, cfg HandlerCon
 		cfg:          cfg,
 
 		importTimeout: chatImportJobTimeout,
+		imports:       newImportGate(maxConcurrentChatImports),
 	}
 	if agent != nil {
 		h.promptAgent = agent

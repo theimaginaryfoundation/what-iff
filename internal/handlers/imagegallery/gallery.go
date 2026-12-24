@@ -29,8 +29,8 @@ func (h *Handler) ListImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := handlerutils.ParseIntParam(r.URL.Query().Get("page"), 1)
-	limit := handlerutils.ParseIntParam(r.URL.Query().Get("limit"), 20)
+	page := handlerutils.PageParam(r.URL.Query().Get("page"))
+	limit := handlerutils.PageSizeParam(r.URL.Query().Get("limit"), 20, handlerutils.MaxPageSize)
 
 	kind, err := models.ParseGalleryKind(r.URL.Query().Get("kind"))
 	if err != nil {

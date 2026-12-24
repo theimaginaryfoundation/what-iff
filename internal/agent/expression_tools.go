@@ -282,7 +282,7 @@ func (a *Agent) billExpressionGrid(ctx context.Context, qd metering.Decision, us
 	if a.meter == nil {
 		return
 	}
-	a.meter.Record(ctx, qd, metering.Usage{
+	a.meter.Record(context.WithoutCancel(ctx), qd, metering.Usage{
 		UserID:        userID,
 		ActionType:    models.ActionTypeImageGeneration,
 		ChatID:        chatID.String(),

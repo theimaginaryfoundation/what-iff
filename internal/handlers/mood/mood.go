@@ -27,7 +27,7 @@ func (h *Handler) ListMoods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := handlerutils.ParseIntParam(r.URL.Query().Get("page"), 1)
+	page := handlerutils.PageParam(r.URL.Query().Get("page"))
 	limit := handlerutils.ClampIntParam(r.URL.Query().Get("limit"), 20, 1, 100)
 
 	var filters models.MoodFilters
@@ -76,7 +76,7 @@ func (h *Handler) CreateMood(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.CreateMoodRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -128,7 +128,7 @@ func (h *Handler) UpdateMood(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.UpdateMoodRequest
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(handlerutils.JSONBody(w, r))
 	if err == nil {
 		err = json.Unmarshal(body, &req)
 	}
@@ -227,7 +227,7 @@ func (h *Handler) AttachToPersonalities(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var req models.AttachMoodToPersonalitiesRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

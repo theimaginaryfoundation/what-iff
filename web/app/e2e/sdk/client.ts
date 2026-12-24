@@ -697,28 +697,6 @@ export async function getJob(client: ApiClient, id: string): Promise<Job> {
   return data;
 }
 
-/**
- * `PUT /job/{id}/status` without the throw-on-non-2xx of every other helper
- * here, so a spec can assert on a rejection rather than only on success.
- *
- * `body` is deliberately untyped: the specs that need this helper send
- * statuses the `JobStatus` union does not contain, which is the whole point —
- * a well-typed call could only ever exercise the values the backend already
- * accepts. The generated types are still applied to the path, so a renamed
- * route breaks at build time.
- */
-export async function updateJobStatusRaw(
-  client: ApiClient,
-  jobId: string,
-  body: Record<string, unknown>,
-): Promise<{ status: number; body: unknown }> {
-  const { data, error, response } = await client.PUT('/job/{id}/status', {
-    params: { path: { id: jobId } },
-    body: body as never,
-  });
-  return { status: response.status, body: error ?? data };
-}
-
 // --- Memories --------------------------------------------------------------
 
 /** Creates a single memory. */

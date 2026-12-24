@@ -915,6 +915,9 @@ func (a *Agent) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid
 	if err != nil {
 		return nil, err
 	}
+	if err := a.refuseLockedAccount(detachedCtx, userID); err != nil {
+		return nil, err
+	}
 
 	msg, err := a.ds.GetChatMessage(detachedCtx, userID, messageID)
 	if err != nil {
@@ -1348,23 +1351,27 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		a.savePartialTurnFiles(ctx, chatJob.UserID, chatMessage.ChatID, resultID, chatCtx)
 		return nil, err
 	}
+	// The reply is saved, so what records it (the job, the user turn, the chat) is written even when
+	// a Stop lands now. The later phases keep ctx: a Stop still ends them.
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
+	defer cancelSave()
 	// Persist inference milestone (job → inference_complete, tokens, chat metadata); expression/compaction follow only on success.
-	if err := a.persistInferencePhase(ctx, chatJob, chatMessage, chatCtx.chat, chatCtx, result, agentMessage, true); err != nil {
+	if err := a.persistInferencePhase(saveCtx, chatJob, chatMessage, chatCtx.chat, chatCtx, result, agentMessage, true); err != nil {
 		a.logger.Error("failed to persist inference phase", zap.Error(err))
 		if agentMessage != nil {
-			if ierr := a.advanceJobInferenceComplete(ctx, chatJob, agentMessage.ID); ierr != nil {
+			if ierr := a.advanceJobInferenceComplete(saveCtx, chatJob, agentMessage.ID); ierr != nil {
 				a.logger.Error("failed to recover job after inference persist failure", zap.Error(ierr))
-				a.setJobStatusFailed(ctx, chatJob, err)
+				a.setJobStatusFailed(saveCtx, chatJob, err)
 				return nil, err
 			}
-			a.persistUserTurnAndChatAfterInference(ctx, chatJob.UserID, chatMessage, chatCtx.chat, chatCtx, result, true)
-			if cerr := a.ds.SetChatMessageLastError(ctx, chatJob.UserID, chatMessage.ID, nil, ""); cerr != nil {
+			a.persistUserTurnAndChatAfterInference(saveCtx, chatJob.UserID, chatMessage, chatCtx.chat, chatCtx, result, true)
+			if cerr := a.ds.SetChatMessageLastError(saveCtx, chatJob.UserID, chatMessage.ID, nil, ""); cerr != nil {
 				a.logger.Warn("failed to clear user message last_error_message after inference recovery", zap.Error(cerr))
 			}
 			a.runUserChatPostInferencePhases(ctx, chatJob, chatMessage, agentMessage, chatCtx, modelContext, qd)
 			return agentMessage, nil
 		}
-		a.setJobStatusFailed(ctx, chatJob, err)
+		a.setJobStatusFailed(saveCtx, chatJob, err)
 		return nil, err
 	}
 
@@ -1372,8 +1379,9 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	return agentMessage, nil
 }
 
-// runUserChatPostInferencePhases tells the reply hooks about the saved reply, then runs expression picking,
-// finalizeChat (checkpoints, memories, usage metering), and job completion advances. Call only after persistInferencePhase succeeds; do not call when the job is failed.
+// runUserChatPostInferencePhases tells the reply hooks about the saved reply and records the turn's usage, then runs
+// expression picking, finalizeChat (checkpoints, memories) and job completion advances. Call only after
+// persistInferencePhase succeeds; do not call when the job is failed.
 func (a *Agent) runUserChatPostInferencePhases(
 	ctx context.Context,
 	chatJob *models.Job,
@@ -1395,7 +1403,7 @@ func (a *Agent) runUserChatPostInferencePhases(
 	}
 
 	a.fireReplyHook(chatJob.UserID, agentMessage, chatMessage, chatJob, userTurnCallPath(chatJob))
-
+	a.recordTurnUsage(ctx, chatJob.UserID, chatMessage, agentMessage, chatCtx, models.ActionTypeChatMessage, qd)
 	// The caller's per-turn context applied to this turn's reply only: the expression pick and
 	// the checkpoint (scratchpad, memories, summary) never see it, so none of it gets stored.
 	modelContext = modelContext.WithoutTurnContext()
@@ -1404,7 +1412,7 @@ func (a *Agent) runUserChatPostInferencePhases(
 		a.logger.Error("expression phase failed", zap.Error(err))
 	}
 
-	a.finalizeChat(ctx, chatJob.UserID, chatMessage, agentMessage, chatCtx, modelContext, qd)
+	a.finalizeChat(ctx, chatJob.UserID, chatMessage, agentMessage, chatCtx, modelContext)
 
 	if err := a.advanceChatJobStatus(ctx, chatJob, models.JobStatusCompactionComplete); err != nil {
 		a.logger.Error("failed to advance job to compaction_complete", zap.Error(err))
@@ -3281,7 +3289,7 @@ func isDefaultChatName(name string) bool {
 }
 
 // finalizeChat finalizes the chat by generating a name if needed and extracting memories
-func (a *Agent) finalizeChat(ctx context.Context, userID uuid.UUID, chatMessage, agentMessage *models.ChatMessage, chatCtx *chatContext, modelContext *provider.ModelContext, qd metering.Decision) {
+func (a *Agent) finalizeChat(ctx context.Context, userID uuid.UUID, chatMessage, agentMessage *models.ChatMessage, chatCtx *chatContext, modelContext *provider.ModelContext) {
 	start := time.Now()
 	defer func() {
 		a.recordTurnStage(ctx, turnStagePostProcess, time.Since(start))
@@ -3312,7 +3320,7 @@ func (a *Agent) finalizeChat(ctx context.Context, userID uuid.UUID, chatMessage,
 
 	// Perform any post-message processing (checkpointing, scratchpad updates, memory extraction, etc.)
 
-	a.postMessageProcessing(ctx, userID, chatMessage, agentMessage, chatCtx, modelContext, models.ActionTypeChatMessage, qd, false)
+	a.postMessageProcessing(ctx, userID, chatMessage, agentMessage, chatCtx, modelContext)
 }
 
 func isFirstCheckpoint(chatCtx *chatContext) bool {
@@ -3354,39 +3362,42 @@ func (a *Agent) claimCheckpoint(ctx context.Context, userID, chatID uuid.UUID, c
 	}, true
 }
 
-func (a *Agent) postMessageProcessing(ctx context.Context, userID uuid.UUID, chatMessage, agentMessage *models.ChatMessage, chatCtx *chatContext, modelContext *provider.ModelContext, actionType string, qd metering.Decision, skipUsageRecording bool) {
-	if !skipUsageRecording {
-		// Record usage event (fire-and-forget, never blocks normal flow).
-		//
-		// When the generate_image tool is invoked during a chat or job turn, this
-		// records the LLM turn cost (chat_message / job_run) while generateImageTool
-		// separately records per-image image_generation events. Both charges are
-		// intentional: the LLM call that decided to use the tool has its own cost,
-		// and each generated image is an additional billable action.
-		recordAction := actionType
-		// Link this turn's primary metered event to the assistant message that owns
-		// its Context X-ray, so an implementation can surface the turn's cost on the
-		// X-ray later. Empty when the turn produced no assistant message.
-		var messageID string
-		if agentMessage != nil {
-			messageID = agentMessage.ID.String()
-		}
-		a.meter.Record(ctx, qd, withTurnSettingsUsage(chatCtx, metering.Usage{
-			UserID:     userID,
-			ActionType: recordAction,
-			Model:      chatCtx.model,
-			ChatID:     chatMessage.ChatID.String(),
-			Tokens:     chatMessage.Tokens,
-			MessageID:  messageID,
-			Source:     metering.TurnSourceFromContext(ctx),
-			OwnKey:     a.ownKey(chatCtx.connection),
-		}))
-
-		if usage, ok := a.webSearchUsage(userID, chatMessage.ChatID, chatCtx, actionType); ok {
-			a.meter.Record(ctx, qd, usage)
-		}
+// recordTurnUsage meters a turn whose reply is saved. Call it as soon as the reply is, before the
+// expression pick, naming and checkpoint: those can take minutes, and a Stop or a shutdown during
+// them must not lose the charge for work already done. For the same reason the record is written
+// on a context that Stop does not cancel (metering.Meter.Record).
+//
+// When the generate_image tool is invoked during a chat or job turn, this records the LLM turn
+// cost (chat_message / job_run) while generateImageTool separately records per-image
+// image_generation events. Both charges are intentional: the LLM call that decided to use the
+// tool has its own cost, and each generated image is an additional billable action.
+func (a *Agent) recordTurnUsage(ctx context.Context, userID uuid.UUID, chatMessage, agentMessage *models.ChatMessage, chatCtx *chatContext, actionType string, qd metering.Decision) {
+	recordCtx := context.WithoutCancel(ctx)
+	// Link this turn's primary metered event to the assistant message that owns
+	// its Context X-ray, so an implementation can surface the turn's cost on the
+	// X-ray later. Empty when the turn produced no assistant message.
+	var messageID string
+	if agentMessage != nil {
+		messageID = agentMessage.ID.String()
 	}
+	a.meter.Record(recordCtx, qd, withTurnSettingsUsage(chatCtx, metering.Usage{
+		UserID:     userID,
+		ActionType: actionType,
+		Model:      chatCtx.model,
+		ChatID:     chatMessage.ChatID.String(),
+		Tokens:     chatMessage.Tokens,
+		MessageID:  messageID,
+		Source:     metering.TurnSourceFromContext(ctx),
+		OwnKey:     a.ownKey(chatCtx.connection),
+	}))
 
+	if usage, ok := a.webSearchUsage(userID, chatMessage.ChatID, chatCtx, actionType); ok {
+		a.meter.Record(recordCtx, qd, usage)
+	}
+}
+
+// postMessageProcessing runs the turn's checkpoint (summary, scratchpad, memories) when one is due.
+func (a *Agent) postMessageProcessing(ctx context.Context, userID uuid.UUID, chatMessage, agentMessage *models.ChatMessage, chatCtx *chatContext, modelContext *provider.ModelContext) {
 	// Mock/local mode: checkpoint summarization requires provider calls (summary
 	// inference, scratchpad/memory archival), so compaction is intentionally
 	// skipped rather than allowed to hit the deny transport mid-checkpoint.

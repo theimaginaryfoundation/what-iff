@@ -80,7 +80,7 @@ func (h *Handler) UpdateFlow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.UpdateFlowRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -371,7 +371,7 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 
 	// Accept an optional name override from the request body.
 	var acceptReq models.AcceptFlowRequest
-	decoder := json.NewDecoder(r.Body)
+	decoder := json.NewDecoder(handlerutils.JSONBody(w, r))
 	if err := decoder.Decode(&acceptReq); err != nil && !errors.Is(err, io.EOF) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return

@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/auth"
 )
 
 const (
@@ -21,6 +23,8 @@ const (
 var errTokenEncryptionSecretNotConfigured = errors.New("token encryption secret is not configured")
 var errTokenEncryptionSecretIsReference = errors.New("token encryption secret must be the secret value, not an ARN or reference")
 var errTokenEncryptionSecretTooShort = fmt.Errorf("token encryption secret must be at least %d characters", MinTokenEncryptionSecretLen)
+
+var errTokenEncryptionSecretIsPlaceholder = errors.New("token encryption secret is a published example value; set one of your own (tokens and keys stored with it have to be entered again)")
 
 type tokenCrypto struct {
 	aead cipher.AEAD
@@ -57,6 +61,9 @@ func ValidateTokenEncryptionSecret(secret string) (string, error) {
 	}
 	if len(trimmed) < MinTokenEncryptionSecretLen {
 		return "", errTokenEncryptionSecretTooShort
+	}
+	if auth.IsKnownPlaceholder(trimmed) {
+		return "", errTokenEncryptionSecretIsPlaceholder
 	}
 	return trimmed, nil
 }

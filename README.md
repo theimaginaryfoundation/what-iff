@@ -98,7 +98,7 @@ Docker volume; nothing is shipped in the repository. Values you set in your shel
 |---------|-----|
 | Frontend | http://localhost:8081 |
 | API | http://localhost:8080 |
-| PostgreSQL | localhost:5432 |
+| PostgreSQL | localhost:5432 (this computer only) |
 
 **Models on this computer.** The API runs in a container, where `localhost` is the
 container itself, so it reaches a model server on your machine (Ollama, LM Studio) as

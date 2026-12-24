@@ -24,8 +24,8 @@ func (h *Handler) ListJobs(w http.ResponseWriter, r *http.Request) {
 	pageStr := r.URL.Query().Get("page")
 	pageSizeStr := r.URL.Query().Get("page_size")
 
-	page := handlerutils.ParseIntParam(pageStr, 1)
-	pageSize := handlerutils.ParseIntParam(pageSizeStr, 10)
+	page := handlerutils.PageParam(pageStr)
+	pageSize := handlerutils.PageSizeParam(pageSizeStr, 10, handlerutils.MaxPageSize)
 
 	// Create filters from query parameters
 	var filters models.JobFilters

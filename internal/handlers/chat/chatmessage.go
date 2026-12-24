@@ -21,6 +21,9 @@ import (
 	"go.uber.org/zap"
 )
 
+// maxMessagePageSize is the most messages one page returns, as documented for the endpoint.
+const maxMessagePageSize = 500
+
 type createChatMessageRequest struct {
 	Message        string                   `json:"message"`
 	Origin         models.MessageOrigin     `json:"origin"`
@@ -69,7 +72,7 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req createChatMessageRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -315,7 +318,7 @@ func (h *Handler) SetChatMessageBookmark(w http.ResponseWriter, r *http.Request)
 	}
 
 	var req models.ChatMessageBookmarkRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -388,8 +391,8 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 
 	queryParams := r.URL.Query()
 
-	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
-	pageSize := handlerutils.ParseIntParam(queryParams.Get("limit"), 10)
+	page := handlerutils.PageParam(queryParams.Get("page"))
+	pageSize := handlerutils.PageSizeParam(queryParams.Get("limit"), 10, maxMessagePageSize)
 
 	origin := queryParams.Get("origin")
 	searchQuery := queryParams.Get("search")

@@ -6,7 +6,8 @@ HTTP API for **background jobs** (distinct from **agent jobs**): list/get generi
 
 ## Responsibilities
 
-- **`Handler`:** Routes under `/api/job/...` — list and get by id (`list.go`, `get.go`, `handler.go`).
+- **`Handler`:** Routes under `/api/job/...` — list, get by id and cancel (`list.go`, `get.go`, `cancel.go`, `handler.go`).
+  A job's status and result are written only by the worker that runs it.
 
 ## Dependencies
 

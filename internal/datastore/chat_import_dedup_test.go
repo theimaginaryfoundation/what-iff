@@ -111,3 +111,32 @@ func TestImportChatsSkipsNativeRoundTripAndPriorImport(t *testing.T) {
 	require.Equal(t, 2, result.Skipped, "both the native round-trip and the prior import should be skipped")
 	require.Empty(t, result.Errors)
 }
+
+// Two API instances can import the same conversation at once. The later insert then passes the
+// dedup query and is stopped by the unique index, which counts as a skip, not as an error.
+func TestImportChatsSkipsAConversationAnotherImportSavedFirst(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createGeneratedTestSchema)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := uuid.New()
+	createTestUser(t, ds, userID)
+	// The other import's row is one this import's query did not see, so only the insert can fail. The
+	// trigger fails it with the message Postgres gives.
+	_, err := ds.sqlDB.Exec(`CREATE TRIGGER saved_meanwhile BEFORE INSERT ON chats BEGIN
+		SELECT RAISE(ABORT, 'duplicate key value violates unique constraint "` + importHashIndex + `"');
+	END`)
+	require.NoError(t, err)
+
+	result, err := ds.ImportChats(ctx, userID, []models.ImportConversation{{
+		Title:      "Saved by the other import",
+		CreatedAt:  time.Now().UTC(),
+		Source:     models.ChatSourceOpenAI,
+		ImportHash: "hash-saved-meanwhile",
+		Messages:   []models.ChatMessage{{Message: "hello", Origin: models.MessageOriginUser, SentAt: time.Now().UTC()}},
+	}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 0, result.Imported)
+	require.Equal(t, 1, result.Skipped)
+	require.Empty(t, result.Errors)
+}

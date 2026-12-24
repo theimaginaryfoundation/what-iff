@@ -144,7 +144,7 @@ func init() {
 			"Invalid TOKEN_ENCRYPTION_SECRET",
 			zap.Error(err),
 			zap.Int("minimum_length", datastore.MinTokenEncryptionSecretLen),
-			zap.String("requirements", "must be raw secret value (not ARN/reference) and at least minimum_length characters"),
+			zap.String("requirements", "must be raw secret value (not ARN/reference or a published example) and at least minimum_length characters"),
 		)
 	}
 

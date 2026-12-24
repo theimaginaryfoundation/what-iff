@@ -59,3 +59,19 @@ func TestValidateTokenEncryptionSecret_TooShort(t *testing.T) {
 	_, err := ValidateTokenEncryptionSecret("short")
 	require.ErrorIs(t, err, errTokenEncryptionSecretTooShort)
 }
+
+// A value that has shipped as an example is refused at any length, as for the signing secrets.
+func TestValidateTokenEncryptionSecret_RefusesAPublishedExample(t *testing.T) {
+	for _, secret := range []string{
+		"change_this_secret_to_a_long_random_value",
+		" CHANGE_THIS_SECRET_TO_A_LONG_RANDOM_VALUE ",
+		"your_super_secret_key_change_this_in_production",
+	} {
+		_, err := ValidateTokenEncryptionSecret(secret)
+		require.ErrorIs(t, err, errTokenEncryptionSecretIsPlaceholder, secret)
+	}
+
+	got, err := ValidateTokenEncryptionSecret(" 12345678901234567890123456789012 ")
+	require.NoError(t, err)
+	require.Equal(t, "12345678901234567890123456789012", got)
+}

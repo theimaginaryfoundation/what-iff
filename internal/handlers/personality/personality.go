@@ -33,7 +33,7 @@ func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body. An omitted expressions_enabled means on, the schema default.
 	req := models.Personality{ExpressionsEnabled: true}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -102,8 +102,8 @@ func (h *Handler) ListPersonalities(w http.ResponseWriter, r *http.Request) {
 	queryParams := r.URL.Query()
 
 	// Parse pagination parameters
-	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
-	pageSize := handlerutils.ParseIntParam(queryParams.Get("limit"), 10)
+	page := handlerutils.PageParam(queryParams.Get("page"))
+	pageSize := handlerutils.PageSizeParam(queryParams.Get("limit"), 10, handlerutils.MaxPageSize)
 
 	// Parse filter parameters
 	name := queryParams.Get("name")
@@ -311,7 +311,7 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body (kept to tell an omitted field from a cleared one)
 	var req models.Personality
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(handlerutils.JSONBody(w, r))
 	if err == nil {
 		err = json.Unmarshal(body, &req)
 	}

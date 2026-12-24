@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/filechunker"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
@@ -555,4 +556,23 @@ func TestListFileAttachments_ResponseIsJSON(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+}
+
+func TestListFileAttachments_LimitsThePage(t *testing.T) {
+	var gotPage, gotLimit int
+	h := &Handler{
+		logger: zap.NewNop(),
+		ds: stubStore{
+			listFn: func(_ context.Context, _ uuid.UUID, page, limit int, _ models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
+				gotPage, gotLimit = page, limit
+				return &models.PaginatedResponse{Results: []any{}}, nil
+			},
+		},
+	}
+	req, _ := requestWithUser(t, http.MethodGet, "/file-attachment?page=9223372036854775807&limit=100000000")
+	rec := httptest.NewRecorder()
+	h.ListFileAttachments(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, handlerutils.MaxPageSize, gotLimit)
+	require.Equal(t, handlerutils.MaxPage, gotPage)
 }

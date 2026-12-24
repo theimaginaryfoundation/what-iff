@@ -58,11 +58,15 @@ func (e *CompletionCallError) Unwrap() error { return e.Err }
 func (e *CompletionCallError) ProviderMessage() string { return e.text }
 
 // Complete makes one completion and records its usage. Errors: models.ErrInvalidCompletionRequest,
+// datastore.ErrAccountPendingDeletion (the account is scheduled for deletion),
 // ErrTurnModelUnavailable (a model the account may not use, or not a chat model),
 // ErrCompletionModelUnreachable, planlimits.ErrModelNotInPlan, ErrQuotaExceeded (the meter refused), *CompletionCallError (the
 // provider failed), or an internal error.
 func (a *Agent) Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error) {
 	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	if err := a.refuseLockedAccount(ctx, req.UserID); err != nil {
 		return nil, err
 	}
 	source := req.Source

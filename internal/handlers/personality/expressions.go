@@ -50,7 +50,7 @@ func (h *Handler) UpsertExpression(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := parseUpdateExpressionRequest(r.Body)
+	req, err := parseUpdateExpressionRequest(handlerutils.JSONBody(w, r))
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return

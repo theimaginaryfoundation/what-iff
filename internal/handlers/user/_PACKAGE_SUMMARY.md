@@ -10,6 +10,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 - Registration validates signup policy before user creation: production rejects `+` email aliases, and the deployment's sign-up policy (`internal/signup`, `SIGNUP_ALLOWED_DOMAINS`) applies in every environment.
   An empty policy permits all emails.
 - Registration needs a valid email address, and a password being set (registration and `PUT /user/password`) needs 8 characters and at most the 72 bytes bcrypt takes (`validEmail`, `password_rules.go`).
+- Register, login and refresh are open to anyone, so they read at most 16 KiB of body (`maxAccountBodyBytes`); so do the profile and password routes beside them.
 
 ## Dependencies
 

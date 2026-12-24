@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
-	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -40,7 +39,7 @@ func TestPostMessageProcessing_CheckpointsOnlyFromACurrentAndCompleteView(t *tes
 
 			// The history came from the database, so the checkpoint rebuilds rather than chains.
 			chatCtx := &chatContext{chat: f.chat, historyUnread: tc.unread, connection: &ConnectionEndpoint{}}
-			f.a.postMessageProcessing(ctx, f.userID, user, reply, chatCtx, &provider.ModelContext{}, models.ActionTypeChatMessage, metering.Decision{}, true)
+			f.a.postMessageProcessing(ctx, f.userID, user, reply, chatCtx, &provider.ModelContext{})
 
 			require.Equal(t, tc.want, f.client.Chat.GetX(ctx, f.chat.ID).CheckpointSummary)
 		})
