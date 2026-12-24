@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,6 +28,7 @@ type mockUserStore struct {
 	attachmentRefs    []models.FileAttachment
 	prefs             *models.UserPreferences
 	updatePrefsErr    error
+	refreshErr        error
 	currentTimezone   string
 	pauseOnReport     bool
 	resumed           bool
@@ -102,7 +104,7 @@ func (m *mockUserStore) ReferencedFileAttachmentKeys(context.Context, []string) 
 }
 
 func (m *mockUserStore) RefreshUserToken(context.Context, string) (*models.TokenPair, error) {
-	panic("not implemented")
+	return nil, m.refreshErr
 }
 
 func (m *mockUserStore) GetUserPreferences(context.Context, uuid.UUID) (*models.UserPreferences, error) {
@@ -115,6 +117,28 @@ func (m *mockUserStore) UpdateUserPreferences(context.Context, uuid.UUID, models
 
 func (m *mockUserStore) GetUsageStats(context.Context, time.Time, time.Time, uuid.UUID) (*models.UsageStats, error) {
 	return nil, nil
+}
+
+// The web app signs out when a refresh is rejected and keeps the session on a server error.
+func TestRefreshTokenStatusTellsRejectionFromFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"rejected token", datastore.ErrInvalidCredentials, http.StatusUnauthorized},
+		{"deleted user", datastore.ErrUserNotFound, http.StatusUnauthorized},
+		{"database down", errors.New("connection refused"), http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := &Handler{store: &mockUserStore{refreshErr: tc.err}, logger: zap.NewNop()}
+			rr := httptest.NewRecorder()
+			handler.RefreshToken(rr, httptest.NewRequest(http.MethodPost, "/user/refresh", strings.NewReader(`{"refresh_token":"t"}`)))
+			if rr.Code != tc.status {
+				t.Fatalf("expected status %d, got %d", tc.status, rr.Code)
+			}
+		})
+	}
 }
 
 func TestUpdatePasswordReturnsBadRequestForExternalAuthUsers(t *testing.T) {
