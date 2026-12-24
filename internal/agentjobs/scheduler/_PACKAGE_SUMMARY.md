@@ -50,6 +50,8 @@
   A one-off job moved to a later time while a retry waits is left for its new time (`oneOffEarlySlack`).
 - **Edits during a run:** a run works out its next run and status from the job as it started (`AgentJobRunRecord.Job`), and the datastore stores them only while the job still has that schedule.
   So a one-off job moved to tomorrow from inside its own run stays active, and `recordAgentJobRunAttempt` takes a job out of the scheduler only when the stored job is no longer active.
+- **Recording a run:** a failed write is tried again for about 20 seconds (`runRecordRetryDelays`).
+  If it still fails, the job keeps its old state, so a finished one-off job stays active and runs once more when the scheduler next starts.
 - **Running at once is a separate limit:** one run per job (the run claim), and no limit on how many different jobs a user has running.
   Do not use one number for the other.
 - **Diagnosing the run limit:** `logRunLimit` writes one `agent job run limit` line per decision (info when a run is deferred, skipped or refused; debug when allowed) with the limit, the runs in the window by source, the window's bounds, the user and, separately, `active_jobs`.

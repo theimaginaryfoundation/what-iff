@@ -335,7 +335,7 @@ func TestHandleSchedulerCongestion_OneOffJobThatCannotRunYet(t *testing.T) {
 			ds := &congestionStoreStub{countToReturn: tc.runs, countErr: tc.countErr, recordErr: tc.recordErr}
 			sched := &congestionSchedulerStub{}
 			job := &models.AgentJob{ID: uuid.New(), ScheduleType: models.AgentJobScheduleTypeAt, Status: models.AgentJobStatusActive}
-			m := &Manager{ds: ds, logger: zap.NewNop(), sched: sched, fingerprints: map[uuid.UUID]string{job.ID: "scheduled"}}
+			m := &Manager{ds: ds, logger: zap.NewNop(), sched: sched, fingerprints: map[uuid.UUID]string{job.ID: "scheduled"}, runRecordRetryDelays: []time.Duration{}}
 			if tc.notLeader {
 				m.sched = nil
 			}

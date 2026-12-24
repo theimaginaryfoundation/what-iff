@@ -121,6 +121,9 @@ type Config struct {
 	InstanceID        string
 }
 
+// runRecordRetryDelays is how long to wait before each new try at storing how a run ended.
+var runRecordRetryDelays = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second}
+
 var ErrSchedulerNotActive = errors.New("scheduler is not active")
 
 type leaderLifecycle struct {
@@ -173,6 +176,8 @@ type Manager struct {
 	// tests; zero means the defaults.
 	runClaimLease         time.Duration
 	runClaimRenewInterval time.Duration
+	// runRecordRetryDelays overrides the package default in tests; nil means the default.
+	runRecordRetryDelays []time.Duration
 }
 
 func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Config) (*Manager, error) {

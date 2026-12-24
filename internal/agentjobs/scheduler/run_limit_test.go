@@ -377,3 +377,49 @@ func TestRunLimit_LogsWhyFewerThanTenJobRunsMeetTheLimit(t *testing.T) {
 		require.NotContains(t, fmt.Sprint(e.Message, e.ContextMap()), "SECRET PROMPT")
 	}
 }
+
+// flakyRecordStore fails the first fails writes of how a run ended.
+type flakyRecordStore struct {
+	*datastore.Datastore
+	fails int
+	tries int
+}
+
+func (s *flakyRecordStore) RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error) {
+	s.tries++
+	if s.tries <= s.fails {
+		return nil, errors.New("connection reset")
+	}
+	return s.Datastore.RecordAgentJobRun(ctx, userID, run)
+}
+
+// A database that is briefly away when a one-off job finishes must not leave the job active, to run a
+// second time later.
+func TestFinishedOneOffJobIsRecordedAfterABriefDatabaseError(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	store := &flakyRecordStore{Datastore: f.ds, fails: 2}
+	m.ds, m.runRecordRetryDelays = store, []time.Duration{0, 0, 0}
+	job := f.oneOff(t, time.Now().Add(-time.Second))
+
+	m.executeAgentJob(context.Background(), f.userID, job.ID)
+
+	got := f.reload(t, job)
+	require.Equal(t, 3, store.tries)
+	require.Equal(t, models.AgentJobStatusComplete, got.Status)
+	require.Equal(t, 1, got.RunCount)
+	require.Equal(t, 1, f.agent.count())
+}
+
+// A job deleted during its run has nothing to record, however often it is tried.
+func TestRunOfADeletedJobIsRecordedOnce(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	store := &flakyRecordStore{Datastore: f.ds}
+	m.ds, m.runRecordRetryDelays = store, []time.Duration{0, 0, 0}
+	job := f.oneOff(t, time.Now().Add(-time.Second))
+	f.agent.run = func(int) error { return f.ds.DeleteAgentJob(context.Background(), f.userID, job.ID) }
+
+	m.executeAgentJob(context.Background(), f.userID, job.ID)
+	require.Equal(t, 1, store.tries)
+}

@@ -72,8 +72,29 @@ func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 // recordAgentJobRunAttempt stores how a run ended. A job that is then no longer active (a finished
 // one-off job, one paused because its schedule cannot be computed) leaves the scheduler at once;
 // reconcile would take it out later.
+//
+// A write that fails is tried again (runRecordRetryDelays). The run is over by now, and a finished
+// one-off job left active would run a second time when the scheduler next starts.
 func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) error {
+	delays := m.runRecordRetryDelays
+	if delays == nil {
+		delays = runRecordRetryDelays
+	}
 	stored, err := m.ds.RecordAgentJobRun(ctx, userID, run)
+	for _, delay := range delays {
+		if err == nil || errors.Is(err, datastore.ErrAgentJobNotFound) || ctx.Err() != nil {
+			break
+		}
+		m.logger.Warn("failed to record agent job run; trying again",
+			zap.String("agent_job_id", run.Job.ID.String()),
+			zap.Error(err),
+		)
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+			stored, err = m.ds.RecordAgentJobRun(ctx, userID, run)
+		}
+	}
 	if err != nil {
 		m.logger.Error("failed to record agent job run",
 			zap.String("agent_job_id", run.Job.ID.String()),
