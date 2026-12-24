@@ -21,6 +21,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
 	"github.com/theimaginaryfoundation/what-iff/internal/exportlink"
@@ -121,7 +122,7 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.F
 		h.files = newFilesExports(ds)
 	}
 	if openAIConfigured {
-		var opts []option.RequestOption
+		opts := []option.RequestOption{option.WithMiddleware(provider.StopFutileRetries)}
 		if httpClient != nil {
 			opts = append(opts, option.WithHTTPClient(httpClient))
 		}

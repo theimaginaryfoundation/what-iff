@@ -37,6 +37,7 @@ func NewGeminiProvider(apiKey, baseURL string, tel *telemetry.Telemetry, httpCli
 		option.WithAPIKey(apiKey),
 		option.WithBaseURL(baseURL),
 		option.WithMaxRetries(2),
+		option.WithMiddleware(StopFutileRetries),
 	}
 	if httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(httpClient))

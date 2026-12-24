@@ -46,6 +46,7 @@ func NewLocalProvider(baseURL string, tel *telemetry.Telemetry, httpClient *http
 		option.WithAPIKey("local"),
 		option.WithBaseURL(baseURL),
 		option.WithMaxRetries(2),
+		option.WithMiddleware(StopFutileRetries),
 	}
 	if httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(httpClient))

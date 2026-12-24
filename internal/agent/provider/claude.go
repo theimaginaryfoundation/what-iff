@@ -51,6 +51,7 @@ func NewClaudeProviderWithBaseURL(apiKey, baseURL string, tel *telemetry.Telemet
 		// for 429/500/529 responses. Streaming calls turn this off per request
 		// and retry in retryLLMCall instead, so there is only one layer.
 		option.WithMaxRetries(2),
+		option.WithMiddleware(StopFutileRetries),
 	}
 	if strings.TrimSpace(baseURL) != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))

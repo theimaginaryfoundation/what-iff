@@ -668,7 +668,7 @@ func pluginEmbedder(openAIConfigured bool, httpClient *http.Client) func(context
 	if !openAIConfigured {
 		return nil
 	}
-	var opts []option.RequestOption
+	opts := []option.RequestOption{option.WithMiddleware(provider.StopFutileRetries)}
 	if httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(httpClient))
 	}
