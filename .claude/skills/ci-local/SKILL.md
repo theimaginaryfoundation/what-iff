@@ -16,9 +16,9 @@ on the developer machine.
 
 | Stage | CI job | Opt-in? |
 | --- | --- | --- |
-| `go` | pr-validation.yml → Validate Go Code (generate, fmt, vet, tidy, check-no-local-models, test-ci + coverage total, build); also skills-check.yml's check-skill-symlinks | default |
+| `go` | pr-validation.yml → Validate Go Code (generate, fmt, vet, tidy, check-no-local-models, check-compose-defaults, test-ci + coverage total, build); also hygiene.yml's check-public-hygiene and check-package-summaries, and skills-check.yml's check-skill-symlinks | default |
 | `mock-e2e` | pr-validation.yml → Mock E2E (hermetic, coverage) via `scripts/mock-e2e.sh` | default |
-| `frontend` | frontend-pr-validation.yml (npm ci, SDK schema drift, lint:e2e, e2e:check-configs, tsc, web-unit-coverage + lcov total, build:prod) | default |
+| `frontend` | frontend-pr-validation.yml (npm ci, SDK schema drift, web-format-check, lint:e2e, e2e:check-configs, e2e:check-visual-coverage, design-review-test, preview-site-test, guides-check, tsc, web-unit-coverage + lcov total, build:prod, build:share:docker) | default |
 | `e2e` | e2e-mock.yml browser (chromium-desktop only) + API Playwright suites against a real API on :8080 with an isolated Postgres | `--e2e` |
 
 Not replayed: Codecov upload/validation, the visual-regression project
