@@ -56,6 +56,12 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
               We're preparing your export and will email you a download link.
             </p>
           }
+        } @else if (!status()) {
+          <h1 id="pending-deletion-title">We couldn't check your account</h1>
+          <div class="pending-deletion__actions">
+            <ui-button variant="primary" data-testid="pending-deletion-retry" (activate)="load()">Try again</ui-button>
+            <ui-button variant="ghost" (activate)="signOut()">Sign out</ui-button>
+          </div>
         } @else {
           <h1 id="pending-deletion-title">Your account is not scheduled for deletion</h1>
           <div class="pending-deletion__actions">
@@ -128,10 +134,16 @@ export class PendingDeletionPageComponent implements OnInit {
   readonly exportRequested = signal(false);
 
   async ngOnInit(): Promise<void> {
+    await this.load();
+  }
+
+  async load(): Promise<void> {
+    this.loading.set(true);
+    this.error.set(null);
     try {
       this.status.set(await firstValueFrom(this.deletion.status()));
     } catch {
-      this.error.set('Could not load your account’s status. Please reload the page.');
+      this.error.set('Could not load your account’s status. Please try again.');
     } finally {
       this.loading.set(false);
     }
