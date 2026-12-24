@@ -2,7 +2,7 @@ import type { Mock, MockedObject } from 'vitest';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { NEVER, of, throwError } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 
 import { AgentJob } from '../../core/models/agent-job.model';
 import { Ritual, RITUAL_SKILL_FIELD_DEFAULTS } from '../../core/models/ritual.model';
@@ -202,6 +202,31 @@ describe('JobDetailPageComponent', () => {
     const plain = fixture.nativeElement as HTMLElement;
     expect(plain.textContent).toContain('Status: Paused');
     expect(plain.textContent).not.toContain("couldn't schedule");
+  });
+
+  it('keeps the status current past a failed check, and waits for a slow one', () => {
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      agentJobService.getAgentJob.mockClear();
+      const slow = new Subject<AgentJob>();
+      agentJobService.getAgentJob
+        .mockReturnValueOnce(throwError(() => new Error('offline')))
+        .mockReturnValueOnce(slow)
+        .mockReturnValue(of({ ...job, status: 'complete' }));
+
+      vi.advanceTimersByTime(20_000);
+      expect(agentJobService.getAgentJob).toHaveBeenCalledTimes(2);
+      slow.next({ ...job, run_count: 3 });
+      slow.complete();
+      expect(fixture.componentInstance.job()?.run_count).toBe(3);
+
+      vi.advanceTimersByTime(20_000);
+      expect(fixture.componentInstance.job()?.status).toBe('complete');
+      expect(agentJobService.getAgentJob).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens the associated chat after a successful run-now trigger', () => {
