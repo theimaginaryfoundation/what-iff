@@ -118,8 +118,11 @@ login() {
   AUTH=(-H "Authorization: Bearer ${token}")
 }
 
-# read_back: every seeded row, as the API returns it, reduced to what was sent
+# read_back: every seeded row, as the API returns it, reduced to what was sent.
+# Bash turns `set -e` off inside $(read_back). Without it a failed read would
+# only leave its line out, from both sides of the comparison.
 read_back() {
+  set -e
   login
   get "/chat/${CHAT_ID}" | jq -ec '[.name, .tags]'
   get "/chat/${CHAT_ID}/chat-message?limit=50" | jq -ec '[.results[] | [.origin, .message]] | sort'
