@@ -1781,7 +1781,7 @@ func providerNotConfigured(format string, args ...any) error {
 // claudeProviderForModel selects the Anthropic-Messages-API provider for the model
 // and reports whether it is native Anthropic. z.ai GLM models share the wire format
 // but use a different client (a.ZAIProvider) and do not support Anthropic-native tool
-// features (web search, beta MCP).
+// features (web search).
 func (a *Agent) claudeProviderForModel(chatCtx *chatContext) (prov *provider.ClaudeProvider, nativeAnthropic bool, err error) {
 	if chatCtx.connection != nil {
 		return a.connectionClaudeProvider(chatCtx.connection), false, nil
@@ -1834,7 +1834,7 @@ func (a *Agent) generateAssistantForMessageClaude(ctx context.Context, userID uu
 		specs := a.turnFunctionToolSpecs(ctx, chatCtx, userID, chatMessage.ChatID, policy)
 		a.recordToolDefinitionEstimate(mc, claudeFunctionTools(chatCtx.visibleToolSpecs(specs)))
 		webSearchEnabled := nativeAnthropic && policy.nativeWebSearch
-		adapter = provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(specs), webSearchEnabled, nil, policy.disabledTools)
+		adapter = provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(specs), webSearchEnabled, policy.disabledTools)
 		built = append(built, adapter)
 		adapter.SetReplayThinking(replayThinking)
 		if zai {
@@ -1849,7 +1849,6 @@ func (a *Agent) generateAssistantForMessageClaude(ctx context.Context, userID uu
 		opts.mergeToolCalls = func(toolCalls []*models.ToolCall) []*models.ToolCall {
 			for _, ad := range built {
 				toolCalls = mergeWebSearchToolCalls(toolCalls, webSearchToolCallsFromClaudeMessages(ad.AllRawMessages()...))
-				toolCalls = mergeWebSearchToolCalls(toolCalls, webSearchToolCallsFromClaudeBetaMessages(ad.AllRawBetaMessages()...))
 			}
 			return toolCalls
 		}

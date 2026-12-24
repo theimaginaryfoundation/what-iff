@@ -127,7 +127,7 @@ func TestToolLoadedMidTurnIsCallableNextRound_Claude(t *testing.T) {
 
 	adapter := provider.NewClaudeAdapter(provider.NewClaudeProviderWithBaseURL("test", srv.URL, nil, nil),
 		anthropic.MessageNewParams{Model: "claude-test", MaxTokens: 100, Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("search the tracker"))}},
-		claudeFunctionTools(specs), false, nil, nil)
+		claudeFunctionTools(specs), false, nil)
 	result, toolCalls, _, err := a.handleAgentLoop(context.Background(), chatCtx, adapter)
 	require.NoError(t, err)
 	require.Equal(t, "done", result.Text)

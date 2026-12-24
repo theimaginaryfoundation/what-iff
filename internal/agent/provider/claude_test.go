@@ -82,18 +82,6 @@ func TestClaudeTotalInputTokens(t *testing.T) {
 	}
 }
 
-func TestClaudeBetaTotalInputTokens(t *testing.T) {
-	t.Parallel()
-
-	usage := anthropic.BetaUsage{
-		InputTokens:              2500,
-		CacheReadInputTokens:     15000,
-		CacheCreationInputTokens: 5000,
-	}
-	require.Equal(t, int64(22500), claudeBetaTotalInputTokens(usage))
-	require.Equal(t, int64(0), claudeBetaTotalInputTokens(anthropic.BetaUsage{}))
-}
-
 // TestToGenerateResponse_FoldsCachedInputTokens guards the token-accounting regression where
 // cached prefix tokens were excluded from the reported input size.
 func TestAnthropicUsageInputTokens_OpenAICompatFallback(t *testing.T) {
@@ -103,15 +91,6 @@ func TestAnthropicUsageInputTokens_OpenAICompatFallback(t *testing.T) {
 	require.NoError(t, usage.UnmarshalJSON([]byte(`{"prompt_tokens":4200,"completion_tokens":900}`)))
 	require.Equal(t, int64(4200), anthropicUsageInputTokens(usage))
 	require.Equal(t, int64(900), anthropicUsageOutputTokens(usage))
-}
-
-func TestAnthropicBetaUsageInputTokens_OpenAICompatFallback(t *testing.T) {
-	t.Parallel()
-
-	var usage anthropic.BetaUsage
-	require.NoError(t, usage.UnmarshalJSON([]byte(`{"prompt_tokens":3100,"completion_tokens":700}`)))
-	require.Equal(t, int64(3100), anthropicBetaUsageInputTokens(usage))
-	require.Equal(t, int64(700), anthropicBetaUsageOutputTokens(usage))
 }
 
 func TestAnthropicStreamUsage_PreservesOpenAICompatibleEventUsage(t *testing.T) {
@@ -210,36 +189,6 @@ func TestHandleClaudeTextDeltaEvent_EmitsTextDeltaOnly(t *testing.T) {
 	require.Equal(t, []string{"Hi"}, got)
 }
 
-func TestHandleClaudeBetaTextDeltaEvent_EmitsTextDeltaOnly(t *testing.T) {
-	t.Parallel()
-
-	var textEvent anthropic.BetaRawMessageStreamEventUnion
-	require.NoError(t, json.Unmarshal([]byte(`{
-		"type":"content_block_delta",
-		"index":0,
-		"delta":{"type":"text_delta","text":"Beta hi"}
-	}`), &textEvent))
-
-	var got []string
-	emitted := handleClaudeBetaTextDeltaEvent(textEvent, func(delta string) {
-		got = append(got, delta)
-	})
-	require.True(t, emitted)
-	require.Equal(t, []string{"Beta hi"}, got)
-
-	var inputJSONEvent anthropic.BetaRawMessageStreamEventUnion
-	require.NoError(t, json.Unmarshal([]byte(`{
-		"type":"content_block_delta",
-		"index":0,
-		"delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}
-	}`), &inputJSONEvent))
-	emitted = handleClaudeBetaTextDeltaEvent(inputJSONEvent, func(delta string) {
-		got = append(got, delta)
-	})
-	require.False(t, emitted)
-	require.Equal(t, []string{"Beta hi"}, got)
-}
-
 func TestRetryLLMCall_StopsRetryAfterDeltaEmission(t *testing.T) {
 	t.Parallel()
 
@@ -252,24 +201,24 @@ func TestRetryLLMCall_StopsRetryAfterDeltaEmission(t *testing.T) {
 	require.Equal(t, 1, attempts, "must not retry once any delta has been emitted")
 }
 
-func TestAnthropicStreamUsage_ApplyBeta(t *testing.T) {
+func TestAnthropicStreamUsage_Apply(t *testing.T) {
 	t.Parallel()
 
 	// Native usage already populated: stream-observed fallback values must not override it.
-	usage := anthropic.BetaUsage{InputTokens: 1200, CacheReadInputTokens: 800, OutputTokens: 50}
-	anthropicStreamUsage{inputTokens: 9999, outputTokens: 300}.applyBeta(&usage)
-	require.Equal(t, int64(2000), anthropicBetaUsageInputTokens(usage))
-	require.Equal(t, int64(50), anthropicBetaUsageOutputTokens(usage))
+	usage := anthropic.Usage{InputTokens: 1200, CacheReadInputTokens: 800, OutputTokens: 50}
+	anthropicStreamUsage{inputTokens: 9999, outputTokens: 300}.apply(&usage)
+	require.Equal(t, int64(2000), anthropicUsageInputTokens(usage))
+	require.Equal(t, int64(50), anthropicUsageOutputTokens(usage))
 
 	// Zero native usage: stream-observed fallback fills both fields.
-	var empty anthropic.BetaUsage
-	anthropicStreamUsage{inputTokens: 4200, outputTokens: 900}.applyBeta(&empty)
-	require.Equal(t, int64(4200), anthropicBetaUsageInputTokens(empty))
-	require.Equal(t, int64(900), anthropicBetaUsageOutputTokens(empty))
+	var empty anthropic.Usage
+	anthropicStreamUsage{inputTokens: 4200, outputTokens: 900}.apply(&empty)
+	require.Equal(t, int64(4200), anthropicUsageInputTokens(empty))
+	require.Equal(t, int64(900), anthropicUsageOutputTokens(empty))
 
 	// Nil usage must not panic.
 	require.NotPanics(t, func() {
-		anthropicStreamUsage{inputTokens: 1, outputTokens: 1}.applyBeta(nil)
+		anthropicStreamUsage{inputTokens: 1, outputTokens: 1}.apply(nil)
 	})
 }
 

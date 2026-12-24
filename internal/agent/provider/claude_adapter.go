@@ -2,10 +2,8 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"go.uber.org/zap"
-	"slices"
 	"strings"
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
@@ -118,20 +116,16 @@ func sanitizeClaudeSchemaValue(v interface{}) interface{} {
 // It is stateful: the params.Messages slice grows as tool-result turns are
 // appended between rounds, mirroring the full conversation for each API call.
 type ClaudeAdapter struct {
-	provider   *ClaudeProvider
-	params     anthropic.MessageNewParams
-	tools      scopedToolList[anthropic.ToolUnionParam]
-	useBetaMCP bool
-	betaParams anthropic.BetaMessageNewParams
-	initErr    error
+	provider *ClaudeProvider
+	params   anthropic.MessageNewParams
+	tools    scopedToolList[anthropic.ToolUnionParam]
 
 	// webSearchCompleted counts assistant-side web_search_tool_result blocks seen this turn.
 	webSearchCompleted int
 	rawMessages        []*anthropic.Message
-	rawBetaMessages    []*anthropic.BetaMessage
 	textDeltaHandler   func(delta string)
 
-	// reasoning collects thinking blocks from every non-beta call this turn.
+	// reasoning collects thinking blocks from every call this turn.
 	reasoning reasoningLog
 	// liveReasoning streams thinking deltas as they arrive (see SetReasoningStream).
 	liveReasoning reasoningRelay
@@ -142,9 +136,8 @@ type ClaudeAdapter struct {
 	// replayThinking keeps thinking blocks in the assistant turns replayed across tool rounds
 	// (SetReplayThinking).
 	replayThinking bool
-	// lastFinal / lastFinalBeta are the most recent final replies, which ContinueWith records.
-	lastFinal     *anthropic.Message
-	lastFinalBeta *anthropic.BetaMessage
+	// lastFinal is the most recent final reply, which ContinueWith records.
+	lastFinal *anthropic.Message
 	usageLog
 }
 
@@ -157,16 +150,6 @@ func (a *ClaudeAdapter) SetReplayThinking(replay bool) {
 // ContinueWith implements Continuer: it appends the last final reply and then text as a user
 // turn, so the next Call continues from there.
 func (a *ClaudeAdapter) ContinueWith(text string) {
-	if a.useBetaMCP {
-		if a.lastFinalBeta != nil {
-			// Block by block, not lastFinalBeta.ToParam(): the whole-message form can mangle
-			// web-search content on resubmit.
-			appendClaudeBetaAssistantTurn(&a.betaParams, a.lastFinalBeta, nil)
-			a.lastFinalBeta = nil
-		}
-		a.betaParams.Messages = append(a.betaParams.Messages, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(text)))
-		return
-	}
 	if a.lastFinal != nil {
 		appendClaudeAssistantTurn(&a.params, a.lastFinal, nil, a.replayThinking)
 		a.lastFinal = nil
@@ -174,18 +157,12 @@ func (a *ClaudeAdapter) ContinueWith(text string) {
 	a.params.Messages = append(a.params.Messages, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
 }
 
-// ClaudeMCPConfig contains Anthropic-beta MCP server definitions and corresponding toolsets.
-type ClaudeMCPConfig struct {
-	Servers  []anthropic.BetaRequestMCPServerURLDefinitionParam
-	Toolsets []anthropic.BetaToolUnionParam
-}
-
 // NewClaudeAdapter constructs a ClaudeAdapter from pre-built MessageNewParams.
 // It appends the standard agent tool list and, when toolsEnabled, the native
 // web-search tool.
 // disabledTools, if non-nil, removes tools whose names appear in the set.
 // The caller is responsible for system, model, and message history in params.
-func NewClaudeAdapter(provider *ClaudeProvider, params anthropic.MessageNewParams, functionTools []anthropic.ToolUnionParam, webSearchEnabled bool, mcpConfig *ClaudeMCPConfig, disabledTools map[string]bool) *ClaudeAdapter {
+func NewClaudeAdapter(provider *ClaudeProvider, params anthropic.MessageNewParams, functionTools []anthropic.ToolUnionParam, webSearchEnabled bool, disabledTools map[string]bool) *ClaudeAdapter {
 	for _, t := range functionTools {
 		if disabledTools[claudeToolName(t)] {
 			continue
@@ -195,58 +172,17 @@ func NewClaudeAdapter(provider *ClaudeProvider, params anthropic.MessageNewParam
 	if webSearchEnabled {
 		params.Tools = append(params.Tools, claudeWebSearchTool)
 	}
-	adapter := &ClaudeAdapter{
+	return &ClaudeAdapter{
 		provider: provider,
 		params:   params,
 		tools:    claudeScopedTools(params.Tools),
 	}
-	if mcpConfig == nil || len(mcpConfig.Servers) == 0 {
-		return adapter
-	}
-
-	betaParams, err := buildClaudeBetaMCPParams(params, mcpConfig)
-	if err != nil {
-		adapter.initErr = fmt.Errorf("build claude beta MCP params: %w", err)
-		return adapter
-	}
-
-	adapter.useBetaMCP = true
-	adapter.betaParams = betaParams
-	return adapter
 }
 
 // Call makes one Messages API request. It returns a final GenerateResponse when
 // the model produces a text answer, or a non-empty []ToolUse when tools are
 // requested (GenerateResponse is nil in that case).
 func (a *ClaudeAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, error) {
-	if a.initErr != nil {
-		return nil, nil, a.initErr
-	}
-	if a.useBetaMCP {
-		var (
-			msg *anthropic.BetaMessage
-			err error
-		)
-		if a.textDeltaHandler != nil {
-			msg, err = a.provider.CallBetaWithRetryStreaming(ctx, a.betaParams, a.textDeltaHandler)
-		} else {
-			msg, err = a.provider.CallBeta(ctx, a.betaParams)
-		}
-		if err != nil {
-			return nil, nil, WrapSafetyViolationError(models.SafetyViolationProviderAnthropic, fmt.Errorf("Anthropic Beta API call failed: %w", err))
-		}
-		a.webSearchCompleted += countWebSearchToolResultsInBetaMessage(msg)
-		a.rawBetaMessages = append(a.rawBetaMessages, msg)
-		a.addUsage(anthropicBetaUsage(msg.Usage))
-		toolUses := extractClaudeBetaToolUses(msg)
-		if len(toolUses) == 0 {
-			a.lastFinalBeta = msg
-			return a.provider.BetaToGenerateResponse(msg), nil, nil
-		}
-		appendClaudeBetaAssistantLoopTurn(&a.betaParams, msg, toolUses)
-		return nil, toolUses, nil
-	}
-
 	msg, err := a.callMessages(ctx)
 	if err != nil {
 		return nil, nil, WrapSafetyViolationError(models.SafetyViolationProviderAnthropic, fmt.Errorf("Anthropic API call failed: %w", err))
@@ -282,16 +218,6 @@ func (a *ClaudeAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 // images are appended in a following user turn (Anthropic forbids image blocks on
 // assistant turns — same split as HistoryAssistantImageCaption for history).
 func (a *ClaudeAdapter) AppendToolResults(results []ToolResult) {
-	if a.useBetaMCP {
-		var blocks []anthropic.BetaContentBlockParamUnion
-		for _, r := range results {
-			blocks = append(blocks, anthropic.NewBetaToolResultBlock(r.ID, toolResultOutput(r), r.IsErr))
-		}
-		a.betaParams.Messages = append(a.betaParams.Messages, anthropic.NewBetaUserMessage(blocks...))
-		appendClaudeBetaToolResultImages(&a.betaParams, results)
-		return
-	}
-
 	var blocks []anthropic.ContentBlockParamUnion
 	for _, r := range results {
 		blocks = append(blocks, anthropic.NewToolResultBlock(r.ID, toolResultOutput(r), r.IsErr))
@@ -306,30 +232,6 @@ func (a *ClaudeAdapter) SetTextDeltaHandler(handler func(delta string)) {
 
 // ForceFinalResponse strips tools, appends a nudge, and issues one last Call.
 func (a *ClaudeAdapter) ForceFinalResponse(ctx context.Context) (*GenerateResponse, error) {
-	if a.useBetaMCP {
-		a.betaParams.Tools = nil
-		a.betaParams.Messages = append(a.betaParams.Messages, anthropic.NewBetaUserMessage(
-			anthropic.NewBetaTextBlock("Please provide your best final response based on the information gathered so far without additional tool calls."),
-		))
-		var (
-			msg *anthropic.BetaMessage
-			err error
-		)
-		if a.textDeltaHandler != nil {
-			msg, err = a.provider.CallBetaWithRetryStreaming(ctx, a.betaParams, a.textDeltaHandler)
-		} else {
-			msg, err = a.provider.CallBeta(ctx, a.betaParams)
-		}
-		if err != nil {
-			return nil, WrapSafetyViolationError(models.SafetyViolationProviderAnthropic, fmt.Errorf("Anthropic beta final-response call failed: %w", err))
-		}
-		a.webSearchCompleted += countWebSearchToolResultsInBetaMessage(msg)
-		a.rawBetaMessages = append(a.rawBetaMessages, msg)
-		a.addUsage(anthropicBetaUsage(msg.Usage))
-		a.lastFinalBeta = msg
-		return a.provider.BetaToGenerateResponse(msg), nil
-	}
-
 	a.params.Tools = nil
 	a.params.Messages = append(a.params.Messages, anthropic.NewUserMessage(
 		anthropic.NewTextBlock("Please provide your best final response based on the information gathered so far without additional tool calls."),
@@ -353,7 +255,7 @@ func (a *ClaudeAdapter) SetTruncationFallback(fn func(params *anthropic.MessageN
 	a.truncationFallback = fn
 }
 
-// callMessages issues one non-beta Messages call (streaming when a delta handler is
+// callMessages issues one Messages call (streaming when a delta handler is
 // set), applying the truncation fallback at most once, and records the response's
 // web-search results, raw message, and reasoning.
 func (a *ClaudeAdapter) callMessages(ctx context.Context) (*anthropic.Message, error) {
@@ -390,9 +292,8 @@ func (a *ClaudeAdapter) callMessagesOnce(ctx context.Context) (*anthropic.Messag
 	return a.provider.Call(ctx, a.params)
 }
 
-// SetReasoningStream streams thinking deltas live on streaming, non-beta calls (z.ai
-// GLM; native Anthropic never enables thinking, and the beta MCP path is
-// Anthropic-only). Implements ReasoningStreamer.
+// SetReasoningStream streams thinking deltas live on streaming calls (z.ai GLM; native
+// Anthropic never enables thinking). Implements ReasoningStreamer.
 func (a *ClaudeAdapter) SetReasoningStream(stream ReasoningStream) {
 	a.liveReasoning = reasoningRelay{stream: stream, kept: &a.reasoning}
 }
@@ -410,16 +311,6 @@ func (a *ClaudeAdapter) AllRawMessages() []*anthropic.Message {
 	}
 	out := make([]*anthropic.Message, len(a.rawMessages))
 	copy(out, a.rawMessages)
-	return out
-}
-
-// AllRawBetaMessages returns Anthropic beta message payloads observed this turn.
-func (a *ClaudeAdapter) AllRawBetaMessages() []*anthropic.BetaMessage {
-	if len(a.rawBetaMessages) == 0 {
-		return nil
-	}
-	out := make([]*anthropic.BetaMessage, len(a.rawBetaMessages))
-	copy(out, a.rawBetaMessages)
 	return out
 }
 
@@ -446,85 +337,6 @@ func extractClaudeToolUses(msg *anthropic.Message) []ToolUse {
 		}
 	}
 	return uses
-}
-
-func extractClaudeBetaToolUses(msg *anthropic.BetaMessage) []ToolUse {
-	if msg == nil {
-		return nil
-	}
-	var uses []ToolUse
-	for _, block := range msg.Content {
-		if tb, ok := block.AsAny().(anthropic.BetaToolUseBlock); ok {
-			rawInput, err := json.Marshal(tb.Input)
-			if err != nil {
-				rawInput = []byte("{}")
-			}
-			uses = append(uses, ToolUse{
-				ID:    tb.ID,
-				Name:  tb.Name,
-				Input: rawInput,
-			})
-		}
-	}
-	return uses
-}
-
-func appendClaudeBetaAssistantLoopTurn(params *anthropic.BetaMessageNewParams, msg *anthropic.BetaMessage, uses []ToolUse) {
-	if len(uses) == 0 {
-		return
-	}
-	appendClaudeBetaAssistantTurn(params, msg, uses)
-}
-
-// appendClaudeBetaAssistantTurn appends msg as an assistant turn block by block, as
-// appendClaudeAssistantTurn does on the non-beta path: native web-search blocks are replayed with
-// per-block ToParam() (or as text when they cannot be), and only the tool_use blocks in uses are
-// kept. ContinueWith passes no uses, for a final reply.
-func appendClaudeBetaAssistantTurn(params *anthropic.BetaMessageNewParams, msg *anthropic.BetaMessage, uses []ToolUse) {
-	if params == nil || msg == nil {
-		return
-	}
-	useIDs := make(map[string]struct{}, len(uses))
-	for _, u := range uses {
-		useIDs[u.ID] = struct{}{}
-	}
-
-	var blocks []anthropic.BetaContentBlockParamUnion
-	var webSearchTextFallback []string
-
-	for _, block := range msg.Content {
-		switch v := block.AsAny().(type) {
-		case anthropic.BetaTextBlock:
-			if strings.TrimSpace(v.Text) != "" {
-				// See the non-beta path below: intermediate native web-search
-				// citations may contain an empty URL and cannot be resubmitted.
-				blocks = append(blocks, anthropic.NewBetaTextBlock(v.Text))
-			}
-		case anthropic.BetaServerToolUseBlock:
-			blocks = append(blocks, block.ToParam())
-		case anthropic.BetaWebSearchToolResultBlock:
-			if claudeBetaWebSearchToolResultReplayable(v) {
-				blocks = append(blocks, block.ToParam())
-			} else if out := FormatClaudeBetaWebSearchResultBlock(v); out != "" {
-				webSearchTextFallback = append(webSearchTextFallback, out)
-			}
-		case anthropic.BetaToolUseBlock:
-			if _, ok := useIDs[v.ID]; ok {
-				blocks = append(blocks, block.ToParam())
-			}
-		}
-	}
-
-	if len(blocks) == 0 {
-		return
-	}
-	params.Messages = append(params.Messages, anthropic.BetaMessageParam{
-		Role:    anthropic.BetaMessageParamRoleAssistant,
-		Content: blocks,
-	})
-	if len(webSearchTextFallback) > 0 {
-		appendClaudeBetaInLoopWebSearchContextText(params, ClaudeInLoopWebSearchContextHeader+strings.Join(webSearchTextFallback, "\n\n"))
-	}
 }
 
 // appendClaudeAssistantLoopTurn appends the assistant turn for the in-turn agent loop.
@@ -607,210 +419,6 @@ func appendClaudeToolResultImages(params *anthropic.MessageNewParams, results []
 	}
 }
 
-func appendClaudeBetaToolResultImages(params *anthropic.BetaMessageNewParams, results []ToolResult) {
-	if params == nil {
-		return
-	}
-	for _, r := range results {
-		blocks := claudeBetaImageBlocksFromUserImages(r.Images, GeneratedToolImageCaption)
-		if len(blocks) == 0 {
-			continue
-		}
-		params.Messages = append(params.Messages, anthropic.NewBetaUserMessage(blocks...))
-	}
-}
-
-func claudeBetaImageBlocksFromUserImages(images []UserMessageImage, leadingText string) []anthropic.BetaContentBlockParamUnion {
-	var imageBlocks []anthropic.BetaContentBlockParamUnion
-	for _, im := range images {
-		if len(im.RawBytes) == 0 {
-			continue
-		}
-		mt := im.MediaType
-		if strings.TrimSpace(mt) == "" {
-			mt = "image/jpeg"
-		}
-		imageBlocks = append(imageBlocks, anthropic.NewBetaImageBlock(anthropic.BetaBase64ImageSourceParam{
-			Data:      encodeImageBase64(im.RawBytes),
-			MediaType: anthropic.BetaBase64ImageSourceMediaType(mt),
-		}))
-	}
-	if len(imageBlocks) == 0 {
-		return nil
-	}
-	blocks := make([]anthropic.BetaContentBlockParamUnion, 0, len(imageBlocks)+1)
-	if t := strings.TrimSpace(leadingText); t != "" {
-		blocks = append(blocks, anthropic.NewBetaTextBlock(t))
-	}
-	return append(blocks, imageBlocks...)
-}
-
-// BuildClaudeBetaMCPParams converts standard MessageNewParams + an MCP config into
-// BetaMessageNewParams. Exported so subagent tooling can use it without going through the adapter.
-func BuildClaudeBetaMCPParams(params anthropic.MessageNewParams, mcpConfig *ClaudeMCPConfig) (anthropic.BetaMessageNewParams, error) {
-	return buildClaudeBetaMCPParams(params, mcpConfig)
-}
-
-func buildClaudeBetaMCPParams(params anthropic.MessageNewParams, mcpConfig *ClaudeMCPConfig) (anthropic.BetaMessageNewParams, error) {
-	// Sampling knobs (temperature, top_k, top_p) are deliberately not carried over: requests
-	// never set them (see docs/ARCHITECTURE_SUMMARY.md, "No sampling knobs").
-	out := anthropic.BetaMessageNewParams{
-		MaxTokens:     params.MaxTokens,
-		Model:         params.Model,
-		InferenceGeo:  params.InferenceGeo,
-		StopSequences: append([]string(nil), params.StopSequences...),
-	}
-
-	if err := copyViaJSON("messages", params.Messages, &out.Messages); err != nil {
-		return out, err
-	}
-	if err := copyViaJSON("system", params.System, &out.System); err != nil {
-		return out, err
-	}
-	betaTools, err := convertClaudeToolUnionsToBeta(params.Tools)
-	if err != nil {
-		return out, err
-	}
-	out.Tools = betaTools
-	if err := copyViaJSON("container", params.Container, &out.Container); err != nil {
-		return out, err
-	}
-	if err := copyViaJSON("cache_control", params.CacheControl, &out.CacheControl); err != nil {
-		return out, err
-	}
-	if err := copyViaJSON("metadata", params.Metadata, &out.Metadata); err != nil {
-		return out, err
-	}
-	if err := copyViaJSON("output_config", params.OutputConfig, &out.OutputConfig); err != nil {
-		return out, err
-	}
-	if err := copyViaJSON("service_tier", params.ServiceTier, &out.ServiceTier); err != nil {
-		return out, err
-	}
-	if err := copyViaJSONIfPresent("thinking", params.Thinking, &out.Thinking); err != nil {
-		return out, err
-	}
-	if err := copyViaJSONIfPresent("tool_choice", params.ToolChoice, &out.ToolChoice); err != nil {
-		return out, err
-	}
-
-	out.Betas = append(out.Betas, anthropic.AnthropicBetaMCPClient2025_11_20)
-	out.MCPServers = append(out.MCPServers, mcpConfig.Servers...)
-	out.Tools = append(out.Tools, mcpConfig.Toolsets...)
-	// ToolInputSchemaParam stores the top-level additionalProperties in ExtraFields
-	// (json:"-"), which does not survive conversion into BetaToolInputSchemaParam, so it is
-	// set again here. Nested object schemas are closed only for strict tools, matching
-	// ClaudeFunctionTool: non-strict tools (MCP tools among them) keep free-form maps open.
-	patchBetaToolsInputSchemaAdditionalProperties(out.Tools)
-	return out, nil
-}
-
-// convertClaudeToolUnionsToBeta converts tools without json.Marshal/Unmarshal on the whole slice.
-// A full JSON round-trip stashes unknown keys on SDK paramObj metadata and nested structs; the beta
-// API then rejects payloads (e.g. input_schema on web_search, or extra fields under user_location).
-func convertClaudeToolUnionsToBeta(in []anthropic.ToolUnionParam) ([]anthropic.BetaToolUnionParam, error) {
-	out := make([]anthropic.BetaToolUnionParam, 0, len(in))
-	for i := range in {
-		b, err := convertOneToolUnionToBeta(in[i])
-		if err != nil {
-			return nil, fmt.Errorf("tools[%d]: %w", i, err)
-		}
-		out = append(out, b)
-	}
-	return out, nil
-}
-
-func convertOneToolUnionToBeta(u anthropic.ToolUnionParam) (anthropic.BetaToolUnionParam, error) {
-	if u.OfTool != nil {
-		bp, err := toolParamToBeta(u.OfTool)
-		if err != nil {
-			return anthropic.BetaToolUnionParam{}, err
-		}
-		return anthropic.BetaToolUnionParam{OfTool: &bp}, nil
-	}
-	if u.OfWebSearchTool20250305 != nil {
-		return webSearchTool20250305ToBeta(u.OfWebSearchTool20250305), nil
-	}
-	return anthropic.BetaToolUnionParam{}, fmt.Errorf("unsupported ToolUnionParam variant for beta MCP (add explicit conversion)")
-}
-
-func toolParamToBeta(tp *anthropic.ToolParam) (anthropic.BetaToolParam, error) {
-	var betaSchema anthropic.BetaToolInputSchemaParam
-	if err := copyViaJSON("input_schema", tp.InputSchema, &betaSchema); err != nil {
-		return anthropic.BetaToolParam{}, err
-	}
-	patchBetaToolInputSchema(&betaSchema, tp.Strict.Valid() && tp.Strict.Value)
-	return anthropic.BetaToolParam{
-		InputSchema:         betaSchema,
-		Name:                tp.Name,
-		EagerInputStreaming: tp.EagerInputStreaming,
-		DeferLoading:        tp.DeferLoading,
-		Description:         tp.Description,
-		Strict:              tp.Strict,
-		Type:                anthropic.BetaToolType(tp.Type),
-		AllowedCallers:      append([]string(nil), tp.AllowedCallers...),
-		CacheControl:        cacheControlEphemeralToBeta(tp.CacheControl),
-		InputExamples:       slices.Clone(tp.InputExamples),
-	}, nil
-}
-
-func webSearchTool20250305ToBeta(ws *anthropic.WebSearchTool20250305Param) anthropic.BetaToolUnionParam {
-	return anthropic.BetaToolUnionParam{
-		OfWebSearchTool20250305: &anthropic.BetaWebSearchTool20250305Param{
-			MaxUses:        ws.MaxUses,
-			DeferLoading:   ws.DeferLoading,
-			Strict:         ws.Strict,
-			AllowedDomains: append([]string(nil), ws.AllowedDomains...),
-			BlockedDomains: append([]string(nil), ws.BlockedDomains...),
-			AllowedCallers: append([]string(nil), ws.AllowedCallers...),
-			CacheControl:   cacheControlEphemeralToBeta(ws.CacheControl),
-			UserLocation:   userLocationToBeta(ws.UserLocation),
-			Name:           ws.Name,
-			Type:           ws.Type,
-		},
-	}
-}
-
-func cacheControlEphemeralToBeta(c anthropic.CacheControlEphemeralParam) anthropic.BetaCacheControlEphemeralParam {
-	return anthropic.BetaCacheControlEphemeralParam{
-		TTL:  anthropic.BetaCacheControlEphemeralTTL(c.TTL),
-		Type: c.Type,
-	}
-}
-
-func userLocationToBeta(u anthropic.UserLocationParam) anthropic.BetaUserLocationParam {
-	return anthropic.BetaUserLocationParam{
-		City:     u.City,
-		Country:  u.Country,
-		Region:   u.Region,
-		Timezone: u.Timezone,
-		Type:     u.Type,
-	}
-}
-
-func patchBetaToolsInputSchemaAdditionalProperties(tools []anthropic.BetaToolUnionParam) {
-	for i := range tools {
-		t := tools[i].OfTool
-		if t == nil {
-			continue
-		}
-		patchBetaToolInputSchema(&t.InputSchema, t.Strict.Valid() && t.Strict.Value)
-	}
-}
-
-func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam, strict bool) {
-	if schema == nil {
-		return
-	}
-	if schema.ExtraFields == nil {
-		schema.ExtraFields = make(map[string]any)
-	}
-	schema.ExtraFields["additionalProperties"] = false
-	if strict && schema.Properties != nil {
-		schema.Properties = ensureObjectSchemaAdditionalProperties(schema.Properties)
-	}
-}
-
 // closeObjectSchemaProperties returns a copy of a properties map (name → schema) with
 // ensureObjectSchemaAdditionalProperties applied to each schema. It copies rather than
 // mutating because callers pass maps owned by shared package-level tool specs. A nil
@@ -825,7 +433,7 @@ func closeObjectSchemaProperties(properties map[string]interface{}) map[string]i
 
 // ensureObjectSchemaAdditionalProperties walks a JSON-schema-shaped value and sets
 // additionalProperties: false on every object schema (type "object"), including nested
-// properties/items/anyOf/oneOf, matching Anthropic beta tool validation.
+// properties/items/anyOf/oneOf, matching Anthropic's tool validation.
 func ensureObjectSchemaAdditionalProperties(v any) any {
 	switch val := v.(type) {
 	case map[string]interface{}:
@@ -848,47 +456,13 @@ func ensureObjectSchemaAdditionalProperties(v any) any {
 	}
 }
 
-func copyViaJSON[S any, D any](field string, src S, dst *D) error {
-	raw, err := json.Marshal(src)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", field, err)
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("unmarshal %s: %w", field, err)
-	}
-	return nil
-}
-
-func copyViaJSONIfPresent[S any, D any](field string, src S, dst *D) error {
-	raw, err := json.Marshal(src)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", field, err)
-	}
-	// Anthropic union params marshal to {} when unset; skip in that case.
-	if string(raw) == "{}" || string(raw) == "null" {
-		return nil
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("unmarshal %s: %w", field, err)
-	}
-	return nil
-}
-
-// ScopeTools implements ToolScoper. The beta MCP path builds its tool list once from the scoped
-// set at construction and is left as is.
-// AddClaudeTools implements ClaudeToolAdder. The beta MCP connector mode sends no function tool
-// list of its own to scope, so it takes none.
+// AddClaudeTools implements ClaudeToolAdder.
 func (a *ClaudeAdapter) AddClaudeTools(tools []anthropic.ToolUnionParam) bool {
-	if a.useBetaMCP {
-		return false
-	}
 	a.tools.add(tools)
 	return true
 }
 
+// ScopeTools implements ToolScoper.
 func (a *ClaudeAdapter) ScopeTools(hidden func(name string) bool) {
-	if a.useBetaMCP {
-		return
-	}
 	a.params.Tools = a.tools.scope(hidden)
 }

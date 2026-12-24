@@ -23,7 +23,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   An image-only turn sends no empty text part (Anthropic rejects one), and no rendering carries sampling settings.
 - **OpenAI:** `RenderOpenAIInputItems`, `ModelContext.BuildOpenAIResponseParams`, `OpenAIProvider`, `OpenAIAdapter`, `ProcessResponseOutput` (assistant text extraction / dedup), `BuildOpenAITools`, image generation helpers, file-attachment upload helpers.
   **`SegmentKindUserMessage` with `RoleDeveloper` and images** (expression continuity portrait) is rendered as **two** input items—developer text plus a **user** message carrying `input_image`, because the Responses API allows images only under the user role for message parts.
-- **Claude:** `BuildClaudeParams`, `ClaudeProvider`, `ClaudeAdapter`, `ClaudeFunctionTool`, `ExtractClaudeText`, `ExtractClaudeBetaText`, `UnmarshalClaudeTextJSON`.
+- **Claude:** `BuildClaudeParams`, `ClaudeProvider`, `ClaudeAdapter`, `ClaudeFunctionTool`, `ExtractClaudeText`, `UnmarshalClaudeTextJSON`.
   `ClaudeFunctionTool` sets `additionalProperties: false` on every nested object schema only for strict tools, which Anthropic requires.
   Non-strict tools, MCP tools among them, keep nested schemas as declared, so a free-form map stays open.
 - **Per-round tool scoping (`tool_scope.go`):** every agent adapter implements the optional `ToolScoper` (`ScopeTools(hidden)`).
@@ -37,7 +37,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   **Reasoning effort:** GLM always thinks (disabling is rejected) and **ignores `thinking.budget_tokens`** (verified live 2026-09-22), so unbounded reasoning could consume the whole output cap and truncate the turn before any answer.
   `ApplyZAIReasoningEffort` (called on the zai path in `internal/agent`) raises `MaxTokens` to `ReasoningMaxOutputTokens` (2× `DefaultMaxContentLength`) and sets **`output_config.effort`** — the one lever z.ai honors.
   Unset behaves like `max`; `ZAIReasoningEffort` = `"high"` cut reasoning ~5× in testing (z.ai accepts only `low`/`high`/`max`; `medium` is rejected).
-  `ClaudeAdapter.SetTruncationFallback` installs a one-shot retry: a non-beta call cut off at `max_tokens` with no reply text is discarded and re-issued once after the fallback mutates params (the zai path drops to `ZAIFallbackReasoningEffort` = `"low"`).
+  `ClaudeAdapter.SetTruncationFallback` installs a one-shot retry: a call cut off at `max_tokens` with no reply text is discarded and re-issued once after the fallback mutates params (the zai path drops to `ZAIFallbackReasoningEffort` = `"low"`).
   Native Anthropic sets no thinking/effort param, so reasoning stays off there.
 - **Gemini (OpenAI Chat Completions compatible):** Gemini models (`provider = "google"`) use a **separate** `GeminiProvider` + `GeminiAdapter` + `BuildGeminiParams`/`renderGeminiMessages` built on the openai-go **Chat Completions** API (not the Responses API), pointed at `DefaultGeminiBaseURL`.
   **`BuildOpenAIChatCompletionParams`** / `renderGeminiMessages` are also shared by Mistral, DeepSeek, Qwen, and Xiaomi.
@@ -71,7 +71,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   The adapter raises `MaxCompletionTokens` to `ReasoningMaxOutputTokens`, and when a call finishes with `finish_reason: "length"` and no reply text it is discarded and re-issued once with thinking disabled (which then stays off for the rest of the turn).
   `GenerateResponse.StopReason` carries `finish_reason`.
 - **Model reasoning capture:** `GenerateResponse.Reasoning` carries the turn's reasoning text for display — joined across **every** tool round via the embedded `reasoningLog`, not just the final call.
-  Sources: GLM `thinking` blocks (`ExtractClaudeThinking`, non-beta path) and MiMo `reasoning_content` (non-streamed via `ChatCompletionReasoning`; streamed via the `onReasoningDelta` hook on `streamChatCompletionCapturing`, since `ChatCompletionAccumulator` drops non-standard fields).
+  Sources: GLM `thinking` blocks (`ExtractClaudeThinking`) and MiMo `reasoning_content` (non-streamed via `ChatCompletionReasoning`; streamed via the `onReasoningDelta` hook on `streamChatCompletionCapturing`, since `ChatCompletionAccumulator` drops non-standard fields).
   With a selected reasoning effort (ADR 0x026), native Anthropic thinking (the same `ExtractClaudeThinking` path) and OpenAI reasoning summaries (`ExtractOpenAIReasoningSummary`; streamed from `response.reasoning_summary_text.delta` by `CallWithRetryStreamingReasoning`) are captured the same way; without one nothing is requested, so nothing is captured.
   A truncated-and-retried attempt's reasoning is dropped.
   Other providers leave it empty.
@@ -105,7 +105,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   `SelectCarryOverTurnsCapped` adds a per-turn cap (extended context depth): newest turns first, a long turn trimmed in the middle so older turns keep their share.
   A trimmed message is a copy of the stored one with only its text changed.
 - **Inference metrics (`genai_metrics.go`):** every vendor call goes through one wrapper, and each wrapper records through a `genAICall` (`startGenAICall`, then `end(err)`) on `tel.Metrics`.
-  Wrappers: `responsesNew`/`responsesNewStreaming` (timed once per logical call in `callWithRetry`), `messagesNew`/`betaMessagesNew`, the Claude streaming calls (timed in `retryLLMCall`), `chatCompletionsNew`/`chatCompletionsStream` for every Chat Completions provider, the Images API calls and the Files/Containers calls.
+  Wrappers: `responsesNew`/`responsesNewStreaming` (timed once per logical call in `callWithRetry`), `messagesNew`, the Claude streaming calls (timed in `retryLLMCall`), `chatCompletionsNew`/`chatCompletionsStream` for every Chat Completions provider, the Images API calls and the Files/Containers calls.
   `gen_ai.client.operation.duration` has provider, model, operation (`chat`, `generate_image`, `edit_image`, `file`), `call_path` and, on failure, `error.type`; the duration includes app-level retries and their waits, and a stream is timed to its terminal event.
   `whatiff.gen_ai.time_to_first_token` is the first text or reasoning delta of the attempt that succeeded (each retry attempt calls `beginAttempt`).
   Tokens go to `gen_ai.client.token.usage` (no model label) and `whatiff.gen_ai.tokens` (with model) as `input`, `output`, `cached_input` and `reasoning`, recorded only when positive.
@@ -167,7 +167,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   A response truncated at the cap is otherwise indistinguishable from a complete one — `GenerateResponse.StopReason` (`max_tokens`) is the only signal.
 - **Tool JSON:** `ClaudeFunctionTool` strips unsupported JSON-schema keywords (never a parameter that has a keyword's name) so shared function specs work on Anthropic; provider tests use local schema fixtures to avoid importing the agent tool catalog.
 - **Claude input-token totals include cached tokens:** Anthropic's `Usage.InputTokens` is the **uncached** portion only; the cached prompt prefix is reported separately in `CacheReadInputTokens` / `CacheCreationInputTokens`.
-  `claudeTotalInputTokens` / `claudeBetaTotalInputTokens` sum all three so `GenerateResponse.InputTokens` and the recorded usage metrics (`genAICall.recordUsage`) match the true prompt size (OpenAI already reports a single combined `InputTokens`).
+  `claudeTotalInputTokens` sums all three so `GenerateResponse.InputTokens` and the recorded usage metrics (`genAICall.recordUsage`) match the true prompt size (OpenAI already reports a single combined `InputTokens`).
   Skipping this under-reports cached chats by the whole prefix (was ~3k constant) and starves the checkpoint token heuristics.
 - **OpenAI tool continuations:** After an OpenAI Responses call, `OpenAIAdapter` sends only the newly produced function-call outputs with `previous_response_id`; re-sending the initial `ModelContext` would duplicate system/history/scratchpad content on every tool round.
   Instructions and the configured tool list remain on each request because the provider does not inherit them through the response chain.
@@ -199,7 +199,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **One retry layer per call (`retry.go`).**
   OpenAI Responses (`callWithRetry`, streaming and not) and Claude streaming retry in `retryLLMCall`: at most `llmMaxAttempts` (3) attempts, 65s/100s waits after a 429 and 5s/30s after a 5xx or connection error, shortened by a smaller `Retry-After`/`Retry-After-Ms`.
   Every request inside the loop passes `option.WithMaxRetries(0)`, so the SDK doesn't retry underneath it (before, one call could make about 9 HTTP attempts).
-  Everything else (Claude non-streaming `Call`/`CallBeta`, the Chat Completions providers, images, files, embeddings) has no app loop and keeps the SDK's own retries.
+  Everything else (Claude non-streaming `Call`, the Chat Completions providers, images, files, embeddings) has no app loop and keeps the SDK's own retries.
   Retryability comes from `telemetry.ClassifyError`, i.e. the SDK error's status code (429, any 5xx including Anthropic's 529) or a network error, never from message text.
   Failures reported inside a 200 stream get the equivalent status via `streamStatusError`: OpenAI `response.failed`/`error` codes `server_error` and `rate_limit_exceeded`, and Anthropic `error` events (`overloaded_error`, `api_error`, `rate_limit_error`, parsed from the SDK's `received error while streaming:` text by `classifyAnthropicStreamError`).
 - **Only two of the three streaming paths need a mid-stream retry guard, and that asymmetry is deliberate.**
@@ -214,7 +214,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   `streamChatCompletion` therefore captures the usage from the **last chunk that carries any** (`chunkCarriesUsage`) and overwrites `acc.ChatCompletion.Usage` with it before returning, so `chatCompletionTokenUsage` (telemetry + `GenerateResponse.InputTokens`) reports the true totals for every OpenAI-compatible provider (Gemini, Mistral, DeepSeek, Qwen, Xiaomi).
   Pinned by `TestStreamChatCompletion_DoesNotSumRepeatedUsage`.
 - **Subagent call path:** Delegated `run_subagent` calls are labeled `call_path=subagent` so telemetry can separate orchestrator traffic from normal chat turns and scheduled jobs.
-- **No sampling knobs:** requests never set `temperature`/`top_p`/`top_k` (see the architecture summary); `buildClaudeBetaMCPParams` drops them when converting to Beta params, and there is no temperature constant to reach for.
+- **No sampling knobs:** requests never set `temperature`/`top_p`/`top_k` (see the architecture summary), and there is no temperature constant to reach for.
 
 ## Testing
 
@@ -227,8 +227,8 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - `utility_params_test.go` — each request shape's Responses rendering against the hand-built params it replaced, a conversation continued from a `ModelContext`, the Messages and Chat Completions renderings (developer turns, images, structured output), no sampling settings on any API, and data URL splitting.
 - `model_context_test.go`, `model_context_openai_test.go` — segment assembly, hydration helpers, OpenAI/Claude rendering (including Claude text fallback when image bytes absent).
 - `model_context_breakdown_test.go` — `SegmentBreakdown` aggregation, first-appearance ordering, cacheable-any / image counting, and nil-receiver/nil-counter guards.
-- `openai_test.go`, `openai_tools_test.go`, `claude_test.go`, `claude_adapter_test.go`, `claude_adapter_more_test.go` — output shape and tool compatibility (including Beta MCP adapter mode).
-- `no_sampling_params_test.go` — source scan failing on any `Temperature`/`TopP`/`TopK` set in non-test `internal/` code; Beta MCP conversion drops sampling params.
+- `openai_test.go`, `openai_tools_test.go`, `claude_test.go`, `claude_adapter_test.go`, `claude_adapter_more_test.go` — output shape and tool compatibility.
+- `no_sampling_params_test.go` — source scan failing on any `Temperature`/`TopP`/`TopK` set in non-test `internal/` code.
 - `token_counter_test.go` — counting and carry-over selection.
 - `genai_metrics_test.go` — LLM call metrics, including nil-safe recording.
 - `fileattachment_test.go`, `images_test.go` — helpers.
