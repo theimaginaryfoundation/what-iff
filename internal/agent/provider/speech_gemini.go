@@ -234,8 +234,11 @@ func (c *geminiSpeechClient) upload(ctx context.Context, data []byte, mimeType s
 	var out struct {
 		File geminiFile `json:"file"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.File.Name == "" || out.File.URI == "" {
+	if err := json.Unmarshal(raw, &out); err != nil {
 		return geminiFile{}, fmt.Errorf("unreadable upload answer: %w", err)
+	}
+	if out.File.Name == "" || out.File.URI == "" {
+		return geminiFile{}, errors.New("no file name or URI in the upload answer")
 	}
 	return out.File, nil
 }
