@@ -200,9 +200,9 @@ jobs:
   # unknown" pull failure deep into the test job instead of a clear message.
   #
   # On a pull_request run, ci-image.yml's build job only publishes once a
-  # maintainer applies the `ci-image-approved` label (packages:write guard,
-  # see that workflow's header comment) — so a PR that just bumped a pin is
-  # expected to hit this guard until that label is added, not a sign of a
+  # maintainer applies the `ci-image-approved` label, and never for a PR from a
+  # fork (see that workflow's header comment) — so a PR that just bumped a pin
+  # is expected to hit this guard until its image is published, not a sign of a
   # broken build.
   version:
     name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'e2e-full') && 'resolve CI image' || 'resolve CI image (ignored label)' }}
@@ -217,7 +217,7 @@ jobs:
           image="$(scripts/ci-image.sh e2e)"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           if ! docker manifest inspect "$image" >/dev/null 2>&1; then
-            echo "::error::CI image $image does not exist yet. It should be built by the 'CI base image' workflow (ci-image.yml) on this same commit — check its status before re-running this job. If this PR bumped the Playwright/Ollama pins, a maintainer must apply the 'ci-image-approved' label to ci-image.yml before it will publish."
+            echo "::error::CI image $image does not exist yet. It should be built by the 'CI base image' workflow (ci-image.yml) on this same commit — check its status before re-running this job. If this PR bumped the Playwright/Ollama pins, a maintainer must apply the 'ci-image-approved' label before ci-image.yml will publish. A pull request from a fork cannot publish even with the label: push the bump to a branch in this repository instead."
             exit 1
           fi
 
