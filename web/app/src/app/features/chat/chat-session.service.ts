@@ -622,12 +622,10 @@ export class ChatSessionService implements OnDestroy {
     this._error.set(null);
     try {
       const response = await firstValueFrom(this.messageService.retryUserMessage(chat.id, message.id));
-      if (response.job_id) {
-        this.turn.startPolling(response.job_id, chat.id);
-      }
+      if (this.isActiveThread(chat.id)) this.turn.sendAccepted(chat.id, message.id, response.job_id);
     } catch (error) {
       if (!this.isActiveThread(chat.id)) return;
-      this.turn.retryFailed();
+      this.turn.sendFailed();
       this._error.set(apiErrorMessage(error, 'Retry failed'));
     }
   }
