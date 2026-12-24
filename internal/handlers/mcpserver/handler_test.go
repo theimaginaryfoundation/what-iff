@@ -185,23 +185,21 @@ func newAuthedRequest(t *testing.T, method, target string, body []byte) *http.Re
 }
 
 func newRouter(provider Provider, prober ConnectionProber) *mux.Router {
-	r := mux.NewRouter()
-	NewHandler(provider, prober, nil, zap.NewNop(), Config{}).RegisterRoutes(r)
-	return r
+	return newRouterWithConfig(provider, prober, Config{})
 }
 
+// newRouterWithConfig looks no host up in the real DNS, so the tests also run without a network.
 func newRouterWithConfig(provider Provider, prober ConnectionProber, cfg Config) *mux.Router {
+	if cfg.ResolveHostIPs == nil {
+		cfg.ResolveHostIPs = publicDNS
+	}
 	r := mux.NewRouter()
 	NewHandler(provider, prober, nil, zap.NewNop(), cfg).RegisterRoutes(r)
 	return r
 }
 
 func newRouterWithOAuth(provider Provider, prober ConnectionProber, oauth OAuthService) *mux.Router {
-	r := mux.NewRouter()
-	h := NewHandler(provider, prober, oauth, zap.NewNop(), Config{})
-	h.RegisterRoutes(r)
-	h.RegisterPublicRoutes(r)
-	return r
+	return oauthRouter(provider, prober, oauth)
 }
 
 func TestTestMCPServerConnection_Success(t *testing.T) {
