@@ -25,7 +25,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 | Symbol | Notes |
 |--------|--------|
-| `Server` | `Start` (nil on a clean stop, before running requests have finished) and `Shutdown` (waits for them, then marks interrupted turns failed). |
+| `Server` | `Start` (nil on a clean stop, before running requests have finished) and `Shutdown` (waits for them and for the plugins' drains, then marks interrupted turns failed). |
 | `NewServer` | Single composition root for the API process. |
 | `Config` / `NewConfig` | Environment wiring for containerized/local deployment. |
 | `Server.Handler` | The routes without a listener, for test servers. |
@@ -60,6 +60,8 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - **Metering wiring:** `setupRoutes` calls `metering.New(dataStore, logger)` when it is non-nil.
   The private metering implementation registers `metering.New` via `init()` (reading its own configuration from the environment) and is linked by `cmd/api-server`; when omitted (e.g. the open-source build), `metering.New` is nil and `Agent.NewAgent` falls back to `metering.NoopMeter`.
 - **Scheduler:** `EnableAgentJobsScheduler`, `AgentJobsSchedulerDistributed`, advisory lock key and retry tuning — only one leader should run scheduled jobs in multi-instance deployments.
+- **Plugins drain before the lifecycle ends:** `Shutdown` runs every `plugins.Deps.OnShutdown` function beside the HTTP server's own shutdown, for at most `shutdownDrainTimeout`, and cancels the lifecycle context only then.
+  The lifecycle context is what the chat relays' turns and posts run on, so cancelling it first would lose them.
 - **Route ordering:** Comments in `server.go` document mux precedence (specific paths before `/{id}` patterns).
 - **HTTP metrics:** `otelmux` uses a **noop** `MeterProvider` so it does not emit semconv HTTP histograms (body size ×2 + duration); `metricsMiddleware` alone records `http_server_request_duration` with **`http.route`** = mux path template (normalized) or path regexp, else **`unmatched`** — never the raw URL path (avoids ID-shaped cardinality); **`http.status_class`** is `1xx`–`5xx` or `other`.
 
@@ -67,6 +69,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 - `config_test.go` — configuration parsing behavior, including explicit-ENV/`LLM_BACKEND` gating cases.
 - `server_test.go` — the request metric's route template and status class (`telemetry.HTTPStatusClass`), route normalization / `metricHTTPRoute`.
+- `shutdown_test.go` — plugins' drains run on a live lifecycle, beside the HTTP shutdown, and `Shutdown` waits for them.
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
 - `plugin_attachments_test.go` — the ingester end to end over fakes: size limit, chat lookup, save, unsupported type, provider and object-store failures.
 - `account_key_routes_test.go` — the key routes follow the resolver's `AccountsSupplyKeys()`, including through a wrapping resolver.
