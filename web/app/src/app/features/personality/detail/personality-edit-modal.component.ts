@@ -24,6 +24,7 @@ import { FileAttachmentService } from '../../../core/services/file-attachment.se
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { PersonalityService } from '../../../core/services/personality.service';
+import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { ButtonComponent } from '../../../shared/ui/button/button.component';
 import { ModalComponent, ModalDismissReason } from '../../../shared/ui/modal/modal.component';
@@ -353,7 +354,10 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
         </div>
       }
 
-      <div modal-footer class="flex w-full items-center justify-between gap-2">
+      <div modal-footer class="flex w-full flex-wrap items-center justify-between gap-2">
+        @if (saveError(); as message) {
+          <p class="w-full text-sm text-danger" role="alert">{{ message }}</p>
+        }
         <button
           type="button"
           class="inline-flex items-center gap-1.5 rounded-lg border border-border-base bg-transparent px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
@@ -446,6 +450,7 @@ export class PersonalityEditModalComponent {
   readonly systemPromptWarningTitleId = `personality-edit-warning-${Math.random().toString(36).slice(2, 10)}`;
   readonly draft = this.editorSession.draft;
   readonly saving = signal(false);
+  readonly saveError = signal<string | null>(null);
   readonly deleting = signal(false);
 
   readonly galleryOpen = signal(false);
@@ -509,6 +514,7 @@ export class PersonalityEditModalComponent {
       if (!open || !personality) return;
       this.editorSession.begin(personality);
       this.scratchpadAdvancedOpen.set(false);
+      this.saveError.set(null);
     });
   }
 
@@ -759,14 +765,16 @@ export class PersonalityEditModalComponent {
     if (draft.agent_loop !== (personality.agent_loop ?? null)) request.agent_loop = draft.agent_loop;
     if (draft.context_depth !== (personality.context_depth ?? null)) request.context_depth = draft.context_depth;
     this.saving.set(true);
+    this.saveError.set(null);
     this.personalityService.updatePersonality(personality.id, request).subscribe({
       next: updated => {
         this.saving.set(false);
         this.saved.emit(updated);
         this.dismissed.emit();
       },
-      error: () => {
+      error: err => {
         this.saving.set(false);
+        this.saveError.set(apiErrorMessage(err, 'Could not save this personality.'));
       },
     });
   }

@@ -1,7 +1,7 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { of, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 
@@ -196,6 +196,24 @@ describe('PersonalityEditModalComponent', () => {
     expect(confirmDiscardCalls).toBe(2);
     expect(component.dismissed.emit).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalled();
+  });
+
+  it('stays open and says why when a save is refused', () => {
+    const dismissed = vi.spyOn(component.dismissed, 'emit').mockReturnValue(undefined);
+    personalityService.updatePersonality.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 400, error: { code: 'BAD_REQUEST', message: 'That name is taken.' } })),
+    );
+    component.setDraftField('name', 'Vera again');
+    component.save();
+    fixture.detectChanges();
+    expect(dismissed).not.toHaveBeenCalled();
+    expect(component.draft()?.name).toBe('Vera again');
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('That name is taken.');
+
+    component.save();
+    fixture.detectChanges();
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+    expect(dismissed).toHaveBeenCalled();
   });
 
   it('saves updates and emits saved + dismissed', () => {
