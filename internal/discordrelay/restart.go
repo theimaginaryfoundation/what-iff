@@ -128,7 +128,7 @@ func (s *Service) claimNotice(ctx context.Context, linkID uuid.UUID) bool {
 
 // Recover runs when this instance starts leading, until until is closed or nothing can be left to
 // find: it posts the replies and gives the notices that an earlier server did not get to. Both wait
-// until the bot is connected, so a bot that was paused meanwhile stays quiet.
+// until the bot is connected. A reply for a bot that was paused meanwhile stays in the app.
 func (s *Service) Recover(ctx context.Context, until <-chan struct{}) {
 	s.defaults()
 	open := func(ctx context.Context, bindingID uuid.UUID) *models.DiscordBindingTarget {
@@ -145,8 +145,8 @@ func (s *Service) Recover(ctx context.Context, until <-chan struct{}) {
 		Job: s.Store.LatestTurnJob,
 		Post: func(ctx context.Context, from []models.DiscordMessageLink, job *models.Job, reply uuid.UUID) bool {
 			newest := from[len(from)-1]
-			t := open(ctx, newest.BindingID)
-			if t == nil {
+			t, err := s.Store.GetDiscordBindingTarget(ctx, newest.BindingID)
+			if err != nil || t.Live() && !s.connected(t.Bot.ID) {
 				return false
 			}
 			ev := replyhook.Event{UserID: job.UserID, MessageID: reply, TriggerMessageID: newest.ChatMessageID, JobID: &job.ID}

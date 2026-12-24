@@ -930,6 +930,19 @@ func (d *Datastore) ReleaseBuzzNotice(ctx context.Context, linkID uuid.UUID) err
 	return d.dbClient.BuzzMessageLink.UpdateOneID(linkID).SetStatus(buzzmessagelink.StatusReceived).Exec(ctx)
 }
 
+// SettleBuzzTurn marks the inbound links of a turn (its saved user message) as dealt with, though its
+// reply was not posted: nothing is owed them any more (UnansweredBuzzLinks).
+func (d *Datastore) SettleBuzzTurn(ctx context.Context, turn uuid.UUID) error {
+	return d.dbClient.BuzzMessageLink.Update().
+		Where(
+			buzzmessagelink.ChatMessageID(turn),
+			buzzmessagelink.DirectionEQ(buzzmessagelink.DirectionInbound),
+			buzzmessagelink.StatusEQ(buzzmessagelink.StatusReceived),
+		).
+		SetStatus(buzzmessagelink.StatusSent).
+		Exec(ctx)
+}
+
 // ListBuzzLinksForChat returns the most recent links of one of the user's chats.
 func (d *Datastore) ListBuzzLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.BuzzMessageLink, error) {
 	if limit <= 0 || limit > 500 {

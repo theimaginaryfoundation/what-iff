@@ -765,6 +765,19 @@ func (d *Datastore) ReleaseSlackNotice(ctx context.Context, linkID uuid.UUID) er
 	return d.dbClient.SlackMessageLink.UpdateOneID(linkID).SetStatus(slackmessagelink.StatusReceived).Exec(ctx)
 }
 
+// SettleSlackTurn marks the inbound links of a turn (its saved user message) as dealt with, though its
+// reply was not posted: nothing is owed them any more (UnansweredSlackLinks).
+func (d *Datastore) SettleSlackTurn(ctx context.Context, turn uuid.UUID) error {
+	return d.dbClient.SlackMessageLink.Update().
+		Where(
+			slackmessagelink.ChatMessageID(turn),
+			slackmessagelink.DirectionEQ(slackmessagelink.DirectionInbound),
+			slackmessagelink.StatusEQ(slackmessagelink.StatusReceived),
+		).
+		SetStatus(slackmessagelink.StatusSent).
+		Exec(ctx)
+}
+
 // ListSlackLinksForChat returns the most recent links of one of the user's chats.
 func (d *Datastore) ListSlackLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.SlackMessageLink, error) {
 	if limit <= 0 || limit > 500 {

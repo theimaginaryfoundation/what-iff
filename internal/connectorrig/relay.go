@@ -473,6 +473,27 @@ var relayScenarios = []struct {
 
 		assert.Equal(t, []Post{{Text: r.Notice, Under: failed}, {Text: r.RestartNotice, Under: lost}}, r.Settle())
 	}},
+	{"a reply kept back by a pause is not posted after a restart", func(t *testing.T, r *Relay) {
+		alice, _ := r.holdBoth(t)
+		r.Call("PATCH", r.Account, map[string]any{"enabled": false}, nil)
+		alice.shared.Release()
+		r.WaitForTurns()
+		Eventually(t, "the connection to close", func() bool { return !r.Connected() })
+		r.Call("PATCH", r.Account, map[string]any{"enabled": true}, nil)
+		Eventually(t, "a new connection", r.Connected)
+		turn := r.Model.On("long thought").Wait("Never said.")
+		lost := r.Tag("a long thought, please")
+		turn.WaitReached(t)
+
+		r.Kill()
+		r.LoseTurn()
+		r.Start()
+		// The next server looks at the older turn first, so once this one's notice is out it has
+		// left the kept back one alone.
+		r.WaitForPost(r.RestartNotice)
+
+		assert.Equal(t, []Post{{Text: "First answer.", Under: alice.first}, {Text: r.RestartNotice, Under: lost}}, r.Settle())
+	}},
 	{"a killed server's saved reply to several tags is posted under the newest", func(t *testing.T, r *Relay) {
 		alice, bob := r.holdBoth(t)
 
@@ -509,8 +530,11 @@ var relayScenarios = []struct {
 	}},
 }
 
-// asked are the ids of Alice's messages in holdBoth.
-type asked struct{ first, second string }
+// asked are the ids of Alice's messages in holdBoth, and the turn that answers her second and Bob's.
+type asked struct {
+	first, second string
+	shared        *Hold
+}
 
 // holdBoth has the persona answer Alice once, and then think about one turn that answers a message of
 // Alice's and, the newest, one of Bob's.
@@ -524,6 +548,7 @@ func (r *Relay) holdBoth(t *testing.T) (alice asked, bob string) {
 	bob = r.BobTags("third question")
 	first.Release()
 	both.WaitReached(t)
+	alice.shared = both
 	r.WaitForPost("First answer.")
 	return alice, bob
 }

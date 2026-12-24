@@ -26,11 +26,12 @@ type Store interface {
 	DeleteBuzzLink(ctx context.Context, linkID uuid.UUID) error
 	FindInboundBuzzLink(ctx context.Context, chatMessageID uuid.UUID) (*models.BuzzMessageLink, error)
 	BuzzThreadContinues(ctx context.Context, bindingID uuid.UUID, root, parent, author string) (bool, error)
-	// UnansweredBuzzLinks, ClaimBuzzNotice, ReleaseBuzzNotice and LatestTurnJob are for the
-	// messages a restart left without an answer (restart.go).
+	// UnansweredBuzzLinks, ClaimBuzzNotice, ReleaseBuzzNotice, SettleBuzzTurn and LatestTurnJob are
+	// for the messages a restart left without an answer (restart.go).
 	UnansweredBuzzLinks(ctx context.Context, since time.Time) ([]models.BuzzMessageLink, error)
 	ClaimBuzzNotice(ctx context.Context, linkID uuid.UUID) (bool, error)
 	ReleaseBuzzNotice(ctx context.Context, linkID uuid.UUID) error
+	SettleBuzzTurn(ctx context.Context, turn uuid.UUID) error
 	LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error)
 	StartOutboundBuzzLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadRoot string, replyTo *uuid.UUID) (*models.BuzzMessageLink, bool, error)
 	FinishOutboundBuzzLink(ctx context.Context, linkID uuid.UUID, postedIDs []string, postErr error) error
@@ -392,6 +393,12 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.BuzzMess
 	if target, err := s.Store.GetBuzzBindingTarget(ctx, inbound.BindingID); err != nil {
 		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrBuzzBindingNotFound, inbound.BindingID, ev.MessageID)
 	} else {
+		if !target.Live() {
+			// Kept in the app. Settled, or the next server would post it once the channel is back on.
+			if err := s.Store.SettleBuzzTurn(ctx, *ev.TriggerMessageID); err != nil {
+				s.Logger.Warn("buzz relay: settle a turn whose reply is kept back", zap.Error(err))
+			}
+		}
 		thread := linkThread(*inbound)
 		linkID := inbound.ID
 		s.post(ctx, *target, ev.MessageID, thread, inbound.AuthorPubKey, &linkID)

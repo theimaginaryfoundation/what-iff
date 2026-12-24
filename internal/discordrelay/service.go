@@ -30,11 +30,12 @@ type Store interface {
 	// the binding answered since a time, and the other personas' bots that would answer a tag there.
 	RecentDiscordSpeakers(ctx context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error)
 	DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error)
-	// UnansweredDiscordLinks, ClaimDiscordNotice, ReleaseDiscordNotice and LatestTurnJob are for the
-	// messages a restart left without an answer (restart.go).
+	// UnansweredDiscordLinks, ClaimDiscordNotice, ReleaseDiscordNotice, SettleDiscordTurn and LatestTurnJob are
+	// for the messages a restart left without an answer (restart.go).
 	UnansweredDiscordLinks(ctx context.Context, since time.Time) ([]models.DiscordMessageLink, error)
 	ClaimDiscordNotice(ctx context.Context, linkID uuid.UUID) (bool, error)
 	ReleaseDiscordNotice(ctx context.Context, linkID uuid.UUID) error
+	SettleDiscordTurn(ctx context.Context, turn uuid.UUID) error
 	LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error)
 	StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error)
 	FinishOutboundDiscordLink(ctx context.Context, linkID uuid.UUID, postedIDs []string, postErr error) error
@@ -610,6 +611,12 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordM
 	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err != nil {
 		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrDiscordBindingNotFound, inbound.BindingID, ev.MessageID)
 	} else {
+		if !target.Live() {
+			// Kept in the app. Settled, or the next server would post it once the channel is back on.
+			if err := s.Store.SettleDiscordTurn(ctx, *ev.TriggerMessageID); err != nil {
+				s.Logger.Warn("discord relay: settle a turn whose reply is kept back", zap.Error(err))
+			}
+		}
 		replyTo := ""
 		// A conversation the persona joined is answered with an ordinary message: a reply would
 		// ping someone who never addressed the bot. The saved turn says so (it opens with

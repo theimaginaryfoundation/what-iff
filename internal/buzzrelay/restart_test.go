@@ -52,6 +52,17 @@ func (f *fakeStore) ReleaseBuzzNotice(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
+func (f *fakeStore) SettleBuzzTurn(_ context.Context, turn uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.ChatMessageID != nil && *l.ChatMessageID == turn && l.Status == models.BuzzLinkReceived {
+			l.Status = models.BuzzLinkSent
+		}
+	}
+	return nil
+}
+
 func (f *fakeStore) LatestTurnJob(context.Context, uuid.UUID) (*models.Job, error) {
 	return f.job, nil
 }

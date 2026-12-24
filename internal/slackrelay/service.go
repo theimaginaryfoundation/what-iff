@@ -28,11 +28,12 @@ type Store interface {
 	DeleteSlackLink(ctx context.Context, linkID uuid.UUID) error
 	FindInboundSlackLink(ctx context.Context, chatMessageID uuid.UUID) (*models.SlackMessageLink, error)
 	SlackThreadContinues(ctx context.Context, bindingID uuid.UUID, threadTS, author string) (bool, error)
-	// UnansweredSlackLinks, ClaimSlackNotice, ReleaseSlackNotice and LatestTurnJob are for the
-	// messages a restart left without an answer (restart.go).
+	// UnansweredSlackLinks, ClaimSlackNotice, ReleaseSlackNotice, SettleSlackTurn and LatestTurnJob are
+	// for the messages a restart left without an answer (restart.go).
 	UnansweredSlackLinks(ctx context.Context, since time.Time) ([]models.SlackMessageLink, error)
 	ClaimSlackNotice(ctx context.Context, linkID uuid.UUID) (bool, error)
 	ReleaseSlackNotice(ctx context.Context, linkID uuid.UUID) error
+	SettleSlackTurn(ctx context.Context, turn uuid.UUID) error
 	LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error)
 	StartOutboundSlackLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadTS string, replyTo *uuid.UUID) (*models.SlackMessageLink, bool, error)
 	// RecordSlackPartsPosted records what of a long reply is in the channel while the rest goes out.
@@ -424,6 +425,12 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.SlackMes
 	if target, err := s.Store.GetSlackBindingTarget(ctx, inbound.BindingID); err != nil {
 		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrSlackBindingNotFound, inbound.BindingID, ev.MessageID)
 	} else {
+		if !target.Live() {
+			// Kept in the app. Settled, or the next server would post it once the channel is back on.
+			if err := s.Store.SettleSlackTurn(ctx, *ev.TriggerMessageID); err != nil {
+				s.Logger.Warn("slack relay: settle a turn whose reply is kept back", zap.Error(err))
+			}
+		}
 		linkID := inbound.ID
 		s.post(ctx, *target, ev.MessageID, inbound.ThreadTS, &linkID)
 		postedTo[target.Binding.ID] = true

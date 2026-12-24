@@ -1091,6 +1091,19 @@ func (d *Datastore) ReleaseDiscordNotice(ctx context.Context, linkID uuid.UUID) 
 	return d.dbClient.DiscordMessageLink.UpdateOneID(linkID).SetStatus(discordmessagelink.StatusReceived).Exec(ctx)
 }
 
+// SettleDiscordTurn marks the inbound links of a turn (its saved user message) as dealt with, though its
+// reply was not posted: nothing is owed them any more (UnansweredDiscordLinks).
+func (d *Datastore) SettleDiscordTurn(ctx context.Context, turn uuid.UUID) error {
+	return d.dbClient.DiscordMessageLink.Update().
+		Where(
+			discordmessagelink.ChatMessageID(turn),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionInbound),
+			discordmessagelink.StatusEQ(discordmessagelink.StatusReceived),
+		).
+		SetStatus(discordmessagelink.StatusSent).
+		Exec(ctx)
+}
+
 // ListDiscordLinksForChat returns the most recent links of one of the user's chats,
 // for showing "via Discord" and "Posted to #channel" in the UI.
 func (d *Datastore) ListDiscordLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.DiscordMessageLink, error) {

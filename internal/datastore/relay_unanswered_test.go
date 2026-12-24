@@ -21,6 +21,7 @@ type relayInbound struct {
 	unanswered func(since time.Time) []uuid.UUID
 	claim      func(link uuid.UUID) bool
 	release    func(link uuid.UUID)
+	settle     func(turn uuid.UUID)
 }
 
 func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbound {
@@ -55,6 +56,7 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 					return ok
 				},
 				release: func(link uuid.UUID) { require.NoError(t, f.ds.ReleaseSlackNotice(ctx, link)) },
+				settle:  func(turn uuid.UUID) { require.NoError(t, f.ds.SettleSlackTurn(ctx, turn)) },
 			}
 		},
 		"discord": func(t *testing.T) relayInbound {
@@ -87,6 +89,7 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 					return ok
 				},
 				release: func(link uuid.UUID) { require.NoError(t, f.ds.ReleaseDiscordNotice(ctx, link)) },
+				settle:  func(turn uuid.UUID) { require.NoError(t, f.ds.SettleDiscordTurn(ctx, turn)) },
 			}
 		},
 		"buzz": func(t *testing.T) relayInbound {
@@ -119,6 +122,7 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 					return ok
 				},
 				release: func(link uuid.UUID) { require.NoError(t, f.ds.ReleaseBuzzNotice(ctx, link)) },
+				settle:  func(turn uuid.UUID) { require.NoError(t, f.ds.SettleBuzzTurn(ctx, turn)) },
 			}
 		},
 	}
@@ -170,6 +174,23 @@ func TestOneCallerGetsToGiveTheRestartNotice(t *testing.T) {
 			alone := r.receive("m3", uuid.Nil)
 			assert.True(t, r.claim(alone))
 			assert.Empty(t, r.unanswered(recent), "a message whose turn never began is on its own")
+		})
+	}
+}
+
+func TestASettledTurnIsOwedNothing(t *testing.T) {
+	for relay, open := range relayInbounds(context.Background()) {
+		t.Run(relay, func(t *testing.T) {
+			r, recent := open(t), time.Now().Add(-time.Hour)
+			batch := uuid.New()
+			first, second := r.receive("m1", batch), r.receive("m2", batch)
+			other := r.receive("m3", uuid.New())
+
+			r.settle(batch)
+
+			assert.Equal(t, []uuid.UUID{other}, r.unanswered(recent))
+			assert.False(t, r.claim(first))
+			assert.False(t, r.claim(second))
 		})
 	}
 }

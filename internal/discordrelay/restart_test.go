@@ -60,6 +60,17 @@ func (f *fakeStore) ReleaseDiscordNotice(_ context.Context, id uuid.UUID) error 
 	return nil
 }
 
+func (f *fakeStore) SettleDiscordTurn(_ context.Context, turn uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.ChatMessageID != nil && *l.ChatMessageID == turn && l.Status == models.DiscordLinkReceived {
+			l.Status = models.DiscordLinkSent
+		}
+	}
+	return nil
+}
+
 func (f *fakeStore) LatestTurnJob(context.Context, uuid.UUID) (*models.Job, error) {
 	return f.job, nil
 }
@@ -179,6 +190,25 @@ func TestANewLeaderPostsNothingForABotThatIsNotConnected(t *testing.T) {
 		DiscordMessageID: &name, DiscordChannelID: "c", AuthorID: "222", Status: models.DiscordLinkReceived, CreatedAt: time.Now().Add(-time.Minute)}
 	h.svc.Recovery.Every, h.svc.Recovery.Stale = 5*time.Millisecond, time.Millisecond
 	h.svc.Recover(h.ctx, make(chan struct{}))
+	assert.Empty(t, h.discord.allPosts())
+}
+
+// What a persona wrote while it was paused stays in the app, also once it is resumed.
+func TestANewLeaderLeavesAPausedBotsReplyInTheApp(t *testing.T) {
+	h := newHarness(t)
+	turn, id, reply, name := uuid.New(), uuid.New(), uuid.New(), "m1"
+	h.store.job = &models.Job{ID: uuid.New(), UserID: h.target.Bot.OwnerID, Status: models.JobStatusComplete, ResultID: &reply}
+	h.store.messages[turn] = &models.ChatMessage{ID: turn, Message: "alice: one"}
+	h.store.messages[reply] = &models.ChatMessage{ID: reply, Message: "too late"}
+	h.store.links[id] = &models.DiscordMessageLink{ID: id, BindingID: h.target.Binding.ID, Direction: "inbound", ChatMessageID: &turn,
+		DiscordMessageID: &name, DiscordChannelID: "c", AuthorID: "222", Status: models.DiscordLinkReceived, CreatedAt: time.Now().Add(-time.Minute)}
+	h.svc.Recovery.Every, h.svc.Recovery.Stale = 5*time.Millisecond, time.Millisecond
+
+	h.target.Bot.Status = models.DiscordBotDisabled
+	h.svc.Recover(h.ctx, make(chan struct{}))
+	h.target.Bot.Status = models.DiscordBotActive
+	h.svc.Recover(h.ctx, make(chan struct{}))
+
 	assert.Empty(t, h.discord.allPosts())
 }
 

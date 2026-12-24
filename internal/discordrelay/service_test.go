@@ -954,6 +954,12 @@ func TestNothingIsPostedThroughAPausedBot(t *testing.T) {
 			h.svc.runInbound(h.ctx, []inboundWork{{target: *h.target, msg: h.tag("m1")}})
 			assert.Len(t, h.turns.started(), 1)
 		},
+		"the notice of a turn cut off by a restart": func(t *testing.T, h *harness) {
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+			require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, time.Millisecond)
+			pause(h)
+			h.stop(t)
+		},
 		"a conversation it overheard": func(t *testing.T, h *harness) {
 			bg := h.listening(t, "JOIN")
 			before := *h.target

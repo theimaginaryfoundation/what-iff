@@ -51,6 +51,17 @@ func (f *fakeStore) ReleaseSlackNotice(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
+func (f *fakeStore) SettleSlackTurn(_ context.Context, turn uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.ChatMessageID != nil && *l.ChatMessageID == turn && l.Status == models.SlackLinkReceived {
+			l.Status = models.SlackLinkSent
+		}
+	}
+	return nil
+}
+
 func (f *fakeStore) LatestTurnJob(context.Context, uuid.UUID) (*models.Job, error) {
 	return f.job, nil
 }
