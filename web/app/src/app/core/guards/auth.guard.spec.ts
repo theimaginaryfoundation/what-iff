@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 
 import { AuthService } from '../services/auth.service';
 import { ExternalAuthProvider, NoopExternalAuthProvider } from '../auth/external-auth.provider';
-import { guestGuard } from './auth.guard';
+import { authGuard, guestGuard } from './auth.guard';
 
 describe('guestGuard', () => {
   it('redirects authenticated users to chat', async () => {
@@ -58,5 +58,31 @@ describe('guestGuard', () => {
 
     expect(allowed).toBe(true);
     expect(router.navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('authGuard', () => {
+  it('stores the external session before loading the profile, which needs the stored token', async () => {
+    const calls: string[] = [];
+    const tokens = { accessToken: 'access', idToken: 'id' };
+    const authService = {
+      isLoggedIn: vi.fn(() => false),
+      syncExternalTokens: vi.fn(() => calls.push('sync')),
+      checkAuthState: vi.fn(() => calls.push('check')),
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: AuthService, useValue: authService },
+        { provide: ExternalAuthProvider, useValue: { available: true, fetchSession: () => Promise.resolve(tokens) } },
+        { provide: Router, useValue: { navigate: vi.fn() } },
+      ],
+    });
+
+    const allowed = await TestBed.runInInjectionContext(() => authGuard({} as any, { url: '/memory' } as any));
+
+    expect(allowed).toBe(true);
+    expect(calls).toEqual(['sync', 'check']);
+    expect(authService.syncExternalTokens).toHaveBeenCalledWith(tokens, expect.any(String));
   });
 });

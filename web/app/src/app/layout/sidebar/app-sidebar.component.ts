@@ -1,7 +1,7 @@
 import { AsyncPipe, DOCUMENT, NgComponentOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, output, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive } from '@angular/router';
-import { Subscription, catchError, map, of, startWith, switchMap } from 'rxjs';
+import { Subscription, catchError, of, startWith, switchMap } from 'rxjs';
 
 import { AnnouncerService } from '../../core/services/announcer.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -425,12 +425,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       this.personalityService.changes$
         .pipe(
           startWith(null),
-          switchMap(() =>
-            this.personalityService.listPersonalities(1, 100).pipe(
-              map(response => response.results ?? []),
-              catchError(() => of(null)),
-            ),
-          ),
+          switchMap(() => this.personalityService.listAllPersonalities().pipe(catchError(() => of(null)))),
         )
         .subscribe(results => {
           // A failed refresh keeps the last good list; only a failed first load leaves it empty.

@@ -1,5 +1,5 @@
 import { Injectable, signal, computed } from '@angular/core';
-import { finalize, forkJoin, map, Observable, Subscription } from 'rxjs';
+import { catchError, EMPTY, exhaustMap, finalize, forkJoin, map, Observable, of, Subscription, timer } from 'rxjs';
 
 import { AgentJob, AgentJobFilters, AgentJobStatus, AgentJobScheduleType } from '../models/agent-job.model';
 import { AgentJobService } from './agent-job.service';
@@ -31,7 +31,7 @@ const DEFAULT_FILTERS: JobViewFilters = {
 @Injectable({ providedIn: 'root' })
 export class JobViewService {
   private readonly agentJobService = inject(AgentJobService);
-  private pollingTimer: ReturnType<typeof setInterval> | null = null;
+  private pollingSub: Subscription | null = null;
   private loadSub: Subscription | null = null;
   private hiddenSub: Subscription | null = null;
 
@@ -139,27 +139,25 @@ export class JobViewService {
     return this.agentJobService.deleteAgentJob(jobId).pipe(finalize(() => this.deleting.set(false)));
   }
 
+  /** Keeps the listed jobs' status current until stopPolling, whatever the list shows meanwhile. */
   startPollingActiveJobs(intervalMs: number = 5000): void {
     this.stopPolling();
-    this.pollingTimer = setInterval(() => {
-      const activeIds = this.jobs()
-        .filter(job => !isTerminalStatus(job.status))
-        .map(job => job.id);
-      if (activeIds.length === 0) {
-        this.stopPolling();
-        return;
-      }
-
-      forkJoin(activeIds.map(id => this.agentJobService.getAgentJob(id))).subscribe({
-        next: latestJobs => this.replaceJobs(latestJobs),
-      });
-    }, intervalMs);
+    this.pollingSub = timer(intervalMs, intervalMs)
+      .pipe(
+        // exhaustMap: a tick that comes while the last answers are still on their way is skipped.
+        exhaustMap(() => {
+          const active = this.jobs().filter(job => !isTerminalStatus(job.status));
+          if (active.length === 0) return EMPTY;
+          // A job that cannot be read (deleted elsewhere, say) must not hold up the others.
+          return forkJoin(active.map(job => this.agentJobService.getAgentJob(job.id).pipe(catchError(() => of(null)))));
+        }),
+      )
+      .subscribe(latest => this.replaceJobs(latest.filter(job => job !== null)));
   }
 
   stopPolling(): void {
-    if (!this.pollingTimer) return;
-    clearInterval(this.pollingTimer);
-    this.pollingTimer = null;
+    this.pollingSub?.unsubscribe();
+    this.pollingSub = null;
   }
 }
 

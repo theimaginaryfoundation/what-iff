@@ -162,8 +162,10 @@ export class MessageService {
       ...(commentRef ? { comment_refs: [commentRef] } : {}),
     };
     this.addMessageToList(optimisticMessage);
-    // A message to another chat (a comment mention posted there) does not show the open one typing.
-    if (messageData.origin === 'User' && (!this.currentChatId || chatId === this.currentChatId)) {
+    // A message to another chat (a comment mention posted there) leaves the open one's typing alone.
+    // Asked again on failure, since the user may have changed threads by then.
+    const isOpenChat = () => !this.currentChatId || chatId === this.currentChatId;
+    if (messageData.origin === 'User' && isOpenChat()) {
       this.setAssistantTyping(true);
     }
 
@@ -185,7 +187,9 @@ export class MessageService {
       }),
       catchError(error => {
         this.removeMessageById(optimisticId);
-        this.setAssistantTyping(false);
+        if (isOpenChat()) {
+          this.setAssistantTyping(false);
+        }
         console.error('Error sending message:', error);
         return this.handleError(error);
       }),

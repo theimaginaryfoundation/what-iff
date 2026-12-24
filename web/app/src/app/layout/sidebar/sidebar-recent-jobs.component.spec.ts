@@ -12,7 +12,7 @@ import { SidebarRecentJobsComponent } from './sidebar-recent-jobs.component';
 describe('SidebarRecentJobsComponent', () => {
   let fixture: ComponentFixture<SidebarRecentJobsComponent>;
   let jobs$: Subject<{ results: AgentJob[] }>;
-  let personas$: Subject<{ results: unknown[] }>;
+  let personas$: Subject<unknown[]>;
 
   beforeEach(async () => {
     jobs$ = new Subject();
@@ -23,7 +23,7 @@ describe('SidebarRecentJobsComponent', () => {
         provideZonelessChangeDetection(),
         provideRouter([]),
         { provide: AgentJobService, useValue: { listAgentJobs: vi.fn(() => jobs$) } },
-        { provide: PersonalityService, useValue: { listPersonalities: vi.fn(() => personas$) } },
+        { provide: PersonalityService, useValue: { listAllPersonalities: vi.fn(() => personas$) } },
         { provide: ImageGalleryService, useValue: { getImageUrl: vi.fn(() => '') } },
       ],
     }).compileComponents();
@@ -48,7 +48,7 @@ describe('SidebarRecentJobsComponent', () => {
         } as unknown as AgentJob,
       ],
     });
-    personas$.next({ results: [] });
+    personas$.next([]);
     fixture.detectChanges();
     await fixture.whenStable();
 

@@ -1,7 +1,7 @@
 import { Component, provideZonelessChangeDetection, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { Observable, defer, of } from 'rxjs';
+import { Observable, defer, of, throwError } from 'rxjs';
 
 import { Chat } from '../../../../core/models/chat.model';
 import { PaginatedResponse } from '../../../../core/models/common.model';
@@ -162,6 +162,17 @@ describe('ChatImportModalComponent', () => {
     expect(modal.progress()?.imported).toBe(115);
     expect(modal.stage()).toBe('picker');
     expect(chats.listChatsPageCalls).toEqual([IMPORTED_IDS.join(',')]);
+  });
+
+  it('goes on after a status check that fails', async () => {
+    jobs.responses = [jobRow('complete', COMPLETE_PROGRESS)];
+    vi.spyOn(jobs, 'getJob').mockReturnValueOnce(throwError(() => new Error('offline')));
+
+    await chooseExport();
+    await runImport();
+
+    expect(modal.stage()).toBe('picker');
+    expect(modal.progress()?.imported).toBe(115);
   });
 
   it('reports the dedup summary when every conversation was already imported', async () => {

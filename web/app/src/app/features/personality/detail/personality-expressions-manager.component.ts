@@ -22,6 +22,7 @@ import { ButtonComponent } from '../../../shared/ui/button/button.component';
 import { ExpandIconComponent, TrashIconComponent } from '../../../shared/ui/icons';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { ProviderKeysService } from '../../../core/services/provider-keys.service';
+import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-copy';
 
 /**
@@ -650,7 +651,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
     const ctx = this.optimisticContext(slot.expressionKey, { label: draft || null });
     this.assignment.setLabel(this.personalityId(), slot.expressionKey, draft, ctx).subscribe({
       next: () => this.labelDrafts.delete(slot.expressionKey),
-      error: err => this.flashError(err?.message ?? 'Failed to update label.'),
+      error: err => this.flashError(apiErrorMessage(err, 'Failed to update label.')),
     });
   }
 
@@ -663,7 +664,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
     if (!slot.imageId) return;
     const ctx = this.optimisticContext(slot.expressionKey, { image_id: null });
     this.assignment.clear(this.personalityId(), slot.expressionKey, ctx).subscribe({
-      error: err => this.flashError(err?.message ?? 'Failed to clear image.'),
+      error: err => this.flashError(apiErrorMessage(err, 'Failed to clear image.')),
     });
   }
 
@@ -689,7 +690,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
   onRemove(slot: MergedExpression): void {
     const ctx = this.optimisticDeleteContext(slot.expressionKey);
     this.assignment.remove(this.personalityId(), slot.expressionKey, ctx).subscribe({
-      error: err => this.flashError(err?.message ?? 'Failed to remove key.'),
+      error: err => this.flashError(apiErrorMessage(err, 'Failed to remove key.')),
     });
   }
 
@@ -699,7 +700,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
-          if (job.status === 'failed') {
+          if (job.status === 'failed' || job.status === 'cancelled') {
             this.defaultGridRunning.set(false);
             this.flashError(
               utilityRoleUnavailableMessage(job.error_code, 'simple', this.providerKeys.accountsSupplyKeys()) ??
@@ -723,13 +724,13 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
               },
               error: err => {
                 this.defaultGridRunning.set(false);
-                this.flashError(err?.message ?? 'Failed to reload expressions.');
+                this.flashError(apiErrorMessage(err, 'Failed to reload expressions.'));
               },
             });
         },
         error: err => {
           this.defaultGridRunning.set(false);
-          this.flashError(err?.message ?? 'Generation failed.');
+          this.flashError(apiErrorMessage(err, 'Generation failed.'));
         },
       });
   }
@@ -832,7 +833,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
         this.closeGallery();
       },
       error: err => {
-        this.flashError(err?.message ?? 'Failed to assign image.');
+        this.flashError(apiErrorMessage(err, 'Failed to assign image.'));
       },
     });
   }

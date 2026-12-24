@@ -3,8 +3,11 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"os"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -508,7 +511,18 @@ func TestRefreshUserToken(t *testing.T) {
 
 	t.Run("invalid token string", func(t *testing.T) {
 		_, err := ds.RefreshUserToken(context.Background(), "not-a-jwt")
-		require.Error(t, err)
+		require.ErrorIs(t, err, ErrInvalidCredentials)
+	})
+
+	t.Run("expired token", func(t *testing.T) {
+		claims, err := auth.ValidateRefreshToken(tokens.RefreshToken)
+		require.NoError(t, err)
+		claims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Minute))
+		expired, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(os.Getenv("JWT_REFRESH_SECRET")))
+		require.NoError(t, err)
+
+		_, err = ds.RefreshUserToken(context.Background(), expired)
+		require.ErrorIs(t, err, ErrInvalidCredentials)
 	})
 
 	t.Run("success", func(t *testing.T) {

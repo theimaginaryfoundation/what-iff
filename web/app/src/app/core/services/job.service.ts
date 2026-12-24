@@ -237,7 +237,8 @@ export class JobService {
     const errorMessage = apiErrorMessage(error, 'An error occurred');
 
     console.error('Job Service Error:', errorMessage);
-    return throwError(() => new Error(errorMessage));
+    // The response stays reachable as the cause, so a caller can tell a refusal from an outage.
+    return throwError(() => new Error(errorMessage, { cause: error }));
   }
 }
 

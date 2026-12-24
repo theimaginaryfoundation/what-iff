@@ -90,6 +90,22 @@ describe('FilesExportCardComponent', () => {
     expect(component.running()).toBe(false);
   });
 
+  it('goes on after a status check that fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const component = TestBed.createComponent(FilesExportCardComponent).componentInstance;
+      accountExport.getFilesExportStatus.mockReturnValueOnce(throwError(() => new Error('offline')));
+      await component.requestFilesExport();
+      vi.advanceTimersByTime(100);
+      expect(component.phase()).toBe('queued');
+      expect(component.running()).toBe(true);
+      vi.advanceTimersByTime(2000);
+      expect(component.phase()).toBe('complete');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reports a failed job with its message', async () => {
     accountExport.getFilesExportStatus.mockReturnValue(
       of({ id: 'files-job-1', status: 'failed', error: 'boom', progress: '{"phase":"failed","message":"Failed to store files export"}' }),

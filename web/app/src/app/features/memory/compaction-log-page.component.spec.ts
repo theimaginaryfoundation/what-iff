@@ -64,9 +64,9 @@ describe('CompactionLogPageComponent', () => {
     memoryService.listCompactionEvents.mockReturnValue(of({ results: [event], total_count: 1, page: 1 }));
 
     const chatService = {
-      listChats: vi.fn().mockName('ChatService.listChats'),
+      listAllChats: vi.fn().mockName('ChatService.listAllChats'),
     };
-    chatService.listChats.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
 
     personalityService = {
       listPersonalities: vi.fn().mockName('PersonalityService.listPersonalities'),

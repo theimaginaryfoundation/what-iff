@@ -110,6 +110,20 @@ describe('MessageService', () => {
     expect(isTyping).toBe(false);
   });
 
+  it.each([
+    { failed: 'chat-1', typing: false },
+    { failed: 'chat-2', typing: true },
+  ])('after a failed send to $failed, typing in the open chat-1 is $typing', ({ failed, typing }) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let isTyping = false;
+    service.isAssistantTyping$.subscribe(v => (isTyping = v));
+    service.setCurrentChatId('chat-1');
+    service.setAssistantTyping(true);
+    service.sendMessage(failed, { message: 'hi', origin: 'User' }).subscribe({ error: () => {} });
+    httpMock.expectOne(req => req.url.endsWith(`/${failed}/chat-message`)).flush({}, { status: 500, statusText: 'Error' });
+    expect(isTyping).toBe(typing);
+  });
+
   it('marks unread assistant messages in the chat as read', () => {
     const chatId = 'chat-1';
     const unreadAssistantMessage = makeMessage({

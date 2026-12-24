@@ -62,6 +62,14 @@ describe('AuthService session check at startup', () => {
     expect(sessionStorage.getItem('refresh_token')).toBeNull();
     expect(TestBed.inject(AuthService).isLoggedIn()).toBe(false);
   });
+
+  it('does not show the old user when the answer comes after signing out', async () => {
+    const pending = await start();
+    TestBed.inject(AuthService).logout();
+    pending.flush({ id: 'u1', username: 'gori' });
+    expect(TestBed.inject(AuthService).isLoggedIn()).toBe(false);
+    expect(TestBed.inject(AuthService).currentUser()).toBeNull();
+  });
 });
 
 describe('AuthService sign-out with unsaved edits', () => {

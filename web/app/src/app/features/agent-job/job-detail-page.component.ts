@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, OnInit, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { forkJoin, of } from 'rxjs';
-import { catchError, map } from 'rxjs/operators';
+import { EMPTY, forkJoin, of, Subscription, timer } from 'rxjs';
+import { catchError, exhaustMap, map } from 'rxjs/operators';
 
 import {
   AgentJob,
@@ -65,7 +65,7 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
   private leaving = false;
 
   private schedulePreviewTimer: ReturnType<typeof setTimeout> | null = null;
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private pollingSub: Subscription | null = null;
 
   readonly job = signal<AgentJob | null>(null);
   readonly loading = signal(true);
@@ -425,23 +425,23 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     if (isTerminalStatus(status)) return;
     const current = this.job();
     if (!current) return;
-    this.pollTimer = setInterval(() => {
-      this.agentJobService.getAgentJob(current.id).subscribe({
-        next: updated => {
-          this.job.set(updated);
-          this.attachedRituals.set(updated.rituals ?? this.attachedRituals());
-          if (isTerminalStatus(updated.status)) {
-            this.stopPolling();
-          }
-        },
+    this.pollingSub = timer(5000, 5000)
+      .pipe(
+        // exhaustMap: a tick that comes while the last answer is still on its way is skipped.
+        exhaustMap(() => this.agentJobService.getAgentJob(current.id).pipe(catchError(() => EMPTY))),
+      )
+      .subscribe(updated => {
+        this.job.set(updated);
+        this.attachedRituals.set(updated.rituals ?? this.attachedRituals());
+        if (isTerminalStatus(updated.status)) {
+          this.stopPolling();
+        }
       });
-    }, 5000);
   }
 
   private stopPolling(): void {
-    if (!this.pollTimer) return;
-    clearInterval(this.pollTimer);
-    this.pollTimer = null;
+    this.pollingSub?.unsubscribe();
+    this.pollingSub = null;
   }
 
   private clearSchedulePreviewTimer(): void {

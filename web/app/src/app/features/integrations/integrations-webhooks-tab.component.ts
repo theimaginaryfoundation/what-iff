@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DOCUMENT, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
@@ -6,6 +6,7 @@ import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { WebhookTokenService } from '../../core/services/webhook-token.service';
 import { WEBHOOK_SCOPE_OPTIONS, WebhookScope, WebhookToken } from '../../core/models/webhook-token.model';
+import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 @Component({
@@ -18,6 +19,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 export class IntegrationsWebhooksTabComponent implements OnInit {
   private confirmationService = inject(ConfirmationService);
   private webhookTokenService = inject(WebhookTokenService);
+  private document = inject(DOCUMENT);
 
   webhookTokens = signal<WebhookToken[]>([]);
   webhookTokensLoading = signal(false);
@@ -128,13 +130,12 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
     const token = this.justCreatedToken();
     if (!token) return;
 
-    try {
-      await navigator.clipboard.writeText(token);
+    if (await writeTextToClipboard(this.document, token)) {
       await this.confirmationService.alert({
         message: 'API token copied to clipboard.',
         type: 'success',
       });
-    } catch {
+    } else {
       await this.confirmationService.alert({
         message: 'Unable to copy token automatically. Please copy it manually.',
         type: 'warning',

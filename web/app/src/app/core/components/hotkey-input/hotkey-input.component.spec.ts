@@ -71,4 +71,61 @@ describe('HotkeyInputComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Shortcut saved');
     expect(fixture.nativeElement.textContent).toContain('Recording key combination...');
   });
+
+  describe('with the keyboard', () => {
+    const field = () => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[tabindex="0"]')!;
+    const clearButton = () => (fixture.nativeElement as HTMLElement).querySelector('button')!;
+    /** Presses a key and says whether the browser still acts on it. */
+    const press = (target: HTMLElement, key: string, init: KeyboardEventInit = {}) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('records a combination and says so, even without the help text', () => {
+      fixture.componentRef.setInput('showHelp', false);
+      const emitted: string[] = [];
+      component.hotkeyChange.subscribe(value => emitted.push(value));
+      fixture.detectChanges();
+
+      expect(press(field(), 'K', { code: 'KeyK', ctrlKey: true, shiftKey: true })).toBe(false);
+      vi.advanceTimersByTime(100);
+      fixture.detectChanges();
+      expect(emitted).toEqual(['Ctrl+Shift+K']);
+      expect(fixture.nativeElement.querySelector('[role="status"]')?.textContent).toContain('Hotkey set successfully');
+
+      press(field(), 'k', { code: 'KeyK' });
+      vi.advanceTimersByTime(100);
+      fixture.detectChanges();
+      expect(emitted.length).toBe(1);
+      expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('Must press at least 2 keys');
+      vi.advanceTimersByTime(2500);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('[role="alert"]')).not.toBeNull();
+    });
+
+    it('leaves Tab, Shift+Tab and Escape to the page, but records them with a modifier', () => {
+      fixture.detectChanges();
+      expect(press(field(), 'Tab', { code: 'Tab' })).toBe(true);
+      expect(press(field(), 'Tab', { code: 'Tab', shiftKey: true })).toBe(true);
+      expect(press(field(), 'Escape', { code: 'Escape' })).toBe(true);
+      expect(press(field(), 'Escape', { code: 'Escape', altKey: true })).toBe(false);
+    });
+
+    it('lets the clear button be pressed', () => {
+      component.writeValue('Ctrl+KeyG');
+      fixture.detectChanges();
+      expect(clearButton().getAttribute('aria-label')).toBe('Clear hotkey');
+      expect(press(clearButton(), 'Enter', { code: 'Enter' })).toBe(true);
+      expect(press(clearButton(), ' ', { code: 'Space' })).toBe(true);
+      expect(component.parsedHotkeys()).toEqual(['ctrl', 'keyg']);
+
+      clearButton().focus();
+      clearButton().click();
+      fixture.detectChanges();
+      expect(component.parsedHotkeys()).toEqual([]);
+      expect(document.activeElement).toBe(field());
+      expect(fixture.nativeElement.querySelector('[role="status"]')?.textContent).toContain('Hotkeys cleared');
+    });
+  });
 });
