@@ -1,11 +1,11 @@
 import { CommonModule, DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
-import { copySkillSlug, Ritual } from '../../core/models/ritual.model';
+import { Ritual } from '../../core/models/ritual.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { ChatService } from '../../core/services/chat.service';
 import { PersonalityService } from '../../core/services/personality.service';
@@ -44,21 +44,9 @@ export class RitualDetailPageComponent implements OnInit {
   readonly chats = signal<RitualSelectOption[]>([]);
   readonly selectedChatId = signal('');
 
-  readonly ritualId = computed(() => this.route.snapshot.paramMap.get('id') ?? '');
-  readonly creating = computed(() => this.ritualId() === 'new');
-
   ngOnInit(): void {
     this.loadSelectOptions();
-    if (this.creating()) {
-      const copyFrom = this.route.snapshot.queryParamMap.get('copyFrom');
-      if (copyFrom) {
-        this.loadRitual(copyFrom, true);
-      } else {
-        this.loading.set(false);
-      }
-      return;
-    }
-    this.loadRitual(this.ritualId(), false);
+    this.loadRitual(this.route.snapshot.paramMap.get('id') ?? '');
   }
 
   private loadSelectOptions(): void {
@@ -81,7 +69,7 @@ export class RitualDetailPageComponent implements OnInit {
     });
   }
 
-  private loadRitual(id: string, fromCopy: boolean): void {
+  private loadRitual(id: string): void {
     this.loading.set(true);
     this.error.set(null);
     this.ritualService
@@ -94,8 +82,7 @@ export class RitualDetailPageComponent implements OnInit {
             this.loading.set(false);
             return;
           }
-          // A copy needs its own slug: the source's is taken, so saving it unchanged always conflicts.
-          this.ritual.set(fromCopy ? { ...found, id: '', slug: copySkillSlug(found.slug ?? '') } : found);
+          this.ritual.set(found);
           this.loading.set(false);
         },
         error: error => {
@@ -110,27 +97,10 @@ export class RitualDetailPageComponent implements OnInit {
   }
 
   save(payload: RitualFormSave): void {
+    const ritual = this.ritual();
+    if (!ritual) return;
     this.saving.set(true);
     this.error.set(null);
-    if (this.creating()) {
-      this.ritualService.createRitual(payload).subscribe({
-        next: ritual => {
-          this.saving.set(false);
-          void this.router.navigate(['/skills', ritual.id]);
-        },
-        error: error => {
-          this.saving.set(false);
-          this.error.set(apiErrorMessage(error, 'Failed to create skill'));
-        },
-      });
-      return;
-    }
-
-    const ritual = this.ritual();
-    if (!ritual) {
-      this.saving.set(false);
-      return;
-    }
     this.ritualService.updateRitual(ritual.id, payload).subscribe({
       next: updated => {
         this.ritual.set(updated);
