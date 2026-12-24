@@ -1,6 +1,7 @@
 package personality
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -279,7 +280,30 @@ func (h *Handler) GetActiveGenerationJob(w http.ResponseWriter, r *http.Request)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, payload)
 }
 
-// AcceptFlow creates a real Personality from the generated flow and links them.
+// fallbackPersonalityName is what an accepted personality is called when nobody named it: not the
+// request, the answers or the model. The page shows the same name.
+const fallbackPersonalityName = "Generated Personality"
+
+// respondAcceptedFlow answers a repeated accept with the personality the first one made, or with a
+// conflict when it has been deleted since.
+func (h *Handler) respondAcceptedFlow(w http.ResponseWriter, r *http.Request, userID uuid.UUID, flow *models.PersonalityGenFlow) {
+	if flow.PersonalityID != nil {
+		personality, err := h.ds.GetPersonality(r.Context(), userID, *flow.PersonalityID)
+		if err == nil {
+			handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, personality)
+			return
+		}
+		if !errors.Is(err, datastore.ErrPersonalityNotFound) {
+			h.logger.Error("failed to load the personality of an accepted flow", zap.String("flow_id", flow.ID.String()), zap.Error(err))
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to load personality", err)
+			return
+		}
+	}
+	handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "This draft was already accepted, and its personality has been deleted", nil)
+}
+
+// AcceptFlow creates a real Personality from the generated flow and links them. A client that got no
+// answer can send it again: an accepted flow returns its personality instead of making another.
 func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -309,6 +333,11 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if flow.Status == "accepted" {
+		h.respondAcceptedFlow(w, r, userID, flow)
+		return
+	}
+
 	// Accept an optional name override from the request body.
 	var acceptReq models.AcceptFlowRequest
 	decoder := json.NewDecoder(r.Body)
@@ -324,6 +353,9 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	if name == "" && len(flow.GeneratedNames) > 0 {
 		name = flow.GeneratedNames[0]
+	}
+	if name == "" {
+		name = fallbackPersonalityName
 	}
 
 	// Check if this is the user's first custom personality (for auto-default behavior).
@@ -346,7 +378,15 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 		personalityReq.CoverImageID = flow.ReferenceImageID
 	}
 
+	if !h.validatePersonalityRequest(w, &personalityReq) {
+		return
+	}
+
 	personality, err := h.ds.CreatePersonality(r.Context(), userID, personalityReq)
+	if errors.Is(err, datastore.ErrFileAttachmentNotFound) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Cover image not found", nil)
+		return
+	}
 	if err != nil {
 		h.logger.Error("failed to create personality from flow",
 			zap.String("user_id", userID.String()),
@@ -354,11 +394,6 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 			zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to create personality", err)
 		return
-	}
-
-	// Auto-set as default if first personality.
-	if isFirstPersonality {
-		h.makeDefault(r.Context(), userID, personality)
 	}
 
 	// Link the flow to the personality.
@@ -369,8 +404,19 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 			zap.String("flow_id", flowID.String()),
 			zap.String("personality_id", personality.ID.String()),
 			zap.Error(err))
+		// The flow can be accepted again, so leaving this personality behind would end in two of them.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		defer cancel()
+		if delErr := h.ds.DeletePersonality(cleanupCtx, userID, personality.ID); delErr != nil {
+			h.logger.Warn("couldn't delete the personality of a failed accept", zap.String("personality_id", personality.ID.String()), zap.Error(delErr))
+		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to finalize personality creation", err)
 		return
+	}
+
+	// Auto-set as default if first personality.
+	if isFirstPersonality {
+		h.makeDefault(r.Context(), userID, personality)
 	}
 
 	if h.personalityAgent != nil && flow.ImageStyle != models.ImageStyleNone {

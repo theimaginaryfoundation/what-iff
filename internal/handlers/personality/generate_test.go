@@ -599,6 +599,7 @@ func TestAcceptFlow_AcceptLinkFails_Returns500(t *testing.T) {
 	userID := uuid.New()
 	flowID := uuid.New()
 	personalityID := uuid.New()
+	var deleted []uuid.UUID
 
 	store := &fakeStore{
 		getFlowFn: func(ctx context.Context, uid, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
@@ -611,13 +612,21 @@ func TestAcceptFlow_AcceptLinkFails_Returns500(t *testing.T) {
 			}, nil
 		},
 		listPersonalitiesFn: func(ctx context.Context, uid uuid.UUID, pageNum, pageSize int, filters models.PersonalityFilters) (*models.PaginatedResponse, error) {
-			return &models.PaginatedResponse{Results: []any{}, TotalCount: 1, Page: 1}, nil
+			return &models.PaginatedResponse{Results: []any{}, TotalCount: 0, Page: 1}, nil
 		},
 		createPersonalityFn: func(ctx context.Context, uid uuid.UUID, p models.Personality) (*models.Personality, error) {
 			return &models.Personality{ID: personalityID, Name: p.Name, SystemPrompt: p.SystemPrompt}, nil
 		},
 		acceptFlowFn: func(ctx context.Context, uid, fid, pid uuid.UUID) (*models.PersonalityGenFlow, error) {
 			return nil, errors.New("accept failed")
+		},
+		deletePersonalityFn: func(_ context.Context, _, id uuid.UUID) error {
+			deleted = append(deleted, id)
+			return nil
+		},
+		setDefaultPersonalityFn: func(context.Context, uuid.UUID, uuid.UUID) error {
+			t.Error("a personality that is taken back must not become the default")
+			return nil
 		},
 	}
 
@@ -633,5 +642,102 @@ func TestAcceptFlow_AcceptLinkFails_Returns500(t *testing.T) {
 
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected %d, got %d: %s", http.StatusInternalServerError, w.Code, w.Body.String())
+	}
+	// The page asks the person to try again, which would otherwise make a second copy.
+	if len(deleted) != 1 || deleted[0] != personalityID {
+		t.Fatalf("expected the unlinked personality %s to be deleted, got %v", personalityID, deleted)
+	}
+}
+
+func postAcceptFlow(store *fakeStore) *httptest.ResponseRecorder {
+	store.listPersonalitiesFn = func(context.Context, uuid.UUID, int, int, models.PersonalityFilters) (*models.PaginatedResponse, error) {
+		return &models.PaginatedResponse{Results: []any{}, TotalCount: 1, Page: 1}, nil
+	}
+	h := NewHandler(store, zap.NewNop(), nil)
+	router := mux.NewRouter()
+	h.RegisterRoutes(router)
+	req := httptest.NewRequest(http.MethodPost, "/personality/generate/"+uuid.NewString()+"/accept", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+// A client that lost the first answer sends the request again.
+func TestAcceptFlow_AlreadyAccepted(t *testing.T) {
+	t.Parallel()
+
+	personalityID := uuid.New()
+	for name, tc := range map[string]struct {
+		linked   *uuid.UUID
+		getErr   error
+		wantCode int
+	}{
+		"returns the personality it made":     {linked: &personalityID, wantCode: http.StatusOK},
+		"that personality was deleted":        {wantCode: http.StatusConflict},
+		"deleted between the two lookups":     {linked: &personalityID, getErr: datastore.ErrPersonalityNotFound, wantCode: http.StatusConflict},
+		"the personality could not be loaded": {linked: &personalityID, getErr: errors.New("db down"), wantCode: http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := postAcceptFlow(&fakeStore{
+				getFlowFn: func(_ context.Context, _, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
+					return &models.PersonalityGenFlow{ID: fid, Status: "accepted", GeneratedPrompt: "You are TestBot.", PersonalityID: tc.linked}, nil
+				},
+				getPersonalityFn: func(_ context.Context, _, id uuid.UUID) (*models.Personality, error) {
+					if tc.getErr != nil {
+						return nil, tc.getErr
+					}
+					return &models.Personality{ID: id, Name: "TestBot"}, nil
+				},
+				createPersonalityFn: func(context.Context, uuid.UUID, models.Personality) (*models.Personality, error) {
+					t.Error("a second accept must not create another personality")
+					return nil, errors.New("unexpected create")
+				},
+			})
+			if w.Code != tc.wantCode {
+				t.Fatalf("expected %d, got %d: %s", tc.wantCode, w.Code, w.Body.String())
+			}
+			if tc.wantCode == http.StatusOK && !strings.Contains(w.Body.String(), personalityID.String()) {
+				t.Fatalf("expected personality %s, got %s", personalityID, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestAcceptFlow_NoNameAnywhereUsesTheFallback(t *testing.T) {
+	t.Parallel()
+
+	var created string
+	w := postAcceptFlow(&fakeStore{
+		getFlowFn: func(_ context.Context, _, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
+			return &models.PersonalityGenFlow{ID: fid, Status: "generated", GeneratedPrompt: "You are kind."}, nil
+		},
+		createPersonalityFn: func(_ context.Context, _ uuid.UUID, p models.Personality) (*models.Personality, error) {
+			created = p.Name
+			return &models.Personality{ID: uuid.New(), Name: p.Name}, nil
+		},
+		acceptFlowFn: func(_ context.Context, _, fid, _ uuid.UUID) (*models.PersonalityGenFlow, error) {
+			return &models.PersonalityGenFlow{ID: fid, Status: "accepted"}, nil
+		},
+	})
+	if w.Code != http.StatusCreated || created != "Generated Personality" {
+		t.Fatalf("got %d with name %q: %s", w.Code, created, w.Body.String())
+	}
+}
+
+func TestAcceptFlow_CoverImageGone_Returns404(t *testing.T) {
+	t.Parallel()
+
+	w := postAcceptFlow(&fakeStore{
+		getFlowFn: func(_ context.Context, _, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
+			return &models.PersonalityGenFlow{ID: fid, Status: "generated", GeneratedPrompt: "You are kind.", GeneratedNames: []string{"Kind"}}, nil
+		},
+		createPersonalityFn: func(context.Context, uuid.UUID, models.Personality) (*models.Personality, error) {
+			return nil, datastore.ErrFileAttachmentNotFound
+		},
+	})
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "Cover image not found") {
+		t.Fatalf("got %d: %s", w.Code, w.Body.String())
 	}
 }

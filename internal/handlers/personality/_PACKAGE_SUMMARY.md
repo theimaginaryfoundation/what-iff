@@ -9,6 +9,7 @@ HTTP API for **personalities** — CRUD, defaults, file attachments, and persona
 - **`Handler`:** Core routes in `handler.go`; file attachment helpers in `fileattachment.go`; provider binding in `provider.go`.
 - Generation invokes `internal/agent` (see `generate.go`).
   A regenerate leaves the current draft in place; `SetFlowGenerated` replaces it when the run saves, so a run that fails loses nothing.
+  Accepting an already accepted flow returns its personality (200) or 409 when that was deleted, and an accept that can't link its new personality deletes it, so a retry never leaves two.
 - **First-personality auto-default** (create, card import, generation accept) goes through `makeDefault` → `Store.SetDefaultPersonality`, a write of that one field.
   The handler never reads or writes the rest of the user's preferences.
 - **Expressions:** slot CRUD in `expressions.go`; `POST .../expressions/generate-default-grid` (`expression_grid.go`) enqueues the default 3×3 grid; `POST .../expressions/generate-candidates` (`expression_candidates.go`) validates nine unique URL-safe keys + optional `reference_image_id` and enqueues an unassigned-candidates run (the UI's Generate modal assigns keepers via `PUT .../expressions/{key}`).
