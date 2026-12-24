@@ -329,7 +329,7 @@ func composeMemoryWritePrompt(guidance string) string {
 // compactMemoriesFromCheckpoint merges a checkpoint's extracted memories into the store, then files
 // the new ones under the entity pages of their subjects (memory_pages.go). It returns one log entry
 // per page, for the caller's extraction log, and errMemoriesNotStored when some of what was extracted
-// could not be stored; the rest is.
+// could not be stored; the rest is. If ctx ended first, the error is the plain cause.
 func (a *Agent) compactMemoriesFromCheckpoint(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -388,7 +388,9 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	groups := a.inferMemoryMergeGroups(ctx, userID, personaInstructions, candidates)
 	plan := planMemoryCompaction(groups, candidates)
 	stored, err := a.applyMemoryCompactionPlan(ctx, userID, chatID, activePersonalityID, plan, compactionEventID, sandboxed)
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
+		// Once the checkpoint itself is over nothing is lost: it saves no summary, so the messages
+		// stay in the window for the next one.
 		err = fmt.Errorf("%w: %w", errMemoriesNotStored, err)
 	}
 	return a.fileFactsUnderPages(ctx, userID, chatID, activePersonalityID, sandboxed, stored), err
@@ -484,6 +486,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 	for i := 0; i < len(folds); i++ {
 		fold := folds[i]
 		var embedding []float32
+		var rewriteErr error // why the survivor keeps its wording although the fold would change it
 		if fold.NeedsEmbedding {
 			vec, err := a.memoryTool.CreateEmbedding(ctx, fold.Group.CanonicalContent)
 			switch {
@@ -495,6 +498,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 				// A survivor fold still consolidates without the embedding; it just keeps the
 				// survivor's wording, since content and embedding must change together.
 				a.logger.Warn("failed to embed canonical content; folding without rewriting the survivor", zap.Error(err))
+				rewriteErr = err
 			default:
 				embedding = vec
 			}
@@ -529,6 +533,10 @@ func (a *Agent) applyMemoryCompactionPlan(
 				lost = append(lost, err)
 			}
 			continue
+		}
+		if rewriteErr != nil && fold.NewOrigin != nil {
+			// The survivor's old wording doesn't say what the new members add.
+			lost = append(lost, rewriteErr)
 		}
 		if fold.SurvivorID == nil && mem != nil {
 			fact := storedFact{content: fold.Group.CanonicalContent, scope: fold.Group.Scope, about: fold.NewAbout, merged: fold.NewAboutFacts, memoryID: mem.ID}

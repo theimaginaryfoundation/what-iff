@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -173,6 +174,44 @@ func TestCompactMemoriesFromCheckpoint_ReportsWhatItCouldNotStore(t *testing.T) 
 		[]models.ExtractedMemory{{Content: "Likes tea", Scope: "User"}, {Content: "Likes cake", Scope: "User"}}, nil)
 	require.ErrorIs(t, err, errMemoriesNotStored)
 	require.Equal(t, []string{"Likes tea"}, f.activeMemories(t))
+}
+
+// A new fact folded into a stored memory is lost too when the new wording can't be embedded, because the
+// stored memory keeps its old text. One that adds nothing to that text isn't.
+func TestCompactMemoriesFromCheckpoint_ReportsAFactItsSurvivorCouldNotTakeIn(t *testing.T) {
+	for canonical, lost := range map[string]bool{"Lives in Munich, moved from Berlin": true, "Lives in Berlin": false} {
+		f := newPagesFixture(t, "", nil)
+		stored := seedExtractionMemory(t, f.client, f.userID, "Lives in Berlin")
+		f.groupingModel(t, mergeGroup(models.MemoryMergeRelationMerge, canonical, 0, 1))
+		f.embeddingsFailFor(t, "Lives in")
+		built := &provider.ModelContext{MemoryRefs: []provider.ContextMemoryRef{{MemoryID: stored.ID.String(), Content: "Lives in Berlin", Scope: "User"}}}
+		_, err := f.a.compactMemoriesFromCheckpoint(withTestUtilityModels(context.Background()), f.userID, f.chat.ID, f.chat.PersonalityID, built, &chatContext{chat: f.chat},
+			[]models.ExtractedMemory{{Content: "Lives in Munich", Scope: "User"}}, nil)
+		require.Equal(t, lost, errors.Is(err, errMemoriesNotStored), "%s: %v", canonical, err)
+		require.Equal(t, []string{"Lives in Berlin"}, f.activeMemories(t))
+	}
+}
+
+// A checkpoint that is itself cut short saves no summary, so its messages come round again and no
+// memory is lost.
+func TestCompactMemoriesFromCheckpoint_ACutShortCheckpointLosesNothing(t *testing.T) {
+	f := newPagesFixture(t, "", nil)
+	ctx, cancel := context.WithCancel(withTestUtilityModels(context.Background()))
+	cancel()
+	_, err := f.a.compactMemoriesFromCheckpoint(ctx, f.userID, f.chat.ID, f.chat.PersonalityID, nil, &chatContext{chat: f.chat},
+		[]models.ExtractedMemory{{Content: "Likes tea", Scope: "User"}}, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, errMemoriesNotStored)
+}
+
+// A single call that timed out while the checkpoint went on lost its memories like any other failure.
+func TestBackgroundRun_NoticesMemoriesLostToACallTimeout(t *testing.T) {
+	t.Parallel()
+	_, run := withBackgroundRun(context.Background())
+	run.step(models.BackgroundStepMemory, fmt.Errorf("%w: %w", errMemoriesNotStored, &provider.CallTimeoutError{}))
+	out := run.outcome()
+	require.Len(t, out.Failed, 1)
+	require.Equal(t, models.BackgroundNoticeMemoriesNotSaved, out.Failed[0].Code)
 }
 
 // A checkpoint whose memories could not be stored tells the account so, and the notice clears once a

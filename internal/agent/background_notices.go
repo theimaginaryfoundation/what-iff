@@ -88,7 +88,10 @@ func (r *backgroundRun) step(step models.BackgroundStep, err error) {
 		r.succeeded(step)
 		return
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	stopped := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	if stopped && !errors.Is(err, errMemoriesNotStored) {
+		// errMemoriesNotStored is only given while the checkpoint goes on, so a timeout under it is a
+		// single call's, and the memories are lost.
 		return
 	}
 	if n, ok := backgroundNoticeFor(step, err); ok {
