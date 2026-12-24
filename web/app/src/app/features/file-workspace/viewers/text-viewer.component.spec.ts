@@ -247,9 +247,17 @@ describe('TextViewerComponent', () => {
     it('checks for its picture once it is ready, only for the page itself', async () => {
       const viewer = fixture.componentInstance;
       await show(page(), '<p>hi</p>');
-      viewer.onPageMessage({ type: 'ready', path: 'about.html', key: '' });
-      viewer.onPageMessage({ type: 'ready', path: null, key: '' });
-      await vi.waitFor(() => expect(files.hasPreview).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      // The page gets a moment to settle first; on the real clock a busy machine can miss it.
+      vi.useFakeTimers();
+      try {
+        viewer.onPageMessage({ type: 'ready', path: 'about.html', key: '' });
+        viewer.onPageMessage({ type: 'ready', path: null, key: '' });
+        expect(files.hasPreview).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1500);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(files.hasPreview).toHaveBeenCalledTimes(1);
       expect(files.hasPreview.mock.calls[0]![0]).toBe('f-1');
     });
 
