@@ -415,6 +415,7 @@ class DocxWriter {
       else ctx.blockAt.set(b.startIndex, b.blockId);
     }
     for (const b of body.docxRawCustomBlocks ?? []) if (b.docxRawXml) ctx.rawRunAt.set(b.startIndex, b.docxRawXml);
+    dropBrokenFields(ctx.rawRunAt);
     for (const r of body.docxRawBlocks ?? []) ctx.rawAt.set(r.startIndex, [...(ctx.rawAt.get(r.startIndex) ?? []), r.xml]);
     this.planMarkers(ctx, body, partPath === (this.source?.mainPath ?? 'word/document.xml'));
     const out: string[] = [];
@@ -658,7 +659,7 @@ class DocxWriter {
   /** What a custom-block sentinel stands for: a run kept from the original, or a picture. */
   private customBlockXml(ctx: WriteContext, at: number): string {
     const raw = ctx.rawRunAt.get(at);
-    if (raw) return raw;
+    if (raw !== undefined) return raw;
     const blockId = ctx.blockAt.get(at);
     const drawing = blockId ? ctx.scope.drawings?.[blockId] : undefined;
     if (drawing) return this.drawingRunXml(ctx, drawing);
@@ -1143,6 +1144,30 @@ function flowRanges(body: DocBody): DocCustomRange[] {
     linkEnd = r.endIndex;
     return true;
   });
+}
+
+/**
+ * Blanks field markup that an edit left without its other end. A field with a start and no end would
+ * take in the rest of the document in Word; its result is ordinary text and stays.
+ */
+function dropBrokenFields(runs: Map<number, string>): void {
+  const count = (xml: string, type: string) => xml.split(`w:fldCharType="${type}"`).length - 1;
+  const open: number[][] = [];
+  for (const at of [...runs.keys()].sort((a, b) => a - b)) {
+    const xml = runs.get(at)!;
+    if (!/^<w:r\b/.test(xml)) continue;
+    const begins = count(xml, 'begin');
+    const ends = count(xml, 'end');
+    if (begins > ends) open.push([at]);
+    else if (ends > begins) {
+      if (!open.pop()) runs.set(at, '');
+    } else if (!begins && /<w:(?:fldChar|instrText)\b/.test(xml)) {
+      // An instruction that runs on into another paragraph.
+      if (open.length) open[open.length - 1].push(at);
+      else runs.set(at, '');
+    }
+  }
+  for (const at of open.flat()) runs.set(at, '');
 }
 
 function fieldXml(range: DocCustomRange, inner: string): string {

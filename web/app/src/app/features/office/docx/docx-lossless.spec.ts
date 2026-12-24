@@ -164,6 +164,8 @@ const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
   { name: 'a link around a picture only', body: P(T('Before ') + LINK(picture())) },
   { name: 'a legacy drawing in a link', body: P(LINK(T('see ') + PICT + T(' it'))) },
   { name: 'a note reference in a link', body: P(LINK(T('see') + NOTE + T(' it'))) },
+  { name: 'a field in a link', body: P(LINK(T('page ') + FIELD('PAGEREF there \\h', T('4')))) },
+  { name: 'a picture in a field', body: P(FIELD('INCLUDEPICTURE "x.png"', picture())) },
   { name: 'a cropped, rotated, round, outlined, linked picture', body: P(STYLED_PICTURE) },
   {
     name: 'headers, footers and page numbers of each section',
@@ -199,6 +201,18 @@ const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
     name: 'numbering switched off',
     body: P(`<w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr></w:pPr>${T('Abstract')}`),
   },
+  { name: 'a table of contents', body: TOC },
+  {
+    name: 'a conditional field with a field in its instruction',
+    body: P(`${FLD('begin')}${INSTR('IF ')}${FIELD('PAGE', T('1'))}${INSTR('= 1 "a" "b"')}${FLD('separate')}${T('a')}${FLD('end')}`),
+  },
+  {
+    name: 'a form field',
+    body: P(
+      `<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="Check1"/><w:checkBox><w:default w:val="1"/></w:checkBox></w:ffData></w:fldChar></w:r>${INSTR('FORMCHECKBOX')}${FLD('end')}`,
+    ),
+  },
+  { name: 'an index entry', body: P(`${T('Term')}${FLD('begin')}${INSTR('XE "Term"')}${FLD('end')}${T(' here')}`) },
   { name: 'symbols', body: P(`<w:r><w:sym w:font="Wingdings" w:char="F0FE"/><w:t xml:space="preserve"> done</w:t></w:r>`) },
   {
     name: 'alignment tabs',
@@ -290,6 +304,31 @@ describe('links and fields in a saved Word file', () => {
     expect(inserted).toHaveLength(1);
     expect(inserted[0].parentElement?.tagName).toBe('w:hyperlink');
     expect(within(inserted[0], 'w:fldChar')).toHaveLength(3);
+  });
+
+  it('read a HYPERLINK field to a bookmark, with its tip', async () => {
+    const { document, after, report } = await save(P(FIELD('HYPERLINK \\l "chapter two" \\o "Go there"', T('Chapter 2'))));
+    expect(document.body.customRanges![0]).toMatchObject({
+      rangeType: CUSTOM_RANGE.HYPERLINK,
+      properties: { url: '#chapter two', tooltip: 'Go there' },
+    });
+    expect(within(await after, 'w:hyperlink')[0].getAttribute('w:anchor')).toBe('chapter two');
+    expect(report).toEqual({ dropped: [], warnings: [] });
+  });
+
+  it('do not leave half a table of contents field when an edit removes its end', async () => {
+    const { xml } = await save(TOC + P(T('Chapter')), {
+      edit: doc => {
+        const last = doc.body.docxRawCustomBlocks!.pop()!;
+        const cut = (n: number) => (n > last.startIndex ? n - 1 : n);
+        doc.body.dataStream = doc.body.dataStream.slice(0, last.startIndex) + doc.body.dataStream.slice(last.startIndex + 1);
+        for (const p of [...doc.body.paragraphs!, ...doc.body.sectionBreaks!]) p.startIndex = cut(p.startIndex);
+      },
+    });
+    expect(xml).not.toContain('TOC \\o');
+    expect(xml).toContain('PAGEREF _Toc2');
+    const count = (type: string) => xml.split(`w:fldCharType="${type}"`).length - 1;
+    expect([count('begin'), count('separate'), count('end')]).toEqual([2, 2, 2]);
   });
 });
 
@@ -460,4 +499,28 @@ describe('pictures in a saved Word file', () => {
     expect(within(await after, 'a:blip')).toHaveLength(1);
     expect(within(await after, 'a:srcRect')).toHaveLength(0);
   });
+});
+
+describe('Univer', () => {
+  it('carries what is kept beside its own fields through an edit', async () => {
+    const { DocumentDataModel, JSONX, TextX, TextXActionType } = await import('@univerjs/presets');
+    const symbol = '<w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r>';
+    const { after } = await save(P(T('mixed', '<w:rtl/>') + symbol + STYLED_PICTURE) + TOC, {
+      edit: doc => {
+        const model = new DocumentDataModel(doc as never);
+        const text = new TextX();
+        text.push({ t: TextXActionType.INSERT, body: { dataStream: 'New ' }, len: 4 });
+        text.push({ t: TextXActionType.RETAIN, body: { dataStream: '', textRuns: [{ st: 0, ed: 5, ts: { bl: 1 } }] }, len: 5 });
+        model.apply(JSONX.getInstance().editOp(text.serialize(), ['body']));
+        Object.assign(doc, model.getSnapshot());
+      },
+    });
+    const root = await after;
+    expect(root.textContent).toMatch(/^New mixed/);
+    expect(Array.from(runProperties(root, 'mixed').children).map(c => c.localName)).toEqual(['b', 'bCs', 'rtl']);
+    expect(within(root, 'w:sym')[0].getAttribute('w:char')).toBe('F0FE');
+    expect(within(root, 'a:srcRect')[0].getAttribute('l')).toBe('50000');
+    expect(within(root, 'w:instrText')[0].textContent).toContain('TOC');
+    // Loading Univer is slow on a busy machine.
+  }, 60_000);
 });

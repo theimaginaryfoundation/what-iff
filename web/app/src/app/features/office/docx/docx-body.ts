@@ -8,6 +8,7 @@ import {
   children,
   elementChildren,
   eighthsToPx,
+  escapeXml,
   hexColor,
   num,
   serializeXml,
@@ -40,6 +41,7 @@ import { TableStyles, tableBordersFor } from './docx-table-styles';
 import {
   BOUND_CONTROLS_NOTICE,
   CONTROLS_NOTICE,
+  FIELDS_NOTICE,
   REVISIONS_NOTICE,
   fragment,
   isBound,
@@ -348,6 +350,7 @@ export class BodyBuilder {
     const runStart = this.length;
     const rawRun = (el: Element, what: string) => this.rawInline(`<w:r>${rPr ? serializeXml(rPr) : ''}${serializeXml(el)}</w:r>`, what);
     for (const el of elementChildren(r)) {
+      if (el !== rPr && this.fieldMarkup(el, r, rPr)) continue;
       if (el.namespaceURI === NS.mc && el.localName === 'AlternateContent') {
         if (hasPicture(el))
           for (const c of elementChildren(child(el, NS.mc, 'Choice') ?? child(el, NS.mc, 'Fallback')!)) this.runChild(c, ts, sId, rawRun);
@@ -436,7 +439,7 @@ export class BodyBuilder {
         this.fieldChar(attr(el, NS.w, 'fldCharType'));
         break;
       case 'instrText':
-        if (this.field) this.field.instruction += el.textContent ?? '';
+        if (this.fields.length) this.fields[this.fields.length - 1].instruction += el.textContent ?? '';
         break;
       default:
         break;
@@ -528,7 +531,8 @@ export class BodyBuilder {
 
   // --- fields ------------------------------------------------------------------------------------
 
-  private field: { instruction: string; start: number; inResult: boolean } | null = null;
+  /** The complex fields open here, innermost last. One can hold others: each entry of a table of contents holds a page reference. */
+  private readonly fields: OpenField[] = [];
 
   private simpleField(el: Element, baseTs: DocTextStyle | undefined): void {
     const instruction = attr(el, NS.w, 'instr')?.trim() ?? '';
@@ -540,36 +544,80 @@ export class BodyBuilder {
   private fieldChar(type: string | null): void {
     if (type === 'begin') {
       this.flushRun();
-      this.field = { instruction: '', start: this.length, inResult: false };
-    } else if (type === 'separate') {
-      if (this.field) this.field.inResult = true;
-    } else if (type === 'end' && this.field) {
-      const { instruction, start } = this.field;
-      this.field = null;
-      this.finishField(instruction.trim(), start);
+      this.fields.push({ instruction: '', start: this.length });
+    } else if (type === 'end') {
+      const field = this.fields.pop();
+      if (field) this.finishField(field.instruction.trim(), field.start);
     }
+  }
+
+  /**
+   * Fields that one range of text cannot stand for (see needsMarkup) keep their markup as opaque
+   * runs on either side of the result, which stays text. True when `el` was part of such markup.
+   */
+  private fieldMarkup(el: Element, r: Element, rPr: Element | null): boolean {
+    const type = el.namespaceURI === NS.w && el.localName === 'fldChar' ? attr(el, NS.w, 'fldCharType') : null;
+    const open = this.fields[this.fields.length - 1]?.markup;
+    if (open && !open.inResult) {
+      this.markupRun(open, el, r, rPr);
+      if (type === 'begin') open.nested++;
+      else if (type === 'separate' && !open.nested) open.inResult = true;
+      else if (type === 'end' && open.nested) open.nested--;
+      else if (type === 'end') this.fields.pop();
+      return true;
+    }
+    if (type === 'begin' && needsMarkup(el)) {
+      const markup: FieldMarkup = { nested: 0, inResult: false, last: null };
+      this.fields.push({ instruction: '', start: this.length, markup });
+      this.ctx.fidelity.warn(FIELDS_NOTICE, this.ctx.where);
+      this.markupRun(markup, el, r, rPr);
+      return true;
+    }
+    if (type === 'end' && open) {
+      this.fields.pop();
+      this.markupRun(open, el, r, rPr);
+      return true;
+    }
+    return false;
+  }
+
+  /** Markup up to the result is one opaque run where it can be, so an edit cannot come between its pieces. */
+  private markupRun(markup: FieldMarkup, el: Element, r: Element, rPr: Element | null): void {
+    const xml = `<w:r>${rPr ? serializeXml(rPr) : ''}${serializeXml(el)}</w:r>`;
+    const last = markup.inResult ? null : markup.last;
+    if (last && last.block.startIndex === this.length - 1 && last.parent === r.parentElement) {
+      last.block.docxRawXml += stripRootNamespaces(xml);
+      return;
+    }
+    this.rawRun(xml);
+    const blocks = this.body.docxRawCustomBlocks!;
+    markup.last = { block: blocks[blocks.length - 1], parent: r.parentElement };
   }
 
   /** The cached result stays as text; the instruction rides along as a field range. */
   private finishField(instruction: string, start: number): void {
     if (!instruction) return;
     const fieldType = instruction.split(/\s+/)[0]?.toUpperCase() ?? '';
-    if (fieldType === 'HYPERLINK') {
-      const m = /HYPERLINK\s+"([^"]+)"/.exec(instruction);
-      if (m && this.length > start)
-        this.range({
-          startIndex: start,
-          endIndex: this.length - 1,
-          rangeId: this.ctx.nextId('link'),
-          rangeType: CUSTOM_RANGE.HYPERLINK,
-          properties: linkProperties(m[1]),
-        });
+    const link = fieldType === 'HYPERLINK' ? hyperlinkOfField(instruction) : null;
+    if (link && this.length > start) {
+      this.range({
+        startIndex: start,
+        endIndex: this.length - 1,
+        rangeId: this.ctx.nextId('link'),
+        rangeType: CUSTOM_RANGE.HYPERLINK,
+        properties: { ...linkProperties(link.target), ...(link.tooltip ? { tooltip: link.tooltip } : {}) },
+      });
       return;
     }
     if (this.length === start) {
-      // No cached result: show the field name so the reader sees something and the exporter can rebuild it.
-      this.text(fieldType === 'PAGE' ? '1' : fieldType === 'NUMPAGES' ? '1' : '', undefined, undefined);
-      if (this.length === start) return;
+      if (fieldType !== 'PAGE' && fieldType !== 'NUMPAGES') {
+        // Nothing to show, as for an index entry.
+        const mark = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+        this.rawRun(`${mark('begin')}<w:r><w:instrText xml:space="preserve"> ${escapeXml(instruction)} </w:instrText></w:r>${mark('end')}`);
+        return;
+      }
+      // Show a number, so the reader sees something and the exporter can rebuild the field.
+      this.text('1', undefined, undefined);
     }
     this.range({
       startIndex: start,
@@ -579,7 +627,7 @@ export class BodyBuilder {
       properties: { instruction, fieldType, sourceKind: 'simple', cachedResult: this.body.dataStream.slice(start) },
     });
     if (fieldType !== 'PAGE' && fieldType !== 'NUMPAGES' && fieldType !== 'DATE' && fieldType !== 'TIME')
-      this.ctx.fidelity.drop('Fields (kept as their last result)', this.ctx.where);
+      this.ctx.fidelity.warn(FIELDS_NOTICE, this.ctx.where);
   }
 
   // --- drawings ----------------------------------------------------------------------------------
@@ -981,6 +1029,70 @@ export class BodyBuilder {
     this.ctx.fidelity.warn(`Unsupported "${name}" content kept but not shown`, this.ctx.where);
     this.body.docxRawBlocks!.push({ startIndex: this.length, xml: stripRootNamespaces(serializeXml(el)) });
   }
+}
+
+interface OpenField {
+  instruction: string;
+  /** Where the result starts. */
+  start: number;
+  /** Set for a field kept as markup. */
+  markup?: FieldMarkup;
+}
+
+interface FieldMarkup {
+  /** Fields open inside the instruction. */
+  nested: number;
+  inResult: boolean;
+  /** The opaque run holding the markup read so far. */
+  last: { block: DocCustomBlock; parent: Element | null } | null;
+}
+
+/**
+ * Whether the field starting here is more than an instruction with a result in one paragraph: a
+ * table of contents spans paragraphs, an IF can hold fields in its instruction, and a form field
+ * has settings.
+ */
+function needsMarkup(begin: Element): boolean {
+  if (elementChildren(begin).length) return true;
+  const paragraph = enclosing(begin, ['p']);
+  if (!paragraph) return true;
+  const marks = Array.from(paragraph.getElementsByTagNameNS(NS.w, 'fldChar')).filter(
+    el => enclosing(el, ['p']) === paragraph && !enclosing(el, ['del', 'moveFrom']),
+  );
+  let depth = 0;
+  let inResult = false;
+  for (const mark of marks.slice(marks.indexOf(begin) + 1)) {
+    const type = attr(mark, NS.w, 'fldCharType');
+    if (type === 'begin') {
+      if (!depth && !inResult) return true;
+      depth++;
+    } else if (type === 'separate') inResult ||= !depth;
+    else if (type === 'end' && !depth--) return false;
+  }
+  return true;
+}
+
+/** The nearest element around `el` with one of these names. */
+function enclosing(el: Element, names: string[]): Element | null {
+  let p = el.parentElement;
+  while (p && !(p.namespaceURI === NS.w && names.includes(p.localName))) p = p.parentElement;
+  return p;
+}
+
+/** The target of a HYPERLINK field: a URL, a bookmark (`\\l`), or a place in another document (both). */
+function hyperlinkOfField(instruction: string): { target: string; tooltip: string } | null {
+  const [, ...tokens] = instruction.match(/"[^"]*"|\S+/g) ?? [];
+  const found = { url: '', anchor: '', tooltip: '' };
+  const value = (token: string | undefined) => (token ?? '').replace(/^"|"$/g, '');
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].toLowerCase();
+    if (token === '\\l') found.anchor = value(tokens[++i]);
+    else if (token === '\\o') found.tooltip = value(tokens[++i]);
+    else if (token === '\\t') i++;
+    else if (!token.startsWith('\\')) found.url ||= value(tokens[i]);
+  }
+  const target = found.anchor ? `${found.url}#${found.anchor}` : found.url;
+  return target ? { target, tooltip: found.tooltip } : null;
 }
 
 export function mergeTs(...layers: (DocTextStyle | undefined)[]): DocTextStyle | undefined {
