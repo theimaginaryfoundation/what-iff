@@ -94,7 +94,15 @@ func TestUpdateMCPServer_SavedSecretsStayWithTheirAddress(t *testing.T) {
 // not that client's secret when the new server names another token address.
 func TestUpdateMCPServer_OwnClientSecretStaysWithItsTokenAddress(t *testing.T) {
 	t.Parallel()
-	for tokenURL, want := range map[string]int{"https://8.8.4.4/token": http.StatusOK, "https://8.8.8.8/token": http.StatusBadRequest} {
+	const keep, remove = "", `,"oauth_client_secret":null`
+	for _, tc := range []struct {
+		tokenURL, secret string
+		want             int
+	}{
+		{"https://8.8.4.4/token", keep, http.StatusOK},
+		{"https://8.8.8.8/token", keep, http.StatusBadRequest},
+		{"https://8.8.8.8/token", remove, http.StatusOK},
+	} {
 		provider := &fakeProvider{getFn: func(_ context.Context, _, id uuid.UUID) (*models.MCPServer, error) {
 			return &models.MCPServer{
 				ID: id, Name: "n", Description: "d", ServerURL: "https://8.8.4.4/mcp", AuthMode: models.MCPServerAuthModeOAuth,
@@ -103,13 +111,14 @@ func TestUpdateMCPServer_OwnClientSecretStaysWithItsTokenAddress(t *testing.T) {
 			}, nil
 		}}
 		oauth := &fakeOAuthService{discovery: &mcpoauth.Discovery{
-			Issuer: "https://8.8.4.4", AuthorizationEndpoint: "https://8.8.4.4/authorize", TokenEndpoint: tokenURL,
+			Issuer: "https://8.8.4.4", AuthorizationEndpoint: "https://8.8.4.4/authorize", TokenEndpoint: tc.tokenURL,
 		}}
 		rr := httptest.NewRecorder()
 		newRouterWithOAuth(provider, &fakeProber{}, oauth).ServeHTTP(rr, newAuthedRequest(t, http.MethodPatch, "/mcp-servers/"+uuid.NewString(),
-			[]byte(`{"server_url":"https://8.8.8.8/mcp","oauth_auto":true,"oauth_client_id":"mine"}`)))
-		require.Equal(t, want, rr.Code, rr.Body.String())
-		require.Equal(t, want == http.StatusOK, provider.updated != nil)
+			[]byte(`{"server_url":"https://8.8.8.8/mcp","oauth_auto":true,"oauth_client_id":"mine"`+tc.secret+`}`)))
+		require.Equal(t, tc.want, rr.Code, rr.Body.String())
+		require.Equal(t, tc.want == http.StatusOK, provider.updated != nil)
+		require.Equal(t, tc.secret == remove, provider.secretUpdate.Clear)
 	}
 }
 
