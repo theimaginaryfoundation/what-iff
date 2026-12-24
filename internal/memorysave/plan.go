@@ -320,8 +320,8 @@ func linkNames(text string) []string {
 }
 
 // containsFold reports whether body contains needle as whole words, ignoring case and runs of
-// whitespace: "is 3" is not in "is 35". The body is searched as one text, not line by line, because
-// a fact may span several lines.
+// whitespace: "is 3" is not in "is 35" or "is 3.5". The body is searched as one text, not line by
+// line, because a fact may span several lines.
 func containsFold(body, needle string) bool {
 	b, n := squash(stripLinks(body)), squash(stripLinks(needle))
 	if n == "" {
@@ -333,12 +333,20 @@ func containsFold(body, needle string) bool {
 			return false
 		}
 		start := from + i
-		if wordBoundary(b, start, start+len(n)) {
+		end := start + len(n)
+		if wordBoundary(b, start, end) && !joinsDigits(b, start-1) && !joinsDigits(b, end) {
 			return true
 		}
 		_, size := utf8.DecodeRuneInString(b[start:])
 		from = start + size
 	}
+}
+
+// joinsDigits reports whether the byte at i sits between two digits and makes one value of them, as
+// in 72.5, 1,200, 9:30 and 3/4.
+func joinsDigits(text string, i int) bool {
+	digit := func(c byte) bool { return '0' <= c && c <= '9' }
+	return i > 0 && i+1 < len(text) && strings.IndexByte(".,:/-", text[i]) >= 0 && digit(text[i-1]) && digit(text[i+1])
 }
 
 func squash(s string) string {

@@ -56,6 +56,36 @@ func TestPlan_Routing(t *testing.T) {
 			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionAppend, Body: "- Dana Lee is 3"}},
 		},
 		{
+			name: "a number with decimals on the page is not the same fact",
+			in: PlanInput{Content: "Dana Lee weighs 72", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee weighs 72.5 kg")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionAppend, Body: "- Dana Lee weighs 72"}},
+		},
+		{
+			name: "nor is one with a thousands separator",
+			in: PlanInput{Content: "Dana Lee's rent is 1", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee's rent is 1,200")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionAppend, Body: "- Dana Lee's rent is 1"}},
+		},
+		{
+			name: "nor is the end of a longer number",
+			in: PlanInput{Content: "200 is Dana Lee's rent", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- 1,200 is Dana Lee's rent")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionAppend, Body: "- 200 is Dana Lee's rent"}},
+		},
+		{
+			name: "nor is an hour the same as a time",
+			in: PlanInput{Content: "Dana Lee starts at 9", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee starts at 9:30")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionAppend, Body: "- Dana Lee starts at 9"}},
+		},
+		{
+			name: "punctuation after a number does not make it longer",
+			in: PlanInput{Content: "Dana Lee weighs 72", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee weighs 72. 5 cats live with her")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionUnchanged, Reason: ReasonAlreadyThere}},
+		},
+		{
 			name: "a fact is found after a place that only looks like it",
 			in: PlanInput{Content: "Dana Lee is 3", Scope: ScopeUser, About: []string{"Dana Lee"},
 				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee is 35\n- Dana Lee is 3, says Alex")}},
