@@ -69,17 +69,13 @@ func parseTimeScope(scope string, now time.Time) (timeWindow, error) {
 		if err != nil {
 			return timeWindow{}, err
 		}
-		endText := m[2]
-		// Normalize order so callers never see Min > Max.
-		if start.After(end) {
-			start, end, endText = end, start, m[1]
+		// Normalize order so callers never see Min > Max. The ends are compared, because a plain
+		// date is not before a time on that same day.
+		last := endOfRange(end, m[2])
+		if start.After(last) {
+			start, last = end, endOfRange(start, m[1])
 		}
-		// A range that ends on a bare date includes that day, up to the last microsecond, which is
-		// as fine as the database's timestamps are.
-		if !strings.Contains(endText, ":") {
-			end = end.AddDate(0, 0, 1).Add(-time.Microsecond)
-		}
-		return timeWindow{Min: &start, Max: &end}, nil
+		return timeWindow{Min: &start, Max: &last}, nil
 	}
 
 	if m := reBefore.FindStringSubmatch(s); m != nil {
@@ -108,6 +104,15 @@ func parseTimeScope(scope string, now time.Time) (timeWindow, error) {
 	}
 
 	return timeWindow{}, fmt.Errorf("unrecognized time_scope: %q", scope)
+}
+
+// endOfRange is the moment a range ends when its last date, written as raw, parsed to t. A plain date
+// includes that day, up to the last microsecond, which is as fine as the database's timestamps are.
+func endOfRange(t time.Time, raw string) time.Time {
+	if strings.Contains(raw, ":") {
+		return t
+	}
+	return t.AddDate(0, 0, 1).Add(-time.Microsecond)
 }
 
 func relativeDuration(n int, unit string) time.Duration {

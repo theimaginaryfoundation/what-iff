@@ -88,6 +88,8 @@ func TestParseTimeScope(t *testing.T) {
 		{"one day", "between 2025-06-05 and 2025-06-05", "2025-06-05T00:00:00Z", "2025-06-05T23:59:59.999999Z"},
 		{"the later day is the last, whichever comes first", "between 2025/06/06 and 2025/06/02", "2025-06-02T00:00:00Z", "2025-06-06T23:59:59.999999Z"},
 		{"a time is used as given", "between 2025-06-05 and 2025-06-05T12:00:00", "2025-06-05T00:00:00Z", "2025-06-05T12:00:00Z"},
+		{"a plain last day is whole after a time on that day", "between 2025-06-05T10:00:00 and 2025-06-05", "2025-06-05T10:00:00Z", "2025-06-05T23:59:59.999999Z"},
+		{"a time and an earlier plain day are put in order", "between 2025-06-05T10:00:00 and 2025-06-04", "2025-06-04T00:00:00Z", "2025-06-05T10:00:00Z"},
 		{"so is midnight", "between 2025-06-04 and 2025-06-05T00:00:00Z", "2025-06-04T00:00:00Z", "2025-06-05T00:00:00Z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
