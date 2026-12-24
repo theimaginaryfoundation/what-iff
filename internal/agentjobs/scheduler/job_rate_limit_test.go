@@ -94,6 +94,8 @@ func (s *congestionStoreStub) GetUserByID(ctx context.Context, userID uuid.UUID)
 	return nil, nil
 }
 
+func (s *congestionStoreStub) CheckAccountAccess(context.Context, uuid.UUID) error { return nil }
+
 func (s *congestionStoreStub) CreateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error) {
 	s.messages = append(s.messages, chatMessage)
 	msg := chatMessage

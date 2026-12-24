@@ -74,6 +74,9 @@ func (h *Handler) handleWebhookUserMode(w http.ResponseWriter, ctx context.Conte
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
 			return
 		}
+		if handlerutils.RespondIfAccountRefused(w, h.logger, err) {
+			return
+		}
 		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
 			return
 		}
@@ -130,6 +133,9 @@ func (h *Handler) handleWebhookBackgroundMode(w http.ResponseWriter, ctx context
 	if err != nil {
 		if errors.Is(err, datastore.ErrChatNotFound) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
+			return
+		}
+		if handlerutils.RespondIfAccountRefused(w, h.logger, err) {
 			return
 		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to run background webhook message", err)

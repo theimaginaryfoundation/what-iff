@@ -177,6 +177,7 @@ func (d *Datastore) RevokeWebhookToken(ctx context.Context, userID, tokenID uuid
 // AuthenticateWebhookToken validates a raw webhook token and returns its request principal.
 // The principal intentionally inherits the owning user's effective role/plan/timezone so
 // webhook calls execute with the same scope/permissions as that user.
+// A locked or refused owner's token fails with ErrAccountPendingDeletion or CheckAccountAccess's error.
 func (d *Datastore) AuthenticateWebhookToken(ctx context.Context, rawToken string) (*models.WebhookAuthPrincipal, error) {
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" {
@@ -210,6 +211,9 @@ func (d *Datastore) AuthenticateWebhookToken(ctx context.Context, rawToken strin
 	owner := entToken.Edges.Owner
 	if owner.DeletionScheduledFor != nil {
 		return nil, ErrAccountPendingDeletion
+	}
+	if err := d.CheckAccountAccess(ctx, owner.ID); err != nil {
+		return nil, err
 	}
 	roleName := "user"
 	for _, role := range owner.Edges.Roles {

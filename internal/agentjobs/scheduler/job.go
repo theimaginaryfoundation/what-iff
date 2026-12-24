@@ -310,6 +310,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		recordRun(ctx, runOutcomeSkippedInactive)
 		return
 	}
+	if m.skipForAccountAccess(ctx, job, opts, m.ds.CheckAccountAccess(ctx, userID)) {
+		return
+	}
 	// The run sends the prompt with its parameter values filled in (ADR 0x044). Saves keep an
 	// active job's values complete, so this only guards a paused job run by hand, which the API
 	// already refuses, and a race with an edit.
@@ -401,6 +404,11 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	execCtx = models.WithJobRun(execCtx, models.JobRun{AgentJobID: agentJobID, Title: title, Prompt: prompt})
 	runStart := time.Now()
 	_, runErr := m.agent.HandleAgentJobPrompt(execCtx, *chatID, prompt, job.ModelID, job.PersonalityID, ritualIDs, nil)
+	// The agent checks the account again before the turn starts.
+	if m.skipForAccountAccess(ctx, job, opts, runErr) {
+		m.discardRun(ctx, userID, agentJobID, runID)
+		return
+	}
 	if agent.RefusedByPlan(runErr) {
 		m.discardRun(ctx, userID, agentJobID, runID)
 	}

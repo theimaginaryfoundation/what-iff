@@ -16,6 +16,9 @@ import (
 //
 // A failed lookup lets the turn go on: the lock is a pause, and a turn that cannot read the
 // database fails on its own reads anyway.
+//
+// It also stops a turn for an account the build refuses (datastore.CheckAccountAccess). There a
+// failed check stops the turn too.
 func (a *Agent) refuseLockedAccount(ctx context.Context, userID uuid.UUID) error {
 	if a == nil || a.ds == nil || userID == uuid.Nil {
 		return nil
@@ -28,5 +31,5 @@ func (a *Agent) refuseLockedAccount(ctx context.Context, userID uuid.UUID) error
 		a.logger.Warn("could not check whether the account is scheduled for deletion",
 			zap.String("user_id", userID.String()), zap.Error(err))
 	}
-	return nil
+	return a.ds.CheckAccountAccess(ctx, userID)
 }
