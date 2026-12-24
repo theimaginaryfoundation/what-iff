@@ -781,6 +781,10 @@ type finishMCPServerOAuthResponse struct {
 	RedirectURL string `json:"redirect_url"`
 }
 
+// finishSignInWait covers one call to the provider's token endpoint (its HTTP client allows 20
+// seconds) and the tool listing after it (signInListingWait).
+const finishSignInWait = 40 * time.Second
+
 // FinishMCPServerOAuth finishes a connector sign-in for the person who started it, and nobody else.
 func (h *Handler) FinishMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
@@ -797,6 +801,9 @@ func (h *Handler) FinishMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
+	// A sign-in can be finished once, so an answer that is lost to the server's own deadline could not
+	// be asked for again.
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, finishSignInWait)
 	result, err := h.oauth.FinishSignIn(r.Context(), userID, signInAnswer(req.State, req.Code, req.Iss, req.Error, req.ErrorDescription))
 	switch {
 	case errors.Is(err, datastore.ErrMCPOAuthSessionOtherUser):

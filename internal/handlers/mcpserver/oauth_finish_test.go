@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -68,6 +69,25 @@ func TestFinishingASignIn(t *testing.T) {
 			assert.Zero(t, prober.calls, "tools are only listed after a sign-in that worked")
 		})
 	}
+}
+
+// deadlineRecorder records the deadline a handler asks for.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error {
+	d.deadline = t
+	return nil
+}
+
+func TestFinishingASignInHasTimeForASlowProvider(t *testing.T) {
+	rr := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	oauthRouter(&fakeProvider{}, &fakeProber{}, &fakeOAuthService{}).ServeHTTP(rr,
+		newAuthedRequest(t, http.MethodPost, "/mcp-servers/oauth/finish", []byte(`{"state":"s","code":"c"}`)))
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Greater(t, time.Until(rr.deadline), 30*time.Second)
 }
 
 func TestFinishingASignInNeedsAnAccount(t *testing.T) {

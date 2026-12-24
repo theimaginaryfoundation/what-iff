@@ -41,6 +41,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
 - **`POST /mcp-servers/oauth/finish`** (`FinishMCPServerOAuth`) is what that page calls: 403 for an account that did not start the sign-in, 400 for one that is unknown, finished or expired.
   On success it lists the connector's tools (`listToolsAfterSignIn`), so its tool count and status are current without a manual test.
   It waits for the listing at most 3 seconds (`signInListingWait`); a slower one finishes in the background.
+  It extends its response deadline (`finishSignInWait`) to outlast a slow provider, because a sign-in can be finished only once.
   `test-connection` tests a signed-in OAuth connector with its token, but only against its saved server URL (compared canonically): the token's audience is that server, so an edited, unsaved URL is answered "Authenticate first".
 - **`GET /mcp-servers/oauth/client-metadata.json`** is public (beside the callback): the Client ID Metadata Document authorization servers fetch.
 
