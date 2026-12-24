@@ -1,5 +1,7 @@
 import { InjectionToken } from '@angular/core';
 
+import { labelRemoteImageFormulas } from './remote-image-formulas';
+
 /**
  * Loads Univer on demand (ADR 0x043, office suite): the presets for sheets or docs, their
  * English strings, and their stylesheets, which are built as lazy global styles (angular.json
@@ -266,7 +268,11 @@ export function loadUniverSheets(document: Document): Promise<UniverSheetsKit> {
       noteUS.default,
     );
     return {
-      createUniver: presets.createUniver,
+      createUniver: options => {
+        const made = presets.createUniver(options);
+        labelRemoteImageFormulas(made.univer.__getInjector().get(presets.ICommandService), core.SetImageFormulaDataMutation.id);
+        return made;
+      },
       createFormulaWorker,
       addContextMenuItems: (univer, items) => addMenuItems(univer, presets, core as unknown as MenuModule, icons, items),
       commentCells: (univer, univerAPI, unitId) => {

@@ -67,7 +67,8 @@ function replaceWithLink(el: Element, url: string, label: string): HTMLAnchorEle
   return link;
 }
 
-function hostOf(url: string): string {
+/** The host a URL names, for a label. */
+export function hostOf(url: string): string {
   try {
     return new URL(url, document.baseURI).host || 'another site';
   } catch {
