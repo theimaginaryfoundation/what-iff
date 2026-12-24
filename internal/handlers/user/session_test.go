@@ -90,9 +90,38 @@ func TestUpdatePasswordReturnsANewSession(t *testing.T) {
 }
 
 func TestUpdatePasswordNeedsANewPassword(t *testing.T) {
-	store := &sessionStore{newPassword: "unset"}
-	rr := httptest.NewRecorder()
-	NewHandler(store, zap.NewNop(), "test").UpdatePassword(rr, signedIn(uuid.New(), http.MethodPut, "/user/password", `{"current_password":"old-password"}`))
-	require.Equal(t, http.StatusBadRequest, rr.Code)
-	require.Equal(t, "unset", store.newPassword, "nothing is stored")
+	for _, body := range []string{
+		`{"current_password":"old-password"}`,
+		`{"current_password":"old-password","new_password":""}`,
+		`{"current_password":"old-password","new_password":"seven77"}`,
+		`{"current_password":"old-password","new_password":"` + strings.Repeat("x", 73) + `"}`,
+	} {
+		store := &sessionStore{newPassword: "unset"}
+		rr := httptest.NewRecorder()
+		NewHandler(store, zap.NewNop(), "test").UpdatePassword(rr, signedIn(uuid.New(), http.MethodPut, "/user/password", body))
+		require.Equal(t, http.StatusBadRequest, rr.Code, body)
+		require.Equal(t, "unset", store.newPassword, "nothing is stored")
+	}
+}
+
+func TestRegisterChecksTheEmailAndPassword(t *testing.T) {
+	register := func(email, password string) (*mockUserStore, int) {
+		store := &mockUserStore{}
+		rr := httptest.NewRecorder()
+		NewHandler(store, zap.NewNop(), "test").Register(rr, httptest.NewRequest(http.MethodPost, "/user/register",
+			strings.NewReader(`{"username":"ada","email":"`+email+`","password":"`+password+`"}`)))
+		return store, rr.Code
+	}
+	for _, tt := range [][2]string{
+		{"ada", "long-enough"}, {"Ada <ada@example.com>", "long-enough"}, {" ", "long-enough"},
+		{"ada@example.com", "seven77"}, {"ada@example.com", strings.Repeat("x", 73)},
+	} {
+		store, status := register(tt[0], tt[1])
+		require.Equal(t, http.StatusBadRequest, status, tt)
+		require.False(t, store.createUserCalled, tt)
+	}
+	// Characters count, not bytes; the address is stored without surrounding spaces.
+	store, status := register(" ada@example.com ", "éééééééé")
+	require.Equal(t, http.StatusCreated, status)
+	require.Equal(t, "ada@example.com", store.createUserReq.Email)
 }

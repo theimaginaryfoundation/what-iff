@@ -126,8 +126,18 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate required fields
+	req.Email = strings.TrimSpace(req.Email)
 	if req.Username == "" || req.Email == "" || req.Password == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Username, email, and password are required", nil)
+		return
+	}
+
+	if !validEmail(req.Email) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Enter a valid email address", nil)
+		return
+	}
+	if problem := newPasswordProblem(req.Password); problem != "" {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, problem, nil)
 		return
 	}
 
@@ -136,7 +146,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	// stamps terms_accepted_at only then), so a signup that provides none leaves
 	// it null rather than recording consent that was never given.
 
-	emailLower := strings.ToLower(strings.TrimSpace(req.Email))
+	emailLower := strings.ToLower(req.Email)
 	if h.environment == "prod" || h.environment == "production" {
 		localPart, _, _ := strings.Cut(emailLower, "@")
 		if strings.Contains(localPart, "+") {
@@ -295,8 +305,8 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.NewPassword == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "A new password is required", nil)
+	if problem := newPasswordProblem(req.NewPassword); problem != "" {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, problem, nil)
 		return
 	}
 

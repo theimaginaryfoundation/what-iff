@@ -18280,6 +18280,7 @@ export interface components {
             username: string;
             /** Format: email */
             email: string;
+            /** @description At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one) */
             password: string;
             first_name?: string;
             last_name?: string;
@@ -18417,6 +18418,7 @@ export interface components {
         };
         UpdatePasswordRequest: {
             current_password: string;
+            /** @description At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one) */
             new_password: string;
         };
         /**

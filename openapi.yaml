@@ -12543,6 +12543,7 @@ components:
         password:
           type: string
           minLength: 8
+          description: At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one)
         first_name:
           type: string
           maxLength: 50
@@ -12742,6 +12743,7 @@ components:
         new_password:
           type: string
           minLength: 8
+          description: At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one)
       required:
         - current_password
         - new_password
