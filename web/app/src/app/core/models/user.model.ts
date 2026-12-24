@@ -60,6 +60,13 @@ export interface UpdatePasswordRequest {
   new_password: string;
 }
 
+/** A password change ends the account's session; the tokens, when present, are a new one for this browser. */
+export interface UpdatePasswordResponse {
+  message: string;
+  access_token?: string;
+  refresh_token?: string;
+}
+
 export interface UsageStats {
   chats: number;
   messages: number;

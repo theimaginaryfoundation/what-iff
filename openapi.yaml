@@ -378,7 +378,11 @@ paths:
   /user/password:
     put:
       summary: Update user password
-      description: Updates the current user's password
+      description: |
+        Updates the current user's password and ends the account's session, so earlier refresh tokens
+        stop working. The answer carries the tokens of a new session for the client that made the
+        change, which should replace the ones it holds. Access tokens already issued stay valid until
+        they expire.
       tags: [User Management]
       requestBody:
         required: true
@@ -393,10 +397,16 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [message]
                 properties:
                   message:
                     type: string
                     example: "Password updated successfully"
+                  access_token:
+                    type: string
+                    description: Absent when a new session could not be started; sign in again
+                  refresh_token:
+                    type: string
         '400':
           description: Invalid request data
           content:

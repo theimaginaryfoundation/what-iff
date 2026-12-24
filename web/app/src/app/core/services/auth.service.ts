@@ -14,6 +14,7 @@ import {
   RefreshTokenResponse,
   UpdateUserRequest,
   UpdatePasswordRequest,
+  UpdatePasswordResponse,
   UsageStats,
   UsagePeriod,
 } from '../models/user.model';
@@ -179,8 +180,15 @@ export class AuthService {
     );
   }
 
-  updatePassword(passwordData: UpdatePasswordRequest): Observable<{ message: string }> {
-    return this.http.put<{ message: string }>(`${this.apiUrl}/password`, passwordData).pipe(catchError(error => this.handleError(error)));
+  updatePassword(passwordData: UpdatePasswordRequest): Observable<UpdatePasswordResponse> {
+    return this.http.put<UpdatePasswordResponse>(`${this.apiUrl}/password`, passwordData).pipe(
+      tap(response => {
+        if (response.access_token && response.refresh_token) {
+          this.storeTokens(response.access_token, response.refresh_token);
+        }
+      }),
+      catchError(error => this.handleError(error)),
+    );
   }
 
   deleteAccount(): Observable<{ message: string }> {

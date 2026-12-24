@@ -102,3 +102,48 @@ describe('AuthService sign-out with unsaved edits', () => {
     expect(navigate).toHaveBeenCalledWith(['/auth/login']);
   });
 });
+
+describe('AuthService password change', () => {
+  let http: HttpTestingController;
+  let auth: AuthService;
+
+  beforeEach(async () => {
+    sessionStorage.setItem('access_token', 'access');
+    sessionStorage.setItem('refresh_token', 'refresh');
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: Router, useValue: { navigate: vi.fn() } },
+        { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+        { provide: LoggerService, useValue: { error: vi.fn() } },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    auth = TestBed.inject(AuthService);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    http.expectOne(PROFILE_URL).error(new ProgressEvent('abort'));
+  });
+
+  afterEach(() => {
+    http.verify();
+    sessionStorage.clear();
+  });
+
+  function change(answer: object): void {
+    auth.updatePassword({ current_password: 'old-password', new_password: 'new-password' }).subscribe();
+    http.expectOne(`${environment.apiUrl}/user/password`).flush(answer);
+  }
+
+  it('keeps this browser signed in with the new session', () => {
+    change({ message: 'ok', access_token: 'access-2', refresh_token: 'refresh-2' });
+    expect(sessionStorage.getItem('access_token')).toBe('access-2');
+    expect(sessionStorage.getItem('refresh_token')).toBe('refresh-2');
+  });
+
+  it('leaves the stored tokens alone when the answer has none', () => {
+    change({ message: 'ok' });
+    expect(sessionStorage.getItem('access_token')).toBe('access');
+  });
+});

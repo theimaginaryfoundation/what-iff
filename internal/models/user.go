@@ -65,6 +65,16 @@ type UpdatePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+// UpdatePasswordResponse answers a password change. Changing the password ends the account's
+// session, so the response carries the tokens of a new one for the client that made the change.
+type UpdatePasswordResponse struct {
+	Message string `json:"message"`
+	// AccessToken and RefreshToken are empty when the new session could not be started; the client
+	// then signs in again when its access token expires.
+	AccessToken  string `json:"access_token,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+}
+
 // UpdateUserRequest represents the data needed to update user profile
 type UpdateUserRequest struct {
 	Email     string `json:"email,omitempty"`
