@@ -756,6 +756,26 @@ func TestValidateAgentJobOverrideIDs(t *testing.T) {
 	}
 }
 
+// A model of another account's own connection exists, but is not one this user can pick.
+func TestAgentJobRejectsAnotherAccountsConnectionModel(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID, otherUserID := createAgentJobTestUser(t, ds), createAgentJobTestUser(t, ds)
+	conn := ds.dbClient.ProviderConnection.Create().SetUserID(otherUserID).SetPreset("ollama").SetName("theirs").SaveX(ctx)
+	theirs := ds.dbClient.Model.Create().SetName("theirs").SetDisplayName("Theirs").SetDescription("").SetConnectionID(conn.ID).SaveX(ctx)
+
+	job := baseAgentJobModel()
+	created, err := ds.CreateAgentJob(ctx, userID, job)
+	require.NoError(t, err)
+	_, err = ds.SetAgentJobOverrides(ctx, userID, created.ID, models.SetAgentJobOverridesPatch{UpdateModel: true, ModelID: &theirs.ID})
+	require.ErrorIs(t, err, ErrInvalidRequestBody)
+
+	job.ModelID = &theirs.ID
+	_, err = ds.CreateAgentJob(ctx, userID, job)
+	require.ErrorIs(t, err, ErrInvalidRequestBody)
+}
+
 func TestSetAgentJobOverrides_NoFieldsRequested(t *testing.T) {
 	ds, cleanup := newAgentJobTestDatastore(t)
 	defer cleanup()

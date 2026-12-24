@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -221,7 +222,7 @@ func (d *Datastore) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobMod
 	}
 	if overridePatch.UpdatePersonality || overridePatch.UpdateModel {
 		if err := validateAgentJobOverrideIDs(ctx, tx, userID, overridePatch); err != nil {
-			if err == ErrInvalidRequestBody {
+			if errors.Is(err, ErrInvalidRequestBody) || errors.Is(err, ErrExperimentalModelNotAllowed) {
 				tx.Rollback()
 				return nil, err
 			}
@@ -826,6 +827,9 @@ func (d *Datastore) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, c
 	return toAgentJobModel(entJob), nil
 }
 
+// validateAgentJobOverrideIDs checks a job's personality and model against what its owner may use:
+// ErrInvalidRequestBody for one they do not have, ErrExperimentalModelNotAllowed for a model their
+// account has not enabled.
 func validateAgentJobOverrideIDs(ctx context.Context, tx *ent.Tx, userID uuid.UUID, patch models.SetAgentJobOverridesPatch) error {
 	if patch.UpdatePersonality && patch.PersonalityID != nil {
 		ok, err := tx.Personality.Query().
@@ -854,7 +858,11 @@ func validateAgentJobOverrideIDs(ctx context.Context, tx *ent.Tx, userID uuid.UU
 		if !ok {
 			return ErrInvalidRequestBody
 		}
-		if err := assertUserCanUseModelTx(ctx, tx, userID, *patch.ModelID); err != nil {
+		err = assertUserCanUseModelTx(ctx, tx, userID, *patch.ModelID)
+		if errors.Is(err, ErrModelNotFound) {
+			return ErrInvalidRequestBody
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -882,7 +890,7 @@ func (d *Datastore) SetAgentJobOverrides(ctx context.Context, userID, id uuid.UU
 	}()
 
 	if err := validateAgentJobOverrideIDs(ctx, tx, userID, patch); err != nil {
-		if err == ErrInvalidRequestBody {
+		if errors.Is(err, ErrInvalidRequestBody) || errors.Is(err, ErrExperimentalModelNotAllowed) {
 			tx.Rollback()
 			return nil, err
 		}
