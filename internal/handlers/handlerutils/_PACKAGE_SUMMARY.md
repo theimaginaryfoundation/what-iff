@@ -10,6 +10,7 @@
   It also owns the upload metrics for every upload path (chat, personality, image gallery), through `telemetry.Global()`.
   `UploadFileAttachment` is the multipart wrapper over `ProcessUpload`, which holds the steps that need no HTTP: type check, buffering to a temp file (at most `MaxUploadBytes`, 30 MB; exported so callers that already hold the bytes can check up front), and image normalization; the temp file is the bytes the caller then stores.
   Image normalization (`imageutil.NormalizeForUpload`) re-encodes every accepted image (PNG, JPEG, GIF, WebP) capped at 2048px (ADR 0x047 §9): a JPEG stays JPEG (quality 90, EXIF orientation applied), anything else becomes a compact PNG (`imageutil.CompactPNG`: exact palette up to 256 colours, near-lossless otherwise).
+  An image whose pixels would take over 200 MB to decode is refused before it is decoded (`imageutil.ErrTooLarge`, a 400 that says so), and the images being processed at one time share that same amount of memory.
   So a WebP upload is stored, thumbnailed and sent to vendors as PNG, and the file is renamed to match.
   `ProcessUpload` returns an `*UploadError` (the status and message a client sees; it wraps `ErrUnsupportedFileType` or `ErrFileTooLarge` where they apply), and `RespondWithUploadError` writes one.
   `StoreChatAttachment` is the storage half for a chat upload: the record, the object-store key (images under the gallery path with a thumbnail, other files under the chat), and chunking.

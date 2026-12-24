@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // register WebP: an accepted upload type
 )
@@ -186,12 +187,16 @@ func editInstructions(images []ImageInput, guideIndex int, nativeMask bool, user
 	return strings.Join(lines, "\n") + "\n\nRequest: " + strings.TrimSpace(userPrompt)
 }
 
+// maxMaskedPixels is the most pixels a base image may have when a mask applies to it: the mask is
+// stretched to the base's size, which takes about 13 bytes a pixel.
+const maxMaskedPixels = 4096 * 4096
+
 // maskThreshold is the brightness (0–255) above which a mask pixel marks the area to change.
 const maskThreshold = 128
 
 // decodeImage decodes an input image.
 func decodeImage(data []byte) (image.Image, error) {
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, _, err := imageutil.Decode(data)
 	if err != nil {
 		return nil, fmt.Errorf("decode image: %w", err)
 	}
@@ -205,6 +210,9 @@ func decodeImage(data []byte) (image.Image, error) {
 // opaque. A transparent pixel is kept whatever its colour, so a mask drawn on a transparent
 // canvas works as well as one drawn on black.
 func maskAt(mask []byte, w, h int) ([]bool, error) {
+	if w*h > maxMaskedPixels {
+		return nil, fmt.Errorf("base image is %d×%d: %w to use a mask with", w, h, imageutil.ErrTooLarge)
+	}
 	src, err := decodeImage(mask)
 	if err != nil {
 		return nil, fmt.Errorf("mask: %w", err)

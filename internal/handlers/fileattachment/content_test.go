@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/filechange"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -145,4 +148,15 @@ func TestReplaceContent_AgentFileCap(t *testing.T) {
 	h, _ := contentHandler(row, true)
 	require.Equal(t, http.StatusRequestEntityTooLarge, putContent(t, h, row.ID.String(), make([]byte, models.AgentFileMaxBytes+1), nil).Code)
 	require.Equal(t, http.StatusOK, putContent(t, h, row.ID.String(), make([]byte, models.AgentFileMaxBytes), nil).Code)
+}
+
+func TestReplaceContent_SaysWhenAnImageHasTooManyPixels(t *testing.T) {
+	var strip bytes.Buffer
+	require.NoError(t, png.Encode(&strip, image.NewGray(image.Rect(0, 0, 1, 70_000))))
+	row := &models.FileAttachment{ID: uuid.New(), Name: "a.png", FileType: "image/png", S3Key: "old", ContentVersion: 1}
+	h, files := contentHandler(row, true)
+	rr := putContent(t, h, row.ID.String(), strip.Bytes(), map[string]string{"If-Match": `"1"`, "Content-Type": "image/png"})
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), handlerutils.ImageTooLargeMessage)
+	require.Empty(t, files.contentByKey, "nothing was stored")
 }

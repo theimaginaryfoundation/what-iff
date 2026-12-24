@@ -38,23 +38,38 @@ const (
 //   - a JPEG stays a JPEG (quality UploadJPEGQuality): it is already lossy, and
 //     storing its pixels as PNG would only make it several times larger;
 //   - everything else (PNG, GIF, WebP) becomes a compact PNG; see CompactPNG.
+//
+// An image with too many pixels to decode safely is ErrTooLarge. input is read from its start; one
+// that cannot seek is read into memory first.
 func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxPx int) (string, string, error) {
 	if maxPx <= 0 {
 		maxPx = DefaultUploadImageMaxPx
 	}
 
+	file, ok := input.(io.ReadSeeker)
+	if !ok {
+		data, err := io.ReadAll(input)
+		if err != nil {
+			return "", "", fmt.Errorf("read image for upload: %w", err)
+		}
+		file = bytes.NewReader(data)
+	}
 	// Only a JPEG's EXIF header is needed as bytes, and it sits at the start of the
 	// file, so the head is kept and the rest is decoded as it streams.
 	head := make([]byte, exifHeadBytes)
-	n, err := io.ReadFull(input, head)
+	n, err := io.ReadFull(file, head)
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return "", "", fmt.Errorf("read image for upload: %w", err)
 	}
 	head = head[:n]
-	src, format, err := image.Decode(io.MultiReader(bytes.NewReader(head), input))
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return "", "", fmt.Errorf("read image for upload: %w", err)
+	}
+	src, format, done, err := decode(file, maxDecodedBytes)
 	if err != nil {
 		return "", "", fmt.Errorf("decode image for upload: %w", err)
 	}
+	defer done()
 
 	bounds := src.Bounds()
 	srcW, srcH := bounds.Dx(), bounds.Dy()
@@ -119,15 +134,17 @@ func scaledDimensions(srcW, srcH, maxPx int) (int, int) {
 
 // GenerateThumbnail decodes data as an image, scales it so the longest edge is
 // at most maxPx pixels (aspect ratio preserved), and returns JPEG-encoded bytes.
+// An image with too many pixels to decode safely is ErrTooLarge.
 func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 	if maxPx <= 0 {
 		maxPx = DefaultThumbnailMaxPx
 	}
 
-	src, _, err := image.Decode(bytes.NewReader(data))
+	src, _, done, err := decode(bytes.NewReader(data), maxDecodedBytes)
 	if err != nil {
 		return nil, fmt.Errorf("decode image for thumbnail: %w", err)
 	}
+	defer done()
 
 	bounds := src.Bounds()
 	srcW, srcH := bounds.Dx(), bounds.Dy()

@@ -89,6 +89,7 @@ Your image provider bills each image to your own key, at its own price for the m
 - Up to 3 reference images per edit, plus a painted area from Mark up.
 - Reference images must be PNG, JPEG or WebP, up to 20 MB each.
 - Uploads can be up to 30 MB. Large uploaded images are scaled down to 2048 pixels on the long side.
+- An image with a very large number of pixels is refused with "The image has too many pixels". Ordinary camera and phone photos are fine; make the image smaller and try again.
 
 ## Diagrams
 

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 )
@@ -78,6 +79,9 @@ func TestPluginAttachmentErrorMapsRejectionsToThePluginSentinels(t *testing.T) {
 
 	tooLarge := pluginAttachmentError(&handlerutils.UploadError{Status: 400, Message: "File too large", Err: handlerutils.ErrFileTooLarge})
 	assert.ErrorIs(t, tooLarge, plugins.ErrAttachmentTooLarge)
+
+	tooManyPixels := pluginAttachmentError(&handlerutils.UploadError{Status: 400, Message: "x", Err: imageutil.ErrTooLarge})
+	assert.ErrorIs(t, tooManyPixels, plugins.ErrAttachmentTooLarge)
 
 	internal := errors.New("s3 down")
 	got := pluginAttachmentError(&handlerutils.UploadError{Status: 500, Message: "x", Err: internal})

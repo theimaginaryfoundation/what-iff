@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/filesave"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -92,6 +93,9 @@ func (h *Handler) ReplaceFileAttachmentContent(w http.ResponseWriter, r *http.Re
 		return
 	case errors.Is(err, filesave.ErrTypeMismatch):
 		handlerutils.RespondWithError(w, h.logger, http.StatusUnsupportedMediaType, handlerutils.CodeNotSet, "The content type must match the file's", nil)
+		return
+	case errors.Is(err, imageutil.ErrTooLarge):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, handlerutils.ImageTooLargeMessage, err)
 		return
 	case errors.Is(err, filesave.ErrInvalidImage):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "The content is not a valid image", err)
