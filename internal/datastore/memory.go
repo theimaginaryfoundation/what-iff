@@ -1054,15 +1054,17 @@ func (d *Datastore) ListMemories(ctx context.Context, userID uuid.UUID, pageNum,
 		Offset(offset).
 		Limit(pageSize)
 
+	// The id breaks ties: memories saved or imported together share a timestamp, and without a total
+	// order a page could repeat or skip one.
 	switch {
 	case filters.Sort == nil, *filters.Sort == models.MemorySortCreatedDesc:
-		query = query.Order(ent.Desc(memory.FieldCreatedAt))
+		query = query.Order(ent.Desc(memory.FieldCreatedAt, memory.FieldID))
 	case *filters.Sort == models.MemorySortCreatedAsc:
-		query = query.Order(ent.Asc(memory.FieldCreatedAt))
+		query = query.Order(ent.Asc(memory.FieldCreatedAt, memory.FieldID))
 	case *filters.Sort == models.MemorySortUpdatedDesc:
-		query = query.Order(ent.Desc(memory.FieldUpdatedAt))
+		query = query.Order(ent.Desc(memory.FieldUpdatedAt, memory.FieldID))
 	default:
-		query = query.Order(ent.Desc(memory.FieldCreatedAt))
+		query = query.Order(ent.Desc(memory.FieldCreatedAt, memory.FieldID))
 	}
 
 	// Execute query
