@@ -102,7 +102,7 @@ func TestAccountRoutesAnswerStoreErrors(t *testing.T) {
 		{"update profile", (*Handler).UpdateProfile, "{", nil, http.StatusBadRequest, "Invalid request payload"},
 
 		{"update password", (*Handler).UpdatePassword, password, datastore.ErrUserNotFound, http.StatusNotFound, "User not found"},
-		{"update password", (*Handler).UpdatePassword, password, datastore.ErrCurrentPassword, http.StatusUnauthorized, "Current password is incorrect"},
+		{"update password", (*Handler).UpdatePassword, password, datastore.ErrCurrentPassword, http.StatusForbidden, "Current password is incorrect"},
 		{"update password", (*Handler).UpdatePassword, password, unexpected, http.StatusInternalServerError, "Error updating password"},
 		{"update password", (*Handler).UpdatePassword, "{", nil, http.StatusBadRequest, "Invalid request payload"},
 

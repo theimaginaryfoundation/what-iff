@@ -482,7 +482,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Unauthorized or incorrect current password
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: >-
+            The current password was wrong. `code` is `reauthentication_required`; the session itself
+            is still valid.
           content:
             application/json:
               schema:

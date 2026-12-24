@@ -138,17 +138,28 @@ describe('authInterceptor', () => {
   });
 
   it('passes a failed retry on without signing out', async () => {
-    const result = firstValueFrom(http.put(`${API}/user/password`, {}));
+    const result = firstValueFrom(http.get(`${API}/chats`));
     await tick();
-    backend.expectOne(`${API}/user/password`).flush({}, { status: 401, statusText: 'Unauthorized' });
-    // The session is fine: this 401 is about the current password that was typed.
-    backend
-      .expectOne(`${API}/user/password`)
-      .flush({ message: 'Current password is incorrect' }, { status: 401, statusText: 'Unauthorized' });
+    backend.expectOne(`${API}/chats`).flush({}, { status: 401, statusText: 'Unauthorized' });
+    // The session was just renewed, so this 401 is about the request.
+    backend.expectOne(`${API}/chats`).flush({ message: 'from the retry' }, { status: 401, statusText: 'Unauthorized' });
 
     const error = (await result.catch((e: unknown) => e)) as HttpErrorResponse;
-    expect(error.error).toEqual({ message: 'Current password is incorrect' });
+    expect(error.error).toEqual({ message: 'from the retry' });
     expect(auth.logout).not.toHaveBeenCalled();
+  });
+
+  it('sends a wrong current password only once', async () => {
+    const result = firstValueFrom(http.put(`${API}/user/password`, {}));
+    await tick();
+    backend
+      .expectOne(`${API}/user/password`)
+      .flush({ code: 'reauthentication_required', message: 'Current password is incorrect' }, { status: 403, statusText: 'Forbidden' });
+
+    const error = (await result.catch((e: unknown) => e)) as HttpErrorResponse;
+    expect(error.error.message).toBe('Current password is incorrect');
+    backend.expectNone(`${API}/user/password`);
+    expect(auth.refreshToken).not.toHaveBeenCalled();
   });
 
   it.each(['/user/login', '/user/register', '/user/refresh'])('does not refresh after a 401 from %s', async path => {

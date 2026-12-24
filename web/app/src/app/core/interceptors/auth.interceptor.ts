@@ -66,7 +66,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
           }
 
           // An error of the retried request reaches the caller as it is: the session was just
-          // renewed, so even a 401 (a wrong current password, say) is about that request alone.
+          // renewed, so even a 401 is about that request alone.
           const retryWith = (token: string | null) => next(req.clone({ headers: req.headers.set('Authorization', `Bearer ${token}`) }));
 
           if (authService.hasExternalSession()) {

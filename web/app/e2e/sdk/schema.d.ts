@@ -759,8 +759,17 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Unauthorized or incorrect current password */
+                /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The current password was wrong. `code` is `reauthentication_required`; the session itself is still valid. */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };

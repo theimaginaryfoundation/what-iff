@@ -194,8 +194,8 @@ test(
   'changing password with the wrong current password shows an inline error and keeps the session',
   { tag: '@needs-cognito-admin' },
   async ({ page, profileSettingsModal }) => {
-    // The API answers 401 for a wrong current password, the status it also uses for an expired
-    // session, so the auth interceptor refreshes and retries once before the form gets the error.
+    // The API answers 403 for a wrong current password, so the auth interceptor does not take it
+    // for an expired session and send the password again.
     const { user } = await authenticateAsNewUser();
     await signInAs(page, user);
     const modal = await openProfileSettings(profileSettingsModal);

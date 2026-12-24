@@ -29,7 +29,7 @@ func TestWrongCurrentPasswordsAreLimitedAcrossActions(t *testing.T) {
 		method, path, body string // body takes the current password
 		refused            int
 	}{
-		{http.MethodPut, "/user/password", `{"new_password":"another-password","current_password":%q}`, http.StatusUnauthorized},
+		{http.MethodPut, "/user/password", `{"new_password":"another-password","current_password":%q}`, http.StatusForbidden},
 		{http.MethodPut, "/user/profile", `{"email":"new@example.com","current_password":%q}`, http.StatusForbidden},
 		{http.MethodPut, "/provider-keys/openai", `{"key":"sk-test-abcd1234","current_password":%q}`, http.StatusForbidden},
 		{http.MethodPost, "/provider-connections", `{"preset":"openai","key":"sk-test-abcd1234","current_password":%q}`, http.StatusForbidden},

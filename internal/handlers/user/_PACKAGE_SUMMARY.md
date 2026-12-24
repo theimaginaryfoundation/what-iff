@@ -26,6 +26,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 - **Failed sign-ins and registrations are limited per visitor address** (`signin_limit.go`), in memory: 10 failed sign-ins to one account and 100 in total per 15 minutes, and 20 registrations per hour, then 429 with `Retry-After`.
   Nothing is counted per account alone, as anyone could then keep an account's owner out, and nothing is limited until the deployment says how visitors reach it (`CLIENT_IP_HEADER`, `sharelink.Config.SignInVisitor`), as everyone could share one address.
 - **Wrong current passwords are limited per account** on a password change and an email change, through the `reauth.Limited` given to `WithReauth`: 10 per 15 minutes, shared with the provider key and connection routes, then 429 with `Retry-After`.
+  A wrong one is 403 `reauthentication_required`, not 401, which clients answer by refreshing the session and sending the request again.
   The caller is signed in, so this needs no visitor address and cannot keep the owner from signing in.
 - **Preferences report the deployment's image vendors.**
   `WithImageGenerationProviders` (set by `internal/server` from the key resolver, asked per request) is echoed as the read-only `image_generation_providers` on GET/PUT `/user/preferences`, so the settings UI offers only vendors the caller has a key for.

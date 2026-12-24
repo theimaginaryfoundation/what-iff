@@ -119,9 +119,8 @@ password), `New Password`, `Confirm New Password`, `Update Password`.
       — `profile.spec.ts`
 - [x] Change password with an incorrect current password: the form shows
       "Current password is incorrect" and the session survives. The API
-      answers 401, the status it also uses for an expired session, so
-      `auth.interceptor.ts` refreshes and retries once before the form gets
-      the error — `profile.spec.ts`
+      answers 403, so `auth.interceptor.ts` does not take it for an expired
+      session — `profile.spec.ts`
 
 ### 4. Billing
 

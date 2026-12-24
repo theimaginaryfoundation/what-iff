@@ -372,7 +372,9 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		case datastore.ErrExternalPasswordUnsupported:
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Password is managed by your identity provider", nil)
 		case datastore.ErrCurrentPassword:
-			handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Current password is incorrect", nil)
+			// 403 and not 401: the session is valid, and clients answer a 401 by refreshing it and
+			// sending the same password again, which would count twice towards the limit.
+			handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, models.ErrCodeReauthenticationRequired, "Current password is incorrect", nil)
 		default:
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error updating password", err)
 		}
