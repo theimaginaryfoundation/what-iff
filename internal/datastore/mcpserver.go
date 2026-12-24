@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entchatmcptoolstate "github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
+	entoauth "github.com/theimaginaryfoundation/what-iff/ent/mcpoauthsession"
 	entmcp "github.com/theimaginaryfoundation/what-iff/ent/mcpserver"
 	"github.com/theimaginaryfoundation/what-iff/ent/ritual"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
@@ -468,6 +469,7 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 			entmcp.ID(server.ID),
 			entmcp.HasOwnerWith(user.ID(userID)),
 		).
+		Modify(lockRowForUpdate). // tokens saved meanwhile would belong to the connector as it was
 		Only(ctx)
 	if ent.IsNotFound(err) {
 		tx.Rollback()
@@ -520,6 +522,14 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 			ClearOauthAccessTokenExpiresAt().ClearOauthRefreshTokenExpiresAt().
 			ClearOauthAuthenticatedAt().SetOauthRefreshFailCount(0).
 			SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
+		// So does a sign-in under way: its answer is not for the new client or server.
+		if err := tx.MCPOAuthSession.Update().
+			Where(entoauth.HasMcpServerWith(entmcp.ID(server.ID)), entoauth.ConsumedAtIsNil()).
+			SetConsumedAt(time.Now().UTC()).Exec(ctx); err != nil {
+			d.logger.Error("failed to end a sign-in of a changed mcp server", zap.Error(err))
+			tx.Rollback()
+			return nil, err
+		}
 	}
 	if current.Status == models.MCPServerStatusInvalid && d.connectionChanged(current, server, authTokenUpdate, oauthSecretUpdate) {
 		// The old way to connect was refused for good, which says nothing about the new one. An

@@ -88,12 +88,15 @@ var (
 	ErrRitualSlugTaken = errors.New("ritual slug already in use")
 
 	// MCP server-related errors
-	ErrMCPServerNotFound         = errors.New("mcp server not found")
-	ErrMCPOAuthSessionNotFound   = errors.New("mcp oauth session not found")
-	ErrMCPOAuthSessionExpired    = errors.New("mcp oauth session expired")
-	ErrMCPOAuthSessionConsumed   = errors.New("mcp oauth session already consumed")
+	ErrMCPServerNotFound       = errors.New("mcp server not found")
+	ErrMCPOAuthSessionNotFound = errors.New("mcp oauth session not found")
+	ErrMCPOAuthSessionExpired  = errors.New("mcp oauth session expired")
+	ErrMCPOAuthSessionConsumed = errors.New("mcp oauth session already consumed")
+	// ErrMCPOAuthSessionOtherUser means someone else started the sign-in than the one finishing it.
+	ErrMCPOAuthSessionOtherUser  = errors.New("mcp oauth session belongs to another user")
 	ErrMCPOAuthConnectorNotReady = errors.New("mcp oauth connector is not configured")
-	// ErrMCPOAuthTokensReplaced means the connector holds other tokens than the caller worked with.
+	// ErrMCPOAuthTokensReplaced means the connector holds other tokens than the caller worked with, or
+	// was moved to another server or OAuth client.
 	ErrMCPOAuthTokensReplaced = errors.New("mcp oauth tokens were replaced meanwhile")
 
 	// Webhook token-related errors

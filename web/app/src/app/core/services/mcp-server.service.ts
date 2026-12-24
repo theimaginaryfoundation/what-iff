@@ -16,6 +16,8 @@ import {
   StartMCPServerOAuthResponse,
   MCPServerOAuthConfigResponse,
   MCPServerOAuthDiscovery,
+  MCPServerSignInAnswer,
+  FinishMCPServerOAuthResponse,
 } from '../models/mcp-server.model';
 
 @Injectable({
@@ -53,6 +55,11 @@ export class MCPServerService {
     return this.http
       .post<StartMCPServerOAuthResponse>(`${this.apiUrl}/${id}/oauth/start`, request || {})
       .pipe(catchError(this.handleError));
+  }
+
+  /** Finishes a connector sign-in; the server takes the answer only from the account that started it. */
+  finishOAuth(answer: MCPServerSignInAnswer): Observable<FinishMCPServerOAuthResponse> {
+    return this.http.post<FinishMCPServerOAuthResponse>(`${this.apiUrl}/oauth/finish`, answer).pipe(catchError(this.handleError));
   }
 
   /**

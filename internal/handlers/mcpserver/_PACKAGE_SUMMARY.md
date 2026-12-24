@@ -36,16 +36,19 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
 - **OAuth set up from the URL (issue #517, `oauth_discovery.go`):** `POST /mcp-servers/oauth/discover` previews what an MCP server says about signing in; create/update with **`oauth_auto: true`** discovers it again and gets a client (`mcpoauth.AutoConfigure`), ignoring the endpoint, scope and PKCE fields.
   A discovered connector whose URL changes is discovered again; one whose endpoints or client ID are edited by hand becomes manual (`clearDiscovered`).
   Failures answer **422** with `mcp_oauth_not_required`, `mcp_oauth_client_id_required` or `mcp_oauth_discovery_failed`.
-- The **callback** passes `iss` on to `mcpoauth` and, on success, lists the connector's tools (`listToolsAfterSignIn`), so its tool count and status are current without a manual test.
+- The public **callback** only redirects to the web app's sign-in page with the provider's answer; it exchanges and stores nothing.
+- **`POST /mcp-servers/oauth/finish`** (`FinishMCPServerOAuth`) is what that page calls: 403 for an account that did not start the sign-in, 400 for one that is unknown, finished or expired.
+  On success it lists the connector's tools (`listToolsAfterSignIn`), so its tool count and status are current without a manual test.
   It waits for the listing at most 3 seconds (`signInListingWait`); a slower one finishes in the background.
   `test-connection` tests a signed-in OAuth connector with its token, but only against its saved server URL (compared canonically): the token's audience is that server, so an edited, unsaved URL is answered "Authenticate first".
 - **`GET /mcp-servers/oauth/client-metadata.json`** is public (beside the callback): the Client ID Metadata Document authorization servers fetch.
 
 ## Testing
 
-- `handler_test.go` — connection testing, OAuth start and callback, and URL validation on create and update (`TestSavingMCPServerValidatesURLs`: private, CGNAT, NAT64, resolved hostnames, loopback with and without the flag, OAuth endpoints, and renaming a legacy connector).
+- `handler_test.go` — connection testing, OAuth start, and URL validation on create and update (`TestSavingMCPServerValidatesURLs`: private, CGNAT, NAT64, resolved hostnames, loopback with and without the flag, OAuth endpoints, and renaming a legacy connector).
 - `saved_secrets_test.go` — which updates may keep a saved token, header value or client secret; `limits_test.go` — body and page limits.
-- `oauth_discovery_test.go` — discovery, auto setup, the callback's tool listing and the metadata document.
+- `oauth_discovery_test.go` — discovery, auto setup, the tool listing after a sign-in and the metadata document.
+- `oauth_finish_test.go` — what the callback passes on, and who can finish a sign-in.
 
 ## Related documentation
 

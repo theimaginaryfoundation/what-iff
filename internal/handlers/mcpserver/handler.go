@@ -70,6 +70,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 		mcpRouter.HandleFunc("/test-connection", h.TestMCPServerConnection).Methods("POST")
 		mcpRouter.HandleFunc("/oauth/config", h.GetMCPServerOAuthConfig).Methods("GET")
 		mcpRouter.HandleFunc("/oauth/discover", h.DiscoverMCPServerOAuth).Methods("POST")
+		mcpRouter.HandleFunc("/oauth/finish", h.FinishMCPServerOAuth).Methods("POST")
 		mcpRouter.HandleFunc("/{id}/oauth/start", h.StartMCPServerOAuth).Methods("POST")
 		mcpRouter.HandleFunc("/{id}", h.GetMCPServer).Methods("GET")
 		mcpRouter.HandleFunc("/{id}", h.UpdateMCPServer).Methods("PUT")
@@ -733,44 +734,86 @@ func (h *Handler) StartMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, startMCPServerOAuthResponse{AuthorizationURL: authURL})
 }
 
+// signInExpiredMessage is shown for a sign-in that can't be finished any more, or never could.
+const signInExpiredMessage = "OAuth session is invalid or expired. Start authentication again."
+
+// HandleMCPServerOAuthCallback is where the provider sends the browser back to. It only passes the
+// answer on to the web app's sign-in page, which finishes the sign-in through
+// FinishMCPServerOAuth: this request carries no account (mcpoauth.Service.SignInPageURL).
 func (h *Handler) HandleMCPServerOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if h.oauth == nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "OAuth service unavailable", nil)
 		return
 	}
-	state := strings.TrimSpace(r.URL.Query().Get("state"))
-	code := strings.TrimSpace(r.URL.Query().Get("code"))
-	oauthErr := strings.TrimSpace(r.URL.Query().Get("error"))
-	oauthErrDesc := strings.TrimSpace(r.URL.Query().Get("error_description"))
-	result, err := h.oauth.HandleCallback(r.Context(), mcpoauth.CallbackParams{
-		State: state, Code: code, Error: oauthErr, ErrorDescription: oauthErrDesc,
-		Iss: strings.TrimSpace(r.URL.Query().Get("iss")),
-	})
-	redirectURL := result.RedirectURL
-	if err == nil && result.Success {
+	q := r.URL.Query()
+	page, err := h.oauth.SignInPageURL(r.Context(), signInAnswer(q.Get("state"), q.Get("code"), q.Get("iss"), q.Get("error"), q.Get("error_description")))
+	if err != nil && !isSignInExpired(err) {
+		h.logger.Error("failed to read a connector sign-in", zap.Error(err))
+	}
+	// The address holds the provider's one-time code.
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.Redirect(w, r, page, http.StatusFound)
+}
+
+func signInAnswer(state, code, iss, oauthErr, description string) mcpoauth.SignInAnswer {
+	return mcpoauth.SignInAnswer{
+		State: strings.TrimSpace(state), Code: strings.TrimSpace(code), Iss: strings.TrimSpace(iss),
+		Error: strings.TrimSpace(oauthErr), ErrorDescription: strings.TrimSpace(description),
+	}
+}
+
+func isSignInExpired(err error) bool {
+	return errors.Is(err, datastore.ErrMCPOAuthSessionNotFound) ||
+		errors.Is(err, datastore.ErrMCPOAuthSessionExpired) ||
+		errors.Is(err, datastore.ErrMCPOAuthSessionConsumed)
+}
+
+type finishMCPServerOAuthResponse struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+	// RedirectURL is where the sign-in was started, with its result in oauth_* query parameters.
+	RedirectURL string `json:"redirect_url"`
+}
+
+// FinishMCPServerOAuth finishes a connector sign-in for the person who started it, and nobody else.
+func (h *Handler) FinishMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserIDFromContext(r.Context())
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
+		return
+	}
+	if h.oauth == nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "OAuth service unavailable", nil)
+		return
+	}
+	var req mcpoauth.SignInAnswer // as the callback passed it to the page
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
+		return
+	}
+	result, err := h.oauth.FinishSignIn(r.Context(), userID, signInAnswer(req.State, req.Code, req.Iss, req.Error, req.ErrorDescription))
+	switch {
+	case errors.Is(err, datastore.ErrMCPOAuthSessionOtherUser):
+		h.logger.Warn("connector sign-in finished by another user than started it", zap.String("user_id", userID.String()))
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet,
+			"This sign-in was started from another account, so nothing was connected. If you started it, sign in to that account here and authenticate the connector again. If you didn't, someone else sent you the link: remove the access you just approved in that service's settings.", nil)
+		return
+	case isSignInExpired(err):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, signInExpiredMessage, nil)
+		return
+	case err != nil:
+		h.logger.Error("failed to finish a connector sign-in", zap.String("user_id", userID.String()), zap.Error(err))
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to finish connector authentication", nil)
+		return
+	}
+	if result.Success {
 		// Authenticate first, then enumerate: the connector's tools are listed now that it can be asked.
-		h.listToolsAfterSignInBriefly(r.Context(), result.UserID, result.ConnectorID)
+		h.listToolsAfterSignInBriefly(r.Context(), userID, result.ConnectorID)
 	}
-	if err != nil {
-		if strings.TrimSpace(redirectURL) != "" {
-			http.Redirect(w, r, redirectURL, http.StatusFound)
-			return
-		}
-		if errors.Is(err, datastore.ErrMCPOAuthSessionNotFound) ||
-			errors.Is(err, datastore.ErrMCPOAuthSessionExpired) ||
-			errors.Is(err, datastore.ErrMCPOAuthSessionConsumed) {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "OAuth session is invalid or expired. Start authentication again.", nil)
-			return
-		}
-		h.logger.Error("failed to process connector oauth callback", zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to process OAuth callback", nil)
-		return
-	}
-	if strings.TrimSpace(redirectURL) == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to process OAuth callback", nil)
-		return
-	}
-	http.Redirect(w, r, redirectURL, http.StatusFound)
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, finishMCPServerOAuthResponse{
+		Success: result.Success, Message: result.Message, RedirectURL: result.RedirectURL,
+	})
 }
 
 func (h *Handler) DeleteMCPServer(w http.ResponseWriter, r *http.Request) {

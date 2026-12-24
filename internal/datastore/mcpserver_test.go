@@ -22,6 +22,18 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
 
 	statements := []string{
+		`CREATE TABLE mcpo_auth_sessions (
+			id uuid PRIMARY KEY,
+			created_at datetime NOT NULL,
+			updated_at datetime NOT NULL,
+			state text NOT NULL UNIQUE,
+			code_verifier text,
+			expires_at datetime NOT NULL,
+			consumed_at datetime,
+			redirect_after text,
+			mcp_server_oauth_sessions uuid NOT NULL,
+			user_mcp_oauth_sessions uuid NOT NULL
+		)`,
 		`CREATE TABLE mcp_servers (
 			id uuid PRIMARY KEY,
 			created_at datetime NOT NULL,

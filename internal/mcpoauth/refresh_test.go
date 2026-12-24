@@ -287,7 +287,7 @@ func TestTokenFailuresAreLogged(t *testing.T) {
 			svc := New(store, loopbackHTTPClient(), zap.New(core), Config{})
 			logs.TakeAll()
 
-			_, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "code-secret"})
+			_, err := svc.FinishSignIn(context.Background(), server.UserID, SignInAnswer{State: "state", Code: "code-secret"})
 			require.NoError(t, err)
 			svc.RefreshDueConnectors(context.Background(), time.Hour, 3)
 

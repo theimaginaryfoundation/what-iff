@@ -1,0 +1,101 @@
+import { Location } from '@angular/common';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ActivatedRoute, Router } from '@angular/router';
+import { of, throwError } from 'rxjs';
+
+import { ExternalAuthProvider, NoopExternalAuthProvider } from '../../core/auth/external-auth.provider';
+import { AuthService } from '../../core/services/auth.service';
+import { ConnectorSignInService } from '../../core/services/connector-sign-in.service';
+import { MCPServerService } from '../../core/services/mcp-server.service';
+import { keepSignInAnswer, keptSignInAnswer } from '../../core/utils/connector-sign-in-answer';
+import { ConnectorSignInPageComponent } from './connector-sign-in-page.component';
+
+describe('ConnectorSignInPageComponent', () => {
+  const answer = { state: 's', code: 'c' };
+  const api = { finishOAuth: vi.fn() };
+  const tabs = { handOver: vi.fn() };
+  const auth = { isLoggedIn: vi.fn(), checkAuthState: vi.fn() };
+  const router = { navigate: vi.fn(), navigateByUrl: vi.fn() };
+  const location = { replaceState: vi.fn() };
+  let fixture: ComponentFixture<ConnectorSignInPageComponent>;
+
+  async function render(fragment: string | null): Promise<HTMLElement> {
+    await TestBed.configureTestingModule({
+      imports: [ConnectorSignInPageComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: MCPServerService, useValue: api },
+        { provide: ConnectorSignInService, useValue: tabs },
+        { provide: AuthService, useValue: auth },
+        { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+        { provide: Router, useValue: router },
+        { provide: Location, useValue: location },
+        { provide: ActivatedRoute, useValue: { snapshot: { fragment } } },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(ConnectorSignInPageComponent);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.state() === 'working' && !router.navigateByUrl.mock.calls.length).toBe(false));
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    sessionStorage.clear();
+    auth.isLoggedIn.mockReturnValue(true);
+    api.finishOAuth.mockReturnValue(
+      of({ success: true, message: 'ok', redirect_url: 'https://app.example.com/chat/1?oauth_status=success' }),
+    );
+  });
+
+  it('finishes the sign-in and returns to where it was started', async () => {
+    await render(btoa(JSON.stringify(answer)));
+    expect(location.replaceState).toHaveBeenCalledWith('/connector-sign-in');
+    expect(api.finishOAuth).toHaveBeenCalledExactlyOnceWith(answer);
+    expect(tabs.handOver).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/chat/1?oauth_status=success', { replaceUrl: true });
+    expect(keptSignInAnswer()).toBeNull();
+  });
+
+  it('says so when another account started it, and does not try again', async () => {
+    api.finishOAuth.mockReturnValue(throwError(() => new Error('This sign-in was started from another account')));
+    const page = await render(btoa(JSON.stringify(answer)));
+    expect(page.textContent).toContain('started from another account');
+    expect(keptSignInAnswer()).toBeNull();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('without a session, lets the tab that started it finish', async () => {
+    auth.isLoggedIn.mockReturnValue(false);
+    tabs.handOver.mockResolvedValue({ success: true, message: 'ok' });
+    const page = await render(btoa(JSON.stringify(answer)));
+    expect(tabs.handOver).toHaveBeenCalledWith(answer);
+    expect(api.finishOAuth).not.toHaveBeenCalled();
+    expect(page.textContent).toContain('close this tab');
+    expect(keptSignInAnswer()).toBeNull();
+  });
+
+  it('without that tab either, asks to sign in and keeps the answer until then', async () => {
+    auth.isLoggedIn.mockReturnValue(false);
+    tabs.handOver.mockResolvedValue(null);
+    const page = await render(btoa(JSON.stringify(answer)));
+    page.querySelector<HTMLButtonElement>('[data-testid="connector-sign-in-login"] button')!.click();
+    expect(router.navigate).toHaveBeenCalledWith(['/auth/login'], { queryParams: { returnUrl: '/connector-sign-in' } });
+    expect(keptSignInAnswer()).toEqual(answer);
+    expect(api.finishOAuth).not.toHaveBeenCalled();
+  });
+
+  it('finishes a kept sign-in after the person signed in', async () => {
+    keepSignInAnswer(answer);
+    await render(null);
+    expect(api.finishOAuth).toHaveBeenCalledExactlyOnceWith(answer);
+  });
+
+  it('has nothing to do when opened by itself', async () => {
+    const page = await render(null);
+    expect(page.textContent).toContain('no sign-in to finish');
+    expect(api.finishOAuth).not.toHaveBeenCalled();
+  });
+});

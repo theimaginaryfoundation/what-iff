@@ -2,29 +2,31 @@ import { CanActivateFn, Router } from '@angular/router';
 import { inject } from '@angular/core';
 import { AuthService } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
+import { CONNECTOR_SIGN_IN_PATH, keptSignInAnswer } from '../utils/connector-sign-in-answer';
+
+/** Whether this tab is signed in, locally or with an external provider. */
+export async function hasSession(authService: AuthService, externalAuth: ExternalAuthProvider): Promise<boolean> {
+  if (authService.isLoggedIn()) return true;
+  if (!externalAuth.available) return false;
+  try {
+    const tokens = await externalAuth.fetchSession();
+    if (!tokens?.accessToken) return false;
+    authService.checkAuthState();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const authGuard: CanActivateFn = async (route, state) => {
   const authService = inject(AuthService);
   const externalAuth = inject(ExternalAuthProvider);
   const router = inject(Router);
 
-  let isAuthenticated = authService.isLoggedIn();
-
-  // If not authenticated locally, check for an external provider session.
-  if (!isAuthenticated && externalAuth.available) {
-    try {
-      const tokens = await externalAuth.fetchSession();
-      isAuthenticated = !!tokens?.accessToken;
-      if (isAuthenticated) {
-        authService.checkAuthState();
-      }
-    } catch {
-      isAuthenticated = false;
-    }
-  }
-
-  if (isAuthenticated) {
-    return true;
+  if (await hasSession(authService, externalAuth)) {
+    // Not every sign-in screen returns to the address it was opened from, so a connector sign-in
+    // that waited for this session is finished from wherever the person landed.
+    return keptSignInAnswer() ? router.parseUrl(CONNECTOR_SIGN_IN_PATH) : true;
   }
 
   // Redirect to login page with return url

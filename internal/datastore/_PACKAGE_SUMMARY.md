@@ -113,6 +113,8 @@ A write that links a row to an id from a request checks first that the id is the
   - MCP step-up: `MarkMCPServerNeedsMoreAccess` saves the scopes to ask for with the `needs_more_access` status (and, the first time, the sign-in baseline); `SaveMCPServerOAuthTokens` clears it on a sign-in (`AuthenticatedAt` set), records the scopes that sign-in asked for (`oauth_signin_scopes`), and keeps the status through a token refresh, which carries the old scopes.
     A save or failure that names the sign-in it worked with (`MCPOAuthSignIn`) changes nothing (`ErrMCPOAuthTokensReplaced`) once the connector holds another one, and `ListOAuthMCPServersDueForRefresh` leaves out connectors that wait for a later retry (`oauth_refresh_retry_at`).
     `MarkMCPServerOAuthExpiring` and a transient `MarkMCPServerOAuthRefreshFailure` leave `needs_more_access` alone (a terminal failure still sets `invalid`), so the refresh sweep can't clear it.
+  - MCP sign-in sessions (`mcp_oauth.go`): `ConsumeMCPOAuthSession` hands a session out once, by a conditional update, and only to the user who started it; another user's try leaves it usable.
+    `UpdateMCPServer` ends a connector's open sessions when it moves to another server or OAuth client.
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.
     `RetainChatLoadedTools` prunes every row of a chat to a kept set in one transaction (the checkpoint's unload step), and `ChatToolNamesUsedSince` (`toolcall.go`) lists the tools a chat's messages called since a time.
   - Models: `model.go`.

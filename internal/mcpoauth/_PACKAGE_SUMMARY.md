@@ -2,11 +2,11 @@
 
 ## Role
 
-OAuth for remote MCP connectors: starting sign-in, the callback's code exchange, refreshing tokens (`Sweeper`), and, since issue #517, reading a server's sign-in settings from the server itself and getting a client for it.
+OAuth for remote MCP connectors: starting and finishing a sign-in, refreshing tokens (`Sweeper`), and, since issue #517, reading a server's sign-in settings from the server itself and getting a client for it.
 
 ## Responsibilities
 
-- **`service.go`:** `StartAuth` builds the authorization URL (PKCE S256, `resource` for a discovered connector); `HandleCallback` checks `iss` against a discovered connector's issuer (RFC 9207), exchanges the code and stores the tokens; `RefreshDueConnectors` refreshes tokens before they expire.
+- **`service.go`:** `StartAuth` builds the authorization URL (PKCE S256, `resource` for a discovered connector); `SignInPageURL` is where the callback sends the browser; `FinishSignIn` checks `iss` against a discovered connector's issuer (RFC 9207), exchanges the code and stores the tokens; `RefreshDueConnectors` refreshes tokens before they expire.
 - **`discovery.go`:** `Discover` follows the MCP authorization spec: an unauthenticated `initialize` for the 401 `WWW-Authenticate` challenge (`resource_metadata`, `scope`, read with `internal/bearerchallenge`), Protected Resource Metadata (RFC 9728) from the challenge or the well-known addresses (path-inserted, then root), then the authorization server's metadata (RFC 8414, then OpenID Connect, in the spec's order).
   A server without Protected Resource Metadata is read as its own authorization server (the spec's first version).
 - **`register.go`:** `Register` gets a client in the spec's order: a Client ID Metadata Document (this deployment's document URL as the client ID, served by the handler) where the server takes one, else Dynamic Client Registration (RFC 7591).
@@ -20,6 +20,11 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
 
 ## Non-obvious decisions
 
+- **Only the person who started a sign-in can finish it.**
+  The callback's request carries no account, and its `state` says who started the sign-in, not who approved it, so the callback stores nothing: it passes the provider's answer to the web app's `/connector-sign-in` page.
+  The page calls `FinishSignIn` with a session, and another account is refused without using the sign-in up.
+  The answer travels in the page's fragment, as one base64url value, always to that page whatever `redirect_after` says.
+- A sign-in belongs to the connector as it was when it began: moving the connector to another server or client ends sign-ins under way, and tokens that arrive later are not saved (`MCPOAuthTokenSet.IssuedFor`).
 - **Every discovery and registration request goes through `discoveryClient`**, never the credential transport: public addresses only (`netguard.Control`, checked at dial time so DNS rebinding can't reach internal hosts; loopback too with `MCP_ALLOW_LOCALHOST_CONNECTIONS`), https only (plain http only to loopback, and only with `MCP_ALLOW_LOCALHOST_CONNECTIONS`), short timeouts, 256 KB bodies, at most 3 redirects.
   The addresses come from what a person typed and what remote documents name.
 - **Refused, per the spec:** authorization server metadata whose `issuer` isn't exactly the issuer asked for; a server whose metadata doesn't list `S256` in `code_challenge_methods_supported`; Protected Resource Metadata with no `resource`, or whose `resource` is another origin (or not a parent path of the server URL).
@@ -44,7 +49,7 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
 
 ## Testing
 
-- `service_test.go` (start, callback); `refresh_test.go` (which failures end a sign-in, retries, sign-ins during a sweep); `discovery_test.go` (discovery order, issuer/PKCE/resource checks, legacy servers, internal-address refusal, challenge parsing, registration, `resource` and `iss` handling) against `httptest` servers on loopback.
+- `service_test.go` (start, what the callback passes on, who can finish); `refresh_test.go` (which failures end a sign-in, retries, sign-ins during a sweep); `discovery_test.go` (discovery order, issuer/PKCE/resource checks, legacy servers, internal-address refusal, challenge parsing, registration, `resource` and `iss` handling) against `httptest` servers on loopback.
 
 ## Related documentation
 
