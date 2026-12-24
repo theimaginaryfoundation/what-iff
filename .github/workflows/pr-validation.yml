@@ -16,6 +16,8 @@ on:
       - 'docker-compose.yml'
       - 'scripts/**'
       - 'codecov.yml'
+      # A Go test compares it with the router.
+      - 'openapi.yaml'
       - '.github/workflows/pr-validation.yml'
   # Main needs the same uploads, or PR comparisons have no base commit and the
   # README badge has nothing to render. Actions does not support YAML anchors,
@@ -32,6 +34,8 @@ on:
       - 'docker-compose.yml'
       - 'scripts/**'
       - 'codecov.yml'
+      # A Go test compares it with the router.
+      - 'openapi.yaml'
       - '.github/workflows/pr-validation.yml'
   # On-demand runs exist so the Go coverage totals can be regenerated against a
   # branch without opening a pull request — the alternative is running the
