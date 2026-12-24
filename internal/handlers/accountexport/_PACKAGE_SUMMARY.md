@@ -48,6 +48,8 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   duplicates). Memories are all-or-nothing (an account can carry thousands).
 - Local development uses the filesystem store plus `email.NoopSender`, preserving the production flow without AWS.
 - The OpenAI client used to regenerate memory embeddings on import is built on the server's shared provider HTTP client (passed to `NewHandler`), without a key: the transport supplies one per request.
+- An account export runs under the server's lifetime too, so a shutdown marks its job failed rather than leaving it `processing`.
+  An archive whose link could not be made or emailed is deleted, on a context of its own because the export's may have ended.
 - An import runs under the server's lifetime (`importContext`), not the request's, and as the importing account, so its embeddings use that account's provider key.
   That keeps import embeddings on the instrumented transport, and on the deny-network transport under a non-vendor `LLM_BACKEND`, like every other provider call.
 - Files are an inventory only in the account export; their bytes are in the separate files export (chats and files export separately).
@@ -103,6 +105,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - `files_archive_test.go` covers the files export's bounded memory, every category and manifest field, part splitting, the part limit, read and upload failures (no parts left behind), and open retries.
 - `files_export_test.go` covers the files-export job: the email lists every part, one per user, the cooldown, the per-instance slot, shutdown, failures and panics.
 - `export_test.go` covers the streamed export against a store that only accepts readers: bytes reach the upload before the build finishes, the archive matches the buffered build entry for entry, and build failures, upload failures and build panics abort the upload without deadlocking.
+- `jobs_test.go` runs account export jobs through the handler over a real schema: shutdown and undelivered archives.
 - `metrics_test.go` covers the import-slot queue wait and the bounded item kinds recorded for imports and exports.
 
 ## Related

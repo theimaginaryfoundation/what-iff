@@ -50,6 +50,8 @@ const (
 	presignTTL = 72 * time.Hour
 	// exportJobTimeout bounds a single in-process export build.
 	exportJobTimeout = 30 * time.Minute
+	// jobWriteTimeout bounds the last writes of an export whose own context may have ended.
+	jobWriteTimeout = 10 * time.Second
 	// importJobTimeout bounds a single in-process account import.
 	importJobTimeout = 30 * time.Minute
 	// maxConcurrentAccountImports bounds expensive archive expansion and embedding work per API task.
@@ -82,8 +84,9 @@ type Handler struct {
 	// importTimeout bounds one account import, including its wait for a slot (importJobTimeout;
 	// tests shorten it).
 	importTimeout time.Duration
-	// lifecycleCtx is cancelled when the server shuts down; background imports derive from it so
-	// a shutdown interrupts them instead of leaving them running. Nil means Background.
+	// lifecycleCtx is cancelled when the server shuts down; background exports and imports derive
+	// from it so a shutdown interrupts them and they are marked failed, instead of the process
+	// ending with their jobs still "processing". Nil means Background.
 	lifecycleCtx context.Context
 	// links mints the emailed download links (UseDownloadLinks); nil emails presigned URLs.
 	links *exportlink.Signer
@@ -103,7 +106,7 @@ type exportAuditor interface {
 // provider HTTP client (instrumented, and the deny-network transport under a non-vendor
 // LLM_BACKEND), which supplies the key per request, so the client is built without one; nil keeps
 // the SDK default. lifecycleCtx is the server's shutdown context (nil for none): background
-// imports run under it, not under the request that started them, which ends with the response.
+// exports and imports run under it, not under the request that started them, which ends with the response.
 func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.FileStore, sender email.Sender, openAIConfigured bool, httpClient *http.Client, lifecycleCtx context.Context) *Handler {
 	h := &Handler{
 		lifecycleCtx:  lifecycleCtx,
@@ -228,9 +231,10 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 		"job_id": job.ID.String(),
 	})
 
-	// Detached from the request: the build must outlive the HTTP response.
+	// Detached from the request (the build outlives the response) but not from the server: a
+	// shutdown cancels it, and it is marked failed.
 	go func(userID, jobID uuid.UUID) {
-		ctx, cancel := context.WithTimeout(context.Background(), exportJobTimeout)
+		ctx, cancel := context.WithTimeout(h.backgroundContext(), exportJobTimeout)
 		defer cancel()
 		h.runAccountExport(ctx, userID, jobID)
 	}(userID, job.ID)
