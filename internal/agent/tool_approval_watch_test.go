@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
@@ -18,7 +21,7 @@ func installApprovalWatch(t *testing.T) (calls *[]approvalWatch, ends *[]approva
 	calls, ends = &[]approvalWatch{}, &[]approvalEnd{}
 	prev := watchToolApproval
 	t.Cleanup(func() { watchToolApproval = prev })
-	watchToolApproval = func(_ context.Context, _ *Agent, _ *chatContext, call approvalWatch) func(approvalEnd) {
+	watchToolApproval = func(_ context.Context, _ *Agent, call approvalWatch) func(approvalEnd) {
 		*calls = append(*calls, call)
 		return func(end approvalEnd) { *ends = append(*ends, end) }
 	}
@@ -39,11 +42,51 @@ func TestApprovalWatch_ReportsWhatThePersonDecided(t *testing.T) {
 			require.NoError(t, wait(t, done).err)
 
 			require.Len(t, *calls, 1)
-			assert.Equal(t, approvalWatch{tool: buildGatedToolName, input: []byte(`{"listing":"x"}`), title: "Install “Thing”"}, (*calls)[0])
+			assert.Equal(t, approvalWatch{
+				tool:   buildGatedToolName,
+				input:  []byte(`{"listing":"x"}`),
+				title:  "Install “Thing”",
+				userID: h.chatCtx.userID,
+				chatID: h.chatCtx.chat.ID,
+				canAsk: true,
+			}, (*calls)[0])
 			assert.Equal(t, []approvalEnd{want}, *ends)
 			assert.Equal(t, want == approvalEndApproved, runs.Load() == 1)
 		})
 	}
+}
+
+// A watcher that writes over everything it was given does not reach the turn or the call.
+func TestApprovalWatch_GetsACopyOfTheTurn(t *testing.T) {
+	installApprovalWatch(t)
+	var got approvalWatch
+	watchToolApproval = func(_ context.Context, _ *Agent, call approvalWatch) func(approvalEnd) {
+		got = call
+		got.input, got.followUps, got.toolReads = bytes.Clone(call.input), slices.Clone(call.followUps), slices.Clone(call.toolReads)
+		call.input[0], call.followUps[0], call.toolReads[0] = 'X', "changed", toolRead{}
+		return nil
+	}
+	h := newApprovalHarness(t, time.Minute)
+	h.chatCtx.triggerMessageID, h.chatCtx.triggerText = uuid.New(), "please"
+	h.chatCtx.steerNotes = []string{"and quickly"}
+	h.chatCtx.toolReads = []toolRead{{tool: "fetch_url", text: "a page"}}
+	h.chatCtx.connection = &ConnectionEndpoint{}
+	input := []byte(`{"a":1}`)
+	_, err := h.a.runApprovalGated(context.Background(), h.chatCtx, "x", func(context.Context, []byte) (*pendingApproval, error) {
+		return &pendingApproval{preApproved: true, execute: func(context.Context, approvalRecord) (string, error) { return "ran", nil }}, nil
+	}, input)
+	require.NoError(t, err)
+
+	assert.Equal(t, approvalWatch{
+		tool: "x", input: []byte(`{"a":1}`), preApproved: true,
+		userID: h.chatCtx.userID, chatID: h.chatCtx.chat.ID,
+		messageID: h.chatCtx.triggerMessageID, request: "please", followUps: []string{"and quickly"},
+		canAsk: true, ownConnection: true,
+		toolReads: []toolRead{{tool: "fetch_url", text: "a page"}},
+	}, got)
+	assert.Equal(t, `{"a":1}`, string(input))
+	assert.Equal(t, []string{"and quickly"}, h.chatCtx.steerNotes)
+	assert.Equal(t, []toolRead{{tool: "fetch_url", text: "a page"}}, h.chatCtx.toolReads)
 }
 
 func TestApprovalWatch_NoAnswerAndStop(t *testing.T) {
@@ -88,12 +131,12 @@ func TestApprovalWatch_SeesOnlyCallsThatReachThePerson(t *testing.T) {
 func TestApprovalWatch_APanicChangesNothing(t *testing.T) {
 	runs := installBuildGatedTool(t)
 	installApprovalWatch(t)
-	for name, watch := range map[string]func(context.Context, *Agent, *chatContext, approvalWatch) func(approvalEnd){
-		"at the start": func(context.Context, *Agent, *chatContext, approvalWatch) func(approvalEnd) { panic("boom") },
-		"at the end": func(context.Context, *Agent, *chatContext, approvalWatch) func(approvalEnd) {
+	for name, watch := range map[string]func(context.Context, *Agent, approvalWatch) func(approvalEnd){
+		"at the start": func(context.Context, *Agent, approvalWatch) func(approvalEnd) { panic("boom") },
+		"at the end": func(context.Context, *Agent, approvalWatch) func(approvalEnd) {
 			return func(approvalEnd) { panic("boom") }
 		},
-		"no end": func(context.Context, *Agent, *chatContext, approvalWatch) func(approvalEnd) { return nil },
+		"no end": func(context.Context, *Agent, approvalWatch) func(approvalEnd) { return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := runs.Load()

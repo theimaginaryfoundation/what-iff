@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"slices"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -10,7 +13,8 @@ import (
 // next to what the person decides, for instance to try out an automatic review before it is allowed
 // to affect anything. Nothing in this repository sets the seam.
 
-// approvalWatch is one prepared call, as the gate is about to ask about it or run it.
+// approvalWatch is one prepared call, as the gate is about to ask about it or run it, with what a
+// watcher may need from its turn. It is a copy: nothing in it reaches the running turn.
 type approvalWatch struct {
 	tool  string
 	input []byte
@@ -18,6 +22,21 @@ type approvalWatch struct {
 	title string
 	// preApproved: it runs without asking (pendingApproval.preApproved).
 	preApproved bool
+
+	userID uuid.UUID
+	chatID uuid.UUID
+	// messageID and request are the message the turn answers; followUps are what the person sent
+	// while it ran.
+	messageID uuid.UUID
+	request   string
+	followUps []string
+	// canAsk: a person is there to answer.
+	canAsk bool
+	// ownConnection: the turn's model is reached through a provider connection, not the
+	// deployment's own key.
+	ownConnection bool
+	// toolReads are the turn's latest tool results, oldest first.
+	toolReads []toolRead
 }
 
 // approvalEnd is how a watched call ended.
@@ -33,23 +52,38 @@ const (
 )
 
 // watchToolApproval, when non-nil, is told of each call before the person is asked, and the function
-// it returns (which may be nil) is called once with how the call ended. It can only watch: it has no
-// way to change the outcome, and a panic in it is logged and ignored.
+// it returns (which may be nil) is called once with how the call ended. It can only watch: it gets a
+// copy of the call and its turn, its answer is not read, and a panic in it is logged and ignored.
+// The Agent is the one every turn shares, for its providers, store and logger.
 //
-// Both run on the turn's goroutine, so they must return at once. chatCtx belongs to the turn: copy
-// what is needed from it before returning.
-var watchToolApproval func(ctx context.Context, a *Agent, chatCtx *chatContext, call approvalWatch) func(approvalEnd)
+// Both run on the turn's goroutine, so they must return at once. Set it from an init(), before any
+// turn runs, and leave it: turns read it without a lock.
+var watchToolApproval func(ctx context.Context, a *Agent, call approvalWatch) func(approvalEnd)
 
 // startApprovalWatch tells the seam about a call and returns the function that reports its end.
-func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, call approvalWatch) func(approvalEnd) {
+func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, tool string, input []byte, pending *pendingApproval) func(approvalEnd) {
 	if watchToolApproval == nil {
 		return func(approvalEnd) {}
 	}
+	call := approvalWatch{
+		tool:          tool,
+		input:         bytes.Clone(input),
+		title:         pending.title,
+		preApproved:   pending.preApproved,
+		userID:        chatCtx.userID,
+		chatID:        chatCtx.chat.ID,
+		messageID:     chatCtx.triggerMessageID,
+		request:       chatCtx.triggerText,
+		followUps:     slices.Clone(chatCtx.steerNotes),
+		canAsk:        chatCtx.promptJob != nil,
+		ownConnection: chatCtx.connection != nil,
+		toolReads:     slices.Clone(chatCtx.toolReads),
+	}
 	var ended func(approvalEnd)
-	a.guardApprovalWatch(call.tool, func() { ended = watchToolApproval(ctx, a, chatCtx, call) })
+	a.guardApprovalWatch(tool, func() { ended = watchToolApproval(ctx, a, call) })
 	return func(end approvalEnd) {
 		if ended != nil {
-			a.guardApprovalWatch(call.tool, func() { ended(end) })
+			a.guardApprovalWatch(tool, func() { ended(end) })
 		}
 	}
 }

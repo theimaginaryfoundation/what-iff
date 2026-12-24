@@ -162,7 +162,7 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 		return "", pending.unavailableErr()
 	}
 	end := approvalEndStopped
-	ended := a.startApprovalWatch(ctx, chatCtx, approvalWatch{tool: name, input: input, title: pending.title, preApproved: pending.preApproved})
+	ended := a.startApprovalWatch(ctx, chatCtx, name, input, pending)
 	defer func() { ended(end) }()
 	if pending.preApproved {
 		end = approvalEndPreApproved

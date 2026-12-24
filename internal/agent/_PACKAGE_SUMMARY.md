@@ -66,7 +66,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   It fails closed: no `promptJob` means the tools are not offered (`disableApprovalToolsWithoutHuman`) and the gate refuses.
   A composed build adds approval-required tools of its own through `extraApprovalGatedToolsForChat` (plus a `RequiresApproval` entry in `tools.AdditionalFunctionToolCatalog`).
   A name the public tree already gates keeps its built-in implementation (`tool_approval_seam_test.go`).
-  A build can watch each call next to what the person decided through `watchToolApproval` (`tool_approval_watch.go`); it cannot change the outcome.
+  A build can watch each call next to what the person decided through `watchToolApproval` (`tool_approval_watch.go`); it gets a copy of the call and its turn, so it cannot change the outcome.
 - **`enable_connectors` (`connector_enable_tool.go`):** approval-gated; attaches connectors the user installed but the thread lacks.
   Offered only when one exists (`applyEnableConnectorsPolicy`); they are listed under `other_installed` in `list(kind="mcp_servers")`, and the developer context only hints to look there (`enableConnectorsDeveloperNote`).
   A call whose connectors all have `agent_can_enable` skips the card (`pendingApproval.preApproved`).
