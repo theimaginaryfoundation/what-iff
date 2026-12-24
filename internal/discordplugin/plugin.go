@@ -18,7 +18,6 @@ import (
 	"context"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -76,7 +75,7 @@ type outside struct {
 // newOutside is the real Discord. Tests replace it with a Discord on loopback, which the
 // public-address guard refuses.
 var newOutside = func(d plugins.Deps, logger *zap.Logger) outside {
-	return outside{rest: discordrelay.NewREST(), files: discordrelay.NewCDNFetcher(), dial: gateway.DiscordgoDialer(logger), locker: locker(d, logger)}
+	return outside{rest: discordrelay.NewREST(), files: discordrelay.NewCDNFetcher(), dial: gateway.DiscordgoDialer(logger), locker: relaykit.LockerFromEnv("DISCORD_GATEWAY", d.DataStore, gateway.DefaultLockKey, logger)}
 }
 
 func apply(d plugins.Deps) {
@@ -140,22 +139,6 @@ func apply(d plugins.Deps) {
 	h.Changed = sup.Kick
 	go sup.Run(d.Lifecycle)
 	logger.Info("discord relay: routes registered, gateway supervisor started")
-}
-
-func locker(d plugins.Deps, logger *zap.Logger) gateway.Locker {
-	if v := strings.TrimSpace(os.Getenv("DISCORD_GATEWAY_SINGLE_INSTANCE")); v == "true" || v == "1" {
-		logger.Info("discord relay: single-instance gateway (no leader lock)")
-		return gateway.SingleInstanceLocker{}
-	}
-	key := gateway.DefaultLockKey
-	if v := strings.TrimSpace(os.Getenv("DISCORD_GATEWAY_LOCK_KEY")); v != "" {
-		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil {
-			key = parsed
-		} else {
-			logger.Warn("discord relay: ignoring invalid DISCORD_GATEWAY_LOCK_KEY", zap.String("value", v))
-		}
-	}
-	return gateway.AdvisoryLocker{DS: d.DataStore, Key: key}
 }
 
 // botStore is the slice of the datastore the gateway's bot list needs.
