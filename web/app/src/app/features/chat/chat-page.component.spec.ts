@@ -37,6 +37,7 @@ import { IntroChatService } from './intro/intro-chat.service';
 import { INTRO_STARTERS, StarterPrompt } from './intro/intro-starters';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { UserPreferences } from '../../core/models/user.model';
+import { replaceForTest } from '../../core/utils/replace-property.test-fixtures';
 
 describe('ChatPageComponent', () => {
   let fixture: ComponentFixture<ChatPageComponent>;
@@ -416,7 +417,7 @@ describe('ChatPageComponent', () => {
   it('copies only the final answer of a reply with folded commentary, and all of any other', async () => {
     fixture.detectChanges();
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() }, configurable: true });
+    replaceForTest(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() } });
     const narration = 'Let me look that up.\n\n';
     const reply = {
       id: 'm-1',
