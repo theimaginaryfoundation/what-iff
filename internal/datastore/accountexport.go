@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,29 +21,31 @@ import (
 // accountExportBatchSize bounds per-query rows when walking a user's chats and messages.
 const accountExportBatchSize = 200
 
-// HasRecentAccountExport reports whether this user has requested an export since the supplied time.
-// It backs the in-process cooldown so separate API tasks also reject recently-created export jobs.
-func (d *Datastore) HasRecentAccountExport(ctx context.Context, userID uuid.UUID, since time.Time) (bool, error) {
-	return d.dbClient.Job.Query().
-		Where(
-			entjob.JobTypeEQ(models.JobTypeAccountExport),
-			entjob.CreatedAtGTE(since),
-			entjob.HasOwnerWith(user.ID(userID)),
-		).
-		Exist(ctx)
-}
-
 // HasRecentAccountImport reports whether the user started an account import at or
 // after `since`. Used to space out imports, which stage a large upload and run
-// expensive expansion/embedding work in the background.
+// expensive expansion/embedding work in the background. An import that failed
+// before it restored anything (AccountImportProgress.Result is unset) doesn't
+// count, so a user who picked the wrong file can try again right away.
 func (d *Datastore) HasRecentAccountImport(ctx context.Context, userID uuid.UUID, since time.Time) (bool, error) {
-	return d.dbClient.Job.Query().
+	jobs, err := d.dbClient.Job.Query().
 		Where(
 			entjob.JobTypeEQ(models.JobTypeAccountImport),
 			entjob.CreatedAtGTE(since),
 			entjob.HasOwnerWith(user.ID(userID)),
 		).
-		Exist(ctx)
+		Select(entjob.FieldID, entjob.FieldStatus, entjob.FieldProgress).
+		All(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, j := range jobs {
+		var progress models.AccountImportProgress
+		if j.Status != entjob.Status(string(models.JobStatusFailed)) || json.Unmarshal([]byte(j.Progress), &progress) != nil ||
+			progress.Phase != models.AccountImportPhaseFailed || progress.Result != nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ExportConversationInputs assembles all of a user's chats as clean, id-stripped
@@ -209,21 +212,20 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 // lets account-memory references be remapped safely in either case.
 func (d *Datastore) ImportedChatIDsByHash(ctx context.Context, userID uuid.UUID, hashes []string) (map[string]uuid.UUID, error) {
 	out := make(map[string]uuid.UUID, len(hashes))
-	if len(hashes) == 0 {
-		return out, nil
-	}
-	rows, err := d.dbClient.Chat.Query().
-		Where(
-			entchat.HasOwnerWith(user.ID(userID)),
-			entchat.ImportHashIn(hashes...),
-		).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range rows {
-		if c.ImportHash != "" {
-			out[c.ImportHash] = c.ID
+	for _, chunk := range distinctChunks(hashes) {
+		rows, err := d.dbClient.Chat.Query().
+			Where(
+				entchat.HasOwnerWith(user.ID(userID)),
+				entchat.ImportHashIn(chunk...),
+			).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range rows {
+			if c.ImportHash != "" {
+				out[c.ImportHash] = c.ID
+			}
 		}
 	}
 	return out, nil

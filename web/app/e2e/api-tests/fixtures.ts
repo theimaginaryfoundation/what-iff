@@ -156,6 +156,7 @@ export interface ChatImportProgress {
   total?: number;
   imported?: number;
   skipped?: number;
+  failed?: number;
   imported_ids?: string[];
 }
 

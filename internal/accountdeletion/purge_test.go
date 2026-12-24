@@ -3,6 +3,7 @@ package accountdeletion
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -260,7 +261,9 @@ func TestClaimIsExclusive(t *testing.T) {
 	require.ErrorIs(t, ds.ExtendAccountDeletionClaim(ctx, first.ID, "pod-a", later.Add(4*claimLease)), datastore.ErrAccountDeletionClaimLost)
 	require.ErrorIs(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-a", "boom", later.Add(4*claimLease)), datastore.ErrAccountDeletionClaimLost,
 		"a lost claim records nothing and says so")
-	require.NoError(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-b", "boom", later.Add(4*claimLease)))
+	// The stored reason is cut to length without leaving half a character, which Postgres refuses.
+	require.NoError(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-b", "b"+strings.Repeat("é", 600), later.Add(4*claimLease)))
+	require.Equal(t, "b"+strings.Repeat("é", 499), client.AccountDeletion.GetX(ctx, first.ID).LastError)
 }
 
 func TestPurgeRenewsTheClaimBeforeEachHook(t *testing.T) {
