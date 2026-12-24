@@ -18,7 +18,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
@@ -76,6 +78,13 @@ func (a *Agent) callUtilityOn(ctx context.Context, t utilityTarget, req provider
 	}
 	// The tier is the role's choice, not the call site's.
 	req.ServiceTier = t.serviceTier
+	// A call site that did not name the account is attributed to the one the call runs for, so a
+	// provider can tell one account's requests from the rest of the deployment's.
+	if req.SafetyUserID == "" {
+		if userID, ok := middleware.GetUserIDFromContext(ctx); ok && userID != uuid.Nil {
+			req.SafetyUserID = userID.String()
+		}
+	}
 	lite := t.chatContext()
 	// A connection's flavor decides its API before anything about the model's name: a
 	// connection model is routed only by its connection, a built-in one only by its provider.
