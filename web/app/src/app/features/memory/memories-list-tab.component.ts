@@ -1,5 +1,5 @@
 import { DOCUMENT } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -96,6 +96,8 @@ export class MemoriesListTabComponent implements OnInit {
   readonly bulkImportOpen = signal(false);
   readonly mergeEventsError = signal(false);
   private mergeEventsLoad: Subscription | null = null;
+
+  private readonly grid = viewChild(MemoryCardGridComponent);
 
   readonly filters = this.view.filters;
   readonly loading = this.view.loading;
@@ -296,13 +298,6 @@ export class MemoriesListTabComponent implements OnInit {
 
   onPersonalityFilterChange(personalityId: string): void {
     this.onFilterChanged({ personalityId });
-    if (personalityId === GLOBAL_PERSONALITY_FILTER) {
-      this.view.selectGlobalAssociations();
-    } else if (personalityId) {
-      this.view.setSelectedPersonalityIds([personalityId]);
-    } else {
-      this.view.selectAllAssociations();
-    }
   }
 
   onMinDateChange(value: string): void {
@@ -446,9 +441,10 @@ export class MemoriesListTabComponent implements OnInit {
     this.memoryService.patchMemory(event.id, { content: event.content }).subscribe({
       next: () => {
         this.savingId.set(null);
+        this.grid()?.closeEditor(event.id);
         this.view.load(this.currentPage());
       },
-      // No reload here: it would replace the card, and the text still in its editor.
+      // No reload here: one that fails too would clear the list, and the text still in the editor.
       error: error => {
         this.savingId.set(null);
         this.reportFailure(error, 'Could not save the memory. Your text is still in the editor.');
@@ -471,7 +467,8 @@ export class MemoriesListTabComponent implements OnInit {
       error: error => {
         this.pinUpdatingId.set(null);
         this.reportFailure(error, 'Could not pin the memory.');
-        this.view.load(this.currentPage());
+        // Shows the stored pin again without a reload, for the same reason as in onInlineSaveMemory.
+        this.view.memories.update(memories => [...memories]);
       },
     });
   }

@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection, signal, computed } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
@@ -439,9 +440,9 @@ describe('MemoriesListTabComponent filters wiring', () => {
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    expect(view.setSelectedPersonalityIds).toHaveBeenCalledWith([PERSONALITY_A.id]);
-    expect(view.selectAllAssociations).not.toHaveBeenCalled();
-    expect(view.setFilters).toHaveBeenCalledWith({ personalityId: PERSONALITY_A.id });
+    // Once: every call to the view sends a request.
+    expect(view.setFilters.mock.calls).toEqual([[{ personalityId: PERSONALITY_A.id }]]);
+    expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
   });
 
   it('selects all associations when "Any personality" is chosen', async () => {
@@ -453,8 +454,8 @@ describe('MemoriesListTabComponent filters wiring', () => {
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    expect(view.selectAllAssociations).toHaveBeenCalled();
-    expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
+    expect(view.setFilters.mock.calls).toEqual([[{ personalityId: '' }]]);
+    expect(view.selectAllAssociations).not.toHaveBeenCalled();
   });
 
   it('selects global associations when "User (every personality)" is chosen', async () => {
@@ -466,9 +467,8 @@ describe('MemoriesListTabComponent filters wiring', () => {
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    expect(view.selectGlobalAssociations).toHaveBeenCalled();
-    expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
-    expect(view.setFilters).toHaveBeenCalledWith({ personalityId: '__global__' });
+    expect(view.setFilters.mock.calls).toEqual([[{ personalityId: '__global__' }]]);
+    expect(view.selectGlobalAssociations).not.toHaveBeenCalled();
   });
 
   it('applies a valid date range without an error', async () => {
@@ -1198,7 +1198,64 @@ describe('MemoriesListTabComponent per-card single actions', () => {
     expect(view.load).toHaveBeenCalledWith(1);
   });
 
-  it('clears pinUpdatingId and reloads on pin update error too', async () => {
+  describe('with inline editors open', () => {
+    const second: Memory = { ...SAMPLE_MEMORY, id: 'm-2', content: 'Has a cat.' };
+
+    /** Opens the editors of m-1 and m-2 and types in them; `reload` plays a reload of the list, spinner included. */
+    async function editBoth(memoryService: ReturnType<typeof makeMemoryService>) {
+      const view = makeViewService({ memories: [SAMPLE_MEMORY, second] });
+      const { fixture } = await createComponent({ view, memoryService, personalities: [PERSONALITY_A] });
+      const host = fixture.nativeElement as HTMLElement;
+      const settle = async () => {
+        fixture.detectChanges();
+        await fixture.whenStable();
+      };
+      const cards = fixture.debugElement.queryAll(By.directive(MemoryCardComponent)).map(d => d.componentInstance as MemoryCardComponent);
+      cards.forEach((card, i) => {
+        card.startEdit();
+        card.draft.set(`typed ${i + 1}`);
+      });
+      await settle();
+      const reload = async (memories: Memory[]) => {
+        view.loading.set(true);
+        await settle();
+        view.memories.set(memories);
+        view.loading.set(false);
+        await settle();
+      };
+      const typed = () => [...host.querySelectorAll<HTMLTextAreaElement>('.memory-card__textarea')].map(t => t.value);
+      return { view, cards, settle, reload, typed };
+    }
+
+    it('keeps the typed text through a pin change, and shows the pin that is stored', async () => {
+      const pinned = new Subject<Memory>();
+      const refused = new Subject<Memory>();
+      const updateMemoryPin = vi.fn().mockReturnValueOnce(pinned).mockReturnValueOnce(refused);
+      const { view, cards, settle, reload, typed } = await editBoth(makeMemoryService({ updateMemoryPin }));
+
+      cards[0].onPinChange(PERSONALITY_A.id);
+      pinned.next(SAMPLE_MEMORY);
+      expect(view.load).toHaveBeenCalledTimes(1);
+      await reload([{ ...SAMPLE_MEMORY, pinned_personality_id: PERSONALITY_A.id }, second]);
+      expect(typed()).toEqual(['typed 1', 'typed 2']);
+      expect(cards[0].pinDraft()).toBe(PERSONALITY_A.id);
+
+      cards[0].onPinChange(null);
+      refused.error(new Error('offline'));
+      await settle();
+      expect(typed()).toEqual(['typed 1', 'typed 2']);
+      expect(cards[0].pinDraft()).toBe(PERSONALITY_A.id);
+    });
+
+    it('closes the editor that was saved, and keeps the text in the other', async () => {
+      const { reload, cards, typed } = await editBoth(makeMemoryService());
+      cards[0].submitEdit();
+      await reload([{ ...SAMPLE_MEMORY, content: 'typed 1' }, second]);
+      expect(typed()).toEqual(['typed 2']);
+    });
+  });
+
+  it('clears pinUpdatingId on a refused pin, without a reload that could lose an edit', async () => {
     const updateMemoryPin = vi.fn().mockReturnValue(throwError(() => new Error('fail')));
     const memoryService = makeMemoryService({ updateMemoryPin });
     const view = makeViewService();
@@ -1207,7 +1264,7 @@ describe('MemoriesListTabComponent per-card single actions', () => {
     component.onMemoryPinChange({ id: 'm-1', pinnedPersonalityId: null });
 
     expect(component.pinUpdatingId()).toBeNull();
-    expect(view.load).toHaveBeenCalledWith(1);
+    expect(view.load).not.toHaveBeenCalled();
   });
 
   it('toggles star via patchOne and reloads on both success and error', async () => {
