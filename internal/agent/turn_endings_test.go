@@ -374,7 +374,7 @@ func TestTurnEnding_Panic(t *testing.T) {
 	})
 }
 
-// A background message (a webhook's, or an agent job's) has the same guard as a chat turn.
+// A background message (a webhook's, or an agent job's) whose reply was saved is complete too.
 func TestTurnEnding_PanicInABackgroundMessage(t *testing.T) {
 	f := newTurnEndings(t)
 	f.meter.onRecord = func(metering.Usage) { panic("boom") }
@@ -386,6 +386,30 @@ func TestTurnEnding_PanicInABackgroundMessage(t *testing.T) {
 	require.Equal(t, models.JobStatusComplete, job.Status, "its reply was already saved")
 	require.Empty(t, job.Error)
 	require.Len(t, f.replies(t), 1)
+}
+
+// A background run that works in steps and panics part-way keeps the steps it finished as a partial
+// reply.
+func TestTurnEnding_PanicInABackgroundAdvancedRun(t *testing.T) {
+	f := newTurnEndings(t)
+	require.NoError(t, f.client.Chat.UpdateOneID(f.chatID).SetAgentLoop("advanced").Exec(context.Background()))
+	f.meter.onRecord = func(u metering.Usage) {
+		if u.Step == 2 {
+			panic("boom")
+		}
+	}
+	ctx := context.WithValue(context.Background(), middleware.UserIDKey, f.userID)
+	openPlan := `/mock-tool update_plan {"items":[{"content":"look","status":"in_progress"}]}` + "\n"
+	started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, openPlan+"done", nil, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return f.job(t, started.ID).ResultID != nil }, 10*time.Second, 20*time.Millisecond)
+	job := f.job(t, started.ID)
+	require.Equal(t, models.JobStatusFailed, job.Status)
+	require.Equal(t, turnBrokeOffMessage, job.Error)
+	replies := f.replies(t)
+	require.Len(t, replies, 1)
+	require.Equal(t, replies[0].ID, *job.ResultID)
+	require.Equal(t, datastore.PartialAgentRunMessage, replies[0].Message)
 }
 
 // A stopped agent-job run that works in steps keeps its files on the partial reply, like a chat turn.

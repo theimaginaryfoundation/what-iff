@@ -119,7 +119,6 @@ func TestRegenerateTurn_StartsOneRunAtATime(t *testing.T) {
 	require.ErrorIs(t, f.regenerateErr(f.userID, u1), ErrTurnRunning)
 }
 
-// RegenerateTurn flags the user message out of memory when asked, and clears its last error.
 // A retry starts one run at a time too, but hands back the one that is running.
 func TestRetryTurn_StartsOneRunAtATime(t *testing.T) {
 	ds, cleanup := newSupersedeTestDatastore(t)
@@ -155,6 +154,7 @@ func TestRetryTurn_StartsOneRunAtATime(t *testing.T) {
 	require.ErrorIs(t, err, ErrChatMessageNotFound, "another account's message")
 }
 
+// RegenerateTurn flags the user message out of memory when asked, and clears its last error.
 func TestRegenerateTurn_FlagsAndClearsTheUserMessage(t *testing.T) {
 	ds, cleanup := newSupersedeTestDatastore(t)
 	defer cleanup()

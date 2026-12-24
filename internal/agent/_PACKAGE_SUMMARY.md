@@ -476,6 +476,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Outcomes come from the worker's result: `quota` for `ErrQuotaExceeded`, `cancelled`/`timeout` for context errors, `panic` when the worker panics (the tracker's defer runs after the worker's own recover), else `success`/`failed`.
   A new send and a retry share one goroutine body, `runAsyncChatMessageJob` (`message.go`), so both get the same panic guard (`recoverAsyncMessageJob` ends the job instead of crashing the process), cancel cleanup and outcome recording.
   After a panic a turn whose reply was saved is complete; any other fails with a fixed message, its partial reply kept and its user message flagged for a retry (`endPanickedTurn`), and the panic itself goes only to the log.
+  Files its tools had made are lost with it: they were only in memory.
+  A background run (`handleEphemeralPromptAsync`) ends the same way, keeping the steps an Advanced run had finished (`FinalizeAdvancedDraft`).
   Chat turns record `whatiff.chat.turn.stage.duration` for a fixed stage set (`rehydration_wait`, `prepare_context` including `memory_enrichment`, `mood`, `build_context`, `inference`, `expression`, `post_process` including `chat_name` and `checkpoint_scratchpad`/`memory`/`summary`/`persist`), labeled by the turn's `call_path` (`user_chat` or `agent_job`).
   `rehydration_wait` and `expression` are recorded only when the turn actually waits or runs the picker, so skipped turns don't add zero samples.
   `turn_queue_wait` (per-chat turn gate) is likewise recorded only when a turn queued behind an earlier one.

@@ -95,7 +95,12 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 				// A run whose reply was already saved is complete: the panic was in the work after it.
 				persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(runCtx), jobTerminalPersistTimeout)
 				defer persistCancel()
-				if _, failErr := a.ds.FinishTurnJobIfActive(persistCtx, userID, jobID, false, turnBrokeOffMessage); failErr != nil {
+				status, failErr := a.ds.FinishTurnJobIfActive(persistCtx, userID, jobID, false, turnBrokeOffMessage)
+				if failErr == nil && status == models.JobStatusFailed {
+					// An Advanced run's work so far becomes a partial reply, as when it fails.
+					_, failErr = a.ds.FinalizeAdvancedDraft(persistCtx, userID, jobID, chatID, false, turnBrokeOffMessage, "")
+				}
+				if failErr != nil {
 					a.logger.Error("failed to end async webhook background job after panic",
 						zap.String("job_id", jobID.String()),
 						zap.Error(failErr),
