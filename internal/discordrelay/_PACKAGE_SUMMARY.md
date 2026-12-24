@@ -46,6 +46,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   Whoever creates the outbound link sends the reply (`StartOutboundDiscordLink` is the claim), and every part carries the same `nonce` on each attempt with `enforce_nonce` (`postNonce`), so a part whose answer was lost is not posted twice.
   A failed post that certainly left nothing in Discord (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed (`relaykit.Unconfirmed`).
   Narration the app folds away is left out (`relaykit.ReplyText`).
+  Nothing is answered or posted while the bot is paused or the binding broken: `HandleInbound`, `runInbound`, `post` and the failure notices check `DiscordBindingTarget.Live`, so a pause also stops queued tags, a running turn's reply and an armed post.
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
 - **Tagging (`mentions.go`):** turns `@name` in a reply from the binding's own relay thread into a Discord mention (`resolveMentions`), for the people who spoke to the persona there in the last 7 days (`RecentDiscordSpeakers`) and, where the binding answers bots, the other personas' bots that would answer it (`DiscordPeerBots`).

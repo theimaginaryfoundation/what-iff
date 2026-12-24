@@ -87,7 +87,7 @@ func newDiscordRig(t *testing.T, binding map[string]any) *discordRig {
 			dial: gateway.DiscordgoDialer(logger, func(s *discordgo.Session) {
 				s.Client, s.Dialer = client, r.discord.Dialer()
 			}),
-			reconcileEvery: 20 * time.Millisecond, retryLockEvery: 20 * time.Millisecond,
+			retryLockEvery: 20 * time.Millisecond,
 			tune: func(s *discordrelay.Service) {
 				s.PollEvery, s.RetryBackoff, s.Policy.Gather = 20*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
 				lull := 50 * time.Millisecond
@@ -150,7 +150,8 @@ func (r *discordRig) postsIn(bot *connectorrig.DiscordBot, channel string) []con
 func (r *discordRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
 		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/discord/bindings/" + r.binding.ID.String(),
-		Tag: func(text string) string { return r.say(connectorrig.DiscordPost{User: r.alice, Text: "{vix} " + text}) },
+		Account: "/discord/bots/" + r.botID.String(),
+		Tag:     func(text string) string { return r.say(connectorrig.DiscordPost{User: r.alice, Text: "{vix} " + text}) },
 		ReplyUnder: func(id, text string) {
 			for _, m := range r.discord.Posts(r.bot, r.channel) {
 				if m.ReplyTo == id {

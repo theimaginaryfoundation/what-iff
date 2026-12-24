@@ -20,8 +20,9 @@ type Relay struct {
 	*World
 	// Thread is the relay thread bound to the channel, and Persona who answers in it.
 	Thread, Persona uuid.UUID
-	// Binding is the API path of the channel's connection.
-	Binding string
+	// Binding is the API path of the channel's connection, and Account that of the persona's bot,
+	// app or identity, which the owner can pause.
+	Binding, Account string
 
 	// Tag has Alice post text tagging the persona in the channel, and returns the message's id
 	// once the server, when one is connected, has taken it in: answered it, queued it or dropped it.
@@ -268,6 +269,22 @@ var relayScenarios = []struct {
 
 		Eventually(t, "the problem on the connection", func() bool { return r.Problem() != "" })
 		assert.Empty(t, r.Posts())
+	}},
+	{"a persona paused during a turn posts nothing", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Too late.")
+		r.Tag("a long thought, please")
+		turn.WaitReached(t)
+
+		r.Call("PATCH", r.Account, map[string]any{"enabled": false}, nil)
+		turn.Release()
+
+		r.WaitForTurns()
+		assert.Contains(t, r.Replies(r.Thread), "Too late.")
+		assert.Empty(t, r.Posts())
+		Eventually(t, "the connection to close", func() bool { return !r.Connected() })
+		r.Call("PATCH", r.Account, map[string]any{"enabled": true}, nil)
+		Eventually(t, "a new connection", r.Connected)
+		assert.Empty(t, r.Settle(), "what it wrote while paused stays in the app")
 	}},
 	{"a thread that is no longer sandboxed is not answered from", func(t *testing.T, r *Relay) {
 		r.Call("PATCH", "/chat/"+r.Thread.String(), map[string]any{"context_scope": "account"}, nil)

@@ -26,6 +26,7 @@ CONNECTOR_RIG_ALL=1 go test ./internal/slackplugin/ -run TestSlack      # with t
 - `Model.On(words)` scripts the turns whose message contains the words: `Say`, `Use` (a tool call), `Fail`, or `Wait` to hold the turn until the test releases it.
 - `Settle` has the persona answer one more tag, waits until every reply has been posted or given up, and returns its other posts. Use it to show that nothing more was posted.
 - `WaitForReplies` is that wait alone. A turn counts as over before its reply is posted, so `Posts` read straight after a turn may miss one.
+- `WaitForTurns` waits for the running turns to end first, for when `Settle`'s tag cannot be answered (a paused persona).
 - `Eventually` waits for a condition. Never sleep.
 - `Redeploy`, `RollingRedeploy`, `Stop` and `Start` replace the server as a deployment does.
 

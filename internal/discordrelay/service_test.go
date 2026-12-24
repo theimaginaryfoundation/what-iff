@@ -899,6 +899,47 @@ func TestAPendingPostIsNotSentThroughABrokenBinding(t *testing.T) {
 	assert.Empty(t, h.discord.allPosts())
 }
 
+// A pause stops what is queued, running or armed, not only new tags.
+func TestNothingIsPostedThroughAPausedBot(t *testing.T) {
+	pause := func(h *harness) {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		h.target.Bot.Status = models.DiscordBotDisabled
+	}
+	for name, run := range map[string]func(t *testing.T, h *harness){
+		"armed": func(t *testing.T, h *harness) {
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "armed before the pause"}
+			h.store.pending[h.target.Binding.ChatID] = []uuid.UUID{h.target.Binding.ID}
+			pause(h)
+			h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID})
+		},
+		"a new tag": func(t *testing.T, h *harness) {
+			pause(h)
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+			time.Sleep(30 * time.Millisecond)
+			assert.Empty(t, h.turns.started())
+		},
+		"a queued tag": func(t *testing.T, h *harness) {
+			before := *h.target
+			pause(h)
+			h.svc.runInbound(h.ctx, []inboundWork{{target: before, msg: h.tag("m1")}})
+			assert.Empty(t, h.turns.started())
+		},
+		"the notice of a failed turn": func(t *testing.T, h *harness) {
+			pause(h)
+			h.svc.channelNotice(h.ctx, h.target.Binding.ID, h.tag("m1"), NoticeFailed)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.defaults()
+			run(t, h)
+			assert.Empty(t, h.discord.allPosts())
+		})
+	}
+}
+
 func TestAReplyWithNoDiscordConnectionPostsNothing(t *testing.T) {
 	h := newHarness(t)
 	trigger := uuid.New()

@@ -44,7 +44,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	// repointed to another thread meanwhile drops them: they were accepted for this one.
 	fresh, err := s.Store.GetDiscordBindingTarget(ctx, newest.target.Binding.ID)
 	if err != nil || fresh == nil || fresh.Binding.ChatID != newest.target.Binding.ChatID ||
-		!fresh.Binding.InboundEnabled || fresh.Binding.Status != models.DiscordBindingActive ||
+		!fresh.Binding.InboundEnabled || !fresh.Live() ||
 		!s.threadOpen(ctx, *fresh) {
 		log.Info("discord relay: binding or thread no longer open; dropping queued tags")
 		return
@@ -230,7 +230,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		s.edits.putBackNotes(b.ChatID, notes)
 		s.edits.unseal(bot.ID, b.ChatID, ids)
 		if asker != nil {
-			s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
+			s.channelNotice(ctx, b.ID, *asker, NoticeFailed)
 		}
 		return
 	}
@@ -250,7 +250,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	jobID, _ := uuid.Parse(resp.JobID)
-	s.waitForReply(ctx, bot, last, asker, jobID, done)
+	s.waitForReply(ctx, *fresh, last, asker, jobID, done)
 }
 
 // lastInbound is the binding's previous message for the loop guard (nil: none within its
@@ -288,7 +288,8 @@ func (s *Service) guardBatch(ctx context.Context, b models.DiscordBinding, msgs 
 	return depths, turnDepth, ok
 }
 
-func (s *Service) waitForReply(ctx context.Context, bot models.DiscordBotCredentials, msg InboundMessage, asker *InboundMessage, jobID uuid.UUID, done <-chan struct{}) {
+func (s *Service) waitForReply(ctx context.Context, t models.DiscordBindingTarget, msg InboundMessage, asker *InboundMessage, jobID uuid.UUID, done <-chan struct{}) {
+	bot := t.Bot
 	_ = s.Discord.Typing(ctx, bot.Token, msg.ChannelID)
 	typing := time.NewTicker(s.TypingEvery)
 	defer typing.Stop()
@@ -317,7 +318,7 @@ func (s *Service) waitForReply(ctx context.Context, bot models.DiscordBotCredent
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
 				if asker != nil {
-					s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
+					s.channelNotice(ctx, t.Binding.ID, *asker, NoticeFailed)
 				}
 				return
 			}

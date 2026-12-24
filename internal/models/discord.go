@@ -68,6 +68,7 @@ type DiscordBotCredentials struct {
 	BotUserID      string
 	Token          string `json:"-"`
 	MessageContent bool
+	Status         DiscordBotStatus
 }
 
 // DiscordBindingStatus is the health of a binding.
@@ -184,6 +185,14 @@ type DiscordBindingPatch struct {
 type DiscordBindingTarget struct {
 	Binding DiscordBinding
 	Bot     DiscordBotCredentials
+}
+
+// Live reports whether the relay may act through t now: the owner has not paused the bot and the
+// binding is not broken. Checked before every post, so a pause also stops replies already queued
+// or armed. A bot without the Message Content intent can still post, and one whose token was
+// refused is found out by the post itself.
+func (t DiscordBindingTarget) Live() bool {
+	return t.Bot.Status != DiscordBotDisabled && t.Binding.Status == DiscordBindingActive
 }
 
 // DiscordLinkStatus is where a crossing message is.

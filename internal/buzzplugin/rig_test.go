@@ -25,6 +25,7 @@ type buzzRig struct {
 	t          *testing.T
 	buzz       *connectorrig.Buzz
 	persona    uuid.UUID
+	agentID    uuid.UUID
 	vix        string // the persona's public key
 	channel    string
 	binding    models.BuzzBinding
@@ -69,7 +70,7 @@ func newBuzzRig(t *testing.T) *buzzRig {
 	var agent AgentResponse
 	r.persona = r.CreatePersona("Vix")
 	r.Call(http.MethodPost, "/buzz/agents", map[string]any{"personality_id": r.persona}, &agent)
-	r.vix = agent.PubKey
+	r.agentID, r.vix = agent.ID, agent.PubKey
 	r.buzz.AddMember(r.vix)
 	r.channel = r.buzz.AddChannel("general", r.vix, r.alice.PubKey(), r.bob.PubKey())
 	var community models.BuzzCommunity
@@ -120,6 +121,7 @@ func deref(s *string) string {
 func (r *buzzRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
 		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/buzz/bindings/" + r.binding.ID.String(),
+		Account:    "/buzz/agents/" + r.agentID.String(),
 		Tag:        func(text string) string { return r.tag(r.alice, text) },
 		ReplyUnder: func(id, text string) { r.replyUnder(r.alice, id, text) },
 		SayAsPersona: func(text string) {

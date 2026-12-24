@@ -194,5 +194,8 @@ func (s *Supervisor) Run(ctx context.Context) { s.inner().Run(ctx) }
 // leaves the current connections alone.
 func (s *Supervisor) Reconcile(ctx context.Context) { s.inner().Reconcile(ctx) }
 
+// Kick asks the leader to reconcile now rather than at its next interval (relaykit.Supervisor.Kick).
+func (s *Supervisor) Kick() { s.inner().Kick() }
+
 // Connected returns the ids of the bots with an open connection.
 func (s *Supervisor) Connected() []uuid.UUID { return s.inner().Connected() }

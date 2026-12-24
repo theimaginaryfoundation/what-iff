@@ -261,6 +261,20 @@ func (w *World) Replies(thread uuid.UUID) []string {
 	return out
 }
 
+// WaitForTurns returns once no turn is running and every reply has been dealt with. A reply is saved
+// a moment before its turn ends, so one seen in the thread may not have reached its hooks yet.
+func (w *World) WaitForTurns() {
+	w.T.Helper()
+	Eventually(w.T, "the running turns to end", func() bool {
+		running, err := w.DB.Job.Query().
+			Where(job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed), job.JobType(agent.JobTypeChatMessage)).
+			Exist(context.Background())
+		require.NoError(w.T, err)
+		return !running
+	})
+	w.WaitForReplies()
+}
+
 // WaitForReplies returns once every reply saved so far has been dealt with: the reply hooks, which
 // post it to a platform, have returned. A turn counts as over before its reply is posted, so what a
 // scenario says about posts needs this first.

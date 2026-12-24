@@ -241,7 +241,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 	b := target.Binding
 	s.refreshChannelName(ctx, *target, msg)
-	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
+	if !b.InboundEnabled || !target.Live() {
 		return
 	}
 	if reason == TriggerName && !b.AnswerName {
@@ -289,7 +289,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
 	// bot's name: they may have been talking about it, not to it.
 	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
-		go s.notice(ctx, target.Bot.Token, msg.ChannelID, msg.ID, NoticeBusy)
+		go s.channelNotice(ctx, b.ID, msg, NoticeBusy)
 	}
 }
 
@@ -454,6 +454,12 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		replyToLink = &answered.ID
 	}
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()), zap.String("message_id", messageID.String()))
+	if !target.Live() {
+		// Paused, or broken since the post was asked for: a pause also stops replies already armed
+		// or in flight.
+		log.Info("discord relay: binding not live; not posting")
+		return
+	}
 
 	link, created, err := s.Store.StartOutboundDiscordLink(ctx, b.ID, messageID, channelID, replyToLink)
 	if err != nil {
@@ -590,6 +596,15 @@ func (s *Service) keepOrphan(ev replyhook.Event) {
 // takeOrphan returns and forgets the reply kept for a user message, if any.
 func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 	return s.replies.TakeOrphan(messageID)
+}
+
+// channelNotice posts a notice under msg in a binding's channel. The binding is read again first: a
+// notice can come long after the turn started, and nothing is posted once the bot is paused or the
+// binding broken.
+func (s *Service) channelNotice(ctx context.Context, bindingID uuid.UUID, msg InboundMessage, text string) {
+	if fresh, err := s.Store.GetDiscordBindingTarget(ctx, bindingID); err == nil && fresh != nil && fresh.Live() {
+		s.notice(ctx, fresh.Bot.Token, msg.ChannelID, msg.ID, text)
+	}
 }
 
 // notice posts a short reply to the triggering message; failures are ignored.

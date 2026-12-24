@@ -52,6 +52,9 @@ var (
 	// private conversation and owner-only instructions), so no channel may be bound to it, and a
 	// DM binding needs a thread nothing else is bound to.
 	ErrDiscordDMThreadExclusive = errors.New("a discord DM thread cannot share its thread with another binding")
+	// ErrDiscordBindingPaused: the binding is broken, or its bot is paused, so nothing can be armed
+	// for it.
+	ErrDiscordBindingPaused = errors.New("discord binding is paused or broken")
 )
 
 // DiscordDMLinkTTL is how long a DM link code works after the owner starts the link.
@@ -127,10 +130,21 @@ func (d *Datastore) UpdateDiscordBot(ctx context.Context, userID, id uuid.UUID, 
 }
 
 // SetDiscordBotStatus records a bot's health (the relay's view: a rejected token,
-// say). An empty lastError clears it.
+// say). An empty lastError clears it. A bot the owner paused is left paused: a connection or
+// post refused just after the pause cannot undo it.
 func (d *Datastore) SetDiscordBotStatus(ctx context.Context, id uuid.UUID, status models.DiscordBotStatus, lastError string) error {
-	_, err := d.patchDiscordBot(ctx, id, models.DiscordBotPatch{Status: &status, LastError: &lastError})
-	return err
+	upd := d.dbClient.DiscordBot.Update().
+		Where(discordbot.ID(id), discordbot.StatusNEQ(discordbot.StatusDisabled)).
+		SetStatus(discordbot.Status(status))
+	if lastError == "" {
+		upd.ClearLastError()
+	} else {
+		upd.SetLastError(lastError)
+	}
+	if _, err := upd.Save(ctx); err != nil {
+		return fmt.Errorf("set discord bot status: %w", err)
+	}
+	return nil
 }
 
 func (d *Datastore) patchDiscordBot(ctx context.Context, id uuid.UUID, p models.DiscordBotPatch) (*models.DiscordBot, error) {
@@ -1052,6 +1066,19 @@ func (d *Datastore) SetDiscordPendingPost(ctx context.Context, userID, bindingID
 	if _, err := d.GetDiscordBinding(ctx, userID, bindingID); err != nil {
 		return err
 	}
+	live, err := d.dbClient.DiscordBinding.Query().
+		Where(
+			discordbinding.ID(bindingID),
+			discordbinding.StatusEQ(discordbinding.StatusActive),
+			discordbinding.HasBotWith(discordbot.StatusNEQ(discordbot.StatusDisabled)),
+		).
+		Exist(ctx)
+	if err != nil {
+		return fmt.Errorf("check discord binding: %w", err)
+	}
+	if !live {
+		return ErrDiscordBindingPaused
+	}
 	if err := d.ClearDiscordPendingPost(ctx, userID, bindingID, chatID); err != nil {
 		return err
 	}
@@ -1114,17 +1141,18 @@ func (d *Datastore) ConsumeDiscordPendingPosts(ctx context.Context, userID, chat
 	now := time.Now()
 	seen := map[uuid.UUID]bool{}
 	var ids []uuid.UUID
-	var rowIDs []uuid.UUID
 	for _, r := range rows {
-		rowIDs = append(rowIDs, r.ID)
-		if r.ExpiresAt.Before(now) || r.Edges.Binding == nil || seen[r.Edges.Binding.ID] {
+		// Each request is claimed by deleting it: only the caller whose delete removed the row
+		// posts, so when two replies finish together in a thread, one of them answers it.
+		n, err := d.dbClient.DiscordPendingPost.Delete().Where(discordpendingpost.ID(r.ID)).Exec(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("consume discord pending posts: %w", err)
+		}
+		if n == 0 || r.ExpiresAt.Before(now) || r.Edges.Binding == nil || seen[r.Edges.Binding.ID] {
 			continue
 		}
 		seen[r.Edges.Binding.ID] = true
 		ids = append(ids, r.Edges.Binding.ID)
-	}
-	if _, err := d.dbClient.DiscordPendingPost.Delete().Where(discordpendingpost.IDIn(rowIDs...)).Exec(ctx); err != nil {
-		return nil, fmt.Errorf("consume discord pending posts: %w", err)
 	}
 	return ids, nil
 }
@@ -1342,6 +1370,7 @@ func (d *Datastore) discordCredentials(row *ent.DiscordBot, ownerID uuid.UUID) (
 		BotUserID:      row.BotUserID,
 		Token:          token,
 		MessageContent: row.MessageContent,
+		Status:         models.DiscordBotStatus(row.Status),
 	}, nil
 }
 
