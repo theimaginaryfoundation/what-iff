@@ -40,7 +40,7 @@ func (s *profileStore) CheckUserPassword(_ context.Context, _ uuid.UUID, passwor
 func updateProfile(t *testing.T, store *profileStore, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rr := httptest.NewRecorder()
-	NewHandler(store, zap.NewNop(), "test").WithReauth(reauth.New(store)).
+	NewHandler(store, zap.NewNop(), "test").WithReauth(reauth.NewLimited(reauth.New(store))).
 		UpdateProfile(rr, signedIn(uuid.New(), http.MethodPut, "/user/profile", body))
 	return rr
 }

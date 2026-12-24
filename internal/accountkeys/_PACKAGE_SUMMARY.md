@@ -21,7 +21,7 @@ An account's key for a built-in provider is its built-in provider connection (AD
   Converted connections are marked `source: converted`, so the Providers screen can tell those accounts once.
   The conversion and the old table are removed together once the ADR 0x027 rollout has merged.
 - **Routes:** `GET /provider-keys`, `PUT /provider-keys/{provider}` (`{"key": "...", "current_password": "..."}`) and `DELETE /provider-keys/{provider}`, on the authenticated router.
-  `PUT` asks `reauth.Confirmer` first and answers 403 `reauthentication_required` when the owner did not confirm; `DELETE` needs no password, since removing a key only breaks things visibly.
+  `PUT` asks `reauth.Confirmer` first and answers 403 `reauthentication_required` when the owner did not confirm, or 429 after too many wrong passwords; `DELETE` needs no password, since removing a key only breaks things visibly.
 
 ## Dependencies
 

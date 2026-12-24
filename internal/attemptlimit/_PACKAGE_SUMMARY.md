@@ -11,7 +11,7 @@ Limits how often something may be tried, such as a password.
 
 ## Dependencies
 
-- **Inbound:** `internal/handlers/user` limits failed sign-ins and registrations.
+- **Inbound:** `internal/handlers/user` limits failed sign-ins and registrations, and `internal/reauth` refused confirmations by an account's owner.
 - **Outbound:** none.
 
 ## Non-obvious decisions
@@ -27,3 +27,4 @@ Limits how often something may be tried, such as a password.
 ## Related documentation
 
 - [`internal/handlers/user`](../handlers/user/_PACKAGE_SUMMARY.md)
+- [`internal/reauth`](../reauth/_PACKAGE_SUMMARY.md)

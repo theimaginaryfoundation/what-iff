@@ -60,6 +60,7 @@ func (h *Handler) allowEmailChange(w http.ResponseWriter, r *http.Request, userI
 		// 403 and not 401: the session is valid, and clients answer a 401 by refreshing it.
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, models.ErrCodeReauthenticationRequired,
 			"Enter your current password to change your email address", nil)
+	case handlerutils.RespondIfTooManyAttempts(w, h.logger, err):
 	default:
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error updating user profile", err)
 	}

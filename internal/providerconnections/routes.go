@@ -91,6 +91,9 @@ func (h *Handler) confirmOwner(w http.ResponseWriter, r *http.Request, userID uu
 			"Confirm your current password to change a provider connection", nil)
 		return false
 	}
+	if handlerutils.RespondIfTooManyAttempts(w, h.logger, err) {
+		return false
+	}
 	handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to confirm the change", err)
 	return false
 }

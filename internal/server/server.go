@@ -219,13 +219,16 @@ func (s *Server) setupRoutes() {
 		baseHTTPClient = provider.DenyNetworkHTTPClient()
 	}
 
+	// One for every action that asks the owner to confirm, so refused proofs count together.
+	ownerCheck := reauth.NewLimited(reauth.New(dataStore))
+
 	// Which credential a request carries is answered once, here, by a resolver
 	// every provider client shares. The SDK client value is copied into several
 	// independent holders, so there is no field to reassign later; the answer is
 	// applied at the transport they all still share. It sits directly on the
 	// base transport, so the timeouts and instrumentation below wrap the
 	// credentialed request exactly as they wrap any other.
-	accountKeys := accountkeys.New(s.db, dataStore, reauth.New(dataStore), s.logger)
+	accountKeys := accountkeys.New(s.db, dataStore, ownerCheck, s.logger)
 	keyResolver := providerkeys.New(
 		providerkeys.NewDeploymentResolver(s.config.configuredProviderKeys()),
 		accountKeys,
@@ -408,7 +411,7 @@ func (s *Server) setupRoutes() {
 		s.logger.Info("sign-in and registration limits are off: CLIENT_IP_HEADER does not say how visitors reach this server")
 	}
 	userHandler := user.NewHandler(dataStore, s.logger, s.config.Environment).
-		WithReauth(reauth.New(dataStore)).
+		WithReauth(ownerCheck).
 		WithSignupPolicy(s.config.SignupPolicy).
 		WithFileStore(fileStore).
 		WithAttemptLimits(shareLinkConfig.SignInVisitor).
@@ -542,7 +545,7 @@ func (s *Server) setupRoutes() {
 		connectionStore,
 		connectionLister,
 		connectionPresets,
-		reauth.New(dataStore),
+		ownerCheck,
 		s.logger,
 	)
 	mountAccountKeyRoutes(authRouter, keyResolver, accountKeys, connectionsHandler)

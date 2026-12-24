@@ -354,6 +354,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many wrong current passwords for this account; Retry-After says how many seconds to wait
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/current-timezone:
     put:
@@ -473,6 +483,16 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized or incorrect current password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many wrong current passwords for this account; Retry-After says how many seconds to wait
+          headers:
+            Retry-After:
+              schema:
+                type: integer
           content:
             application/json:
               schema:
@@ -2083,6 +2103,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many wrong current passwords for this account; Retry-After says how many seconds to wait
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: Internal server error
           content:
@@ -2216,6 +2246,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many wrong current passwords for this account; Retry-After says how many seconds to wait
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: Internal server error
           content:
@@ -2316,6 +2356,16 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: Listing with the new key or address failed, as for adding one
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many wrong current passwords for this account; Retry-After says how many seconds to wait
+          headers:
+            Retry-After:
+              schema:
+                type: integer
           content:
             application/json:
               schema:

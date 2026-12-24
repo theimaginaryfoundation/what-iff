@@ -555,6 +555,16 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description Too many wrong current passwords for this account; Retry-After says how many seconds to wait */
+                429: {
+                    headers: {
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -752,6 +762,16 @@ export interface paths {
                 /** @description Unauthorized or incorrect current password */
                 401: {
                     headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many wrong current passwords for this account; Retry-After says how many seconds to wait */
+                429: {
+                    headers: {
+                        "Retry-After"?: number;
                         [name: string]: unknown;
                     };
                     content: {
@@ -3744,6 +3764,16 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description Too many wrong current passwords for this account; Retry-After says how many seconds to wait */
+                429: {
+                    headers: {
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Internal server error */
                 500: {
                     headers: {
@@ -3925,6 +3955,16 @@ export interface paths {
                 /** @description Listing the provider's models failed, and nothing was stored. `code` is `provider_unreachable`, `provider_key_rejected`, `provider_incompatible`, `provider_unavailable`, or `provider_address_not_public` when the address is on a private network and this server connects to public addresses only; `details.preset` names the preset. */
                 422: {
                     headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many wrong current passwords for this account; Retry-After says how many seconds to wait */
+                429: {
+                    headers: {
+                        "Retry-After"?: number;
                         [name: string]: unknown;
                     };
                     content: {
@@ -4149,6 +4189,16 @@ export interface paths {
                 /** @description Listing with the new key or address failed, as for adding one */
                 422: {
                     headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many wrong current passwords for this account; Retry-After says how many seconds to wait */
+                429: {
+                    headers: {
+                        "Retry-After"?: number;
                         [name: string]: unknown;
                     };
                     content: {

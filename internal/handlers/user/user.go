@@ -58,8 +58,9 @@ type Handler struct {
 	// imageGenerationProviders lists the image vendors the caller holds a key for,
 	// reported with the user's preferences. Nil reports none.
 	imageGenerationProviders func(ctx context.Context) []string
-	// reauth confirms the account's owner before its email changes. Nil refuses every change.
-	reauth reauth.Confirmer
+	// reauth confirms the account's owner before its email changes, and limits wrong current
+	// passwords there and on a password change. Nil refuses every email change and limits nothing.
+	reauth *reauth.Limited
 	// purgeAccount, when set, is how DeleteUser deletes the account: the same full purge the
 	// scheduled deletion runs (internal/accountdeletion), covering tables no cascade reaches.
 	purgeAccount func(ctx context.Context, userID uuid.UUID) error
@@ -101,8 +102,9 @@ func (h *Handler) WithImmediateDeletion(purge func(ctx context.Context, userID u
 	return h
 }
 
-// WithReauth sets how the account's owner confirms a change of the account's email.
-func (h *Handler) WithReauth(c reauth.Confirmer) *Handler {
+// WithReauth sets how the account's owner confirms a change of the account's email. Its limit on
+// refused confirmations covers password changes too.
+func (h *Handler) WithReauth(c *reauth.Limited) *Handler {
 	h.reauth = c
 	return h
 }
@@ -342,9 +344,18 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update password using datastore
-	err := h.store.UpdateUserPassword(r.Context(), userID, req)
+	// Update password using datastore, which checks the current one
+	update := func() error { return h.store.UpdateUserPassword(r.Context(), userID, req) }
+	var err error
+	if h.reauth == nil {
+		err = update()
+	} else {
+		err = h.reauth.Attempt(userID, datastore.ErrCurrentPassword, update)
+	}
 	if err != nil {
+		if handlerutils.RespondIfTooManyAttempts(w, h.logger, err) {
+			return
+		}
 		switch err {
 		case datastore.ErrUserNotFound:
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "User not found", nil)

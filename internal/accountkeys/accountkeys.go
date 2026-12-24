@@ -178,6 +178,9 @@ func (k *Keys) handleSet(w http.ResponseWriter, r *http.Request) {
 				"Confirm your current password to change a provider key", nil)
 			return
 		}
+		if handlerutils.RespondIfTooManyAttempts(w, k.logger, err) {
+			return
+		}
 		handlerutils.RespondWithError(w, k.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to confirm the change", err)
 		return
 	}
