@@ -20,7 +20,7 @@ const (
 
 type part struct{ name, body string }
 
-func build(t *testing.T, parts ...part) []byte {
+func build(t testing.TB, parts ...part) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -39,7 +39,7 @@ func build(t *testing.T, parts ...part) []byte {
 	return buf.Bytes()
 }
 
-func entries(t *testing.T, data []byte) map[string]string {
+func entries(t testing.TB, data []byte) map[string]string {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -58,7 +58,7 @@ func entries(t *testing.T, data []byte) map[string]string {
 	return out
 }
 
-func rawEntries(t *testing.T, data []byte) map[string][]byte {
+func rawEntries(t testing.TB, data []byte) map[string][]byte {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -93,7 +93,7 @@ func document(body string) string {
 }
 
 // plain is a file with no comments.
-func plain(t *testing.T, body string) []byte {
+func plain(t testing.TB, body string) []byte {
 	return build(t,
 		part{"[Content_Types].xml", contentTypes},
 		part{"_rels/.rels", rootRels},
@@ -105,7 +105,7 @@ func plain(t *testing.T, body string) []byte {
 
 // commented is a file as the browser saves one thread with a reply, resolved, by a WhatIff user
 // and an agent.
-func commented(t *testing.T) []byte {
+func commented(t testing.TB) []byte {
 	head := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
 	mc := `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"`
 	rels := head + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
@@ -435,12 +435,12 @@ func TestAWord2007CommentIsNotRepliedToOrResolvedAsIfItWere(t *testing.T) {
 	}
 }
 
-func commentedEntry(t *testing.T, name string) []byte {
+func commentedEntry(t testing.TB, name string) []byte {
 	return []byte(entries(t, commented(t))[name])
 }
 
 // replaceEntry is data with one entry's content replaced, the rest as they were.
-func replaceEntry(t *testing.T, data []byte, name, content string) []byte {
+func replaceEntry(t testing.TB, data []byte, name, content string) []byte {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

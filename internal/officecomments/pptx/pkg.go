@@ -99,6 +99,10 @@ func (p *pkg) xml(name string) (*node, []byte) {
 	if data == nil {
 		return nil, nil
 	}
+	if err := p.budget.Parse(len(data)); err != nil {
+		p.fail(err)
+		return nil, nil
+	}
 	root, err := parseXML(data)
 	if err != nil {
 		if !errors.Is(err, officecomments.ErrTooLarge) {
@@ -239,12 +243,14 @@ func (p *pkg) removeRel(part string, ids ...string) {
 	if root == nil {
 		return
 	}
+	remove := map[string]bool{}
+	for _, id := range ids {
+		remove[id] = true
+	}
 	var edits []edit
 	for _, r := range root.kids(nsRel, "Relationship") {
-		for _, id := range ids {
-			if r.attr("Id") == id {
-				edits = append(edits, edit{Start: r.Start, End: r.End})
-			}
+		if remove[r.attr("Id")] {
+			edits = append(edits, edit{Start: r.Start, End: r.End})
 		}
 	}
 	if len(edits) > 0 {

@@ -64,12 +64,33 @@ func (o *Office) List(ctx context.Context, userID, id uuid.UUID) ([]officecommen
 	if err != nil {
 		return nil, err
 	}
+	release, err := readSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	return format.List(data)
+}
+
+// reading holds one Office file being read or changed at a time in the process: the tree of a large
+// one takes some hundred MB, which a small server has room for once. Files wait only for that work,
+// not for each other's loading and saving.
+var reading = make(chan struct{}, 1)
+
+// readSlot waits for a turn to read a file, or for ctx to end.
+func readSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case reading <- struct{}{}:
+		return func() { <-reading }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Change applies change to the file's bytes and saves the result as its new version, from chatID
 // when it is not nil. A save that finds the file changed since it was read starts again once.
-// It returns what change returned with the bytes (a thread id).
+// It returns what change returned with the bytes (a thread id). change works on the bytes alone: no
+// other Office file is read while it runs.
 func (o *Office) Change(ctx context.Context, userID uuid.UUID, chatID *uuid.UUID, id uuid.UUID, change func(officecomments.Format, []byte) ([]byte, string, error)) (string, error) {
 	for attempt := 0; ; attempt++ {
 		file, err := o.store.GetFileAttachment(ctx, userID, id)
@@ -84,7 +105,14 @@ func (o *Office) Change(ctx context.Context, userID uuid.UUID, chatID *uuid.UUID
 		if err != nil {
 			return "", err
 		}
-		next, result, err := change(format, data)
+		next, result, err := func() ([]byte, string, error) {
+			release, err := readSlot(ctx)
+			if err != nil {
+				return nil, "", err
+			}
+			defer release()
+			return change(format, data)
+		}()
 		if err != nil {
 			return "", err
 		}

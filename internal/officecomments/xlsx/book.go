@@ -30,6 +30,8 @@ type book struct {
 	sheets      []sheet
 	personsPath string
 	persons     []person
+	// authors are the panel's id and name by person id in lower case.
+	authors map[string][2]string
 }
 
 type sheet struct {
@@ -45,7 +47,7 @@ func load(data []byte) (*book, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &book{p: p, wbPath: p.relOf("", relOfficeDoc)}
+	b := &book{p: p, wbPath: p.relOf("", relOfficeDoc), authors: map[string][2]string{}}
 	if b.wbPath == "" {
 		b.wbPath = "xl/workbook.xml"
 	}
@@ -63,13 +65,23 @@ func load(data []byte) (*book, error) {
 	if root.name.Local != "workbook" {
 		return nil, officecomments.ErrNotOffice
 	}
-	rels := p.rels(b.wbPath)
+	rels := map[string]rel{}
+	for _, r := range p.rels(b.wbPath) {
+		if _, dup := rels[r.id]; !dup && strings.HasSuffix(r.typ, worksheetRelType) && !r.external {
+			rels[r.id] = r
+		}
+	}
+	listed := map[string]bool{}
 	if sheets := root.kid("sheets"); sheets != nil {
 		for _, s := range sheets.kids("sheet") {
-			for _, r := range rels {
-				if r.id == s.relID() && strings.HasSuffix(r.typ, worksheetRelType) && !r.external {
-					b.sheets = append(b.sheets, sheet{name: s.get("name"), path: resolve(b.wbPath, r.target)})
-				}
+			r, ok := rels[s.relID()]
+			if !ok {
+				continue
+			}
+			// Each sheet has a part of its own; a part listed again is not another sheet.
+			if name := resolve(b.wbPath, r.target); !listed[name] {
+				listed[name] = true
+				b.sheets = append(b.sheets, sheet{name: s.get("name"), path: name})
 			}
 		}
 	}
@@ -80,7 +92,12 @@ func load(data []byte) (*book, error) {
 		} else {
 			for _, n := range root.kids("person") {
 				if id := n.get("id"); id != "" {
-					b.persons = append(b.persons, person{id: id, name: n.get("displayName"), userID: n.get("userId"), provider: n.get("providerId")})
+					pr := person{id: id, name: n.get("displayName"), userID: n.get("userId"), provider: n.get("providerId")}
+					b.persons = append(b.persons, pr)
+					if key := strings.ToLower(id); b.authors[key] == [2]string{} {
+						authorID, name := authorOf(pr)
+						b.authors[key] = [2]string{authorID, name}
+					}
 				}
 			}
 		}
@@ -88,21 +105,16 @@ func load(data []byte) (*book, error) {
 	return b, nil
 }
 
-func (b *book) personByID(id string) *person {
-	for i := range b.persons {
-		if strings.EqualFold(b.persons[i].id, id) {
-			return &b.persons[i]
-		}
-	}
-	return nil
-}
-
 // author is the panel's id and name for a comment's person, as the browser reads them.
 func (b *book) author(personID string) (string, string) {
-	pr := b.personByID(personID)
-	if pr == nil {
-		return officecomments.PersonID("", "", unknownAuthor), unknownAuthor
+	if a, ok := b.authors[strings.ToLower(personID)]; ok {
+		return a[0], a[1]
 	}
+	return officecomments.PersonID("", "", unknownAuthor), unknownAuthor
+}
+
+// authorOf is author for a person of the file.
+func authorOf(pr person) (string, string) {
 	name := pr.name
 	if name == "" && !(pr.provider == officecomments.WhatIffProvider && pr.userID != "") {
 		name = unknownAuthor

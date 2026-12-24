@@ -136,7 +136,7 @@ func commentedParts() []part {
 
 func itoa(n uint32) string { return strconv.FormatUint(uint64(n), 10) }
 
-func build(t *testing.T, parts []part) []byte {
+func build(t testing.TB, parts []part) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -156,7 +156,7 @@ func build(t *testing.T, parts []part) []byte {
 }
 
 // entries are a package's parts by name, and their names in order.
-func entries(t *testing.T, data []byte) (map[string]string, []string) {
+func entries(t testing.TB, data []byte) (map[string]string, []string) {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

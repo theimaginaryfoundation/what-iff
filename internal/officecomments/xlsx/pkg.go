@@ -238,15 +238,11 @@ func relTarget(from, to string) string {
 func (p *pkg) addRel(part, typ, target string) string {
 	rels := p.rels(part)
 	n := len(rels) + 1
-	used := func(id string) bool {
-		for _, r := range rels {
-			if r.id == id {
-				return true
-			}
-		}
-		return false
+	used := map[string]bool{}
+	for _, r := range rels {
+		used[r.id] = true
 	}
-	for used(fmt.Sprintf("rId%d", n)) {
+	for used[fmt.Sprintf("rId%d", n)] {
 		n++
 	}
 	id := fmt.Sprintf("rId%d", n)

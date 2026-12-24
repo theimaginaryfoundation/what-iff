@@ -81,6 +81,19 @@ func (n *node) all(space, local string) []*node {
 	return out
 }
 
+// topmost is all without the elements inside another with the name.
+func (n *node) topmost(space, local string) []*node {
+	var out []*node
+	n.walk(func(x *node) bool {
+		if x != n && x.is(space, local) {
+			out = append(out, x)
+			return false
+		}
+		return true
+	}, nil)
+	return out
+}
+
 // within reports whether n has an ancestor with the name.
 func (n *node) within(space, local string) bool {
 	for p := n.parent; p != nil; p = p.parent {
@@ -92,11 +105,14 @@ func (n *node) within(space, local string) bool {
 }
 
 // parseXML reads a part into a tree of its elements with their byte offsets.
-func parseXML(data []byte) (*node, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
+func parseXML(data []byte) (*node, error) { return parseInto(data, &officecomments.Nodes{}) }
+
+// parseInto is parseXML for a part whose tree is kept beside others counted on nodes.
+func parseInto(data []byte, nodes *officecomments.Nodes) (*node, error) {
+	dec := officecomments.NewDecoder(data)
 	doc := &node{}
 	cur := doc
-	depth := 0
+	texts := [][]byte{nil} // the text so far of each open element
 	for {
 		off := int(dec.InputOffset())
 		tok, err := dec.Token()
@@ -109,18 +125,20 @@ func parseXML(data []byte) (*node, error) {
 		end := int(dec.InputOffset())
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if depth++; depth > officecomments.MaxXMLDepth {
-				return nil, officecomments.ErrTooLarge
+			if err := nodes.Keep(len(t.Attr)); err != nil {
+				return nil, err
 			}
 			n := &node{space: t.Name.Space, local: t.Name.Local, attrs: t.Attr, parent: cur, start: off, startEnd: end}
 			cur.children = append(cur.children, n)
 			cur = n
+			texts = append(texts, nil)
 		case xml.EndElement:
-			depth--
+			cur.text = string(texts[len(texts)-1])
+			texts = texts[:len(texts)-1]
 			cur.endStart, cur.end = off, end
 			cur = cur.parent
 		case xml.CharData:
-			cur.text += string(t)
+			texts[len(texts)-1] = append(texts[len(texts)-1], t...)
 		}
 	}
 	if len(doc.children) == 0 {

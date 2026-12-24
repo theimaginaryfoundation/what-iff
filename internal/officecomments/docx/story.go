@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/officecomments"
 )
 
 // story is a part with text comments can be in: the body, a header or a footer.
@@ -16,12 +18,18 @@ type story struct {
 
 // stories are the main document and the headers and footers it relates to, in that order.
 func (c *comments) stories() ([]*story, error) {
+	nodes := &officecomments.Nodes{} // their trees are all kept
+	opened := map[string]bool{}
 	open := func(part, kind string) (*story, error) {
+		if opened[part] {
+			return nil, nil // two sections can share a header
+		}
+		opened[part] = true
 		data, err := c.p.read(part)
 		if err != nil || data == nil {
 			return nil, err
 		}
-		root, err := parseXML(data)
+		root, err := parseInto(data, nodes)
 		if err != nil {
 			return nil, fmt.Errorf("docx: read %s: %w", part, err)
 		}
