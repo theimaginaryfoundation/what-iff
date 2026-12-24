@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -834,9 +833,8 @@ func (a *Agent) HandleUserMessage(ctx context.Context, request models.ChatMessag
 // (HandleUserMessage) and a retry (RetryUserChatMessage): it runs turn under job telemetry and
 // logs how it ended, where action ("processing", "retry") names the path in the log messages.
 // An unrecovered panic in any goroutine takes down the whole process (and so the pod), so it
-// recovers here and fails just that job instead — e.g. a post-inference checkpoint summary that
-// a provider rejects must not crash every other in-flight chat. The recover is registered after
-// cancel/unregister so it runs first (LIFO) and UpdateJobStatus still sees a live runCtx.
+// recovers here and ends just that job instead — e.g. a post-inference checkpoint summary that
+// a provider rejects must not crash every other in-flight chat.
 func (a *Agent) runAsyncChatMessageJob(runCtx context.Context, cancel context.CancelFunc, job *models.Job, chatMessageID uuid.UUID, action string, turn func() error) {
 	defer cancel()
 	defer a.unregisterRunningJobCancel(job.ID)
@@ -861,20 +859,12 @@ func (a *Agent) runAsyncChatMessageJob(runCtx context.Context, cancel context.Ca
 
 // recoverAsyncMessageJob is the deferred panic guard for async chat-message processing.
 // A panic in the background goroutine would otherwise crash the whole process (the pod);
-// here it is contained to the single job, which is marked failed and logged with its stack.
-// Failing to record the failed status is itself logged and swallowed — recovery must never
-// re-panic. runCtx must still be live (call before its cancel runs).
+// here it is contained to the single job, ended by endPanickedTurn, and logged with its stack.
+// Failing to end the job is itself logged and swallowed — recovery must never re-panic.
 func (a *Agent) recoverAsyncMessageJob(runCtx context.Context, userID, jobID, chatMessageID uuid.UUID) {
 	recovered := recover()
 	if recovered == nil {
 		return
-	}
-	panicMessage := fmt.Sprintf("panic: %v", recovered)
-	if _, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, panicMessage); failErr != nil {
-		a.logger.Error("failed to mark async agent message job failed after panic",
-			zap.String("job_id", jobID.String()),
-			zap.Error(failErr),
-		)
 	}
 	a.logger.Error("panic recovered in async agent message processing",
 		zap.String("job_id", jobID.String()),
@@ -882,6 +872,37 @@ func (a *Agent) recoverAsyncMessageJob(runCtx context.Context, userID, jobID, ch
 		zap.Any("panic", recovered),
 		zap.ByteString("stack_trace", debug.Stack()),
 	)
+	if err := a.endPanickedTurn(runCtx, userID, jobID, chatMessageID); err != nil {
+		a.logger.Error("failed to end async agent message job after panic",
+			zap.String("job_id", jobID.String()),
+			zap.Error(err),
+		)
+	}
+}
+
+// endPanickedTurn ends the job of a chat turn that panicked. A turn whose reply was already saved is
+// complete: the panic was in the work after it. Any other is failed like an ordinary failure: what
+// it streamed is kept as a partial reply, and the user message is flagged so the thread offers a
+// retry. The turn may have ended the job on its way out (finishAbandonedTurnJob), so the row decides.
+func (a *Agent) endPanickedTurn(ctx context.Context, userID, jobID, chatMessageID uuid.UUID) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
+	defer cancel()
+	if _, err := a.ds.FinishTurnJobIfActive(ctx, userID, jobID, false, turnBrokeOffMessage); err != nil {
+		return err
+	}
+	job, err := a.ds.GetJob(ctx, userID, jobID)
+	if err != nil {
+		return err
+	}
+	if job.Status != models.JobStatusFailed || job.ResultID != nil || job.Error != turnBrokeOffMessage {
+		return nil
+	}
+	msg, err := a.ds.GetChatMessage(ctx, userID, chatMessageID)
+	if err != nil {
+		return err
+	}
+	a.setJobStatusFailedWithPartial(ctx, job, msg, nil, errors.New(turnBrokeOffMessage))
+	return nil
 }
 
 // RetryUserChatMessage enqueues another chat_message job for an existing user turn.
@@ -923,7 +944,15 @@ func (a *Agent) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid
 	if err := a.moderateSavedUserMessage(detachedCtx, userID, msg, ModerationPathRetry); err != nil {
 		return nil, err
 	}
-	return a.rerunUserMessage(detachedCtx, userID, msg, "retry")
+	// Checked again as the run is created: another retry may have started one since.
+	run, created, err := a.ds.RetryTurn(detachedCtx, userID, messageID, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create job: %w", err)
+	}
+	if !created {
+		return &models.ChatMessageResponse{ID: messageID, JobID: run.ID.String(), Type: JobTypeChatMessage}, nil
+	}
+	return a.startUserMessageRun(detachedCtx, userID, run, msg, "retry"), nil
 }
 
 // detachTurnContext detaches a turn started from a request from the request's cancellation: the
@@ -938,25 +967,6 @@ func detachTurnContext(ctx context.Context) (context.Context, uuid.UUID, error) 
 	detachedCtx = metering.WithTurnSource(detachedCtx, turnSource)
 	userID, _ := middleware.GetUserIDFromContext(detachedCtx)
 	return detachedCtx, userID, nil
-}
-
-// rerunUserMessage starts another chat_message job answering the saved user message msg (a
-// retry), on detachedCtx (detachTurnContext). action names the path in the job's logs.
-func (a *Agent) rerunUserMessage(detachedCtx context.Context, userID uuid.UUID, msg *models.ChatMessage, action string) (*models.ChatMessageResponse, error) {
-	if err := a.ds.SetChatMessageLastError(detachedCtx, userID, msg.ID, nil, ""); err != nil {
-		a.logger.Warn("failed to clear last_error_message before "+action, zap.Error(err))
-	}
-
-	newJob, err := a.ds.CreateJob(detachedCtx, userID, models.Job{
-		JobType:     JobTypeChatMessage,
-		Reference:   msg.ID.String(),
-		Status:      models.JobStatusPending,
-		DraftDeltas: []string{},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create job: %w", err)
-	}
-	return a.startUserMessageRun(detachedCtx, userID, newJob, msg, action), nil
 }
 
 // startUserMessageRun starts newJob, a chat_message job just created for the saved user message
@@ -1052,9 +1062,15 @@ type chatContext struct {
 	// callsReported says calls is the complete per-call usage of the turn so far (the adapter
 	// reports it); metering.Usage.CallsReported.
 	callsReported bool
-	// callInFlight is set while an Advanced run's model call is running, so a Stop's usage record
+	// callInFlight is set while a model call is running or was cut short, so a Stop's usage record
 	// estimates that one call and nothing when Stop lands between calls.
 	callInFlight bool
+	// compactedAt is how many calls an Advanced run had made when it last replaced its context with a
+	// work log (0 when it has not); see minNextCallInput.
+	compactedAt int
+	// textBeforeCall is the text a stopped or failed Standard turn streamed in the calls that
+	// finished: what is left of its partial reply is what the call cut short wrote.
+	textBeforeCall string
 	// modelReasoningSupport is the model row's reasoning support (models.Model.ReasoningSupport,
 	// which honours an admin override); "" derives it from the provider and name.
 	modelReasoningSupport models.ReasoningSupport
@@ -1194,8 +1210,7 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	// Update job status to processing
 	if err := a.updateJobStatus(ctx, chatJob, models.JobStatusProcessing); err != nil {
 		a.logger.Error("failed to update job status", zap.Error(err))
-		a.setJobStatusFailed(ctx, chatJob, err)
-		return nil, err
+		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
 	}
 	// Defensive reset: guarantee each turn starts from a clean streaming buffer,
 	// even if any previous run left residual draft chunks.
@@ -1213,16 +1228,14 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	if err := a.moderateRunInput(ctx, chatJob, chatMessage); err != nil {
 		a.logger.Info("moderation refused the run's message",
 			zap.String("job_id", chatJob.ID.String()), zap.Error(err))
-		a.setJobStatusFailed(ctx, chatJob, err)
-		return nil, err
+		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
 	}
 
 	// Turn gate: wait until earlier turns in this chat have finished, so this one builds its context
 	// on their replies and never races their writes to shared chat/personality state (#254).
 	releaseTurn, err := a.awaitUserChatTurn(ctx, chatJob, chatMessage.ChatID)
 	if err != nil {
-		a.failChatTurnWait(ctx, chatJob, err)
-		return nil, err
+		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
 	}
 	defer releaseTurn()
 
@@ -1235,8 +1248,7 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	chatCtx, err := a.prepareUserTurnContext(ctx, chatJob.UserID, chatMessage, a.newMemoryLoadProgress(chatJob))
 	if err != nil {
 		a.logger.Error("failed to prepare chat context", zap.Error(err))
-		a.setJobStatusFailed(ctx, chatJob, err)
-		return nil, err
+		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
 	}
 	chatCtx.promptJob = interactivePromptJob(ctx, chatJob, chatCtx)
 	// Resolve active mood and load mood-driven rituals before determining action type
@@ -1263,12 +1275,15 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	// The check is fuzzy by design (see metering.Meter.Check); the meter's atomic
 	// quota consumption at Record time is the precise enforcer.
 	qd := a.meter.Check(ctx, chatJob.UserID, chatCtx.modelSubscriptionTier, turnActionType)
+	if err := ctx.Err(); err != nil {
+		// Stopped while the context was being prepared: a meter that could not read is no refusal.
+		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
+	}
 	if !qd.Allowed {
 		quotaErr := a.quotaExceeded(ctx, chatJob.UserID)
 		a.logger.Warn("quota check failed, rejecting message", zap.String("user_id", chatJob.UserID.String()))
 		a.recordQuotaRejection(ctx)
-		a.setJobStatusFailed(ctx, chatJob, quotaErr)
-		return nil, quotaErr
+		return nil, a.endTurnBeforeReply(ctx, chatJob, quotaErr)
 	}
 	chatCtx.meterDecision = qd
 	chatCtx.turnID = chatJob.ID.String()
@@ -1284,8 +1299,7 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	doneBuildContext()
 	if err != nil {
 		a.logger.Error("failed to build model context", zap.Error(err))
-		a.setJobStatusFailed(ctx, chatJob, err)
-		return nil, fmt.Errorf("failed to build model context: %w", err)
+		return nil, fmt.Errorf("failed to build model context: %w", a.endTurnBeforeReply(ctx, chatJob, err))
 	}
 
 	agentMessage, result, err := a.generateAssistantForMessage(ctx, chatJob.UserID, chatJob, chatMessage, chatCtx, modelContext)
@@ -1297,9 +1311,11 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		}
 	}
 	if err != nil {
+		// The turn's own context may have ended with it; its values (the turn's source) still apply.
+		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
+		defer cancel()
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			persistCtx, cancel := context.WithTimeout(context.Background(), jobTerminalPersistTimeout)
-			defer cancel()
+			a.noteTurnFilesInDraft(persistCtx, chatJob, chatCtx)
 			resultID, cerr := a.setJobStatusCancelledWithPartial(persistCtx, chatJob, chatMessage, chatCtx)
 			if cerr != nil {
 				a.logger.Error("failed to persist cancelled chat job state", zap.Error(cerr))
@@ -1307,16 +1323,19 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 				return nil, cerr
 			}
 			a.recordCancelledChatUsage(persistCtx, chatJob, chatMessage, chatCtx, modelContext, qd, err, resultID)
+			a.savePartialTurnFiles(ctx, chatJob.UserID, chatMessage.ChatID, resultID, chatCtx)
 			return nil, context.Canceled
 		}
 		if failsWithoutPartial(err) {
 			// A reply moderation refused is not kept, not even the part that streamed.
 			a.logger.Info("moderation refused the reply", zap.String("job_id", chatJob.ID.String()), zap.Error(err))
-			a.setJobStatusFailed(ctx, chatJob, err)
+			a.setJobStatusFailed(persistCtx, chatJob, err)
 			return nil, err
 		}
 		a.logger.Error("failed to generate assistant response", zap.Error(err))
-		a.setJobStatusFailedWithPartial(ctx, chatJob, chatMessage, chatCtx, err)
+		a.noteTurnFilesInDraft(persistCtx, chatJob, chatCtx)
+		resultID := a.setJobStatusFailedWithPartial(persistCtx, chatJob, chatMessage, chatCtx, err)
+		a.savePartialTurnFiles(ctx, chatJob.UserID, chatMessage.ChatID, resultID, chatCtx)
 		return nil, err
 	}
 	// Persist inference milestone (job → inference_complete, tokens, chat metadata); expression/compaction follow only on success.
@@ -1544,6 +1563,9 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 		chatCtx.setCalls(rep.CallUsage())
 	}
 	if err != nil {
+		a.countTurnWebSearches(chatCtx, adapter, opts, toolCalls)
+		text, roundStart, _ := draftBuffer.liveText()
+		chatCtx.textBeforeCall = text[:roundStart]
 		return nil, nil, fmt.Errorf("%s agent loop failed: %w", opts.provider, err)
 	}
 	if result == nil {
@@ -1560,10 +1582,7 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 // finishGeneration is runGeneration after the loop, shared with the Advanced loop: web-search
 // accounting, tool-call merge and metrics, the empty-turn guard, and the save.
 func (a *Agent) finishGeneration(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, chatCtx *chatContext, adapter provider.AgentAdapter, opts generationOptions, result *provider.GenerateResponse, toolCalls []*models.ToolCall, generatedAttachments []*models.FileAttachment) (*models.ChatMessage, *provider.GenerateResponse, error) {
-	chatCtx.webSearchCount = a.turnWebSearchCount(adapter, toolCalls)
-	if opts.vendorWebSearches != nil && !a.FirstPartyWebSearch() {
-		chatCtx.webSearchCount = opts.vendorWebSearches()
-	}
+	a.countTurnWebSearches(chatCtx, adapter, opts, toolCalls)
 
 	if opts.mergeToolCalls != nil {
 		toolCalls = opts.mergeToolCalls(toolCalls)
@@ -1941,6 +1960,7 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 
 	result, toolCalls, generatedAttachments, err := a.handleAgentLoop(ctx, chatCtx, adapter)
 	if err != nil {
+		a.countTurnWebSearches(chatCtx, adapter, generationOptions{}, toolCalls)
 		return nil, nil, fmt.Errorf("local model agent loop failed: %w", err)
 	}
 	if result == nil {
@@ -3175,98 +3195,9 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		return nil, fmt.Errorf("failed to create chat message: %w", err)
 	}
 
-	// Persist any tool-generated attachments, attaching them to this message.
-	persistAttempts := 0
-	persistSuccesses := 0
-	var persistFirstErr error
-	shownForContext := map[uuid.UUID]bool{}
-	for _, a0 := range generatedAttachments {
-		if a0 == nil {
-			continue
-		}
-		if a0.ContextOnly {
-			a.linkContextAttachment(ctx, userID, agentMessage.ID, a0, shownForContext)
-			continue
-		}
-		content := strings.TrimSpace(a0.FileContent)
-		if content == "" {
-			a.logger.Warn("skipping empty tool-generated attachment",
-				zap.String("chat_message_id", agentMessage.ID.String()),
-			)
-			continue
-		}
-		name := strings.TrimSpace(a0.Name)
-		if name == "" {
-			name = fmt.Sprintf("image_%s.png", uuid.NewString())
-		}
-		fileType := strings.TrimSpace(a0.FileType)
-		if fileType == "" {
-			fileType = "image/png"
-		}
-		persistAttempts++
-		created, err := a.ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
-			Name:          name,
-			FileType:      fileType,
-			Folder:        a0.Folder, // already normalized by the tool that set it
-			ChatMessageID: &agentMessage.ID,
-		})
-		if err != nil {
-			if persistFirstErr == nil {
-				persistFirstErr = err
-			}
-			a.logger.Error("failed to persist tool-generated attachment",
-				zap.String("chat_message_id", agentMessage.ID.String()),
-				zap.String("name", name),
-				zap.Error(err),
-			)
-			continue
-		}
-		persistSuccesses++
-
-		rawBytes, decodeErr := base64.StdEncoding.DecodeString(content)
-		if decodeErr != nil || len(rawBytes) == 0 {
-			a.logger.Warn("failed to decode tool-generated attachment content",
-				zap.String("chat_message_id", agentMessage.ID.String()),
-				zap.String("attachment_id", created.ID.String()),
-				zap.String("name", name),
-				zap.Error(decodeErr),
-			)
-			continue
-		}
-
-		var s3Key string
-		if strings.HasPrefix(fileType, models.ImageMIMEPrefix) {
-			// Every tool image (generate_image, MCP tools, …) is stored as a compact PNG
-			// when it is one (ADR 0x047 §9). The thumbnail the tool made is kept: it was
-			// what the model saw, and looks the same.
-			if fileType == "image/png" {
-				rawBytes = imageutil.CompactPNGForStorage(rawBytes)
-			}
-			// Keep generated images on the canonical gallery path (full-size + thumb).
-			imageutil.UploadBytesToGalleryPath(ctx, a.fileStore, a.logger, userID, created.ID, name, fileType, rawBytes, a0.Thumbnail)
-			s3Key = storage.FileKeyForImage(userID, created.ID, name)
-		} else {
-			chatIDRef := agentMessage.ChatID
-			s3Key = storage.FileKeyForAttachment(userID, created.ID, name, fileType, &chatIDRef, nil)
-			if uploadErr := a.fileStore.UploadFile(ctx, s3Key, rawBytes, fileType); uploadErr != nil {
-				a.logger.Error("failed to upload tool-generated attachment",
-					zap.String("chat_message_id", agentMessage.ID.String()),
-					zap.String("attachment_id", created.ID.String()),
-					zap.String("name", name),
-					zap.String("s3_key", s3Key),
-					zap.Error(uploadErr),
-				)
-				continue
-			}
-		}
-
-		if err := a.ds.SetFileAttachmentS3Key(ctx, userID, created.ID, s3Key); err != nil {
-			a.logger.Warn("failed to persist attachment s3_key after tool-generated attachment save",
-				zap.String("attachment_id", created.ID.String()),
-				zap.String("s3_key", s3Key),
-				zap.Error(err))
-		}
-	}
+	// The reply is in the thread from here on, so its files are saved even if the turn is stopped.
+	ctx = context.WithoutCancel(ctx)
+	a.saveTurnFiles(ctx, userID, agentMessage, generatedAttachments)
 
 	// Reload message so returned model includes attachments created post-save.
 	if refreshed, err := a.ds.GetChatMessage(ctx, userID, agentMessage.ID); err == nil && refreshed != nil {
@@ -3278,10 +3209,6 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		)
 	}
 
-	// Surface complete attachment failure so callers can react (e.g., mark job failed / retry).
-	if persistAttempts > 0 && persistSuccesses == 0 {
-		return agentMessage, fmt.Errorf("failed to persist all tool-generated attachments: %w", persistFirstErr)
-	}
 	return agentMessage, nil
 }
 
@@ -3810,28 +3737,29 @@ func checkpointWindowStartAfter(userSentAt, replySentAt time.Time, firstOther *t
 
 // setJobStatusFailedWithPartial preserves already-streamed text before marking a chat turn
 // failed. The user message keeps the failure banner; the partial assistant message remains
-// readable rather than disappearing with the draft buffer.
+// readable rather than disappearing with the draft buffer. It returns the partial's id, or nil
+// when there was nothing to keep.
 func (a *Agent) setJobStatusFailedWithPartial(
 	ctx context.Context,
 	chatJob *models.Job,
 	userMessage *models.ChatMessage,
 	chatCtx *chatContext,
 	cause error,
-) {
+) *uuid.UUID {
 	if chatJob == nil {
 		a.logger.Error("cannot persist failed chat job with partial response: job is nil", zap.Error(cause))
-		return
+		return nil
 	}
 	if cause == nil {
 		a.logger.Error("cannot persist failed chat job with partial response: cause is nil",
 			zap.String("job_id", chatJob.ID.String()))
-		return
+		return nil
 	}
 	if userMessage == nil {
 		a.logger.Warn("cannot preserve streamed response without the triggering user message",
 			zap.String("job_id", chatJob.ID.String()))
 		a.setJobStatusFailed(ctx, chatJob, cause)
-		return
+		return nil
 	}
 
 	generationModel := ""
@@ -3845,7 +3773,7 @@ func (a *Agent) setJobStatusFailedWithPartial(
 		}
 	}
 	failureMessage := strings.TrimSpace(providerkeys.FailureText(cause))
-	updated, _, err := a.ds.FinalizeFailedChatJobWithPartial(
+	updated, resultID, err := a.ds.FinalizeFailedChatJobWithPartial(
 		ctx,
 		chatJob.UserID,
 		chatJob.ID,
@@ -3859,15 +3787,16 @@ func (a *Agent) setJobStatusFailedWithPartial(
 	if err != nil {
 		a.logger.Error("failed to persist failed chat job with partial response", zap.Error(err))
 		a.setJobStatusFailed(ctx, chatJob, cause)
-		return
+		return nil
 	}
 	*chatJob = *updated
 	if failureMessage == "" {
-		return
+		return resultID
 	}
 	if err := a.ds.SetChatMessageLastError(ctx, chatJob.UserID, userMessage.ID, &failureMessage, failureCode(cause)); err != nil {
 		a.logger.Warn("failed to set user message last_error_message for failed job", zap.Error(err))
 	}
+	return resultID
 }
 
 func (a *Agent) setJobStatusFailed(ctx context.Context, chatJob *models.Job, cause error) {
@@ -3959,6 +3888,31 @@ func estimateOpenAICancelUsage(modelContext *provider.ModelContext, partialOutpu
 	return inputEstimate, outputEstimate, true
 }
 
+const (
+	// cancelUsageLocalEstimate is the token_source of a stopped call whose tokens are counted here,
+	// because the provider reported none.
+	cancelUsageLocalEstimate = "openai_local_estimate"
+	// cancelUsageEarlierCall is the token_source of a stopped call whose input is taken from an
+	// earlier call of the turn (minNextCallInput).
+	cancelUsageEarlierCall = "earlier_call_input"
+)
+
+// minNextCallInput is the least input the turn's next model call can have: every call sends the
+// input of the one before it again, with what has happened since. The first call after an Advanced
+// run compacted its context starts from the turn's original context instead, which is what the
+// turn's first call sent. 0 when no call has finished.
+func (c *chatContext) minNextCallInput() int64 {
+	n := len(c.calls)
+	switch {
+	case n == 0:
+		return 0
+	case n == c.compactedAt:
+		return c.calls[0].InputTokens
+	default:
+		return c.calls[n-1].InputTokens
+	}
+}
+
 func cancelledInputTokensForBilling(
 	err error,
 	chatCtx *chatContext,
@@ -3973,7 +3927,7 @@ func cancelledInputTokensForBilling(
 	}
 	if chatCtx != nil && !models.IsAnthropicModel(chatCtx.modelProvider, chatCtx.model) {
 		if in, out, estimated := estimateOpenAICancelUsage(modelContext, partialOutputText, counter); estimated {
-			return in, "openai_local_estimate", out, true, false
+			return in, cancelUsageLocalEstimate, out, true, false
 		}
 	}
 	if ok && usage.Source != "" {
@@ -4007,7 +3961,10 @@ func (a *Agent) recordCancelledChatUsage(
 				zap.Error(err))
 		} else {
 			partialMsg = msg
-			partialText = msg.Message
+			if msg.Message != partialTurnFilesMessage && msg.Message != datastore.PartialAgentRunMessage {
+				// Those two are the app's words, not output of the model.
+				partialText = msg.Message
+			}
 		}
 	}
 	inputTokens, tokenSource, outputTokens, outputKnown, providerUsageAvailable := cancelledInputTokensForBilling(
@@ -4017,6 +3974,12 @@ func (a *Agent) recordCancelledChatUsage(
 		partialText,
 		a.tokenCounter,
 	)
+	outputEstimated := tokenSource == cancelUsageLocalEstimate
+	if least := chatCtx.minNextCallInput(); chatCtx.callInFlight && !providerUsageAvailable && inputTokens < least {
+		// The estimate counts only the turn's original context, without tool schemas and results,
+		// and some providers have none at all.
+		inputTokens, tokenSource = least, cancelUsageEarlierCall
+	}
 	metadata := map[string]interface{}{
 		"cancelled":                true,
 		"token_source":             tokenSource,
@@ -4033,24 +3996,36 @@ func (a *Agent) recordCancelledChatUsage(
 		Model:      chatCtx.model,
 		ChatID:     userMessage.ChatID.String(),
 		Tokens:     inputTokens,
+		Source:     metering.TurnSourceFromContext(ctx),
 		OwnKey:     a.ownKey(chatCtx.connection),
 		Metadata:   metadata,
 	})
-	if chatCtx.turnSettings.Advanced() {
-		// An Advanced run is metered call by call (its steps are already recorded): add the one
-		// call Stop cut short, when there was one, as an estimate; nothing when Stop landed
-		// between calls.
+	if chatCtx.callInFlight {
+		// Adapters report only the calls that finished: add the one Stop cut short as an estimate.
+		// There is none when Stop landed between calls.
 		u.Tokens = inputTokens
-		if chatCtx.callInFlight {
+		if chatCtx.callsReported {
 			call := metering.CallUsage{Model: chatCtx.model, InputTokens: inputTokens}
 			if outputKnown {
 				call.OutputTokens = outputTokens
+			}
+			if outputEstimated {
+				// Estimated from the whole partial: leave out what the finished calls wrote.
+				if n, err := a.tokenCounter.CountTokens(chatCtx.textBeforeCall); err == nil {
+					call.OutputTokens = max(0, call.OutputTokens-int64(n))
+				}
 			}
 			u.Calls = append(u.Calls, call)
 			metadata["in_flight_call_estimated"] = true
 		}
 	}
 	a.meter.Record(ctx, qd, u)
+	if !chatCtx.turnSettings.Advanced() {
+		// An Advanced run's web searches were metered as it ended (settleUnfinishedAdvancedRun).
+		if usage, ok := a.webSearchUsage(chatJob.UserID, userMessage.ChatID, chatCtx, recordAction); ok {
+			a.meter.Record(ctx, qd, usage)
+		}
+	}
 	if partialMsg == nil || !outputKnown {
 		return
 	}

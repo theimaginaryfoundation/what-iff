@@ -3,6 +3,7 @@ package imageutil
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -198,13 +199,47 @@ func TestUploadBytesToGalleryPathUsesTheGivenThumbnail(t *testing.T) {
 	thumbKey := storage.FileKeyForImageThumbnail(userID, attID)
 
 	store := &recordingStore{files: map[string][]byte{}}
-	UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), []byte("premade"))
+	require.NoError(t, UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), []byte("premade")))
 	require.Equal(t, []byte("premade"), store.files[thumbKey])
 	require.Equal(t, pic.Bytes(), store.files[storage.FileKeyForImage(userID, attID, "a.png")])
 
 	store = &recordingStore{files: map[string][]byte{}}
-	UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), nil)
+	require.NoError(t, UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), nil))
 	_, format, err := image.Decode(bytes.NewReader(store.files[thumbKey]))
 	require.NoError(t, err)
 	require.Equal(t, "jpeg", format)
+}
+
+// The full-size image is what the attachment is; losing it is an error, losing the thumbnail is not.
+func TestUploadBytesToGalleryPathReportsOnlyTheFullSizeFailure(t *testing.T) {
+	t.Parallel()
+
+	userID, attID := uuid.New(), uuid.New()
+	fullKey, thumbKey := storage.FileKeyForImage(userID, attID, "a.png"), storage.FileKeyForImageThumbnail(userID, attID)
+	upload := func(failKey string) (*failingStore, error) {
+		store := &failingStore{recordingStore: recordingStore{files: map[string][]byte{}}, failKey: failKey}
+		return store, UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", []byte("image"), []byte("thumb"))
+	}
+
+	store, err := upload(fullKey)
+	require.ErrorIs(t, err, errUpload)
+	require.Empty(t, store.files)
+
+	store, err = upload(thumbKey)
+	require.NoError(t, err)
+	require.Contains(t, store.files, fullKey)
+}
+
+var errUpload = errors.New("upload failed")
+
+type failingStore struct {
+	recordingStore
+	failKey string
+}
+
+func (s *failingStore) UploadFile(ctx context.Context, key string, content []byte, contentType string) error {
+	if key == s.failKey {
+		return errUpload
+	}
+	return s.recordingStore.UploadFile(ctx, key, content, contentType)
 }

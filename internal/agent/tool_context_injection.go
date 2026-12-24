@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
@@ -25,7 +26,7 @@ const (
 // turn is treated as one turn old (age 1) relative to the turn being built.
 //
 // Selection walks newest→oldest so that when the total character budget is exhausted
-// the oldest results are evicted first. The returned slice is in chronological
+// the oldest results are evicted first, within a turn too. The returned slice is in chronological
 // (oldest→newest) order — the same order the turns appear in history.
 func selectPersistedToolResults(assistantTurns []*models.ChatMessage) []string {
 	total := len(assistantTurns)
@@ -42,7 +43,9 @@ func selectPersistedToolResults(assistantTurns []*models.ChatMessage) []string {
 			continue
 		}
 		age := total - i // newest turn == 1
-		for _, tc := range msg.ToolCalls {
+		calls := slices.DeleteFunc(slices.Clone(msg.ToolCalls), func(tc *models.ToolCall) bool { return tc == nil })
+		slices.SortStableFunc(calls, compareToolCallOrder)
+		for _, tc := range slices.Backward(calls) {
 			formatted, ok := formatPersistedToolResult(tc, age)
 			if !ok {
 				continue

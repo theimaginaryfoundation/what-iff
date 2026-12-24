@@ -291,7 +291,7 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 			skipPostAttachments: true,
 			beforeCall:          func() error { return r.beforeCall(ctx) },
 			onToolCalls:         r.onToolCalls,
-			afterCall:           r.syncUsage,
+			afterCall:           r.afterCall,
 		})
 		r.syncUsage()
 		r.toolCalls = append(r.toolCalls, calls...)
@@ -434,7 +434,7 @@ func (r *advancedRun) finish(ctx context.Context) (*provider.GenerateResponse, e
 			return nil, err
 		}
 		final, err := r.adapter.ForceFinalResponse(ctx)
-		r.syncUsage()
+		r.afterCall(err)
 		if err != nil {
 			return nil, fmt.Errorf("failed to force final response: %w", err)
 		}
@@ -451,7 +451,7 @@ func (r *advancedRun) finish(ctx context.Context) (*provider.GenerateResponse, e
 		return nil, err
 	}
 	res, uses, err := r.adapter.Call(ctx)
-	r.syncUsage()
+	r.afterCall(err)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
@@ -562,9 +562,15 @@ func (r *advancedRun) quotaStop(workSinceAnswer bool) *provider.GenerateResponse
 	return &provider.GenerateResponse{Text: advancedQuotaStopMessage, CreatedAt: time.Now().Unix()}
 }
 
+// afterCall runs after every model call of the run, with its error. A call that failed was cut
+// short, so it stays in flight for a Stop's usage record.
+func (r *advancedRun) afterCall(err error) {
+	r.chatCtx.callInFlight = err != nil
+	r.syncUsage()
+}
+
 // syncUsage refreshes the turn's per-call usage (metering) from every adapter so far.
 func (r *advancedRun) syncUsage() {
-	r.chatCtx.callInFlight = false
 	r.chatCtx.setCalls(r.callUsage())
 }
 
@@ -654,6 +660,7 @@ func (r *advancedRun) compact(ctx context.Context, step int) error {
 		r.hooks.configure(next)
 	}
 	r.adapter = next
+	r.chatCtx.compactedAt = len(r.retiredUsage)
 	r.compactions++
 	r.a.logger.Info("advanced loop compacted its context", zap.Int("step", step), zap.Int("tool_calls", len(r.toolCalls)))
 	return nil

@@ -16,6 +16,7 @@ A write that links a row to an id from a request checks first that the id is the
     Times are stored in UTC so the due and claim comparisons also hold on SQLite.
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
+    The claims and the read of their messages share one transaction, so a failed claim leaves every follow-up queued.
   - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.
   - Chat & messages: `chat.go`, `chatmessage.go`, `chat_checkpoint_claim.go` (one checkpoint at a time per chat), `chatexport.go`.
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
@@ -136,6 +137,9 @@ A write that links a row to an id from a request checks first that the id is the
     `CheckUserCanUseModel` runs the same check outside a write (read-only transaction), for a caller that names a model without storing it (a turn's `TurnOptions.ModelID`).
   - Safety violations: `safety_violation_event.go`.
   - Tool call persistence: `toolcall.go`.
+    Tools return whatever text they like, so `setToolCallFields` cleans it for Postgres (`dbtext.go`: NUL characters, invalid UTF-8) on every save.
+    A message's calls get increasing `created_at` values, so that column gives the order they were made in.
+    When a message's tool calls cannot be saved, `CreateChatMessage` saves the message without them.
 - **`CheckUserPassword`** reports whether a password is the account's current one (false for identity-provider accounts); it backs `reauth`'s default confirmation.
 - **`errors.go`:** Sentinel errors for handlers and agent.
 - **DB metrics** (`dbmetrics.go`): **`InstrumentEntClient`** adds an ent interceptor and hook that record `db.client.operation.duration` for every query and mutation, with `db.collection.name` = snake_case entity (`chat_message`) and `db.operation.name` = `query`/`create`/`update`/`delete`.
@@ -195,6 +199,7 @@ A write that links a row to an id from a request checks first that the id is the
   `GetChatMessage` by id still returns a superseded message.
   `SupersedeTurn` and `RegenerateTurn` act on the latest turn only (`ErrTurnNotLatest`), and settle by run: a turn's runs are its turn jobs (`chat_message`, and `agent_job_run` on the sync path) whose reference is the user message, and its replies are the `result_id`s those runs recorded (only a turn with no run, imported history, falls back to the assistant messages after it, except a scheduled run's).
   Both, and `SettleTurnReply`, lock the user message row first (`lockRowForUpdate`; no clause on SQLite), so per turn they run one at a time: `RegenerateTurn` re-checks there that no run is unfinished (`ErrTurnRunning`) and creates the new run's job in the same transaction; `SupersedeTurn` returns the turn's unfinished runs for the caller to stop.
+  `RetryTurn` creates a retry's run the same way, but returns the unfinished run when there is one.
   `SettleTurnReply` (and `finalizeChatJobWithPartial`, which takes the lock before it writes the chat row) supersedes a reply whose turn was taken back or whose run is no longer the turn's newest, records it on its run otherwise, and links `superseded_by` from the replies a regenerate replaced.
   Both clear `chat.response_id`.
   The bookmark lists (`ListChatMessageBookmarks`, `ListChatMessageBookmarksPage`) leave superseded messages out too.
@@ -204,7 +209,7 @@ A write that links a row to an id from a request checks first that the id is the
   ent NotFound from `First`/`Only` is produced after the query returns, so an empty result is a successful `query`; NotFound from `UpdateOne`/`DeleteOne` is `error.type=not_found`, and constraint violations are `client_error`.
 - **Job metrics:** `CreateJob` counts `whatiff.jobs.enqueued` by `job_type`.
   Status writers (`UpdateJob`, `UpdateJobStatus`, `SetJobResult`, the partial-response finalizers and `MarkChatJobCancelled`) record `whatiff.job.age_at_status` (time since creation) by `job_type` and `status`, only when the status actually changes, so a repeated write of the same status never counts twice.
-  To tell, the writers read the prior status in place of the old existence check (no extra round trip); `MarkChatJobCancelled` does one extra `created_at` read only when it cancelled something.
+  To tell, the writers read the prior status in place of the old existence check (no extra round trip); `MarkChatJobCancelled` does one extra read (type and `created_at`) only when it cancelled something.
   The startup bulk `FailInterruptedJobs` is not recorded.
 - **Job backlog gauges:** `job_backlog.go`'s `JobBacklog` groups unfinished jobs by type and status (one grouped count on the indexed `status` column, plus one oldest-row read per group), and `RegisterJobBacklogGauges` samples it into `whatiff.jobs.backlog` and `whatiff.jobs.oldest_age` once per metrics export.
   Every API instance reports the same database-wide values, so dashboards take the max across instances, not the sum.
@@ -237,7 +242,9 @@ A write that links a row to an id from a request checks first that the id is the
   Only when none is found does it scan post-inference turns, newest first, so ones a dead worker left behind age out of the scan rather than crowding out the turn that just replied.
   `job_test.go` (`TestFindActiveTurnJobForChat`, `TestFindActiveTurnJobForChat_StaleRepliedTurnsAgeOut`, `TestFindActiveTurnJobForChat_SkipsStaleGeneratingTurn`) covers a scheduled run ahead of a queued user turn, the post-inference fallback, stale post-inference turns, a stale generating turn ahead of a live one, other threads and other users.
   They cover every turn job type (`turnJobTypes`: `chat_message` and `agent_job_run`, whose reference is the chat id or a user message id).
-  `MarkChatJobCancelled` only moves a non-terminal turn job to cancelled (clearing both drafts); a terminal job is left alone.
+  `MarkChatJobCancelled` only moves a non-terminal turn job to cancelled; a terminal job is left alone.
+  It keeps the drafts, so a worker on another instance still saves its partial reply as it winds down (the finalizers take a draft off an already-terminal job that has no result yet).
+  Only a job without a write for `TurnJobStaleAfter`, whose worker is taken as dead, loses its streamed text with the cancel.
   `FailInterruptedJobs` also runs for `chat_message` and `agent_job_run` at startup (30m staleness bound), so a turn orphaned by a restart is failed instead of resumed forever.
 - **Per-chat turn order:** `ListPendingTurnJobsForChat` lists a chat's pending and processing turn jobs, oldest first, leaving out the asking job; the agent's turn gate polls it (read-only, no lock).
   The cutoff is the gate's stale bound: crash orphans past `inference_complete` are never reaped at startup, and without it they could fill the row limit and hide a live turn.
