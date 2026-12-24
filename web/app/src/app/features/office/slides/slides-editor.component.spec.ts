@@ -7,7 +7,7 @@ import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { CommentPeopleService } from '../comments/comment-people.service';
 import { COMMENT_SAVER, CommentSaver } from '../../file-workspace/editors/file-editor';
 import { CommentsPanelState } from '../comments/comments-panel-state.service';
-import { TableElement } from '../pptx/deck-model';
+import { ShapeElement, TableElement, plainText } from '../pptx/deck-model';
 import { normalizePackage } from '../pptx/pptx-export';
 import { OoxmlPackage } from '../shared/ooxml';
 import { pptxToDeck } from '../pptx/pptx-import';
@@ -205,6 +205,71 @@ describe('SlidesEditorComponent', () => {
     expect([c.slide().notes, c.slide().elements[0].left]).toEqual(['Notes for one', left + 10]);
     c.undo();
     expect(c.slide().elements[0].left).toBe(left);
+  });
+
+  it('saves what is being typed on Ctrl+S, and leaves the caret where it was', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    document.body.append(el);
+    const saved: Promise<Blob>[] = [];
+    c.saveRequested.subscribe(() => saved.push(c.content()));
+    const press = (target: HTMLElement) => {
+      const event = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    const edit = async (id: string) => {
+      c.onRequestEdit(id);
+      fixture.detectChanges();
+      await vi.waitFor(() => expect(document.activeElement?.getAttribute('contenteditable')).toBe('true'));
+      return document.activeElement as HTMLElement;
+    };
+
+    const title = c.slide().elements[0];
+    const box = await edit(title.id);
+    const text = box.querySelector('span')!.firstChild as Text;
+    text.insertData(5, ' typed');
+    document.getSelection()!.collapse(text, 11);
+    press(box);
+    fixture.detectChanges();
+    expect(plainText((c.slide().elements[0] as ShapeElement).text)).toBe('Title typed one');
+    expect(c.editingId()).toBe(title.id);
+    expect(document.activeElement).toBe(box);
+    const selection = document.getSelection()!;
+    expect(box.contains(selection.focusNode)).toBe(true);
+    expect([selection.focusNode?.textContent, selection.focusOffset]).toEqual(['Title typed one', 11]);
+
+    // Once the edit ends, undo shows the text as it was.
+    box.dispatchEvent(new FocusEvent('blur'));
+    fixture.detectChanges();
+    c.undo();
+    fixture.detectChanges();
+    expect(box.textContent).toBe('Title one');
+    c.redo();
+    fixture.detectChanges();
+    expect(box.textContent).toBe('Title typed one');
+
+    c.notesOpen.set(true);
+    fixture.detectChanges();
+    const notes = el.querySelector<HTMLTextAreaElement>('.slides__notes-input')!;
+    notes.focus();
+    notes.value = 'Notes being typed';
+    press(notes);
+    expect(document.activeElement).toBe(notes);
+
+    c.goTo(1);
+    const table = c.slide().elements.find((e): e is TableElement => e.kind === 'table')!;
+    const cell = await edit(table.id);
+    cell.querySelector('span')!.textContent = 'Typed cell';
+    press(cell);
+
+    const reread = await pptxToDeck(await (await saved[2]).arrayBuffer(), { id: 'x', name: 'x.pptx' }, parse);
+    expect(saved).toHaveLength(3);
+    expect(plainText((reread.deck.slides[0].elements[0] as ShapeElement).text)).toBe('Title typed one');
+    expect(reread.deck.slides[0].notes).toBe('Notes being typed');
+    const cells = reread.deck.slides[1].elements.find((e): e is TableElement => e.kind === 'table')!.rows;
+    expect(plainText(cells[0][0].text)).toBe('Typed cell');
+    el.remove();
   });
 
   it('does not offer to duplicate a table, which a save could not write', async () => {

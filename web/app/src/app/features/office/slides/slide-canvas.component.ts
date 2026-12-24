@@ -52,6 +52,15 @@ export interface ElementGeometry {
   height: number;
 }
 
+/** Text edited in a shape, or in a cell of a table. */
+export interface TextCommit {
+  id: string;
+  paragraphs: Paragraph[];
+  cell?: { row: number; col: number };
+  /** The text is still being typed in. */
+  editing?: boolean;
+}
+
 /**
  * One slide drawn at a scale (ADR 0x043, office suite): shapes as SVG, text as HTML in points,
  * images, tables, charts and groups. Interactive, it selects, drags and resizes elements and
@@ -88,7 +97,7 @@ export class SlideCanvasComponent {
   readonly geometryChange = output<{ id: string; geometry: ElementGeometry }>();
   readonly rotationChange = output<{ id: string; rotate: number }>();
   readonly requestEdit = output<string>();
-  readonly textCommit = output<{ id: string; paragraphs: Paragraph[]; cell?: { row: number; col: number } }>();
+  readonly textCommit = output<TextCommit>();
   readonly open = output<string>();
   /** A comment pin was chosen. */
   readonly pinSelect = output<string>();
@@ -109,10 +118,12 @@ export class SlideCanvasComponent {
   readonly liveRotation = signal<{ id: string; rotate: number } | null>(null);
 
   /**
-   * One value per text body, which is replaced rather than mutated on an edit. A new value on each
-   * check would make Angular set innerHTML again, wiping what is being typed and the caret with it.
+   * One value per text, whose paragraphs are replaced rather than mutated on an edit. A new value on
+   * each check would make Angular set innerHTML again, wiping what is being typed and the caret with it.
    */
-  private readonly htmlByBody = new WeakMap<TextBody, SafeHtml>();
+  private readonly htmlByText = new WeakMap<Paragraph[], SafeHtml>();
+  /** Texts handed over while being typed, which share the value on screen until the edit ends. */
+  private typed: Paragraph[][] = [];
   private readonly emptyHtml = this.sanitizer.bypassSecurityTrustHtml('');
 
   private gesture: {
@@ -206,10 +217,10 @@ export class SlideCanvasComponent {
    */
   textHtml(body: TextBody | null): SafeHtml {
     if (!body) return this.emptyHtml;
-    let html = this.htmlByBody.get(body);
+    let html = this.htmlByText.get(body.paragraphs);
     if (!html) {
       html = this.sanitizer.bypassSecurityTrustHtml(paragraphsToHtml(body.paragraphs));
-      this.htmlByBody.set(body, html);
+      this.htmlByText.set(body.paragraphs, html);
     }
     return html;
   }
@@ -406,11 +417,31 @@ export class SlideCanvasComponent {
   /** Text editing ends on blur or Escape; the edited DOM becomes paragraphs. */
   onTextBlur(event: FocusEvent, el: SlideElement, cell?: { row: number; col: number }): void {
     const target = event.target as HTMLElement;
+    for (const paragraphs of this.typed) this.htmlByText.delete(paragraphs);
+    this.typed = [];
     if (this.editingId() !== el.id) return;
     this.textCommit.emit({ id: el.id, paragraphs: domToParagraphs(target), ...(cell ? { cell } : {}) });
   }
 
+  /** Hands over the text being typed without ending the edit, for a save in the middle of it. */
+  commitText(): void {
+    const id = this.editingId();
+    const text = this.host.nativeElement.querySelector<HTMLElement>('[contenteditable="true"]:focus');
+    const el = this.slide().elements.find(e => e.id === id);
+    if (!text || !el) return;
+    const cell = el.kind === 'table' ? { row: Number(text.dataset['row']), col: Number(text.dataset['col']) } : undefined;
+    const body = el.kind === 'shape' ? el.text : el.kind === 'table' ? el.rows[cell!.row]?.[cell!.col]?.text : null;
+    if (!body) return;
+    const paragraphs = domToParagraphs(text);
+    // It is on screen already. Drawing it again would move the caret.
+    this.htmlByText.set(paragraphs, this.textHtml(body));
+    this.typed.push(paragraphs);
+    this.textCommit.emit({ id: el.id, paragraphs, ...(cell ? { cell } : {}), editing: true });
+  }
+
   onTextKeydown(event: KeyboardEvent): void {
+    // The editor saves, with the text typed so far.
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 's') return;
     if (event.key === 'Escape') {
       event.preventDefault();
       (event.target as HTMLElement).blur();

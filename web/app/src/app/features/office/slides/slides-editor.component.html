@@ -220,6 +220,7 @@
         [attr.aria-label]="'Slide ' + (slideIndex() + 1) + ' of ' + deck().slides.length"
       >
         <app-slide-canvas
+          #canvas
           class="slides__canvas"
           [slide]="slide()"
           [size]="deck().size"
@@ -329,6 +330,7 @@
         } @else {
           <label class="slides__notes-label" for="slides-notes">Speaker notes</label>
           <textarea
+            #notesInput
             id="slides-notes"
             class="slides__notes-input"
             rows="3"
