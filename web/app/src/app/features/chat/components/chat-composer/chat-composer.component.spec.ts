@@ -3,9 +3,10 @@ import type { MockedObject } from 'vitest';
 import { RITUAL_SKILL_FIELD_DEFAULTS } from '../../../../core/models/ritual.model';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
-import { of } from 'rxjs';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
+import { of, throwError } from 'rxjs';
 
+import { FileAttachment } from '../../../../core/models/file-attachment.model';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
 import { RitualService } from '../../../../core/services/ritual.service';
 import { MoodService } from '../../../../core/services/mood.service';
@@ -759,6 +760,28 @@ describe('ChatComposerComponent', () => {
 
     expect(imageGallery.listImages).toHaveBeenCalledWith(1, 30, { kind: 'all' });
     expect(fixture.componentInstance.galleryOpen()).toBe(true);
+  });
+
+  it('pages through the gallery, and says why a file could not be added', () => {
+    const files = Array.from({ length: 31 }, (_, i) => ({ id: `f-${i}`, name: `file-${i}.png`, file_type: 'image/png' }) as FileAttachment);
+    imageGallery.listImages.mockImplementation((page = 1, limit = 30) =>
+      of({ results: files.slice((page - 1) * limit, page * limit), total_count: files.length, page }),
+    );
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.openGalleryPicker();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.composer__gallery-thumb')).toHaveLength(30);
+
+    const more = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Load more');
+    more!.click();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.composer__gallery-thumb')).toHaveLength(31);
+
+    imageGallery.referenceImage.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+    fixture.componentInstance.selectGalleryImage(files[30]);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.galleryOpen()).toBe(true);
+    expect(host.querySelector('.composer__gallery-popover [role="alert"]')?.textContent).toContain('Could not add file-30.png.');
   });
 
   it('toggles composer expand state when the resizer is clicked', () => {

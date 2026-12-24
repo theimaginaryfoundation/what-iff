@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { switchMap, takeWhile, timer } from 'rxjs';
 
 import { AccountExportService, TERMINAL_JOB_STATES } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
+import { pollJob } from '../../core/utils/poll-job';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
 import { readableSize } from '../chat/components/chat-import-modal/chat-import-modal.utils';
 
@@ -84,12 +84,13 @@ export class FilesExportCardComponent {
   }
 
   private poll(jobID: string): void {
-    timer(0, 2000)
-      .pipe(
-        switchMap(() => this.accountExportService.getFilesExportStatus(jobID)),
-        takeWhile(job => !TERMINAL_JOB_STATES.includes(job.status), true),
-        takeUntilDestroyed(this.destroyRef),
-      )
+    pollJob(
+      () => this.accountExportService.getFilesExportStatus(jobID),
+      2000,
+      job => TERMINAL_JOB_STATES.includes(job.status),
+      () => this.message.set('Reconnecting…'),
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
           const progress = parseFilesExportProgress(job.progress);

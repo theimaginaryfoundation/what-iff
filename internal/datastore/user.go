@@ -545,12 +545,12 @@ func (d *Datastore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, pro
 		update.SetEmail(profile.Email)
 	}
 
-	if profile.FirstName != "" {
-		update.SetFirstName(profile.FirstName)
+	if profile.FirstName != nil {
+		update.SetFirstName(*profile.FirstName)
 	}
 
-	if profile.LastName != "" {
-		update.SetLastName(profile.LastName)
+	if profile.LastName != nil {
+		update.SetLastName(*profile.LastName)
 	}
 
 	if profile.Timezone != "" {

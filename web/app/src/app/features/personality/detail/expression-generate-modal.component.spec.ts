@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Subject, of, throwError } from 'rxjs';
 
@@ -178,7 +178,7 @@ describe('ExpressionGenerateModalComponent', () => {
   });
 
   it('keeps candidates when save fails', () => {
-    personalityApi.upsertExpression.mockReturnValue(throwError(() => ({ error: { message: 'nope' } })));
+    personalityApi.upsertExpression.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'nope' } })));
     component.generate();
     poll$.next(completedJob(ids('a')));
     component.save();
@@ -223,6 +223,64 @@ describe('ExpressionGenerateModalComponent', () => {
     poll$.next(completedJob(ids('a')));
     fixture.destroy();
     expect(gallery.deleteImage).toHaveBeenCalledTimes(9);
+  });
+
+  describe('when only some of a save goes through', () => {
+    const existing: PersonalityExpression = {
+      expression_key: 'proud',
+      label: null,
+      image_id: 'old',
+      image_url: null,
+      created_at: '',
+      updated_at: '',
+    };
+
+    beforeEach(() => {
+      fixture.componentRef.setInput('existingExpressions', [existing]);
+      personalityApi.upsertExpression.mockImplementation((_p: string, key: string, req: { image_id: string }) =>
+        key === KEYS[4] ? throwError(() => new Error('net down')) : of({ ...existing, expression_key: key, image_id: req.image_id }),
+      );
+      component.generate();
+      poll$.next(completedJob(ids('a')));
+    });
+
+    it('never deletes an image that is now an expression', () => {
+      component.save();
+      expect(component.error()).toBe('net down');
+      component.discardAll();
+      expect(gallery.deleteImage.mock.calls.map(c => c[0])).toEqual(['a-4']);
+    });
+
+    it('leaves the saved ones alone when the page is left', () => {
+      component.save();
+      fixture.destroy();
+      expect(gallery.deleteImage.mock.calls.map(c => c[0])).toEqual(['a-4']);
+    });
+
+    it('hands the saved ones to the page and stays open', () => {
+      const saved = vi.fn();
+      const partly = vi.fn();
+      component.saved.subscribe(saved);
+      component.partlySaved.subscribe(partly);
+      personalityApi.listExpressions.mockReturnValue(of([existing]));
+      component.save();
+      expect(partly).toHaveBeenCalledWith([existing]);
+      expect(saved).not.toHaveBeenCalled();
+      expect(component.saving()).toBe(false);
+    });
+  });
+
+  it('counts as saved when only reading the list back fails', () => {
+    const saved = vi.fn();
+    component.saved.subscribe(saved);
+    personalityApi.listExpressions.mockReturnValue(throwError(() => new Error('net down')));
+    component.generate();
+    poll$.next(completedJob(ids('a')));
+    component.save();
+    expect(saved.mock.calls[0][0]).toHaveLength(9);
+    expect(component.error()).toBeNull();
+    fixture.destroy();
+    expect(gallery.deleteImage).not.toHaveBeenCalled();
   });
 
   // --- Additional coverage ---
@@ -476,8 +534,31 @@ describe('ExpressionGenerateModalComponent', () => {
       render();
       expect(document.body.textContent).toContain('Loading gallery');
       pending.next({ total_count: 0, page: 1 });
-      expect(component.pickerLoading()).toBe(false);
+      expect(component.picker.loading()).toBe(false);
       expect(component.pickerImages()).toEqual([]);
+    });
+
+    it('loads older images on request', () => {
+      const all = Array.from({ length: 70 }, (_, i) => img(`i-${i}`, new Date(2026, 0, 100 - i).toISOString()));
+      gallery.listImages.mockImplementation((page: number, limit: number) =>
+        of({ results: all.slice((page - 1) * limit, page * limit), total_count: all.length, page }),
+      );
+      component.togglePicker();
+      render();
+      expect(component.pickerImages()).toHaveLength(60);
+      buttonByText('Load more')!.click();
+      render();
+      expect(component.pickerImages()).toHaveLength(70);
+      expect(buttonByText('Load more')).toBeUndefined();
+    });
+
+    it('shows the images of the scope picked last, whichever answers first', () => {
+      const slow = new Subject<{ results: FileAttachment[]; total_count: number; page: number }>();
+      gallery.listImages.mockReturnValueOnce(slow).mockReturnValueOnce(of({ results: [img('any', '')], total_count: 1, page: 1 }));
+      component.togglePicker();
+      component.togglePickerScope();
+      slow.next({ results: [img('own', '')], total_count: 1, page: 1 });
+      expect(component.pickerImages().map(i => i.id)).toEqual(['any']);
     });
 
     it('closing the picker does not reload', () => {
@@ -490,8 +571,10 @@ describe('ExpressionGenerateModalComponent', () => {
     it('reports gallery load failure', () => {
       gallery.listImages.mockReturnValue(throwError(() => new Error('x')));
       component.togglePicker();
-      expect(component.error()).toBe('Failed to load image gallery.');
-      expect(component.pickerLoading()).toBe(false);
+      render();
+      expect(document.body.textContent).toContain('Could not load your gallery images.');
+      expect(document.body.textContent).not.toContain('No images yet');
+      expect(component.picker.loading()).toBe(false);
     });
 
     it('opens the picker from the button and removes the reference', () => {
@@ -521,7 +604,7 @@ describe('ExpressionGenerateModalComponent', () => {
     it('uploads an image, selects it, and dedupes it into the picker list', () => {
       const pending = new Subject<FileAttachment>();
       gallery.importImage.mockReturnValue(pending);
-      component.pickerImages.set([img('up-1', ''), img('b', '')]);
+      component.picker.images.set([img('up-1', ''), img('b', '')]);
       component.onUpload(uploadEvent(new File(['x'], 'a.png', { type: 'image/png' })));
       expect(component.uploading()).toBe(true);
       render();

@@ -1,14 +1,16 @@
 import { CommonModule, DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
-import { copySkillSlug, Ritual } from '../../core/models/ritual.model';
+import { Ritual } from '../../core/models/ritual.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../core/utils/load-all-pages';
 import { ChatService } from '../../core/services/chat.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { MCPServerService } from '../../core/services/mcp-server.service';
 import { RitualService } from '../../core/services/ritual.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -44,44 +46,30 @@ export class RitualDetailPageComponent implements OnInit {
   readonly chats = signal<RitualSelectOption[]>([]);
   readonly selectedChatId = signal('');
 
-  readonly ritualId = computed(() => this.route.snapshot.paramMap.get('id') ?? '');
-  readonly creating = computed(() => this.ritualId() === 'new');
-
   ngOnInit(): void {
     this.loadSelectOptions();
-    if (this.creating()) {
-      const copyFrom = this.route.snapshot.queryParamMap.get('copyFrom');
-      if (copyFrom) {
-        this.loadRitual(copyFrom, true);
-      } else {
-        this.loading.set(false);
-      }
-      return;
-    }
-    this.loadRitual(this.ritualId(), false);
+    this.loadRitual(this.route.snapshot.paramMap.get('id') ?? '');
   }
 
   private loadSelectOptions(): void {
     forkJoin({
-      personalities: this.personalityService.listPersonalities(1, 200).pipe(catchError(() => of({ results: [] } as any))),
-      mcpServers: this.mcpServerService.listMCPServers(1, 200).pipe(catchError(() => of({ results: [] } as any))),
+      personalities: listAllPersonalities(this.personalityService).pipe(catchError(() => of([]))),
+      mcpServers: loadAllPages((page, limit) => this.mcpServerService.listMCPServers(page, limit)).pipe(catchError(() => of([]))),
       chats: this.chatService.listAllChats(200).pipe(
-        catchError(() => of({ chats: [], truncated: false })),
-        map(result => ({ results: result.chats })),
+        map(result => result.chats),
+        catchError(() => of([])),
       ),
     }).subscribe(result => {
-      this.personalities.set(
-        (result.personalities.results ?? []).map((personality: any) => ({ id: personality.id, label: personality.name })),
-      );
-      this.mcpServers.set((result.mcpServers.results ?? []).map((server: any) => ({ id: server.id, label: server.name })));
-      this.chats.set((result.chats.results ?? []).map((chat: any) => ({ id: chat.id, label: chat.name || 'Untitled chat' })));
+      this.personalities.set(result.personalities.map(personality => ({ id: personality.id, label: personality.name })));
+      this.mcpServers.set(result.mcpServers.map(server => ({ id: server.id, label: server.name })));
+      this.chats.set(result.chats.map(chat => ({ id: chat.id, label: chat.name || 'Untitled chat' })));
       if (!this.selectedChatId() && this.chats().length > 0) {
         this.selectedChatId.set(this.chats()[0].id);
       }
     });
   }
 
-  private loadRitual(id: string, fromCopy: boolean): void {
+  private loadRitual(id: string): void {
     this.loading.set(true);
     this.error.set(null);
     this.ritualService
@@ -94,8 +82,7 @@ export class RitualDetailPageComponent implements OnInit {
             this.loading.set(false);
             return;
           }
-          // A copy needs its own slug: the source's is taken, so saving it unchanged always conflicts.
-          this.ritual.set(fromCopy ? { ...found, id: '', slug: copySkillSlug(found.slug ?? '') } : found);
+          this.ritual.set(found);
           this.loading.set(false);
         },
         error: error => {
@@ -110,27 +97,10 @@ export class RitualDetailPageComponent implements OnInit {
   }
 
   save(payload: RitualFormSave): void {
+    const ritual = this.ritual();
+    if (!ritual) return;
     this.saving.set(true);
     this.error.set(null);
-    if (this.creating()) {
-      this.ritualService.createRitual(payload).subscribe({
-        next: ritual => {
-          this.saving.set(false);
-          void this.router.navigate(['/skills', ritual.id]);
-        },
-        error: error => {
-          this.saving.set(false);
-          this.error.set(apiErrorMessage(error, 'Failed to create skill'));
-        },
-      });
-      return;
-    }
-
-    const ritual = this.ritual();
-    if (!ritual) {
-      this.saving.set(false);
-      return;
-    }
     this.ritualService.updateRitual(ritual.id, payload).subscribe({
       next: updated => {
         this.ritual.set(updated);

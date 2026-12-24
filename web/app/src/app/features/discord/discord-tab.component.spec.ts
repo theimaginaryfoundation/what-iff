@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -161,6 +161,18 @@ describe('DiscordTabComponent', () => {
     expect(discord['addBot']).toHaveBeenCalledWith('p2', 'tok');
     expect(c.bots().length).toBe(2);
     expect(c.newToken()).toBe('');
+  });
+
+  it('lists the channels of the server picked last, whichever answers first', async () => {
+    const c = (await create()).componentInstance;
+    await c.openConnect(c.bots()[0]);
+    const first = new Subject<{ id: string; name: string }[]>();
+    discord['listChannels'].mockReturnValueOnce(first).mockReturnValueOnce(of([{ id: 'c-b', name: 'in-b' }]));
+    const slow = c.pickGuild(c.bots()[0], 'a');
+    await c.pickGuild(c.bots()[0], 'b');
+    first.next([{ id: 'c-a', name: 'in-a' }]);
+    await slow;
+    expect(c.connectFor('bot1')).toMatchObject({ guildId: 'b', channels: [{ id: 'c-b', name: 'in-b' }] });
   });
 
   describe('threads that are not sandboxed', () => {

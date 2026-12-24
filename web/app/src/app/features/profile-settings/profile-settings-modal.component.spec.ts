@@ -629,6 +629,17 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
       expect(authService.updateProfile).toHaveBeenCalledWith(expect.objectContaining({ first_name: 'Ada', timezone: 'America/New_York' }));
     });
 
+    it('sends an emptied name, so it is cleared', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      const component = fixture.componentInstance;
+      await openAndWaitForProfile(fixture);
+
+      component.profileForm.patchValue({ first_name: '', last_name: '' });
+      await component.saveProfile();
+
+      expect(authService.updateProfile).toHaveBeenCalledWith(expect.objectContaining({ first_name: '', last_name: '' }));
+    });
+
     it('offers nothing when the browser reports an unusable zone', async () => {
       mockBrowserTimezone('Etc/Unknown');
       user['timezone'] = 'America/New_York';

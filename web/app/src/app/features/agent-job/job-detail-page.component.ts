@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, OnInit, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { forkJoin, of } from 'rxjs';
+import { Subscription, forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
 import {
@@ -22,7 +22,9 @@ import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { RitualService } from '../../core/services/ritual.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { resolveDefaultTimezone } from '../../core/utils/timezone.helpers';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
@@ -66,6 +68,9 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
 
   private schedulePreviewTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private pollLoad?: Subscription;
+  private previewLoad?: Subscription;
+  private ritualSearchLoad?: Subscription;
 
   readonly job = signal<AgentJob | null>(null);
   readonly loading = signal(true);
@@ -129,10 +134,10 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     });
     forkJoin({
       chats: this.chatService.listAllChats(200).pipe(
-        catchError(() => of({ chats: [], truncated: false })),
-        map(result => ({ results: result.chats })),
+        map(result => result.chats),
+        catchError(() => of([])),
       ),
-      personalities: this.personalityService.listPersonalities(1, 200).pipe(catchError(() => of({ results: [] } as any))),
+      personalities: listAllPersonalities(this.personalityService).pipe(catchError(() => of([]))),
       models: this.modelService.getModels().pipe(catchError(() => of([]))),
       // A failed profile fetch just means we fall back to the browser timezone.
       savedTimezone: this.authService.getUserProfile().pipe(
@@ -142,8 +147,8 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     }).subscribe({
       next: result => {
         this.job.update(current => current && { ...current, timezone: resolveDefaultTimezone(result.savedTimezone) });
-        this.chats.set(result.chats.results ?? []);
-        this.personalities.set(result.personalities.results ?? []);
+        this.chats.set(result.chats);
+        this.personalities.set(result.personalities);
         this.models.set(result.models ?? []);
         this.loading.set(false);
       },
@@ -160,16 +165,16 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     forkJoin({
       job: this.agentJobService.getAgentJob(id),
       chats: this.chatService.listAllChats(200).pipe(
-        catchError(() => of({ chats: [], truncated: false })),
-        map(result => ({ results: result.chats })),
+        map(result => result.chats),
+        catchError(() => of([])),
       ),
-      personalities: this.personalityService.listPersonalities(1, 200).pipe(catchError(() => of({ results: [] } as any))),
+      personalities: listAllPersonalities(this.personalityService).pipe(catchError(() => of([]))),
       models: this.modelService.getModels().pipe(catchError(() => of([]))),
     }).subscribe({
       next: result => {
         this.job.set(result.job);
-        this.chats.set(result.chats.results ?? []);
-        this.personalities.set(result.personalities.results ?? []);
+        this.chats.set(result.chats);
+        this.personalities.set(result.personalities);
         this.models.set(result.models ?? []);
         this.attachedRituals.set(result.job.rituals ?? []);
         this.loading.set(false);
@@ -211,6 +216,8 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
         this.job.set(updated);
         this.attachedRituals.set(updated.rituals ?? this.attachedRituals());
         this.saving.set(false);
+        // A finished series runs again once its schedule is saved, and a poll sent before the save is out of date.
+        this.startPollingIfNeeded(updated.status);
       },
       error: error => {
         this.saving.set(false);
@@ -270,12 +277,14 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
   }
 
   requestPreview(request: AgentJobScheduleParseRequest): void {
+    this.previewLoad?.unsubscribe();
+    this.previewLoading.set(false);
     if (!request.schedule_input.trim()) {
       this.preview.set(null);
       return;
     }
     this.previewLoading.set(true);
-    this.agentJobService.parseSchedule(request).subscribe({
+    this.previewLoad = this.agentJobService.parseSchedule(request).subscribe({
       next: preview => {
         this.preview.set(preview);
         this.previewLoading.set(false);
@@ -386,7 +395,8 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
   searchRituals(query: string): void {
     this.ritualSearch.set(query);
     this.ritualLoading.set(true);
-    this.ritualService.listRituals(1, 50, { search: query.trim() || undefined }).subscribe({
+    this.ritualSearchLoad?.unsubscribe();
+    this.ritualSearchLoad = this.ritualService.listRituals(1, 50, { search: query.trim() || undefined }).subscribe({
       next: response => {
         const attached = new Set(this.attachedRituals().map(ritual => ritual.id));
         this.ritualOptions.set((response.results ?? []).filter(ritual => !attached.has(ritual.id)));
@@ -402,21 +412,25 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
   addRitual(ritual: Ritual): void {
     const current = this.job();
     if (!current) return;
+    this.error.set(null);
     this.agentJobService.addRitual(current.id, ritual.id).subscribe({
       next: () => {
         this.attachedRituals.update(items => [...items, ritual]);
         this.ritualOptions.update(items => items.filter(item => item.id !== ritual.id));
       },
+      error: error => this.error.set(apiErrorMessage(error, `Could not attach ${ritual.name}.`)),
     });
   }
 
   removeRitual(ritual: Ritual): void {
     const current = this.job();
     if (!current) return;
+    this.error.set(null);
     this.agentJobService.removeRitual(current.id, ritual.id).subscribe({
       next: () => {
         this.attachedRituals.update(items => items.filter(item => item.id !== ritual.id));
       },
+      error: error => this.error.set(apiErrorMessage(error, `Could not remove ${ritual.name}.`)),
     });
   }
 
@@ -426,7 +440,8 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     const current = this.job();
     if (!current) return;
     this.pollTimer = setInterval(() => {
-      this.agentJobService.getAgentJob(current.id).subscribe({
+      if (this.pollLoad && !this.pollLoad.closed) return;
+      this.pollLoad = this.agentJobService.getAgentJob(current.id).subscribe({
         next: updated => {
           this.job.set(updated);
           this.attachedRituals.set(updated.rituals ?? this.attachedRituals());
@@ -439,6 +454,7 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
   }
 
   private stopPolling(): void {
+    this.pollLoad?.unsubscribe();
     if (!this.pollTimer) return;
     clearInterval(this.pollTimer);
     this.pollTimer = null;

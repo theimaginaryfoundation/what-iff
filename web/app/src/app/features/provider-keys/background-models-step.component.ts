@@ -40,6 +40,8 @@ export class BackgroundModelsStepComponent implements OnInit {
   /** What each row is set to, where the person changed it: a model's id or OFF_VALUE. */
   private readonly picked = signal<Partial<Record<UtilityRole, string>>>({});
   readonly saving = signal(false);
+  /** The account's models are still on their way, and every row would read as Off until they arrive. */
+  readonly loading = signal(true);
   /** The account's models couldn't be loaded, so every row would save as Off; saving waits until they arrive. */
   readonly loadFailed = signal(false);
   readonly error = signal('');
@@ -59,6 +61,7 @@ export class BackgroundModelsStepComponent implements OnInit {
   constructor() {
     this.modelService.models$.pipe(takeUntilDestroyed()).subscribe(models => {
       this.models.set(models);
+      if (models.length > 0) this.loading.set(false);
       // Models loaded elsewhere after this step's own load failed: the rows have real models
       // to start on again, so saving is safe.
       if (models.length > 0 && this.loadFailed()) {
@@ -76,6 +79,8 @@ export class BackgroundModelsStepComponent implements OnInit {
         console.warn('Failed to load models for the background models step:', err);
         this.loadFailed.set(true);
         this.error.set("Your models couldn't be loaded. Reload the page to try again.");
+      } finally {
+        this.loading.set(false);
       }
     }
   }
@@ -89,7 +94,7 @@ export class BackgroundModelsStepComponent implements OnInit {
    * handed back too, so the host shows only the roles still to choose.
    */
   async save(): Promise<void> {
-    if (this.saving() || this.loadFailed()) return;
+    if (this.saving() || this.loading() || this.loadFailed()) return;
     this.saving.set(true);
     this.error.set('');
     let after: UtilityModels | null = null;

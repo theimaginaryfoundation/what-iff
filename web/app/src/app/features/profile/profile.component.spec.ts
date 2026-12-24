@@ -180,6 +180,15 @@ describe('ProfileComponent', () => {
   });
 
   describe('ngOnInit', () => {
+    it('offers every personality as the default, past the first page of the API', () => {
+      const all = Array.from({ length: 130 }, (_, i) => ({ ...mockPersonalities[0], id: `many-${i}`, name: `Persona ${i}` }));
+      mockPersonalityService.listPersonalities.mockImplementation((page = 1, limit = 10) =>
+        of({ results: all.slice((page - 1) * limit, page * limit), total_count: all.length, page }),
+      );
+      fixture.detectChanges();
+      expect(component.personalities()).toHaveLength(130);
+    });
+
     it('should load user profile, preferences, models, and personalities', () => {
       fixture.detectChanges();
 
@@ -386,7 +395,7 @@ describe('ProfileComponent', () => {
         expect(component.isLoading()).toBe(false);
       });
 
-      it('should update profile with undefined for empty optional fields', async () => {
+      it('clears an emptied name, and leaves an empty timezone out', async () => {
         mockAuthService.updateProfile.mockReturnValue(of(mockUser));
 
         component.profileForm.patchValue({
@@ -403,8 +412,8 @@ describe('ProfileComponent', () => {
 
         expect(mockAuthService.updateProfile).toHaveBeenCalledWith({
           email: 'test@example.com',
-          first_name: undefined,
-          last_name: undefined,
+          first_name: '',
+          last_name: '',
           timezone: undefined,
         });
       });
@@ -530,6 +539,20 @@ describe('ProfileComponent', () => {
 
         expect(component.passwordForm.hasError('passwordMismatch')).toBe(true);
         expect(component.passwordForm.get('confirm_password')?.hasError('passwordMismatch')).toBe(true);
+      });
+
+      it('clears the mismatch when the new password is corrected to match', () => {
+        component.passwordForm.patchValue({
+          current_password: 'oldpassword',
+          new_password: 'newpassword12',
+          confirm_password: 'newpassword123',
+        });
+        expect(component.passwordForm.get('confirm_password')?.hasError('passwordMismatch')).toBe(true);
+
+        component.passwordForm.get('new_password')?.setValue('newpassword123');
+
+        expect(component.passwordForm.get('confirm_password')?.errors).toBeNull();
+        expect(component.passwordForm.valid).toBe(true);
       });
 
       it('should be valid when passwords match', () => {

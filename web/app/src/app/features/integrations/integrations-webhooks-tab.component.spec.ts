@@ -1,8 +1,9 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { By } from '@angular/platform-browser';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { WebhookTokenService } from '../../core/services/webhook-token.service';
 import { WebhookScope, WebhookToken } from '../../core/models/webhook-token.model';
@@ -164,5 +165,18 @@ describe('IntegrationsWebhooksTabComponent', () => {
     expect(component.activeTokenHint(makeToken('a', ['chat:read']))).toContain('Read your threads');
     expect(component.activeTokenHint(makeToken('b', ['messages:write']))).toContain('Post messages');
     expect(component.activeTokenHint(makeToken('c', []))).toBe('Active');
+  });
+
+  it('says so when the tokens cannot be loaded, and offers another try', async () => {
+    await render([makeToken('ci', ['messages:write'])]);
+    tokenService.listWebhookTokens.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 503 })));
+    component.loadWebhookTokens();
+    fixture.detectChanges();
+    const alert = fixture.nativeElement.querySelector('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).toContain('Could not load your webhook tokens.');
+    expect(fixture.nativeElement.textContent).not.toContain('No webhook API tokens created yet.');
+    alert.querySelector('button')!.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('[data-testid="webhook-token-row"]').length).toBe(1);
   });
 });

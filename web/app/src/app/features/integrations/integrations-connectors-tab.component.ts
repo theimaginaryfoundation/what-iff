@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
+import { Subscription } from 'rxjs';
 import { ActivatedRoute } from '@angular/router';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { MCPServerService } from '../../core/services/mcp-server.service';
@@ -17,6 +18,7 @@ import {
   MCPUnattendedWrites,
 } from '../../core/models/mcp-server.model';
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../core/utils/load-all-pages';
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
@@ -59,6 +61,8 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   private readonly formHeading = viewChild<ElementRef<HTMLElement>>('formHeading');
 
   isLoading = signal(false);
+  loadError = signal<string | null>(null);
+  private discoveryLoad?: Subscription;
   isSaving = signal(false);
   isTesting = signal(false);
   servers = signal<MCPServer[]>([]);
@@ -180,14 +184,15 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   }
 
   loadRituals(): void {
-    this.ritualService.listRituals(1, 200).subscribe({
-      next: res => this.rituals.set(res.results),
+    loadAllPages((page, limit) => this.ritualService.listRituals(page, limit)).subscribe({
+      next: rituals => this.rituals.set(rituals),
       error: () => this.rituals.set([]),
     });
   }
 
   loadServers(): void {
     this.isLoading.set(true);
+    this.loadError.set(null);
     this.mcpServerService
       .listMCPServers(this.currentPage(), this.pageSize(), {
         search: this.search().trim() || undefined,
@@ -198,8 +203,9 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
           this.totalCount.set(response.total_count || 0);
           this.isLoading.set(false);
         },
-        error: () => {
+        error: err => {
           this.isLoading.set(false);
+          this.loadError.set(apiErrorMessage(err, 'Could not load your connectors.'));
           this.servers.set([]);
           this.totalCount.set(0);
         },
@@ -418,7 +424,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.discoveryState.set('checking');
     this.discoveryError.set('');
     this.discovery.set(null);
-    this.mcpServerService.discoverOAuth(url).subscribe({
+    this.discoveryLoad = this.mcpServerService.discoverOAuth(url).subscribe({
       next: d => {
         this.discovery.set(d);
         this.discoveryState.set('found');
@@ -563,6 +569,8 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
 
     this.mcpServerService.deleteMCPServer(server.id).subscribe({
       next: () => {
+        // The form has nothing left to save to.
+        if (this.editingServer()?.id === server.id) this.startCreate();
         this.loadServers();
       },
       error: async error => {
@@ -618,6 +626,8 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   }
 
   private clearDiscovery(): void {
+    // A check still running was for the address or connector the form showed before.
+    this.discoveryLoad?.unsubscribe();
     this.discovery.set(null);
     this.discoveryState.set('idle');
     this.discoveryError.set('');

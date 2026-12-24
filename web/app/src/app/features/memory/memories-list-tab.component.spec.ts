@@ -1,5 +1,7 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection, signal, computed } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
@@ -16,6 +18,7 @@ import {
   MemoryViewFilters,
   normalizeDateRange,
 } from './helpers/memory-filter.helpers';
+import { MemoryCardComponent } from './components/memory-card.component';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 
 const SAMPLE_MEMORY: Memory = {
@@ -376,6 +379,40 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
 });
 
 describe('MemoriesListTabComponent filters wiring', () => {
+  it('stops reading the URL once its tab is closed', async () => {
+    const params = new Subject<Params>();
+    const { fixture, view } = await createComponent({ queryParams: params });
+    fixture.destroy();
+    params.next({ query: 'coffee' });
+    expect(view.applyFilters).not.toHaveBeenCalled();
+  });
+
+  it('leaves the personality out of the URL on Summaries, which lists every thread', async () => {
+    const view = makeViewService({ filters: { personalityId: PERSONALITY_A.id } });
+    view.selectAllAssociations.mockImplementation(() => view.setFilters({ personalityId: '' }));
+    const { component, router } = await createComponent({ view });
+    component.setStatusFilter('summaries');
+    expect(router.navigate).toHaveBeenLastCalledWith([], {
+      queryParams: expect.not.objectContaining({ personality_id: PERSONALITY_A.id }),
+      replaceUrl: true,
+    });
+  });
+
+  it('shows the personality a link names once the list of them has loaded', async () => {
+    const view = makeViewService({ filters: { personalityId: PERSONALITY_B.id } });
+    const { fixture } = await createComponent({ view, personalities: [PERSONALITY_A, PERSONALITY_B] });
+    const select = (fixture.nativeElement as HTMLElement).querySelector('.memories-list__filters select') as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toContain(PERSONALITY_B.name);
+  });
+
+  it('shows how many personalities the sidebar picked, and starts a new memory on none of them', async () => {
+    const view = makeViewService({ filters: { personalityId: `${PERSONALITY_A.id},${PERSONALITY_B.id}` } });
+    const { component, fixture } = await createComponent({ view, personalities: [PERSONALITY_A, PERSONALITY_B] });
+    const select = (fixture.nativeElement as HTMLElement).querySelector('.memories-list__filters select') as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toContain('2 personalities');
+    expect(component.createInitialPersonalityId()).toBeNull();
+  });
+
   it('trims the search query and applies it as a filter, merging into the current URL, on Enter', async () => {
     const { fixture, view, router } = await createComponent();
     const host = fixture.nativeElement as HTMLElement;
@@ -403,9 +440,9 @@ describe('MemoriesListTabComponent filters wiring', () => {
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    expect(view.setSelectedPersonalityIds).toHaveBeenCalledWith([PERSONALITY_A.id]);
-    expect(view.selectAllAssociations).not.toHaveBeenCalled();
-    expect(view.setFilters).toHaveBeenCalledWith({ personalityId: PERSONALITY_A.id });
+    // Once: every call to the view sends a request.
+    expect(view.setFilters.mock.calls).toEqual([[{ personalityId: PERSONALITY_A.id }]]);
+    expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
   });
 
   it('selects all associations when "Any personality" is chosen', async () => {
@@ -417,8 +454,8 @@ describe('MemoriesListTabComponent filters wiring', () => {
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    expect(view.selectAllAssociations).toHaveBeenCalled();
-    expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
+    expect(view.setFilters.mock.calls).toEqual([[{ personalityId: '' }]]);
+    expect(view.selectAllAssociations).not.toHaveBeenCalled();
   });
 
   it('selects global associations when "User (every personality)" is chosen', async () => {
@@ -430,9 +467,8 @@ describe('MemoriesListTabComponent filters wiring', () => {
     select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
-    expect(view.selectGlobalAssociations).toHaveBeenCalled();
-    expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
-    expect(view.setFilters).toHaveBeenCalledWith({ personalityId: '__global__' });
+    expect(view.setFilters.mock.calls).toEqual([[{ personalityId: '__global__' }]]);
+    expect(view.selectGlobalAssociations).not.toHaveBeenCalled();
   });
 
   it('applies a valid date range without an error', async () => {
@@ -1076,22 +1112,66 @@ describe('MemoriesListTabComponent per-card single actions', () => {
     expect(view.deleteSelected).not.toHaveBeenCalled();
   });
 
-  it('reloads the list on both inline-save success and failure', async () => {
+  it('reloads the list after an inline save, and keeps the typed text with the reason when it is refused', async () => {
     const patchMemory = vi
       .fn()
       .mockReturnValueOnce(of(SAMPLE_MEMORY))
-      .mockReturnValueOnce(throwError(() => new Error('fail')));
+      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'That memory is too long' } })));
     const memoryService = makeMemoryService({ patchMemory });
     const view = makeViewService({ currentPage: 2 });
-    const { component } = await createComponent({ view, memoryService });
+    const { component, fixture } = await createComponent({ view, memoryService });
+    const host = fixture.nativeElement as HTMLElement;
 
     component.onInlineSaveMemory({ id: 'm-1', content: 'Updated' });
     expect(patchMemory).toHaveBeenCalledWith('m-1', { content: 'Updated' });
     expect(view.load).toHaveBeenCalledWith(2);
 
     view.load.mockClear();
-    component.onInlineSaveMemory({ id: 'm-1', content: 'Updated again' });
-    expect(view.load).toHaveBeenCalledWith(2);
+    const card = fixture.debugElement.query(d => d.componentInstance instanceof MemoryCardComponent)
+      .componentInstance as MemoryCardComponent;
+    card.startEdit();
+    card.draft.set('Updated again');
+    fixture.detectChanges();
+    host.querySelector<HTMLButtonElement>('.memory-card__save')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(patchMemory).toHaveBeenLastCalledWith('m-1', { content: 'Updated again' });
+    // Reloading would replace the card and the text in it.
+    expect(view.load).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLTextAreaElement>('.memory-card__textarea')?.value).toBe('Updated again');
+    expect(host.querySelector('.memories-list__action-error')?.textContent).toContain('That memory is too long');
+  });
+
+  it('says why a pin, star, archive or delete was refused, until the next change', async () => {
+    const refused = (message: string) => throwError(() => new HttpErrorResponse({ status: 409, error: { message } }));
+    const view = makeViewService({ selectedIds: ['m-1'] });
+    const memoryService = makeMemoryService({ updateMemoryPin: vi.fn().mockReturnValue(refused('no pin')) });
+    const { component, fixture } = await createComponent({ view, memoryService });
+    const alert = () => {
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).querySelector('.memories-list__action-error')?.textContent;
+    };
+
+    component.onMemoryPinChange({ id: 'm-1', pinnedPersonalityId: 'persona-1' });
+    expect(alert()).toBe('no pin');
+    view.patchOne.mockReturnValueOnce(refused('no star'));
+    component.onToggleStar({ id: 'm-1', starred: true });
+    expect(alert()).toBe('no star');
+    view.patchOne.mockReturnValueOnce(refused('no archive'));
+    component.onArchiveOne('m-1');
+    expect(alert()).toBe('no archive');
+    view.patchSelected.mockReturnValueOnce(refused('no bulk archive'));
+    component.onArchiveSelected();
+    expect(alert()).toBe('no bulk archive');
+    view.deleteOne.mockReturnValueOnce(refused('no delete'));
+    component.onDeleteSingle('m-1');
+    component.confirmDelete();
+    expect(alert()).toBe('no delete');
+
+    view.patchOne.mockReturnValueOnce(of(void 0));
+    component.onToggleStar({ id: 'm-1', starred: true });
+    expect(alert()).toBeUndefined();
   });
 
   it('navigates to the memory detail route on focus-panel edit', async () => {
@@ -1118,7 +1198,64 @@ describe('MemoriesListTabComponent per-card single actions', () => {
     expect(view.load).toHaveBeenCalledWith(1);
   });
 
-  it('clears pinUpdatingId and reloads on pin update error too', async () => {
+  describe('with inline editors open', () => {
+    const second: Memory = { ...SAMPLE_MEMORY, id: 'm-2', content: 'Has a cat.' };
+
+    /** Opens the editors of m-1 and m-2 and types in them; `reload` plays a reload of the list, spinner included. */
+    async function editBoth(memoryService: ReturnType<typeof makeMemoryService>) {
+      const view = makeViewService({ memories: [SAMPLE_MEMORY, second] });
+      const { fixture } = await createComponent({ view, memoryService, personalities: [PERSONALITY_A] });
+      const host = fixture.nativeElement as HTMLElement;
+      const settle = async () => {
+        fixture.detectChanges();
+        await fixture.whenStable();
+      };
+      const cards = fixture.debugElement.queryAll(By.directive(MemoryCardComponent)).map(d => d.componentInstance as MemoryCardComponent);
+      cards.forEach((card, i) => {
+        card.startEdit();
+        card.draft.set(`typed ${i + 1}`);
+      });
+      await settle();
+      const reload = async (memories: Memory[]) => {
+        view.loading.set(true);
+        await settle();
+        view.memories.set(memories);
+        view.loading.set(false);
+        await settle();
+      };
+      const typed = () => [...host.querySelectorAll<HTMLTextAreaElement>('.memory-card__textarea')].map(t => t.value);
+      return { view, cards, settle, reload, typed };
+    }
+
+    it('keeps the typed text through a pin change, and shows the pin that is stored', async () => {
+      const pinned = new Subject<Memory>();
+      const refused = new Subject<Memory>();
+      const updateMemoryPin = vi.fn().mockReturnValueOnce(pinned).mockReturnValueOnce(refused);
+      const { view, cards, settle, reload, typed } = await editBoth(makeMemoryService({ updateMemoryPin }));
+
+      cards[0].onPinChange(PERSONALITY_A.id);
+      pinned.next(SAMPLE_MEMORY);
+      expect(view.load).toHaveBeenCalledTimes(1);
+      await reload([{ ...SAMPLE_MEMORY, pinned_personality_id: PERSONALITY_A.id }, second]);
+      expect(typed()).toEqual(['typed 1', 'typed 2']);
+      expect(cards[0].pinDraft()).toBe(PERSONALITY_A.id);
+
+      cards[0].onPinChange(null);
+      refused.error(new Error('offline'));
+      await settle();
+      expect(typed()).toEqual(['typed 1', 'typed 2']);
+      expect(cards[0].pinDraft()).toBe(PERSONALITY_A.id);
+    });
+
+    it('closes the editor that was saved, and keeps the text in the other', async () => {
+      const { reload, cards, typed } = await editBoth(makeMemoryService());
+      cards[0].submitEdit();
+      await reload([{ ...SAMPLE_MEMORY, content: 'typed 1' }, second]);
+      expect(typed()).toEqual(['typed 2']);
+    });
+  });
+
+  it('clears pinUpdatingId on a refused pin, without a reload that could lose an edit', async () => {
     const updateMemoryPin = vi.fn().mockReturnValue(throwError(() => new Error('fail')));
     const memoryService = makeMemoryService({ updateMemoryPin });
     const view = makeViewService();
@@ -1127,7 +1264,7 @@ describe('MemoriesListTabComponent per-card single actions', () => {
     component.onMemoryPinChange({ id: 'm-1', pinnedPersonalityId: null });
 
     expect(component.pinUpdatingId()).toBeNull();
-    expect(view.load).toHaveBeenCalledWith(1);
+    expect(view.load).not.toHaveBeenCalled();
   });
 
   it('toggles star via patchOne and reloads on both success and error', async () => {

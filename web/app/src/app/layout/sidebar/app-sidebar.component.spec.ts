@@ -542,7 +542,7 @@ describe('AppSidebarComponent', () => {
       created_at: '',
       updated_at: '',
     };
-    personalityService.listPersonalities.mockReturnValue(of({ results: [...currentCatalog(fixture), imported], total_count: 3, page: 1 }));
+    personalityService.listPersonalities.mockReturnValue(of({ results: [...currentCatalog(fixture), imported], total_count: 2, page: 1 }));
     personalityService.changes$.next({ kind: 'created', personality: imported as any });
     fixture.detectChanges();
 
@@ -661,6 +661,23 @@ describe('AppSidebarComponent', () => {
     expect(memoryViewStub.selectAllAssociations).toHaveBeenCalled();
     expect(memoryViewStub.selectGlobalAssociations).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { create: '1' }, queryParamsHandling: 'merge' });
+  });
+
+  it('puts a picked memory personality in the URL, where the Memories page reads its filters back from', () => {
+    routerUrlSpy.mockReturnValue('/memories');
+    vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    memoryViewStub.setSelectedPersonalityIds.mockImplementation((ids: string[]) =>
+      memoryViewStub.filters.update((filters: object) => ({ ...filters, personalityId: ids.join(',') })),
+    );
+    const fixture = create();
+
+    fixture.componentInstance.toggleMemoryPersonalityFilter('p-1');
+
+    expect(router.navigate).toHaveBeenLastCalledWith([], {
+      queryParams: { personality_id: 'p-1', level: null, page: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   });
 
   it('shows skills controls on skills route and handles filter + create actions', () => {

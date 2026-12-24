@@ -70,7 +70,7 @@ describe('DataPortabilityPageComponent', () => {
 
     page.openMemoryImport();
 
-    expect(personalities.listPersonalities).toHaveBeenCalledWith(1, 200);
+    expect(personalities.listPersonalities).toHaveBeenCalledWith(1, 100);
     expect(page.memoryPersonalities()).toEqual([{ id: 'p-1', label: 'Nova' }]);
     expect(page.memoryImportOpen()).toBe(true);
   });
@@ -135,6 +135,19 @@ describe('DataPortabilityPageComponent', () => {
 
     expect(fixture.componentInstance.activityFailed(failedEntry)).toBe(true);
     expect(fixture.componentInstance.activityDetail(failedEntry)).toBe('Account export completed — success: false, exported count: 2');
+  });
+
+  it('keeps watching an import when one read of its status fails', async () => {
+    accountExport.getImportStatus
+      .mockReturnValueOnce(throwError(() => new Error('Bad gateway')))
+      .mockReturnValue(of({ status: 'complete', progress: '{"message":"Import complete."}' }));
+    accountExport.activeImportJobId.set('import-job-1');
+    const component = TestBed.createComponent(DataPortabilityPageComponent).componentInstance;
+    TestBed.tick();
+    await vi.waitFor(() => expect(component.importMessage()).toBe('Reconnecting…'));
+    expect(component.importing()).toBe(true);
+    expect(component.importError()).toBeNull();
+    await vi.waitFor(() => expect(component.importPhase()).toBe('complete'), { timeout: 4000 });
   });
 
   it('resumes an active account import after returning to the page', async () => {

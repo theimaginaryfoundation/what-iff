@@ -50,6 +50,7 @@ export interface RefreshTokenResponse {
 
 export interface UpdateUserRequest {
   email?: string;
+  /** Left out, a name is kept; empty, it is cleared. */
   first_name?: string;
   last_name?: string;
   timezone?: string;

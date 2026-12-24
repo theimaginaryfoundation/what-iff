@@ -114,6 +114,11 @@ describe('ContextMemoriesTabComponent', () => {
     expect(actions.textContent).toContain('Manage all memories');
   });
 
+  it("opens the memory list on this thread's memories", () => {
+    fixture.componentInstance.goToMemoryList();
+    expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { chat: 'chat-1', scope: 'chat' } });
+  });
+
   it('creates a thread memory with the thread level and Context type', async () => {
     fixture.componentInstance.openCreateModal();
     fixture.componentInstance.draft.set('new fact');

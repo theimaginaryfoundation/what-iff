@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom, switchMap, takeWhile, timer } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 
 import {
   AccountActivityEntry,
@@ -13,6 +13,8 @@ import {
 } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
+import { pollJob } from '../../core/utils/poll-job';
 import { AccountArchiveService, ArchiveContents } from './account-archive.service';
 import { ChatImportModalComponent } from '../chat/components/chat-import-modal/chat-import-modal.component';
 import { XIconComponent } from '../../shared/ui/icons/icons';
@@ -108,12 +110,11 @@ export class DataPortabilityPageComponent {
 
   /** Opens the CSV memory import, with the personalities its rows may name. */
   openMemoryImport(): void {
-    this.personalityService
-      .listPersonalities(1, 200)
+    listAllPersonalities(this.personalityService)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: result => {
-          this.memoryPersonalities.set((result.results ?? []).map(item => ({ id: item.id, label: item.name })));
+        next: personalities => {
+          this.memoryPersonalities.set(personalities.map(item => ({ id: item.id, label: item.name })));
           this.memoryImportOpen.set(true);
         },
         // Without the list, rows naming a personality are flagged in review; the rest still import.
@@ -269,12 +270,13 @@ export class DataPortabilityPageComponent {
   // ================= polling =================
 
   private pollAccountExport(jobID: string): void {
-    timer(0, 1500)
-      .pipe(
-        switchMap(() => this.accountExportService.getStatus(jobID)),
-        takeWhile(job => !TERMINAL_JOB_STATES.includes(job.status), true),
-        takeUntilDestroyed(this.destroyRef),
-      )
+    pollJob(
+      () => this.accountExportService.getStatus(jobID),
+      1500,
+      job => TERMINAL_JOB_STATES.includes(job.status),
+      () => this.exportMessage.set('Reconnecting…'),
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
           const progress = this.parseExportProgress(job.progress);
@@ -303,12 +305,13 @@ export class DataPortabilityPageComponent {
   }
 
   private pollAccountImport(jobID: string): void {
-    timer(0, 1500)
-      .pipe(
-        switchMap(() => this.accountExportService.getImportStatus(jobID)),
-        takeWhile(job => !TERMINAL_JOB_STATES.includes(job.status), true),
-        takeUntilDestroyed(this.destroyRef),
-      )
+    pollJob(
+      () => this.accountExportService.getImportStatus(jobID),
+      1500,
+      job => TERMINAL_JOB_STATES.includes(job.status),
+      () => this.importMessage.set('Reconnecting…'),
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
           const progress = this.parseImportProgress(job.progress);
