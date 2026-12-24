@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -243,4 +245,41 @@ func TestSendChatMessage_CrossUserChatNotFound(t *testing.T) {
 
 	h.SendChatMessage(rec, req)
 	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// A message a model will answer has the app's length limit, and no send may be larger than 1 MB.
+func TestSendChatMessage_Limits(t *testing.T) {
+	t.Parallel()
+	accept := &models.ChatMessageResponse{ID: uuid.New(), JobID: uuid.NewString(), Type: "chat_message"}
+	agent := &mockAgent{
+		handleUserMessageFn: func(context.Context, models.ChatMessage) (*models.ChatMessageResponse, error) { return accept, nil },
+		handleBackgroundAsyncFn: func(context.Context, uuid.UUID, string, *uuid.UUID, *uuid.UUID) (*models.ChatMessageResponse, error) {
+			return accept, nil
+		},
+	}
+	provider := &mockProvider{createChatMessageFn: func(_ context.Context, _ uuid.UUID, m models.ChatMessage) (*models.ChatMessage, error) {
+		return &m, nil
+	}}
+	h := NewHandler(provider, agent, zap.NewNop())
+	for _, tc := range []struct {
+		mode   string
+		length int
+		want   int
+	}{
+		{"user", handlerutils.TextLimitHardMax, http.StatusAccepted},
+		{"user", handlerutils.TextLimitHardMax + 1, http.StatusBadRequest},
+		{"background", handlerutils.TextLimitHardMax, http.StatusAccepted},
+		{"background", handlerutils.TextLimitHardMax + 1, http.StatusBadRequest},
+		{"assistant", handlerutils.TextLimitHardMax + 1, http.StatusCreated},
+		{"assistant", 1 << 20, http.StatusRequestEntityTooLarge},
+	} {
+		req := newWebhookRequest(t, map[string]any{"mode": tc.mode, "message": strings.Repeat("a", tc.length)}, uuid.New())
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+		rec := httptest.NewRecorder()
+		h.SendChatMessage(rec, req)
+		require.Equal(t, tc.want, rec.Code, "%s, %d characters", tc.mode, tc.length)
+		if tc.want == http.StatusBadRequest {
+			require.Contains(t, rec.Body.String(), models.ErrCodeMessageTooLong)
+		}
+	}
 }

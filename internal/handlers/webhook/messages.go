@@ -16,6 +16,10 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
+// maxSendBodyBytes bounds a send: a message with the details of its skills and attachments, whose
+// files are uploaded separately.
+const maxSendBodyBytes = 1 << 20 // 1 MiB
+
 func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -30,7 +34,12 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req models.WebhookChatMessageRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxSendBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if maxErr := (*http.MaxBytesError)(nil); errors.As(err, &maxErr) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusRequestEntityTooLarge, handlerutils.CodeNotSet, "The request is larger than 1 MB", nil)
+			return
+		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -39,6 +48,10 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	req.Mode = models.WebhookMessageMode(strings.ToLower(strings.TrimSpace(string(req.Mode))))
 	if req.Message == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Message is required", nil)
+		return
+	}
+	// The app's limit, for the modes that send the message to a model.
+	if req.Mode != models.WebhookMessageModeAssistant && handlerutils.RespondIfMessageTooLong(w, h.logger, req.Message) {
 		return
 	}
 

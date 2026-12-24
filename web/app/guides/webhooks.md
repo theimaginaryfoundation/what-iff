@@ -260,10 +260,11 @@ Read `message` for the explanation and `code` for something to branch on (`error
 <!-- table: Error statuses and what they mean. -->
 | Status | Meaning |
 | --- | --- |
-| `400` | Something in the request is wrong: a malformed ID, `limit=0`, an unknown `origin`, a date that isn't RFC 3339, a bad `cursor`, or a missing `message`. The message says which. Filters are never silently ignored. |
+| `400` | Something in the request is wrong: a malformed ID, `limit=0`, an unknown `origin`, a date that isn't RFC 3339, a bad `cursor`, a missing `message`, or a `user` or `background` message over 25,000 characters. The message says which. Filters are never silently ignored. |
 | `401` | No token, a malformed `Authorization` header, or a token that is wrong or revoked. |
 | `403` | The token is valid but isn't allowed to do this. The error message names the missing permission: `chat:read` is **Read threads** and `messages:write` is **Post messages**. Create a token that has it. |
 | `404` | The thread, message, or job doesn't exist **or isn't yours**. WhatIff answers both the same way on purpose. |
+| `413` | The request is larger than 1 MB. |
 | `500` | Something went wrong on our side. Try again shortly. |
 
 Good to know:

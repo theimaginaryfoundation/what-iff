@@ -9056,7 +9056,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/WebhookChatMessageResponse'
         '400':
-          description: Invalid request data
+          description: >-
+            Invalid request data, or a `user` or `background` message over 25,000 characters
+            (`message_too_long`)
           content:
             application/json:
               schema:
@@ -9075,6 +9077,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Chat not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: The request is larger than 1 MB
           content:
             application/json:
               schema:

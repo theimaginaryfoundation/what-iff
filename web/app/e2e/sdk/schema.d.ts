@@ -13829,7 +13829,7 @@ export interface paths {
                         "application/json": components["schemas"]["WebhookChatMessageResponse"];
                     };
                 };
-                /** @description Invalid request data */
+                /** @description Invalid request data, or a `user` or `background` message over 25,000 characters (`message_too_long`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -13858,6 +13858,15 @@ export interface paths {
                 };
                 /** @description Chat not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request is larger than 1 MB */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };

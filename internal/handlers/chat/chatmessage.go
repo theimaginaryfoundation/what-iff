@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -74,9 +73,7 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
-	if handlerutils.UTF16CodeUnitCount(req.Message) > handlerutils.TextLimitHardMax {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeMessageTooLong,
-			fmt.Sprintf("Message exceeds maximum length of %d characters", handlerutils.TextLimitHardMax), nil)
+	if handlerutils.RespondIfMessageTooLong(w, h.logger, req.Message) {
 		return
 	}
 
