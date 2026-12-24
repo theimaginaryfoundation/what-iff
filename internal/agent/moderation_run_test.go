@@ -9,9 +9,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
+	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"go.uber.org/zap"
 )
 
 // Moderation of runs that store no user message: scheduled runs, a webhook's background messages,
@@ -33,6 +38,7 @@ func (m *refusingMeter) Check(context.Context, uuid.UUID, string, string) meteri
 type promptRuns struct {
 	t       *testing.T
 	a       *Agent
+	client  *ent.Client
 	userID  uuid.UUID
 	chatID  uuid.UUID
 	modelID uuid.UUID
@@ -45,7 +51,7 @@ func newPromptRuns(t *testing.T) *promptRuns {
 	a, _, client, userID, chat := newSkillsAgentFixture(t)
 	model, err := client.Model.Create().SetName("gpt-5.1").SetDisplayName("GPT-5.1").SetDescription("").SetToolSupport(true).Save(context.Background())
 	require.NoError(t, err)
-	r := &promptRuns{t: t, a: a, userID: userID, chatID: chat.ID, modelID: model.ID, meter: &refusingMeter{}}
+	r := &promptRuns{t: t, a: a, client: client, userID: userID, chatID: chat.ID, modelID: model.ID, meter: &refusingMeter{}}
 	a.meter = r.meter
 	a.testHooks.GetMemoriesOverride = func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) ([]string, error) {
 		r.recalls.Add(1)
@@ -208,4 +214,54 @@ func TestModerateRunPrompt_StoppedDuringTheCheck(t *testing.T) {
 	require.Equal(t, models.JobStatusCancelled, job.Status)
 	require.Empty(t, job.ErrorCode)
 	r.requireNothingDone()
+}
+
+// A reply moderation refuses leaves nothing in the thread, not even the working notes an Advanced run
+// saves as it goes.
+func TestModerateRun_RefusedReplyKeepsNoNotes(t *testing.T) {
+	for name, start := range map[string]func(*promptRuns, string) error{
+		"scheduled":          (*promptRuns).scheduled,
+		"webhook background": (*promptRuns).webhookBackground,
+	} {
+		for code, answer := range map[string]func() (ModerationVerdict, error){
+			models.ErrCodeContentBlocked:        func() (ModerationVerdict, error) { return ModerationVerdict{Blocked: true}, nil },
+			models.ErrCodeModerationUnavailable: func() (ModerationVerdict, error) { return ModerationVerdict{}, errors.New("down") },
+		} {
+			t.Run(name+"/"+code, func(t *testing.T) {
+				r := newPromptRuns(t)
+				r.a.meter, r.a.lifecycleCtx = metering.NoopMeter{}, context.Background()
+				r.a.telemetry = &telemetry.Telemetry{Logger: zap.NewNop()}
+				r.a.mockLLM, r.a.mockLLMMode = true, provider.MockModeEcho
+				r.client.Chat.UpdateOneID(r.chatID).SetAgentLoop(entchat.AgentLoopAdvanced).ExecX(context.Background())
+
+				prev := moderateTurnText
+				t.Cleanup(func() { moderateTurnText = prev })
+				var run uuid.UUID
+				var notes *models.AgentRunDraft
+				moderateTurnText = func(ctx context.Context, a *Agent, c ModerationCheck) (ModerationVerdict, error) {
+					if c.Stage != ModerationStageOutput {
+						return ModerationVerdict{}, nil
+					}
+					run = c.JobID
+					if saved, err := r.client.Job.Get(ctx, run); err == nil {
+						notes = saved.DraftAgentRun
+					}
+					return answer()
+				}
+
+				// The plan stays open, so the mock model answers more than once.
+				_ = start(r, "/mock-say a working note\n/mock-tool update_plan {\"items\":[{\"content\":\"x\",\"status\":\"in_progress\"}]}\nanswer")
+
+				require.NotNil(t, notes, "the run had saved its notes")
+				require.NotEmpty(t, notes.Run.Steps)
+				page, err := r.a.ds.ListChatMessages(r.ctx(), r.userID, r.chatID, 1, 10, models.ChatMessageFilters{})
+				require.NoError(t, err)
+				require.Empty(t, page.Results)
+				job, err := r.a.ds.GetJob(r.ctx(), r.userID, run)
+				require.NoError(t, err)
+				require.Equal(t, models.JobStatusFailed, job.Status)
+				require.Equal(t, code, job.ErrorCode)
+			})
+		}
+	}
 }

@@ -31,7 +31,7 @@ func (f *runLimitFixture) add(t *testing.T, job models.AgentJob) *models.AgentJo
 	return created
 }
 
-func (f *runLimitFixture) oneOff(t *testing.T, runAt time.Time) *models.AgentJob {
+func (f *runLimitFixture) oneOffJob(t *testing.T, runAt time.Time) *models.AgentJob {
 	return f.add(t, models.AgentJob{ScheduleInput: "once", ScheduleType: models.AgentJobScheduleTypeAt, RunAt: &runAt, NextRunAt: &runAt})
 }
 
@@ -91,7 +91,7 @@ func TestModeration_BlockedRun(t *testing.T) {
 			m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{manual: true, allowPaused: true})
 			require.Len(t, f.thread(t, job), 2)
 
-			once := f.oneOff(t, time.Now().Add(-time.Second))
+			once := f.oneOffJob(t, time.Now().Add(-time.Second))
 			m.executeAgentJob(context.Background(), f.userID, once.ID)
 			require.Equal(t, models.AgentJobStatusFailed, f.stored(t, once).Status)
 			require.Zero(t, sched.scheduleCalls)
@@ -126,7 +126,7 @@ func TestModeration_UncheckedOneOffIsTriedAgain(t *testing.T) {
 	f := newRunLimitFixture(t)
 	m, sched := f.manager(zap.NewNop())
 	f.agent.run = func(int) error { return errUnchecked }
-	job := f.oneOff(t, time.Now().Add(-time.Second))
+	job := f.oneOffJob(t, time.Now().Add(-time.Second))
 
 	for try := range schedulerLongRecurrenceRetryLimit {
 		m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{deferredRetryCount: try})
@@ -144,7 +144,7 @@ func TestModeration_UncheckedOneOffIsTriedAgain(t *testing.T) {
 
 	// An instance that is no longer the leader can't retry; the job stays active for the next one.
 	sched.scheduleErr = errors.New("stopped")
-	other := f.oneOff(t, time.Now().Add(-time.Second))
+	other := f.oneOffJob(t, time.Now().Add(-time.Second))
 	m.executeAgentJob(context.Background(), f.userID, other.ID)
 	require.Equal(t, models.AgentJobStatusActive, f.stored(t, other).Status)
 }
@@ -155,7 +155,7 @@ func TestModeration_UncheckedRunNowLeavesTheJob(t *testing.T) {
 	m, sched := f.manager(zap.NewNop())
 	f.agent.run = func(int) error { return errUnchecked }
 	tomorrow := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
-	job := f.oneOff(t, tomorrow)
+	job := f.oneOffJob(t, tomorrow)
 
 	require.NoError(t, m.RunAgentJobNow(context.Background(), f.userID, job.ID))
 	require.Eventually(t, func() bool { return f.stored(t, job).LastError != "" }, 10*time.Second, 20*time.Millisecond)
@@ -167,13 +167,100 @@ func TestModeration_UncheckedRunNowLeavesTheJob(t *testing.T) {
 	require.Eventually(t, func() bool { return len(f.thread(t, job)) == 1 }, 10*time.Second, 20*time.Millisecond)
 }
 
+// A one-off job moved to a later time while its retry waits runs at the new time, not when the retry
+// comes up.
+func TestModeration_RetryLeavesAMovedOneOffAlone(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, sched := f.manager(zap.NewNop())
+	f.agent.run = func(n int) error { return map[int]error{1: errUnchecked}[n] }
+	job := f.oneOffJob(t, time.Now().Add(-time.Second))
+	m.executeAgentJob(context.Background(), f.userID, job.ID)
+	require.Equal(t, 1, sched.scheduleCalls)
+
+	tomorrow := time.Now().UTC().Add(24 * time.Hour)
+	f.client.AgentJob.UpdateOneID(job.ID).SetRunAt(tomorrow).SetNextRunAt(tomorrow).ExecX(context.Background())
+	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{deferredRetryCount: 1})
+	require.Equal(t, 1, f.agent.count())
+	require.Equal(t, models.AgentJobStatusActive, f.stored(t, job).Status)
+
+	// Run now does not wait for it.
+	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{manual: true})
+	require.Equal(t, 2, f.agent.count())
+}
+
+// A run made by hand that is still going when a one-off job comes up, and then turns out not to be
+// checked, does not cost the job its own run: that is tried again.
+func TestModeration_UncheckedRunNowOverTheScheduledTime(t *testing.T) {
+	for name, sameInstance := range map[string]bool{"on this instance": true, "on another instance": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newRunLimitFixture(t)
+			m, sched := f.manager(zap.NewNop())
+			byHand := m
+			if !sameInstance {
+				byHand, _ = f.manager(zap.NewNop())
+			}
+			job := f.oneOffJob(t, time.Now().Add(-time.Second))
+			f.agent.run = func(n int) error {
+				if n > 1 {
+					return nil
+				}
+				// The job comes up while the first run waits for its check.
+				m.executeAgentJob(context.Background(), f.userID, job.ID)
+				return errUnchecked
+			}
+
+			byHand.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{manual: true})
+			require.Equal(t, 1, f.agent.count())
+			require.Equal(t, 1, sched.scheduleCalls)
+			require.Equal(t, models.AgentJobStatusActive, f.stored(t, job).Status)
+
+			m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{recurrenceHint: recurrenceBucketLong})
+			require.Equal(t, models.AgentJobStatusComplete, f.stored(t, job).Status)
+		})
+	}
+}
+
+// A repeating job has a later run anyway, so an overlap only skips.
+func TestModeration_OverlappedRepeatingJobIsNotRetried(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, sched := f.manager(zap.NewNop())
+	job := f.job(t, hourly)
+	f.agent.run = func(int) error {
+		m.executeAgentJob(context.Background(), f.userID, job.ID)
+		return nil
+	}
+	m.executeAgentJob(context.Background(), f.userID, job.ID)
+	require.Equal(t, 1, f.agent.count())
+	require.Zero(t, sched.scheduleCalls)
+}
+
+// A blocked job that its plan also slows down keeps the reason it was blocked for, so its thread is
+// still told once.
+func TestModeration_BlockedJobSlowedByItsPlan(t *testing.T) {
+	linkPlan(t, hourlyPlan{})
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	f.agent.run = func(int) error { return errBlocked }
+	job := f.job(t, everyMinute)
+
+	for run := 1; run <= 2; run++ {
+		m.executeAgentJob(context.Background(), f.userID, job.ID) // blocked
+		require.Equal(t, run, f.agent.count())
+		m.executeAgentJob(context.Background(), f.userID, job.ID) // too soon for the plan
+		require.Equal(t, run, f.agent.count())
+		require.Equal(t, blockedPromptReason, f.stored(t, job).LastError)
+		require.Len(t, f.thread(t, job), 1)
+		f.client.AgentJob.UpdateOneID(job.ID).SetLastRunAt(time.Now().Add(-2 * time.Hour)).ExecX(context.Background())
+	}
+}
+
 // A reply that could not be checked is a failed run: the model and its tools already ran, so it is
 // neither tried again nor skipped.
 func TestModeration_UncheckedReplyFailsTheRun(t *testing.T) {
 	f := newRunLimitFixture(t)
 	m, sched := f.manager(zap.NewNop())
 	f.agent.run = func(int) error { return agent.ErrModerationUnavailable }
-	job := f.oneOff(t, time.Now().Add(-time.Second))
+	job := f.oneOffJob(t, time.Now().Add(-time.Second))
 
 	m.executeAgentJob(context.Background(), f.userID, job.ID)
 

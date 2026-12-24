@@ -32,6 +32,9 @@
   One-off jobs have no later run, so they fail.
 - **Runs content moderation refuses (`moderation.go`, [ADR 0x055](../../../docs/adr/0x055-content-moderation-seam.md)):** a blocked run fails, worded by `runFailureText`; a repeating job stays active and its thread is told once (`blockedAgain`), or each time for a run made by hand.
   A run whose prompt could not be checked (`agent.ErrPromptNotChecked`) did nothing, so `putOffUnchecked` keeps the job as it is: a repeating job or a run made by hand is skipped without being counted, and a one-off job gets the two deferred retries and then fails.
+  A one-off job moved to a later time while a retry waits is left for its new time (`oneOffEarlySlack`).
+  A one-off job's scheduled run that overlaps another run of the job is tried again too (`retryOverlappedOneOff`), because a hand-made run that could not be checked leaves the job without a trigger.
+  Runs the plan's interval skips keep a blocked job's reason (`carriesBlock`), or the next blocked run would be told again.
   A reply that could not be checked is an ordinary failure, since the model and its tools already ran.
 - **Run failure text:** `last_error` and the assistant message posted on a failed run use `providerkeys.FailureText`, so a missing provider key reads "No OpenAI API key is set." rather than the transport error.
   There is no separate status value or column; keep the marker and the helper in sync.

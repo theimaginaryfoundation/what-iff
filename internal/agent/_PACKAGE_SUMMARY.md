@@ -522,7 +522,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   `ErrPromptNotChecked` marks a run that did nothing because its prompt could not be checked, so the scheduler may run it again.
   Output is checked with the reply's final text in `finishGeneration` and the local-model path, before `saveAgentResponse`.
   A block is a `*models.ContentBlockedError` (`ErrContentBlocked`); a seam error is `ErrModerationUnavailable` (fail closed is the build's choice).
-  A failed run records `content_blocked` / `moderation_unavailable` on its job (`failureCode`) and keeps no partial reply (`failsWithoutPartial`); a streamed draft may already have been read.
+  A failed run records `content_blocked` / `moderation_unavailable` on its job (`failureCode`) and keeps no partial reply or Advanced working notes (`failsWithoutPartial`); a streamed draft may already have been read.
   The app's send and retry routes and the webhook user mode answer 451 / 503 through `handlerutils.RespondIfModerationRefused`.
 - **Tool allowlist seam (`tool_allowlist_seam.go`):** `toolAllowlistForChat`, unset here, lets another build give a chat turn a fixed set of tools by name; nil means no restriction.
   `buildTurnToolPolicy` applies it after every other rule and before the tools-enabled early return, disabling each catalog tool it leaves out, so vendor-native web search follows `web_search`.
@@ -571,7 +571,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `message_context_builder_test.go` — builder ordering; `mergeAdditionalContextItems` dedupe.
 - `expression_generation_test.go` — expression picker JSON / markdown-fence parsing helpers.
 - `expression_grid_generation_test.go` — 3×3 PNG grid splice (`SlicePNGGrid3x3`), key-driven canvas prompt.
-- `moderation_run_test.go` — the prompt check on scheduled, synchronous, webhook background and welcome runs: blocked, held back, unavailable or stopped, with no recall or metered work and the ticket ended.
+- `moderation_run_test.go` — the prompt check on scheduled, synchronous, webhook background and welcome runs: blocked, held back, unavailable or stopped, with no recall or metered work and the ticket ended; and a refused reply keeping no Advanced notes.
 - `no_temperature_test.go` — wire-level check that the expression picker (both branches), grid likeness and chat name requests carry no `temperature`/`top_p`.
 - `memory_coverage_test.go` — includes rebuilt-context memory extraction reaching the memory role's model for every chat kind (native Anthropic, Gemini, z.ai, an Anthropic-compatible connection), and needing that model's provider rather than the chat's.
 - `background_notices_test.go` — a missing key from the credential transport reaching the notice as `provider_not_configured` with its provider and model, through the provider's SDK; only provider failures becoming notices, and of client failures only a missing key; a step that runs out of time staying a timeout on every API (Responses, Messages, Chat Completions, Gemini) through the SDKs' retries and ours, so it is neither a notice nor a success; and fallbacks and clean resolutions recorded on the run.

@@ -60,6 +60,7 @@ The turn gate only orders the two turns, so the job would run, and be billed, tw
 
 So each run first claims its job in the datastore (`ClaimAgentJobRun`): one conditional UPDATE of `agent_jobs.run_claim_id` / `run_claimed_until`, which succeeds only when the job is unclaimed, its claim has lapsed, or the claim is the caller's own.
 A run that cannot claim its job is skipped (`skipped_overlap`); one that cannot read the claim is skipped rather than risk running twice (`load_failed`).
+A one-off job's scheduled run that is skipped this way is tried again 5 minutes later, since it has no later run (ADR 0x055).
 The claim is a 5-minute lease, renewed every minute while the run executes and dropped when it ends (`ReleaseAgentJobRun`, conditional on the claim id), so a run whose instance dies holds the job for at most 5 minutes.
 The job is loaded after the claim, so a thread made by the previous run is always seen and no second one is created.
 Run now takes the claim before it answers, and passes it to the run. When the job is already running, here or on another instance, it answers 409 `job_already_running` ("This job is already running. Try again when it finishes.") instead of accepting a run that would be skipped without a word.

@@ -24,9 +24,9 @@ import (
 // runs start seconds late, and not always by the same amount.
 const planIntervalSlack = 2 * time.Minute
 
-// SkippedRunMarker begins every reason stored for a skipped run. The web app matches it
-// (skippedRunReason in job-status.helpers.ts) to tell these from a run that failed; keep the two in
-// sync.
+// SkippedRunMarker begins the reason stored for a run the plan or credits skipped. The web app
+// matches it (planHoldNote in job-status.helpers.ts) to tell these from a run that failed; keep the
+// two in sync. A run skipped because its prompt could not be checked has no marker (uncheckedReason).
 const SkippedRunMarker = "Paused: "
 
 // SlowedRunMarker begins the reason stored for a job that runs less often than its schedule says.
@@ -75,7 +75,12 @@ func (m *Manager) skipForPlanInterval(ctx context.Context, userID, chatID uuid.U
 	if !scheduleTooOften(limits, job, runAt) {
 		return false
 	}
-	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, slowedReason(limits.MinJobInterval))
+	reason := slowedReason(limits.MinJobInterval)
+	if carriesBlock(job) {
+		// Kept, so that the runs in between do not make the next blocked one news again.
+		reason = job.LastError
+	}
+	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, reason)
 	return true
 }
 

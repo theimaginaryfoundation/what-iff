@@ -18,16 +18,23 @@ import (
 // uncheckedReason is stored for a run skipped because its prompt could not be checked.
 const uncheckedReason = "Content moderation was unavailable, so a run was skipped. The job keeps its schedule."
 
+// Why a blocked run failed.
+const (
+	heldBackReason      = "Content moderation is holding this account back until it has been reviewed, so the job can't run."
+	blockedReplyReason  = "The reply was blocked by content moderation."
+	blockedPromptReason = "The job's prompt was blocked by content moderation. Change the prompt to run the job again."
+)
+
 // runFailureText is what a failed run records and tells the job's owner.
 func runFailureText(runErr error) string {
 	var blocked *models.ContentBlockedError
 	switch {
 	case errors.As(runErr, &blocked) && blocked.Suspended:
-		return "Content moderation is holding this account back until it has been reviewed, so the job can't run."
+		return heldBackReason
 	case errors.As(runErr, &blocked) && blocked.Stage == models.ModerationStageOutput:
-		return "The reply was blocked by content moderation."
+		return blockedReplyReason
 	case blocked != nil:
-		return "The job's prompt was blocked by content moderation. Change the prompt to run the job again."
+		return blockedPromptReason
 	case errors.Is(runErr, agent.ErrModerationUnavailable):
 		return "Content moderation was unavailable, so the job couldn't finish."
 	}
@@ -37,6 +44,11 @@ func runFailureText(runErr error) string {
 // blockedAgain reports whether moderation blocked the run for a reason the job already carries.
 func blockedAgain(job *models.AgentJob, runErr error) bool {
 	return errors.Is(runErr, agent.ErrContentBlocked) && job.LastError == runFailureText(runErr)
+}
+
+// carriesBlock reports whether the job's stored reason is that moderation blocked its last run.
+func carriesBlock(job *models.AgentJob) bool {
+	return job.LastError == heldBackReason || job.LastError == blockedReplyReason || job.LastError == blockedPromptReason
 }
 
 // putOffUnchecked handles a run refused only because its prompt could not be checked, and reports

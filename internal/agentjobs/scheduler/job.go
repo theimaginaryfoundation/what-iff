@@ -52,6 +52,10 @@ type executionOptions struct {
 	claimRelease func()
 }
 
+// oneOffEarlySlack is how far ahead of its time a one-off job may still run, so a trigger that fires
+// a moment early is not taken for one that is out of date.
+const oneOffEarlySlack = time.Minute
+
 func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 	m.mu.RLock()
 	s := m.sched
@@ -261,6 +265,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		}
 		m.logger.Info("skipping overlapping agent job execution", zap.String("agent_job_id", agentJobID.String()))
 		recordRun(ctx, runOutcomeSkippedOverlap)
+		m.retryOverlappedOneOff(ctx, userID, agentJobID, opts)
 		return
 	}
 	m.inFlight[agentJobID] = true
@@ -277,8 +282,11 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	// resolveAgentJobChat never makes a second one.
 	release := opts.claimRelease
 	if release == nil {
-		var claimed bool
-		if release, claimed = m.claimAgentJobRun(ctx, userID, agentJobID); !claimed {
+		var err error
+		if release, err = m.acquireAgentJobRunClaim(ctx, userID, agentJobID); err != nil {
+			if errors.Is(err, ErrJobAlreadyRunning) {
+				m.retryOverlappedOneOff(ctx, userID, agentJobID, opts)
+			}
 			return
 		}
 	}
@@ -298,6 +306,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		return
 	}
 	if job == nil || !isExecutableAgentJobStatus(job.Status, opts.allowPaused) {
+		recordRun(ctx, runOutcomeSkippedInactive)
+		return
+	}
+	// A one-off job moved ahead after this run was set up (by a deferred retry, or a trigger that
+	// reconcile has yet to replace) runs at its new time instead.
+	if !opts.manual && job.ScheduleType == models.AgentJobScheduleTypeAt && job.RunAt != nil && job.RunAt.After(time.Now().Add(oneOffEarlySlack)) {
 		recordRun(ctx, runOutcomeSkippedInactive)
 		return
 	}
@@ -588,6 +602,27 @@ func (m *Manager) scheduleDeferredRetry(agentJobID, userID uuid.UUID, deferredRe
 	}
 	trigger := quartz.NewRunOnceTrigger(schedulerRetryDelay)
 	return s.ScheduleJob(quartz.NewJobDetail(qJob, jobKey), trigger)
+}
+
+// retryOverlappedOneOff tries a one-off job's scheduled run again later when another run of the job
+// was still going. That run usually finishes the job, and the retry then does nothing; but a run made
+// by hand whose prompt could not be checked leaves the job as it was (putOffUnchecked), and this
+// trigger was the job's only one. The retry keeps its count: it did not get to try.
+func (m *Manager) retryOverlappedOneOff(ctx context.Context, userID, agentJobID uuid.UUID, opts executionOptions) {
+	if opts.manual {
+		return
+	}
+	job, err := m.ds.GetAgentJob(ctx, userID, agentJobID)
+	if err == nil && (job == nil || job.ScheduleType != models.AgentJobScheduleTypeAt || job.Status != models.AgentJobStatusActive) {
+		return
+	}
+	if err == nil {
+		err = m.scheduleDeferredRetry(agentJobID, userID, opts.deferredRetryCount, recurrenceBucketLong)
+	}
+	if err != nil {
+		m.logger.Warn("failed to schedule a retry of an overlapped one-off run",
+			zap.String("agent_job_id", agentJobID.String()), zap.Error(err))
+	}
 }
 
 func deferredRetryJobKey(agentJobID uuid.UUID, deferredRetryCount int) *quartz.JobKey {

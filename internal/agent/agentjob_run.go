@@ -569,6 +569,11 @@ func (a *Agent) finalizeEphemeralAdvancedDraft(ctx context.Context, userID uuid.
 	if draftJob == nil || a.ds == nil {
 		return
 	}
+	// The notes can hold the reply moderation refused, so nothing of the run is kept. The caller
+	// still ends the job.
+	if failsWithoutPartial(cause) {
+		return
+	}
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
 	defer cancel()
 	cancelled := errors.Is(cause, context.Canceled) || ctx.Err() != nil
