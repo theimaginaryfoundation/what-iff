@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -216,8 +217,10 @@ type CallbackResult struct {
 }
 
 func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (CallbackResult, error) {
+	// msg may carry the provider's own words. They are cleaned here and nowhere before: cleaning
+	// text twice drops what only looks like a tag once it is decoded.
 	fail := func(redirect string, connectorID uuid.UUID, msg string) CallbackResult {
-		return CallbackResult{RedirectURL: withOAuthResult(redirect, false, msg, connectorID), Message: msg}
+		return CallbackResult{RedirectURL: withOAuthResult(redirect, false, msg, connectorID), Message: sanitizeProviderError(msg)}
 	}
 	if strings.TrimSpace(p.State) == "" {
 		return fail(s.postAuthRedirectURL, uuid.Nil, "Missing OAuth state."), nil
@@ -237,8 +240,8 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	}
 	if strings.TrimSpace(p.Error) != "" {
 		msg := "OAuth provider declined authentication."
-		if strings.TrimSpace(p.ErrorDescription) != "" {
-			msg = "OAuth provider declined authentication: " + sanitizeProviderError(p.ErrorDescription)
+		if sanitizeProviderError(p.ErrorDescription) != "" {
+			msg = "OAuth provider declined authentication: " + p.ErrorDescription
 		}
 		return fail(redirect, server.ID, msg), nil
 	}
@@ -414,15 +417,17 @@ func (s *Service) tokenRequest(ctx context.Context, server *models.MCPServer, fo
 	return &tr, nil
 }
 
+// maxOAuthMessageRunes bounds what is shown or logged of a provider's message.
+const maxOAuthMessageRunes = 180
+
+// sanitizeProviderError makes a provider's message plain text for a log or a text element: no tags,
+// no control characters, not too long. The result is not escaped, so it is not safe as HTML.
 func sanitizeProviderError(msg string) string {
-	msg = oauthMessagePolicy.Sanitize(msg)
-	msg = oauthControlCharsRegex.ReplaceAllString(msg, "")
-	msg = strings.TrimSpace(msg)
-	if msg == "" {
-		return ""
-	}
-	if len(msg) > 180 {
-		return msg[:180] + "..."
+	// The policy escapes what it keeps, which would show "didn&#39;t" to the person.
+	msg = html.UnescapeString(oauthMessagePolicy.Sanitize(msg))
+	msg = strings.TrimSpace(oauthControlCharsRegex.ReplaceAllString(msg, ""))
+	if runes := []rune(msg); len(runes) > maxOAuthMessageRunes {
+		return string(runes[:maxOAuthMessageRunes]) + "..."
 	}
 	return msg
 }

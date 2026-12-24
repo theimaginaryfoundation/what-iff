@@ -195,6 +195,43 @@ func TestWithOAuthResult_SanitizesOAuthMessage(t *testing.T) {
 	require.Equal(t, "oauth error", raw)
 }
 
+func TestHandleCallback_MessageReadsAsPlainText(t *testing.T) {
+	store := &fakeStore{server: &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthIssuer: "https://sign-in.example.com"}}
+	svc := New(store, loopbackHTTPClient(), nil, Config{PostAuthRedirectURL: "http://localhost:4200/integrations"})
+
+	for name, tc := range map[string]struct {
+		params CallbackParams
+		want   string
+	}{
+		"our own words": {
+			CallbackParams{State: "state", Iss: "https://other.example.com"},
+			"The sign-in answer didn't come from this connector's sign-in server. Start authentication again.",
+		},
+		"the provider's words": {
+			CallbackParams{State: "state", Error: "access_denied", ErrorDescription: `You can't use "R&D" here: ask for &lt;read&gt; <b>first</b>`},
+			`OAuth provider declined authentication: You can't use "R&D" here: ask for <read> first`,
+		},
+		"only markup": {
+			CallbackParams{State: "state", Error: "access_denied", ErrorDescription: "<b></b>"},
+			"OAuth provider declined authentication.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := svc.HandleCallback(context.Background(), tc.params)
+			require.NoError(t, err)
+			parsed, err := url.Parse(res.RedirectURL)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, parsed.Query().Get("oauth_message"))
+			require.Equal(t, tc.want, res.Message)
+		})
+	}
+}
+
+func TestSanitizeProviderError_CutsBetweenCharacters(t *testing.T) {
+	require.Equal(t, strings.Repeat("é", maxOAuthMessageRunes)+"...", sanitizeProviderError(strings.Repeat("é", maxOAuthMessageRunes+1)))
+	require.Equal(t, strings.Repeat("é", maxOAuthMessageRunes), sanitizeProviderError(strings.Repeat("é", maxOAuthMessageRunes)))
+}
+
 func TestStartAuthRejectsDisallowedRedirectAfter(t *testing.T) {
 	store := &fakeStore{
 		server: &models.MCPServer{
