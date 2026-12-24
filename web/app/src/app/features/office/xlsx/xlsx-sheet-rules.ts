@@ -149,6 +149,9 @@ export async function readSheetRules(
   return extras;
 }
 
+// What goes into the XML below comes from the file, and a currency format holds `$&`, which a
+// replacement string would expand; the replacements are functions for that reason.
+
 function insertRules(xml: string, fragment: string): string {
   let at = -1;
   for (const name of AFTER_RULES) {
@@ -160,7 +163,7 @@ function insertRules(xml: string, fragment: string): string {
 }
 
 function addExtensions(xml: string, ext: string): string {
-  if (/<extLst\b[^>]*\/>/.test(xml)) return xml.replace(/<extLst\b[^>]*\/>/, `<extLst>${ext}</extLst>`);
+  if (/<extLst\b[^>]*\/>/.test(xml)) return xml.replace(/<extLst\b[^>]*\/>/, () => `<extLst>${ext}</extLst>`);
   // The sheet's own extLst is its last one; a rule's has a <cfRule> around it.
   const close = xml.lastIndexOf('</extLst>');
   const end = xml.lastIndexOf('</worksheet>');
@@ -172,8 +175,8 @@ function writeDxfs(xml: string, table: DxfTable, base: number): string {
   if (!table.elements.length) return xml;
   const added = table.elements.map(e => `<dxf>${e}</dxf>`).join('');
   const count = base + table.elements.length;
-  if (/<dxfs\b[^>]*\/>/.test(xml)) return xml.replace(/<dxfs\b[^>]*\/>/, `<dxfs count="${count}">${added}</dxfs>`);
-  if (/<\/dxfs>/.test(xml)) return xml.replace(/<dxfs\b[^>]*>/, `<dxfs count="${count}">`).replace('</dxfs>', `${added}</dxfs>`);
+  if (/<dxfs\b[^>]*\/>/.test(xml)) return xml.replace(/<dxfs\b[^>]*\/>/, () => `<dxfs count="${count}">${added}</dxfs>`);
+  if (/<\/dxfs>/.test(xml)) return xml.replace(/<dxfs\b[^>]*>/, `<dxfs count="${count}">`).replace('</dxfs>', () => `${added}</dxfs>`);
   return xml.replace(/<tableStyles\b|<\/styleSheet>/, m => `<dxfs count="${count}">${added}</dxfs>${m}`);
 }
 

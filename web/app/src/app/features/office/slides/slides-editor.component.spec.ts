@@ -315,6 +315,54 @@ describe('SlidesEditorComponent', () => {
     expect(c.warnings()).toEqual(['Table column widths and row heights are kept as in the original']);
   });
 
+  it('gives text saved in the middle of typing the formatting chosen before it', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    document.body.append(el);
+    c.insertShape('rect');
+    c.toggleRunStyle('bold');
+    c.onRequestEdit(c.selectedId()!);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('contenteditable')).toBe('true'));
+    const box = document.activeElement as HTMLElement;
+    box.querySelector('span')!.prepend('Typed');
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+
+    const reread = await pptxToDeck(await (await c.content()).arrayBuffer(), { id: 'x', name: 'x.pptx' }, parse);
+    const runs = (reread.deck.slides[0].elements.at(-1) as ShapeElement).text!.paragraphs.flatMap(p => p.runs);
+    expect(runs.filter(run => run.text)).toMatchObject([{ text: 'Typed', bold: true }]);
+    el.remove();
+  });
+
+  it('undoes a drag through a colour picker in one step', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    c.insertShape('rect');
+    fixture.detectChanges();
+    const before = c.selectedFill();
+    const picker = () => el.querySelector('input[aria-label="Fill colour"]') as HTMLInputElement;
+    const drag = (...colors: string[]) => {
+      for (const color of colors) {
+        picker().value = color;
+        picker().dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+      }
+      picker().dispatchEvent(new Event('change'));
+    };
+    drag('#101010', '#202020', '#303030');
+    drag('#404040', '#505050');
+    expect(c.selectedFill()).toBe('#505050');
+    c.undo();
+    expect(c.selectedFill()).toBe('#303030');
+    c.undo();
+    expect(c.selectedFill()).toBe(before);
+    // A colour picked after an undo is a step of its own, even in the same picker.
+    c.setFill('#606060');
+    c.setBorder('#707070');
+    c.undo();
+    expect(c.selectedFill()).toBe('#606060');
+  });
+
   it('asks to save on Ctrl+S only while editable, and keeps shortcuts out of text being typed', async () => {
     const save = vi.fn();
     const el = await open(await samplePptx(), false);

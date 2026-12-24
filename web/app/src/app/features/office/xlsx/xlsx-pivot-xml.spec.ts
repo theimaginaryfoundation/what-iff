@@ -243,6 +243,12 @@ describe('pivot XML', () => {
     expect(model.location.range).toEqual({ startRow: 0, startColumn: 4, endRow: 4, endColumn: 5 });
   });
 
+  it('writes the range of a column with more distinct numbers than a call takes arguments', () => {
+    const table: GridValue[][] = [['Id'], ...Array.from({ length: 200_000 }, (_, i) => [i + 1])];
+    const xml = updatePivotCacheXml(newPivotCacheXml('Data', 'A1:A200001'), cacheColumns(table, [], new Set()), 200_000);
+    expect(xml).toContain('minValue="1" maxValue="200000"');
+  });
+
   it('escapes names', () => {
     const table: GridValue[][] = [
       ['A & "B"', 'Qty'],
