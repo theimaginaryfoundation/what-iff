@@ -60,6 +60,31 @@ func TestConsumeMCPOAuthSession_OnceAndOnlyForItsUser(t *testing.T) {
 	require.ErrorIs(t, err, ErrMCPOAuthSessionConsumed)
 }
 
+func TestTakenMCPOAuthSession_OnlyForItsUserAndOnceTaken(t *testing.T) {
+	ds, userID, server, start := newMCPOAuthSessionTest(t)
+	ctx := context.Background()
+	start("state", time.Now().Add(time.Minute))
+	_, _, err := ds.TakenMCPOAuthSession(ctx, userID, "state")
+	require.ErrorIs(t, err, ErrMCPOAuthSessionNotFound)
+
+	taken, _, err := ds.ConsumeMCPOAuthSession(ctx, userID, "state")
+	require.NoError(t, err)
+	require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, server.ID, models.MCPOAuthTokenSet{AccessToken: "at"}))
+
+	session, now, err := ds.TakenMCPOAuthSession(ctx, userID, "state")
+	require.NoError(t, err)
+	require.WithinDuration(t, *taken.ConsumedAt, *session.ConsumedAt, time.Millisecond)
+	require.Equal(t, server.ID, session.MCPServerID)
+	require.True(t, now.OAuthHasAccessToken, "the connector as it is, not as it was when the sign-in was taken")
+	for _, other := range []struct {
+		user  uuid.UUID
+		state string
+	}{{uuid.New(), "state"}, {userID, "unknown"}} {
+		_, _, err = ds.TakenMCPOAuthSession(ctx, other.user, other.state)
+		require.ErrorIs(t, err, ErrMCPOAuthSessionNotFound)
+	}
+}
+
 func TestConsumeMCPOAuthSession_RequestsAtTheSameTime(t *testing.T) {
 	ds, userID, _, start := newMCPOAuthSessionTest(t)
 	start("state", time.Now().Add(time.Minute))
@@ -108,7 +133,7 @@ func TestUpdateMCPServer_EndsASignInWhenTheConnectorMoves(t *testing.T) {
 	update(func(s *models.MCPServer) { s.ServerURL = "https://elsewhere.example.com/mcp" })
 
 	_, _, err = ds.ConsumeMCPOAuthSession(ctx, userID, "moved")
-	require.ErrorIs(t, err, ErrMCPOAuthSessionConsumed)
+	require.ErrorIs(t, err, ErrMCPOAuthSessionNotFound)
 	for name, set := range map[string]models.MCPOAuthTokenSet{
 		"a sign-in's tokens": {AccessToken: "late", AuthenticatedAt: &began, IssuedFor: asked},
 		"a refresh's tokens": {AccessToken: "late", Replaces: refreshing.OAuthSignIn()},

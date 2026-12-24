@@ -69,17 +69,24 @@ func (d *Datastore) CreateMCPOAuthSession(ctx context.Context, userID, mcpServer
 	}, nil
 }
 
-// pendingMCPOAuthSession reads the sign-in session of state, with its owner and connector. It returns
-// an error when the session was finished already or ran out of time.
-func pendingMCPOAuthSession(ctx context.Context, sessions *ent.MCPOAuthSessionClient, state string) (*ent.MCPOAuthSession, error) {
+// mcpOAuthSession reads the sign-in session of state, with its owner and connector.
+func mcpOAuthSession(ctx context.Context, sessions *ent.MCPOAuthSessionClient, state string) (*ent.MCPOAuthSession, error) {
 	s, err := sessions.Query().
 		Where(entoauth.StateEQ(strings.TrimSpace(state))).
 		WithOwner().
 		WithMcpServer(func(q *ent.MCPServerQuery) { q.WithOwner() }).
 		Only(ctx)
-	switch {
-	case ent.IsNotFound(err):
+	if ent.IsNotFound(err) {
 		return nil, ErrMCPOAuthSessionNotFound
+	}
+	return s, err
+}
+
+// pendingMCPOAuthSession is mcpOAuthSession for a sign-in that can still be finished. It returns an
+// error when the session was taken already or ran out of time.
+func pendingMCPOAuthSession(ctx context.Context, sessions *ent.MCPOAuthSessionClient, state string) (*ent.MCPOAuthSession, error) {
+	s, err := mcpOAuthSession(ctx, sessions, state)
+	switch {
 	case err != nil:
 		return nil, err
 	case s.ConsumedAt != nil:
@@ -123,20 +130,38 @@ func (d *Datastore) ConsumeMCPOAuthSession(ctx context.Context, userID uuid.UUID
 		return nil, nil, ErrMCPOAuthSessionConsumed
 	}
 
-	session := &models.MCPOAuthSession{
-		ID:            raw.ID,
-		UserID:        raw.Edges.Owner.ID,
-		MCPServerID:   raw.Edges.McpServer.ID,
-		State:         raw.State,
-		CodeVerifier:  raw.CodeVerifier,
-		ExpiresAt:     raw.ExpiresAt,
-		ConsumedAt:    &now,
-		RedirectAfter: raw.RedirectAfter,
-		CreatedAt:     raw.CreatedAt,
-		UpdatedAt:     raw.UpdatedAt,
+	raw.ConsumedAt = &now
+	return toMCPOAuthSessionModel(raw), d.toMCPServerModel(raw.Edges.McpServer), nil
+}
+
+// TakenMCPOAuthSession returns a sign-in session that ConsumeMCPOAuthSession gave out before, with its
+// connector as it is now. It returns ErrMCPOAuthSessionNotFound for one that was not taken yet, or
+// that another user started.
+func (d *Datastore) TakenMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error) {
+	raw, err := mcpOAuthSession(ctx, d.dbClient.MCPOAuthSession, state)
+	if err != nil {
+		return nil, nil, err
 	}
-	server := d.toMCPServerModel(raw.Edges.McpServer)
-	return session, server, nil
+	if raw.ConsumedAt == nil || raw.Edges.Owner.ID != userID {
+		return nil, nil, ErrMCPOAuthSessionNotFound
+	}
+	return toMCPOAuthSessionModel(raw), d.toMCPServerModel(raw.Edges.McpServer), nil
+}
+
+// toMCPOAuthSessionModel needs the session's owner and connector loaded.
+func toMCPOAuthSessionModel(s *ent.MCPOAuthSession) *models.MCPOAuthSession {
+	return &models.MCPOAuthSession{
+		ID:            s.ID,
+		UserID:        s.Edges.Owner.ID,
+		MCPServerID:   s.Edges.McpServer.ID,
+		State:         s.State,
+		CodeVerifier:  s.CodeVerifier,
+		ExpiresAt:     s.ExpiresAt,
+		ConsumedAt:    s.ConsumedAt,
+		RedirectAfter: s.RedirectAfter,
+		CreatedAt:     s.CreatedAt,
+		UpdatedAt:     s.UpdatedAt,
+	}
 }
 
 // oauthTokensUpdate starts an update of a connector's OAuth state and returns the connector as it is.

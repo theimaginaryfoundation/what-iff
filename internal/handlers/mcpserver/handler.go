@@ -781,9 +781,8 @@ type finishMCPServerOAuthResponse struct {
 	RedirectURL string `json:"redirect_url"`
 }
 
-// finishSignInWait covers one call to the provider's token endpoint (its HTTP client allows 20
-// seconds) and the tool listing after it (signInListingWait).
-const finishSignInWait = 40 * time.Second
+// finishSignInWait covers the sign-in and the tool listing after it (signInListingWait).
+const finishSignInWait = mcpoauth.FinishSignInLimit + 10*time.Second
 
 // FinishMCPServerOAuth finishes a connector sign-in for the person who started it, and nobody else.
 func (h *Handler) FinishMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
@@ -801,8 +800,7 @@ func (h *Handler) FinishMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
-	// A sign-in can be finished once, so an answer that is lost to the server's own deadline could not
-	// be asked for again.
+	// Longer than the server's own deadline, so the person gets the answer without asking again.
 	handlerutils.RefreshResponseWriteDeadline(w, h.logger, finishSignInWait)
 	result, err := h.oauth.FinishSignIn(r.Context(), userID, signInAnswer(req.State, req.Code, req.Iss, req.Error, req.ErrorDescription))
 	switch {
@@ -810,6 +808,10 @@ func (h *Handler) FinishMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 		h.logger.Warn("connector sign-in finished by another user than started it", zap.String("user_id", userID.String()))
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet,
 			"This sign-in was started from another account, so nothing was connected. If you started it, sign in to that account here and authenticate the connector again. If you didn't, someone else sent you the link: remove the access you just approved in that service's settings.", nil)
+		return
+	case errors.Is(err, mcpoauth.ErrSignInUnderWay):
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"This sign-in is still being finished. Wait a few seconds, then try again.", nil)
 		return
 	case isSignInExpired(err):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, signInExpiredMessage, nil)

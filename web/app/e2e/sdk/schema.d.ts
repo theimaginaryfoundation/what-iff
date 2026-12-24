@@ -16097,7 +16097,7 @@ export interface paths {
         put?: never;
         /**
          * Finish connector OAuth authentication
-         * @description Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the account that started the sign-in can finish it, once and within ten minutes. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current.
+         * @description Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the account that started the sign-in can finish it, once and within ten minutes. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current. The sign-in is finished even if the caller's connection drops; asking again with the same answer then tells how it went.
          */
         post: {
             parameters: {
@@ -16121,7 +16121,7 @@ export interface paths {
                         "application/json": components["schemas"]["FinishMCPServerOAuthResponse"];
                     };
                 };
-                /** @description Invalid body, or a sign-in that is unknown, finished or expired. */
+                /** @description Invalid body, or a sign-in that is unknown, expired, or was used without success. */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -16141,6 +16141,15 @@ export interface paths {
                 };
                 /** @description Another account started this sign-in. Nothing was connected, and that account can still finish it. */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An earlier request is still finishing this sign-in. Ask again in a few seconds. */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };

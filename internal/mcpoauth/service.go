@@ -29,6 +29,7 @@ type Store interface {
 	CreateMCPOAuthSession(ctx context.Context, userID, mcpServerID uuid.UUID, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
 	MCPOAuthSessionRedirect(ctx context.Context, state string) (string, error)
 	ConsumeMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
+	TakenMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
 	SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpServerID uuid.UUID, set models.MCPOAuthTokenSet) error
 	MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, failure models.MCPOAuthRefreshFailure) error
 	ListOAuthMCPServersDueForRefresh(ctx context.Context, before time.Time, limit int) ([]*models.MCPServer, error)
@@ -247,16 +248,30 @@ type SignInResult struct {
 	ConnectorID uuid.UUID
 }
 
+// FinishSignInLimit is how long finishing a sign-in may take. The HTTP client gives the provider less.
+const FinishSignInLimit = 30 * time.Second
+
+// ErrSignInUnderWay means an earlier request is finishing this sign-in, so how it ends isn't known yet.
+var ErrSignInUnderWay = errors.New("this sign-in is still being finished")
+
 // FinishSignIn takes the provider's answer to the sign-in userID started, and gets and stores the
 // connector's tokens. It returns an error when there is no such sign-in to finish, or when someone
 // else started it (datastore.ErrMCPOAuthSessionOtherUser); the code is then not used.
+//
+// It does not stop with ctx: the code works once, so tokens that a dropped connection left unsaved
+// could not be asked for again. Whoever asks a second time learns how the first request went.
 func (s *Service) FinishSignIn(ctx context.Context, userID uuid.UUID, a SignInAnswer) (SignInResult, error) {
 	// msg may carry the provider's own words. They are cleaned here and nowhere before: cleaning
 	// text twice drops what only looks like a tag once it is decoded.
 	fail := func(redirect string, connectorID uuid.UUID, msg string) SignInResult {
 		return SignInResult{RedirectURL: withOAuthResult(redirect, false, msg, connectorID), Message: sanitizeProviderError(msg)}
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), FinishSignInLimit)
+	defer cancel()
 	session, server, err := s.store.ConsumeMCPOAuthSession(ctx, userID, a.State)
+	if errors.Is(err, datastore.ErrMCPOAuthSessionConsumed) {
+		return s.takenSignIn(ctx, userID, a.State)
+	}
 	if err != nil {
 		return SignInResult{}, err
 	}
@@ -319,13 +334,33 @@ func (s *Service) FinishSignIn(ctx context.Context, userID uuid.UUID, a SignInAn
 		log.Error("failed to save mcp oauth tokens after a sign-in", zap.Error(err))
 		return fail(redirect, server.ID, "Failed to persist OAuth tokens."), nil
 	}
+	return s.signedIn(session), nil
+}
+
+func (s *Service) signedIn(session *models.MCPOAuthSession) SignInResult {
 	msg := "Connector authentication completed."
 	return SignInResult{
-		RedirectURL: withOAuthResult(redirect, true, msg, server.ID),
+		RedirectURL: withOAuthResult(s.chooseRedirect(session.RedirectAfter), true, msg, session.MCPServerID),
 		Message:     msg,
 		Success:     true,
 		ConnectorID: session.MCPServerID,
-	}, nil
+	}
+}
+
+// takenSignIn answers a request to finish a sign-in that an earlier one took, from whether the
+// connector was signed in since.
+func (s *Service) takenSignIn(ctx context.Context, userID uuid.UUID, state string) (SignInResult, error) {
+	session, server, err := s.store.TakenMCPOAuthSession(ctx, userID, state)
+	if err != nil {
+		return SignInResult{}, err
+	}
+	switch {
+	case server.OAuthHasAccessToken && server.OAuthAuthenticatedAt != nil && !server.OAuthAuthenticatedAt.Before(*session.ConsumedAt):
+		return s.signedIn(session), nil
+	case time.Since(*session.ConsumedAt) < FinishSignInLimit:
+		return SignInResult{}, ErrSignInUnderWay
+	}
+	return SignInResult{}, datastore.ErrMCPOAuthSessionConsumed
 }
 
 // RefreshDueConnectors gets new access tokens for the connectors whose tokens run out within

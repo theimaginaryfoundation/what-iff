@@ -47,6 +47,7 @@ func TestFinishingASignIn(t *testing.T) {
 		"started by another account": {err: datastore.ErrMCPOAuthSessionOtherUser, status: http.StatusForbidden, want: "started from another account"},
 		"unknown":                    {err: datastore.ErrMCPOAuthSessionNotFound, status: http.StatusBadRequest, want: "Start authentication again"},
 		"finished before":            {err: datastore.ErrMCPOAuthSessionConsumed, status: http.StatusBadRequest, want: "Start authentication again"},
+		"being finished":             {err: mcpoauth.ErrSignInUnderWay, status: http.StatusConflict, want: "still being finished"},
 		"too old":                    {err: datastore.ErrMCPOAuthSessionExpired, status: http.StatusBadRequest, want: "Start authentication again"},
 		"not saved":                  {err: errors.New("database is away"), status: http.StatusInternalServerError, want: "Failed to finish"},
 	} {

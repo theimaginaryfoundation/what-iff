@@ -25,6 +25,8 @@ type fakeStore struct {
 	consumeRedirect string
 	sessionErr      error
 	consumed        int
+	taken           *models.MCPOAuthSession
+	takenErr        error
 	savedTokenSet   *models.MCPOAuthTokenSet
 	saveErr         error
 }
@@ -56,6 +58,9 @@ func (f *fakeStore) ConsumeMCPOAuthSession(_ context.Context, userID uuid.UUID, 
 		CodeVerifier:  f.createdVerifier,
 		RedirectAfter: f.consumeRedirect,
 	}, f.server, nil
+}
+func (f *fakeStore) TakenMCPOAuthSession(context.Context, uuid.UUID, string) (*models.MCPOAuthSession, *models.MCPServer, error) {
+	return f.taken, f.server, f.takenErr
 }
 func (f *fakeStore) SaveMCPServerOAuthTokens(_ context.Context, _, _ uuid.UUID, set models.MCPOAuthTokenSet) error {
 	copy := set
@@ -438,6 +443,39 @@ func TestFinishSignIn_OnlyForTheUserWhoStartedIt(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Success)
 	require.Same(t, store.server, store.savedTokenSet.IssuedFor)
+}
+
+func TestFinishSignIn_AskedAgainTellsHowItWent(t *testing.T) {
+	at := func(d time.Duration) *time.Time { v := time.Now().Add(d); return &v }
+	for name, tc := range map[string]struct {
+		taken         *time.Time
+		authenticated *time.Time
+		takenErr      error
+		want          error
+	}{
+		"signed in":                        {taken: at(-time.Minute), authenticated: at(-59 * time.Second)},
+		"still being finished":             {taken: at(-time.Second), want: ErrSignInUnderWay},
+		"still, with an earlier sign-in":   {taken: at(-time.Second), authenticated: at(-time.Hour), want: ErrSignInUnderWay},
+		"failed":                           {taken: at(-time.Minute), want: datastore.ErrMCPOAuthSessionConsumed},
+		"failed, with an earlier sign-in":  {taken: at(-time.Minute), authenticated: at(-time.Hour), want: datastore.ErrMCPOAuthSessionConsumed},
+		"another person's, or gone by now": {taken: at(0), takenErr: datastore.ErrMCPOAuthSessionNotFound, want: datastore.ErrMCPOAuthSessionNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthAuthenticatedAt: tc.authenticated, OAuthHasAccessToken: tc.authenticated != nil}
+			store := &fakeStore{
+				server: server, sessionErr: datastore.ErrMCPOAuthSessionConsumed, takenErr: tc.takenErr,
+				taken: &models.MCPOAuthSession{MCPServerID: server.ID, ConsumedAt: tc.taken},
+			}
+			svc := New(store, loopbackHTTPClient(), nil, Config{PostAuthRedirectURL: "http://localhost:4200/integrations"})
+			res, err := svc.FinishSignIn(context.Background(), server.UserID, SignInAnswer{State: "state", Code: "code"})
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, tc.want == nil, res.Success)
+			if tc.want == nil {
+				require.Equal(t, server.ID, res.ConnectorID)
+				require.Contains(t, res.RedirectURL, "oauth_status=success")
+			}
+		})
+	}
 }
 
 func TestFinishSignIn_ConnectorChangedMeanwhile(t *testing.T) {

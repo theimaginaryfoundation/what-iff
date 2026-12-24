@@ -38,10 +38,11 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
   A discovered connector whose URL changes is discovered again; one whose endpoints or client ID are edited by hand becomes manual (`clearDiscovered`).
   Failures answer **422** with `mcp_oauth_not_required`, `mcp_oauth_client_id_required` or `mcp_oauth_discovery_failed`.
 - The public **callback** only redirects to the web app's sign-in page with the provider's answer; it exchanges and stores nothing.
-- **`POST /mcp-servers/oauth/finish`** (`FinishMCPServerOAuth`) is what that page calls: 403 for an account that did not start the sign-in, 400 for one that is unknown, finished or expired.
+- **`POST /mcp-servers/oauth/finish`** (`FinishMCPServerOAuth`) is what that page calls: 403 for an account that did not start the sign-in, 409 while an earlier request is still finishing it, 400 for one that is unknown, expired or didn't work out.
+  Asked again after a sign-in that worked, it answers success.
   On success it lists the connector's tools (`listToolsAfterSignIn`), so its tool count and status are current without a manual test.
   It waits for the listing at most 3 seconds (`signInListingWait`); a slower one finishes in the background.
-  It extends its response deadline (`finishSignInWait`) to outlast a slow provider, because a sign-in can be finished only once.
+  It extends its response deadline (`finishSignInWait`) to outlast a slow provider.
   `test-connection` tests a signed-in OAuth connector with its token, but only against its saved server URL (compared canonically): the token's audience is that server, so an edited, unsaved URL is answered "Authenticate first".
 - **`GET /mcp-servers/oauth/client-metadata.json`** is public (beside the callback): the Client ID Metadata Document authorization servers fetch.
 

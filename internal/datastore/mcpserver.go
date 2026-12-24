@@ -531,10 +531,11 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 			ClearOauthAccessTokenExpiresAt().ClearOauthRefreshTokenExpiresAt().
 			ClearOauthAuthenticatedAt().SetOauthRefreshFailCount(0).
 			SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
-		// So does a sign-in under way: its answer is not for the new client or server.
-		if err := tx.MCPOAuthSession.Update().
+		// So does a sign-in under way: its answer is not for the new client or server. Its session is
+		// deleted, as one marked consumed is one whose tokens may still arrive.
+		if _, err := tx.MCPOAuthSession.Delete().
 			Where(entoauth.HasMcpServerWith(entmcp.ID(server.ID)), entoauth.ConsumedAtIsNil()).
-			SetConsumedAt(time.Now().UTC()).Exec(ctx); err != nil {
+			Exec(ctx); err != nil {
 			d.logger.Error("failed to end a sign-in of a changed mcp server", zap.Error(err))
 			tx.Rollback()
 			return nil, err

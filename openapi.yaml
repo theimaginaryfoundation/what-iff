@@ -10787,7 +10787,8 @@ paths:
         Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the
         account that started the sign-in can finish it, once and within ten minutes. A connector set up
         automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools
-        are listed, so its tool count and status are current.
+        are listed, so its tool count and status are current. The sign-in is finished even if the caller's
+        connection drops; asking again with the same answer then tells how it went.
       tags: [MCP Integrations]
       requestBody:
         required: true
@@ -10803,7 +10804,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/FinishMCPServerOAuthResponse'
         '400':
-          description: Invalid body, or a sign-in that is unknown, finished or expired.
+          description: Invalid body, or a sign-in that is unknown, expired, or was used without success.
           content:
             application/json:
               schema:
@@ -10816,6 +10817,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '403':
           description: Another account started this sign-in. Nothing was connected, and that account can still finish it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: An earlier request is still finishing this sign-in. Ask again in a few seconds.
           content:
             application/json:
               schema:

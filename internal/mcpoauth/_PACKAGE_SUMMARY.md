@@ -24,6 +24,8 @@ OAuth for remote MCP connectors: starting and finishing a sign-in, refreshing to
   The callback's request carries no account, and its `state` says who started the sign-in, not who approved it, so the callback stores nothing: it passes the provider's answer to the web app's `/connector-sign-in` page.
   The page calls `FinishSignIn` with a session, and another account is refused without using the sign-in up.
   The answer travels in the page's fragment, as one base64url value, always to that page whatever `redirect_after` says.
+- Finishing a sign-in does not stop when the browser's connection drops, because the provider takes a code only once.
+  Whoever started it can ask again and learns how it went: signed in, still being finished (`ErrSignInUnderWay`, for at most `FinishSignInLimit`), or not finished.
 - A sign-in belongs to the connector as it was when it began: moving the connector to another server or client ends sign-ins under way, and tokens that arrive later are not saved (`MCPOAuthTokenSet.IssuedFor`).
 - **Every discovery and registration request goes through `discoveryClient`**, never the credential transport: public addresses only (`netguard.Control`, checked at dial time so DNS rebinding can't reach internal hosts; loopback too with `MCP_ALLOW_LOCALHOST_CONNECTIONS`), https only (plain http only to loopback, and only with `MCP_ALLOW_LOCALHOST_CONNECTIONS`), short timeouts, 256 KB bodies, at most 3 redirects.
   The addresses come from what a person typed and what remote documents name.
