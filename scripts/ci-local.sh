@@ -20,6 +20,8 @@
 #              fold into this stage rather than add stages of their own.
 #   mock-e2e   pr-validation.yml / mock-e2e:  make mock-e2e with coverage
 #              (needs docker; the script brings up its own Postgres)
+#   postgres   pr-validation.yml / postgres:  test-postgres, upgrade-e2e from
+#              the merge base with origin/main (needs docker)
 #   frontend   frontend-pr-validation.yml:    npm ci, sdk drift,
 #              web-format-check, lint:e2e, e2e:check-configs,
 #              e2e:check-visual-coverage, design-review-test,
@@ -37,7 +39,7 @@
 #   scripts/ci-local.sh [--only a,b] [--skip a,b] [--e2e] [--post [--pr N]]
 #                       [--post-only] [--dry-run] [--verbose]
 #
-#   --only LIST   run only these stages (go, mock-e2e, frontend, e2e)
+#   --only LIST   run only these stages (go, mock-e2e, postgres, frontend, e2e)
 #   --skip LIST   skip these stages
 #   --e2e         include the browser/API Playwright stage (off by default)
 #   --post        after running, post/update the report on the PR for the
@@ -84,7 +86,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --force-post) FORCE_POST=1; shift ;;
     --verbose|-v) VERBOSE=1; shift ;;
-    -h|--help) sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -176,6 +178,12 @@ stage_mock_e2e() {
   stage_header "mock-e2e (pr-validation.yml: Mock E2E)"
   run_step mock-e2e mock-e2e . \
     "MOCK_E2E_COVERAGE=1 make mock-e2e && make coverage-summary PROFILE=coverage/go-mock-e2e.out"
+}
+
+stage_postgres() {
+  stage_header "postgres (pr-validation.yml: Postgres)"
+  run_step postgres test-postgres . "make test-postgres"
+  run_step postgres upgrade-e2e . "make upgrade-e2e"
 }
 
 stage_frontend() {
@@ -367,7 +375,7 @@ write_report() {
 
 stages_run_list() {
   local s out=""
-  for s in go mock-e2e frontend e2e; do stage_enabled "$s" && out="$out${out:+, }$s"; done
+  for s in go mock-e2e postgres frontend e2e; do stage_enabled "$s" && out="$out${out:+, }$s"; done
   echo "${out:-none}"
 }
 
@@ -428,6 +436,7 @@ RUN_START=$(now)
 
 stage_enabled go       && stage_go
 stage_enabled mock-e2e && stage_mock_e2e
+stage_enabled postgres && stage_postgres
 stage_enabled frontend && stage_frontend
 stage_enabled e2e      && stage_e2e
 
