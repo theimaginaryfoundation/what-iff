@@ -22,7 +22,7 @@ import { makeTestPersonality } from '../../core/models/personality.test-fixtures
 import { Chat } from '../../core/models/chat.model';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { PaginatedResponse } from '../../core/models/common.model';
-import { ChatMessage, ChatMessageResponse } from '../../core/models/message.model';
+import { ChatMessage, ChatMessageResponse, MessageBookmark } from '../../core/models/message.model';
 import { Ritual } from '../../core/models/ritual.model';
 import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
@@ -817,6 +817,30 @@ describe('ChatPageComponent', () => {
       finish(false);
       await vi.waitFor(() => expect(fixture.componentInstance.bookmarkJumpPending()).toBe(false));
       expect(fixture.componentInstance.bookmarkJumpStatus()).toBeNull();
+    });
+
+    it('leaves the next thread following its newest message, and a jump there undisturbed', async () => {
+      const finish: ((found: boolean) => void)[] = [];
+      loadOlderUntil().mockImplementation(() => new Promise(resolve => finish.push(resolve)));
+      const endJump = vi.spyOn(MessageListComponent.prototype, 'endJump');
+      const page = fixture.componentInstance;
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const first = page.jumpToBookmark({ id: 'old-1' } as MessageBookmark);
+
+      params$.next(convertToParamMap({ id: 'chat-2' }));
+      expect(endJump).toHaveBeenCalledTimes(1);
+      expect(page.bookmarkJumpStatus()).toBeNull();
+
+      const second = page.jumpToBookmark({ id: 'old-2' } as MessageBookmark);
+      finish[0](true);
+      await first;
+      expect(endJump).toHaveBeenCalledTimes(1);
+      expect(page.bookmarkJumpPending()).toBe(true);
+
+      finish[1](false);
+      await second;
+      expect(endJump).toHaveBeenCalledTimes(2);
     });
 
     it('says so when the checkpoint is not in the thread', async () => {

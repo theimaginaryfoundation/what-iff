@@ -386,6 +386,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   /** True while a jump is still loading/scrolling (drives the toast spinner). */
   readonly bookmarkJumpPending = signal(false);
   private clearBookmarkJumpStatusTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Number of the latest jump. An earlier one still loading must not end it or change its status. */
+  private latestJump = 0;
   readonly editingThreadName = signal(false);
   readonly threadNameDraft = signal('');
   readonly threadSummary = signal('');
@@ -749,6 +751,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
         const id = params.get('id');
         this.routeThreadId.set(id);
         this.setExportFeedback(null);
+        this.abandonJump();
         if (id) {
           this.threadList.setActiveThreadId(id);
           this.session.setActive(id);
@@ -1155,21 +1158,17 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     // batches prepend while the reader sits at the bottom, and without this they'd snap the view
     // back down before we reach the target.
     const list = this.messageList();
-    const threadId = this.routeThreadId();
+    const jump = ++this.latestJump;
     list?.beginJump();
     try {
       const found = await this.session.loadOlderMessagesUntil(messageId);
-      if (this.routeThreadId() !== threadId) {
-        // The user went to another thread meanwhile; "not found" would read as being about that one.
-        this.bookmarkJumpPending.set(false);
-        this.bookmarkJumpStatus.set(null);
-        return;
-      }
+      if (jump !== this.latestJump) return;
       if (!found) {
         this.failBookmarkJump();
         return;
       }
       const scrolled = (await list?.scrollToMessage(messageId)) ?? false;
+      if (jump !== this.latestJump) return;
       if (!scrolled) {
         this.failBookmarkJump();
         return;
@@ -1177,10 +1176,22 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       this.bookmarkJumpPending.set(false);
       this.bookmarkJumpStatus.set(null);
     } catch {
-      this.failBookmarkJump();
+      if (jump === this.latestJump) this.failBookmarkJump();
     } finally {
-      list?.endJump();
+      if (jump === this.latestJump) list?.endJump();
     }
+  }
+
+  /**
+   * Drops the jump under way when its thread is left. The list stays for the next thread, which
+   * must be free to scroll to its own newest message, and the status would read as being about it.
+   */
+  private abandonJump(): void {
+    if (!this.bookmarkJumpPending()) return;
+    this.latestJump++;
+    this.bookmarkJumpPending.set(false);
+    this.bookmarkJumpStatus.set(null);
+    this.messageList()?.endJump();
   }
 
   private failBookmarkJump(): void {
