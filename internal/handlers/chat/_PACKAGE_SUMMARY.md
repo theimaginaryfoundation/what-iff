@@ -78,6 +78,8 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
   Keys a reference copy in another chat still uses are kept; failures are logged, never returned.
 - **Context scope:** chat create accepts `context_scope` (`account` or `sandbox`; 400 otherwise), and a sandbox gets none of the owner's default-enabled MCP connectors.
   `PUT` and `PATCH` accept it too, marked as an explicit change (`SetContextScope`), but `applyContextScopeChange` refuses `sandbox` on a chat that is not one already: a thread is sandboxed when it is created, never later.
+- **Saving the scratchpad names what it edited:** `GET /chat/{id}/context` says whose scratchpad it shows (`personality_id`, `context_scope`), and `PATCH` accepts both back.
+  A save whose text came from another personality's scratchpad, or from a sandbox the chat has left, is refused with 409 instead of replacing the scratchpad the chat uses now.
 - **`disabled_tools` is not part of create:** `CreateChat` drops it from the request (set it with PATCH); the datastore honours it only for threads the server creates itself, and gives a new sandbox its own defaults.
 
 ## Testing

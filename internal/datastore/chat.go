@@ -660,6 +660,8 @@ func (d *Datastore) GetChatContext(ctx context.Context, userID, chatID uuid.UUID
 	// personality's.
 	return &models.ChatContext{
 		ChatID:           chat.ID,
+		PersonalityID:    chat.PersonalityID,
+		ContextScope:     chat.ContextScope.OrDefault(),
 		ActiveScratchpad: chat.Scratchpad,
 		Summary:          chat.CheckpointSummary,
 	}, nil

@@ -182,3 +182,64 @@ func TestPatchChatContext_SandboxedThreadSavesItsOwnScratchpad(t *testing.T) {
 		})
 	}
 }
+
+// Text edited from one scratchpad is never saved over another: when the save says which scratchpad it
+// was read from and the thread has since moved to a different one, it is refused.
+func TestPatchChatContext_RefusesTextFromAnotherScratchpad(t *testing.T) {
+	t.Parallel()
+	current, other := uuid.New(), uuid.New()
+	for name, tc := range map[string]struct {
+		scope      models.ContextScope
+		extra      string
+		wantStatus int
+	}{
+		"same personality and scope": {
+			scope:      models.ContextScopeAccount,
+			extra:      `,"personality_id":"` + current.String() + `","context_scope":"account"`,
+			wantStatus: http.StatusOK,
+		},
+		"does not say":          {scope: models.ContextScopeAccount, wantStatus: http.StatusOK},
+		"another personality":   {scope: models.ContextScopeAccount, extra: `,"personality_id":"` + other.String() + `"`, wantStatus: http.StatusConflict},
+		"sandbox text, left it": {scope: models.ContextScopeAccount, extra: `,"context_scope":"sandbox"`, wantStatus: http.StatusConflict},
+		"another personality, sandboxed": {
+			scope:      models.ContextScopeSandbox,
+			extra:      `,"personality_id":"` + other.String() + `","context_scope":"sandbox"`,
+			wantStatus: http.StatusConflict,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			chatID, saved := uuid.New(), false
+			store := &fakeStore{
+				getChatFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) {
+					return &models.Chat{ID: chatID, PersonalityID: current, ContextScope: tc.scope}, nil
+				},
+				updateScratchpadFn: func(context.Context, uuid.UUID, models.Personality) (*models.Personality, error) {
+					saved = true
+					return &models.Personality{ID: current}, nil
+				},
+				updateSandboxScratchpadFn: func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) error {
+					saved = true
+					return nil
+				},
+				getChatContextFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.ChatContext, error) {
+					return &models.ChatContext{ChatID: chatID}, nil
+				},
+			}
+			h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
+			router := mux.NewRouter()
+			h.RegisterRoutes(router)
+			req := httptest.NewRequest(http.MethodPatch, "/chat/"+chatID.String()+"/context", strings.NewReader(`{"active_scratchpad":"notes"`+tc.extra+`}`))
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if saved != (tc.wantStatus == http.StatusOK) {
+				t.Fatalf("saved = %v with status %d", saved, w.Code)
+			}
+		})
+	}
+}
