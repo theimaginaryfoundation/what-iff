@@ -19,6 +19,15 @@ import (
 // newest.
 func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	s.defaults()
+	ctx, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	if s.turns.Closed() {
+		s.leave(ctx, batch) // taken off the queue just as the server stopped
+		return
+	}
 	newest := batch[len(batch)-1]
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("ts", newest.msg.TS),
 		zap.Int("batch", len(batch)))
@@ -39,6 +48,10 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 	last := mentions[len(mentions)-1].w
 	prompt, attachments := s.buildTurn(ctx, t, mentions, turnDepth)
+	if s.turns.Closed() {
+		s.tellRestarted(ctx, linksOf(mentions), &s.told) // no turn starts on a stopping server
+		return
+	}
 
 	done := make(chan struct{})
 	resp, err := s.Turns.StartUserTurn(ctx, plugins.UserTurn{
@@ -58,7 +71,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			_ = s.Store.DeleteSlackLink(ctx, m.link.ID)
 		}
 		if !last.agent {
-			s.notice(ctx, t, last.msg, NoticeFailed)
+			s.notice(ctx, b.ID, last.msg.ThreadRoot(), NoticeFailed)
 		}
 		return
 	}
@@ -80,7 +93,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	jobID, _ := uuid.Parse(resp.JobID)
 	s.react(ctx, app, b.ChannelID, last.msg.TS, true)
 	defer s.react(context.WithoutCancel(ctx), app, b.ChannelID, last.msg.TS, false)
-	s.waitForReply(ctx, t, last, jobID, done)
+	s.waitForReply(ctx, t, mentions, resp.ID, jobID, done)
 }
 
 // recorded is a mention of a batch that passed the loop guard and was recorded.
@@ -237,7 +250,8 @@ func (s *Service) react(ctx context.Context, app models.SlackAppCredentials, cha
 	}
 }
 
-func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget, w inboundWork, jobID uuid.UUID, done <-chan struct{}) {
+func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget, mentions []recorded, turn, jobID uuid.UUID, done <-chan struct{}) {
+	last := mentions[len(mentions)-1]
 	poll := time.NewTicker(s.PollEvery)
 	defer poll.Stop()
 	deadline := time.NewTimer(s.TurnTimeout)
@@ -251,6 +265,9 @@ func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget,
 		case <-deadline.C:
 			s.Logger.Warn("slack relay: turn timed out", zap.String("job_id", jobID.String()))
 			return
+		case <-s.Stopping.Cut():
+			s.cutOff(ctx, t, mentions, turn, jobID)
+			return
 		case <-poll.C:
 			if jobID == uuid.Nil {
 				continue
@@ -260,12 +277,15 @@ func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget,
 				continue
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
-				if !w.agent {
-					s.notice(ctx, t, w.msg, NoticeFailed)
+				if !last.w.agent && s.claimNotice(ctx, last.link.ID) {
+					s.notice(ctx, t.Binding.ID, last.w.msg.ThreadRoot(), NoticeFailed)
 				}
 				return
 			}
 			if job.Status == models.JobStatusComplete {
+				if s.turns.Closed() {
+					s.cutOff(ctx, t, mentions, turn, jobID) // the server may stop before the reply hook runs
+				}
 				return // the reply hook posts it; the thread's next mention need not wait
 			}
 		}

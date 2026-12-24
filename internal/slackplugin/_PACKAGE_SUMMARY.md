@@ -9,6 +9,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 - **`init`:** registers the reply hook (which does nothing until the plugin is applied) and the plugin.
 - **`apply` (`plugin.go`):** returns at once unless `slackrelay.Enabled()` (`SLACK_RELAY_ENABLED=true`), mounts the routes, builds the `slackrelay.Service` with the turn policy from the environment (`relaykit.PolicyFromEnv`), and starts a `relaykit.Supervisor` over `ListActiveSlackAppCredentials` (lock key `DefaultLockKey` = 80920035, `SLACK_GATEWAY_LOCK_KEY`, `SLACK_GATEWAY_SINGLE_INSTANCE`).
+  The supervisor runs the service's `Recover` when it starts leading, and the server's shutdown runs its `Drain` (`plugins.Deps.OnShutdown`), which stops the supervisor.
 - **`newOutside` (`plugin.go`):** the Slack the relay talks to (`slackrelay.NewAPI`, `NewDialer`), the leader lock and the pace it keeps.
   Tests replace it with a Slack on loopback, which the public-address guard refuses.
 - **Gateway (`gateway.go`):** one `slackrelay.Socket` per active app; events go to the service off the read loop, and connection states are recorded on the app (`SetSlackAppState`: retrying errors keep it active with the error shown, a refused token marks it `invalid_token`).

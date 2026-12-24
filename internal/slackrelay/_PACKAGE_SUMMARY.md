@@ -27,6 +27,8 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
   Creating the outbound link is the claim to post, and narration the app folds away is left out (`relaykit.ReplyText`).
   Each part is posted with a key as message metadata; after a failure that may have posted it, `postPart` looks for the key (`FindPosted`) before posting again.
   A failed post that certainly left nothing in Slack (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed.
+- **Restarts (`restart.go`, ADR 0x025 §2):** `Drain` ends the relay's work when the server stops: posts in progress finish, and whoever's turn was cut off or whose mention was waiting gets `NoticeRestarted` once per thread, never a bot.
+  `Recover` runs when an instance starts leading: it posts the replies an ended server saved but did not post, and gives the notice for turns that ended without one.
 
 ## Key types and entry points
 
@@ -35,7 +37,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
 - `Socket`, `OpenSocket`, `SocketConfig`, `SocketTiming`, `SocketState`, `Opener`, `NewDialer`, `SocketAppID`.
 - `EventCallback`, `Message`, `File`, `PlainText`, `PromptText`, `ToMrkdwn`, `MaxMessageRunes`.
 - `Manifest`, `CreateAppURL`, `AppSettingsURL`, `BotScopes`, `BotEvents`.
-- `Service`, `Store`, `Slack`, `TurnSource`, `NoticeFailed`, `NoticeBusy`, `WorkingReaction`, `UnrestrictedWarning`, `ThreadDeletedError`, `RemovedFromChannel`, `AppUninstalledError`.
+- `Service`, `Store`, `Slack`, `TurnSource`, `NoticeFailed`, `NoticeBusy`, `NoticeRestarted`, `WorkingReaction`, `UnrestrictedWarning`, `ThreadDeletedError`, `RemovedFromChannel`, `AppUninstalledError`.
 
 ## Dependencies
 
@@ -58,6 +60,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
 
 ## Testing
 
+- `restart_test.go` covers who is told when the server stops, and a notice Slack refused given by the next server.
 - `service_test.go` drives the whole flow against fake `Store`, `Slack` and turn starter (trigger rules, batching, the loop guard, threads and quotes, the thread gate, post failures and retries, composer posts with long replies and files, channel and app events, inbound files).
 - `api_test.go` runs the client against an httptest Web API (auth, errors and rate limits, form fields, channel pages, the file-host guard, three-step uploads); `socket_test.go` against an httptest Socket Mode server (acknowledgements, refresh, a refused token, the hello's app id).
 - `text_test.go` covers both conversions, including that no reply can ping anyone; `manifest_test.go` the manifest and its link.
