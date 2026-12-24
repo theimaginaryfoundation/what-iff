@@ -20,6 +20,22 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
+// runQueuedExport waits for a build slot and runs the export. The wait doesn't count towards the
+// export's timeout; every export ahead of it has that timeout, so the wait ends too.
+func (h *Handler) runQueuedExport(ctx context.Context, userID, jobID uuid.UUID) {
+	report := func(p models.AccountExportProgress) { h.setProgress(ctx, userID, jobID, p) }
+	if err := waitExportSlot(ctx, h.exports, report); err != nil {
+		telemetry.Global().TrackJob(ctx, models.JobTypeAccountExport)(telemetry.JobOutcomeFromError(err))
+		h.logger.Warn("account export: gave up waiting for a slot", zap.String("job_id", jobID.String()), zap.Error(err))
+		h.failExport(ctx, userID, jobID, "Export was interrupted while waiting for other exports to finish; please try again")
+		return
+	}
+	defer func() { <-h.exports }()
+	ctx, cancel := context.WithTimeout(ctx, exportJobTimeout)
+	defer cancel()
+	h.runAccountExport(ctx, userID, jobID)
+}
+
 // runAccountExport streams the export ZIP into storage as it is built, presigns a link, and emails
 // it. All failures are recorded on the job and swallowed so a panic never takes down the request
 // path. The download link is emailed and never written to the job (email-only delivery is the

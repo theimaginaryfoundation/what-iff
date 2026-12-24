@@ -156,3 +156,35 @@ func TestAccountExport_RemovesTheArchiveWhenItsLinkFails(t *testing.T) {
 	require.Equal(t, models.JobStatusFailed, s.finished(s.requestExport()).Status)
 	require.Zero(t, s.store.archives())
 }
+
+func TestAccountExport_WaitsForASlot(t *testing.T) {
+	s := newJobServer(t, &captureSender{}, nil)
+	for range cap(s.h.exports) {
+		s.h.exports <- struct{}{}
+	}
+
+	rec := s.requestExport()
+	id := decodeJob(t, rec).ID
+	require.Eventually(t, func() bool { return jobProgress(t, *s.job(id)).Message != "" }, 10*time.Second, 5*time.Millisecond)
+	waiting := s.job(id)
+	require.Equal(t, models.JobStatusPending, waiting.Status)
+	require.Equal(t, models.AccountExportPhaseQueued, jobProgress(t, *waiting).Phase)
+
+	<-s.h.exports
+	require.Equal(t, models.JobStatusComplete, s.finished(rec).Status)
+	require.Equal(t, 1, s.store.archives())
+}
+
+func TestAccountExport_ShutdownEndsTheWaitForASlot(t *testing.T) {
+	lifecycle, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
+	s := newJobServer(t, &captureSender{}, lifecycle)
+	for range cap(s.h.exports) {
+		s.h.exports <- struct{}{}
+	}
+
+	rec := s.requestExport()
+	shutdown()
+	require.Equal(t, models.JobStatusFailed, s.finished(rec).Status)
+	require.Len(t, s.h.exports, cap(s.h.exports), "the busy slots are untouched")
+}

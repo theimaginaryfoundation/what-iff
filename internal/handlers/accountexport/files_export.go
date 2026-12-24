@@ -434,30 +434,34 @@ func (h *Handler) completeFilesExport(ctx context.Context, userID, jobID uuid.UU
 	h.files.store.AuditAccountExport(ctx, userID, "files_completed", auditMsg, auditMeta)
 }
 
-// waitFilesSlot takes a build slot, refreshing the queued job while it waits. The refreshes are
-// best effort: one that fails is logged and the wait goes on (the job is not failed for it).
+// waitFilesSlot takes a build slot, refreshing the queued job while it waits.
 func (h *Handler) waitFilesSlot(ctx context.Context, userID, jobID uuid.UUID) error {
-	fe := h.files
+	return waitExportSlot(ctx, h.files.slots, func(p models.AccountExportProgress) { h.setFilesProgress(ctx, userID, jobID, p) })
+}
+
+// waitExportSlot takes one of slots, or gives up with ctx's error when ctx ends first. While it
+// waits it reports the job as queued every filesExportHeartbeat, so the job never looks abandoned.
+// The reports are best effort: one that fails is logged and the wait goes on.
+func waitExportSlot(ctx context.Context, slots chan struct{}, report func(models.AccountExportProgress)) error {
 	select {
-	case fe.slots <- struct{}{}:
+	case slots <- struct{}{}:
 		return nil
 	default:
 	}
 	tick := time.NewTicker(filesExportHeartbeat)
 	defer tick.Stop()
-	h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
+	waiting := models.AccountExportProgress{
 		Phase: models.AccountExportPhaseQueued, Message: "Waiting for another export to finish…",
-	})
+	}
+	report(waiting)
 	for {
 		select {
-		case fe.slots <- struct{}{}:
+		case slots <- struct{}{}:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
-			h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
-				Phase: models.AccountExportPhaseQueued, Message: "Waiting for another export to finish…",
-			})
+			report(waiting)
 		}
 	}
 }

@@ -54,6 +54,9 @@ const (
 	jobWriteTimeout = 10 * time.Second
 	// importJobTimeout bounds a single in-process account import.
 	importJobTimeout = 30 * time.Minute
+	// maxConcurrentAccountExports bounds how many account exports one API task builds at once. Each
+	// one reads the whole account and holds an upload part and compressor state in memory.
+	maxConcurrentAccountExports = 2
 	// maxConcurrentAccountImports bounds expensive archive expansion and embedding work per API task.
 	maxConcurrentAccountImports = 2
 	// maxImportBytes caps the uploaded import ZIP.
@@ -80,7 +83,9 @@ type Handler struct {
 	oaiClient     *openai.Client // for regenerating memory embeddings on import; nil disables memory import
 	limiter       *cooldownLimiter
 	importLimiter *cooldownLimiter
-	imports       chan struct{}
+	// exports and imports are the build slots of this API task.
+	exports chan struct{}
+	imports chan struct{}
 	// importTimeout bounds one account import, including its wait for a slot (importJobTimeout;
 	// tests shorten it).
 	importTimeout time.Duration
@@ -116,6 +121,7 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.F
 		sender:        sender,
 		limiter:       newCooldownLimiter(exportCooldown),
 		importLimiter: newCooldownLimiter(importCooldown),
+		exports:       make(chan struct{}, maxConcurrentAccountExports),
 		imports:       make(chan struct{}, maxConcurrentAccountImports),
 		importTimeout: importJobTimeout,
 	}
@@ -233,11 +239,7 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 
 	// Detached from the request (the build outlives the response) but not from the server: a
 	// shutdown cancels it, and it is marked failed.
-	go func(userID, jobID uuid.UUID) {
-		ctx, cancel := context.WithTimeout(h.backgroundContext(), exportJobTimeout)
-		defer cancel()
-		h.runAccountExport(ctx, userID, jobID)
-	}(userID, job.ID)
+	go h.runQueuedExport(h.backgroundContext(), userID, job.ID)
 
 	h.logger.Info("account export enqueued", zap.String("user_id", userID.String()), zap.String("job_id", job.ID.String()))
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
