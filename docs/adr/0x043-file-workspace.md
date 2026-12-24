@@ -143,6 +143,7 @@ All Univer packages must be the same version: a mismatched package loads a secon
 Saving writes through ExcelJS, then reinjects what it cannot carry from the original package.
 ExcelJS reads a copy of the package spelled the way Excel spells it (`xlsx-exceljs-input.ts`), because it throws on valid files from other writers such as openpyxl.
 Chart sheets, and the kept objects of a sheet renamed in the editor, are lost on save and reported as dropped, so the workspace asks first.
+A sheet's protection, page setup, headers and footers and views go by its id in the editor, so they stay with it through a rename.
 
 | Feature | Behaviour |
 |---|---|

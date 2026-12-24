@@ -87,7 +87,7 @@ export function workbookToExcel(
     if (!preserved?.bySheet[sheet.name]?.drawing) exportImages(ws, excel, drawings[sheetId], sheet, fidelity);
     const filter = filters[sheetId];
     if (filter?.ref) ws.autoFilter = rangeA1(filter.ref);
-    applySheetExtras(ws, preserved?.extras?.sheets[sheet.name]);
+    applySheetExtras(ws, preserved?.extras?.sheets[sheetId]);
   }
   return excel;
 }
