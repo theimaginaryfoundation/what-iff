@@ -134,6 +134,12 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	router.HandleFunc("/user/preferences", h.UpdateUserPreferences).Methods("PUT")
 }
 
+// The lengths ent/schema/user.go allows a username, counted in bytes as it does.
+const (
+	minUsernameLength = 3
+	maxUsernameLength = 50
+)
+
 // Register handles user registration
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
@@ -150,6 +156,10 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(req.Username) < minUsernameLength || len(req.Username) > maxUsernameLength {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Username must be 3 to 50 characters", nil)
+		return
+	}
 	if !validEmail(req.Email) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Enter a valid email address", nil)
 		return

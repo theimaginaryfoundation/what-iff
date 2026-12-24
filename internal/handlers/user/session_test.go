@@ -104,6 +104,23 @@ func TestUpdatePasswordNeedsANewPassword(t *testing.T) {
 	}
 }
 
+func TestRegisterChecksTheUsername(t *testing.T) {
+	for username, want := range map[string]int{
+		"ad": http.StatusBadRequest, strings.Repeat("a", 51): http.StatusBadRequest,
+		"ada": http.StatusCreated, strings.Repeat("a", 50): http.StatusCreated,
+	} {
+		store := &mockUserStore{}
+		rr := httptest.NewRecorder()
+		NewHandler(store, zap.NewNop(), "test").Register(rr, httptest.NewRequest(http.MethodPost, "/user/register",
+			strings.NewReader(`{"username":"`+username+`","email":"ada@example.com","password":"long-enough"}`)))
+		require.Equal(t, want, rr.Code, username)
+		require.Equal(t, want == http.StatusCreated, store.createUserCalled, username)
+		if want == http.StatusBadRequest {
+			require.Contains(t, rr.Body.String(), "Username must be 3 to 50 characters")
+		}
+	}
+}
+
 func TestRegisterChecksTheEmailAndPassword(t *testing.T) {
 	register := func(email, password string) (*mockUserStore, int) {
 		store := &mockUserStore{}
