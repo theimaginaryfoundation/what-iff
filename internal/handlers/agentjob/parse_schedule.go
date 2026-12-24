@@ -8,8 +8,10 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -66,15 +68,26 @@ func (h *Handler) ParseSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, req.ScheduleInput, tz, now)
-	if handlerutils.RespondIfPlanLimited(w, h.logger, err) || handlerutils.RespondIfProviderNotConfigured(w, h.logger, err) || handlerutils.RespondIfUtilityRoleUnavailable(w, h.logger, err) {
-		return
-	}
-	if err != nil {
-		h.logger.Debug("failed to parse schedule", zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to interpret schedule", err)
+	preview, ok := h.parseSchedule(w, r, userID, req.ScheduleInput, tz, now)
+	if !ok {
 		return
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, preview)
+}
+
+// parseSchedule reads a schedule in the user's words. When it can't, it answers the request and
+// returns false: with the cause's own code when the account's plan or models stand in the way, else
+// as input that couldn't be read.
+func (h *Handler) parseSchedule(w http.ResponseWriter, r *http.Request, userID uuid.UUID, input, tz string, now time.Time) (*models.AgentJobSchedulePreview, bool) {
+	preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, input, tz, now)
+	if handlerutils.RespondIfPlanLimited(w, h.logger, err) || handlerutils.RespondIfProviderNotConfigured(w, h.logger, err) || handlerutils.RespondIfUtilityRoleUnavailable(w, h.logger, err) {
+		return nil, false
+	}
+	if err != nil {
+		h.logger.Debug("failed to parse schedule", zap.Error(err))
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to interpret schedule", err)
+		return nil, false
+	}
+	return preview, true
 }

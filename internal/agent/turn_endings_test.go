@@ -392,7 +392,7 @@ func TestTurnEnding_PanicInABackgroundMessage(t *testing.T) {
 	f := newTurnEndings(t)
 	f.meter.onRecord = func(metering.Usage) { panic("boom") }
 	ctx := context.WithValue(context.Background(), middleware.UserIDKey, f.userID)
-	started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, "hello", nil, nil)
+	started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, "hello", nil, nil, nil)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return isTerminalJobStatus(f.job(t, started.ID).Status) }, 10*time.Second, 20*time.Millisecond)
 	job := f.job(t, started.ID)
@@ -413,7 +413,7 @@ func TestTurnEnding_PanicInABackgroundAdvancedRun(t *testing.T) {
 	}
 	ctx := context.WithValue(context.Background(), middleware.UserIDKey, f.userID)
 	openPlan := `/mock-tool update_plan {"items":[{"content":"look","status":"in_progress"}]}` + "\n"
-	started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, openPlan+"done", nil, nil)
+	started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, openPlan+"done", nil, nil, nil)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return f.job(t, started.ID).ResultID != nil }, 10*time.Second, 20*time.Millisecond)
 	job := f.job(t, started.ID)

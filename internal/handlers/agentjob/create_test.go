@@ -46,6 +46,9 @@ func (f *fakeCreateAgentJobProvider) ListAgentJobs(ctx context.Context, userID u
 func (f *fakeCreateAgentJobProvider) GetAgentJob(ctx context.Context, userID, id uuid.UUID) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
+func (f *fakeCreateAgentJobProvider) CheckAgentJobUpdate(context.Context, uuid.UUID, uuid.UUID, models.AgentJobUpdateCheck) error {
+	return errors.New("not implemented")
+}
 func (f *fakeCreateAgentJobProvider) UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUID, title *string) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }

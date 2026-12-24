@@ -388,9 +388,13 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Every path that saves a reply calls `settleTurnReply` with the run that saved it (`chatContext.turnJobID`; the datastore's partial-finalize paths do it themselves): a reply a run saves after its turn was taken back, or after a regenerate started a newer run, is superseded as it lands; otherwise it is recorded on its run, and a regenerated run's reply as `superseded_by` on the replies it replaced.
   What a checkpoint already wrote from a turn (memories, scratchpad, summary), its tools' side effects and its metered usage are not undone.
   A rerun (retry or regenerate) now also watches for a cancel from another instance (`watchChatJobCancel`), as a new send does.
-- **`HandleAgentJobPrompt`** (`agentjob_run.go`) applies model/personality overrides only in-memory on `chatContext`; `UpdateChat` receives a copy with the **persisted** chat `ModelID` / `PersonalityID` so scheduled-job overrides never overwrite the chat row.
+- **`HandleAgentJobPrompt`** (`agentjob_run.go`) applies model/personality overrides only in-memory on `chatContext`; the save after inference writes continuity only (`UpdateChatContinuity`), so scheduled-job overrides never overwrite the chat row.
+  The personality is set on that copy inside `prepareChatContextOn`, before recall, so the run recalls the job personality's memories.
+  A job personality that is gone leaves the thread's own; one that can't be read fails the run.
+  Once the reply is saved the run is past stopping: its context is no longer cancelled, a failed continuity write is only logged, and usage is recorded even when the tracking job's status can't be.
   `handleEphemeralPrompt` runs on the context its caller passes: the async `agent_job_run` worker passes its cancellable run context, so cancelling that job stops the turn, while the sync entry points (`HandleAgentJobPrompt`, `HandleEphemeralPromptSync`) detach first (`detachedUserContext`) and run to completion.
-- **Webhook background runs** (`HandleAgentJobPromptAsync`) are logged in the agent-job run log (`logWebhookRun`, ADR 0x064), so they count towards the user's job run limit, which never holds them back; one the plan or credits refused (`RefusedByPlan`) is taken out again, and the welcome message is never logged.
+- **Webhook background runs** (`HandleAgentJobPromptAsync`) check that the user has the chat before making a job, since the caller only hears about the job.
+  They are logged in the agent-job run log (`logWebhookRun`, ADR 0x064), so they count towards the user's job run limit, which never holds them back; one the plan or credits refused (`RefusedByPlan`) is taken out again, and the welcome message is never logged.
 - **Reply hooks** (`reply_hook.go`): as soon as a reply is saved (`inference_complete`), `runUserChatPostInferencePhases` and `handleEphemeralPrompt` call `fireReplyHook`, which hands pointers to any hooks registered in `internal/replyhook`.
   It fires before the expression pick and the checkpoint, which can take minutes, so a relay posts a reply when the app shows it.
   It is a no-op when none is linked, runs detached on the lifecycle context, and fires on success only.
@@ -533,6 +537,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   `create_agent_job` and `update_agent_job` are neither offered nor accepted in a sandboxed chat (the job would run in a chat that is not sandboxed).
   Both take a `thread_id` (`resolveJobThread`): `"current"`, the id of one of the owner's conversations that is not sandboxed, or `"new"` for a dedicated thread made on the next run.
   `update_agent_job` is a patch (only the fields passed change: title, prompt, schedule, model, thread, skills, active/paused, parameters, parameter values, follow_user_timezone); every argument is checked before anything is written, and the result shows the job as it now stands.
+  Both tools refuse a skill id that is not one of the user's (`resolveJobSkills`), so a job is never made or left without a skill it was asked to have; a skill that then can't be attached to a new job is reported in `skills_not_attached`.
   Both job tools take job parameters (ADR 0x044, `agentjob_params_tool.go`): `parameters` (definitions; replaces them on update) and `parameter_values` as a list of `{name, value | items}`, since strict tool schemas can't describe a name-keyed object.
   On update, values merge over the stored ones and an empty one clears it; the prompt, definitions and values are written in one `UpdateAgentJobParameters` call.
   A result for a job still missing values carries `missing_parameters` and a note asking the model to get them from the user.
@@ -603,6 +608,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `conversation_summary_test.go`, `scratchpad_test.go`, `memory_test.go`, `postprocessing_policy_test.go` — maintenance prompts and checkpoints.
 - `thread_rehydration_test.go` — imported-thread split at n-5 turns, assistant counting, char-budget chunking, and transcript rendering.
 - `agentjob_run_test.go` — agent-job entry points, plus a scheduled run's ticket being stoppable until its reply is saved (`TestStoppableTurnTicket`) and a stopped run reporting the stop (`TestStoppedTurnError`).
+- `agentjob_turn_test.go` — whole scheduled runs on the mock LLM and a real datastore: the job's personality, the ticket, the thread row and the usage record.
 - `chat_turn_gate_test.go` — turn gate on an in-memory `chatTurnStore` (`agentTestHooks.ChatTurnStore`): waits until the older turn has replied (a turn past `inference_complete` does not block), terminal/stale/newer/other-chat jobs don't block, heartbeats, timeout, cancel (context and job cancelled while queued), per-chat wake, job-order serialization, the waiting note, shutdown finishing, scheduled-run tickets (including ending one at its reply).
 - `thread_rehydration_seed_test.go` — memory seeding reads a long thread's newest part, and a panic in it leaves the thread ready.
 - `thread_rehydration_recovery_test.go` — a turn takes over a summary whose worker died; shutdown releases this process's summaries.

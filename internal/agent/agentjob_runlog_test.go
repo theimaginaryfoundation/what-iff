@@ -17,7 +17,7 @@ import (
 // A webhook's background message is one of the user's job runs (ADR 0x064), also when it fails; the
 // welcome message, which goes the same way, is not.
 func TestAsyncEphemeralPrompt_LogsWebhookRunsOnly(t *testing.T) {
-	a, ds, _, userID, _ := newSkillsAgentFixture(t)
+	a, ds, _, userID, chat := newSkillsAgentFixture(t)
 	ctx := context.WithValue(context.Background(), middleware.UserIDKey, userID)
 	runs := func() models.AgentJobRunWindow {
 		w, err := ds.AgentJobRunsSince(ctx, userID, time.Now().Add(-time.Minute))
@@ -33,11 +33,12 @@ func TestAsyncEphemeralPrompt_LogsWebhookRunsOnly(t *testing.T) {
 		}, 10*time.Second, 20*time.Millisecond)
 	}
 
-	// The thread does not exist, so both turns fail once they have started.
-	finished(a.HandleWelcomeMessagePromptAsync(ctx, uuid.New(), "welcome", nil, nil))
+	// The model does not exist, so both turns fail once they have started.
+	noModel := uuid.New()
+	finished(a.HandleWelcomeMessagePromptAsync(ctx, chat.ID, "welcome", &noModel, nil))
 	require.Zero(t, runs().Count())
 
-	finished(a.HandleAgentJobPromptAsync(ctx, uuid.New(), "summarise the alerts", nil, nil))
+	finished(a.HandleAgentJobPromptAsync(ctx, chat.ID, "summarise the alerts", &noModel, nil, nil))
 	require.Equal(t, map[models.AgentJobRunSource]int{models.AgentJobRunWebhook: 1}, runs().BySource)
 
 	discard := a.logWebhookRun(ctx, userID)
