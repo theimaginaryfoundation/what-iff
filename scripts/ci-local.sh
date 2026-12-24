@@ -391,8 +391,9 @@ post_report() {
   fi
 
   local existing
+  # The marker is text anyone can write, so only a comment from the team is updated.
   existing="$(gh api --paginate "repos/$repo/issues/$pr/comments" \
-    --jq "[.[] | select(.body | startswith(\"$MARKER\"))] | last | .id // empty")"
+    --jq "[.[] | select(.body | startswith(\"$MARKER\")) | select(.author_association | IN(\"OWNER\", \"MEMBER\", \"COLLABORATOR\"))] | last | .id // empty")"
   if [ -n "$existing" ]; then
     gh api -X PATCH "repos/$repo/issues/comments/$existing" -F "body=@$REPORT" >/dev/null \
       && echo "✅ updated comment $existing on $repo PR #$pr"

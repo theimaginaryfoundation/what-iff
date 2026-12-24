@@ -246,8 +246,9 @@ jobs:
           retention-days: 14
 
       # curl+jq+python3, not `gh` — this is a container job and the CI image
-      # doesn't ship gh (docker/ci/Dockerfile). Fails open: no baseline just
-      # drops the vs-main column, never the job.
+      # doesn't ship gh (docker/ci/Dockerfile). The repository ids are compared
+      # because a fork can have a branch called main too. Fails open: no baseline
+      # just drops the vs-main column, never the job.
       - name: Fetch main baseline
         id: baseline
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -259,7 +260,8 @@ jobs:
           url=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
               "$API/actions/artifacts?name=$NAME&per_page=50" \
             | jq -r '[.artifacts[]
-                      | select(.expired == false and .workflow_run.head_branch == "main")
+                      | select(.expired == false and .workflow_run.head_branch == "main"
+                               and .workflow_run.head_repository_id == .workflow_run.repository_id)
                      ][0].archive_download_url // empty')
           if [ -z "$url" ]; then
             echo "no main baseline found — comment will omit the vs-main column"
