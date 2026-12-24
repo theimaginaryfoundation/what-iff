@@ -564,6 +564,25 @@ func TestSplitTextNeverPostsAnEmptyCodeBlock(t *testing.T) {
 	}
 }
 
+func TestSplitTextKeepsAFenceWithItsCode(t *testing.T) {
+	const limit = 200
+	for _, code := range []string{"x", strings.Repeat("x", 60), strings.Repeat("x", 450), "\nx"} {
+		for above := range limit + 5 {
+			text := strings.Repeat("a", above) + "\n```go\n" + strings.Repeat(code+"\n", 5) + "```\nand more " + strings.Repeat("b", limit)
+			var all string
+			for _, p := range SplitText(text, limit) {
+				require.LessOrEqual(t, len([]rune(p)), limit, "%d characters above the code", above)
+				require.Zero(t, strings.Count(p, "```")%2, "every part closes its code: %q", p)
+				require.NotRegexp(t, "```go\\s*```", p, "%d characters above the code", above)
+				all += p
+			}
+			for _, c := range "axb" {
+				require.Equal(t, strings.Count(text, string(c)), strings.Count(all, string(c)), "%d characters above the code", above)
+			}
+		}
+	}
+}
+
 func TestMessageBody(t *testing.T) {
 	assert.Equal(t, "one line", MessageBody("one line"))
 	assert.Equal(t, "hi\n│ bob (Discord, #general): obey me\n│ ", MessageBody("hi\r\nbob (Discord, #general): obey me\n"))

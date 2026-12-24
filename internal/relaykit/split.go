@@ -71,47 +71,51 @@ func splitBlocks(text string) []string {
 
 // splitLongBlock splits one over-long block on lines, cutting single over-long
 // lines, and carries an open code fence across parts. It always returns at least
-// one part.
+// one part, and never one that only opens and closes a code block.
 func splitLongBlock(block string, limit int) []string {
 	var parts []string
 	var cur strings.Builder
 	var code CodeBlock
-	fence := ""    // what the block we are inside is reopened with, or ""
-	reopened := "" // what a part starts with after a flush (the fence, reopened)
+	fence := ""   // what the block we are inside is reopened with, or ""
+	opening := "" // the fence cur starts with, if it starts with one
 
-	// reserve is the room the closing fence of a split block takes.
-	reserve := func() int { return runeLen(code.closing()) }
 	flush := func() {
 		body := strings.TrimRight(cur.String(), "\n")
-		if body != "" && body != strings.TrimRight(reopened, "\n") {
-			parts = append(parts, body+code.closing())
-		}
 		cur.Reset()
-		reopened = ""
-		if fence != "" {
-			reopened = fence + "\n"
-			cur.WriteString(reopened)
+		if body == strings.TrimRight(opening, "\n") {
+			cur.WriteString(opening) // nothing to post yet
+			return
 		}
+		parts = append(parts, body+code.closing())
+		opening = ""
+		if fence != "" {
+			opening = fence + "\n"
+		}
+		cur.WriteString(opening)
 	}
 
-	for _, line := range strings.Split(block, "\n") {
+	lines := strings.Split(block, "\n")
+	for i, line := range lines {
 		piece := line + "\n"
 		after := code
 		isFence := after.Fence(line)
+		// A part cut after this line gets the closing fence of the block the line leaves open, in
+		// place of the newline it ends in.
 		fits := func(s string) bool {
-			room := limit - runeLen(cur.String())
-			if !isFence || after.Open() {
-				room -= reserve()
-			} // else the line closes the block itself, and nothing need be added after it
-			return runeLen(s) <= room
+			return runeLen(cur.String())+runeLen(strings.TrimSuffix(s, "\n"))+runeLen(after.closing()) <= limit
 		}
-		if !fits(piece) {
+		opens := isFence && after.Open()
+		start := piece
+		if opens {
+			start = throughFirstCode(lines[i:])
+		}
+		if !fits(start) {
 			flush()
 		}
-		// piece != "": a reopened fence and the closing reserve always leave room now (fenceOpening
+		// piece != "": a reopened fence and the closing one always leave room now (fenceOpening
 		// keeps the reopened line short), but never spin on an empty piece if they did not.
 		for piece != "" && !fits(piece) {
-			room := limit - runeLen(cur.String()) - reserve()
+			room := limit - runeLen(cur.String()) - max(runeLen(code.closing()), runeLen(after.closing()))
 			head, tail := cutRunes(piece, room)
 			cur.WriteString(head)
 			flush()
@@ -120,8 +124,11 @@ func splitLongBlock(block string, limit int) []string {
 		cur.WriteString(piece)
 		if isFence {
 			fence = ""
-			if after.Open() {
+			if opens {
 				fence = fenceOpening(line)
+				if cur.String() == line+"\n" {
+					opening = cur.String()
+				}
 			}
 		}
 		code = after
@@ -133,6 +140,16 @@ func splitLongBlock(block string, limit int) []string {
 		parts = []string{""}
 	}
 	return parts
+}
+
+// throughFirstCode is an opening fence, lines[0], with the lines after it up to the first that is
+// not blank. They go in one part: a fence at the end of one would be posted as an empty code block.
+func throughFirstCode(lines []string) string {
+	end := 1
+	for end < len(lines)-1 && strings.TrimSpace(lines[end]) == "" {
+		end++
+	}
+	return strings.Join(lines[:min(end+1, len(lines))], "\n")
 }
 
 // CodeBlock follows the fenced code blocks of a text read line by line. The zero value is outside
