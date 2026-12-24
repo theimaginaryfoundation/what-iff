@@ -160,6 +160,9 @@ func (l *localFileStore) WalkObjects(_ context.Context, prefix string, fn func(O
 			return nil
 		}
 		fi, err := d.Info()
+		if os.IsNotExist(err) {
+			return nil // deleted while the walk was going on
+		}
 		if err != nil {
 			return err
 		}
