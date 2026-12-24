@@ -13,7 +13,6 @@ import {
   pxToTwips,
 } from '../shared/ooxml';
 import { paragraphSegments, sdtTags, withRunExtras } from './docx-revisions';
-import { H_ALIGN, H_RELATIVE, V_ALIGN, V_RELATIVE } from './docx-body';
 import { notesPartXml, wordNoteIds } from './docx-notes';
 import {
   COMMENT_PARTS,
@@ -24,6 +23,7 @@ import {
   readWordComments,
   wordThreads,
 } from './docx-comments';
+import { WrittenDrawing, positionXml, writeKeptDrawing } from './docx-drawings';
 import { PartRels, PatchSource, SourceNumbering, readSourceNumbering } from './docx-patch';
 import { SectionSetup, headerFooterSetup, mergeKeptSection, withoutHeaderFooter } from './docx-sections';
 import {
@@ -128,6 +128,9 @@ class DocxWriter {
   ) {
     const defaults = defaultNamedStyles();
     this.styles = { ...defaults, ...(doc.styles ?? {}) };
+    this.fileDrawingIds = Object.values(doc.drawings ?? {}).map(d =>
+      Number(/<wp:docPr\b[^>]*?\sid="(\d+)"/.exec(d.docxDrawing?.xml ?? '')?.[1] ?? 0),
+    );
   }
 
   async write(pkg: OoxmlPackage): Promise<void> {
@@ -788,6 +791,7 @@ class DocxWriter {
       return '';
     }
     const n = ++this.mediaCount.n;
+    const drawingId = () => String((this.drawingIdCount = Math.max(this.drawingIdCount, ...this.fileDrawingIds) + 1));
     const existing = this.source?.mediaPathFor(drawing.source) ?? null;
     let relId: string;
     if (existing) {
@@ -801,31 +805,25 @@ class DocxWriter {
       relId = ctx.addRel(ctx.rels, REL_TYPE.image, `media/${name}`);
       if (this.source && !this.source.hasDefault(ext)) this.defaults.push({ extension: ext, contentType: parsed.mime });
     }
+    const kept = this.keptDrawing(ctx, drawing, relId, drawingId);
+    if (kept?.whole) return `<w:r>${kept.whole}</w:r>`;
     const { width, height } = drawing.docTransform.size;
     const cx = pxToEmu(width);
     const cy = pxToEmu(height);
     const name = escapeXml(drawing.title || `Picture ${n}`);
     const descr = escapeXml(drawing.description ?? '');
+    const id = kept ? '' : drawingId();
     const graphic =
+      kept?.graphic ??
       `<a:graphic xmlns:a="${NS.a}"><a:graphicData uri="${NS.pic}"><pic:pic xmlns:pic="${NS.pic}">` +
-      `<pic:nvPicPr><pic:cNvPr id="${n}" name="${name}" descr="${descr}"/><pic:cNvPicPr/></pic:nvPicPr>` +
-      `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
-      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
-      `</pic:pic></a:graphicData></a:graphic>`;
-    const docPr = `<wp:docPr id="${n}" name="${name}" descr="${descr}"/>`;
+        `<pic:nvPicPr><pic:cNvPr id="${id}" name="${name}" descr="${descr}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+        `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+        `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+        `</pic:pic></a:graphicData></a:graphic>`;
+    const docPr = kept?.docPr ?? `<wp:docPr id="${id}" name="${name}" descr="${descr}"/>`;
     if (drawing.layoutType === LAYOUT.inline) {
       return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${docPr}<wp:cNvGraphicFramePr/>${graphic}</wp:inline></w:drawing></w:r>`;
     }
-    const pos = (
-      p: { relativeFrom: number; posOffset?: number; align?: number },
-      relatives: Record<string, number>,
-      aligns: Record<string, number>,
-      tag: string,
-    ) => {
-      const rel = Object.entries(relatives).find(([, v]) => v === p.relativeFrom)?.[0] ?? 'column';
-      const alignName = p.align !== undefined ? Object.entries(aligns).find(([, v]) => v === p.align)?.[0] : undefined;
-      return `<wp:${tag} relativeFrom="${rel}">${alignName ? `<wp:align>${alignName}</wp:align>` : `<wp:posOffset>${pxToEmu(p.posOffset ?? 0)}</wp:posOffset>`}</wp:${tag}>`;
-    };
     const wrapText = drawing.wrapText === 1 ? 'left' : drawing.wrapText === 2 ? 'right' : drawing.wrapText === 3 ? 'largest' : 'bothSides';
     const wrap =
       drawing.layoutType === LAYOUT.none
@@ -836,10 +834,38 @@ class DocxWriter {
             ? `<wp:wrapTight wrapText="${wrapText}"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>`
             : `<wp:wrapSquare wrapText="${wrapText}"/>`;
     return (
-      `<w:r><w:drawing><wp:anchor distT="${pxToEmu(drawing.distT ?? 0)}" distB="${pxToEmu(drawing.distB ?? 0)}" distL="${pxToEmu(drawing.distL ?? 0)}" distR="${pxToEmu(drawing.distR ?? 0)}" simplePos="0" relativeHeight="${251658240 + n}" behindDoc="${drawing.behindDoc ?? 0}" locked="0" layoutInCell="1" allowOverlap="1">` +
-      `<wp:simplePos x="0" y="0"/>${pos(drawing.docTransform.positionH, H_RELATIVE, H_ALIGN, 'positionH')}${pos(drawing.docTransform.positionV, V_RELATIVE, V_ALIGN, 'positionV')}` +
+      `<w:r><w:drawing><wp:anchor distT="${pxToEmu(drawing.distT ?? 0)}" distB="${pxToEmu(drawing.distB ?? 0)}" distL="${pxToEmu(drawing.distL ?? 0)}" distR="${pxToEmu(drawing.distR ?? 0)}" simplePos="0" relativeHeight="${kept?.relativeHeight ?? 251658240 + n}" behindDoc="${drawing.behindDoc ?? 0}" locked="0" layoutInCell="1" allowOverlap="1">` +
+      `<wp:simplePos x="0" y="0"/>${positionXml('positionH', drawing.docTransform.positionH)}${positionXml('positionV', drawing.docTransform.positionV)}` +
       `<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${wrap}${docPr}<wp:cNvGraphicFramePr/>${graphic}</wp:anchor></w:drawing></w:r>`
     );
+  }
+
+  /** The ids of the file's own pictures, which new ones must not take. */
+  private readonly fileDrawingIds: number[];
+  private readonly usedDrawingIds = new Set<string>();
+  private drawingIdCount = 0;
+
+  /** The picture's own w:drawing from the file, unless it was replaced or something it links to is missing. */
+  private keptDrawing(ctx: WriteContext, drawing: DocDrawing, pictureId: string, newId: () => string): WrittenDrawing | null {
+    const kept = drawing.docxDrawing;
+    if (!kept) return null;
+    const holdsPicture = Object.values(kept.rels).some(rel => !rel.external && this.source?.isMedia(rel.target, drawing.source));
+    if (this.source && !holdsPicture) return null;
+    const written = writeKeptDrawing(drawing, {
+      pictureId,
+      relationshipId: rel => {
+        if (rel.external) return ctx.addRel(ctx.rels, rel.type, rel.target, true);
+        return this.source?.pkg.has(rel.target) ? ctx.addRel(ctx.rels, rel.type, relativeTo(ctx.partPath, rel.target)) : null;
+      },
+      // A copied picture has the id of the one it was copied from.
+      drawingId: own => {
+        const id = own && !this.usedDrawingIds.has(own) ? own : newId();
+        this.usedDrawingIds.add(id);
+        return id;
+      },
+    });
+    if (!written) this.fidelity.drop('Picture cropping, effects and links');
+    return written;
   }
 
   // --- tables --------------------------------------------------------------------------------

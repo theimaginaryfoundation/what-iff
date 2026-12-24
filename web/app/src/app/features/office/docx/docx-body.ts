@@ -7,7 +7,6 @@ import {
   child,
   children,
   elementChildren,
-  emuToPx,
   eighthsToPx,
   hexColor,
   num,
@@ -32,11 +31,11 @@ import {
   DocTableRow,
   DocTextRun,
   DocTextStyle,
-  LAYOUT,
   NOTE_REFERENCE,
   TOKEN,
   NO_BORDER,
 } from './univer-doc-types';
+import { drawingGeometry, hasHiddenFormatting, keepDrawing } from './docx-drawings';
 import { TableStyles, tableBordersFor } from './docx-table-styles';
 import {
   BOUND_CONTROLS_NOTICE,
@@ -595,11 +594,10 @@ export class BodyBuilder {
     const relId = blip ? attr(blip, NS.r, 'embed') : null;
     const source = relId ? this.ctx.media(relId) : null;
     if (!source) return false;
-    const extent = child(holder, NS.wp, 'extent');
-    const width = emuToPx(num(extent?.getAttribute('cx')) ?? 914400);
-    const height = emuToPx(num(extent?.getAttribute('cy')) ?? 914400);
+    const { width, height, positionH, positionV, ...frame } = drawingGeometry(holder);
     const docPr = child(holder, NS.wp, 'docPr');
     const drawingId = this.ctx.nextId('img');
+    if (hasHiddenFormatting(el)) this.ctx.fidelity.warn('Kept but not shown: picture cropping, rotation or shape', this.ctx.where);
     const drawing: DocDrawing = {
       unitId: this.ctx.unitId,
       subUnitId: this.ctx.unitId,
@@ -609,42 +607,11 @@ export class BodyBuilder {
       source,
       title: docPr?.getAttribute('name') ?? '',
       description: docPr?.getAttribute('descr') ?? '',
-      docTransform: {
-        size: { width, height },
-        positionH: { relativeFrom: 1, posOffset: 0 },
-        positionV: { relativeFrom: 1, posOffset: 0 },
-        angle: 0,
-      },
-      transform: { left: 0, top: 0, width, height, angle: 0 },
-      layoutType: LAYOUT.inline,
-      behindDoc: 0,
-      wrapText: 0,
-      distT: 0,
-      distB: 0,
-      distL: 0,
-      distR: 0,
+      docTransform: { size: { width, height }, positionH, positionV, angle: 0 },
+      transform: { left: positionH.posOffset ?? 0, top: positionV.posOffset ?? 0, width, height, angle: 0 },
+      ...frame,
+      docxDrawing: keepDrawing(el, this.ctx.rels, this.ctx.partPath),
     };
-    if (anchor) {
-      drawing.layoutType = anchorLayout(anchor);
-      drawing.behindDoc = anchor.getAttribute('behindDoc') === '1' ? 1 : 0;
-      drawing.distT = emuToPx(num(anchor.getAttribute('distT')) ?? 0);
-      drawing.distB = emuToPx(num(anchor.getAttribute('distB')) ?? 0);
-      drawing.distL = emuToPx(num(anchor.getAttribute('distL')) ?? 0);
-      drawing.distR = emuToPx(num(anchor.getAttribute('distR')) ?? 0);
-      drawing.docTransform.positionH = objectPosition(child(anchor, NS.wp, 'positionH'), H_RELATIVE, H_ALIGN);
-      drawing.docTransform.positionV = objectPosition(child(anchor, NS.wp, 'positionV'), V_RELATIVE, V_ALIGN);
-      const wrap =
-        children(anchor, NS.wp, 'wrapSquare')[0] ?? children(anchor, NS.wp, 'wrapTight')[0] ?? children(anchor, NS.wp, 'wrapThrough')[0];
-      const wrapText = wrap?.getAttribute('wrapText');
-      drawing.wrapText = wrapText === 'left' ? 1 : wrapText === 'right' ? 2 : wrapText === 'largest' ? 3 : 0;
-      drawing.transform = {
-        left: drawing.docTransform.positionH.posOffset ?? 0,
-        top: drawing.docTransform.positionV.posOffset ?? 0,
-        width,
-        height,
-        angle: 0,
-      };
-    }
     if (this.ctx.headerFooter) {
       drawing.isMultiTransform = 1;
       drawing.transforms = drawing.transform ? [drawing.transform] : [];
@@ -1110,41 +1077,6 @@ export function cellBorder(el: Element | null): DocTableCellBorder | undefined {
   };
 }
 
-const H_RELATIVE: Record<string, number> = {
-  page: 0,
-  column: 1,
-  character: 2,
-  margin: 3,
-  insideMargin: 4,
-  outsideMargin: 5,
-  leftMargin: 6,
-  rightMargin: 7,
-};
-const V_RELATIVE: Record<string, number> = {
-  page: 0,
-  paragraph: 1,
-  line: 2,
-  margin: 3,
-  topMargin: 4,
-  bottomMargin: 5,
-  insideMargin: 6,
-  outsideMargin: 7,
-};
-const H_ALIGN: Record<string, number> = { center: 0, inside: 1, left: 2, outside: 3, right: 4 };
-const V_ALIGN: Record<string, number> = { bottom: 0, center: 1, inside: 2, outside: 3, top: 4 };
-
-function objectPosition(
-  el: Element | null,
-  relatives: Record<string, number>,
-  aligns: Record<string, number>,
-): { relativeFrom: number; posOffset?: number; align?: number } {
-  const relativeFrom = relatives[el?.getAttribute('relativeFrom') ?? ''] ?? 1;
-  const offset = child(el, NS.wp, 'posOffset');
-  const align = child(el, NS.wp, 'align');
-  if (align?.textContent && aligns[align.textContent] !== undefined) return { relativeFrom, align: aligns[align.textContent] };
-  return { relativeFrom, posOffset: emuToPx(num(offset?.textContent) ?? 0) };
-}
-
 /** Whether an mc:AlternateContent holds a picture we read (anything else stays raw). */
 function hasPicture(ac: Element): boolean {
   const choice = child(ac, NS.mc, 'Choice') ?? child(ac, NS.mc, 'Fallback');
@@ -1161,14 +1093,3 @@ function drawingKind(drawing: Element): string {
   if (uri.includes('picture')) return 'linked picture';
   return 'drawing';
 }
-
-function anchorLayout(anchor: Element): number {
-  if (child(anchor, NS.wp, 'wrapNone')) return LAYOUT.none;
-  if (child(anchor, NS.wp, 'wrapSquare')) return LAYOUT.square;
-  if (child(anchor, NS.wp, 'wrapTight')) return LAYOUT.tight;
-  if (child(anchor, NS.wp, 'wrapThrough')) return LAYOUT.through;
-  if (child(anchor, NS.wp, 'wrapTopAndBottom')) return LAYOUT.topAndBottom;
-  return LAYOUT.square;
-}
-
-export { H_RELATIVE, V_RELATIVE, H_ALIGN, V_ALIGN };

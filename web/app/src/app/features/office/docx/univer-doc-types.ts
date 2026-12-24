@@ -306,6 +306,12 @@ export interface DocTable {
   docxTblPr?: string;
 }
 
+/** XML kept from a part, with what its relationship ids meant there (internal targets package-absolute). */
+export interface KeptDrawing {
+  xml: string;
+  rels: Record<string, { type: string; target: string; external: boolean }>;
+}
+
 export interface DocDrawing {
   unitId: string;
   subUnitId: string;
@@ -334,6 +340,8 @@ export interface DocDrawing {
   distB?: number;
   distL?: number;
   distR?: number;
+  /** The file's own w:drawing, which holds what the fields above do not: cropping, rotation, outline, a click link. */
+  docxDrawing?: KeptDrawing;
   /** Header and footer drawings: one transform per page the drawing appears on. */
   isMultiTransform?: 0 | 1;
   transforms?: { left: number; top: number; width: number; height: number; angle: number }[];

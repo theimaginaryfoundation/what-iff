@@ -159,8 +159,12 @@ const TOC =
   P(FLD('end'));
 
 const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
+  { name: 'text and a picture in one link', body: P(LINK(T('see ') + picture())) },
+  { name: 'a picture first in a link', body: P(LINK(picture() + T(' then text')) + T(' after')) },
+  { name: 'a link around a picture only', body: P(T('Before ') + LINK(picture())) },
   { name: 'a legacy drawing in a link', body: P(LINK(T('see ') + PICT + T(' it'))) },
   { name: 'a note reference in a link', body: P(LINK(T('see') + NOTE + T(' it'))) },
+  { name: 'a cropped, rotated, round, outlined, linked picture', body: P(STYLED_PICTURE) },
   {
     name: 'headers, footers and page numbers of each section',
     body:
@@ -411,5 +415,49 @@ describe('formatting in a saved Word file', () => {
       edit: doc => (doc.body.paragraphs![0].bullet = { listType: 'num1', listId: 'num1', nestingLevel: 0 }),
     });
     expect(xml.match(/<w:numId [^>]*>/g)).toEqual(['<w:numId w:val="1"/>']);
+  });
+});
+
+describe('pictures in a saved Word file', () => {
+  const editPicture = (change: (drawing: DocDrawing) => void) => (doc: DocDocument) => change(Object.values(doc.drawings!)[0]);
+
+  it('keep their crop, shape and link when resized', async () => {
+    const { after, pkg } = await save(P(STYLED_PICTURE), {
+      edit: editPicture(d => (d.docTransform.size = { width: 192, height: 48 })),
+    });
+    const root = await after;
+    expect(within(root, 'wp:extent')[0].getAttribute('cx')).toBe('1828800');
+    expect(within(root, 'a:ext')[0].getAttribute('cx')).toBe('1828800');
+    expect(within(root, 'a:ext')[0].getAttribute('cy')).toBe('457200');
+    expect(within(root, 'a:srcRect')[0].getAttribute('l')).toBe('50000');
+    const link = within(root, 'a:hlinkClick')[0].getAttribute('r:id')!;
+    expect((await pkg.rels('word/document.xml')).get(link)?.target).toBe('https://example.com/picture');
+  });
+
+  it('keep them when text is made to wrap around them', async () => {
+    const { after } = await save(P(STYLED_PICTURE), { edit: editPicture(d => (d.layoutType = LAYOUT.square)) });
+    expect(within(await after, 'wp:anchor')).toHaveLength(1);
+    expect(within(await after, 'wp:wrapSquare')).toHaveLength(1);
+    expect(within(await after, 'a:srcRect')[0].getAttribute('l')).toBe('50000');
+  });
+
+  it('get an id of their own when copied', async () => {
+    const { after } = await save(P(STYLED_PICTURE), {
+      edit: doc => {
+        const [drawing] = Object.values(doc.drawings!);
+        doc.drawings!['copy'] = { ...drawing, drawingId: 'copy' };
+        doc.body.dataStream = `${TOKEN.CUSTOM_BLOCK}${doc.body.dataStream}`;
+        for (const p of [...doc.body.paragraphs!, ...doc.body.sectionBreaks!, ...doc.body.customBlocks!]) p.startIndex++;
+        doc.body.customBlocks!.unshift({ startIndex: 0, blockId: 'copy', blockType: 0 });
+      },
+    });
+    expect(within(await after, 'a:srcRect')).toHaveLength(2);
+    expect(new Set(within(await after, 'wp:docPr').map(d => d.getAttribute('id'))).size).toBe(2);
+  });
+
+  it('are written plain when the picture itself was replaced', async () => {
+    const { after } = await save(P(STYLED_PICTURE), { edit: editPicture(d => (d.source = 'data:image/png;base64,iVBORw0KGgo=')) });
+    expect(within(await after, 'a:blip')).toHaveLength(1);
+    expect(within(await after, 'a:srcRect')).toHaveLength(0);
   });
 });
