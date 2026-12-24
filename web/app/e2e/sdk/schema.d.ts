@@ -7749,7 +7749,7 @@ export interface paths {
         };
         /**
          * Get the running personality media job
-         * @description Returns the user's running expression or portrait job, if there is one.
+         * @description Returns the user's running expression, portrait or personality generation job, if there is one.
          */
         get: {
             parameters: {
