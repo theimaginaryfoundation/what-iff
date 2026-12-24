@@ -37,3 +37,5 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 ## Testing
 
 - `handlers_test.go` and `handlers_unsandboxed_test.go` use a stub store and a stub Discord client.
+- `rig_test.go` drives whole messages through `internal/connectorrig`: the scenarios every relay shares, plus files, edits, deleted messages, listening, DMs and personas tagging each other.
+  The `newOutside` variable is where it swaps in the stand-in for Discord and a quicker pace.

@@ -278,8 +278,8 @@ var relayScenarios = []struct {
 
 		r.Tag("sent during the restart")
 		r.Start()
-		Eventually(t, "the new server's connection", r.Connected)
 
+		r.WaitForPost("Back now.")
 		assert.Equal(t, []string{"Back now."}, Texts(r.Settle()))
 	}},
 	{"during a rolling deployment one server holds the connection", func(t *testing.T, r *Relay) {

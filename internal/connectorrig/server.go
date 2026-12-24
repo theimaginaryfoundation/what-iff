@@ -42,6 +42,9 @@ type World struct {
 	Model *Model
 	// DB reads what the servers saved. It is its own connection, so it outlives them.
 	DB *ent.Client
+	// Lock is the leader lock the servers' gateways share, when the scenario has one: a server that
+	// led has stopped once it gave the lock up.
+	Lock *LeaderLock
 
 	dbPath string
 	log    *logBuffer
@@ -149,6 +152,10 @@ func (w *World) stop(cleanup bool) {
 		return
 	}
 	in.stopped = true
+	var led *heldLock
+	if w.Lock != nil {
+		led = w.Lock.holder()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	in.http.Close()
@@ -156,6 +163,11 @@ func (w *World) stop(cleanup bool) {
 	// Closing its database is what ends the process here: a goroutine still running can save
 	// nothing more.
 	_ = in.client.Close()
+	if led != nil && !cleanup {
+		// A gateway gives the lock up once its connections are closed. Until then the platform would
+		// still hand messages to a process that is ending.
+		Eventually(w.T, "the old server to close its connections", func() bool { return w.Lock.holder() != led })
+	}
 	if !cleanup {
 		require.NoError(w.T, err)
 	}

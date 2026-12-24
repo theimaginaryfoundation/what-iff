@@ -14,6 +14,13 @@ type LeaderLock struct {
 	held *heldLock
 }
 
+// holder is the hold the lock is under now, or nil.
+func (l *LeaderLock) holder() *heldLock {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.held
+}
+
 type heldLock struct{ from *LeaderLock }
 
 // TryAcquire implements relaykit.Locker.

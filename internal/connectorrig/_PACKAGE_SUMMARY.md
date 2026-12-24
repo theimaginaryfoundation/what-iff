@@ -15,15 +15,16 @@ Only tests import it.
   It fails the scenario when it is sent a conversation a provider would refuse, or when the script calls a tool the turn does not offer.
 - **`Relay`, `TestRelay` (`relay.go`):** the scenarios every chat relay must pass, written against a small description of a platform.
 - **`Slack` (`slack.go`):** a Slack workspace: the Web API, Socket Mode and the file host.
+- **`Discord` (`discord.go`):** a Discord server: the REST API, the Gateway (sessions that resume, intents, heartbeats) and the CDN.
 - **`LeaderLock` (`lock.go`):** stands in for the Postgres advisory lock, which SQLite does not have.
 
 ## Key types and entry points
 
-- `NewWorld`, `World`, `Eventually`, `Model`, `Turn`, `Hold`, `Relay`, `TestRelay`, `Post`, `Fault`, `Taken`, `LeaderLock`, `NewSlack`, `Slack`, `SlackApp`, `SlackPost`.
+- `NewWorld`, `World`, `Eventually`, `Model`, `Turn`, `Hold`, `Relay`, `TestRelay`, `Post`, `Fault`, `Taken`, `LeaderLock`, `NewSlack`, `Slack`, `SlackApp`, `SlackPost`, `NewDiscord`, `Discord`, `DiscordBot`, `DiscordPost`.
 
 ## Dependencies
 
-- **Inbound:** the rig tests of `internal/slackplugin` (`rig_test.go`).
+- **Inbound:** the rig tests of `internal/slackplugin` and `internal/discordplugin` (`rig_test.go`).
 - **Outbound:** `internal/server`, `internal/database`, `internal/telemetry`, `internal/models`, `internal/relaykit`, `ent`.
 
 ## Non-obvious decisions

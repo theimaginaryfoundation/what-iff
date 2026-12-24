@@ -75,6 +75,7 @@ func newSlackRig(t *testing.T) *slackRig {
 		}
 	}
 	r.World = connectorrig.NewWorld(t)
+	r.Lock = lock
 	r.persona = r.CreatePersona("Vix")
 
 	var app models.SlackApp
