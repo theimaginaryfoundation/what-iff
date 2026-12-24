@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpResponse } from '@angular/common/http';
-import { Observable, BehaviorSubject, throwError, of, forkJoin } from 'rxjs';
-import { catchError, tap, map, concatMap, mergeMap } from 'rxjs/operators';
+import { Observable, BehaviorSubject, throwError, of } from 'rxjs';
+import { catchError, tap, map, concatMap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { clearRecentOpenedThreadIds } from '../../features/chat/helpers/thread-list.helpers';
 import {
@@ -32,9 +32,6 @@ export interface ListAllChatsResult {
   truncated: boolean;
 }
 
-/** Max pages merged when {@link ChatService.listChats} loads page 1 for the sidebar (single burst). */
-const LIST_CHATS_SIDEBAR_MAX_PAGES = 500;
-
 @Injectable({
   providedIn: 'root',
 })
@@ -54,57 +51,6 @@ export class ChatService {
     return this.http.post<Chat>(this.apiUrl, chatData).pipe(
       tap(chat => this.cacheCreatedChat(chat)),
       catchError(err => this.handleError(err)),
-    );
-  }
-
-  /**
-   * Single logical load for the sidebar when page === 1: fetches remaining HTTP pages (capped) so the
-   * list matches server totals. For page > 1, returns that page only (infinite-scroll style callers).
-   */
-  listChats(page: number = 1, limit: number = 50, filters?: ChatFilters): Observable<PaginatedResponse<Chat>> {
-    return this.fetchChatsPage(page, limit, filters).pipe(
-      mergeMap(first => {
-        if (page !== 1) {
-          return of(first);
-        }
-        const total = first.total_count ?? 0;
-        const firstRows = first.results ?? [];
-        if (firstRows.length >= total || total === 0 || limit < 1) {
-          return of(first);
-        }
-        const totalPages = Math.min(Math.ceil(total / limit) || 1, LIST_CHATS_SIDEBAR_MAX_PAGES);
-        if (totalPages <= 1) {
-          return of(first);
-        }
-        const baseParams = this.chatListParams(1, limit, filters);
-        const rest: Observable<PaginatedResponse<Chat>>[] = [];
-        for (let p = 2; p <= totalPages; p++) {
-          const paged: Record<string, string> = { ...baseParams, page: p.toString() };
-          rest.push(this.http.get<PaginatedResponse<Chat>>(this.apiUrl, { params: paged }));
-        }
-        return forkJoin(rest).pipe(
-          map(pages => {
-            const merged = [...firstRows];
-            for (const r of pages) {
-              merged.push(...(r.results ?? []));
-            }
-            return {
-              ...first,
-              results: merged,
-              page: 1,
-            };
-          }),
-        );
-      }),
-      tap(response => {
-        if (page === 1) {
-          this.chatsSubject.next(response.results);
-        } else {
-          const currentChats = this.chatsSubject.getValue();
-          this.chatsSubject.next([...currentChats, ...response.results]);
-        }
-      }),
-      catchError(this.handleError),
     );
   }
 

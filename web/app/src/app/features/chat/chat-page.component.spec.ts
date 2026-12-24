@@ -42,7 +42,6 @@ describe('ChatPageComponent', () => {
     | 'getChat'
     | 'getChatContext'
     | 'getLastChatId'
-    | 'listChats'
     | 'patchChat'
     | 'setLastChatId'
     | 'clearLastChatId'
@@ -92,7 +91,6 @@ describe('ChatPageComponent', () => {
       getChat: vi.fn().mockName('ChatService.getChat'),
       getChatContext: vi.fn().mockName('ChatService.getChatContext'),
       getLastChatId: vi.fn().mockName('ChatService.getLastChatId'),
-      listChats: vi.fn().mockName('ChatService.listChats'),
       patchChat: vi.fn().mockName('ChatService.patchChat'),
       setLastChatId: vi.fn().mockName('ChatService.setLastChatId'),
       clearLastChatId: vi.fn().mockName('ChatService.clearLastChatId'),
@@ -186,7 +184,6 @@ describe('ChatPageComponent', () => {
         }),
     );
     chatService.exportChat.mockReturnValue(of(void 0));
-    chatService.listChats.mockReturnValue(of({ results: [chat], page: 1, total_count: 1 }));
     chatService.markChatRead.mockReturnValue(of({ updated_count: 0 }));
     chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
     messageService.markAssistantMessagesRead.mockImplementation(() => {});
