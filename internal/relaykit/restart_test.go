@@ -27,9 +27,12 @@ func TestAClosedQueueGivesBackWhatWaitsAndTakesNoMore(t *testing.T) {
 	<-started
 	require.True(t, q.Enqueue(t.Context(), chat, "one"))
 	require.True(t, q.Enqueue(t.Context(), chat, "two"))
+	var left []string
+	q.Left = func(s string) { left = append(left, s) }
 
 	assert.False(t, q.Closed())
 	assert.Equal(t, []string{"one", "two"}, q.Close())
+	assert.Equal(t, []string{"one", "two"}, left)
 	assert.True(t, q.Closed())
 	assert.False(t, q.Enqueue(t.Context(), chat, "three"))
 	assert.False(t, q.Enqueue(t.Context(), uuid.New(), "elsewhere"))
@@ -127,7 +130,7 @@ func TestAPersonIsToldOnceAndAgainOnlyIfItNeverArrived(t *testing.T) {
 	var told Told
 	claims, posts, releases := 0, 0, 0
 	tell := func(who string, arrives bool) {
-		told.Tell(who, func() bool { claims++; return true }, func() bool { posts++; return arrives }, func() { releases++ })
+		told.Tell(who, "m", func() bool { claims++; return true }, func() bool { posts++; return arrives }, func() { releases++ })
 	}
 	tell("alice", false)
 	assert.Equal(t, []int{1, 1, 1}, []int{claims, posts, releases})
@@ -136,7 +139,7 @@ func TestAPersonIsToldOnceAndAgainOnlyIfItNeverArrived(t *testing.T) {
 	tell("bob", true)
 	assert.Equal(t, []int{5, 3, 1}, []int{claims, posts, releases}, "her other messages are claimed all the same, the one given back once more")
 
-	told.Tell("carol", func() bool { return false }, func() bool { t.Error("another server has it"); return true }, func() {})
+	told.Tell("carol", "m", func() bool { return false }, func() bool { t.Error("another server has it"); return true }, func() {})
 }
 
 // Two messages of hers got no notice before one did. That one covers them, so nobody else tells her
@@ -145,7 +148,7 @@ func TestANoticeThatArrivesCoversTheMessagesGivenBackBefore(t *testing.T) {
 	var told Told
 	free := map[string]bool{"one": true, "two": true, "three": true}
 	tell := func(message string, arrives bool) {
-		told.Tell("alice", func() bool { was := free[message]; free[message] = false; return was },
+		told.Tell("alice", message, func() bool { was := free[message]; free[message] = false; return was },
 			func() bool { return arrives }, func() { free[message] = true })
 	}
 	tell("three", false)
@@ -153,6 +156,50 @@ func TestANoticeThatArrivesCoversTheMessagesGivenBackBefore(t *testing.T) {
 	assert.Equal(t, map[string]bool{"one": true, "two": true, "three": true}, free)
 	tell("one", true)
 	assert.Equal(t, map[string]bool{"one": false, "two": false, "three": false}, free)
+}
+
+// Her first message's turn is cut off before the notice for her newest one, which waited, is on its
+// way.
+func TestANoticeGoesUnderTheNewestMessage(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// arrives: whether the notice for "two" does. dropped: "two" gets none after all, or is taken by
+		// another server.
+		arrives, dropped, taken bool
+		posted                  []string
+		free                    map[string]bool
+	}{
+		{name: "it covers the older one", arrives: true, posted: []string{"two"}, free: map[string]bool{"one": false, "two": false}},
+		{name: "it is refused", posted: []string{"two"}, free: map[string]bool{"one": true, "two": true}},
+		{name: "it is not needed", dropped: true, arrives: true, posted: []string{"one"}, free: map[string]bool{"one": false, "two": true}},
+		{name: "another server gives it", taken: true, arrives: true, posted: []string{"one"}, free: map[string]bool{"one": false, "two": false}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var told Told
+			var posted []string
+			free := map[string]bool{"one": true, "two": !tt.taken}
+			tell := func(message string) {
+				told.Tell("alice", message, func() bool { was := free[message]; free[message] = false; return was },
+					func() bool { posted = append(posted, message); return tt.arrives }, func() { free[message] = true })
+			}
+			told.Expect("alice", "one")
+			told.Expect("alice", "two")
+			told.Drop("alice", "one") // not the one expected any more
+			tell("one")
+			assert.Empty(t, posted)
+			assert.True(t, free["one"], "the next server finds it if this one ends here")
+			if tt.dropped {
+				told.Drop("alice", "two")
+			} else {
+				tell("two")
+			}
+			if tt.dropped || tt.taken {
+				tell("one") // an older one of hers that waited too
+			}
+			assert.Equal(t, tt.posted, posted)
+			assert.Equal(t, tt.free, free)
+		})
+	}
 }
 
 func TestAReplyAndARestartNoticeExcludeEachOther(t *testing.T) {

@@ -167,6 +167,7 @@ func (s *Service) setDefaults() {
 	// A thread's mentions batch together, and so do the channel's top-level ones (root "").
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + ThreadOf(w.ev).Root }
 	s.turns.Run = s.runInbound
+	s.turns.Left = s.expectNotice
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
 	s.busy.Every = busyNoticeEvery

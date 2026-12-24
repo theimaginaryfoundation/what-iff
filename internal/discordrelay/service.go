@@ -231,6 +231,7 @@ func (s *Service) setDefaults() {
 	// Overheard messages ride along with what they belong to and never take a real tag's place.
 	s.turns.Counts = func(w inboundWork) bool { return addressed(w.reason) }
 	s.turns.Run = s.runInbound
+	s.turns.Left = s.expectNotice
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
 	s.busy.Every = busyNoticeEvery

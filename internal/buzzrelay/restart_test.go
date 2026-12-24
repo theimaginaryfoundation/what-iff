@@ -70,7 +70,7 @@ func (f *fakeStore) LatestTurnJob(context.Context, uuid.UUID) (*models.Job, erro
 // stop drains the relay as a stopping server does, with hardly any time for running turns.
 func (h *harness) stop(t *testing.T) {
 	t.Helper()
-	h.svc.Stopping.Grace = 20 * time.Millisecond
+	h.svc.Stopping.Grace = time.Nanosecond
 	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
 	defer cancel()
 	disconnected := false

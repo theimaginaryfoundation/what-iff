@@ -71,6 +71,9 @@ type TurnQueue[W any] struct {
 	// Run handles one batch, oldest message first. It runs on the thread's worker, so turns
 	// of one thread never overlap.
 	Run func(ctx context.Context, batch []W)
+	// Left is told of each message Close gives back, each thread's oldest first, before anyone can
+	// see that the queue is closed. It runs under the queue's lock, so it must be cheap (no I/O).
+	Left func(W)
 	// Clock is the time source (RealClock when nil).
 	Clock Clock
 
@@ -196,6 +199,11 @@ func (q *TurnQueue[W]) Close() []W {
 			waiting = append(waiting, b.items...)
 		}
 		t.batches, t.waiting = nil, 0
+	}
+	if q.Left != nil {
+		for _, w := range waiting {
+			q.Left(w)
+		}
 	}
 	return waiting
 }
