@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,28 @@ func TestMetricsMiddlewareRecordsRouteTemplateAndStatusClass(t *testing.T) {
 		telemetry.AttrHTTPRoute.String("/chat/{id}"),
 		telemetry.AttrHTTPStatusClass.String("4xx"),
 	))
+}
+
+// Exports and imports stop when the lifecycle context is cancelled and then write how they ended,
+// so Shutdown cancels it first and does not return, letting the process exit, before they have.
+func TestShutdownWaitsForInterruptedTransfers(t *testing.T) {
+	t.Parallel()
+	lifecycle, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := false
+	s := &Server{server: &http.Server{}, lifecycleCancel: cancel, waitForTransfers: func(ctx context.Context) error {
+		require.NoError(t, ctx.Err())
+		_, bounded := ctx.Deadline()
+		require.True(t, bounded, "a stuck transfer must not hold the process")
+		require.Error(t, lifecycle.Err())
+		ended = true
+		return nil
+	}}
+
+	drained, stop := context.WithCancel(context.Background())
+	stop() // the HTTP drain used up its time
+	_ = s.Shutdown(drained)
+	require.True(t, ended)
 }
 
 func TestNormalizeMetricRoutePattern(t *testing.T) {

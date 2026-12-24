@@ -76,7 +76,7 @@ type filesExports struct {
 	heartbeat, tick time.Duration
 	// tempDir holds manifest spools ("" for the OS default).
 	tempDir string
-	// wg tracks running exports so tests can wait for them.
+	// wg tracks running exports for Handler.Wait.
 	wg sync.WaitGroup
 }
 

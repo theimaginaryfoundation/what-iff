@@ -52,7 +52,8 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - **Cooldowns** (10 minutes for account exports and imports, an hour for files exports) are held in process and checked against recent jobs, so they hold across API tasks.
   A request that created no job gives its cooldown back, and so does a failed export.
   A failed import does so only if it never began restoring (an unusable archive, or no slot in time), because a later failure may have spent most of an import's embeddings.
-- An account export runs under the server's lifetime too, so a shutdown marks its job failed rather than leaving it `processing`.
+- An account export runs under the server's lifetime too, so a shutdown stops it and marks its job failed.
+  `Server.Shutdown` calls `Handler.Wait`, which gives interrupted exports and imports a few seconds to write that; a job whose process died first is reconciled at a later startup.
   An archive whose link could not be made or emailed is deleted, on a context of its own because the export's may have ended.
 - An import runs under the server's lifetime (`importContext`), not the request's, and as the importing account, so its embeddings use that account's provider key.
   That keeps import embeddings on the instrumented transport, and on the deny-network transport under a non-vendor `LLM_BACKEND`, like every other provider call.

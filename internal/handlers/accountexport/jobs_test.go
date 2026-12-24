@@ -84,7 +84,7 @@ func (s *jobServer) job(id uuid.UUID) *models.Job {
 	return job
 }
 
-// finished waits for the response's job to end and returns it.
+// finished waits for the response's job to end, and for its goroutine to be gone, and returns it.
 func (s *jobServer) finished(rec *httptest.ResponseRecorder) *models.Job {
 	s.t.Helper()
 	require.Equal(s.t, http.StatusAccepted, rec.Code, rec.Body.String())
@@ -93,7 +93,15 @@ func (s *jobServer) finished(rec *httptest.ResponseRecorder) *models.Job {
 		status := s.job(id).Status
 		return status == models.JobStatusComplete || status == models.JobStatusFailed
 	}, 10*time.Second, 5*time.Millisecond)
+	s.wait()
 	return s.job(id)
+}
+
+func (s *jobServer) wait() {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(s.t, s.h.Wait(ctx))
 }
 
 // bundleStore keeps uploaded archives until they are deleted, and presigns them unless told to
@@ -148,9 +156,14 @@ func TestAccountExport_ShutdownFailsTheJobAndRemovesTheArchive(t *testing.T) {
 		t.Fatal("the export never reached its email")
 	}
 	require.Equal(t, 1, s.store.archives())
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, s.h.Wait(expired), context.Canceled, "the wait gives up while the export runs")
 	shutdown()
 
-	require.Equal(t, models.JobStatusFailed, s.finished(rec).Status)
+	// The process may exit as soon as Wait returns, so the job has ended by then.
+	s.wait()
+	require.Equal(t, models.JobStatusFailed, s.job(decodeJob(t, rec).ID).Status)
 	require.Zero(t, s.store.archives(), "nobody can reach an archive whose link was not sent")
 }
 

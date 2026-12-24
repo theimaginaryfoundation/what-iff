@@ -166,7 +166,7 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	handedOff, started = true, true
-	go h.runAccountImport(userID, job.ID, tmpPath, selection)
+	h.jobs.Go(func() { h.runAccountImport(userID, job.ID, tmpPath, selection) })
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
 }
 

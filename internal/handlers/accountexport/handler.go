@@ -86,6 +86,8 @@ type Handler struct {
 	// exports and imports are the build slots of this API task.
 	exports chan struct{}
 	imports chan struct{}
+	// jobs tracks the running account exports and imports for Wait; files.wg has the files exports.
+	jobs sync.WaitGroup
 	// importTimeout bounds one account import, including its wait for a slot (importJobTimeout;
 	// tests shorten it).
 	importTimeout time.Duration
@@ -240,7 +242,7 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 
 	// Detached from the request (the build outlives the response) but not from the server: a
 	// shutdown cancels it, and it is marked failed.
-	go h.runQueuedExport(h.backgroundContext(), userID, job.ID)
+	h.jobs.Go(func() { h.runQueuedExport(h.backgroundContext(), userID, job.ID) })
 
 	h.logger.Info("account export enqueued", zap.String("user_id", userID.String()), zap.String("job_id", job.ID.String()))
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
@@ -332,6 +334,26 @@ func (l *cooldownLimiter) forget(userID uuid.UUID) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.last, userID)
+}
+
+// Wait returns once the exports and imports running in the background have ended, or with ctx's
+// error when ctx ends first. At shutdown, call it after cancelling the lifecycle context: each job
+// then stops and records that it failed, which takes a moment the process must stay alive for.
+func (h *Handler) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.jobs.Wait()
+		if h.files != nil {
+			h.files.wg.Wait()
+		}
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // backgroundContext is the parent for work that outlives the request: the server's lifecycle
