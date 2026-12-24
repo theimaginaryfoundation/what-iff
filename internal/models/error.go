@@ -135,6 +135,9 @@ const (
 	// ErrCodeProviderUnavailable: the provider answered with a server error or a
 	// rate limit; trying again later may work.
 	ErrCodeProviderUnavailable = "provider_unavailable"
+	// ErrCodeProviderAddressNotPublic: the address is on a private network, and
+	// this deployment connects to public addresses only.
+	ErrCodeProviderAddressNotPublic = "provider_address_not_public"
 	// ErrCodeCustomAddressNotAllowed: this deployment does not let accounts
 	// choose a provider's address.
 	ErrCodeCustomAddressNotAllowed = "custom_address_not_allowed"
@@ -220,6 +223,7 @@ var AllErrorCodes = []string{
 	ErrCodeProviderKeyRejected,
 	ErrCodeProviderIncompatible,
 	ErrCodeProviderUnavailable,
+	ErrCodeProviderAddressNotPublic,
 	ErrCodeCustomAddressNotAllowed,
 	ErrCodeProviderConnectionExists,
 	ErrCodeJobRunLimitReached,

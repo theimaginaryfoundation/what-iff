@@ -122,10 +122,11 @@ func (h *Handler) respondConnectError(w http.ResponseWriter, preset string, err 
 		return
 	}
 	messages := map[string]string{
-		models.ErrCodeProviderUnreachable:  "Nothing answered at the provider's address",
-		models.ErrCodeProviderKeyRejected:  "The provider rejected the key",
-		models.ErrCodeProviderIncompatible: "The address did not answer as that kind of server",
-		models.ErrCodeProviderUnavailable:  "The provider is not answering right now",
+		models.ErrCodeProviderUnreachable:      "Nothing answered at the provider's address",
+		models.ErrCodeProviderKeyRejected:      "The provider rejected the key",
+		models.ErrCodeProviderIncompatible:     "The address did not answer as that kind of server",
+		models.ErrCodeProviderUnavailable:      "The provider is not answering right now",
+		models.ErrCodeProviderAddressNotPublic: "This server connects to public addresses only, and that address is on a private network",
 	}
 	// The cause is logged, never returned: it can carry the provider's own text.
 	h.logger.Info("provider listing failed", zap.String("preset", preset), zap.String("code", ce.Code), zap.Error(ce.Err))

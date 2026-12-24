@@ -21,6 +21,7 @@ import (
 	openaioption "github.com/openai/openai-go/v3/option"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
@@ -103,6 +104,10 @@ func (e *ConnectError) Unwrap() error { return e.Err }
 // The SDKs' error types are read here rather than through ClassifyError's
 // registry, which only knows them once internal/agent/provider has loaded.
 func connectErrorFor(err error, badKeyStatus int) *ConnectError {
+	// Checked first: a refused connection also looks like a network failure.
+	if errors.Is(err, netguard.ErrNonPublicAddress) {
+		return &ConnectError{Code: models.ErrCodeProviderAddressNotPublic, Err: err}
+	}
 	kind := telemetry.ClassifyError(err)
 	status := 0
 	var oaiErr *openai.Error
