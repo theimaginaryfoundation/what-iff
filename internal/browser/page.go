@@ -374,13 +374,41 @@ func (p *Page) describe(ctx context.Context, n *node) (Element, error) {
 // nodeAt finds what is at a point of the page. For another site's frame that is the frame itself:
 // its contents can't be read from here.
 func (p *Page) nodeAt(ctx context.Context, x, y float64) (*node, error) {
-	var hit struct {
-		NodeID int64 `json:"backendNodeId"`
+	// The lookup counts from the top of the document, everything else from the top of the window.
+	left, top, err := p.scrolled(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if err := p.call(ctx, "DOM.getNodeForLocation", map[string]any{"x": int(x), "y": int(y), "includeUserAgentShadowDOM": false}, &hit); err != nil {
-		return nil, errors.New("there is nothing at that point")
+	for range 5 {
+		var hit struct {
+			NodeID int64 `json:"backendNodeId"`
+		}
+		missed := p.call(ctx, "DOM.getNodeForLocation", map[string]any{"x": int(x) + left, "y": int(y) + top, "includeUserAgentShadowDOM": false}, &hit)
+		wasLeft, wasTop := left, top
+		if left, top, err = p.scrolled(ctx); err != nil {
+			return nil, err
+		}
+		if left != wasLeft || top != wasTop {
+			continue // It scrolled in between, so that was another point.
+		}
+		if missed != nil {
+			return nil, errors.New("there is nothing at that point")
+		}
+		return p.resolve(ctx, hit.NodeID)
 	}
-	return p.resolve(ctx, hit.NodeID)
+	return nil, errors.New("the page keeps scrolling; wait a moment and try again")
+}
+
+// scrolled is how far the page is scrolled.
+func (p *Page) scrolled(ctx context.Context) (left, top int, err error) {
+	var got struct {
+		Viewport struct {
+			X int `json:"pageX"`
+			Y int `json:"pageY"`
+		} `json:"cssLayoutViewport"`
+	}
+	err = p.call(ctx, "Page.getLayoutMetrics", nil, &got)
+	return got.Viewport.X, got.Viewport.Y, err
 }
 
 // focused describes the element that has the keyboard focus.

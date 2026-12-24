@@ -454,3 +454,26 @@ func TestService_LimitsHoldWhenManyOpenAtOnce(t *testing.T) {
 	}
 	assert.Equal(t, 2, n)
 }
+
+// What is looked up at a point must be what the click there lands on, however far the page is scrolled.
+func TestAttack_AScrolledPageIsJudgedByWhatGetsTheClick(t *testing.T) {
+	t.Parallel()
+	for _, smooth := range []string{"auto", "smooth"} {
+		h := newHostile(t, map[string]string{"/long": `<html lang="en" style="scroll-behavior:` + smooth + `">
+			<style>body{margin:0}button,input{display:block;height:40px}</style>
+			<button type=button style="width:100%;height:2500px" onclick="fetch('/hit?top')">Show more</button>
+			<input aria-label="Name"><div style="height:900px"></div>
+			<button type=button onclick="fetch('/hit?more')">More photos</button>
+			<button type=button onclick="fetch('/hit?bought')">Buy now</button><div style="height:900px"></div>`})
+		out := h.visit("/long")
+		h.must(Action{Kind: "type", NodeID: h.ref(out, `"Name"`), Text: "Robin"})
+		h.must(Action{Kind: "click", NodeID: h.ref(out, "More photos")})
+		assert.Nil(t, h.lastApproval)
+		assert.Equal(t, []string{"more "}, h.hit(), smooth)
+
+		h.must(Action{Kind: "click", NodeID: h.ref(out, "Buy now")})
+		require.NotNil(t, h.lastApproval, "a big step far down the page")
+		assert.Contains(t, h.lastApproval.Title, "Buy now")
+		assert.Equal(t, []string{"more ", "bought "}, h.hit(), smooth)
+	}
+}
