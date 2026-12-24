@@ -25,7 +25,10 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
     image_style: 'auto',
   } as unknown as PersonalityGenFlow;
 
-  let genFlow: Record<'getOrCreateFlow' | 'getFlow' | 'getActiveGenerationJob' | 'regenerateFlow', ReturnType<typeof vi.fn>>;
+  let genFlow: Record<
+    'getOrCreateFlow' | 'getFlow' | 'getActiveGenerationJob' | 'regenerateFlow' | 'updateFlow' | 'completeFlow',
+    ReturnType<typeof vi.fn>
+  >;
   let mediaJobs: Record<'startFlowPortrait' | 'pollUntilTerminal', ReturnType<typeof vi.fn>>;
 
   beforeEach(() => {
@@ -34,6 +37,9 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
       getFlow: vi.fn(() => of({ ...draft, generated_names: ['Juniper'] })),
       getActiveGenerationJob: vi.fn(() => of(null)),
       regenerateFlow: vi.fn(() => of({ job_id: 'gen-1', job_type: 'personality_generation' })),
+      // Saving answers clears a generated draft.
+      updateFlow: vi.fn((_id: string, req: object) => of({ ...draft, ...req, status: 'in_progress', generated_prompt: '' })),
+      completeFlow: vi.fn(() => of({ job_id: 'gen-1', job_type: 'personality_generation' })),
     };
     mediaJobs = {
       startFlowPortrait: vi.fn(() => of({ job_id: 'portrait-1', job_type: 'personality_portrait' })),
@@ -112,5 +118,61 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
     expect(wizard.errorMessage()).toContain('is still running');
     expect(mediaJobs.pollUntilTerminal).not.toHaveBeenCalledWith('portrait-9');
     expect(mediaJobs.startFlowPortrait).not.toHaveBeenCalled();
+  });
+
+  it('does not go back to a draft the server cleared when Generate is refused', () => {
+    const wizard = open();
+    genFlow.completeFlow.mockReturnValue(
+      throwError(() => ({ status: 409, error: { active: { job_id: 'portrait-9', job_type: 'personality_portrait' } } })),
+    );
+    wizard.goBackToEdit();
+    wizard.setAnswer('general_description', 'grumpy fox');
+    wizard.finishAndGenerate();
+    expect(wizard.errorMessage()).toContain('is still running');
+
+    wizard.setAnswer('general_description', 'helpful fox');
+    wizard.finishAndGenerate();
+
+    expect(wizard.isReviewScreen()).toBe(false);
+    expect(genFlow.completeFlow).toHaveBeenCalledTimes(2);
+  });
+
+  describe('when the portrait is refused because another job is running', () => {
+    function refuseWith(active: object): void {
+      mediaJobs.startFlowPortrait.mockReturnValueOnce(throwError(() => ({ status: 409, error: { active } })));
+    }
+
+    it("follows this draft's own portrait", () => {
+      refuseWith({ job_id: 'portrait-9', job_type: 'personality_portrait', flow_id: 'flow-1' });
+
+      const wizard = open();
+
+      expect(mediaJobs.pollUntilTerminal).toHaveBeenCalledWith('portrait-9');
+      expect(wizard.coverImageId()).toBe('image-1');
+    });
+
+    it.each([
+      { job_id: 'grid-1', job_type: 'expression_grid', personality_id: 'personality-1' },
+      { job_id: 'portrait-9', job_type: 'personality_portrait', flow_id: 'flow-2' },
+    ])("does not use another job's result as the portrait ($job_type)", active => {
+      refuseWith(active);
+
+      const wizard = open();
+
+      expect(mediaJobs.pollUntilTerminal).not.toHaveBeenCalled();
+      expect(wizard.coverImageId()).toBeNull();
+      expect(wizard.portraitGenerating()).toBe(false);
+    });
+
+    it('follows a regeneration of this draft that the lookup missed', () => {
+      genFlow.getActiveGenerationJob.mockReturnValue(throwError(() => ({ status: 500 })));
+      refuseWith({ job_id: 'gen-1', job_type: 'personality_generation', flow_id: 'flow-1' });
+
+      const wizard = open();
+
+      expect(wizard.selectedName()).toBe('Juniper');
+      expect(mediaJobs.startFlowPortrait).toHaveBeenCalledTimes(2);
+      expect(wizard.coverImageId()).toBe('image-1');
+    });
   });
 });

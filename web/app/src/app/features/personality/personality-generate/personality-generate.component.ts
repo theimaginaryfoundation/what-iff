@@ -392,7 +392,9 @@ export class PersonalityGenerateComponent implements OnInit {
         ...(refIdForGen ? { reference_image_id: refIdForGen } : {}),
       })
       .subscribe({
-        next: () => {
+        next: updated => {
+          // Saving clears a generated draft, so the old one must not come back if the run can't start.
+          this.flow.set(updated);
           this.genFlowService.completeFlow(f.id).subscribe({
             next: enqueued => {
               this.pollGenerationJob(f.id, enqueued.job_id);
@@ -631,12 +633,18 @@ export class PersonalityGenerateComponent implements OnInit {
       .subscribe({
         next: enqueued => this.pollPortraitJob(enqueued.job_id),
         error: err => {
-          if (err?.status === 409 && err?.error?.active?.job_id) {
-            this.pollPortraitJob(err.error.active.job_id);
+          // The 409 names whichever job is running, and only this draft's own portrait has the cover.
+          const active: Partial<ActivePersonalityMediaJob> | undefined = err?.status === 409 ? err.error?.active : undefined;
+          const ownJob = active?.flow_id === f.id ? active : undefined;
+          if (ownJob?.job_id && ownJob.job_type === 'personality_portrait') {
+            this.pollPortraitJob(ownJob.job_id);
             return;
           }
           this.portraitGenerating.set(false);
           this.portraitJobStarted = false;
+          if (ownJob?.job_id && ownJob.job_type === 'personality_generation') {
+            this.pollGenerationJob(f.id, ownJob.job_id);
+          }
         },
       });
   }
