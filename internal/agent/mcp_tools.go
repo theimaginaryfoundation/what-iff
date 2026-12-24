@@ -346,6 +346,11 @@ func discoveryFailureStatus(server *models.MCPServer, errMsg string) string {
 	if !statusEligibleForDiscovery(current) {
 		return current
 	}
+	if isAccessTokenError(errMsg) && server.AuthMode == models.MCPServerAuthModeOAuth && server.OAuthHasRefreshToken {
+		// A new access token may be all it needs. The refresh sweep picks up refresh errors but not
+		// invalid connectors, and marks this one invalid itself when the provider refuses.
+		return models.MCPServerStatusRefreshError
+	}
 	if isPermanentDiscoveryError(errMsg) {
 		return models.MCPServerStatusInvalid
 	}
@@ -359,6 +364,12 @@ func statusEligibleForDiscovery(status string) bool {
 	default:
 		return false
 	}
+}
+
+// isAccessTokenError reports whether discovery failed because the access token no longer works.
+func isAccessTokenError(errMsg string) bool {
+	msg := strings.ToLower(errMsg)
+	return strings.Contains(msg, "returned status 401") || strings.Contains(msg, "oauth access token is expired")
 }
 
 func isPermanentDiscoveryError(errMsg string) bool {

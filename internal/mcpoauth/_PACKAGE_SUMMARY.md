@@ -30,6 +30,8 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
   With an http (localhost) callback there is none and dynamic registration is used.
 - Tokens belong to one client at one issuer: the datastore clears them when a connector's client ID, issuer or token URL changes.
 
+- A turn that finds the access token expired or refused marks a connector that has a refresh token `refresh_failed`, not `invalid` (`discoveryFailureStatus` in `internal/agent`): the sweep refreshes the first and leaves the second to the person.
+
 ## Testing
 
 - `service_test.go` (start, callback, refresh); `discovery_test.go` (discovery order, issuer/PKCE/resource checks, legacy servers, internal-address refusal, challenge parsing, registration, `resource` and `iss` handling) against `httptest` servers on loopback.

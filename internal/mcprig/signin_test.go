@@ -84,6 +84,39 @@ func TestSingleUseRefreshTokensKeepTheConnectorSignedIn(t *testing.T) {
 	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
 }
 
+// The access token can run out before the sweep gets to it: the server was stopped, or asleep. A
+// message sent in that moment must not cost the person their sign-in.
+func TestMessageSentJustAfterTheTokenRanOut(t *testing.T) {
+	t.Parallel()
+	for name, opts := range map[string]mcptest.AuthOptions{
+		"the app knows it ran out":     {TokenLifetime: time.Second},
+		"only the server knows it did": {NoExpiresIn: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, claude)
+			auth := r.signInServer(opts)
+			tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+			tracker.signIn()
+			auth.ExpireAccessTokens()
+			if opts.TokenLifetime > 0 {
+				r.eventually("the token to run out", func() bool {
+					expires := tracker.saved().OAuthAccessTokenExpiresAt
+					return expires != nil && time.Now().After(*expires)
+				})
+				auth.Set(func(o *mcptest.AuthOptions) { o.TokenLifetime = time.Hour })
+			}
+
+			r.say("are you there?", says("Yes."))
+			r.sweep()
+
+			tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+			assert.Equal(t, "found bugs", tn.shown(1).Text)
+			assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+		})
+	}
+}
+
 func TestRefusedRefreshAsksForANewSignIn(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)
