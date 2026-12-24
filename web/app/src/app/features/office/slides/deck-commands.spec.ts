@@ -156,6 +156,27 @@ describe('text dom', () => {
     ]);
   });
 
+  it('gives an empty paragraph a line inside its formatting, so typed text takes it', () => {
+    const paragraphs = [
+      { align: 'left' as const, runs: [{ text: '', bold: true }] },
+      { align: 'center' as const, runs: [] },
+    ];
+    const root = document.createElement('div');
+    root.innerHTML = paragraphsToHtml(paragraphs);
+    const line = root.querySelector('br')!;
+    expect(line.parentElement!.style.fontWeight).toBe('bold');
+    expect(root.querySelectorAll('p')[1].querySelectorAll('br')).toHaveLength(1);
+    // Nothing typed: the line is not a line break.
+    expect(domToParagraphs(root)).toEqual(paragraphs);
+    // The browser swaps the line for what is typed.
+    line.replaceWith('Hello');
+    expect(domToParagraphs(root)[0]).toEqual({ align: 'left', runs: [{ text: 'Hello', bold: true }] });
+
+    root.innerHTML = paragraphsToHtml([]);
+    expect(root.querySelectorAll('p > br')).toHaveLength(1);
+    expect(domToParagraphs(root)).toEqual([{ align: 'left', runs: [] }]);
+  });
+
   it('normalises what browsers leave behind while editing', () => {
     const root = document.createElement('div');
     root.innerHTML = '<div>typed<font color="#00ff00" size="5"> big</font></div>loose<p><b>bold</b></p>';
