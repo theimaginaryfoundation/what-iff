@@ -480,6 +480,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Only the requested skills' MCP tools are exposed; if the model is not `tool_support` and skills would add tools, the call fails with a specific error rather than dropping or force-sending them.
   A sub-agent always counts as unattended, even one an attended turn starts, so a connector's `unattended_writes` setting limits which of those tools it is offered and may run.
   Missing API keys and provider API errors are surfaced verbatim (provider-labelled) in the tool result.
+  A z.ai sub-agent bounds GLM's reasoning and retries a reply cut off before any text, as a chat turn does.
+  A sub-agent that finishes with no text is an error (`errSubagentNoAnswer`), and its calls are metered.
 - **Metering boundary:** The agent gates each billable turn through
   `metering.Meter.Check` and returns its opaque `Decision` to `Record` after
   completion. It owns neither quota math nor billing behavior: a private
@@ -561,7 +563,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `agentloop_test.go` — tool loop and adapter append behavior.
 - `turn_settings_test.go` — turn-setting resolution (job → mode → thread, effort mapped to the model, the local-backend downgrade), the thread's active mode for ephemeral runs, and the metering helpers.
 - `connection_models_test.go` — over in-memory SQLite: an account's connection models found by name and ID, another account's never (mutation-checked); sub-agents on an OpenAI-compatible connection sending its key, or none, and never the deployment's environment key, and on an Anthropic-compatible one going through the Messages API; turned-off and foreign models refused; a job's model resolved, turned off, gone, or a retired catalog model; and a chat without a model running on the account's default, or on nothing when there is none.
-- `subagent_effort_test.go` — sub-agents inheriting the turn's effort on Qwen, Anthropic and z.ai, and sending nothing without one.
+- `subagent_effort_test.go` — sub-agents inheriting the turn's effort on Qwen, Anthropic and z.ai, and without one sending nothing, except GLM's fixed effort.
 - `advanced_loop_test.go` — the Advanced loop on the scripted mock adapter: one-step answers, plan-driven continuation, the inner cap ending a step, the stall guard, step and quota limits, compaction into a fresh adapter and the growth/window rule, the structured run record, per-step metering and drafts, the limit summary, the carried-over plan, the transcript's per-call discard, usage reporting, and `runGeneration`'s Advanced wiring.
 - `job_telemetry_test.go` — job outcome mapping (success, quota, cancelled, timeout, failed, panic), media job tracking, bounded tool labels, quota rejections and turn stage labels.
 - `context_rebuild_test.go` — model switch / async job input shapes; persisted additional context from history.
@@ -588,7 +590,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `processtoolcall_test.go` — catalog-derived tool list and dispatch handler registration (including `list` and `run_subagent`).
 - `subagent_tools_test.go` — minimal subagent context composition and argument validation behavior.
 - `subagent_mcp_test.go` — a skill's connector tool called by a sub-agent reaching the connector on each request shape (Messages, Responses, Chat Completions), and a read-only-when-unattended connector neither offering nor running its other tools there.
-- `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics.
+- `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics, the z.ai retry of a cut-off reply, and an empty answer failing on every request shape.
 - `testsupport_test.go` — shared datastore and agent constructors for unit tests.
 - `rituals_test.go`, `retired_rituals_test.go` — ritual helpers and the retired system-ritual ID.
 - `tools_test.go` — native web-search registration and logical-toggle coverage.

@@ -392,3 +392,49 @@ func TestErrSubagentToolsUnsupported_IsActionable(t *testing.T) {
 	require.ErrorContains(t, err, "3 MCP tool(s)")
 	require.ErrorContains(t, err, "tool-capable model")
 }
+
+// GLM always reasons, so a reply can use up its whole output cap on thinking: the sub-agent retries
+// once at a lower effort, as a chat turn does, and reports both calls for metering.
+func TestCallSubagentModel_ZAIRetriesAReplyCutOffBeforeAnyText(t *testing.T) {
+	t.Parallel()
+	const truncated = `{"id":"m1","type":"message","role":"assistant","model":"glm-5.2","stop_reason":"max_tokens",` +
+		`"content":[{"type":"thinking","thinking":"on and on","signature":"s"}],"usage":{"input_tokens":5,"output_tokens":100}}`
+	url, requests := toolCallingModel(t, func() string { return "" }, func(string) string { return truncated }, claudeMessageTextJSONBody("m2", "the answer"))
+	a := &Agent{logger: zap.NewNop(), ZAIProvider: newHTTPTestClaudeProvider(url)}
+
+	out, err := a.callSubagentModel(context.Background(), uuid.New(), "glm-5.2", buildSubagentModelContext("", "", "", "hi"), nil, false)
+	require.NoError(t, err)
+	require.Equal(t, "the answer", out.Output)
+	require.Len(t, out.Calls, 2, "the cut-off call was made, so it is metered")
+	require.Len(t, requests(), 2)
+	require.Contains(t, requests()[1], `"effort":"`+string(provider.ZAIFallbackReasoningEffort)+`"`)
+}
+
+// A sub-agent that answers with no text failed, whichever provider it ran on. Its calls are still
+// reported, since they were made.
+func TestCallSubagentModel_EmptyAnswerIsAnErrorWithItsUsage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		model, body string
+		use         func(a *Agent, baseURL string)
+	}{
+		"anthropic messages": {"claude-sonnet-4-6", claudeMessageTextJSONBody("m1", " "),
+			func(a *Agent, u string) { a.ClaudeProvider = newHTTPTestClaudeProvider(u) }},
+		"openai responses": {"gpt-5.1", `{"id":"r1","object":"response","status":"completed","model":"gpt-5.1","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
+			func(a *Agent, u string) { a.OpenAIProvider = newHTTPTestOpenAIProvider(u) }},
+		"chat completions": {"mistral-medium-3-5", chatCompletionTextBody(""),
+			func(a *Agent, u string) { a.MistralProvider = newSubagentChatCompletionsAgent(u).MistralProvider }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv, _ := bodyRecorder(t, tc.body)
+			a := &Agent{logger: zap.NewNop()}
+			tc.use(a, srv.URL)
+
+			out, err := a.callSubagentModel(context.Background(), uuid.New(), tc.model, buildSubagentModelContext("", "", "", "hi"), nil, false)
+			require.ErrorIs(t, err, errSubagentNoAnswer)
+			require.NotNil(t, out)
+			require.Len(t, out.Calls, 1)
+		})
+	}
+}
