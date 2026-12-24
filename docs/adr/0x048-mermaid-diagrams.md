@@ -35,6 +35,10 @@ In chat messages, `.md` files in the viewer and the editor's live preview, and n
 - The SVG passes through DOMPurify's SVG profile before it is inserted.
   Anything in its CSS that could fetch is removed: `@import`, and `url()`, `image-set()`, `image()` and `src()` to anything but a fragment of the SVG itself (`url(#arrow)`, quoted or not).
   CSS escapes are decoded before that check, and what is inserted is the decoded text, so an escaped `url(` or `@import` cannot get past it.
+- Mermaid builds its drawing in the page, so a picture or style with an address in it would be requested while it draws, before the SVG is cleaned.
+  A diagram whose source may do that (`core/utils/mermaid-remote.helpers.ts`) shows as its source with a **Draw diagram** button, and is drawn when the reader selects it.
+  An address in a label or a node's link does not hold a diagram back.
+  Pictures on other sites are also removed from the SVG of any diagram the reader was not asked about.
 - Source Mermaid cannot draw stays as code, with "Couldn't draw this diagram."
 
 ### 3. It looks like the page

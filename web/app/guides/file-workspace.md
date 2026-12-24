@@ -93,7 +93,7 @@ With the file open, select **Edit** in the workspace toolbar. Documents, spreads
 Each kind of file gets an editor that fits it:
 
 - **Word documents** show as pages, the way they print, with headings and styles as Word has them. In edit mode, **Show guides** draws the page margins and the edges of borderless tables.
-- **Spreadsheets** keep formulas, formatting, merged cells, frozen panes, comments and more. Above the grid, **Charts**, **Pivot tables** and **Slicers** each open an editing panel, and charts redraw as the cells change.
+- **Spreadsheets** keep formulas, formatting, merged cells, frozen panes, comments and more. Above the grid, **Charts**, **Pivot tables** and **Slicers** each open an editing panel, and charts redraw as the cells change. A cell whose `IMAGE` formula points at another website names that website instead of loading the picture; the formula stays in the file.
 - **Presentations** have a slide rail and a canvas: edit text in place, move, resize and rotate shapes, and add, copy, delete or reorder slides.
 - **PDFs** get annotation tools: **Select**, **Highlight**, **Draw** and **Text**, with a color picker. Annotations are written into the PDF itself.
 - **Images** (PNG, JPEG and WebP) can be cropped, rotated, resized, annotated and filtered.

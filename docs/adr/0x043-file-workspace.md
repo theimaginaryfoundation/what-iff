@@ -136,6 +136,7 @@ Univer needs a visible container with a definite height when created, so the sta
 
 Formulas run in `univer-formula.worker.ts`, one worker per sheets instance, terminated with it.
 Where workers are unavailable the engine stays on the main thread.
+An `IMAGE()` formula's picture on another site is not loaded, because opening a file must not contact another host: the cell shows a label with the host's name (`remote-image-formulas.ts`), and the formula is saved as it was.
 
 All Univer packages must be the same version: a mismatched package loads a second copy of its core and breaks dependency injection, so `@univerjs/icons`, the one Univer package depended on directly rather than through a preset, is pinned to the version the presets use.
 

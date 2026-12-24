@@ -4,8 +4,12 @@ import { catchError, map, switchMap } from 'rxjs/operators';
 import { throwError, from } from 'rxjs';
 import { AuthService, isRejectedRefresh } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
+import { isApiUrl } from '../utils/request-origin.helpers';
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  // Another host gets no token, and its 401 says nothing about this session.
+  if (!isApiUrl(req.url)) return next(req);
+
   const authService = inject(AuthService);
   const externalAuth = inject(ExternalAuthProvider);
 

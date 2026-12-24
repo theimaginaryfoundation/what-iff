@@ -1,12 +1,23 @@
 import { CanActivateFn, Router } from '@angular/router';
-import { inject } from '@angular/core';
+import { LocationStrategy } from '@angular/common';
+import { InjectionToken, inject } from '@angular/core';
 import { AuthService } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
+
+/** Loads a page of the app from the start, as typing its address does. */
+export const LOAD_PAGE = new InjectionToken<(url: string) => void>('LOAD_PAGE', {
+  providedIn: 'root',
+  factory: () => {
+    const location = inject(LocationStrategy);
+    return url => window.location.assign(location.prepareExternalUrl(url));
+  },
+});
 
 export const authGuard: CanActivateFn = async (route, state) => {
   const authService = inject(AuthService);
   const externalAuth = inject(ExternalAuthProvider);
   const router = inject(Router);
+  const loadPage = inject(LOAD_PAGE);
 
   let isAuthenticated = authService.isLoggedIn();
 
@@ -27,6 +38,11 @@ export const authGuard: CanActivateFn = async (route, state) => {
   }
 
   if (isAuthenticated) {
+    // Signed in again on a page that still holds what it loaded for the last session.
+    if (authService.needsFreshPage()) {
+      loadPage(state.url);
+      return false;
+    }
     return true;
   }
 

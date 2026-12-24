@@ -22,6 +22,7 @@ import { ConfirmationService } from './confirmation.service';
 import { LoggerService } from './logger.service';
 import { UnsavedChangesService } from './unsaved-changes.service';
 import { ThemeService, THEME_STORAGE_KEY } from './theme.service';
+import { ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY } from './account-export.service';
 import { CurrentTimezoneService } from './current-timezone.service';
 import { getPasswordPolicyDescription } from '../utils/password-policy';
 import { apiErrorMessage } from '../utils/api-error.helpers';
@@ -73,7 +74,7 @@ export class AuthService {
 
   /** The refresh request under way, if any: see refreshToken. */
   private refreshInFlight: Observable<RefreshTokenResponse> | null = null;
-  /** Counts the sessions that ended, so a late answer can tell whether its own is still open. */
+  /** Counts the sessions that ended on this page, so a late answer can tell whether its own is still open. */
   private endedSessions = 0;
   private currentUserSubject = new BehaviorSubject<UserResponse | null>(null);
   public currentUser$ = this.currentUserSubject.asObservable();
@@ -547,6 +548,14 @@ export class AuthService {
   // Legacy JWT Authentication Methods (for parallel auth during transition)
   // =============================================================================
 
+  /**
+   * Whether a session ended since this page was loaded. Services all over the app keep what they
+   * loaded for that account, so the next sign-in starts on a freshly loaded page (see authGuard).
+   */
+  needsFreshPage(): boolean {
+    return this.endedSessions > 0;
+  }
+
   getAccessToken(): string | null {
     return sessionStorage.getItem('access_token');
   }
@@ -592,6 +601,7 @@ export class AuthService {
     sessionStorage.removeItem('access_token');
     sessionStorage.removeItem('refresh_token');
     sessionStorage.removeItem('external_access_token');
+    sessionStorage.removeItem(ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY);
   }
 
   private persistExternalTokens(tokens: ExternalSessionTokens | null | undefined, context: string): void {

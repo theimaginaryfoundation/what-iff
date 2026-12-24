@@ -12,38 +12,34 @@ import { DIAGRAMS_URL } from '../../../diagrams/diagram-site.config';
 import { FileWorkspaceService } from '../../../file-workspace/file-workspace.service';
 import { previewKindFor } from '../../../gallery/helpers/file-preview.helpers';
 import { DownloadIconComponent } from '../../../../shared/ui/icons/icons';
+import { RemotePicturesDirective } from '../../../../shared/ui/remote-pictures/remote-pictures.directive';
 import { TableScrollDirective } from '../../../../shared/ui/table-scroll/table-scroll.directive';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { addBlockCopyButtons } from '../../helpers/block-copy.helpers';
-import { UNDESCRIBED_IMAGE_ALT, buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
-import { extractImages } from '../../helpers/message-content.helpers';
+import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { MessageImageAttachmentsComponent } from './message-image-attachments.component';
 
 @Component({
   selector: 'app-message-content',
   standalone: true,
-  imports: [MarkdownModule, MessageImageAttachmentsComponent, DownloadIconComponent, TableScrollDirective, TooltipDirective],
+  imports: [
+    MarkdownModule,
+    MessageImageAttachmentsComponent,
+    DownloadIconComponent,
+    RemotePicturesDirective,
+    TableScrollDirective,
+    TooltipDirective,
+  ],
   template: `
     <markdown
       uiTableScroll
+      uiRemotePictures
       class="message-content__markdown prose prose-sm max-w-none dark:prose-invert"
       [class.message-content__markdown--preserve-breaks]="preserveLineBreaks()"
       [data]="content()"
       (copy)="onCopy($event)"
       (ready)="onMarkdownReady()"
     ></markdown>
-
-    @if (images().length) {
-      <div class="mt-3 grid gap-2 sm:grid-cols-2">
-        @for (image of images(); track image.src) {
-          <img
-            class="max-h-72 rounded-xl border border-border-base object-cover"
-            [src]="image.src"
-            [alt]="image.alt || undescribedImageAlt"
-          />
-        }
-      </div>
-    }
 
     @if (imageAttachments().length) {
       <app-message-image-attachments [attachments]="imageAttachments()" [size]="imageSize()" />
@@ -132,6 +128,12 @@ import { MessageImageAttachmentsComponent } from './message-image-attachments.co
       :host ::ng-deep .message-content__markdown blockquote {
         overflow-wrap: anywhere;
         word-break: break-word;
+      }
+
+      :host ::ng-deep .message-content__markdown img {
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.75rem;
+        max-height: 18rem;
       }
 
       :host ::ng-deep .message-content__markdown--preserve-breaks p {
@@ -258,13 +260,11 @@ export class MessageContentComponent {
   private readonly workspace = inject(FileWorkspaceService);
   private readonly diagramsSite = inject(DIAGRAMS_URL);
 
-  protected readonly undescribedImageAlt = UNDESCRIBED_IMAGE_ALT;
   readonly content = input('');
   readonly attachments = input<readonly FileAttachment[]>([]);
   readonly preserveLineBreaks = input(false);
   /** Variant used for image attachments; user turns pass 'full' so the picture isn't an upscaled thumbnail. */
   readonly imageSize = input<'thumbnail' | 'full'>('thumbnail');
-  readonly images = computed(() => extractImages(this.content()));
   readonly imageAttachments = computed(() => this.attachments().filter(isImageAttachment));
   /** draw.io diagrams, shown by their picture as images are, where the app has a diagram editor (ADR 0x049 §8). */
   readonly diagramAttachments = computed(() => (this.diagramsSite ? this.attachments().filter(isDiagramAttachment) : []));

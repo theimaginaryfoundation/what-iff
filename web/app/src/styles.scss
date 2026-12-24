@@ -279,7 +279,8 @@ html:has(.app-layout) body {
   margin: 0;
 }
 
-.mermaid-diagram__error {
+.mermaid-diagram__error,
+.mermaid-diagram__note {
   color: var(--text-secondary);
   font-size: 0.8125rem;
   margin: 0.25rem 0 0;

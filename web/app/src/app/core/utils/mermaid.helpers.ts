@@ -3,6 +3,8 @@ import type { MarkedExtension, Tokens } from 'marked';
 import { writeTextToClipboard } from './clipboard.helpers';
 import { saveBlobAsFile } from './download.helpers';
 import { escapeHtml } from './escape-html';
+import { mayLoadFromElsewhere } from './mermaid-remote.helpers';
+import { isOwnUrl } from './request-origin.helpers';
 import { retryingLoader } from './retrying-loader';
 
 /**
@@ -19,6 +21,9 @@ import { retryingLoader } from './retrying-loader';
  *    the SVG through DOMPurify's SVG profile before inserting it. Source Mermaid cannot draw stays
  *    as code, with a note. Drawings are cached by source and theme, so a message re-rendered as it
  *    streams does not draw its finished diagrams again; a failure to load Mermaid is not cached.
+ *
+ * A diagram that may load something from another site is drawn when the reader asks for it
+ * (mermaid-remote.helpers.ts); until then its source shows, with a button.
  *
  * Each diagram gets a small toolbar: show the source instead, copy the source, download SVG or PNG,
  * and, where the app has a diagram editor, open it as an editable diagram (setMermaidEditor).
@@ -212,7 +217,7 @@ export function withoutFetchingCss(css: string): string {
   );
 }
 
-function sanitizeSvg(purify: Purify, svg: string): string {
+function sanitizeSvg(purify: Purify, svg: string, remotePictures: boolean): string {
   const clean = purify.sanitize(svg, {
     USE_PROFILES: { svg: true, svgFilters: true },
     ADD_TAGS: ['style'],
@@ -221,8 +226,17 @@ function sanitizeSvg(purify: Purify, svg: string): string {
   for (const style of Array.from(clean.querySelectorAll('style'))) style.textContent = withoutFetchingCss(style.textContent ?? '');
   for (const el of Array.from(clean.querySelectorAll('[style]')))
     el.setAttribute('style', withoutFetchingCss(el.getAttribute('style') ?? ''));
+  if (!remotePictures) {
+    for (const el of Array.from(clean.querySelectorAll('image, feImage'))) {
+      const hrefs = [el.getAttribute('href'), el.getAttribute('xlink:href')];
+      if (hrefs.some(href => href && !isOwnUrl(href))) el.remove();
+    }
+  }
   return clean.innerHTML;
 }
+
+/** Diagrams that may load something from another site, and that the reader asked to see. */
+const askedFor = new Set<string>();
 
 function forget(key: string, entry: Entry): void {
   if (drawings.get(key) === entry) drawings.delete(key);
@@ -263,7 +277,7 @@ export function drawMermaid(source: string, theme: Theme, wanted: () => boolean 
       const [mermaid, purify] = await Promise.all([loadMermaid(), loadPurify()]);
       initialize(mermaid, theme);
       const { svg } = await mermaid.render(id, source);
-      return { svg: sanitizeSvg(purify, svg) };
+      return { svg: sanitizeSvg(purify, svg, askedFor.has(source)) };
     } catch (error) {
       removeLeftovers(id);
       if (isLoadFailure(error)) forget(key, entry);
@@ -285,8 +299,12 @@ export async function renderMermaid(root: HTMLElement): Promise<void> {
   const theme = themeOf(root.ownerDocument);
   for (const element of placeholders) {
     if (!element.isConnected) continue;
-    element.dataset[STATE] = 'drawing';
     const source = element.querySelector(`.${SOURCE_CLASS}`)?.textContent ?? '';
+    if (!askedFor.has(source) && mayLoadFromElsewhere(source)) {
+      showAsk(element, source);
+      continue;
+    }
+    element.dataset[STATE] = 'drawing';
     const drawing = await drawMermaid(source, theme, () => element.isConnected);
     if (!element.isConnected) continue;
     if ('svg' in drawing) showDiagram(element, drawing.svg, source);
@@ -455,6 +473,24 @@ function expand(document: Document, svg: SVGSVGElement): void {
   document.body.append(dialog);
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else dialog.setAttribute('open', '');
+}
+
+/** Leaves the diagram as its source, with a button that draws it. */
+function showAsk(element: HTMLElement, source: string): void {
+  const document = element.ownerDocument;
+  const note = document.createElement('p');
+  note.className = 'mermaid-diagram__note';
+  note.append(
+    'This diagram may load something from another site. ',
+    button(document, 'Draw diagram', 'Draw this diagram', () => {
+      askedFor.add(source);
+      note.remove();
+      delete element.dataset[STATE];
+      if (element.parentElement) void renderMermaid(element.parentElement);
+    }),
+  );
+  element.append(note);
+  element.dataset[STATE] = 'asking';
 }
 
 function showError(element: HTMLElement): void {

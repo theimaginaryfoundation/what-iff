@@ -18,6 +18,7 @@ import {
   emptyTextBody,
 } from './deck-model';
 import { PptxComments, readPptxComments } from './pptx-comments';
+import { cssColor } from '../slides/text-dom';
 import { hex, htmlToPlainText, textBodyFromHtml } from './pptx-text';
 
 export interface PptxImportOptions {
@@ -101,7 +102,7 @@ export function jsonToDeck(json: PptxJson, opts: PptxImportOptions, slideParts?:
     id: opts.id,
     name: opts.name,
     size: { width: json.size.width, height: json.size.height },
-    themeColors: (json.themeColors ?? []).map(c => hex(c) ?? c),
+    themeColors: (json.themeColors ?? []).map(c => plainColor(c) ?? '#808080'),
     slides: [],
   };
   json.slides.forEach((slide, index) => {
@@ -289,11 +290,20 @@ function image(el: PJ.Image, id: string, fidelity: FidelityCollector, where: str
   return out;
 }
 
+/** A colour from the file, or null when it is anything else: it ends up in a style, where a value could also load something. */
+function plainColor(value: string | undefined): string | null {
+  return hex(value) ?? cssColor(value);
+}
+
 function table(el: PJ.Table, id: string): TableElement {
+  const fill = (value: string | undefined): Fill | null => {
+    const color = plainColor(value);
+    return color ? { type: 'color', color } : null;
+  };
   const rows: TableCell[][] = el.data.map(row =>
     row.map(cell => ({
       text: textBodyFromHtml(cell.text, cell.vAlign),
-      fill: cell.fillColor ? { type: 'color', color: hex(cell.fillColor) ?? cell.fillColor } : null,
+      fill: fill(cell.fillColor),
       borders: {
         top: cellBorder(cell.borders?.top),
         bottom: cellBorder(cell.borders?.bottom),
@@ -321,7 +331,7 @@ function cellBorder(b: PJ.Border | undefined): Border | undefined {
 
 function chart(el: PJ.Chart, id: string, fidelity: FidelityCollector, where: string): SlideElement | null {
   const b = base(el, id, 'Chart');
-  const colors = (el.colors ?? []).map(c => hex(c) ?? c);
+  const colors = (el.colors ?? []).map(c => plainColor(c) ?? '#808080');
   if (el.chartType === 'scatterChart' || el.chartType === 'bubbleChart') {
     const data = el.data as number[][];
     const xs = data[0] ?? [];
@@ -385,7 +395,10 @@ export function fillOf(fill: PJ.Fill | null | undefined, fidelity: FidelityColle
       return color ? { type: 'color', color } : null;
     }
     case 'gradient': {
-      const stops = fill.value.colors.map(c => ({ pos: Number(String(c.pos).replace('%', '')) || 0, color: hex(c.color) ?? c.color }));
+      const stops = fill.value.colors.map(c => ({
+        pos: Number(String(c.pos).replace('%', '')) || 0,
+        color: plainColor(c.color) ?? 'transparent',
+      }));
       if (!stops.length) return null;
       return { type: 'gradient', angle: fill.value.rot ?? 0, stops };
     }

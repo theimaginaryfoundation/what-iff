@@ -9,9 +9,7 @@ import DOMPurify from 'dompurify';
 
 import { replaceRenderedMathWithTex } from '../../../core/utils/latex-math.helpers';
 import { replaceRenderedDiagramsWithSource } from '../../../core/utils/mermaid.helpers';
-
-/** The alt text of a message image that has no description of its own; it is not worth copying. */
-export const UNDESCRIBED_IMAGE_ALT = 'Message image';
+import { UNDESCRIBED_IMAGE_ALT } from '../../../core/utils/remote-media.helpers';
 
 export function buildClipboardPayload(doc: Document, selection: Selection): { plainText: string; html: string } {
   if (selection.rangeCount < 1) {

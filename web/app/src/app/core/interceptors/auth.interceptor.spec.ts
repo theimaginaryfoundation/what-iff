@@ -70,6 +70,24 @@ describe('authInterceptor', () => {
     login.flush({});
   });
 
+  it.each([
+    'https://images.example.com/a.png',
+    '//images.example.com/a.png',
+    // The API's address as the start of another host's name.
+    `${new URL(API).protocol}//${new URL(API).hostname}.example.com/api/chats`,
+    '/assets/notes.md',
+  ])('leaves a request that is not for the API alone: %s', async url => {
+    const result = firstValueFrom(http.get(url));
+    await tick();
+    const request = backend.expectOne(url);
+    expect(request.request.headers.has('Authorization')).toBe(false);
+    request.flush({}, { status: 401, statusText: 'Unauthorized' });
+
+    await expect(result).rejects.toBeInstanceOf(HttpErrorResponse);
+    expect(auth.refreshToken).not.toHaveBeenCalled();
+    expect(auth.logout).not.toHaveBeenCalled();
+  });
+
   it('refreshes on a 401 and retries the request with the new token', async () => {
     const result = firstValueFrom(http.get(`${API}/chats`));
     await tick();

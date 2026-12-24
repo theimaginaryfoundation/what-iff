@@ -167,6 +167,37 @@ describe('mermaid in markdown', () => {
     expect(diagram.querySelector<HTMLElement>('.mermaid-diagram__source')!.hidden).toBe(false);
   });
 
+  it('draws a diagram that may load something from another site only once the reader asks', async () => {
+    const markdown = render('```mermaid\nflowchart LR\n  A@{ img: "https://other.example/a.png" }\n```');
+    const root = mount(markdown);
+    await renderMermaid(root);
+    const diagram = root.querySelector<HTMLElement>(`.${MERMAID_CLASS}`)!;
+    expect(mermaid.render).not.toHaveBeenCalled();
+    expect(diagram.querySelector<HTMLElement>('.mermaid-diagram__source')!.hidden).toBe(false);
+
+    const draw = diagram.querySelector<HTMLButtonElement>('.mermaid-diagram__note button')!;
+    expect(draw.textContent).toBe('Draw diagram');
+    draw.click();
+    await vi.waitFor(() => expect(diagram.dataset['mermaidState']).toBe('drawn'));
+    expect(diagram.querySelector('.mermaid-diagram__note')).toBeNull();
+
+    // The same diagram in a message rendered again is not asked about twice.
+    const again = mount(markdown);
+    await renderMermaid(again);
+    expect(again.querySelector<HTMLElement>(`.${MERMAID_CLASS}`)!.dataset['mermaidState']).toBe('drawn');
+  });
+
+  it('removes pictures on other sites from a drawing the reader was not asked about', async () => {
+    const image = (href: string) => `<image href="${href}"/><image xlink:href="${href}"/>`;
+    mermaid.render.mockResolvedValueOnce({
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${image('https://other.example/a.png')}${image('data:image/png;base64,AA')}</svg>`,
+    });
+    const drawing = await drawMermaid('flowchart LR\n  Pictures', 'light');
+    const svg = 'svg' in drawing ? drawing.svg : '';
+    expect(svg).not.toContain('other.example');
+    expect(svg.match(/<image/g)).toHaveLength(2);
+  });
+
   it('draws a diagram once however often its message is rendered again', async () => {
     const source = 'flowchart LR\n  Cached once';
     await drawMermaid(source, 'light');
