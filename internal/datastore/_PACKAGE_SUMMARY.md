@@ -168,6 +168,7 @@ A write that links a row to an id from a request checks first that the id is the
   The linked implementation doesn't call anything; it returns the error.
 - **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
   `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).
+  A claim with no starter after `onboardingClaimTimeout` is `Abandoned`, and `RestartOnboarding` accepts it.
 - **Mark all read:** `MarkAllChatMessagesRead` flips every unread assistant message in the user's own chats (archived included) to read in one scoped UPDATE, so it either clears everything or nothing.
   Other users' chats are excluded by the owner predicate, not by a pre-check.
 - **Message pagination:** `ListChatMessages` is newest-first and offset-paginated for the chat UI's initial page.

@@ -189,6 +189,9 @@ var (
 // gets two thirds of it, leaving the inline fallback time to run.
 const DefaultTimeout = 20 * time.Second
 
+// settleTimeout bounds the writes that follow an install.
+const settleTimeout = 10 * time.Second
+
 // SourceInline is the audit source of an option installed from its inline personality.
 const SourceInline = "inline"
 
@@ -387,7 +390,7 @@ func (s *Service) State(ctx context.Context, userID uuid.UUID) (State, error) {
 		}
 	case datastore.OnboardingChosen:
 		if cat, err := s.Catalogue(ctx); err == nil {
-			out.CanRestart = st.PersonalityID != nil
+			out.CanRestart = st.PersonalityID != nil || st.Abandoned
 			if category, opt, ok := cat.FindOption(st.OptionID); ok {
 				out.Starters = StartersFor(category, opt)
 			}
@@ -476,21 +479,24 @@ func (s *Service) Choose(ctx context.Context, userID uuid.UUID, optionID string)
 	}
 
 	// Outlive a client that hangs up mid-install, but not forever.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
+	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
 	defer cancel()
 	log := s.logger.With(zap.String("user_id", userID.String()), zap.String("option_id", optionID))
 
 	// An account that already has personalities (it came back through the "add" card) keeps its
 	// default: the starter is added beside them rather than taking over. If this cannot be
 	// read, treat the account as having some, which also leaves its default alone.
-	hadPersonality, perr := s.store.HasPersonality(ctx, userID)
+	hadPersonality, perr := s.store.HasPersonality(ictx, userID)
 	if perr != nil {
 		log.Warn("onboarding: could not check the account's personalities", zap.Error(perr))
 		hadPersonality = true
 	}
 
 	rec := datastore.OnboardingChoiceRecord{UserID: userID, OptionID: optionID}
-	installed, source, fallbackReason, err := s.install(ctx, userID, opt)
+	installed, source, fallbackReason, err := s.install(ictx, userID, opt)
+	// The install may have used all of its time; the account still has to learn how it ended.
+	ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
 	rec.FallbackReason = fallbackReason
 	if err != nil {
 		rec.Err = err
@@ -597,8 +603,8 @@ func (s *Service) Skip(ctx context.Context, userID uuid.UUID) error {
 // Restart puts an account's onboarding to pending so it can pick a starter: one that finished
 // onboarding (chose a starter, or skipped) or was never offered it (made before the deployment had
 // onboarding). The personalities page offers it from its "add" card and its empty state. It
-// refuses an account that is already choosing, one still installing its choice, and a deployment
-// with no catalogue.
+// refuses an account that is already choosing, one still installing its choice (unless that install
+// was abandoned, see datastore.OnboardingState), and a deployment with no catalogue.
 func (s *Service) Restart(ctx context.Context, userID uuid.UUID) error {
 	if _, err := s.Catalogue(ctx); err != nil {
 		return ErrUnavailable
