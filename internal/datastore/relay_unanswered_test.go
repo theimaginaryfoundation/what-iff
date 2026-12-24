@@ -22,6 +22,8 @@ type relayInbound struct {
 	claim      func(link uuid.UUID) bool
 	release    func(link uuid.UUID)
 	settle     func(turn uuid.UUID)
+	// speaker is who a turn that is just starting is credited to.
+	speaker func() string
 }
 
 func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbound {
@@ -31,7 +33,7 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 			b := f.binding(t, f.app(t, "A1", "T1").ID, "C1")
 			return relayInbound{
 				receive: func(name string, turn uuid.UUID) uuid.UUID {
-					l, _, err := f.ds.RecordInboundSlackMessage(ctx, models.SlackInbound{BindingID: b.ID, MessageTS: name, ThreadTS: name, AuthorUserID: "U1"})
+					l, _, err := f.ds.RecordInboundSlackMessage(ctx, models.SlackInbound{BindingID: b.ID, MessageTS: name, ThreadTS: name, AuthorUserID: "U1", AuthorName: name})
 					require.NoError(t, err)
 					if turn != uuid.Nil {
 						require.NoError(t, f.ds.AttachSlackLinkMessage(ctx, l.ID, turn))
@@ -57,6 +59,11 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 				},
 				release: func(link uuid.UUID) { require.NoError(t, f.ds.ReleaseSlackNotice(ctx, link)) },
 				settle:  func(turn uuid.UUID) { require.NoError(t, f.ds.SettleSlackTurn(ctx, turn)) },
+				speaker: func() string {
+					name, err := f.ds.ExternalSpeakerForTurn(ctx, f.owner, f.chat, uuid.New())
+					require.NoError(t, err)
+					return name
+				},
 			}
 		},
 		"discord": func(t *testing.T) relayInbound {
@@ -64,7 +71,7 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 			b := f.binding(t, f.bot(t).ID, "c1")
 			return relayInbound{
 				receive: func(name string, turn uuid.UUID) uuid.UUID {
-					l, _, err := f.ds.RecordInboundDiscordMessage(ctx, models.DiscordInbound{BindingID: b.ID, DiscordMessageID: name, DiscordChannelID: "c1", AuthorID: "u1"})
+					l, _, err := f.ds.RecordInboundDiscordMessage(ctx, models.DiscordInbound{BindingID: b.ID, DiscordMessageID: name, DiscordChannelID: "c1", AuthorID: "u1", AuthorName: name})
 					require.NoError(t, err)
 					if turn != uuid.Nil {
 						require.NoError(t, f.ds.AttachDiscordLinkMessage(ctx, l.ID, turn))
@@ -90,6 +97,11 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 				},
 				release: func(link uuid.UUID) { require.NoError(t, f.ds.ReleaseDiscordNotice(ctx, link)) },
 				settle:  func(turn uuid.UUID) { require.NoError(t, f.ds.SettleDiscordTurn(ctx, turn)) },
+				speaker: func() string {
+					name, err := f.ds.ExternalSpeakerForTurn(ctx, f.owner, f.chat, uuid.New())
+					require.NoError(t, err)
+					return name
+				},
 			}
 		},
 		"buzz": func(t *testing.T) relayInbound {
@@ -97,7 +109,7 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 			b := f.binding(t, f.community(t, f.agent(t).ID).ID, "chan-1")
 			return relayInbound{
 				receive: func(name string, turn uuid.UUID) uuid.UUID {
-					l, _, err := f.ds.RecordInboundBuzzMessage(ctx, models.BuzzInbound{BindingID: b.ID, EventID: name, ThreadRoot: name, AuthorPubKey: "p1"})
+					l, _, err := f.ds.RecordInboundBuzzMessage(ctx, models.BuzzInbound{BindingID: b.ID, EventID: name, ThreadRoot: name, AuthorPubKey: "p1", AuthorName: name})
 					require.NoError(t, err)
 					if turn != uuid.Nil {
 						require.NoError(t, f.ds.AttachBuzzLinkMessage(ctx, l.ID, turn))
@@ -123,6 +135,11 @@ func relayInbounds(ctx context.Context) map[string]func(t *testing.T) relayInbou
 				},
 				release: func(link uuid.UUID) { require.NoError(t, f.ds.ReleaseBuzzNotice(ctx, link)) },
 				settle:  func(turn uuid.UUID) { require.NoError(t, f.ds.SettleBuzzTurn(ctx, turn)) },
+				speaker: func() string {
+					name, err := f.ds.ExternalSpeakerForTurn(ctx, f.owner, f.chat, uuid.New())
+					require.NoError(t, err)
+					return name
+				},
 			}
 		},
 	}
@@ -191,6 +208,19 @@ func TestASettledTurnIsOwedNothing(t *testing.T) {
 			assert.Equal(t, []uuid.UUID{other}, r.unanswered(recent))
 			assert.False(t, r.claim(first))
 			assert.False(t, r.claim(second))
+		})
+	}
+}
+
+// What a turn remembers is credited to those it answers, not to someone told to ask again.
+func TestAStartingTurnIsNotCreditedToSomeoneToldToAskAgain(t *testing.T) {
+	for relay, open := range relayInbounds(context.Background()) {
+		t.Run(relay, func(t *testing.T) {
+			r := open(t)
+			assert.True(t, r.claim(r.receive("Alice", uuid.Nil)))
+			r.receive("Bob", uuid.Nil)
+
+			assert.Equal(t, "Bob", r.speaker())
 		})
 	}
 }

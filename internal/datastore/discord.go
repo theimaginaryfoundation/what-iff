@@ -1374,7 +1374,9 @@ func (d *Datastore) discordSpeakerForTurn(ctx context.Context, userID, chatID, c
 		Where(
 			discordmessagelink.ChatMessageIDIsNil(),
 			// Only links of a turn that may still be starting: one that never got its message
-			// (a failed attach, a shutdown before the cleanup) must not be credited forever.
+			// (a failed attach, a shutdown before the cleanup) must not be credited forever, nor
+			// one whose author was told that no turn will answer it.
+			discordmessagelink.StatusEQ(discordmessagelink.StatusReceived),
 			discordmessagelink.CreatedAtGT(time.Now().Add(-pendingSpeakerWindow)),
 			inbound,
 			discordmessagelink.HasBindingWith(discordbinding.ChatID(chatID)),
