@@ -241,6 +241,7 @@ var foreignIDRequests = []struct {
 	{"POST", "/personality", "", `{"name":"new","system_prompt":"new","cover_image_id":"<image>"}`},
 	{"PUT", "/personality/{id}", "", `{"name":"new","system_prompt":"new","cover_image_id":"<image>"}`},
 	{"PUT", "/personality/generate/{id}", "", `{"current_step":1,"answers":{},"image_style":"new","reference_image_id":"<image>"}`},
+	{"POST", "/personality/generate/{id}/accept", "", `{"name":"new","cover_image_id":"<image>"}`},
 	{"PUT", "/personality/{id}/expressions/{expression_key}", "", `{"image_id":"<image>"}`},
 	{"PUT", "/user/preferences", "", `{"default_model_id":"<model>","default_personality_id":"<personality>"}`},
 	{"POST", "/mood", "", `{"name":"new","description":"new","prompt_snippet":"new","image_ids":["<image>"]}`},

@@ -69,6 +69,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - `routes_auth_test.go` — every route refuses a request without credentials, except those in `publicRoutes`, and `/v1/` routes refuse a user who is not staff; every route answers a CORS preflight, for the allowed origin only.
 - `routes_ownership_test.go` — one account cannot read or change another's records by their ids, in the path (every route) or in the query or body (`foreignIDRequests`).
   A new path parameter must be added to `recordAt` or `otherPathValues`, and a new kind of record to `newAccount` in `account_records_test.go`; the test fails until it is.
+- `openapi_test.go` — `openapi.yaml` documents every served route and no other, apart from the paths it marks `x-hosted-only` and the few in `undocumentedOnPurpose`.
 - `config_test.go` — configuration parsing behavior, including explicit-ENV/`LLM_BACKEND` gating cases.
 - `server_test.go` — the request metric's route template and status class (`telemetry.HTTPStatusClass`), route normalization / `metricHTTPRoute`.
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
