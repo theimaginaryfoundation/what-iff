@@ -36,7 +36,7 @@ func (h *Handler) PatchMemory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload map[string]json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&payload); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

@@ -79,7 +79,7 @@ func (h *Handler) Choose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ChooseRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.OptionID) == "" {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil || strings.TrimSpace(req.OptionID) == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "option_id is required", err)
 		return
 	}

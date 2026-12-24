@@ -165,7 +165,7 @@ func (h *Handler) DeleteMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req batchDeleteRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -202,7 +202,7 @@ func (h *Handler) PatchMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req batchPatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
