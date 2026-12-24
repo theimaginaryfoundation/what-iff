@@ -28,6 +28,7 @@ type discordRig struct {
 	discord    *connectorrig.Discord
 	bot        *connectorrig.DiscordBot
 	botID      uuid.UUID
+	persona    uuid.UUID
 	channel    string
 	binding    models.DiscordBinding
 	alice, bob string
@@ -98,15 +99,16 @@ func newDiscordRig(t *testing.T, binding map[string]any) *discordRig {
 	}
 	r.World = connectorrig.NewWorld(t)
 	r.Lock = lock
-	r.botID, r.binding = r.connect("Vix", r.bot, binding)
+	r.persona = r.CreatePersona("Vix")
+	r.botID, r.binding = r.connect(r.persona, r.bot, binding)
 	return r
 }
 
 // connect gives a persona a bot, bound to #general with the settings in extra.
-func (r *discordRig) connect(persona string, bot *connectorrig.DiscordBot, extra map[string]any) (uuid.UUID, models.DiscordBinding) {
+func (r *discordRig) connect(persona uuid.UUID, bot *connectorrig.DiscordBot, extra map[string]any) (uuid.UUID, models.DiscordBinding) {
 	r.t.Helper()
 	var added models.DiscordBot
-	r.Call(http.MethodPost, "/discord/bots", map[string]any{"personality_id": r.CreatePersona(persona), "token": bot.Token}, &added)
+	r.Call(http.MethodPost, "/discord/bots", map[string]any{"personality_id": persona, "token": bot.Token}, &added)
 	body := map[string]any{"bot_id": added.ID, "guild_id": r.discord.GuildID(), "guild_name": connectorrig.DiscordGuild,
 		"channel_id": r.channel, "channel_name": "general"}
 	for k, v := range extra {
@@ -147,7 +149,7 @@ func (r *discordRig) postsIn(bot *connectorrig.DiscordBot, channel string) []con
 // relay is the rig as the shared scenarios drive it.
 func (r *discordRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
-		World: r.World, Thread: r.binding.ChatID,
+		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/discord/bindings/" + r.binding.ID.String(),
 		Tag: func(text string) string { return r.say(connectorrig.DiscordPost{User: r.alice, Text: "{vix} " + text}) },
 		ReplyUnder: func(id, text string) {
 			for _, m := range r.discord.Posts(r.bot, r.channel) {
@@ -306,7 +308,7 @@ func TestDiscordPersonasTagEachOtherAndStop(t *testing.T) {
 	r := newDiscordRig(t, map[string]any{"answer_agents": true})
 	nova := r.discord.AddBot("Nova", true)
 	r.discord.Join(r.channel, nova.ID)
-	r.connect("Nova", nova, map[string]any{"answer_agents": true})
+	r.connect(r.CreatePersona("Nova"), nova, map[string]any{"answer_agents": true})
 	r.Model.On("ask Nova").Say("@Nova what do you think?")
 	r.Model.On("what do you think").Say("I think yes.")
 

@@ -113,7 +113,7 @@ func deref(s *string) string {
 // relay is the rig as the shared scenarios drive it.
 func (r *slackRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
-		World: r.World, Thread: r.binding.ChatID,
+		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/slack/bindings/" + r.binding.ID.String(),
 		Tag: func(text string) string { return r.say(connectorrig.SlackPost{User: r.alice, Text: "{vix} " + text}) },
 		ReplyUnder: func(id, text string) {
 			r.say(connectorrig.SlackPost{User: r.alice, Text: text, Thread: id})
@@ -183,6 +183,15 @@ func TestSlackPostThroughThePersonasOwnAppIsNotAnswered(t *testing.T) {
 
 	assert.Empty(t, relay.Settle())
 	assert.Len(t, r.Model.Prompts(), 1)
+}
+
+func TestSlackPersonWhoWritesLikeAnAppsFooterIsAnswered(t *testing.T) {
+	r := newSlackRig(t)
+	r.Model.On("the report").Say("Got it.")
+
+	r.say(connectorrig.SlackPost{User: r.alice, Text: "here is the report I _sent using {vix}_"})
+
+	assert.Equal(t, []string{"Got it."}, connectorrig.Texts(r.relay().Settle()))
 }
 
 // Slack takes about one message a second per channel, so a long reply is still going out when

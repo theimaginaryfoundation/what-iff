@@ -1,7 +1,6 @@
 package connectorrig
 
 import (
-	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,7 +13,7 @@ func TestATurnTypedInTheAppIsAnswered(t *testing.T) {
 	w.Model.On("hello rig").Say("Hello, owner.")
 	thread := w.CreateThread(w.CreatePersona("Vix"))
 
-	w.Call(http.MethodPost, "/chat/"+thread.String()+"/chat-message", map[string]any{"chat_id": thread, "message": "hello rig", "origin": "User"}, nil)
+	w.Type(thread, "hello rig")
 
 	Eventually(t, "the saved reply", func() bool { return len(w.Replies(thread)) == 1 })
 	require.Equal(t, "Hello, owner.", w.Replies(thread)[0])

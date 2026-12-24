@@ -18,8 +18,10 @@ import (
 // must pass.
 type Relay struct {
 	*World
-	// Thread is the relay thread bound to the channel.
-	Thread uuid.UUID
+	// Thread is the relay thread bound to the channel, and Persona who answers in it.
+	Thread, Persona uuid.UUID
+	// Binding is the API path of the channel's connection.
+	Binding string
 
 	// Tag has Alice post text tagging the persona in the channel, and returns the message's id
 	// once the server, when one is connected, has taken it in: answered it, queued it or dropped it.
@@ -273,6 +275,30 @@ var relayScenarios = []struct {
 		Eventually(t, "the problem on the connection", func() bool { return r.Problem() != "" })
 		assert.Empty(t, r.Posts())
 		assert.Empty(t, r.Model.Asked())
+	}},
+	{"a channel whose thread was deleted works again once it is moved", func(t *testing.T, r *Relay) {
+		r.Model.On("anyone there").Say("Moved in.")
+		r.Call("DELETE", "/chat/"+r.Thread.String(), nil, nil)
+		r.Tag("anyone there?")
+		Eventually(t, "the problem on the connection", func() bool { return r.Problem() != "" })
+		moved := r.CreateThread(r.Persona)
+
+		r.Call("PATCH", r.Binding, map[string]any{"chat_id": moved, "allow_unrestricted": true}, nil)
+		r.Tag("anyone there now?")
+
+		assert.Equal(t, []string{"Moved in."}, Texts(r.Settle()))
+		assert.Empty(t, r.Problem())
+		assert.Contains(t, r.Replies(moved), "Moved in.")
+	}},
+	{"a post asked for in the owner's own thread reaches the channel once", func(t *testing.T, r *Relay) {
+		r.Call("PATCH", r.Binding, map[string]any{"post_without_asking": true}, nil)
+		own := r.CreateThread(r.Persona)
+		r.Model.On("tell the channel").Use(r.PostTool, r.PostToolArgs).Say("Dinner is at six.")
+
+		r.Type(own, "tell the channel about dinner")
+
+		r.WaitForPost("Dinner is at six.")
+		assert.Equal(t, []Post{{Text: "Dinner is at six."}}, r.Settle())
 	}},
 	{"a tag sent while the server restarts is answered", func(t *testing.T, r *Relay) {
 		r.Model.On("during the restart").Say("Back now.")

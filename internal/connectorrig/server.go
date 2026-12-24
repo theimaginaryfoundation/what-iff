@@ -233,6 +233,12 @@ func (w *World) CreateThread(persona uuid.UUID) uuid.UUID {
 	return out.ID
 }
 
+// Type sends a message in a thread as the owner does in the app.
+func (w *World) Type(thread uuid.UUID, text string) {
+	w.T.Helper()
+	w.call(http.MethodPost, "/chat/"+thread.String()+"/chat-message", map[string]any{"chat_id": thread, "message": text, "origin": "User"}, nil)
+}
+
 // Replies are the persona's saved replies in a thread, oldest first.
 func (w *World) Replies(thread uuid.UUID) []string {
 	w.T.Helper()
