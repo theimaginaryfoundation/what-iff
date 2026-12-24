@@ -53,7 +53,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `initialize` asks for protocol `2025-11-25`; the version the server picks is kept with the session and sent as `MCP-Protocol-Version`.
 - It claims only what the turn can do (ADR 0x042 §4, `client_features.go`): the caller records `ClientFeatures` on the `SessionState` (`SetClientFeatures`), elicitation (form and url) is claimed only when someone can answer, and the MCP Apps extension only when a view will be shown.
   A state never given features is unattended and claims nothing, so a server that defers work to a form or view (GitHub's write tools) does it directly instead.
-  Changing a state's features forgets its sessions, and the discovery cache is keyed by connector and features, so a tool list fetched with one set of claims is never reused under another.
+  Changing a state's features forgets its sessions, and the discovery cache is keyed by connector, features and address, so a tool list fetched with one set of claims is never reused under another, nor one server's list after the connector moved to another.
 - A tool with a `ui://` view called on a turn that shows no views (a server that ignored the claim) gets no `UIResourceURI`, and its output ends with `ViewNotShownNote`, so the model does not read a deferral as done.
   A read-only tool's view on an unattended turn is the exception (`keepsViewUnattended`): it displays a result, and a job's or relay's thread is read later in the web app, so it keeps its `UIResourceURI` and gets no note, unless the connector has `ViewsDisabled`.
 - A tool with a view also gets its `structuredContent` in the output (`withViewData`), since a view draws from it and its text is often only a title.

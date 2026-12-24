@@ -2,12 +2,12 @@ package mcprig
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -226,19 +226,31 @@ func TestToolThatNeedsMoreAccess(t *testing.T) {
 	assert.Empty(t, tn.savedOne(create).ToolError)
 }
 
-// Moving a connector to another address must not send the old server's token there.
-func TestNewAddressNeverGetsTheOldToken(t *testing.T) {
+// Moving a connector to another address must not send the old server's token there, nor go on
+// offering the old server's tools.
+func TestConnectorMovedToAnotherServer(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)
 	auth := r.signInServer(mcptest.AuthOptions{})
 	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
 	tracker.signIn()
-	require.True(t, tracker.saved().OAuthHasAccessToken)
+	r.say("get ready", tracker.loads("search"), says("Ready."))
 
-	r.must("PATCH", tracker.path(), map[string]any{"server_url": r.server(mcptest.Options{Auth: auth}, searchTool()).URL}, nil)
-
+	next := r.server(mcptest.Options{Auth: auth}, mcptest.Tool{Name: "list_boards", Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("two boards") }})
+	next.Intercept(func(_ http.ResponseWriter, req *http.Request, msg mcptest.Message) bool {
+		assert.Empty(t, req.Header.Get("Authorization"), "%s carries the old server's token", msg.Method)
+		return false
+	})
+	r.must("PATCH", tracker.path(), map[string]any{"server_url": next.URL}, nil)
 	assert.False(t, tracker.saved().OAuthHasAccessToken)
 	assert.False(t, tracker.saved().OAuthHasRefreshToken)
+	moved := r.say("still there?", says("Sign in again."))
+	assert.False(t, moved.rounds[0].offers(tracker.tool("search")))
+
+	next.Intercept(nil)
+	tracker.signIn()
+	tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))
+	assert.Equal(t, "two boards", tn.shown(1).Text)
 }
 
 func TestSignInServerDownForLongerDuringARefresh(t *testing.T) {

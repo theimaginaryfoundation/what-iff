@@ -122,9 +122,11 @@ const discoveryCacheDelimiter = "|"
 
 // discoveryCacheKey is server's discovery-cache entry for a turn with sessions' features: a server
 // may list its tools differently for a client that shows views, so one turn's list is never reused
-// by another kind. Invalidate drops every entry whose key starts with the ID and the delimiter.
+// by another kind. The address is part of the key because a connector moved to another server has
+// that server's tools. Invalidate drops every entry whose key starts with the ID and the delimiter.
 func discoveryCacheKey(server *models.MCPServer, sessions SessionState) string {
-	return server.ID.String() + discoveryCacheDelimiter + serverFeatures(server, sessions).encode()
+	return server.ID.String() + discoveryCacheDelimiter + serverFeatures(server, sessions).encode() +
+		discoveryCacheDelimiter + strings.TrimSpace(server.ServerURL)
 }
 
 // SessionState holds per-request-flow MCP session IDs. Callers should scope it
