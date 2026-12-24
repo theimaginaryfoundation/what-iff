@@ -22,9 +22,12 @@ on the developer machine.
 | `frontend` | frontend-pr-validation.yml (npm ci, SDK schema drift, web-format-check, lint:e2e, e2e:check-configs, e2e:check-visual-coverage, design-review-test, preview-site-test, guides-check, tsc, web-unit-coverage + lcov total, build:prod, build:share:docker) | default |
 | `e2e` | e2e-mock.yml browser (chromium-desktop only) + API Playwright suites against a real API on :8080 with an isolated Postgres | `--e2e` |
 
-Not replayed: Codecov upload/validation, the visual-regression project
+Not replayed: the Docker image build (docker-images.yml; run
+`make compose-smoke` after changing a Dockerfile, `nginx.conf` or
+`docker-compose.yml`), MCP Apps conformance (`make mcp-apps-conformance`),
+the guides warning, Codecov upload/validation, the visual-regression project
 (baselines only match the CI container renderer), other browser shards, and
-the label-gated local-model job (`run-local-model`).
+the label-gated local-model (`run-local-model`) and design-review jobs.
 The report footer says so.
 
 ## Commands
