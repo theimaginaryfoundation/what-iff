@@ -584,6 +584,9 @@ func (d *Datastore) updateMemoryTx(ctx context.Context, tx *ent.Tx, userID, memo
 
 	nextType := models.MemoryType(existing.Type)
 	if patch.Type != nil {
+		if *patch.Type == "" {
+			return nil, fmt.Errorf("%w: memory type can't be empty", ErrInvalidRequestBody)
+		}
 		if err := validateMemoryType(*patch.Type); err != nil {
 			return nil, err
 		}
@@ -1170,7 +1173,7 @@ func (d *Datastore) DeleteMemoriesBatch(ctx context.Context, userID uuid.UUID, i
 			}
 		}()
 
-		for _, id := range input.IDs {
+		for _, id := range sortedIDs(input.IDs) {
 			if err := d.deleteOwnedMemoryInTx(ctx, tx, userID, id); err != nil {
 				tx.Rollback()
 				return nil, err
@@ -1227,10 +1230,7 @@ func (d *Datastore) PatchMemoriesBatch(ctx context.Context, userID uuid.UUID, in
 	}
 
 	if input.AllOrNone {
-		// Every row stays locked until the commit, so they are taken in one order: two batches
-		// over the same memories wait for each other instead of deadlocking.
-		ids := slices.Clone(input.IDs)
-		slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+		ids := sortedIDs(input.IDs)
 		patched := make(map[uuid.UUID]*models.Memory, len(ids))
 		err := d.inTx(ctx, func(tx *ent.Tx) error {
 			for _, id := range slices.Compact(ids) {
@@ -1266,6 +1266,16 @@ func (d *Datastore) PatchMemoriesBatch(ctx context.Context, userID uuid.UUID, in
 		out = append(out, mem)
 	}
 	return &models.BatchPatchMemoryResult{Results: out, UpdatedCount: len(out)}, nil
+}
+
+// sortedIDs returns ids in the one order an all-or-none batch takes its rows in. They stay locked
+// until the commit, so two such batches over the same memories wait for each other instead of
+// deadlocking. A merge locks its survivor before the memories it absorbs, whatever their ids, so a
+// batch can still deadlock with one: Postgres then fails one of the two, whose changes are undone.
+func sortedIDs(ids []uuid.UUID) []uuid.UUID {
+	sorted := slices.Clone(ids)
+	slices.SortFunc(sorted, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return sorted
 }
 
 // patchChangesThreadScope identifies patches that would detach a Chat-scoped

@@ -2,11 +2,14 @@ package datastore
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	"github.com/theimaginaryfoundation/what-iff/ent/hook"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -263,6 +266,46 @@ func TestPatchMemoriesBatch_AllOrNoneReturnsResultsInRequestOrder(t *testing.T) 
 		require.Equal(t, ids[i], mem.ID)
 		require.True(t, mem.Starred)
 	}
+}
+
+// An all-or-none batch holds its rows until the commit, so a delete and a patch over the same
+// memories must take them in the same order, whatever order each request names them in.
+func TestMemoryBatches_AllOrNoneTakeRowsInOneOrder(t *testing.T) {
+	ctx := context.Background()
+	ds, cleanup := newMemoryTestDatastore(t)
+	defer cleanup()
+	userID := uuid.New()
+	createTestUser(t, ds, userID)
+
+	var ids []uuid.UUID
+	for _, content := range []string{"one", "two", "three", "four"} {
+		mem, err := ds.CreateMemoryFromInput(ctx, userID, models.CreateMemoryInput{Content: content, Level: models.MemoryLevelGlobal})
+		require.NoError(t, err)
+		ids = append(ids, mem.ID)
+	}
+	inOrder := sortedIDs(ids)
+	reversed := slices.Clone(inOrder)
+	slices.Reverse(reversed)
+
+	var written []uuid.UUID
+	ds.dbClient.Memory.Use(func(next ent.Mutator) ent.Mutator {
+		return hook.MemoryFunc(func(ctx context.Context, m *ent.MemoryMutation) (ent.Value, error) {
+			if id, ok := m.ID(); ok {
+				written = append(written, id)
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+
+	starred := true
+	_, err := ds.PatchMemoriesBatch(ctx, userID, models.BatchPatchMemoryInput{IDs: reversed, Patch: models.MemoryPatch{Starred: &starred}, AllOrNone: true})
+	require.NoError(t, err)
+	require.Equal(t, inOrder, written)
+
+	written = nil
+	_, err = ds.DeleteMemoriesBatch(ctx, userID, models.BatchDeleteMemoryInput{IDs: reversed, AllOrNone: true})
+	require.NoError(t, err)
+	require.Equal(t, inOrder, written)
 }
 
 func TestPatchMemoriesBatch_PartialSkipsMissingAndWrongOwnerContinues(t *testing.T) {

@@ -53,6 +53,20 @@ func TestUpdateMemoryPin_RefusalsAreTheCallersErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidRequestBody)
 }
 
+func TestUpdateMemory_EmptyTypeIsAnInvalidRequest(t *testing.T) {
+	ctx := context.Background()
+	ds, cleanup := newMemoryTestDatastore(t)
+	defer cleanup()
+	userID := uuid.New()
+	createTestUser(t, ds, userID)
+	mem, err := ds.CreateMemoryFromInput(ctx, userID, models.CreateMemoryInput{Content: "g", Level: models.MemoryLevelGlobal})
+	require.NoError(t, err)
+
+	empty := models.MemoryType("")
+	_, err = ds.UpdateMemory(ctx, userID, mem.ID, models.MemoryPatch{Type: &empty})
+	require.ErrorIs(t, err, ErrInvalidRequestBody)
+}
+
 // UpdateMemory writes every column back, so it must hold the row from its read on. SQLite has no
 // row locks, so this checks the statement sent to Postgres.
 func TestUpdateMemory_LocksTheRowItReads(t *testing.T) {
