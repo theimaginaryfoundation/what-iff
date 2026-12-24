@@ -95,7 +95,7 @@ func TestRefreshDueConnectors_SavesTheNewTokens(t *testing.T) {
 			set := store.saved[server.ID]
 			assert.Equal(t, "at", set.AccessToken)
 			assert.Equal(t, tc.refreshToken, set.RefreshToken)
-			assert.Equal(t, "rt-old", set.ReplacesRefreshToken)
+			assert.True(t, server.OAuthSignIn().Same(set.Replaces))
 			assert.Nil(t, set.AuthenticatedAt, "a refresh is not a sign-in")
 			assert.WithinDuration(t, time.Now().Add(time.Hour), *set.AccessTokenExpiresAt, time.Minute)
 			assert.Empty(t, store.failures)
@@ -150,7 +150,7 @@ func TestRefreshDueConnectors_OnlyARefusalCountsAgainstTheSignIn(t *testing.T) {
 			assert.Equal(t, tc.refused, failure.Refused)
 			assert.Equal(t, tc.refused, failure.Terminal, "the third refusal in a row ends the sign-in")
 			assert.Equal(t, tc.refused, failure.RetryAt == nil, "a refusal is checked again at the next sweep")
-			assert.Equal(t, "rt-old", failure.RefreshToken)
+			assert.True(t, server.OAuthSignIn().Same(failure.SignIn))
 			assert.Empty(t, store.saved)
 		})
 	}

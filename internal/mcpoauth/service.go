@@ -331,7 +331,7 @@ func refreshRetryDelay(retries int) time.Duration {
 // refreshFailure is what to record of a refresh of server that brought no tokens. Only refusals end
 // the sign-in, after maxFailures in a row; a sign-in server that is down keeps being asked.
 func refreshFailure(server *models.MCPServer, err error, maxFailures int) models.MCPOAuthRefreshFailure {
-	failure := models.MCPOAuthRefreshFailure{RefreshToken: server.OAuthRefreshToken}
+	failure := models.MCPOAuthRefreshFailure{SignIn: server.OAuthSignIn()}
 	var refused *refusedError
 	if errors.As(err, &refused) {
 		failure.Reason = "Failed to refresh OAuth access token. Reauthenticate connector."
@@ -356,7 +356,7 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 		}
 		return
 	}
-	if server.OAuthRefreshToken != listed.OAuthRefreshToken {
+	if !server.OAuthSignIn().Same(listed.OAuthSignIn()) {
 		return
 	}
 	if server.OAuthAccessTokenExpiresAt != nil && time.Until(*server.OAuthAccessTokenExpiresAt) <= 10*time.Minute {
@@ -377,10 +377,10 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 	}
 	now := time.Now().UTC()
 	set := models.MCPOAuthTokenSet{
-		AccessToken:          tokenRes.AccessToken,
-		RefreshToken:         server.OAuthRefreshToken,
-		LastRefreshAt:        &now,
-		ReplacesRefreshToken: server.OAuthRefreshToken,
+		AccessToken:   tokenRes.AccessToken,
+		RefreshToken:  server.OAuthRefreshToken,
+		LastRefreshAt: &now,
+		Replaces:      server.OAuthSignIn(),
 	}
 	if strings.TrimSpace(tokenRes.RefreshToken) != "" {
 		set.RefreshToken = tokenRes.RefreshToken

@@ -1054,12 +1054,13 @@ func TestMCPServerOAuthRefresh_LeavesNewerTokensAlone(t *testing.T) {
 	save := func(set models.MCPOAuthTokenSet) error {
 		return ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, set)
 	}
+	first := &models.MCPOAuthSignIn{RefreshToken: "rt-1"}
 	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-1", RefreshToken: "rt-1"}))
 
-	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-2", RefreshToken: "rt-2", ReplacesRefreshToken: "rt-1"}))
-	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "late", RefreshToken: "late", ReplacesRefreshToken: "rt-1"}), ErrMCPOAuthTokensReplaced)
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-2", RefreshToken: "rt-2", Replaces: first}))
+	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "late", RefreshToken: "late", Replaces: first}), ErrMCPOAuthTokensReplaced)
 	require.ErrorIs(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID,
-		models.MCPOAuthRefreshFailure{Reason: "refused", Terminal: true, RefreshToken: "rt-1"}), ErrMCPOAuthTokensReplaced)
+		models.MCPOAuthRefreshFailure{Reason: "refused", Terminal: true, SignIn: first}), ErrMCPOAuthTokensReplaced)
 
 	got, err := ds.GetMCPServer(ctx, userID, created.ID)
 	require.NoError(t, err)
@@ -1068,8 +1069,48 @@ func TestMCPServerOAuthRefresh_LeavesNewerTokensAlone(t *testing.T) {
 	require.Equal(t, models.MCPServerStatusActive, got.Status)
 	require.Zero(t, got.OAuthRefreshFailCount)
 
+	// A provider may leave the refresh token as it is when the person signs in again.
+	second := got.OAuthSignIn()
+	now := time.Now().UTC()
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-3", AuthenticatedAt: &now}))
+	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "late", Replaces: second}), ErrMCPOAuthTokensReplaced)
+	require.ErrorIs(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID,
+		models.MCPOAuthRefreshFailure{Reason: "refused", Terminal: true, SignIn: second}), ErrMCPOAuthTokensReplaced)
+	got, err = ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "at-3", got.OAuthAccessToken)
+	require.Equal(t, models.MCPServerStatusActive, got.Status)
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-4", Replaces: got.OAuthSignIn()}))
+
 	require.NoError(t, ds.DeleteMCPServer(ctx, userID, created.ID))
-	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "at-3"}), ErrMCPServerNotFound)
+	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "at-5"}), ErrMCPServerNotFound)
+}
+
+// Tokens may also be written between the check and the update.
+func TestMCPServerOAuthTokensUpdate_ChecksAgainWhenItWrites(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+	server := baseMCPServerModel()
+	server.AuthMode = models.MCPServerAuthModeOAuth
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+
+	for _, accessToken := range []string{"at-1", "at-2"} { // from none to one, and from one to another
+		current, err := ds.GetMCPServer(ctx, userID, created.ID)
+		require.NoError(t, err)
+		tx, err := ds.dbClient.Tx(ctx)
+		require.NoError(t, err)
+		_, upd, err := ds.oauthTokensUpdate(ctx, tx, userID, created.ID, current.OAuthSignIn())
+		require.NoError(t, err)
+		cipher, err := ds.encryptTokenForWrite(accessToken)
+		require.NoError(t, err)
+		require.NoError(t, tx.MCPServer.UpdateOneID(created.ID).SetOauthAccessToken(cipher).Exec(ctx))
+
+		require.ErrorIs(t, saveOAuthTokensUpdate(ctx, upd.SetStatusReason("late"), current.OAuthSignIn()), ErrMCPOAuthTokensReplaced)
+		require.NoError(t, tx.Commit())
+	}
 }
 
 // A connector whose sign-in server is down waits for its retry time outside the list of due ones, and
@@ -1094,7 +1135,7 @@ func TestListOAuthMCPServersDueForRefresh_WaitsForTheRetryTime(t *testing.T) {
 	}
 	unanswered := func(retryAt time.Time) {
 		require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID,
-			models.MCPOAuthRefreshFailure{Reason: "no answer", RefreshToken: "rt", RetryAt: &retryAt}))
+			models.MCPOAuthRefreshFailure{Reason: "no answer", SignIn: &models.MCPOAuthSignIn{RefreshToken: "rt"}, RetryAt: &retryAt}))
 	}
 	require.Equal(t, 1, due())
 
