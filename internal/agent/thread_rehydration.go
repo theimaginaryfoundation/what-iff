@@ -52,6 +52,9 @@ const (
 	// conversation can't flood the user's memory store. Set generously: extraction is intentionally
 	// eager (see importMemoryExtractionInstructions), so this is a safety ceiling, not a target.
 	importMemoryMaxPerThread = 30
+	// importMemoryMaxChunks bounds the extraction calls for one long thread. The chunks read are
+	// spread over it (seedMemoryChunks).
+	importMemoryMaxChunks = 3
 	// importMemoryExtractMaxTokens bounds the JSON memory-extraction response per chunk; sized for the
 	// eager target (~15-25 memories) plus headroom.
 	importMemoryExtractMaxTokens = 3000
@@ -551,11 +554,20 @@ func chunkMessagesByChars(msgs []models.ChatMessage, maxChars int) [][]models.Ch
 
 // extractAndStoreImportedMemories mines durable long-term memories from a freshly rehydrated imported
 // thread and persists them, mirroring the live checkpoint memory-extraction pipeline minus the
-// scratchpad delta (imported threads have no scratchpad). It chunks long transcripts, accumulates up
-// to importMemoryMaxPerThread, and stores each as an embedded Memory tied to the chat. Best-effort:
-// every failure is logged and never fails the rehydration job. Per product design, this seeds the
+// scratchpad delta (imported threads have no scratchpad). It chunks long transcripts, keeps up to
+// importMemoryMaxPerThread, and stores each as an embedded Memory tied to the chat. Best-effort:
+// every failure, a panic included, is logged and never fails the rehydration job: the thread is
+// already ready, and failing it would summarize and seed it again. Per product design, this seeds the
 // user's memory store so an import leaves them with ~10-20 memories per rehydrated thread.
 func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, chatID uuid.UUID, msgs []models.ChatMessage) {
+	defer func() {
+		if v := recover(); v != nil {
+			a.logger.Error("imported memory extraction: panic",
+				zap.String("chat_id", chatID.String()),
+				zap.Any("panic", v),
+				zap.ByteString("stack", debug.Stack()))
+		}
+	}()
 	if a.memoryTool == nil {
 		return
 	}
@@ -569,24 +581,21 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 		return
 	}
 
-	// Chunk long transcripts so each extraction call stays within budget; accumulate across chunks up
-	// to the per-thread cap.
-	chunks := chunkMessagesByChars(msgs, rehydrationChunkChars)
+	// Chunk long transcripts so each extraction call stays within budget. Each chunk gets an even
+	// share of what is left of the per-thread cap, so the early ones cannot use it up and leave the
+	// recent part of the thread unread; what one doesn't use goes to the later ones.
+	chunks := seedMemoryChunks(chunkMessagesByChars(msgs, rehydrationChunkChars))
 	var extracted []models.ExtractedMemory
-	for _, chunk := range chunks {
-		if len(extracted) >= importMemoryMaxPerThread {
-			break
-		}
+	for i, chunk := range chunks {
 		mems, err := a.extractMemoriesFromTranscript(ctx, userID, buildTranscript(chunk, tz))
 		if err != nil {
 			a.logger.Warn("imported memory extraction: chunk failed",
 				zap.String("chat_id", chatID.String()), zap.Error(err))
 			continue
 		}
-		extracted = append(extracted, mems...)
+		share := (importMemoryMaxPerThread - len(extracted)) / (len(chunks) - i)
+		extracted = append(extracted, memoryutil.NormalizeExtractedMemories(mems, share)...)
 	}
-
-	memories := memoryutil.NormalizeExtractedMemories(extracted, importMemoryMaxPerThread)
 
 	// Evaluate the thread's personality now, at rehydration time (not when it was imported or
 	// unarchived), so a personality assigned or re-assigned since is honoured. CreateMemory applies
@@ -601,7 +610,7 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 	}
 
 	stored, pinned := 0, 0
-	for _, mem := range memories {
+	for _, mem := range extracted {
 		embedding, err := a.memoryTool.CreateEmbedding(ctx, mem.Content)
 		if err != nil {
 			a.logger.Warn("imported memory extraction: embedding failed",
@@ -631,9 +640,22 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 	a.logger.Info("imported memory extraction complete",
 		zap.String("chat_id", chatID.String()),
 		zap.String("personality_id", personalityID.String()),
-		zap.Int("candidates", len(memories)),
+		zap.Int("candidates", len(extracted)),
 		zap.Int("stored", stored),
 		zap.Int("pinned_to_personality", pinned))
+}
+
+// seedMemoryChunks picks the chunks of a thread that memories are seeded from: all of them up to
+// importMemoryMaxChunks, else that many spread evenly from the first to the newest, in order.
+func seedMemoryChunks(chunks [][]models.ChatMessage) [][]models.ChatMessage {
+	if len(chunks) <= importMemoryMaxChunks {
+		return chunks
+	}
+	picked := make([][]models.ChatMessage, 0, importMemoryMaxChunks)
+	for i := range importMemoryMaxChunks {
+		picked = append(picked, chunks[i*(len(chunks)-1)/(importMemoryMaxChunks-1)])
+	}
+	return picked
 }
 
 // extractMemoriesFromTranscript runs one structured-JSON memory-extraction call over a plain
