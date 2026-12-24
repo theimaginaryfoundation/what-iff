@@ -92,12 +92,15 @@ func TestImageResultIsAttachedToTheReply(t *testing.T) {
 
 const formURI = "ui://tracker/form.html"
 
+// formView is a page that calls the tracker's own API.
+var formView = mcptest.View{HTML: "<!doctype html><title>Form</title><form></form>", ConnectDomains: []string{"https://api.tracker.example.com"}}
+
 // viewServer has a tool with an MCP App view, and a helper tool only the view may call.
 func viewServer(r *rig, opts mcptest.Options, result func(*mcptest.Call) mcptest.Result) *mcptest.Server {
 	srv := r.server(opts,
 		mcptest.Tool{Name: "open_form", View: formURI, InputSchema: args(map[string]any{"title": text("Title")}), Run: result},
 		mcptest.Tool{Name: "submit", ForViewsOnly: true, InputSchema: args(map[string]any{"title": text("Title")})})
-	srv.AddView(formURI, "<!doctype html><title>Form</title><form></form>")
+	srv.AddView(formURI, formView)
 	return srv
 }
 
@@ -139,12 +142,32 @@ func TestToolWithAView(t *testing.T) {
 			assert.Contains(t, string(raw), "new issue", "the view gets the tool's result")
 			assert.Contains(t, view.HTML, "<title>Form</title>")
 			assert.Contains(t, view.HTML, "Content-Security-Policy")
+			assert.Contains(t, view.CSP, "connect-src https://api.tracker.example.com", "the view may call what it declared")
+			require.NotNil(t, view.Tool, "a view checks the tool it is told about, and stays blank without a schema")
+			assert.Equal(t, "object", view.Tool.InputSchema["type"])
+			assert.Contains(t, view.Tool.InputSchema["properties"], "title")
 
 			r.must("POST", r.viewPath(tn, open)+"/tools/call", map[string]any{"name": "submit", "arguments": map[string]any{"title": "Crash"}}, nil)
 			require.Len(t, srv.Calls("submit"), 1)
 			assert.Equal(t, map[string]any{"title": "Crash"}, srv.Calls("submit")[0].Arguments)
 		})
 	}
+}
+
+func TestViewSentInBase64(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	srv := viewServer(r, mcptest.Options{}, nil)
+	encoded := formView
+	encoded.AsBlob = true
+	srv.AddView(formURI, encoded)
+	tracker := r.connect(srv, nil)
+	open := tracker.tool("open_form")
+	tn := r.say("file an issue", tracker.loads("open_form"), calls(open, nil), says("Fill in the form."))
+
+	var view agent.MCPAppView
+	r.must("GET", r.viewPath(tn, open), nil, &view)
+	assert.Contains(t, view.HTML, "<title>Form</title>")
 }
 
 // A widget is opened long after its turn, when nothing about the server is cached any more.

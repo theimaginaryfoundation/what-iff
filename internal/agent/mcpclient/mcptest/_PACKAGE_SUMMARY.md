@@ -11,7 +11,8 @@ It speaks Streamable HTTP over loopback and is strict, so a test fails on what a
 - `Options` sets how it behaves: JSON or event stream replies, protocol versions, sessions, paging, required headers, sign-in.
   `Server.Set` changes them while it runs.
 - `Tool` is one tool: its schema, hints, view, needed scope, and `Run`, which gets the `Call` and answers a `Result`.
-  A `Call` can send notifications, ask the person (`Elicit`), change the tool list, drop the connection, or wait to be cancelled.
+  A `Call` can send notifications, ask the person (`Elicit`), check the client is there (`Ping`), change the tool list, drop the connection, or wait to be cancelled.
+- `Server.AddView` serves a `View`, the page of an MCP App.
 - `Server.EndSessions` forgets every session, as a restart does; `Server.Intercept` answers a message in the server's place, for a fault no option covers.
 - `Server.Calls`, `Requests` and `CancelReasons` say what arrived; `Violations` lists the protocol mistakes the client made.
 - `NewAuthServer(t, AuthOptions)` is the sign-in server: metadata, dynamic registration, authorization with PKCE, and a token endpoint whose refresh tokens work once.

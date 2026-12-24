@@ -39,6 +39,9 @@ func TestTrackerFilesAnIssue(t *testing.T) {
 Run them with `go test ./internal/mcprig`, and with `MCPRIG_LOG=1` to see the app's log.
 When a connector breaks in a way the scenarios did not catch, teach the fake to refuse or do the same thing first, so the scenario fails, and then fix it.
 
+A green run does not prove that a real server or model vendor accepts what the app sends: the fakes refuse only what someone taught them to.
+[What the scenarios do not check](../internal/mcprig/_PACKAGE_SUMMARY.md#what-it-does-not-check) lists the known gaps, and the check below covers the server's side.
+
 ## Check the real connector
 
 The tests below exercise What Iff's in-process MCP client against a stateful connector.

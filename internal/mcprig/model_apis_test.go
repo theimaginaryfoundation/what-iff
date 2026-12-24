@@ -73,6 +73,20 @@ func unanswered(calls []string, results []shownResult) string {
 	return ""
 }
 
+// unasked returns the first of results that answers none of calls, or "".
+func unasked(calls []string, results []shownResult) string {
+	for _, r := range results {
+		if !slices.Contains(calls, r.CallID) {
+			return r.CallID
+		}
+	}
+	return ""
+}
+
+// halves splits a call's arguments the way a streamed answer brings them, in pieces that are not
+// JSON on their own.
+func halves(args string) (string, string) { return args[:len(args)/2], args[len(args)/2:] }
+
 // OpenAI Responses API.
 
 func readResponses(m *fakeModel, body map[string]any) (round, string) {
@@ -96,10 +110,8 @@ func readResponses(m *fakeModel, body map[string]any) (round, string) {
 	if id := unanswered(calls, rd.Results); id != "" {
 		return rd, "no tool output found for function call " + id
 	}
-	for _, r := range rd.Results {
-		if !slices.Contains(calls, r.CallID) {
-			return rd, "no tool call found for function call output with call_id " + r.CallID
-		}
+	if id := unasked(calls, rd.Results); id != "" {
+		return rd, "no tool call found for function call output with call_id " + id
 	}
 	return rd, ""
 }
@@ -169,6 +181,9 @@ func readClaude(_ *fakeModel, body map[string]any) (round, string) {
 		if id := unanswered(calls, results); id != "" {
 			return rd, fmt.Sprintf("messages.%d: tool_use ids were found without tool_result blocks immediately after: %s", i, id)
 		}
+		if id := unasked(calls, results); id != "" {
+			return rd, fmt.Sprintf("messages.%d: unexpected tool_use_id found in tool_result blocks: %s", i+1, id)
+		}
 		if i == last {
 			// The latest results, also when text for the model follows them.
 			rd.Results = results
@@ -196,15 +211,17 @@ func writeClaude(_ *fakeModel, w http.ResponseWriter, a answer, stream bool) {
 	msg["content"], msg["stop_reason"] = []any{}, nil
 	bodies := []map[string]any{{"type": "message_start", "message": msg}}
 	for i, block := range content {
-		start, delta := map[string]any{"type": "text", "text": ""}, map[string]any{"type": "text_delta", "text": block["text"]}
+		start, deltas := map[string]any{"type": "text", "text": ""}, []map[string]any{{"type": "text_delta", "text": block["text"]}}
 		if block["type"] == "tool_use" {
 			start = map[string]any{"type": "tool_use", "id": block["id"], "name": block["name"], "input": map[string]any{}}
-			delta = map[string]any{"type": "input_json_delta", "partial_json": string(block["input"].(json.RawMessage))}
+			head, tail := halves(string(block["input"].(json.RawMessage)))
+			deltas = []map[string]any{{"type": "input_json_delta", "partial_json": head}, {"type": "input_json_delta", "partial_json": tail}}
 		}
-		bodies = append(bodies,
-			map[string]any{"type": "content_block_start", "index": i, "content_block": start},
-			map[string]any{"type": "content_block_delta", "index": i, "delta": delta},
-			map[string]any{"type": "content_block_stop", "index": i})
+		bodies = append(bodies, map[string]any{"type": "content_block_start", "index": i, "content_block": start})
+		for _, delta := range deltas {
+			bodies = append(bodies, map[string]any{"type": "content_block_delta", "index": i, "delta": delta})
+		}
+		bodies = append(bodies, map[string]any{"type": "content_block_stop", "index": i})
 	}
 	events(w, true, append(bodies,
 		map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 7}},
@@ -252,6 +269,9 @@ func readChatCompletions(check func(map[string]any) string) func(*fakeModel, map
 				calls = append(calls, str(c["id"]))
 			}
 			if len(calls) == 0 {
+				if messages[i]["role"] == "tool" {
+					return rd, "messages with role tool must follow a message with tool_calls: " + str(messages[i]["tool_call_id"])
+				}
 				continue
 			}
 			var results []shownResult
@@ -261,10 +281,14 @@ func readChatCompletions(check func(map[string]any) string) func(*fakeModel, map
 			if id := unanswered(calls, results); id != "" {
 				return rd, "an assistant message with tool_calls must be followed by tool messages for each tool_call_id: " + id
 			}
+			if id := unasked(calls, results); id != "" {
+				return rd, "tool_call_id not found in the tool_calls before it: " + id
+			}
 			if !slices.ContainsFunc(messages[i+1:], func(m map[string]any) bool { return m["role"] == "assistant" }) {
 				// The latest results, also when text for the model follows them.
 				rd.Results = results
 			}
+			i += len(results)
 		}
 		return rd, ""
 	}
@@ -297,10 +321,19 @@ func writeChatCompletions(signed bool) func(*fakeModel, http.ResponseWriter, ans
 		chunk := func(choices []map[string]any, usage any) map[string]any {
 			return map[string]any{"id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": "model", "choices": choices, "usage": usage}
 		}
-		events(w, false,
-			chunk([]map[string]any{{"index": 0, "delta": msg, "finish_reason": nil}}, nil),
+		chunks := []map[string]any{chunk([]map[string]any{{"index": 0, "delta": msg, "finish_reason": nil}}, nil)}
+		if !signed {
+			// Google sends each call whole; the others send its arguments in pieces.
+			for i, c := range a.calls {
+				head, tail := halves(c.args)
+				calls[i]["function"] = map[string]any{"name": c.name, "arguments": head}
+				rest := []map[string]any{{"index": i, "function": map[string]any{"arguments": tail}}}
+				chunks = append(chunks, chunk([]map[string]any{{"index": 0, "delta": map[string]any{"tool_calls": rest}, "finish_reason": nil}}, nil))
+			}
+		}
+		events(w, false, append(chunks,
 			chunk([]map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": finish}}, nil),
-			chunk([]map[string]any{}, usage))
+			chunk([]map[string]any{}, usage))...)
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,10 @@ import (
 // when it works.
 const turnDeadline = 30 * time.Second
 
+// requestTimeout is the MCP client's timeout for a request that is not a tool call, as the server
+// sets it.
+const requestTimeout = 20 * time.Second
+
 // rig is one person with one chat, on the app's own routes, agent and datastore.
 type rig struct {
 	t      *testing.T
@@ -67,6 +72,12 @@ type rig struct {
 // newRig starts the app with a chat on one of v's models.
 func newRig(t *testing.T, v vendor) *rig {
 	t.Helper()
+	return newRigWithTimeout(t, v, requestTimeout)
+}
+
+// newRigWithTimeout is newRig with another request timeout for the MCP client.
+func newRigWithTimeout(t *testing.T, v vendor, mcpTimeout time.Duration) *rig {
+	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
 	client, ds := openDB(t)
 	t.Cleanup(stop)
@@ -80,7 +91,7 @@ func newRig(t *testing.T, v vendor) *rig {
 	}
 	// The connector client's guard refuses loopback, where the fakes listen. This is the opt-in the
 	// server uses for MCP_ALLOW_LOCALHOST_CONNECTIONS; private addresses stay refused.
-	mcpHTTP := netguard.NewHTTPClient(netguard.Control(true), 20*time.Second)
+	mcpHTTP := netguard.NewHTTPClient(netguard.Control(true), mcpTimeout)
 	r.agent = agent.NewAgent(ds, logger, &telemetry.Telemetry{Logger: logger}, files, agent.AgentConfig{
 		LifecycleContext: ctx,
 		HTTPClient:       r.model.client(),
@@ -343,8 +354,11 @@ func says(text string) step {
 }
 
 // calls makes one tool call.
-func calls(name string, args map[string]any) step {
-	return func(round) answer { return answer{calls: []modelCall{newCall(name, args)}} }
+func calls(name string, args map[string]any) step { return callsEach(newCall(name, args)) }
+
+// callsEach makes several tool calls in one answer.
+func callsEach(made ...modelCall) step {
+	return func(round) answer { return answer{calls: slices.Clone(made)} }
 }
 
 func newCall(name string, args map[string]any) modelCall {

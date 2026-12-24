@@ -36,6 +36,7 @@ func TestArgumentsArriveAsTheModelWroteThem(t *testing.T) {
 			fields, _ := tn.rounds[1].tool(tracker.tool("create"))
 			assert.NotEqual(t, false, object(object(fields.Schema["properties"])["fields"])["additionalProperties"],
 				"a free-form map stays open for the model")
+			assert.ElementsMatch(t, []string{"title", "body"}, fields.Schema["required"], "the model is told which arguments are required")
 		})
 	}
 }

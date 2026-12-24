@@ -20,6 +20,31 @@ func searchTool() mcptest.Tool {
 	}
 }
 
+// A model can make several calls in one answer, and a vendor refuses the next request when the
+// result of one of them is missing.
+func TestTwoCallsInOneAnswer(t *testing.T) {
+	t.Parallel()
+	for _, v := range vendors {
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, v)
+			srv := r.server(mcptest.Options{}, searchTool())
+			tracker := r.connect(srv, nil)
+			search := tracker.tool("search")
+
+			tn := r.say("look up both", tracker.loads("search"),
+				callsEach(newCall(search, map[string]any{"query": "bugs"}), newCall(search, map[string]any{"query": "ideas"})),
+				says("Found both."))
+
+			require.Len(t, tn.rounds[2].Results, 2)
+			assert.Equal(t, "found bugs", tn.rounds[2].Results[0].Text)
+			assert.Equal(t, "found ideas", tn.rounds[2].Results[1].Text)
+			assert.Len(t, srv.Calls("search"), 2)
+			assert.Len(t, tn.saved(search), 2)
+		})
+	}
+}
+
 // The whole path a connector's tool takes, through each vendor's API: sign in, load the tool, call
 // it, show the model the result, save it, and use the tool again in the next turn without loading it.
 func TestConnectorToolWorksThroughEveryVendor(t *testing.T) {

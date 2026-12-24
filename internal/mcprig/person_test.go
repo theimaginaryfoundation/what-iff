@@ -138,6 +138,11 @@ func TestConnectorThatComesWithASkill(t *testing.T) {
 			tn := r.finish(job)
 			require.Equal(t, models.JobStatusComplete, tn.job.Status, tn.job.Error)
 			assert.Equal(t, "found bugs", tn.shown(1).Text)
+
+			// The model still sees the tool in the chat's history and may try it.
+			next := r.say("and without it?", calls(tracker.tool("search"), map[string]any{"query": "ideas"}), says("I can't."))
+			assert.False(t, next.rounds[0].offers(tracker.tool("search")))
+			assert.Len(t, srv.Calls("search"), 1)
 		})
 	}
 }

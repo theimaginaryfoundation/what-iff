@@ -173,7 +173,7 @@ func TestViewSavedByAJobCanOnlyRead(t *testing.T) {
 	board := mcptest.Tool{Name: "board", View: formURI, AlwaysDeclareView: true, Annotations: mcptest.ReadOnly()}
 	refresh := mcptest.Tool{Name: "refresh", ForViewsOnly: true, Annotations: mcptest.ReadOnly()}
 	srv := r.server(mcptest.Options{}, board, refresh, mcptest.Tool{Name: "close", ForViewsOnly: true})
-	srv.AddView(formURI, "<!doctype html><title>Board</title>")
+	srv.AddView(formURI, mcptest.View{HTML: "<!doctype html><title>Board</title>"})
 	tracker := r.connect(srv, nil)
 	reply := r.runJob(nil, tracker.loads("board"), calls(tracker.tool("board"), nil), says("Reported."))
 	saved := turn{t: t, reply: *reply}.savedOne(tracker.tool("board"))

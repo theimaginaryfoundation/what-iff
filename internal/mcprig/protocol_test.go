@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,7 @@ func TestServersThatSpeakTheProtocolDifferently(t *testing.T) {
 	for name, opts := range map[string]mcptest.Options{
 		"JSON replies":          {},
 		"event stream replies":  {SSE: true},
+		"streamed with CR LF":   {SSE: true, CRLF: true},
 		"no sessions":           {Stateless: true},
 		"no sessions, streamed": {Stateless: true, SSE: true},
 		"version 2025-06-18":    {Versions: []string{mcptest.Version20250618}},
@@ -166,6 +168,43 @@ func TestDroppedConnectionIsNotRepeated(t *testing.T) {
 			assert.NotEmpty(t, tn.shown(1).Text, "the model is told the call failed")
 		})
 	}
+}
+
+// A tool may take longer than any other request is given: the MCP client's timeout is not for tool
+// calls.
+func TestToolThatTakesLongerThanTheRequestTimeout(t *testing.T) {
+	t.Parallel()
+	const timeout = 3 * time.Second
+	for name, opts := range map[string]mcptest.Options{"JSON reply": {}, "event stream reply": {SSE: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRigWithTimeout(t, claude, timeout)
+			srv := r.server(opts, mcptest.Tool{Name: "export", Run: func(*mcptest.Call) mcptest.Result {
+				time.Sleep(timeout + time.Second)
+				return mcptest.Text("exported")
+			}})
+			tracker := r.connect(srv, nil)
+
+			tn := r.say("export it all", tracker.loads("export"), calls(tracker.tool("export"), nil), says("Done."))
+
+			assert.Equal(t, "exported", tn.shown(1).Text)
+		})
+	}
+}
+
+// A server may check mid-call that the client is still there.
+func TestServerPingsDuringACall(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "export", Run: func(c *mcptest.Call) mcptest.Result {
+		c.Ping()
+		return mcptest.Text("exported")
+	}})
+	tracker := r.connect(srv, nil)
+
+	tn := r.say("export it all", tracker.loads("export"), calls(tracker.tool("export"), nil), says("Done."))
+
+	assert.Equal(t, "exported", tn.shown(1).Text)
 }
 
 func TestServerErrorIsShownToTheModelAndTheTurnGoesOn(t *testing.T) {

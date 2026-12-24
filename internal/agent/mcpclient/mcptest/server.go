@@ -10,7 +10,9 @@
 package mcptest
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +43,9 @@ const (
 	Path = "/mcp"
 )
 
+// askDeadline is how long a tool waits for the client to answer a request.
+const askDeadline = 30 * time.Second
+
 // Options is how the server behaves. The zero value is a server with sessions that answers in JSON
 // and needs no sign-in.
 type Options struct {
@@ -50,6 +55,9 @@ type Options struct {
 	// SSE answers requests with an event stream: an empty priming event, a log notification, then
 	// the response. Without it only a call that talks back to the client is streamed.
 	SSE bool
+	// CRLF ends the lines of an event stream with CR LF, as the Python servers do. Both that and a
+	// plain LF are allowed.
+	CRLF bool
 	// Stateless gives out no session ids.
 	Stateless bool
 	// PageSize splits tools/list into pages. Zero sends one page.
@@ -85,6 +93,15 @@ type Tool struct {
 	Scope string
 	// Run answers a call whose arguments fit the schema. Nil answers "ok".
 	Run func(*Call) Result
+}
+
+// View is the page a ui:// resource serves.
+type View struct {
+	HTML string
+	// ConnectDomains are the origins the view declares it calls.
+	ConnectDomains []string
+	// AsBlob sends the page in base64, as a server may.
+	AsBlob bool
 }
 
 // ReadOnly is the annotation of a tool that changes nothing.
@@ -136,7 +153,7 @@ type Server struct {
 	mu         sync.Mutex
 	opts       Options
 	tools      []Tool
-	views      map[string]string
+	views      map[string]View
 	sessions   map[string]*session
 	calls      []ReceivedCall
 	requests   map[string]int
@@ -168,7 +185,7 @@ func NewServer(t testing.TB, opts Options, tools ...Tool) *Server {
 	t.Helper()
 	s := &Server{
 		t: t, opts: opts, tools: tools,
-		views: map[string]string{}, sessions: map[string]*session{}, requests: map[string]int{},
+		views: map[string]View{}, sessions: map[string]*session{}, requests: map[string]int{},
 		cancelled: map[string]string{}, inFlight: map[string]*Call{},
 	}
 	mux := http.NewServeMux()
@@ -203,11 +220,11 @@ func (s *Server) SetTools(tools ...Tool) {
 	s.tools = tools
 }
 
-// AddView serves html as the ui:// resource uri.
-func (s *Server) AddView(uri, html string) {
+// AddView serves view as the ui:// resource uri.
+func (s *Server) AddView(uri string, view View) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.views[uri] = html
+	s.views[uri] = view
 }
 
 // Intercept lets handle answer a request instead of the server; it returns whether it did. It sees
@@ -297,6 +314,9 @@ func (o Options) versions() []string {
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	opts := s.options()
+	if opts.CRLF {
+		w = crlfWriter{w}
+	}
 	if r.Method != http.MethodPost {
 		// The server offers no stream of its own (GET) and does not let clients end sessions
 		// (DELETE); the spec has it answer 405 to both.
@@ -581,15 +601,22 @@ func (s *Server) readResource(w http.ResponseWriter, msg Message, opts Options) 
 	}
 	_ = json.Unmarshal(msg.Params, &params)
 	s.mu.Lock()
-	html, ok := s.views[params.URI]
+	view, ok := s.views[params.URI]
 	s.mu.Unlock()
 	if !ok {
 		s.reply(w, msg, opts, nil, &RPCError{Code: -32002, Message: "resource not found"})
 		return
 	}
-	s.reply(w, msg, opts, map[string]any{"contents": []map[string]any{{
-		"uri": params.URI, "mimeType": "text/html;profile=mcp-app", "text": html,
-	}}}, nil)
+	content := map[string]any{"uri": params.URI, "mimeType": "text/html;profile=mcp-app"}
+	if view.AsBlob {
+		content["blob"] = base64.StdEncoding.EncodeToString([]byte(view.HTML))
+	} else {
+		content["text"] = view.HTML
+	}
+	if view.ConnectDomains != nil {
+		content["_meta"] = map[string]any{"ui": map[string]any{"csp": map[string]any{"connectDomains": view.ConnectDomains}}}
+	}
+	s.reply(w, msg, opts, map[string]any{"contents": []map[string]any{content}}, nil)
 }
 
 func (s *Server) callTool(w http.ResponseWriter, r *http.Request, msg Message, sess *session, opts Options, token *token) {
@@ -713,6 +740,19 @@ func writeEvent(w http.ResponseWriter, body any) {
 	_ = http.NewResponseController(w).Flush()
 }
 
+// crlfWriter ends the lines of an event stream with CR LF.
+type crlfWriter struct{ http.ResponseWriter }
+
+func (w crlfWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w crlfWriter) Write(p []byte) (int, error) {
+	if w.Header().Get("Content-Type") != "text/event-stream" {
+		return w.ResponseWriter.Write(p)
+	}
+	_, err := w.ResponseWriter.Write(bytes.ReplaceAll(p, []byte("\n"), []byte("\r\n")))
+	return len(p), err
+}
+
 // Call is a tool call while the tool runs. Its methods talk to the client that made it.
 type Call struct {
 	Arguments map[string]any
@@ -783,26 +823,36 @@ func (c *Call) Elicit(message string, schema map[string]any) Answer {
 		c.s.t.Errorf("mcptest: a tool elicited from a client that did not claim elicitation")
 		return Answer{Action: "cancel"}
 	}
+	out := Answer{Action: "cancel"}
+	c.ask("elicitation/create", map[string]any{"mode": "form", "message": message, "requestedSchema": schema}, &out)
+	return out
+}
+
+// Ping asks the client whether it is still there and waits for the answer. A server that gets none
+// may take the client for gone and give up on the call.
+func (c *Call) Ping() {
+	c.ask("ping", map[string]any{}, &struct{}{})
+}
+
+// ask sends the client a request on the call's stream and decodes its answer into result, which is
+// left alone when the call ends first. A client that does not answer, or answers with an error,
+// fails the test.
+func (c *Call) ask(method string, params, result any) {
 	c.openStream()
-	id, _ := json.Marshal("elicit-" + uuid.NewString())
+	id, _ := json.Marshal("ask-" + uuid.NewString())
 	ch := make(chan Message, 1)
 	c.s.mu.Lock()
 	c.asked[string(id)] = ch
 	c.s.mu.Unlock()
-	writeEvent(c.w, map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "elicitation/create",
-		"params": map[string]any{"mode": "form", "message": message, "requestedSchema": schema}})
+	writeEvent(c.w, map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": method, "params": params})
 	select {
 	case msg := <-ch:
-		var out Answer
-		if err := json.Unmarshal(msg.Result, &out); err != nil {
-			c.s.t.Errorf("mcptest: the client's elicitation answer is not a result: %s%s", msg.Result, msg.Error)
+		if err := json.Unmarshal(msg.Result, result); err != nil {
+			c.s.t.Errorf("mcptest: the client's answer to %s is not a result: %s%s", method, msg.Result, msg.Error)
 		}
-		return out
 	case <-c.ctx.Done():
-		return Answer{Action: "cancel"}
-	case <-time.After(30 * time.Second):
-		c.s.t.Errorf("mcptest: the client never answered the elicitation")
-		return Answer{Action: "cancel"}
+	case <-time.After(askDeadline):
+		c.s.t.Errorf("mcptest: the client never answered %s", method)
 	}
 }
 
