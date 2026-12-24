@@ -829,6 +829,9 @@ func (s *Server) recordHTTP(ctx context.Context, method, route string, status in
 func connectionEndpoint(r *providerconnections.Resolver) func(ctx context.Context, userID, connectionID uuid.UUID) (agent.ConnectionEndpoint, error) {
 	return func(ctx context.Context, userID, connectionID uuid.UUID) (agent.ConnectionEndpoint, error) {
 		ep, err := r.Endpoint(ctx, userID, connectionID)
+		if errors.Is(err, providerconnections.ErrRead) {
+			return agent.ConnectionEndpoint{}, fmt.Errorf("%w: %w", agent.ErrConnectionUnread, err)
+		}
 		if err != nil {
 			return agent.ConnectionEndpoint{}, err
 		}

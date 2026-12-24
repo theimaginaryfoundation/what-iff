@@ -17,6 +17,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A model without tool support runs its chat turns with tools off.
   A chat with no usable model runs on the account's default, then the deployment's (`fallbackModel`); with neither, as for an account that has not enabled a model on an install without a catalog, the turn fails with `ErrNoModelSelected` (code `no_model_selected`).
   `resolveModelByReference` (sub-agent, agent-job and mode model choices) finds the account's own connection models when given `UserID`, and never another account's, by name or by ID.
+  `run_subagent`, `create_agent_job`, `update_agent_job` and `change_mode` report its error through `modelReferenceMessage`: not found or ambiguous as it says, and a failed read as "try again".
 - **Failure text:** a failed chat turn (`job.error`, the user message's `last_error_message`), a failed personality media job and a failed background agent-job prompt record `providerkeys.FailureText(err)`: a plain statement for a missing provider key, the error text otherwise.
   With it they record `failureCode(err)`, a stable code when the failure has one (`provider_not_configured`, `quota_exceeded`): on the job as `error_code` and on the user message as `last_error_code`, so clients branch on the code, not the text.
 - **Context:** History, carry-over after checkpoints, token budgeting, memories (including **rehydrated** `ChatMessage.additional_context` from prior user turns plus this turn’s prefetch), attachments, personality files, MCP tools, timezone-aware user lines (`[sys:Mon 2006-01-02 15:04:05 -07:00]` via `formatUserMessageWithTime` / `agentMessageTimestampLayout` — weekday + local wall time + offset, not ISO-8601).
@@ -56,6 +57,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   **Logging:** a failure the server reported itself (`*mcpclient.ToolReportedError`) is logged at Warn as `mcp tool reported a failure` with metadata only (tool name/id, round, chat and user ids, input and error sizes); never its text or input, which can hold personal data (the text is still stored on the tool call's `ToolError`).
   Every other tool failure keeps the `tool call failed` Error log (`logToolFailure` in `agentloop.go`).
   `unload_tools` is not scope-gated so stale state can still be cleared.
+  It takes full names or connector-local ones (`loadedToolNamed`); without `mcp_server_id`, a local name loaded from two connectors is reported rather than guessed at.
 - **Agent prompts (ADR 0x042, `agent_prompt.go`):** a turn that needs the person writes an `agent_prompt` row, shows it on the job's progress (`ChatTurnProgress.Prompt`) and waits (`awaitPrompt`: polls the row, woken at once by `AnswerPrompt` on the same instance), up to `AGENT_PROMPT_TIMEOUT` (10m).
   Only an interactive web turn has a `promptJob` (`interactivePromptJob`); elsewhere nobody can answer.
   In a relay thread that means a turn sent from the app (`metering.TurnSourceApp`), not one the relay started.
@@ -98,6 +100,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   The tools it leaves out are kept on the turn (`chatContext.withheldMCPTools`) with the setting's refusal, so `dispatchToolUse` answers a call to one with that reason, not "not available".
   `load_tools` on an unattended turn holds the same tools back (`withheld` in its result) and says why, instead of reporting them loaded.
   A tool list cut at a cap leaves the connector active with a status reason saying how many tools are offered (`cutToolListReason`).
+  A connector that answers is healthy even with no tools; a health write that fails is logged.
 - **MCP Apps (`mcp_apps.go`):** an MCP tool with a `ui://` view saves `ToolCall.App` (connector, resource, tool name, raw result); `MCPAppView` and `CallMCPAppTool` serve the chat's view endpoints, re-checking the account's connector each time.
   The app is saved on an errored call too: a server can hand a write to a form and mark that result `isError` so the model stops (GitHub does).
   A turn that opened one may end without text (`openedMCPApp`, applied on every provider path by `assertTurnAnswered`).
@@ -108,7 +111,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A chat turn registers them all with its adapter (`turnFunctionToolSpecs`), and before every round `handleAgentLoop` calls the adapter's `provider.ToolScoper.ScopeTools` with `chatContext.loadedToolFilter`, so a tool loaded by `load_tools` is sent from the next round of the same turn and an unloaded one costs no tokens.
   The built-in tools a turn can load are listed by name and one-line summary in the developer context (`loadableToolsDeveloperContext`); dispatch refuses an unloaded one with a pointer to `load_tools`.
   `load_tools`/`unload_tools` without `mcp_server_id` act on built-in tools (unload by name also finds MCP tools on any connector); their loaded set is the chat's built-in row in `ChatMCPToolState`.
-  Sub-agent loops are not load-gated: `loadedToolFilter` is nil there, so their skills' MCP tools are all sent.
+  Sub-agent loops are not load-gated: `loadedToolFilter` is nil there, so their skills' MCP tools are all sent, and `subagentToolContext` counts each as loaded so dispatch runs it.
 - **Checkpoint tool unload (`checkpoint_tool_unload.go`, #304):** after a checkpoint persists its summary, `unloadToolsUnusedInSegment` unloads every loaded tool (MCP or built-in) that no message since the previous checkpoint's window start called (`ChatToolNamesUsedSince` + `RetainChatLoadedTools`), so unused tool definitions are not carried into the next segment.
   It runs inside the turn, under the chat's turn gate, so no later turn can load a tool mid-prune; the model reloads what it needs with `load_tools`.
 - **The user's name in context (`context_user_name_seam.go`):** the first-message line "The user's name is …" uses `contextUserName`, which asks `contextUserNameForUser` (a private seam, nil here) and falls back to the username.
@@ -206,7 +209,9 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   The worker reads only the final round (`speechtext.Spoken` from the message's `final_round_offset`) and resumes from the text its segments read (`speechtext.Remaining`); segments the reply no longer starts with are withdrawn and read again.
   It synthesises segments in order, checking the meter before each (`speech_synthesis`, no tier) and recording each, and stores each in the file store under the account's prefix, the worker's token in the key.
   `resolveVoice` checks the voice model the way setting it did (`CheckUserCanUseModelOfKind`), at every use.
+  It answers `ErrVoiceUnavailable` only for a voice that can't be used; a read that failed (`ErrConnectionUnread` for the connection's) is returned as it is, and `resumeSpeechTrack` then leaves the track open for the next poll instead of failing it.
   `PreviewVoice` reads up to 300 characters in a voice not yet saved, billed and not stored; `SweepSpeech` deletes, hourly, tracks unplayed for 30 days, whose message is gone, or that a turn never tied to a reply within a day: each row only while still sweepable (`SweepSpeechTrack`), then its files.
+  A sweep goes on batch by batch until one is short or deletes nothing, with a cap on the batches.
 - **Autoplay and live speech (`speech_live.go`, ADR 0x052 §8–§9):** `generateAssistantForMessage` asks `beginTurnSpeech` whether the chat reads replies aloud as they arrive (the chat's `voice_autoplay`, else the personality's) and, when the voice can be used, makes the reply's track at the start, pending, and puts it on the job (`speech_track_id`).
   Nothing is synthesised until a client claims the track (`ClaimSpeech`, atomic; a day-old one is skipped).
   Claimed during the turn, the track follows the draft buffer (`liveText`): a round is held until it has 200 characters or ends without a tool call, then its complete sentences are read as they arrive (`speechtext.NextSpeakable`), from settled text only (`speechtext.Settled`: markup still open on the line being written is held back); a read round that ends in a tool call after all is withdrawn, audio deleted.
@@ -507,7 +512,10 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   The target model's provider and `tool_support`/`vision_support` come from its models-table row (the seed list as a fallback, for names without a row), the same data chat turns gate on.
   Routing: Anthropic/z.ai via the Messages API (`ZAIProvider` for GLM), Gemini/Mistral/DeepSeek/Qwen/Xiaomi via the shared Chat Completions helpers (`runSubagentChatCompletions`: `buildOpenAIChatCompletionsParams`, `openAIChatCompletionFunctionTools`, `openAIChatCompletionsAdapter`), everything else via OpenAI Responses.
   Only the requested skills' MCP tools are exposed; if the model is not `tool_support` and skills would add tools, the call fails with a specific error rather than dropping or force-sending them.
+  A sub-agent always counts as unattended, even one an attended turn starts, so a connector's `unattended_writes` setting limits which of those tools it is offered and may run.
   Missing API keys and provider API errors are surfaced verbatim (provider-labelled) in the tool result.
+  A z.ai sub-agent bounds GLM's reasoning and retries a reply cut off before any text, as a chat turn does.
+  A sub-agent that finishes with no text is an error (`errSubagentNoAnswer`), and its calls are metered.
 - **Metering boundary:** The agent gates each billable turn through
   `metering.Meter.Check` and returns its opaque `Decision` to `Record` after
   completion. It owns neither quota math nor billing behavior: a private
@@ -533,11 +541,12 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A sandboxed chat's checkpoint merges only memories that chat created (`sandboxedCompactionLiveMemories`, then `datastore.WithChatMemoriesOnly` on the fold and link writes, which also forces Chat scope), so it cannot fold, rewrite or retire the owner's memories.
   `contextInputs` records `context_scope` in the X-ray manifest.
   `run_subagent` (default off in a sandbox) refuses another `personality_id` and any `skill_ids` there, and its tool loop runs under a chat carrying the parent's scope.
-  Outside a sandbox it drops `skill_ids` naming a `disable_model_invocation` skill unless that skill is already active this turn (`subagentInvocableSkills`).
+  Outside a sandbox it refuses a call whose `skill_ids` name a `disable_model_invocation` skill, unless that skill is already active this turn (`subagentInvocableSkills`).
+  `run_subagent`, `create_agent_job` and `update_agent_job` resolve `skill_ids` through `skillsByRef`: ids, or slugs from the turn's skills index; one that names no skill, or a failed read, fails the call before any model runs or job is written.
   `create_agent_job` and `update_agent_job` are neither offered nor accepted in a sandboxed chat (the job would run in a chat that is not sandboxed).
   Both take a `thread_id` (`resolveJobThread`): `"current"`, the id of one of the owner's conversations that is not sandboxed, or `"new"` for a dedicated thread made on the next run.
   `update_agent_job` is a patch (only the fields passed change: title, prompt, schedule, model, thread, skills, active/paused, parameters, parameter values, follow_user_timezone); every argument is checked before anything is written, and the result shows the job as it now stands.
-  Both tools refuse a skill id that is not one of the user's (`resolveJobSkills`), so a job is never made or left without a skill it was asked to have; a skill that then can't be attached to a new job is reported in `skills_not_attached`.
+  A skill that can't be attached to a new job is reported in `skills_not_attached`.
   Both job tools take job parameters (ADR 0x044, `agentjob_params_tool.go`): `parameters` (definitions; replaces them on update) and `parameter_values` as a list of `{name, value | items}`, since strict tool schemas can't describe a name-keyed object.
   On update, values merge over the stored ones and an empty one clears it; the prompt, definitions and values are written in one `UpdateAgentJobParameters` call.
   A result for a job still missing values carries `missing_parameters` and a note asking the model to get them from the user.
@@ -578,6 +587,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Replaying the call-turn text as it was made a later turn read "the reply you are writing now will be posted" as applying to its own reply (#389); building the note from the input also fixes results stored before the rewording.
 - **Approval of relay posts (`relay_post_approval.go`, ADR 0x025):** the three `post_to_*` tools are approval-required tools with one shared prepare (`prepareRelayPost`, over `relayPostTools`).
   A call asks only when it targets another thread's channel whose bound thread is sandboxed, or cannot be read, and the binding's `post_without_asking` is off (`relayPostNeedsApproval`); any other call is pre-approved, so it runs unattended too.
+  Channels that could not be read are logged and reported as `errChannelsUnread` ("try again"), never as having no channels.
   Where nobody can approve, the refusal names the channel and the switch (`pendingApproval.unavailable`).
   Approving re-resolves the channel and refuses if its binding or thread changed meanwhile.
   `AvailableToolsForChat` adds these tools to the Tools tab's list where the chat's persona has a channel.
@@ -591,7 +601,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `agentloop_test.go` — tool loop and adapter append behavior.
 - `turn_settings_test.go` — turn-setting resolution (job → mode → thread, effort mapped to the model, the local-backend downgrade), the thread's active mode for ephemeral runs, and the metering helpers.
 - `connection_models_test.go` — over in-memory SQLite: an account's connection models found by name and ID, another account's never (mutation-checked); sub-agents on an OpenAI-compatible connection sending its key, or none, and never the deployment's environment key, and on an Anthropic-compatible one going through the Messages API; turned-off and foreign models refused; a job's model resolved, turned off, gone, or a retired catalog model; and a chat without a model running on the account's default, or on nothing when there is none.
-- `subagent_effort_test.go` — sub-agents inheriting the turn's effort on Qwen, Anthropic and z.ai, and sending nothing without one.
+- `subagent_effort_test.go` — sub-agents inheriting the turn's effort on Qwen, Anthropic and z.ai, and without one sending nothing, except GLM's fixed effort.
 - `advanced_loop_test.go` — the Advanced loop on the scripted mock adapter: one-step answers, plan-driven continuation, the inner cap ending a step, the stall guard, step and quota limits, compaction into a fresh adapter and the growth/window rule, the structured run record, per-step metering and drafts, the limit summary, the carried-over plan, the transcript's per-call discard, usage reporting, and `runGeneration`'s Advanced wiring.
 - `job_telemetry_test.go` — job outcome mapping (success, quota, cancelled, timeout, failed, panic), media job tracking, bounded tool labels, quota rejections and turn stage labels.
 - `context_rebuild_test.go` — model switch / async job input shapes; persisted additional context from history.
@@ -621,7 +631,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   They verify the tool-call error records used for persistence and error text serialized for OpenAI and Claude, including Claude's `is_error` flag.
 - `processtoolcall_test.go` — catalog-derived tool list and dispatch handler registration (including `list` and `run_subagent`).
 - `subagent_tools_test.go` — minimal subagent context composition and argument validation behavior.
-- `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics.
+- `subagent_mcp_test.go` — a skill's connector tool called by a sub-agent reaching the connector on each request shape (Messages, Responses, Chat Completions), and a read-only-when-unattended connector neither offering nor running its other tools there.
+- `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics, the z.ai retry of a cut-off reply, and an empty answer failing on every request shape.
 - `testsupport_test.go` — shared datastore and agent constructors for unit tests.
 - `rituals_test.go`, `retired_rituals_test.go` — ritual helpers and the retired system-ritual ID.
 - `tools_test.go` — native web-search registration and logical-toggle coverage.

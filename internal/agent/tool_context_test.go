@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -160,6 +161,17 @@ func TestSelectPersistedToolResults_TruncatesLargeOutput(t *testing.T) {
 	got := selectPersistedToolResults(turns)
 	require.Len(t, got, 1)
 	require.Contains(t, got[0], toolResultTruncatedNote)
+}
+
+func TestSelectPersistedToolResults_CutsBetweenCharacters(t *testing.T) {
+	t.Parallel()
+	got := selectPersistedToolResults([]*models.ChatMessage{assistantWithTools(&models.ToolCall{
+		ToolName:   tools.RecallToolSpec.Name,
+		ToolOutput: strings.Repeat("界", maxToolResultChars),
+	})})
+	require.Len(t, got, 1)
+	require.Contains(t, got[0], toolResultTruncatedNote)
+	require.True(t, utf8.ValidString(got[0]))
 }
 
 func TestBuildAttachmentContextHint_ImagesAndDocs(t *testing.T) {

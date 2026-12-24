@@ -443,6 +443,9 @@ func (d *Datastore) ListFileAttachments(ctx context.Context, userID uuid.UUID, p
 		query = query.Where(entfileattachment.Or(predicates...))
 	}
 
+	if filters.ExactName != nil {
+		query = query.Where(entfileattachment.NameEqualFold(*filters.ExactName))
+	}
 	if filters.FileType != nil && *filters.FileType != "" {
 		query = query.Where(entfileattachment.FileTypeContainsFold(*filters.FileType))
 	}

@@ -76,6 +76,30 @@ func TestParseTimeScope(t *testing.T) {
 		}
 	})
 
+	at := func(s string) time.Time {
+		d, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, tc := range []struct{ name, scope, min, max string }{
+		{"between includes its last day", "between 2025-06-02 and 2025-06-06", "2025-06-02T00:00:00Z", "2025-06-06T23:59:59.999999Z"},
+		{"one day", "between 2025-06-05 and 2025-06-05", "2025-06-05T00:00:00Z", "2025-06-05T23:59:59.999999Z"},
+		{"the later day is the last, whichever comes first", "between 2025/06/06 and 2025/06/02", "2025-06-02T00:00:00Z", "2025-06-06T23:59:59.999999Z"},
+		{"a time is used as given", "between 2025-06-05 and 2025-06-05T12:00:00", "2025-06-05T00:00:00Z", "2025-06-05T12:00:00Z"},
+		{"a plain last day is whole after a time on that day", "between 2025-06-05T10:00:00 and 2025-06-05", "2025-06-05T10:00:00Z", "2025-06-05T23:59:59.999999Z"},
+		{"a time and an earlier plain day are put in order", "between 2025-06-05T10:00:00 and 2025-06-04", "2025-06-04T00:00:00Z", "2025-06-05T10:00:00Z"},
+		{"so is midnight", "between 2025-06-04 and 2025-06-05T00:00:00Z", "2025-06-04T00:00:00Z", "2025-06-05T00:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, err := parseTimeScope(tc.scope, now)
+			if err != nil || w.Min == nil || w.Max == nil || !w.Min.Equal(at(tc.min)) || !w.Max.Equal(at(tc.max)) {
+				t.Fatalf("got %v to %v, err=%v", w.Min, w.Max, err)
+			}
+		})
+	}
+
 	t.Run("bare date treated as after", func(t *testing.T) {
 		w, err := parseTimeScope("2025-06-01", now)
 		if err != nil || w.Min == nil {
@@ -212,16 +236,24 @@ func (s recallImageStore) DownloadFile(context.Context, string) ([]byte, error) 
 }
 func (s recallImageStore) DeleteFile(context.Context, string) error { return nil }
 
-func (f *fakeRecallStore) GetRelatedMemories(_ context.Context, _, chatID uuid.UUID, _ []float32, _ uuid.UUID, sandboxed bool) ([]*models.Memory, error) {
+// inRelatedMemoryFilter mirrors the store's SQL for filter.
+func inRelatedMemoryFilter(m *models.Memory, filter models.RelatedMemoryFilter) bool {
+	return (filter.OnlyChatID == uuid.Nil || m.ChatID == filter.OnlyChatID) &&
+		withinWindow(m.CreatedAt, timeWindow{Min: filter.MinDate, Max: filter.MaxDate})
+}
+
+func (f *fakeRecallStore) GetRelatedMemories(_ context.Context, _, chatID uuid.UUID, _ []float32, _ uuid.UUID, sandboxed bool, filter models.RelatedMemoryFilter) ([]*models.Memory, error) {
 	f.lastRelatedSandboxed = sandboxed
 	out := make([]*models.Memory, 0, len(f.relatedMemories))
 	for _, m := range f.relatedMemories { // mirror the SQL scope the real store applies
 		if sandboxed && !(memoryScopeOf(m) == MemoryScopeChat && m.ChatID == chatID) {
 			continue
 		}
-		out = append(out, m)
+		if inRelatedMemoryFilter(m, filter) {
+			out = append(out, m)
+		}
 	}
-	return out, nil
+	return out[:min(len(out), 5)], nil // the real store's limit
 }
 func (f *fakeRecallStore) ListFileAttachmentsInChatScope(_ context.Context, _, chatID uuid.UUID, personalityID *uuid.UUID, _ int) ([]*models.FileAttachment, error) {
 	f.scopeCalls++
@@ -261,12 +293,14 @@ func (f *fakeRecallStore) GetRelatedFileChunks(_ context.Context, _ uuid.UUID, p
 func (f *fakeRecallStore) ListFileChunksForAttachment(_ context.Context, _ uuid.UUID, _ int) ([]datastore.FileChunkResult, error) {
 	return f.chunksForAtt, nil
 }
-func (f *fakeRecallStore) ListFileAttachments(_ context.Context, _ uuid.UUID, _, _ int, _ models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
+func (f *fakeRecallStore) ListFileAttachments(_ context.Context, _ uuid.UUID, _, pageSize int, filters models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
 	results := make([]any, 0, len(f.fileList))
 	for _, fa := range f.fileList {
-		results = append(results, fa)
+		if filters.ExactName == nil || strings.EqualFold(fa.Name, *filters.ExactName) {
+			results = append(results, fa)
+		}
 	}
-	return &models.PaginatedResponse{Results: results}, nil
+	return &models.PaginatedResponse{Results: results[:min(len(results), pageSize)]}, nil
 }
 func (f *fakeRecallStore) GetFileAttachment(_ context.Context, _, id uuid.UUID) (*models.FileAttachment, error) {
 	if fa, ok := f.fileByID[id]; ok {
@@ -360,17 +394,16 @@ func (f *fakeRecallStore) GetChatSummaryMemory(_ context.Context, _, chatID uuid
 	}
 	return nil, nil
 }
-func (f *fakeRecallStore) GetRelatedSummaryMemories(_ context.Context, _ uuid.UUID, _ []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error) {
+func (f *fakeRecallStore) GetRelatedSummaryMemories(_ context.Context, _ uuid.UUID, _ []float32, limit int, filter models.RelatedMemoryFilter) ([]*models.Memory, error) {
 	f.lastSummaryLimit = limit
-	f.lastSummaryOnlyChat = onlyChatID
+	f.lastSummaryOnlyChat = filter.OnlyChatID
 	out := make([]*models.Memory, 0, len(f.relatedSummaries))
 	for _, m := range f.relatedSummaries { // mirror the SQL scope the real store applies
-		if onlyChatID != uuid.Nil && m.ChatID != onlyChatID {
-			continue
+		if inRelatedMemoryFilter(m, filter) {
+			out = append(out, m)
 		}
-		out = append(out, m)
 	}
-	return out, nil
+	return out[:min(len(out), limit)], nil
 }
 func (f *fakeRecallStore) ListMemoryMergeEvents(_ context.Context, _ uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error) {
 	f.lastMergePageNum = pageNum
@@ -582,6 +615,44 @@ func TestRecallCurrentConversationScopesFilesAndMemories(t *testing.T) {
 	if store.lastFilePID != nil {
 		t.Fatalf("expected nil personalityID for current-conversation file scope, got %v", store.lastFilePID)
 	}
+	// Summaries too, named as the source or as part of the default one.
+	store.relatedSummaries = []*models.Memory{
+		{ID: uuid.New(), ChatID: uuid.New(), Content: "another conversation", CreatedAt: now},
+		{ID: uuid.New(), ChatID: chat.ID, Content: "this conversation so far", CreatedAt: now},
+	}
+	for _, source := range []string{`"source_type":"summaries",`, ""} {
+		out, _, _, _ = rt.Recall(context.Background(), chat, []byte(`{"mode":"search","query":"x",`+source+`"current_conversation":true}`))
+		if strings.Contains(out, "another conversation") || !strings.Contains(out, "this conversation so far") {
+			t.Fatalf("expected only this conversation's summary, got %s", out)
+		}
+	}
+}
+
+// The searches return only the closest few, so the scope must reach them: closer matches outside it
+// would otherwise take every place.
+func TestRecallScopesApplyBeforeTheSearchLimit(t *testing.T) {
+	chat := recallTestChat()
+	now := time.Now()
+	store := &fakeRecallStore{}
+	add := func(chatID uuid.UUID, content string, created time.Time) {
+		m := &models.Memory{ID: uuid.New(), ChatID: chatID, Content: content, CreatedAt: created}
+		store.relatedMemories = append(store.relatedMemories, m)
+		store.relatedSummaries = append(store.relatedSummaries, m)
+	}
+	for range 6 {
+		add(uuid.New(), "older and closer", now.AddDate(0, -2, 0))
+	}
+	add(chat.ID, "the one asked about", now)
+	rt := newTestRecallTool(store)
+
+	for _, source := range []string{"memories", "summaries"} {
+		for _, scope := range []string{`"time_scope":"last 7 days"`, `"current_conversation":true`} {
+			out, _, _, _ := rt.Recall(context.Background(), chat, []byte(`{"mode":"search","query":"x","source_type":"`+source+`",`+scope+`}`))
+			if !strings.Contains(out, "the one asked about") || strings.Contains(out, "older and closer") {
+				t.Errorf("%s with %s: got %s", source, scope, out)
+			}
+		}
+	}
 }
 
 func TestRecallInvestigateNoDistillerFallsBack(t *testing.T) {
@@ -648,6 +719,20 @@ func TestRecallFetchByFilenameExactVsFuzzy(t *testing.T) {
 	res = decodeRecall(t, out)
 	if len(res.Chunks) != 1 || res.Chunks[0].Name != exact.Name {
 		t.Fatalf("expected exact file chunks, got %+v", res)
+	}
+}
+
+// The fuzzy search also matches parts of names, so newer look-alikes can fill its page ahead of the
+// file itself.
+func TestRecallFetchByFilenameFindsTheFileBehindLookAlikes(t *testing.T) {
+	store := &fakeRecallStore{chunksForAtt: []datastore.FileChunkResult{{FileName: "notes.md", Content: "body"}}}
+	for i := range 10 {
+		store.fileList = append(store.fileList, &models.FileAttachment{ID: uuid.New(), Name: fmt.Sprintf("meeting-%d-notes.md", i)})
+	}
+	store.fileList = append(store.fileList, &models.FileAttachment{ID: uuid.New(), Name: "Notes.md", ChunkStatus: "chunked"})
+	out, _, _, _ := newTestRecallTool(store).Recall(context.Background(), recallTestChat(), []byte(`{"mode":"fetch","target":"notes.md"}`))
+	if res := decodeRecall(t, out); len(res.Chunks) != 1 {
+		t.Fatalf("expected the file itself, got %s", out)
 	}
 }
 

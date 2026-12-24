@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 const personalityPortraitImageInstructions = `Render as a single square portrait image: one character, head and shoulders, centered composition, readable face, consistent lighting and style with the description. No text, no grid, no collage, no multiple panels.`
@@ -49,10 +50,7 @@ func (a *Agent) GeneratePersonalityPortraitImage(ctx context.Context, userID uui
 		styleInstructions += "\n\nArt style: " + imageStyle
 	}
 
-	fullPrompt := strings.TrimSpace(likeness) + "\n\n" + styleInstructions
-	if len(fullPrompt) > 16000 {
-		fullPrompt = fullPrompt[:16000]
-	}
+	fullPrompt := utils.TruncateBytes(strings.TrimSpace(likeness)+"\n\n"+styleInstructions, 16000)
 
 	b64PNG, err := a.OpenAIProvider.GenerateImagePNGBase64WithQuality(ctx, fullPrompt, provider.ImageQualityMedium)
 	if err != nil {

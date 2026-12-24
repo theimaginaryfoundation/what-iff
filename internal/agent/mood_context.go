@@ -456,12 +456,15 @@ func (a *Agent) changeMoodTool(ctx context.Context, chatCtx *chatContext, args [
 			// A model the account can't use (an experimental one it hasn't opted into) is as good as
 			// not found: the mode still changes, on the chat's current model.
 			err = a.ds.CheckUserCanUseModel(ctx, chat.UserID, m.ID)
+			if errors.Is(err, datastore.ErrModelNotFound) || errors.Is(err, datastore.ErrExperimentalModelNotAllowed) {
+				err = modelReferenceErrorf("model %q is not available to this account", chosenModel)
+			}
 		}
 		if err == nil {
 			id := m.ID
 			modelID, modelName = &id, m.Name
 		} else if explicitOverride {
-			result, _ := json.Marshal(changeMoodResult{Success: false, Error: "model_override not found: " + chosenModel})
+			result, _ := json.Marshal(changeMoodResult{Success: false, Error: "model_override: " + modelReferenceMessage(a.logger, err)})
 			return string(result), nil
 		}
 	}

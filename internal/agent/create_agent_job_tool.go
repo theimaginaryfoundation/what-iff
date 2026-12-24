@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -120,7 +121,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		})
 	}
 
-	skillIDs, err := resolveJobSkills(ctx, a.ds, chat.UserID, toolArgs.SkillIDs)
+	jobSkills, err := a.jobSkillsByRef(ctx, chat.UserID, toolArgs.SkillIDs)
 	if err != nil {
 		return marshalAgentJobToolResult(createAgentJobToolResult{Success: false, Error: err.Error()})
 	}
@@ -179,7 +180,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		if err != nil {
 			return marshalAgentJobToolResult(createAgentJobToolResult{
 				Success: false,
-				Error:   "model_override not found: " + chosenModel,
+				Error:   "model_override: " + modelReferenceMessage(a.logger, err),
 			})
 		}
 		modelID := m.ID
@@ -201,24 +202,25 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		})
 	}
 
-	// Attach any requested skills to the newly created job so they are loaded at run time.
-	var notAttached []string
-	for _, skillID := range skillIDs {
-		if attachErr := a.ds.AddAgentJobRitual(ctx, chat.UserID, created.ID, skillID); attachErr != nil {
+	// Attach the skills to the new job so they are loaded at run time. The job exists by now, so a
+	// failure is reported in the result's note rather than as a failed call.
+	var notes, notAttached, unattached []string
+	for _, skill := range jobSkills {
+		if attachErr := a.ds.AddAgentJobRitual(ctx, chat.UserID, created.ID, skill.ID); attachErr != nil {
 			a.logger.Warn("failed to attach skill to agent job",
 				zap.String("job_id", created.ID.String()),
-				zap.String("skill_id", skillID.String()),
+				zap.String("skill_id", skill.ID.String()),
 				zap.Error(attachErr),
 			)
-			notAttached = append(notAttached, skillID.String())
+			notAttached = append(notAttached, skill.ID.String())
+			unattached = append(unattached, fmt.Sprintf("%s (%s)", skillSlug(skill), skill.ID))
 		}
 	}
-	var notes []string
+	if len(unattached) > 0 {
+		notes = append(notes, "The job was created, but some skills could not be attached to it: "+strings.Join(unattached, ", ")+". Set them with update_agent_job (skill_ids).")
+	}
 	if note := missingParamsNote(created.MissingParameters); note != "" {
 		notes = append(notes, note)
-	}
-	if len(notAttached) > 0 {
-		notes = append(notes, "The job was created, but some skills could not be attached to it; try again with update_agent_job.")
 	}
 
 	result := createAgentJobToolResult{
@@ -245,6 +247,16 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	}
 
 	return marshalAgentJobToolResult(result)
+}
+
+// jobSkillsByRef is skillsByRef for a job tool, which gets the turn's skills from ctx, so a skill can
+// be named by its slug.
+func (a *Agent) jobSkillsByRef(ctx context.Context, userID uuid.UUID, refs []string) ([]*models.Ritual, error) {
+	var scope *turnSkills
+	if c := turnChatContextFrom(ctx); c != nil {
+		scope = c.skills
+	}
+	return a.skillsByRef(ctx, userID, scope, refs)
 }
 
 func marshalAgentJobToolResult(result createAgentJobToolResult) (string, error) {

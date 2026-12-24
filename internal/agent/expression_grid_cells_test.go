@@ -238,6 +238,7 @@ func TestTruncateExpressionGridPrompt(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "short", truncateExpressionGridPrompt("short"))
 	require.Len(t, truncateExpressionGridPrompt(strings.Repeat("a", 20000)), 16000)
+	require.Equal(t, strings.Repeat("界", 16000/3), truncateExpressionGridPrompt(strings.Repeat("界", 16000)), "no half character")
 }
 
 func TestHumanizeExpressionKey(t *testing.T) {

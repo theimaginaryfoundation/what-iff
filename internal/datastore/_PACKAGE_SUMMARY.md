@@ -45,6 +45,7 @@ A write that links a row to an id from a request checks first that the id is the
     `UpsertChatSummaryMemory` maintains the singleton `Scope=Summary` checkpoint index (including immediately resumable account-imported summaries).
     **`GetMemory`** permits an owner to inspect inactive (archived/merge-retired) rows for Memory Manager detail/history, while `GetMemoryByIDPrefix` resolves only active rows by an 8–32 digit hex UUID prefix (used by `find_context` `related`/`origin` short `memory:df3e519d` hops), translating it into an indexed UUID range rather than formatting every row.
     `GetRelatedMemories` excludes `Scope=Summary` rows (checkpoint state, not facts); `GetRelatedSummaryMemories` is the Summary-only counterpart used by `find_context`'s `source_type=summaries`.
+    Both take a `models.RelatedMemoryFilter` (created between, made in one chat), applied in the `WHERE` clause and so before their limit; the zero value changes nothing.
     **`ListMemories`** also excludes `Scope=Summary` unless `level=summary` is requested (Memory Manager Summaries tab).
     `memory_embedding.go` keeps API-written memories recallable: `UpdateMemory` drops a non-Summary memory's embedding in the same transaction when a content patch changes its (trimmed) text, `OwnedMemoriesMissingEmbedding` finds what a save left unembedded, and `SetMemoryEmbedding` writes one row keyed by the memory ID (upsert, so racing writers cannot duplicate it) only while the memory still holds the embedded text, checked under a `FOR UPDATE` row lock (`lockRowForUpdate`; omitted on SQLite, which has no row locks).
       `BackfillMemoryEmbeddings` walks `ListMemoriesMissingEmbedding` (active, non-Summary, no Embedding row; keyset-paged) and is idempotent; Summary embeddings stay owned by `UpsertChatSummaryMemory`.
@@ -143,7 +144,7 @@ A write that links a row to an id from a request checks first that the id is the
     `CheckUserCanUseModel` runs the same check outside a write (read-only transaction), for a caller that names a model without storing it (a turn's `TurnOptions.ModelID`).
   - Safety violations: `safety_violation_event.go`.
   - Tool call persistence: `toolcall.go`.
-    Tools return whatever text they like, so `setToolCallFields` cleans it for Postgres (`dbtext.go`: NUL characters, invalid UTF-8) on every save.
+    Tools return whatever text they like, so `setToolCallFields` cleans it for Postgres (`utils.StorableText`, `utils.StorableJSON`: NUL characters, invalid UTF-8) on every save.
     A message's calls get increasing `created_at` values, so that column gives the order they were made in.
     When a message's tool calls cannot be saved, `CreateChatMessage` saves the message without them.
 - **`CheckUserPassword`** reports whether a password is the account's current one (false for identity-provider accounts); it backs `reauth`'s default confirmation.
@@ -342,7 +343,7 @@ A write that links a row to an id from a request checks first that the id is the
 - Do not hard-delete models in normal flows; use soft delete.
 - Seed code should insert missing defaults but must not overwrite metadata on existing active models.
 - **Sandboxed chats:** the SQL side of the sandbox.
-  `GetRelatedMemories` scopes a sandboxed chat to its own Chat-scoped memories in the `WHERE` clause (so it still gets a full set of matches), and `GetRelatedSummaryMemories` takes the one chat whose summary may be searched.
+  `GetRelatedMemories` scopes a sandboxed chat to its own Chat-scoped memories in the `WHERE` clause (so it still gets a full set of matches), and `GetRelatedSummaryMemories` takes the one chat whose summary may be searched (`RelatedMemoryFilter.OnlyChatID`).
   `ListMemoryMergeEvents` takes `OnlyChatID` (fold events whose survivor memory was created in that chat; link events are excluded).
   `CreateCompactionEvent` also stores the segment's non-memory loaded context (`loaded_context`: entities, summaries, files, conversation chunks, by type); events from before it read back with none.
   `SetCompactionEventExtractionLog` replaces a compaction event's `extraction_log` (ADR 0x058); the extraction loop saves it before its first call and after every round, and the one-shot extraction once, when it filed memories under entity pages.

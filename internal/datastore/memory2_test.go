@@ -1390,7 +1390,7 @@ func TestGetRelatedMemories_PropagatesQueryError(t *testing.T) {
 	userID := uuid.New()
 	createTestUser(t, ds, userID)
 
-	_, err := ds.GetRelatedMemories(ctx, userID, uuid.New(), []float32{0.1, 0.2}, uuid.Nil, false)
+	_, err := ds.GetRelatedMemories(ctx, userID, uuid.New(), []float32{0.1, 0.2}, uuid.Nil, false, models.RelatedMemoryFilter{})
 	require.Error(t, err, "sqlite does not support the pgvector '<->' operator memory.go embeds via sql.ExprP")
 }
 
@@ -1402,6 +1402,6 @@ func TestGetRelatedSummaryMemories_PropagatesQueryError(t *testing.T) {
 	userID := uuid.New()
 	createTestUser(t, ds, userID)
 
-	_, err := ds.GetRelatedSummaryMemories(ctx, userID, []float32{0.1, 0.2}, 0, uuid.Nil)
+	_, err := ds.GetRelatedSummaryMemories(ctx, userID, []float32{0.1, 0.2}, 0, models.RelatedMemoryFilter{})
 	require.Error(t, err, "sqlite does not support the pgvector '<->' operator memory.go embeds via sql.ExprP")
 }

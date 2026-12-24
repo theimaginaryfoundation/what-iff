@@ -127,7 +127,10 @@ const (
 
 // FileAttachmentFilters defines filters for listing file attachments
 type FileAttachmentFilters struct {
-	Name          *string    `json:"name,omitempty"`
+	Name *string `json:"name,omitempty"`
+	// ExactName matches the file's own name in full, ignoring case, where Name matches part of the
+	// name, the description, or the name of its chat or personality.
+	ExactName     *string    `json:"-"`
 	FileType      *string    `json:"file_type,omitempty"`
 	ChatMessageID *uuid.UUID `json:"chat_message_id,omitempty"`
 	PersonalityID *uuid.UUID `json:"personality_id,omitempty"`

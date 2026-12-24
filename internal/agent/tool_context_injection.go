@@ -8,6 +8,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 const (
@@ -95,7 +96,7 @@ func formatPersistedToolResult(tc *models.ToolCall, age int) (string, bool) {
 	}
 
 	if len(output) > maxToolResultChars {
-		output = output[:maxToolResultChars] + toolResultTruncatedNote
+		output = utils.TruncateBytes(output, maxToolResultChars) + toolResultTruncatedNote
 	}
 
 	turnLabel := "turn"

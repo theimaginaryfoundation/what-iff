@@ -69,7 +69,7 @@ func TestCreateAgentJobRefusesBadArgumentsWithoutAJob(t *testing.T) {
 	f := newJobCreateFixture(t)
 	unknown := uuid.New()
 	for name, tc := range map[string]struct{ args, want string }{
-		"skill that is not an id": {`"skill_ids":["journal"]`, `"journal" is not a skill id`},
+		"skill that is not an id": {`"skill_ids":["journal"]`, `names no skill of the user's: "journal"`},
 		"unknown skill":           {fmt.Sprintf(`"skill_ids":[%q]`, unknown), unknown.String()},
 		"two threads":             {`"use_current_thread":true,"thread_id":"new"`, "disagree"},
 		"unknown thread":          {fmt.Sprintf(`"thread_id":%q`, unknown), "conversation"},

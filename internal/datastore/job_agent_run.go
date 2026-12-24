@@ -15,6 +15,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -64,25 +65,26 @@ func (d *Datastore) CreateJobDraftToolCall(ctx context.Context, userID, jobID uu
 }
 
 // setToolCallFields copies what a tool call says onto a create builder. Tools return whatever text
-// they like, so it is cleaned for the database here (dbText), where every saved call passes.
+// they like, so it is cleaned for the database here, where every saved call passes.
 func setToolCallFields(create *ent.ToolCallCreate, tc *models.ToolCall) {
-	create.SetToolName(dbText(tc.ToolName))
+	create.SetToolName(utils.StorableText(tc.ToolName))
 	if strings.TrimSpace(tc.ToolInput) != "" {
-		create.SetToolInput(dbText(tc.ToolInput))
+		create.SetToolInput(utils.StorableText(tc.ToolInput))
 	}
 	if tc.ToolOutput != "" {
-		create.SetToolOutput(dbText(tc.ToolOutput))
+		create.SetToolOutput(utils.StorableText(tc.ToolOutput))
 	}
 	if tc.ToolError != "" {
-		create.SetToolError(dbText(tc.ToolError))
+		create.SetToolError(utils.StorableText(tc.ToolError))
 	}
 	if tc.Step > 0 {
 		create.SetStep(tc.Step)
 	}
 	if tc.App != nil {
 		app := *tc.App
-		app.Result = dbJSON(app.Result)
-		app.ModelContext = dbJSON(app.ModelContext)
+		app.ResourceURI = utils.StorableText(app.ResourceURI)
+		app.Result = utils.StorableJSON(app.Result)
+		app.ModelContext = utils.StorableJSON(app.ModelContext)
 		create.SetApp(&app)
 	}
 }

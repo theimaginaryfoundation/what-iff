@@ -431,17 +431,9 @@ func (a *Agent) ClaimSpeech(ctx context.Context, userID, trackID uuid.UUID) (*mo
 	if !claimed || track.MessageID == nil || track.Status != models.SpeechTrackOpen || len(track.Segments) > 0 {
 		return track, claimed, nil
 	}
-	msg, err := a.ds.GetChatMessage(ctx, userID, *track.MessageID)
-	if err != nil {
-		return nil, false, err
-	}
-	v, err := a.resolveVoice(ctx, userID, models.PersonalityVoice{ModelID: track.ModelID, Voice: track.Voice, Style: track.Style})
-	if err != nil {
-		_ = a.ds.FinishSpeechTrack(ctx, track.ID, uuid.Nil, models.SpeechTrackFailed, models.ErrCodeVoiceUnavailable)
-		track.Status, track.ErrorCode = models.SpeechTrackFailed, models.ErrCodeVoiceUnavailable
-		return track, true, nil
-	}
-	a.startSpeechWorker(userID, track.ID, v, speechtext.Spoken(msg.Message, msg.FinalRoundOffset))
+	// The claim is taken, so the client gets the track whatever happens: failed when it can't be
+	// read aloud, and open for its next poll to resume when a read failed just now.
+	a.resumeSpeechTrack(ctx, userID, track)
 	return track, true, nil
 }
 

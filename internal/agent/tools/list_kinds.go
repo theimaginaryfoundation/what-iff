@@ -132,7 +132,7 @@ func (t *ListTool) listSandboxFiles(ctx context.Context, chat *models.Chat, a li
 		if name != "" && !strings.Contains(strings.ToLower(fa.Name), strings.ToLower(name)) {
 			continue
 		}
-		if fileType != "" && !strings.EqualFold(fa.FileType, fileType) {
+		if fileType != "" && !strings.Contains(strings.ToLower(fa.FileType), strings.ToLower(fileType)) {
 			continue
 		}
 		matched = append(matched, fa)
