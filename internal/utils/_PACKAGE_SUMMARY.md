@@ -7,7 +7,7 @@ Small **shared utilities** with no business domain — currently text encoding n
 ## Responsibilities
 
 - **`DecodeTextToUTF8`:** Normalizes bytes to UTF-8, supporting UTF-8 (with optional BOM) and UTF-16 LE/BE when BOM is present (`textdecode.go`).
-- **`TruncateBytes`, `StorableText`** (`text.go`): a byte limit that never cuts a character in half, and outside text made safe for the database's text columns (no NUL bytes, no invalid UTF-8).
+- **`TruncateBytes`, `StorableText`, `StorableJSON`** (`text.go`): a byte limit that never cuts a character in half, and outside text or JSON made safe for the database's text and jsonb columns (no NULs, no invalid UTF-8).
 - **`GetFileType`:** the upload allowlist (`fileutils.go`), extension to MIME type and whether the file is chunked for search.
   ADR 0x043 added `.ipynb` (`application/x-ipynb+json`), `.jsonl`, `.tsv`, `.yaml` and `.yml` (chunked).
   `.docx`, `.xlsx`, `.pptx` and `.ipynb` are chunked by the text `internal/docextract` reads out of them.

@@ -1,6 +1,9 @@
 package utils
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestTruncateBytes(t *testing.T) {
 	t.Parallel()
@@ -35,6 +38,25 @@ func TestStorableText(t *testing.T) {
 	} {
 		if got := StorableText(in); got != want {
 			t.Errorf("StorableText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestStorableJSON(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		`{ "a": "plain 界" }`:                 `{ "a": "plain 界" }`, // left as it came
+		`{"n":12345678901234567890,"d":1.0}`: `{"n":12345678901234567890,"d":1.0}`,
+		`{"a\u0000":["b\u0000c",1.0,null]}`:  `{"a":["bc",1.0,null]}`,
+		`{"a":"\\u0000"}`:                    `{"a":"\\u0000"}`, // a backslash and the text u0000
+		`{"a":"\ud800"}`:                     "{\"a\":\"\uFFFD\"}",
+		`{"a":"\ud83d\ude00"}`:               `{"a":"😀"}`,
+		"{\"a\":\"b\xff\"}":                  "{\"a\":\"b\uFFFD\"}",
+		`{"a":`:                              "",
+		`{"a":"\u0000"} {}`:                  "",
+	} {
+		if got := StorableJSON(json.RawMessage(in)); string(got) != want {
+			t.Errorf("StorableJSON(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 // MCP Apps (ADR 0x042): an MCP tool that names a ui:// view gets it rendered under the reply. The
@@ -53,11 +54,12 @@ func hasMCPApp(calls []*models.ToolCall) bool {
 }
 
 // mcpAppForResult is the saved App of a tool result with a view. A raw result over
-// mcpclient.MaxAppResultBytes is left out: the view still opens, with the input only.
+// mcpclient.MaxAppResultBytes is left out: the view still opens, with the input only. The App is
+// saved with the reply, so what the server sent is cleaned like the call's text (executeToolUses).
 func mcpAppForResult(out mcpclient.CallToolResult) *models.ToolCallApp {
-	app := &models.ToolCallApp{ServerID: out.ServerID, ResourceURI: out.UIResourceURI, ToolName: out.ToolName}
-	if len(out.Raw) > 0 && len(out.Raw) <= mcpclient.MaxAppResultBytes && json.Valid(out.Raw) {
-		app.Result = append(json.RawMessage(nil), out.Raw...)
+	app := &models.ToolCallApp{ServerID: out.ServerID, ResourceURI: utils.StorableText(out.UIResourceURI), ToolName: out.ToolName}
+	if len(out.Raw) > 0 && len(out.Raw) <= mcpclient.MaxAppResultBytes {
+		app.Result = append(json.RawMessage(nil), utils.StorableJSON(out.Raw)...)
 	}
 	return app
 }

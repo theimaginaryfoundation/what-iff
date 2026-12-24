@@ -36,6 +36,11 @@ func TestMCPAppForResult_DropsOversizedResult(t *testing.T) {
 	assert.Equal(t, "ui://a/b", app.ResourceURI)
 }
 
+func TestMCPAppForResult_KeepsAResultTheDatabaseTakes(t *testing.T) {
+	app := mcpAppForResult(mcpclient.CallToolResult{UIResourceURI: "ui://a/b", Raw: json.RawMessage(`{"text":"a\u0000b"}`)})
+	assert.Equal(t, `{"text":"ab"}`, string(app.Result))
+}
+
 func TestNormalizeMCPAppModelContext(t *testing.T) {
 	got, err := normalizeMCPAppModelContext(json.RawMessage(`{"content":[{"type":"text","text":"3 rows selected"}],"structuredContent":{"rows":3},"extra":1}`))
 	require.NoError(t, err)
