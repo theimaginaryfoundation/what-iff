@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -92,39 +91,69 @@ func TestClaudeAdapter_NoFallbackWithoutTruncation(t *testing.T) {
 	require.Empty(t, resp.Reasoning)
 }
 
-// claudeCutToolSSE is a streamed reply that ends inside a tool call's input, after text (none
-// when empty).
-func claudeCutToolSSE(text []string, stopReason string) string {
+// claudeCutToolSSE is a streamed reply that ends inside a tool call, after text (none when empty).
+// input is the part of the call's JSON input that arrived.
+func claudeCutToolSSE(text []string, input, stopReason string) string {
 	index := strconv.Itoa(len(text))
-	cut := "event: content_block_start\ndata: " + `{"type":"content_block_start","index":` + index + `,"content_block":{"type":"tool_use","id":"toolu_1","name":"write_file","input":{}}}` + "\n\n" +
-		"event: content_block_delta\ndata: " + `{"type":"content_block_delta","index":` + index + `,"delta":{"type":"input_json_delta","partial_json":"{\"content\":\"half a fi"}}` + "\n\n" +
-		"event: content_block_stop\ndata: " + `{"type":"content_block_stop","index":` + index + `}` + "\n\n"
+	cut := "event: content_block_start\ndata: " + `{"type":"content_block_start","index":` + index + `,"content_block":{"type":"tool_use","id":"toolu_1","name":"write_file","input":{}}}` + "\n\n"
+	if input != "" {
+		cut += "event: content_block_delta\ndata: " + `{"type":"content_block_delta","index":` + index + `,"delta":{"type":"input_json_delta","partial_json":` + strconv.Quote(input) + `}}` + "\n\n"
+	}
+	cut += "event: content_block_stop\ndata: " + `{"type":"content_block_stop","index":` + index + `}` + "\n\n"
 	return strings.Replace(claudeSSE("msg_cut", nil, text, stopReason), "event: message_delta", cut+"event: message_delta", 1)
 }
 
+const cutToolInput = `{"content":"half a fi`
+
+// A cut-off call fails the turn as a length limit, with or without text before it: the text alone
+// would pass for a finished reply.
 func TestClaudeAdapter_StreamedToolCallCutAtMaxTokens(t *testing.T) {
-	for _, text := range [][]string{nil, {"Writing the file."}} {
-		t.Run(fmt.Sprintf("text=%v", text), func(t *testing.T) {
-			srv := rawSSESequenceServer(t, []string{claudeCutToolSSE(text, "max_tokens")})
+	text := []string{"Writing the file."}
+	for name, sse := range map[string]string{
+		"no text":          claudeCutToolSSE(nil, cutToolInput, "max_tokens"),
+		"text before":      claudeCutToolSSE(text, cutToolInput, "max_tokens"),
+		"before any input": claudeCutToolSSE(text, "", "max_tokens"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := rawSSESequenceServer(t, []string{sse})
 			defer srv.Close()
 			a := newTestClaudeAdapter(srv.URL)
-			var streamed strings.Builder
-			a.SetTextDeltaHandler(func(d string) { streamed.WriteString(d) })
+			a.SetTextDeltaHandler(func(string) {})
 
 			resp, uses, err := a.Call(context.Background())
-			require.NoError(t, err)
-			require.Empty(t, uses, "a call with half its input must not run")
-			require.Equal(t, "max_tokens", resp.StopReason)
-			require.Equal(t, strings.Join(text, ""), resp.Text)
-			require.Equal(t, strings.Join(text, ""), streamed.String())
+			require.ErrorContains(t, err, "cut off at the length limit (5 output tokens) while calling the tool write_file")
+			require.False(t, IsContextOverflowError(err), "compacting the input would not help")
+			require.Nil(t, resp)
+			require.Empty(t, uses, "an unfinished call must not run")
 			require.Equal(t, []CallUsage{{InputTokens: 10, OutputTokens: 5}}, a.CallUsage())
 		})
 	}
 }
 
+// Calls finished before the cut one still run, and the replayed turn does not mention the cut one.
+func TestClaudeAdapter_CutToolCallAfterFinishedOne(t *testing.T) {
+	const finished = `{"type":"tool_use","id":"toolu_1","name":"lookup","input":{"q":"a"}}`
+	const cut = `{"type":"tool_use","id":"toolu_2","name":"write_file","input":{}}`
+	srv, requestBody := sequencedJSONServer(t, []string{
+		`{"id":"m1","type":"message","role":"assistant","model":"test-model","content":[` + finished + `,` + cut + `],"stop_reason":"max_tokens","usage":{"input_tokens":5,"output_tokens":7}}`,
+		claudeMessageTextJSON("m2", "done"),
+	})
+	defer srv.Close()
+	a := newTestClaudeAdapter(srv.URL)
+
+	_, uses, err := a.Call(context.Background())
+	require.NoError(t, err)
+	require.Len(t, uses, 1)
+	require.Equal(t, "lookup", uses[0].Name)
+	a.AppendToolResults([]ToolResult{{ID: "toolu_1", Output: "found"}})
+	_, _, err = a.Call(context.Background())
+	require.NoError(t, err)
+	require.NotContains(t, string(requestBody(1)), "toolu_2")
+}
+
 func TestClaudeAdapter_StreamedToolCallCutAtMaxTokensUsesFallback(t *testing.T) {
 	srv := rawSSESequenceServer(t, []string{
-		claudeCutToolSSE(nil, "max_tokens"),
+		claudeCutToolSSE(nil, cutToolInput, "max_tokens"),
 		claudeSSE("msg_ok", nil, []string{"made it"}, "end_turn"),
 	})
 	defer srv.Close()
@@ -142,7 +171,7 @@ func TestClaudeAdapter_StreamedToolCallCutAtMaxTokensUsesFallback(t *testing.T) 
 
 // Broken tool input that is not a truncation is still a failed call.
 func TestClaudeAdapter_StreamedToolCallWithBrokenInputFails(t *testing.T) {
-	srv := rawSSESequenceServer(t, []string{claudeCutToolSSE(nil, "tool_use")})
+	srv := rawSSESequenceServer(t, []string{claudeCutToolSSE(nil, cutToolInput, "tool_use")})
 	defer srv.Close()
 	a := newTestClaudeAdapter(srv.URL)
 	a.SetTextDeltaHandler(func(string) {})

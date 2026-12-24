@@ -303,7 +303,7 @@ func (c *ClaudeProvider) messagesNewStreaming(
 		ev := stream.Current()
 		streamUsage.observe(ev.RawJSON())
 		if err := finalMsg.Accumulate(ev); err != nil {
-			if !dropCutToolInput(&finalMsg, ev) {
+			if !emptyCutToolInput(&finalMsg, ev) {
 				return nil, deltaEmitted, err
 			}
 			// Whether this is a truncation is only known once message_delta brings the stop reason.
@@ -341,21 +341,41 @@ func (c *ClaudeProvider) messagesNewStreaming(
 	return &finalMsg, deltaEmitted, nil
 }
 
-// dropCutToolInput removes the block that ev closes from msg when it is a tool call whose input
-// is not complete JSON, and reports whether it did. A reply that reaches max_tokens inside a tool
-// call ends that way, and the SDK cannot accumulate such a block. The rest of the message is
-// still good: its text, its finished tool calls, and the usage and stop reason yet to come.
-func dropCutToolInput(msg *anthropic.Message, ev anthropic.MessageStreamEventUnion) bool {
+// emptyCutToolInput replaces the input of the block that ev closes with an empty object when that
+// block is a tool call whose input is not complete JSON, and reports whether it did. A reply that
+// reaches max_tokens inside a tool call ends that way, and the SDK cannot accumulate such a block.
+// The rest of the message is still good: its text, its finished tool calls, and the usage and stop
+// reason yet to come. ClaudeAdapter.Call then takes the call out (dropCutToolCall).
+func emptyCutToolInput(msg *anthropic.Message, ev anthropic.MessageStreamEventUnion) bool {
 	if ev.Type != "content_block_stop" || len(msg.Content) == 0 {
 		return false
 	}
-	last := len(msg.Content) - 1
-	block := msg.Content[last]
-	if (block.Type != "tool_use" && block.Type != "server_tool_use") || json.Valid(block.Input) {
+	block := &msg.Content[len(msg.Content)-1]
+	if !isClaudeToolCall(*block) || json.Valid(block.Input) {
 		return false
 	}
-	msg.Content = msg.Content[:last]
+	block.Input = json.RawMessage(`{}`)
 	return true
+}
+
+// dropCutToolCall removes a tool call the output limit cut off from the end of msg and returns its
+// name, or "" when there is none. Such a call has an empty input: emptyCutToolInput left it so, or
+// the limit came before any input. It must not run, as the model never finished asking for it.
+func dropCutToolCall(msg *anthropic.Message) string {
+	if msg == nil || msg.StopReason != anthropic.StopReasonMaxTokens || len(msg.Content) == 0 {
+		return ""
+	}
+	last := len(msg.Content) - 1
+	block := msg.Content[last]
+	if !isClaudeToolCall(block) || strings.TrimSpace(string(block.Input)) != "{}" {
+		return ""
+	}
+	msg.Content = msg.Content[:last]
+	return block.Name
+}
+
+func isClaudeToolCall(block anthropic.ContentBlockUnion) bool {
+	return block.Type == "tool_use" || block.Type == "server_tool_use"
 }
 
 // betaMessagesNewStreaming is messagesNewStreaming for the Beta Messages API.

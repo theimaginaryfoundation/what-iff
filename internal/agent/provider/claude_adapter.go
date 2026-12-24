@@ -257,7 +257,19 @@ func (a *ClaudeAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 		return nil, nil, WrapSafetyViolationError(models.SafetyViolationProviderAnthropic, fmt.Errorf("Anthropic API call failed: %w", err))
 	}
 
+	cutTool := dropCutToolCall(msg)
+	if cutTool != "" {
+		a.provider.zapLog().Warn("the output limit cut off a tool call; it was not run",
+			zap.String("model", string(msg.Model)), zap.String("tool", cutTool))
+	}
 	toolUses := extractClaudeToolUses(msg)
+	if len(toolUses) == 0 && cutTool != "" {
+		// Any text here only leads up to the call, so as a finished reply it would hide that the
+		// work was not done.
+		return nil, nil, fmt.Errorf("the reply was cut off at the length limit (%d output tokens) while calling the tool %s, "+
+			"so the tool did not run; please try again, or ask for the work in smaller parts",
+			anthropicUsageOutputTokens(msg.Usage), cutTool)
+	}
 	if len(toolUses) == 0 {
 		if msg != nil && msg.StopReason == anthropic.StopReasonToolUse {
 			// The model ended to call a tool but no tool_use block survived: the call is lost.
