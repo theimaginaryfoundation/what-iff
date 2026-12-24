@@ -525,6 +525,23 @@ MCPJAM_CLI_VERSION ?= 7.0.0
 mcp-apps-conformance: ## MCPJam MCP Apps conformance against cmd/mcp-demo-server (MCPJAM_REPORTER=junit-xml for a JUnit report on stdout)
 	@MCPJAM_CLI_VERSION=$(MCPJAM_CLI_VERSION) ./scripts/mcp-apps-conformance.sh
 
+.PHONY: prompt-evals-diff
+prompt-evals-diff: $(ENT_SENTINEL) ## Show which background prompts send something else than on EVAL_BASE (default origin/main); free
+	@go run ./cmd/prompt-evals base -ref "$${EVAL_BASE:-origin/main}"
+	@go run ./cmd/prompt-evals requests
+	@go run ./cmd/prompt-evals diff
+
+# The settings are read from the environment by the shell, never pasted into the command by make:
+# CI takes some of them from a form and from the pull request's own code.
+.PHONY: prompt-evals-run
+prompt-evals-run: $(ENT_SENTINEL) ## Evaluate what prompt-evals-diff found, on a paid API (EVAL_MODELS, EVAL_PROMPTS, EVAL_RUNS, EVAL_MAX_USD, ARGS=-dry-run|-mock|-all)
+	@go run ./cmd/prompt-evals run -base prompt-evals-out/base.json -models "$$EVAL_MODELS" -only "$$EVAL_PROMPTS" \
+		-runs "$${EVAL_RUNS:-3}" -max-usd "$${EVAL_MAX_USD:-5}" $(ARGS)
+
+.PHONY: prompt-evals
+prompt-evals: prompt-evals-diff ## prompt-evals-diff, then prompt-evals-run
+	@$(MAKE) --no-print-directory prompt-evals-run
+
 # =============================================================================
 # TEMPORARY: local replay of the PR CI checks (GitHub Actions minutes are
 # scarce). Remove together with scripts/ci-local.sh and .claude/skills/ci-local

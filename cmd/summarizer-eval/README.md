@@ -22,6 +22,10 @@ It also uses the same update prompt and the same 1200-token output cap. The requ
 the same `provider.Utility*Params` renderer a live utility call uses. The one difference is the
 memory role's reasoning effort, which is a deployment setting and isn't applied.
 
+To compare a pull request's prompts with main's, use `cmd/prompt-evals`: it covers this prompt and all
+other background prompts, one checkpoint at a time. This tool adds what that one does not do: a summary
+rolled through several checkpoints, prompt files, and real history.
+
 ## Running
 
 ```sh

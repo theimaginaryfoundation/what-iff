@@ -1,0 +1,231 @@
+name: Prompt evals
+
+# Shows when a pull request changes what a background prompt sends to the model, and, on request,
+# measures whether the change is better or worse. cmd/prompt-evals/README.md explains the results.
+#
+# - `detect` is free and runs on every pull request that touches the code behind the prompts. It
+#   compares the requests themselves, so it also sees a prompt change through a shared helper, and
+#   is silent about edits that change no request.
+# - `evals` calls a paid API. It runs only with the label `run-evals`, or by hand.
+#
+# ┌─────────────────────────────────────────────────────────────────────────┐
+# │ This must stay a `pull_request` workflow. Never `pull_request_target`.   │
+# └─────────────────────────────────────────────────────────────────────────┘
+#
+# Both jobs run code from the pull request, and `evals` has an API key. Under `pull_request` a fork
+# gets no secrets, and `evals` skips forks. `pull_request_target` would hand the key to a stranger's
+# code. The key is in the GitHub Environment `evals`; giving that required reviewers makes every
+# paid run wait for one.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths:
+      - 'internal/**'
+      - 'cmd/prompt-evals/**'
+      - 'go.mod'
+      - '.github/workflows/prompt-evals.yml'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Branch to compare with'
+        default: main
+      models:
+        description: 'Model to run on (empty: the default background model), or two to compare: old,new'
+        default: ''
+      prompts:
+        description: 'Prompts to run, comma-separated (empty: all that changed, or all when comparing models)'
+        default: ''
+      runs:
+        description: 'Runs of each case on each side (2 or more)'
+        default: '3'
+      max_usd:
+        description: 'Do not start if the estimate is above this many US dollars'
+        default: '5'
+      all:
+        description: 'Run unchanged prompts too (on main: the prompts against themselves)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per pull request, the newest. Another label is no reason to stop one, so its event gets
+  # a group of its own, in which nothing runs.
+  group: >-
+    prompt-evals-${{ github.event.pull_request.number || github.run_id }}${{
+    github.event.action == 'labeled' && github.event.label.name != 'run-evals' && '-other-label' || '' }}
+  cancel-in-progress: true
+
+env:
+  # What `make build` uses, so the packages it compiled on main are in the restored cache.
+  CGO_ENABLED: '0'
+
+jobs:
+  detect:
+    name: Changed background prompts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      ((github.event.action != 'labeled' || github.event.label.name == 'run-evals') &&
+      (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-evals')))
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      # Full history for the merge base, and the branch as its author left it rather than merged
+      # with main: main's own prompt changes are not this pull request's.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-go-cached
+        with:
+          name: validate
+
+      - name: Compare the requests
+        id: diff
+        env:
+          EVAL_BASE: origin/${{ github.event.pull_request.base.ref || inputs.base || 'main' }}
+        run: make prompt-evals-diff
+
+      - name: Report
+        env:
+          CHANGED: ${{ steps.diff.outputs.changed }}
+          LABELLED: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'run-evals') }}
+        run: |
+          # A step's summary may be 1 MiB; the whole file is in the artifact.
+          head -c 900000 prompt-evals-out/diff.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CHANGED" = true ] && [ "$LABELLED" != true ]; then
+            echo "::notice title=Background prompts changed::Add the label run-evals to measure the effect. The job summary shows what changed."
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prompt-requests
+          path: |
+            prompt-evals-out/base.json
+            prompt-evals-out/head.json
+            prompt-evals-out/diff.md
+          retention-days: 14
+
+  evals:
+    name: Run the evals
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (needs.detect.outputs.changed == 'true' &&
+      contains(github.event.pull_request.labels.*.name, 'run-evals') &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    environment: evals
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-go-cached
+        with:
+          name: validate
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: prompt-requests
+          path: prompt-evals-out
+
+      # Outputs already paid for: after a push only the cases that changed again are run.
+      - uses: actions/cache/restore@v6
+        with:
+          path: prompt-evals-out/cache
+          key: prompt-evals-outputs-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: prompt-evals-outputs-
+
+      - name: Run
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EVAL_MODELS: ${{ inputs.models }}
+          EVAL_PROMPTS: ${{ inputs.prompts }}
+          EVAL_RUNS: ${{ inputs.runs }}
+          EVAL_MAX_USD: ${{ inputs.max_usd }}
+          ALL: ${{ inputs.all && '-all' || '' }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error title=No API key::Add the secret OPENAI_API_KEY to the GitHub Environment evals (Settings, Environments)."
+            exit 1
+          fi
+          make prompt-evals-run ARGS="$ALL"
+
+      - name: Summary
+        if: always()
+        run: if [ -f prompt-evals-out/summary.md ]; then cat prompt-evals-out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('prompt-evals-out/cache/**') != ''
+        with:
+          path: prompt-evals-out/cache
+          key: prompt-evals-outputs-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: prompt-evals-report
+          path: |
+            prompt-evals-out/summary.md
+            prompt-evals-out/report.html
+            prompt-evals-out/results.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # Alone in having a token that can write, and it runs none of the pull request's code.
+  comment:
+    name: Comment on the pull request
+    needs: [detect, evals]
+    runs-on: ubuntu-latest
+    if: >-
+      !cancelled() && needs.detect.result == 'success' && github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'run-evals') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        if: needs.evals.result != 'skipped'
+        continue-on-error: true # there is none if the run failed early
+        with:
+          name: prompt-evals-report
+          path: ${{ runner.temp }}/evals
+
+      - name: Write the comment
+        env:
+          RESULT: ${{ needs.evals.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            if [ -f "$RUNNER_TEMP/evals/summary.md" ]; then
+              cat "$RUNNER_TEMP/evals/summary.md"
+            elif [ "$RESULT" = skipped ]; then
+              # Not the diff itself, which can be longer than a comment may be.
+              printf '### Prompt evals\n\nThere is nothing to evaluate: no background prompt has a changed request to compare.\n'
+            else
+              printf '### Prompt evals\n\nThe run failed before it had a result.\n'
+            fi
+            printf '\n[Run, with the changed prompts and the full report as artifacts](%s)\n' "$RUN_URL"
+          } > "$RUNNER_TEMP/comment.md"
+
+      - uses: ./.github/actions/e2e-status-comment
+        with:
+          pr: ${{ github.event.pull_request.number }}
+          comment-key: prompt-evals-comment
+          section: prompt-evals
+          order: 10
+          body-file: ${{ runner.temp }}/comment.md
