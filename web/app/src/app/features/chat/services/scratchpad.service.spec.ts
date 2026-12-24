@@ -110,6 +110,47 @@ describe('ScratchpadService', () => {
     expect(service.error()).toBe('offline');
   });
 
+  describe('after a save failed', () => {
+    const answerWith = (text: string) =>
+      chatService.getChatContext.mockImplementation((id: string) => of({ chat_id: id, active_scratchpad: text, summary: '' }));
+
+    beforeEach(async () => {
+      await service.load(CHAT_1, true);
+      chatService.patchChatContext.mockReturnValueOnce(throwError(() => new Error('offline')));
+      service.updateDraft('typed offline');
+      await service.saveNow();
+      chatService.patchChatContext.mockClear();
+    });
+
+    it('does not send the edit over newer notes by itself, but keeps it for the person to save', async () => {
+      answerWith('newer notes');
+      await service.load(CHAT_1, true);
+
+      expect(chatService.patchChatContext).not.toHaveBeenCalled();
+      expect(service.value()).toBe('typed offline');
+      expect(service.error()).toBe('offline');
+      expect(service.loading()).toBe(false);
+      await service.saveNow();
+      expect(chatService.patchChatContext).toHaveBeenCalledWith('chat-1', { active_scratchpad: 'typed offline' });
+    });
+
+    it('shows the newer notes on another thread, and says the edit was lost', async () => {
+      answerWith('newer notes');
+      await service.load(CHAT_2, true);
+
+      expect(chatService.patchChatContext).not.toHaveBeenCalled();
+      expect(service.value()).toBe('newer notes');
+      expect(service.error()).toContain('could not be saved');
+    });
+
+    it('sends the edit again when the stored text has not changed', async () => {
+      await service.load(CHAT_2, true);
+
+      expect(chatService.patchChatContext).toHaveBeenCalledWith('chat-1', { active_scratchpad: 'typed offline' });
+      expect(service.error()).toBeNull();
+    });
+  });
+
   it('never carries an edit over to another scratchpad, and says so when it is lost', async () => {
     chatService.patchChatContext.mockReturnValue(throwError(() => new Error('refused')));
     await service.load(CHAT_1, true);

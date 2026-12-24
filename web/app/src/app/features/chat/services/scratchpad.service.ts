@@ -33,6 +33,8 @@ export class ScratchpadService {
   private target: ScratchpadTarget | null = null;
   /** The answer the text was loaded from; it says whose scratchpad a save belongs to. */
   private source: ChatContext | null = null;
+  /** The text the server last gave or took, which the edit on screen was made from. */
+  private storedText = '';
   private canSave = false;
   private dirty = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -49,7 +51,7 @@ export class ScratchpadService {
     // Saved before reading: threads with the same personality share a scratchpad, so the answer
     // would otherwise miss the edit.
     if (this.dirty || this.saving) {
-      await this.saveNow();
+      if (await this.isSafeToSend()) await this.saveNow();
       if (token !== this.loadToken) return;
     }
     const previous = this.target;
@@ -77,7 +79,8 @@ export class ScratchpadService {
       const context = await firstValueFrom(this.chatService.getChatContext(target.chatId));
       if (token !== this.loadToken) return;
       this.source = context;
-      this.value.set(context.active_scratchpad ?? '');
+      this.storedText = context.active_scratchpad ?? '';
+      this.value.set(this.storedText);
       this.summary.set(context.summary ?? '');
       this.loaded.set(true);
       if (this.lostEdit) this.error.set(LOST_EDIT_NOTICE);
@@ -148,12 +151,28 @@ export class ScratchpadService {
           context_scope: source.context_scope,
         }),
       );
+      this.storedText = text;
       // Text typed while the save was running still has to be saved; its own timer does that.
       if (this.value() === text) this.dirty = false;
       this.status.set(this.dirty ? 'idle' : 'saved');
     } catch (error) {
       this.status.set('error');
       this.error.set(apiErrorMessage(error, 'Failed to save scratchpad'));
+    }
+  }
+
+  /**
+   * An edit whose save failed can be sent much later, after something else (a checkpoint, another
+   * device) wrote to the scratchpad. It is sent without being asked for only if that did not happen.
+   */
+  private async isSafeToSend(): Promise<boolean> {
+    if (this.status() !== 'error' || !this.source) return true;
+    try {
+      const { active_scratchpad: stored = '' } = await firstValueFrom(this.chatService.getChatContext(this.source.chat_id));
+      // The edit itself is there when the save arrived but its answer did not.
+      return stored === this.storedText || stored === this.value();
+    } catch {
+      return false;
     }
   }
 
