@@ -208,3 +208,26 @@ func TestUploadBytesToGalleryPathUsesTheGivenThumbnail(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "jpeg", format)
 }
+
+// A thumbnail is a JPEG, which has no transparency: what was transparent must not come out black,
+// or dark line art would vanish, nor white, for the same reason.
+func TestGenerateThumbnailPutsTransparencyOnANeutralBackground(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 600, 300))
+	draw.Draw(src, image.Rect(0, 0, 100, 300), image.NewUniform(color.Black), image.Point{}, draw.Src)
+	draw.Draw(src, image.Rect(500, 0, 600, 300), image.NewUniform(color.White), image.Point{}, draw.Src)
+	var input bytes.Buffer
+	require.NoError(t, png.Encode(&input, src))
+
+	out, err := GenerateThumbnail(input.Bytes(), DefaultThumbnailMaxPx)
+	require.NoError(t, err)
+	thumb, err := jpeg.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	gray := func(x int) float64 {
+		return float64(color.GrayModel.Convert(thumb.At(x, thumb.Bounds().Dy()/2)).(color.Gray).Y)
+	}
+	require.InDelta(t, 0, gray(10), 12, "black stays black")
+	require.InDelta(t, 255, gray(245), 12, "white stays white")
+	require.InDelta(t, float64(thumbnailBackground.Y), gray(128), 12)
+	require.Greater(t, gray(128)-gray(10), 60.0)
+	require.Greater(t, gray(245)-gray(128), 60.0)
+}

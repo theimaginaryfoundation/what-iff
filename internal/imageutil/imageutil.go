@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif" // register GIF decoder
 	"image/jpeg"
 	"io"
@@ -93,8 +94,13 @@ func scaledDimensions(srcW, srcH, maxPx int) (int, int) {
 	return max(1, srcW*maxPx/srcH), maxPx
 }
 
+// thumbnailBackground is what shows through the transparent parts of an image in its thumbnail.
+// JPEG has no transparency, and a mid-light gray keeps both dark and light artwork visible.
+var thumbnailBackground = color.Gray{Y: 0xB4}
+
 // GenerateThumbnail decodes data as an image, scales it so the longest edge is
 // at most maxPx pixels (aspect ratio preserved), and returns JPEG-encoded bytes.
+// Transparent parts are drawn over thumbnailBackground.
 func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 	if maxPx <= 0 {
 		maxPx = DefaultThumbnailMaxPx
@@ -117,6 +123,7 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 	}
 
 	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	xdraw.Draw(dst, dst.Bounds(), image.NewUniform(thumbnailBackground), image.Point{}, xdraw.Src)
 	xdraw.BiLinear.Scale(dst, dst.Bounds(), src, bounds, xdraw.Over, nil)
 
 	var buf bytes.Buffer
