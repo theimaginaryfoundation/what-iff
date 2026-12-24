@@ -152,6 +152,9 @@ func (r *discordRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
 		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/discord/bindings/" + r.binding.ID.String(),
 		Tag: func(text string) string { return r.say(connectorrig.DiscordPost{User: r.alice, Text: "{vix} " + text}) },
+		BobTags: func(text string) string {
+			return r.say(connectorrig.DiscordPost{User: r.bob, Text: "{vix} " + text})
+		},
 		ReplyUnder: func(id, text string) {
 			for _, m := range r.discord.Posts(r.bot, r.channel) {
 				if m.ReplyTo == id {
@@ -169,7 +172,7 @@ func (r *discordRig) relay() *connectorrig.Relay {
 		Connected: func() bool { return r.discord.Connections(r.bot) == 1 },
 		Recycle:   func() { r.discord.AskToReconnect(r.bot) },
 		Silence:   func() { r.discord.GoQuiet(r.bot) },
-		Break:     func(f connectorrig.Fault) { r.discord.Fail(f) },
+		Break:     r.discord.Fail,
 		PostCalls: r.discord.PostCalls,
 		Revoke:    func() { r.discord.Revoke(r.bot) },
 		Problem: func() string {

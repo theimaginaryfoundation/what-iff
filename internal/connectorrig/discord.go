@@ -572,7 +572,7 @@ func (d *Discord) createMessage(w http.ResponseWriter, r *http.Request, bot *Dis
 	} else if len(d.faults) > 0 {
 		fault, d.faults = d.faults[0], d.faults[1:]
 		if fault == RateLimited {
-			d.limited = time.Now().Add(time.Second)
+			d.limited = time.Now().Add(rateLimit)
 		}
 	}
 	switch fault {
@@ -580,8 +580,8 @@ func (d *Discord) createMessage(w http.ResponseWriter, r *http.Request, bot *Dis
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	case RateLimited:
-		w.Header().Set("Retry-After", "1")
-		answerDiscord(w, http.StatusTooManyRequests, map[string]any{"message": "You are being rate limited.", "retry_after": 1.0, "global": false})
+		w.Header().Set("Retry-After", strconv.Itoa(int(rateLimit.Seconds())))
+		answerDiscord(w, http.StatusTooManyRequests, map[string]any{"message": "You are being rate limited.", "retry_after": rateLimit.Seconds(), "global": false})
 		return
 	}
 

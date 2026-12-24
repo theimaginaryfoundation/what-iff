@@ -27,6 +27,8 @@ type Relay struct {
 	// once the server, when one is connected, has taken it in: answered it, queued it or dropped it.
 	// The other ways to say something wait the same way.
 	Tag func(text string) string
+	// BobTags is Tag for another person.
+	BobTags func(text string) string
 	// ReplyUnder has Alice answer the persona's reply to message id, the way people do on the
 	// platform without typing the persona's name.
 	ReplyUnder func(id, text string)
@@ -44,8 +46,8 @@ type Relay struct {
 	Recycle func()
 	// Silence cuts the connection's network path without closing it.
 	Silence func()
-	// Break makes the persona's next post go wrong.
-	Break func(Fault)
+	// Break makes the persona's next posts go wrong, one for each fault.
+	Break func(...Fault)
 	// PostCalls is how often the server tried to post.
 	PostCalls func() int
 	// Revoke ends the persona's access to the platform.
@@ -118,9 +120,16 @@ const (
 	AnswerLost
 	// ServerError: the platform answers 503 and does nothing.
 	ServerError
-	// RateLimited: the platform answers 429 and asks to wait a second. Slack and Discord refuse every
-	// post until then.
+	// RateLimited: the platform answers 429 and asks to wait for rateLimit. Slack and Discord refuse
+	// every post until then.
 	RateLimited
+)
+
+// rateLimit is how long a rate limit lasts, in whole seconds as the platforms say it. It is longer
+// than shortShutdown, so a server that stops in that time cannot wait it out.
+const (
+	rateLimit     = 2 * time.Second
+	shortShutdown = 1200 * time.Millisecond
 )
 
 // TestRelay runs the shared scenarios, each against a fresh world from connect.
@@ -382,10 +391,58 @@ var relayScenarios = []struct {
 		id := r.Tag("slow post")
 		Eventually(t, "the refused post", func() bool { return r.PostCalls() == 1 })
 
-		r.RedeployWithin(1200 * time.Millisecond)
+		r.RedeployWithin(shortShutdown)
 		r.WaitForPost("Worth the wait.")
 
 		assert.Equal(t, []Post{{Text: "Worth the wait.", Under: id}}, r.Settle())
+	}},
+	{"everyone in a turn cut off by a restart is told, though one notice was refused", func(t *testing.T, r *Relay) {
+		alice, bob := r.holdBoth(t)
+		r.Break(NoFault, RateLimited)
+
+		r.RedeployWithin(shortShutdown)
+		Eventually(t, "both notices", func() bool { return len(r.Posts()) >= 3 })
+
+		assert.ElementsMatch(t, []Post{{Text: "First answer.", Under: alice.first}, {Text: r.RestartNotice, Under: alice.second}, {Text: r.RestartNotice, Under: bob}}, r.Settle())
+	}},
+	{"a reply saved while the server stops is posted, with no notice", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Never said.")
+		id := r.Tag("a long thought, please")
+		turn.WaitReached(t)
+		r.SaveReply(r.Thread, "Finished.")
+
+		r.Redeploy()
+		r.WaitForPost("Finished.")
+		Eventually(t, "the new server's connection", r.Connected)
+
+		assert.Equal(t, []Post{{Text: "Finished.", Under: id}}, r.Settle())
+	}},
+	{"a turn that failed before a restart is not blamed on it", func(t *testing.T, r *Relay) {
+		r.Model.On("break please").Fail()
+		failed := r.Tag("break please")
+		r.WaitForPost(r.Notice)
+		turn := r.Model.On("long thought").Wait("Never said.")
+		lost := r.Tag("a long thought, please")
+		turn.WaitReached(t)
+
+		r.Kill()
+		r.LoseTurn()
+		r.Start()
+		// The next server looks at the older turn first, so once this one's notice is out it has
+		// left the failed one alone.
+		r.WaitForPost(r.RestartNotice)
+
+		assert.Equal(t, []Post{{Text: r.Notice, Under: failed}, {Text: r.RestartNotice, Under: lost}}, r.Settle())
+	}},
+	{"a killed server's saved reply to several tags is posted under the newest", func(t *testing.T, r *Relay) {
+		alice, bob := r.holdBoth(t)
+
+		r.Kill()
+		r.SaveReply(r.Thread, "Both answered.")
+		r.Start()
+		r.WaitForPost("Both answered.")
+
+		assert.Equal(t, []Post{{Text: "First answer.", Under: alice.first}, {Text: "Both answered.", Under: bob}}, r.Settle())
 	}},
 	{"a killed server's saved reply is posted by the next", func(t *testing.T, r *Relay) {
 		turn := r.Model.On("long thought").Wait("Never said.")
@@ -411,6 +468,25 @@ var relayScenarios = []struct {
 
 		assert.Equal(t, []Post{{Text: r.RestartNotice, Under: id}}, r.Settle())
 	}},
+}
+
+// asked are the ids of Alice's messages in holdBoth.
+type asked struct{ first, second string }
+
+// holdBoth has the persona answer Alice once, and then think about one turn that answers a message of
+// Alice's and, the newest, one of Bob's.
+func (r *Relay) holdBoth(t *testing.T) (alice asked, bob string) {
+	t.Helper()
+	first := r.Model.On("first question").Wait("First answer.")
+	both := r.Model.On("second question").Wait("Never said.")
+	alice.first = r.Tag("first question")
+	first.WaitReached(t)
+	alice.second = r.Tag("second question")
+	bob = r.BobTags("third question")
+	first.Release()
+	both.WaitReached(t)
+	r.WaitForPost("First answer.")
+	return alice, bob
 }
 
 const settled = "All settled."

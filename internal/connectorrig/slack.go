@@ -578,7 +578,7 @@ func (s *Slack) serveAPI(w http.ResponseWriter, r *http.Request, name string) {
 	} else if f := s.faults[name]; len(f) > 0 {
 		fault, s.faults[name] = f[0], f[1:]
 		if fault == RateLimited {
-			s.limited[name] = time.Now().Add(time.Second)
+			s.limited[name] = time.Now().Add(rateLimit)
 		}
 	}
 	var fields map[string]any
@@ -592,7 +592,7 @@ func (s *Slack) serveAPI(w http.ResponseWriter, r *http.Request, name string) {
 	case ServerError:
 		w.WriteHeader(http.StatusServiceUnavailable)
 	case RateLimited:
-		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Retry-After", strconv.Itoa(int(rateLimit.Seconds())))
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, `{"ok":false,"error":"ratelimited"}`)
 	case AnswerLost:

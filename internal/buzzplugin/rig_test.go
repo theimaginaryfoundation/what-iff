@@ -122,6 +122,7 @@ func (r *buzzRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
 		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/buzz/bindings/" + r.binding.ID.String(),
 		Tag:        func(text string) string { return r.tag(r.alice, text) },
+		BobTags:    func(text string) string { return r.tag(r.bob, text) },
 		ReplyUnder: func(id, text string) { r.replyUnder(r.alice, id, text) },
 		SayAsPersona: func(text string) {
 			target, err := active.Load().Store.GetBuzzBindingTarget(r.t.Context(), r.binding.ID)
@@ -143,7 +144,7 @@ func (r *buzzRig) relay() *connectorrig.Relay {
 		Connected: r.connected,
 		Recycle:   r.buzz.Hangup,
 		Silence:   r.buzz.GoQuiet,
-		Break:     func(f connectorrig.Fault) { r.buzz.Fail(f) },
+		Break:     r.buzz.Fail,
 		PostCalls: r.buzz.PostCalls,
 		Revoke:    func() { r.buzz.RemoveMember(r.vix) },
 		Problem: func() string {

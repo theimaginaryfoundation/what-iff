@@ -488,7 +488,7 @@ func (b *Buzz) bridge(w http.ResponseWriter, r *http.Request) {
 	case ServerError:
 		answerBuzz(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 	case RateLimited:
-		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Retry-After", strconv.Itoa(int(rateLimit.Seconds())))
 		answerBuzz(w, http.StatusTooManyRequests, map[string]any{"error": "rate limited"})
 	case AnswerLost:
 		panic(http.ErrAbortHandler) // drops the connection without an answer

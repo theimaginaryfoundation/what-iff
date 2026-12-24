@@ -132,6 +132,9 @@ func (r *slackRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
 		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/slack/bindings/" + r.binding.ID.String(),
 		Tag: func(text string) string { return r.say(connectorrig.SlackPost{User: r.alice, Text: "{vix} " + text}) },
+		BobTags: func(text string) string {
+			return r.say(connectorrig.SlackPost{User: r.bob, Text: "{vix} " + text})
+		},
 		ReplyUnder: func(id, text string) {
 			r.say(connectorrig.SlackPost{User: r.alice, Text: text, Thread: id})
 		},
@@ -152,7 +155,7 @@ func (r *slackRig) relay() *connectorrig.Relay {
 		Connected: func() bool { return r.slack.Connections(r.app) == 1 },
 		Recycle:   func() { r.slack.AskToReconnect(r.app) },
 		Silence:   func() { r.slack.GoQuiet(r.app) },
-		Break:     func(f connectorrig.Fault) { r.slack.Fail("chat.postMessage", f) },
+		Break:     func(f ...connectorrig.Fault) { r.slack.Fail("chat.postMessage", f...) },
 		PostCalls: func() int { return r.slack.Calls("chat.postMessage") },
 		// Without Slack's own word of it: the refused post must be enough.
 		Revoke: func() { r.slack.Uninstall(r.app) },

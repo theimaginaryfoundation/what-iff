@@ -142,17 +142,17 @@ func (w *World) LoseTurn() {
 }
 
 // SaveReply saves text as the reply of the turn a killed server was running, as if the server had
-// got that far.
+// got that far. That server never hands it to the reply hooks, so WaitForReplies does not wait for it.
 func (w *World) SaveReply(thread uuid.UUID, text string) {
 	w.T.Helper()
 	ctx := context.Background()
 	reply, err := w.DB.ChatMessage.Create().SetChatID(thread).SetMessage(text).
 		SetOrigin(chatmessage.OriginAssistant).SetSentAt(time.Now()).Save(ctx)
 	require.NoError(w.T, err)
-	n, err := w.DB.Job.Update().Where(job.StatusIn(job.StatusPending, job.StatusProcessing)).
-		SetStatus(job.StatusInferenceComplete).SetResultID(reply.ID).Save(ctx)
+	turn, err := w.DB.Job.Query().Where(job.StatusIn(job.StatusPending, job.StatusProcessing)).OnlyID(ctx)
 	require.NoError(w.T, err)
-	require.Equal(w.T, 1, n)
+	w.answered.Add(turn.String())
+	require.NoError(w.T, w.DB.Job.UpdateOneID(turn).SetStatus(job.StatusInferenceComplete).SetResultID(reply.ID).Exec(ctx))
 }
 
 // RollingRedeploy starts the next server beside the running one, then stops the old one: for a
