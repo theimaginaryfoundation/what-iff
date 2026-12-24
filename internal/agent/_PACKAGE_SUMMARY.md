@@ -400,6 +400,9 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - **Tool-generated attachments** are saved with their message in `message.go`, and carry the `Folder` the tool chose (`generate_image`'s optional `folder`), so generated images can land in a gallery folder.
   A PNG among them is stored compacted (`imageutil.CompactPNGForStorage`, ADR 0x047 §9): near-lossless, about a third of a vendor's size; other formats are kept as sent.
   Personality portraits and expression-grid cells are stored the same way.
+- **Personality media jobs** (`enqueuePersonalityMediaJob`, `runPersonalityMediaJob`): default grids, candidate runs, wizard portraits and personality generation share one slot per user.
+  A new one while the slot is taken is refused with `ErrPersonalityMediaJobActive`.
+  A running job heartbeats its row every 30 seconds and is stopped after `personalityMediaJobTimeout` (20m), so a job without a recent write has lost its worker: the slot lookup skips it, and the server marks it failed.
 - **Default expression grid:** `GenerateDefaultExpressionGrid` (`expression_grid_generation.go`) — nano likeness from `SystemPrompt` + one medium `gpt-image-2.5-flare` 3×3 grid, splice **nine** cells (`SlicePNGGrid3x3`: after outer trim, width/height need not be multiples of 3; remainder pixels go on the last column/row so cells may differ by 1px), gallery upload + `UpsertPersonalityExpression` for `ExpressionGridKeys`.
   When the personality has a cover image, it is the direct reference for both the likeness pass and the image model (edit endpoint), as on the candidates path; without one the grid is prompt-only.
   Not quota-metered.
@@ -422,6 +425,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   The grid prompt needs nine labels, so it pads with default expressions, but only the requested cells are uploaded (`expressionCandidatesRun.uploadCount`): the person sees just what the agent asked for.
   It starts the same candidate run through `enqueueExpressionCandidatesJob`, tagged in its progress (`origin: "agent"`, `chat_id`, `requested`), which keeps the personality page's Generate modal from resuming it.
   The tool waits for the run (`awaitExpressionCandidatesJob`, up to 5 minutes) and returns the candidates, or `pending` when the turn stops or the wait runs out; the run carries on detached either way.
+  A failed status read is retried, not reported as a failed generation, because the run goes on and is billed.
   The web app renders the result as a card where the person keeps or discards each candidate through the modal's own calls.
   The card is the only way to keep one: there is no agent tool for it, and the result tells the agent not to ask over the card.
   `tool_progress.go` lets this one tool's live output past the 1000-rune preview cap so the card can parse it.
@@ -433,7 +437,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A stopped standard turn saves no tool calls, so the run (which carries on) would have no card: `ChatExpressionRuns` (`expression_chat_runs.go`) turns the chat's agent runs into what `GET /chat/{chatId}/expression-runs` lists, and the web app shows a card for each run no tool call shows.
   The agent is not told about such a run on later turns, as there is no result to replay.
   That is how the agent learns what the person chose on the card.
-  `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
+  `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person moved, renamed or attached to a message.
+  It also leaves any that something shows (`datastore.ImagesInUse`), which includes another personality, a mode or a share link.
   Untagged modal runs from before tagging are never swept.
   A run is marked `swept_at` only when every delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.

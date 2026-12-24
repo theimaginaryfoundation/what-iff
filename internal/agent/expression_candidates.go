@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
-	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
@@ -158,41 +157,16 @@ func (a *Agent) enqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 		}
 	}
 
-	active, err := a.ds.FindActivePersonalityMediaJob(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("find active personality media job: %w", err)
-	}
-	if active != nil {
-		return nil, &ErrPersonalityMediaJobActive{Job: active}
-	}
-
 	keys = append([]string(nil), keys...)
 	progress, err := json.Marshal(run.progress(keys, referenceImageID, nil))
 	if err != nil {
 		return nil, fmt.Errorf("encode expression candidates progress: %w", err)
 	}
 
-	newJob, err := a.ds.CreateJob(ctx, userID, models.Job{
-		JobType:   JobTypeExpressionGrid,
-		Reference: personalityID.String(),
-		Status:    models.JobStatusPending,
-		Progress:  string(progress),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create expression candidates job: %w", err)
-	}
-
-	detachedCtx, ok := middleware.CopyUserToIDContext(ctx, context.Background())
-	if !ok {
-		return nil, errors.New("user ID not found in context")
-	}
-
-	jobID := newJob.ID
-	go a.runPersonalityMediaJob(detachedCtx, newJob, func(runCtx context.Context) (uuid.UUID, error) {
+	job := models.Job{JobType: JobTypeExpressionGrid, Reference: personalityID.String(), Progress: string(progress)}
+	return a.enqueuePersonalityMediaJob(ctx, userID, job, func(runCtx context.Context, jobID uuid.UUID) (uuid.UUID, error) {
 		return a.runExpressionCandidatesJob(runCtx, userID, jobID, personalityID, keys, referenceImageID, run)
 	})
-
-	return newJob, nil
 }
 
 // runExpressionCandidatesJob is the background body of a candidate run: generate, then record the
@@ -285,8 +259,14 @@ func (a *Agent) generateExpressionCandidates(ctx context.Context, userID, person
 	return out, nil
 }
 
+// expressionCandidateCleanupTimeout bounds deleting a failed run's candidates.
+const expressionCandidateCleanupTimeout = time.Minute
+
 // deleteExpressionCandidates best-effort removes uploaded candidate images (stored objects + row).
+// It runs on past ctx's deadline: the run may have failed because its time ran out.
 func (a *Agent) deleteExpressionCandidates(ctx context.Context, userID uuid.UUID, candidates []ExpressionCandidate) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), expressionCandidateCleanupTimeout)
+	defer cancel()
 	ids := make([]uuid.UUID, 0, len(candidates))
 	for _, c := range candidates {
 		ids = append(ids, c.ImageID)

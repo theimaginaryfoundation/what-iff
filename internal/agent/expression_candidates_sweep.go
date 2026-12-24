@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,8 +66,8 @@ func (a *Agent) sweepExpressionCandidatesOnce(ctx context.Context, now time.Time
 }
 
 // sweepExpressionCandidateJob deletes one run's unkept candidates, then marks the run swept. A
-// candidate stays when it is an expression's image or the cover, or when the person has moved or
-// renamed it (they want it in their gallery).
+// candidate stays when something shows it, for this personality or anywhere else (ImagesInUse), or
+// when the person has moved or renamed it (they want it in their gallery).
 func (a *Agent) sweepExpressionCandidateJob(ctx context.Context, store expressionToolStore, userID, jobID uuid.UUID, reference, progress string, now time.Time) error {
 	p, ok := ParseExpressionCandidatesProgress(progress)
 	if !ok {
@@ -87,22 +88,8 @@ func (a *Agent) sweepExpressionCandidateJob(ctx context.Context, store expressio
 
 	var toDelete []uuid.UUID
 	if person != nil {
-		existing, err := store.ListPersonalityExpressions(ctx, userID, personalityID)
-		if err != nil {
-			return fmt.Errorf("list expressions: %w", err)
-		}
-		inUse := map[uuid.UUID]struct{}{}
-		for _, id := range expressionKeysWithImages(existing) {
-			inUse[id] = struct{}{}
-		}
-		if person.CoverImageID != nil {
-			inUse[*person.CoverImageID] = struct{}{}
-		}
 		folder := models.ExpressionFolder(person.Name)
 		for _, c := range p.Candidates {
-			if _, used := inUse[c.ImageID]; used {
-				continue
-			}
 			att, err := store.GetFileAttachment(ctx, userID, c.ImageID)
 			if errors.Is(err, datastore.ErrFileAttachmentNotFound) || (err == nil && att == nil) {
 				continue
@@ -115,6 +102,12 @@ func (a *Agent) sweepExpressionCandidateJob(ctx context.Context, store expressio
 			}
 			toDelete = append(toDelete, c.ImageID)
 		}
+		// Asked last, so an image picked while this runs is still seen.
+		inUse, err := store.ImagesInUse(ctx, toDelete)
+		if err != nil {
+			return fmt.Errorf("check what uses the candidates: %w", err)
+		}
+		toDelete = slices.DeleteFunc(toDelete, func(id uuid.UUID) bool { return inUse[id] })
 	}
 	if len(toDelete) > 0 {
 		if err := store.DeleteCandidates(ctx, userID, toDelete); err != nil {
