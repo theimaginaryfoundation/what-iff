@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -22,6 +24,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/websearch"
 	agentjobscheduler "github.com/theimaginaryfoundation/what-iff/internal/agentjobs/scheduler"
+	"github.com/theimaginaryfoundation/what-iff/internal/browser"
 	"github.com/theimaginaryfoundation/what-iff/internal/buildinfo"
 	"github.com/theimaginaryfoundation/what-iff/internal/database"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -31,6 +34,7 @@ import (
 	accountdeletionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/accountdeletion"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/accountexport"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/agentjob"
+	browserhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/browser"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/chat"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
@@ -357,6 +361,12 @@ func (s *Server) setupRoutes() {
 	memoryEmbeddingBackfillCfg := agent.MemoryEmbeddingBackfillConfig{
 		LockKey: s.config.MemoryEmbeddingBackfillLockKey,
 	}
+	// The shared browser (ADR 0x066): nil unless BROWSER_HOST is set.
+	browsers, err := browser.Start(s.lifecycleCtx, dataStore, s.logger)
+	if err != nil {
+		s.logger.Fatal("invalid shared browser configuration", zap.Error(err))
+	}
+	agentCfg.Browser = browsers
 	agent := agent.NewAgent(dataStore, s.logger, s.telemetry, fileStore, agentCfg)
 	s.chatAgent = agent
 	agent.StartMemoryEmbeddingBackfill(s.lifecycleCtx, memoryEmbeddingBackfillCfg)
@@ -556,6 +566,12 @@ func (s *Server) setupRoutes() {
 	toolsHandler.RegisterRoutes(authRouter)
 	searchHandler.RegisterRoutes(authRouter)
 	shareLinkHandler.RegisterRoutes(authRouter)
+	// Passed only when it exists, as with the agent job runner above.
+	var sharedBrowsers browserhandler.Browsers
+	if browsers != nil {
+		sharedBrowsers = browsers
+	}
+	browserhandler.NewHandler(s.lifecycleCtx, sharedBrowsers, dataStore, s.isAllowedOrigin, s.logger).RegisterRoutes(authRouter, apiRouter)
 
 	// The /api/v1 surface. Authentication only — every route mounted here
 	// applies its own authorization.
@@ -776,6 +792,19 @@ func (r *statusRecorder) Flush() {
 	if ok {
 		flusher.Flush()
 	}
+}
+
+// Unwrap lets http.ResponseController reach the connection underneath (deadlines).
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// Hijack hands over the connection, which the shared browser's WebSocket needs. It is recorded as
+// switching protocols, since nothing calls WriteHeader.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	if err == nil {
+		r.status = http.StatusSwitchingProtocols
+	}
+	return conn, rw, err
 }
 
 func (s *Server) metricsMiddleware(next http.Handler) http.Handler {

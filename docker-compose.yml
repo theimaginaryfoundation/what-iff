@@ -104,6 +104,13 @@ services:
       # the legacy FREE_TIER_MESSAGE_LIMIT message counter has been removed.
       # Enable AgentJobsScheduler
       ENABLE_AGENTJOBS_SCHEDULER: ${ENABLE_AGENTJOBS_SCHEDULER:-true}
+      # The shared browser (ADR 0x066). Off unless you set BROWSER_HOST; for the
+      # Chromium below, start with: COMPOSE_PROFILES=browser BROWSER_HOST=chromium
+      BROWSER_HOST: ${BROWSER_HOST:-}
+      BROWSER_CHROMIUM_URL: ${BROWSER_CHROMIUM_URL:-http://browser:9222}
+      # Pages load through a proxy the API runs, which reaches public addresses only.
+      BROWSER_PROXY_LISTEN: ${BROWSER_PROXY_LISTEN:-0.0.0.0:3128}
+      BROWSER_PROXY_URL: ${BROWSER_PROXY_URL:-http://api:3128}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8081,http://localhost:8082,http://localhost:4200,http://localhost:4201}
     # Load the generated secrets. The server's env-file loader never overrides
     # a variable that is already set, so shell and .env values take precedence.
@@ -121,6 +128,30 @@ services:
       # Persist local file store across container rebuilds (no-op when S3_FILE_BUCKET is set).
       - local-files:/tmp/chat-app-files
       - secrets:/run/whatiff-secrets:ro
+    networks:
+      - default
+      - browser
+
+  # The shared browser's Chromium, only with the "browser" profile. Its network has no way
+  # out: pages load through the API's proxy or not at all.
+  browser:
+    profiles: ["browser"]
+    build:
+      context: ./docker/browser
+    networks:
+      - browser
+    # Chromium's own sandbox needs user namespaces, which Docker's default filter forbids.
+    security_opt:
+      - seccomp=unconfined
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /home/browser:mode=1777
+    mem_limit: ${BROWSER_MEMORY_LIMIT:-2g}
+    pids_limit: 1000
+    restart: unless-stopped
 
   web:
     build:
@@ -152,6 +183,10 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+
+networks:
+  browser:
+    internal: true
 
 volumes:
   db-data:

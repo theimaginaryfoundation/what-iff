@@ -552,6 +552,10 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   `AvailableToolsForChat` adds these tools to the Tools tab's list where the chat's persona has a channel.
 - **Buzz relay tool (`buzz_post_tool.go`, ADR 0x028):** `post_to_buzz` is the twin of `post_to_discord` through the same seams: listed in the tool catalog only when the relay is switched on (`buzzrelay.Enabled`), offered only where the persona has an active Buzz binding, channels labelled `Community/#channel` when ambiguous, and a sandboxed chat or a relay thread of any relay reaches only its own channel (a Discord relay thread reaches none of the persona's Buzz channels).
 - **Slack relay tool (`slack_post_tool.go`, ADR 0x032):** `post_to_slack`, the same tool for Slack: listed in the tool catalog only when the relay is switched on (`slackrelay.Enabled`), offered only where the persona's app has an active binding, channels labelled `Workspace/#channel` when ambiguous, and a sandboxed chat or a relay thread of any relay reaches only its own channel.
+- **Shared browser tool (`browser_tool.go`, ADR 0x066):** `browser`, the agent's side of the browser beside the chat, listed only when the operator set a browser host (`browser.Enabled`), loadable, and never offered in a sandbox.
+  Every call runs through the approval gate: `internal/browser` works out from the page what must be asked, and a call that needs nothing is pre-approved.
+  `hand_over` gives the person control and waits on a question card; the wait also ends when they give the browser back in the pane.
+  The developer context says that a browser is open and who has control, and nothing from the page.
 
 ## Testing
 

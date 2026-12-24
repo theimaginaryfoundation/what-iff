@@ -1,0 +1,35 @@
+# Package: `internal/browser`
+
+## Role
+
+The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent drives through its `browser` tool and the person watches and uses through a live view, both over the Chrome DevTools Protocol (CDP).
+
+## Responsibilities
+
+- **Configuration (`config.go`):** `Enabled` is the operator switch (`BROWSER_HOST`).
+  `Start` builds the `Service` from the environment, runs the guard proxy the host needs and the pass that closes unused browsers.
+- **Hosts (`host.go`):** `Host` opens, reaches and closes a browser.
+  `chromium` gives each person a browser context in one Chromium, with the guard proxy as its only way to the web; `cloudflare` opens a Browser Run browser for each.
+- **Guard proxy (`guardproxy.go`):** a forward proxy that connects to public addresses only, checked as each connection is made.
+- **Service (`service.go`):** one open browser per chat, limits, control (`agent` or `user`), live view tickets, and closing; `SessionEnded` is the seam a build meters browsers through.
+- **The agent's actions (`actions.go`):** `Prepare` checks an action and works out what the person must approve, without doing it; the returned `Step` does it, and refuses if the page changed in between.
+- **Rules (`rules.go`):** `ClickRisk` and `KeyRisk` say which steps are big, `Site` what counts as one site, `CheckURL` and `AddressOrSearch` what may be opened.
+- **Reading a page (`page.go`, `outline.go`, `picture.go`, `scripts.go`):** one tab for one call, the outline from the accessibility tree, and screenshots with secret fields painted over.
+- **Live view (`live.go`, `live_input.go`):** the WebSocket's protocol: pictures, state, message boxes and lists to the client; pointer, keys, navigation and control from it.
+- **Site check (`check.go`):** how a site treats the browser, for `cmd/browser-check`.
+- **`cdp/`:** the protocol client: calls, posts that don't wait, events.
+
+## Dependencies
+
+- **Inbound:** `internal/server` (starts it), `internal/agent` (the tool), `internal/handlers/browser` (routes), `cmd/browser-check`.
+- **Outbound:** `internal/datastore` (`browser_sessions`), `internal/netguard`, `internal/models`, a WebSocket library.
+
+## Non-obvious decisions
+
+- Nothing about a session lives in memory: any instance can attach to a browser from its row, so the agent's turn and the live view need not share a process.
+- What must be asked is decided from the element found on the page, never from what the model says about it, and the element is read again after the answer.
+- An element reference (`e42`) is a DOM node id and is good only for the document the agent last read.
+- Everything a page shows is labelled as page content for the model; secret fields' values are left out.
+- `live.moveMu` is held across calls to the browser and `live.mu` never is: the connection's read loop takes only `mu`, so holding it across a call would deadlock.
+- Input from the person is posted without waiting: a click that opens a message box isn't answered until the box is.
+- Tests drive a real Chromium (`BROWSER_TEST_PATH`, or an installed Chrome, Chromium or Edge) and are skipped where there is none.

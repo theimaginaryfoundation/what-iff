@@ -121,6 +121,11 @@ func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]appro
 			return a.prepareUpdateSkill(ctx, chatCtx, input)
 		},
 	}
+	if a.browser != nil {
+		gated[browserToolName] = func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareBrowser(ctx, chatCtx, input)
+		}
+	}
 	for name, tool := range relayPostTools {
 		// A relay the operator left off has no tool in the catalog, and none here.
 		if agenttools.ToolRequiresApproval(name) {
