@@ -183,7 +183,7 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 	if a.mcpClient == nil || len(servers) == 0 {
 		return nil, nil, mcpclient.DiscoveryResult{}
 	}
-	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, userID, servers, sessions)
+	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, servers, sessions)
 	if discoverErr != nil {
 		a.logger.Warn("mcp tool discovery encountered only connector failures",
 			zap.String("user_id", userID.String()),

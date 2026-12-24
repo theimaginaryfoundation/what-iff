@@ -19,7 +19,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 
 - `Client`: runtime client with cache and HTTP transport.
 - `DiscoverTools`: resolves tool manifests for eligible connectors.
-- `CallToolByFullName`: resolves connector/tool target and performs MCP invocation.
+- `CallToolByFullNameWithSessionStateDetailed`: resolves connector/tool target and performs MCP invocation; the other `CallToolByFullName…` forms are shorthands the tests use.
 - `CallToolResult`: detailed result with tool status, structured data, model-visible output, attachments, and `Err()` for tool-level failures.
 - `ElicitationHandler` / `WithElicitationHandler`: how a caller lets a server ask the person mid-call; without one, an elicitation is cancelled.
 - `New(httpClient, logger)`: a nil client means public addresses only (`netguard.NewHTTPClient(netguard.PublicOnlyControl, …)`), so a caller that forgets to pass one fails closed.

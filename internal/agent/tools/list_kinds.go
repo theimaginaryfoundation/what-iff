@@ -389,7 +389,7 @@ func (t *ListTool) listMCPServers(ctx context.Context, chat *models.Chat, scope 
 	toolsByServer := map[uuid.UUID][]string{}
 	discoveryErrors := map[uuid.UUID]string{}
 	if t.mcpDiscoverer != nil && len(servers) > 0 {
-		out, discoverErr := t.mcpDiscoverer.DiscoverTools(ctx, chat.UserID, servers)
+		out, discoverErr := t.mcpDiscoverer.DiscoverTools(ctx, servers)
 		for _, tool := range out.Tools {
 			toolsByServer[tool.ConnectorID] = append(toolsByServer[tool.ConnectorID], tool.FullName)
 		}

@@ -153,7 +153,7 @@ type fakeMCPDiscoverer struct {
 	err error
 }
 
-func (f fakeMCPDiscoverer) DiscoverTools(_ context.Context, _ uuid.UUID, _ []*models.MCPServer) (mcpclient.DiscoveryResult, error) {
+func (f fakeMCPDiscoverer) DiscoverTools(_ context.Context, _ []*models.MCPServer) (mcpclient.DiscoveryResult, error) {
 	return f.out, f.err
 }
 

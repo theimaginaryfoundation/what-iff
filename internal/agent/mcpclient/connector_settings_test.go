@@ -73,7 +73,7 @@ func TestCustomHeaders_SentOnEveryRequest(t *testing.T) {
 	servers := []*models.MCPServer{server}
 	sessions := make(SessionState)
 
-	res, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), servers, sessions)
+	res, err := c.DiscoverToolsWithSessionState(context.Background(), servers, sessions)
 	require.NoError(t, err)
 	_, err = c.CallToolByFullNameWithSessionStateDetailed(context.Background(), servers, res.Tools[0].FullName, json.RawMessage(`{}`), sessions)
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestViewsDisabled_NotClaimedOnAnAttendedTurn(t *testing.T) {
 	sessions := make(SessionState)
 	sessions.SetClientFeatures(AttendedFeatures)
 
-	_, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), []*models.MCPServer{server}, sessions)
+	_, err := c.DiscoverToolsWithSessionState(context.Background(), []*models.MCPServer{server}, sessions)
 	require.NoError(t, err)
 
 	s.mu.Lock()
@@ -109,7 +109,7 @@ func TestDiscovery_KeepsAnnotations(t *testing.T) {
 	server := &models.MCPServer{ID: uuid.New(), Name: "annotated", ServerURL: srv.URL, AuthMode: models.MCPServerAuthModeHeader}
 
 	for pass := 0; pass < 2; pass++ { // the second pass is served from the cache
-		res, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), []*models.MCPServer{server}, make(SessionState))
+		res, err := c.DiscoverToolsWithSessionState(context.Background(), []*models.MCPServer{server}, make(SessionState))
 		require.NoError(t, err)
 		got := map[string][2]bool{}
 		for _, tool := range res.Tools {

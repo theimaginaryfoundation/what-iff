@@ -641,7 +641,7 @@ func (a *Agent) skillConnectorInventories(ctx context.Context, chatCtx *chatCont
 	var discovery map[uuid.UUID][]skillConnectorTool
 	var discoveryErrors map[uuid.UUID]string
 	if a.mcpClient != nil {
-		out, _ := a.mcpClient.DiscoverToolsWithSessionState(ctx, chatCtx.userID, servers, sessionStateFromChatContext(chatCtx))
+		out, _ := a.mcpClient.DiscoverToolsWithSessionState(ctx, servers, sessionStateFromChatContext(chatCtx))
 		discovery = map[uuid.UUID][]skillConnectorTool{}
 		for _, tool := range out.Tools {
 			discovery[tool.ConnectorID] = append(discovery[tool.ConnectorID], skillConnectorTool{

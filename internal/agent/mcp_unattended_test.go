@@ -70,7 +70,7 @@ func TestCallMCPTool_UnattendedRefusesWhatTheSettingExcludes(t *testing.T) {
 	c := mcpclient.New(loopbackMCPHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "ops", ServerURL: srv.URL, Status: models.MCPServerStatusActive, UnattendedWrites: models.MCPUnattendedWritesNonDestructive}
 	servers := []*models.MCPServer{server}
-	res, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), servers, nil)
+	res, err := c.DiscoverToolsWithSessionState(context.Background(), servers, nil)
 	require.NoError(t, err)
 	full := map[string]string{}
 	for _, tool := range res.Tools {

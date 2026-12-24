@@ -126,7 +126,7 @@ func callGreetWith(t *testing.T, srvURL string, ctx context.Context, features Cl
 	servers := []*models.MCPServer{server}
 	sessions := make(SessionState)
 	sessions.SetClientFeatures(features)
-	res, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), servers, sessions)
+	res, err := c.DiscoverToolsWithSessionState(context.Background(), servers, sessions)
 	require.NoError(t, err)
 	return c.CallToolByFullNameWithSessionStateDetailed(ctx, servers, res.Tools[0].FullName, json.RawMessage(`{}`), sessions)
 }

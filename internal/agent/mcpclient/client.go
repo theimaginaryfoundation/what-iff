@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -149,11 +150,11 @@ func (c *Client) ProbeConnection(ctx context.Context, server *models.MCPServer) 
 	return len(tools), nil
 }
 
-func (c *Client) DiscoverTools(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer) (DiscoveryResult, error) {
-	return c.DiscoverToolsWithSessionState(ctx, userID, servers, make(SessionState))
+func (c *Client) DiscoverTools(ctx context.Context, servers []*models.MCPServer) (DiscoveryResult, error) {
+	return c.DiscoverToolsWithSessionState(ctx, servers, make(SessionState))
 }
 
-func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions SessionState) (DiscoveryResult, error) {
+func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, servers []*models.MCPServer, sessions SessionState) (DiscoveryResult, error) {
 	if sessions == nil {
 		// A server's session has to last from initialize to tools/list even for a caller that keeps none.
 		sessions = make(SessionState)
@@ -174,7 +175,7 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.
 			continue
 		}
 		eligibleConnectors++
-		tools, cut, err := c.discoverConnectorTools(ctx, userID, s, sessions)
+		listing, err := c.discoverConnectorTools(ctx, s, sessions)
 		if err != nil {
 			res.Errors[s.ID] = err.Error()
 			var scopeErr *InsufficientScopeError
@@ -183,10 +184,10 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.
 			}
 			continue
 		}
-		if cut {
-			res.Cut[s.ID] = len(tools)
+		if listing.cut {
+			res.Cut[s.ID] = len(listing.tools)
 		}
-		res.Tools = append(res.Tools, tools...)
+		res.Tools = append(res.Tools, listing.tools...)
 	}
 	if eligibleConnectors > 0 && len(res.Tools) == 0 && len(res.Errors) >= eligibleConnectors {
 		return res, fmt.Errorf("mcp tool discovery failed for all eligible connectors")
@@ -208,24 +209,21 @@ func connectorEligible(s *models.MCPServer) bool {
 	}
 }
 
-func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, server *models.MCPServer, sessions SessionState) ([]ConnectorTool, bool, error) {
+// discoverConnectorTools returns what server lists, from the cache or by asking it. Callers read
+// everything about a tool from this one listing: by a second look the cache may have been emptied.
+func (c *Client) discoverConnectorTools(ctx context.Context, server *models.MCPServer, sessions SessionState) (cacheEntry, error) {
 	cacheKey := discoveryCacheKey(server, sessions)
 	now := time.Now().UTC()
 	c.mu.RLock()
 	if e, ok := c.cache[cacheKey]; ok && now.Before(e.expires) {
-		out := make([]ConnectorTool, len(e.tools))
-		copy(out, e.tools)
 		c.mu.RUnlock()
-		// The cache holds the schemas as the server sent them, so editing a connector's
-		// fixed arguments shows in the very next turn, not after the entry expires.
-		hideFixedArguments(server, out)
-		return out, e.cut, nil
+		return e.forConnector(server), nil
 	}
 	c.mu.RUnlock()
 
 	rawTools, cut, err := c.listToolsRPC(ctx, server, sessions)
 	if err != nil {
-		return nil, false, err
+		return cacheEntry{}, err
 	}
 
 	rawTools = namedOnce(rawTools)
@@ -258,27 +256,35 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 		})
 	}
 
-	c.mu.Lock()
-	c.cache[cacheKey] = cacheEntry{
+	entry := cacheEntry{
 		tools:   out,
 		meta:    meta,
 		defs:    defs,
 		cut:     cut,
 		expires: now.Add(c.ttl),
 	}
+	c.mu.Lock()
+	c.cache[cacheKey] = entry
 	c.mu.Unlock()
-
-	shown := make([]ConnectorTool, len(out))
-	copy(shown, out)
-	hideFixedArguments(server, shown)
-	return shown, cut, nil
+	return entry.forConnector(server), nil
 }
 
-// hideFixedArguments strips the connector's fixed arguments from the schemas of tools, in place.
-func hideFixedArguments(server *models.MCPServer, tools []ConnectorTool) {
-	for i := range tools {
-		tools[i].Properties, tools[i].Required = withoutFixedArguments(server, tools[i].Properties, tools[i].Required)
+// forConnector is the entry with its own copy of the tools, without server's fixed arguments. The
+// cache holds the schemas as the server sent them, so editing a connector's fixed arguments shows in
+// the very next turn, not after the entry expires.
+func (e cacheEntry) forConnector(server *models.MCPServer) cacheEntry {
+	e.tools = slices.Clone(e.tools)
+	for i := range e.tools {
+		e.tools[i].Properties, e.tools[i].Required = withoutFixedArguments(server, e.tools[i].Properties, e.tools[i].Required)
 	}
+	return e
+}
+
+// appOnly reports whether name is a tool only an MCP App's view may call, which the model must not
+// reach even by guessing its name.
+func (e cacheEntry) appOnly(name string) bool {
+	meta, ok := e.meta[name]
+	return ok && !meta.visibleTo("model")
 }
 
 // CallToolByFullName invokes a tool and returns its model-visible output.
@@ -321,14 +327,14 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	if !connectorEligible(server) {
 		return CallToolResult{}, fmt.Errorf("connector %q is not available in status %q", server.Name, server.Status)
 	}
-	tools, _, err := c.discoverConnectorTools(ctx, uuid.Nil, server, sessions)
+	listing, err := c.discoverConnectorTools(ctx, server, sessions)
 	if err != nil {
 		return CallToolResult{}, err
 	}
 	original := toolName
 	uiResource := ""
 	var found ConnectorTool // the zero value, for a tool not in the list, counts as destructive
-	for _, t := range tools {
+	for _, t := range listing.tools {
 		if t.FullName == fullName {
 			original = t.Name
 			uiResource = t.UIResourceURI
@@ -339,7 +345,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	if sessions.Unattended() && !found.AllowedUnattended(server.UnattendedWrites) {
 		return CallToolResult{}, UnattendedRefusal(server, original)
 	}
-	if c.appOnlyTool(server, original, sessions) {
+	if listing.appOnly(original) {
 		return CallToolResult{}, fmt.Errorf("tool %q is only for its MCP App, not for the model", original)
 	}
 	res, err := c.callToolRPC(ctx, server, original, rawArgs, sessions)
