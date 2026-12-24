@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -33,6 +34,12 @@ var (
 	errSecretTooShort      = fmt.Errorf("secret must be at least %d characters", MinSecretLen)
 )
 
+// IsKnownPlaceholder reports whether value is one that has shipped as a default or an example, so it
+// is public whatever its length.
+func IsKnownPlaceholder(value string) bool {
+	return slices.Contains(knownPlaceholders, strings.ToLower(strings.TrimSpace(value)))
+}
+
 // ValidateSecret enforces minimum-strength constraints on a named
 // signing/encryption secret read from the environment: non-empty, at least
 // MinSecretLen characters, and not a value that has ever shipped as a
@@ -44,11 +51,8 @@ func ValidateSecret(name, value string) error {
 		return fmt.Errorf("%s: %w", name, errSecretNotConfigured)
 	}
 
-	lower := strings.ToLower(trimmed)
-	for _, p := range knownPlaceholders {
-		if lower == p {
-			return fmt.Errorf("%s: refusing known placeholder value %q", name, p)
-		}
+	if IsKnownPlaceholder(trimmed) {
+		return fmt.Errorf("%s: refusing known placeholder value %q", name, strings.ToLower(trimmed))
 	}
 
 	if len(trimmed) < MinSecretLen {
