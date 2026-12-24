@@ -164,21 +164,6 @@ func capabilitiesOf(row *ent.Model) (*bool, *bool) {
 	return &tools, &vision
 }
 
-// defaultModelOn reports whether the account's default model is one of the
-// connection's, or one of names on it when names is given.
-func (s *Store) defaultModelOn(ctx context.Context, userID, connectionID uuid.UUID, names ...string) (bool, error) {
-	where := []predicate.Model{entmodel.ConnectionID(connectionID), entmodel.Deleted(false)}
-	if len(names) > 0 {
-		where = append(where, entmodel.NameIn(names...))
-	}
-	return s.client.UserPreference.Query().
-		Where(
-			userpreference.HasUserWith(user.ID(userID)),
-			userpreference.HasModelWith(where...),
-		).
-		Exist(ctx)
-}
-
 // SetModels enables and disables models on one of the account's connections,
 // as one change. A model is enabled by creating its row, or bringing back the
 // one disabled before; it is disabled by soft-deleting its row, so a chat or
@@ -204,14 +189,14 @@ func (s *Store) SetModels(ctx context.Context, userID uuid.UUID, conn *ent.Provi
 		return fmt.Errorf("begin changing a connection's models: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if len(disable) > 0 {
-		inUse, err := lockedDefaultIsOneOf(ctx, tx, userID, conn.ID, disable)
-		if err != nil {
-			return fmt.Errorf("check the default model: %w", err)
-		}
-		if inUse {
-			return ErrDefaultModelInUse
-		}
+	// Taken even when nothing is turned off: enabling a model may set the default, and locking the
+	// preferences after the models would deadlock with a change that locks them first.
+	inUse, err := lockedDefaultIsOn(ctx, tx, userID, conn.ID, entmodel.NameIn(disable...))
+	if err != nil {
+		return err
+	}
+	if inUse {
+		return ErrDefaultModelInUse
 	}
 	for _, c := range choices {
 		if !c.Enabled {
@@ -254,11 +239,12 @@ func (s *Store) SetModels(ctx context.Context, userID uuid.UUID, conn *ent.Provi
 	return nil
 }
 
-// lockedDefaultIsOneOf reports whether the account's default model is one of names on the connection.
-// It locks the account's preferences for the rest of tx, whatever the default is, so a default being
-// set at the same time (Datastore.UpdateUserPreferences takes the same lock) can't land on a model
-// tx turns off: one of the two waits, then sees what the other did.
-func lockedDefaultIsOneOf(ctx context.Context, tx *ent.Tx, userID, connectionID uuid.UUID, names []string) (bool, error) {
+// lockedDefaultIsOn reports whether the account's default model is one of the connection's enabled
+// models that where matches. It locks the account's preferences for the rest of tx, whatever the
+// default is, so a default being set at the same time (Datastore.UpdateUserPreferences takes the
+// same lock) can't land on a model tx turns off or removes: one of the two waits, then sees what the
+// other did.
+func lockedDefaultIsOn(ctx context.Context, tx *ent.Tx, userID, connectionID uuid.UUID, where ...predicate.Model) (bool, error) {
 	prefs, err := tx.UserPreference.Query().
 		Where(userpreference.HasUserWith(user.ID(userID))).
 		Select(userpreference.FieldID, userpreference.FieldDefaultModel).
@@ -267,12 +253,18 @@ func lockedDefaultIsOneOf(ctx context.Context, tx *ent.Tx, userID, connectionID 
 	if ent.IsNotFound(err) {
 		return false, nil
 	}
-	if err != nil || prefs.DefaultModel == nil {
-		return false, err
+	if err != nil {
+		return false, fmt.Errorf("lock the account's preferences: %w", err)
 	}
-	return tx.Model.Query().
-		Where(entmodel.ID(*prefs.DefaultModel), entmodel.ConnectionID(connectionID), entmodel.NameIn(names...)).
-		Exist(ctx)
+	if prefs.DefaultModel == nil {
+		return false, nil
+	}
+	where = append(where, entmodel.ID(*prefs.DefaultModel), entmodel.ConnectionID(connectionID), entmodel.Deleted(false))
+	on, err := tx.Model.Query().Where(where...).Exist(ctx)
+	if err != nil {
+		return false, fmt.Errorf("check the default model: %w", err)
+	}
+	return on, nil
 }
 
 // distinctModelNames checks that no two of the connection's enabled models share

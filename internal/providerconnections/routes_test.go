@@ -814,23 +814,38 @@ func TestNames_AreCountedInCharacters(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
 
-// Turning a model off locks the account's preferences whatever its default is:
-// a lock taken only when the default is already that model would miss one being
-// set at the same time. SQLite has no row locks, so this reads the SQL.
-func TestSetModels_LocksThePreferencesBeforeTurningAModelOff(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	store := NewStore(ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), prefixSealer{})
+// Turning a model off, or removing its connection, locks the account's
+// preferences whatever its default is: a lock taken only when the default is
+// already that model would miss one being set at the same time. Turning one on
+// takes the same lock first, so that it and a removal can't deadlock. SQLite
+// has no row locks, so this reads the SQL.
+func TestModelChanges_LockThePreferencesFirst(t *testing.T) {
+	for name, change := range map[string]func(*Store) error{
+		"turn a model off": func(s *Store) error {
+			return s.SetModels(context.Background(), uuid.New(), &ent.ProviderConnection{ID: uuid.New()}, []ModelChoice{{ID: "alpha"}})
+		},
+		"turn a model on": func(s *Store) error {
+			return s.SetModels(context.Background(), uuid.New(), &ent.ProviderConnection{ID: uuid.New()}, []ModelChoice{{ID: "alpha", Enabled: true}})
+		},
+		"remove the connection": func(s *Store) error {
+			return s.Delete(context.Background(), uuid.New(), uuid.New())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			store := NewStore(ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), prefixSealer{})
 
-	stop := errors.New("stop here")
-	mock.ExpectBegin()
-	mock.ExpectQuery(`FROM "user_preferences" WHERE [^"]*\(SELECT[^)]*\)[^m]*FOR UPDATE`).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "default_model"}).AddRow(uuid.New(), uuid.New()))
-	mock.ExpectQuery(`FROM "models"`).WillReturnError(stop)
-	mock.ExpectRollback()
+			stop := errors.New("stop here")
+			mock.ExpectBegin()
+			mock.ExpectQuery(`FROM "user_preferences" WHERE [^"]*\(SELECT[^)]*\)[^m]*FOR UPDATE`).
+				WillReturnRows(sqlmock.NewRows([]string{"id", "default_model"}).AddRow(uuid.New(), uuid.New()))
+			mock.ExpectQuery(`FROM "models"`).WillReturnError(stop)
+			mock.ExpectRollback()
 
-	err = store.SetModels(context.Background(), uuid.New(), &ent.ProviderConnection{ID: uuid.New()}, []ModelChoice{{ID: "alpha"}})
-	require.ErrorIs(t, err, stop)
-	require.NoError(t, mock.ExpectationsWereMet())
+			require.ErrorIs(t, change(store), stop)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }

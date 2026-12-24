@@ -124,8 +124,8 @@ func (d *Datastore) updateUserPreferencesTx(ctx context.Context, tx *ent.Tx, use
 
 	// The stored row, read at most once and only when a rule below needs it, so a plain
 	// theme or favorites save stays a single UPDATE. It is locked, so a model checked below can't be
-	// turned off between the check and the write (providerconnections.Store.SetModels takes the
-	// same lock before it turns one off).
+	// turned off or removed between the check and the write (providerconnections.Store.SetModels and
+	// Delete take the same lock first).
 	var stored *ent.UserPreference
 	loadStored := func() (*ent.UserPreference, error) {
 		if stored != nil {

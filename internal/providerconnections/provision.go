@@ -122,13 +122,6 @@ func (p *Provisioner) Remove(ctx context.Context, userID uuid.UUID, name string)
 	if err != nil {
 		return err
 	}
-	inUse, err := p.store.defaultModelOn(ctx, userID, row.ID)
-	if err != nil {
-		return err
-	}
-	if inUse {
-		return ErrDefaultModelInUse
-	}
 	return p.store.Delete(ctx, userID, row.ID)
 }
 
@@ -307,9 +300,10 @@ func (p *Provisioner) ensureModels(ctx context.Context, userID uuid.UUID, row *e
 }
 
 // sameAsEnabled reports whether an enabled model row already is what c asks
-// for: enabling c again would store nothing different. Like enableModel, it
-// passes over what an enabled model doesn't take: another kind, tools or images
-// on a speech or transcription model, and voices on any other.
+// for. A field c leaves out asks for nothing, so a blank name keeps the row's.
+// Like enableModel, it passes over what an enabled model doesn't take: another
+// kind, tools or images on a speech or transcription model, and voices on any
+// other.
 func sameAsEnabled(c ModelChoice, row *ent.Model) bool {
 	if row == nil {
 		return false
