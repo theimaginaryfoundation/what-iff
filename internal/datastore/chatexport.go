@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -23,7 +24,7 @@ import (
 //
 // This method is designed to be memory and bandwidth efficient by streaming messages
 // directly to the ZIP file without loading everything into memory.
-func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w io.Writer) error {
+func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w io.Writer) (err error) {
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -74,6 +75,10 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	defer func() {
 		if closeErr := zipWriter.Close(); closeErr != nil {
 			d.logger.Error(i18n.T("chatexport.zip_close_failed"), zap.Error(closeErr))
+			// Close writes the ZIP's directory, so the archive is unreadable without it.
+			if err == nil {
+				err = closeErr
+			}
 		}
 	}()
 
@@ -124,7 +129,9 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	// Stream messages in batches to avoid loading everything into memory
 	const batchSize = 100
 	encoder := json.NewEncoder(messagesFile)
-	offset := 0
+	var lastSentAt time.Time
+	var lastMessageID uuid.UUID
+	hasCursor := false
 
 	// Pre-allocate reusable structures to minimize allocations in the loop
 	var messageExport models.ChatMessageExport
@@ -133,20 +140,27 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	var toolCallNames []string
 
 	for {
-		// Query messages in batches, ordered by sent_at ascending (chronological order)
-		entMessages, err := tx.ChatMessage.Query().
+		// Query messages in batches, in chronological order. sent_at alone is not unique, so the id
+		// breaks ties: without it, messages sharing a time at a batch edge could repeat or go missing.
+		query := tx.ChatMessage.Query().
 			Where(
 				chatmessage.HasChatWith(
 					entchat.ID(chatID),
 				),
 				// Past versions (superseded messages) are not part of the transcript.
 				chatmessage.SupersededAtIsNil(),
-			).
+			)
+		if hasCursor {
+			query = query.Where(chatmessage.Or(
+				chatmessage.SentAtGT(lastSentAt),
+				chatmessage.And(chatmessage.SentAtEQ(lastSentAt), chatmessage.IDGT(lastMessageID)),
+			))
+		}
+		entMessages, err := query.
 			WithFileAttachments().
 			WithRituals().
 			WithToolCalls().
-			Order(ent.Asc(chatmessage.FieldSentAt)).
-			Offset(offset).
+			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID)).
 			Limit(batchSize).
 			All(ctx)
 
@@ -231,7 +245,8 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 		}
 
 		// Move to next batch
-		offset += len(entMessages)
+		last := entMessages[len(entMessages)-1]
+		lastSentAt, lastMessageID, hasCursor = last.SentAt, last.ID, true
 
 		// If we got fewer than batchSize, we're done
 		if len(entMessages) < batchSize {

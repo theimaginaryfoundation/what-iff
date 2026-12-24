@@ -2298,6 +2298,10 @@ func (d *Datastore) ExportMemories(ctx context.Context, userID uuid.UUID, w io.W
 	defer func() {
 		if closeErr := zw.Close(); closeErr != nil {
 			d.logger.Error(i18n.T("memory.zip_close_failed"), zap.Error(closeErr))
+			// Close writes the ZIP's directory, so the archive is unreadable without it.
+			if err == nil {
+				err = closeErr
+			}
 		}
 	}()
 
