@@ -20,6 +20,7 @@ import { LoggerService } from '../../core/services/logger.service';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { MemoryImportResult } from '../../core/models/memory.model';
 import { MemoryService } from '../../core/services/memory.service';
 import { ThemeService, ThemeMode } from '../../core/services/theme.service';
@@ -277,9 +278,9 @@ export class ProfileComponent implements OnInit {
   }
 
   private loadPersonalities(): void {
-    this.personalityService.listPersonalities().subscribe({
-      next: response => {
-        this.personalities.set(response.results);
+    listAllPersonalities(this.personalityService).subscribe({
+      next: personalities => {
+        this.personalities.set(personalities);
       },
       error: (error: any) => {
         console.error('Failed to load personalities:', error);
@@ -290,13 +291,20 @@ export class ProfileComponent implements OnInit {
 
   passwordMatchValidator(form: FormGroup) {
     const newPassword = form.get('new_password')?.value;
-    const confirmPassword = form.get('confirm_password')?.value;
+    const confirmControl = form.get('confirm_password');
+    const confirmPassword = confirmControl?.value;
 
     if (newPassword && confirmPassword && newPassword !== confirmPassword) {
-      form.get('confirm_password')?.setErrors({ passwordMismatch: true });
+      const existingErrors = confirmControl?.errors ?? {};
+      confirmControl?.setErrors({ ...existingErrors, passwordMismatch: true });
       return { passwordMismatch: true };
     }
 
+    // The error sits on the confirm field, so correcting the other field has to clear it here.
+    if (confirmControl?.errors?.['passwordMismatch']) {
+      const { passwordMismatch, ...rest } = confirmControl.errors;
+      confirmControl.setErrors(Object.keys(rest).length > 0 ? rest : null);
+    }
     return null;
   }
 
