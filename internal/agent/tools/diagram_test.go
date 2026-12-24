@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"strings"
@@ -182,6 +183,24 @@ func TestDiagram_ListIsCapped(t *testing.T) {
 	require.Contains(t, note, "2 elements are left out")
 	_, note = capElements(pages, 10)
 	require.Empty(t, note)
+}
+
+// A long outline is cut by bytes; labels in any script stay readable up to the cut.
+func TestDiagram_ALongOutlineIsCutBetweenCharacters(t *testing.T) {
+	fx, tool := newDiagramFixture()
+	chat := fx.chat(uuid.New())
+	// A character of three bytes sits at the limit at two of these three offsets.
+	for shift := range 3 {
+		path := fmt.Sprintf("diagrams/long-%d.drawio", shift)
+		requireOK(t, callJSON(t, tool.Run, chat, map[string]any{
+			"action": "create", "path": path,
+			"nodes": []map[string]any{{"id": "n", "label": strings.Repeat("x", shift) + strings.Repeat("界", 8000)}},
+		}))
+		res := callJSON(t, tool.Run, chat, map[string]any{"action": "list", "file": path})
+		requireOK(t, res)
+		outline := res["outline"].(string)
+		require.True(t, strings.HasSuffix(outline, "界\n…"), "ends in %q", outline[len(outline)-12:])
+	}
 }
 
 func TestDiagram_ListShowsThePreviewOfThisVersion(t *testing.T) {

@@ -162,6 +162,7 @@ func TestTruncateLogString(t *testing.T) {
 	require.Equal(t, "ab…(truncated)", truncateLogString("abcdef", 2))
 	require.Equal(t, "abcdef", truncateLogString("abcdef", 0))
 	require.Equal(t, "abcdef", truncateLogString("abcdef", -1))
+	require.Equal(t, "a…(truncated)", truncateLogString("aé", 2), "a character is never cut in half")
 }
 
 func TestOpenAIErrorDetail(t *testing.T) {

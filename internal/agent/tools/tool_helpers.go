@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 // marshalToolResult marshals a tool result to JSON, returning an error if marshaling fails.
@@ -59,5 +61,5 @@ func truncateForLog(content string, maxLen int) string {
 	if len(content) <= maxLen {
 		return content
 	}
-	return content[:maxLen] + "..."
+	return utils.TruncateBytes(content, maxLen) + "..."
 }

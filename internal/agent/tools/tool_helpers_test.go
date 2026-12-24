@@ -411,9 +411,8 @@ func TestTruncateForLog(t *testing.T) {
 			name:    "unicode content truncation",
 			content: "Hello 世界, this is a test",
 			maxLen:  10,
-			// Note: truncation may split multi-byte UTF-8 characters
-			// This is acceptable for logging purposes
-			expected: "", // Will validate length instead
+			// The limit falls inside 界, which is left out whole.
+			expected: "Hello 世...",
 		},
 		{
 			name:     "sensitive data preview",

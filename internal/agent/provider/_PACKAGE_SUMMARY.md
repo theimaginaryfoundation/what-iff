@@ -152,7 +152,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 ## Dependencies
 
 - **Inbound:** `internal/agent` (message handling, loops), `internal/agentjobs/schedule` (schedule parsing via `UtilityCaller`).
-- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/openaierr`, `internal/netguard` (the public-only client for provider audio links), `go.uber.org/zap`.
+- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/openaierr`, `internal/netguard` (the public-only client for provider audio links), `internal/utils` (short error texts), `go.uber.org/zap`.
 
 ## Mock directives
 
