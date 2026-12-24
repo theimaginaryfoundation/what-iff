@@ -214,6 +214,18 @@ export function styleParagraphs(element: SlideElement, patch: Partial<Omit<Parag
   return { ...element, text: { ...element.text, paragraphs: paragraphs.map(p => ({ ...p, ...patch })) } };
 }
 
+/** Turns bullets on for every paragraph, or off when the first one has them. */
+export function toggleBullets(element: SlideElement): SlideElement {
+  if (element.kind !== 'shape') return element;
+  const text = element.text ?? emptyTextBody([]);
+  const on = !text.paragraphs[0]?.bullet;
+  const paragraphs = text.paragraphs.map(({ bullet: _drop, ...p }): Paragraph => {
+    void _drop;
+    return on ? { ...p, bullet: { type: 'bullet', level: 0 } } : p;
+  });
+  return { ...element, text: { ...text, paragraphs } };
+}
+
 /** The first run's value of a property, to show the current state in a toolbar. */
 export function firstRunValue<K extends keyof Paragraph['runs'][number]>(
   element: SlideElement | null,

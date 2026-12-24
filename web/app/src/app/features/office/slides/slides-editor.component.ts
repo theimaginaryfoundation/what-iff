@@ -44,6 +44,7 @@ import {
   setParagraphs,
   styleParagraphs,
   styleRuns,
+  toggleBullets,
   updateElement,
   updateSlide,
 } from './deck-commands';
@@ -664,25 +665,7 @@ export class SlidesEditorComponent implements FileEditor {
   toggleBullets(): void {
     const el = this.selected();
     if (!el || el.kind !== 'shape') return;
-    const on = !el.text?.paragraphs[0]?.bullet;
-    const next = {
-      ...el,
-      text: {
-        ...(el.text ?? {
-          paragraphs: [],
-          vAlign: 'top' as const,
-          inset: [7.2, 3.6, 7.2, 3.6] as [number, number, number, number],
-          wrap: true,
-          autoFit: 'none' as const,
-        }),
-      },
-    };
-    next.text.paragraphs = next.text.paragraphs.map(p => {
-      const { bullet: _drop, ...rest } = p;
-      void _drop;
-      return on ? { ...rest, bullet: { type: 'bullet' as const, level: 0 } } : rest;
-    });
-    this.commit(updateElement(this.deck(), this.slide().id, el.id, next));
+    this.commit(updateElement(this.deck(), this.slide().id, el.id, toggleBullets(el)));
   }
 
   setFill(color: string): void {
