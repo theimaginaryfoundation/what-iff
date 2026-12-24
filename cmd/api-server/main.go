@@ -288,6 +288,8 @@ func main() {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 	sig := <-c
+	// A second signal ends the process at once, for someone who does not want to wait.
+	signal.Stop(c)
 	logger.Info("Received signal, shutting down server", zap.String("signal", sig.String()))
 
 	// Create a deadline to wait for
