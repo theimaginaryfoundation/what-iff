@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { JOB_STATUSES, JobViewService, JobViewFilters } from '../../core/services/job-view.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { statusLabel } from './helpers/job-status.helpers';
 import { toJobCardVm } from './helpers/job-vm.helpers';
 import { JobFilterBarComponent } from './components/job-filter-bar.component';
@@ -38,7 +39,7 @@ export class JobsPageComponent implements OnInit, OnDestroy {
     return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
   });
   readonly runningNowIds = this.view.runningNowIds;
-  /** Why the last "Run now" from this page failed; shown above the cards. */
+  /** Why the last "Run now", pause, resume or delete from this page failed; shown above the cards. */
   readonly runNowError = signal<string | null>(null);
 
   readonly cardVms = computed(() => this.jobs().map(job => toJobCardVm(job)));
@@ -83,8 +84,10 @@ export class JobsPageComponent implements OnInit, OnDestroy {
     });
     if (!confirmed) return;
 
+    this.runNowError.set(null);
     this.view.updateStatus(event.id, event.nextStatus).subscribe({
       next: updated => this.view.replaceJobs([updated]),
+      error: (error: unknown) => this.runNowError.set(apiErrorMessage(error, `Failed to ${action.toLowerCase()} the job`)),
     });
   }
 
@@ -96,7 +99,7 @@ export class JobsPageComponent implements OnInit, OnDestroy {
       },
       // A refused run (e.g. the job run limit, issue #427) used to fail silently here.
       error: (error: unknown) => {
-        this.runNowError.set(error instanceof Error && error.message ? error.message : 'Failed to run job now');
+        this.runNowError.set(apiErrorMessage(error, 'Failed to run job now'));
       },
     });
   }
@@ -114,8 +117,10 @@ export class JobsPageComponent implements OnInit, OnDestroy {
       cancelText: 'Cancel',
     });
     if (!confirmed) return;
+    this.runNowError.set(null);
     this.view.deleteOne(jobId).subscribe({
       next: () => this.view.load(this.currentPage()),
+      error: (error: unknown) => this.runNowError.set(apiErrorMessage(error, 'Failed to delete the job')),
     });
   }
 
