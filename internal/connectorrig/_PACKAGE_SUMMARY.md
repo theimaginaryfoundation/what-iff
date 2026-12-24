@@ -1,0 +1,46 @@
+# Package: `internal/connectorrig`
+
+## Role
+
+The test rig for the chat connectors: a real API server between a fake chat platform and a scripted language model.
+A scenario posts a message on the platform and looks at what the persona posts back; everything in between (plugin wiring, gateway, relay service, turn loop, reply hook, datastore) is the production code.
+Only tests import it.
+
+## Responsibilities
+
+- **`World` (`server.go`):** a deployment.
+  A SQLite database that outlives any one server, a server from `server.NewServer`, a signed-up owner, and API calls as that owner.
+  `Redeploy`, `RollingRedeploy`, `Stop` and `Start` replace the server the way a deployment does: a graceful shutdown, then its database connection is closed, so nothing it still had in hand is saved.
+- **`Model` (`model.go`):** an OpenAI-compatible server the scenario scripts by words of the message a turn answers (`On(...).Say`, `Use`, `Fail`, `Wait`).
+  It fails the scenario when it is sent a conversation a provider would refuse, or when the script calls a tool the turn does not offer.
+- **`Relay`, `TestRelay` (`relay.go`):** the scenarios every chat relay must pass, written against a small description of a platform.
+- **`Slack` (`slack.go`):** a Slack workspace: the Web API, Socket Mode and the file host.
+- **`LeaderLock` (`lock.go`):** stands in for the Postgres advisory lock, which SQLite does not have.
+
+## Key types and entry points
+
+- `NewWorld`, `World`, `Eventually`, `Model`, `Turn`, `Hold`, `Relay`, `TestRelay`, `Post`, `Fault`, `Taken`, `LeaderLock`, `NewSlack`, `Slack`, `SlackApp`, `SlackPost`.
+
+## Dependencies
+
+- **Inbound:** the rig tests of `internal/slackplugin` (`rig_test.go`).
+- **Outbound:** `internal/server`, `internal/database`, `internal/telemetry`, `internal/models`, `internal/relaykit`, `ent`.
+
+## Non-obvious decisions
+
+- **The fakes are strict.**
+  They answer with the platform's error codes for what the platform refuses (a missing scope, a revoked token, a channel the bot is not in) and fail the scenario on a method, field or length the platform does not document, so a change that only works against a lenient double is caught.
+- **The public-address guard stays in place.**
+  Each plugin takes the outside it talks to from one package variable (`newOutside`), and only its tests replace it with the fake on loopback.
+- **Nothing sleeps to synchronise.**
+  Scenarios wait on conditions with a deadline (`Eventually`), and `Taken` says when the relay has dealt with a message, so "nothing was posted" is checked after the fact.
+- **Two servers in one process are only close to two processes.**
+  A plugin's reply hook reaches the newest server, so `RollingRedeploy` checks who holds the connection and does not run turns while both are up.
+- **Scenarios do not run in parallel**, because plugins are configured from the environment and package variables.
+
+## Testing
+
+- `server_test.go` runs a turn typed in the app.
+- The scenarios themselves run in each plugin's package.
+  One that a platform does not pass is listed in `Relay.Skip` with the reason; `CONNECTOR_RIG_ALL=1` runs those too.
+- `docs/connector-rig.md` says how to add a connector.

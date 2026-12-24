@@ -1,0 +1,367 @@
+package connectorrig
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Relay is a persona connected to one channel of a chat platform, with one person, Alice, talking
+// to it. A platform's test fills it in over its fake, and TestRelay runs the scenarios every relay
+// must pass.
+type Relay struct {
+	*World
+	// Thread is the relay thread bound to the channel.
+	Thread uuid.UUID
+
+	// Tag has Alice post text tagging the persona in the channel, and returns the message's id
+	// once the server, when one is connected, has taken it in: answered it, queued it or dropped it.
+	// The other ways to say something wait the same way.
+	Tag func(text string) string
+	// ReplyUnder has Alice answer the persona's reply to message id, the way people do on the
+	// platform without typing the persona's name.
+	ReplyUnder func(id, text string)
+	// SayAsPersona posts text tagging the persona from the persona's own account, as another
+	// program holding its credentials might.
+	SayAsPersona func(text string)
+	// Redeliver delivers message id once more.
+	Redeliver func(id string)
+	// Posts are the persona's posts in the channel, oldest first.
+	Posts func() []Post
+
+	// Connected reports whether the platform holds exactly one live connection for the persona.
+	Connected func() bool
+	// Recycle has the platform close the connection and ask for a new one.
+	Recycle func()
+	// Silence cuts the connection's network path without closing it.
+	Silence func()
+	// Break makes the persona's next post go wrong.
+	Break func(Fault)
+	// PostCalls is how often the server tried to post.
+	PostCalls func() int
+	// Revoke ends the persona's access to the platform.
+	Revoke func()
+	// Problem is what the owner's app shows about the connection ("" when all is well).
+	Problem func() string
+
+	// PostTool is the agent tool that posts to the channel, with its arguments.
+	PostTool, PostToolArgs string
+	// Longest is the platform's longest message, in characters.
+	Longest int
+	// Notice is posted when a turn fails.
+	Notice string
+
+	// Skip are scenarios (by name) this platform does not pass yet, with the reason. Set
+	// CONNECTOR_RIG_ALL=1 to run them anyway.
+	Skip map[string]string
+}
+
+// Taken counts how often the server has dealt with each message (answered it, queued it or dropped
+// it), so a scenario can go on once it has, without waiting for a time. A plugin's test counts in a
+// wrapper around the relay's event handler.
+type Taken struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+// Add counts message id once more.
+func (c *Taken) Add(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n == nil {
+		c.n = map[string]int{}
+	}
+	c.n[id]++
+}
+
+func (c *Taken) count(id string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n[id]
+}
+
+// Wait returns message id once the server has dealt with it times times.
+func (c *Taken) Wait(t testing.TB, id string, times int) string {
+	t.Helper()
+	Eventually(t, "the server to take message "+id+" in", func() bool { return c.count(id) >= times })
+	return id
+}
+
+// WaitAgain does what deliver does and returns once the server has dealt with message id again.
+func (c *Taken) WaitAgain(t testing.TB, id string, deliver func()) {
+	t.Helper()
+	before := c.count(id)
+	deliver()
+	c.Wait(t, id, before+1)
+}
+
+// Post is one of the persona's posts: its text, and the id of the message it answers.
+type Post struct{ Text, Under string }
+
+// Fault is something going wrong with one call.
+type Fault int
+
+const (
+	// NoFault: this call goes through, and a later one does not.
+	NoFault Fault = iota
+	// AnswerLost: the platform does what was asked and the connection drops before the answer.
+	AnswerLost
+	// ServerError: the platform answers 503 and does nothing.
+	ServerError
+	// RateLimited: the platform answers 429 and asks to wait a second.
+	RateLimited
+)
+
+// TestRelay runs the shared scenarios, each against a fresh world from connect.
+func TestRelay(t *testing.T, connect func(t *testing.T) *Relay) {
+	for _, s := range relayScenarios {
+		t.Run(s.name, func(t *testing.T) {
+			r := connect(t)
+			r.T = t
+			if why, ok := r.Skip[s.name]; ok && os.Getenv("CONNECTOR_RIG_ALL") != "1" {
+				t.Skip(why)
+			}
+			s.run(t, r)
+		})
+	}
+}
+
+var relayScenarios = []struct {
+	name string
+	run  func(t *testing.T, r *Relay)
+}{
+	{"a tag is answered once, under it", func(t *testing.T, r *Relay) {
+		r.Model.On("how are you").Say("I am well.")
+
+		id := r.Tag("how are you?")
+
+		assert.Equal(t, []Post{{Text: "I am well.", Under: id}}, r.Settle())
+		assert.Equal(t, "I am well.", r.Replies(r.Thread)[0])
+		assert.Contains(t, strings.ToLower(r.Model.Prompts()[0]), "alice (", "the persona is told who spoke")
+	}},
+	{"a reply to the persona's reply needs no tag", func(t *testing.T, r *Relay) {
+		r.Model.On("pick a number").Say("Seven.")
+		r.Model.On("why seven").Say("It is lucky.")
+		id := r.Tag("pick a number")
+		r.WaitForPost("Seven.")
+
+		r.ReplyUnder(id, "why seven?")
+
+		r.WaitForPost("It is lucky.")
+		assert.Equal(t, []string{"Seven.", "It is lucky."}, Texts(r.Settle()))
+	}},
+	{"a long reply arrives whole, in parts", func(t *testing.T, r *Relay) {
+		long := strings.TrimSpace(strings.Repeat("All work and no play makes a dull persona. ", 5*r.Longest/2/43))
+		r.Model.On("tell me a story").Say(long)
+
+		r.Tag("tell me a story")
+
+		parts := r.Settle()
+		require.GreaterOrEqual(t, len(parts), 3)
+		for _, p := range parts {
+			assert.LessOrEqual(t, len([]rune(p.Text)), r.Longest)
+		}
+		assert.Equal(t, strings.Fields(long), strings.Fields(strings.Join(Texts(parts), " ")))
+	}},
+	{"a tag delivered twice is answered once", func(t *testing.T, r *Relay) {
+		r.Model.On("only once").Say("Once.")
+		id := r.Tag("only once")
+		r.WaitForPost("Once.")
+
+		r.Redeliver(id)
+
+		assert.Equal(t, []string{"Once."}, Texts(r.Settle()))
+	}},
+	{"the persona does not answer itself", func(t *testing.T, r *Relay) {
+		r.SayAsPersona("talking to myself")
+
+		r.Settle()
+		assert.Len(t, r.Model.Prompts(), 1, "only the settling tag started a turn")
+	}},
+	{"tags that arrive during a turn are answered together after it", func(t *testing.T, r *Relay) {
+		first := r.Model.On("first question").Wait("First answer.")
+		r.Model.On("second question").Say("Both answered.")
+		r.Tag("first question")
+		first.WaitReached(t)
+		r.Tag("second question")
+		r.Tag("third question")
+
+		first.Release()
+
+		r.WaitForPost("Both answered.")
+		assert.Equal(t, []string{"First answer.", "Both answered."}, Texts(r.Settle()))
+		assert.Contains(t, r.Model.Prompts()[1], "third question")
+	}},
+	{"a turn that uses a tool posts its one reply", func(t *testing.T, r *Relay) {
+		r.Model.On("remind yourself").Use("update_scratchpad", `{"content":"Alice likes tea."}`).Say("Noted.")
+
+		r.Tag("remind yourself I like tea")
+
+		assert.Equal(t, []string{"Noted."}, Texts(r.Settle()))
+	}},
+	{"a turn that also posts to its own channel posts one reply", func(t *testing.T, r *Relay) {
+		r.Model.On("post it here").Use(r.PostTool, r.PostToolArgs).Say("Here it is.")
+
+		r.Tag("post it here")
+
+		assert.Equal(t, []string{"Here it is."}, Texts(r.Settle()))
+	}},
+	{"a failed turn tells the person", func(t *testing.T, r *Relay) {
+		r.Model.On("break please").Fail()
+
+		id := r.Tag("break please")
+
+		assert.Equal(t, []Post{{Text: r.Notice, Under: id}}, r.Settle())
+	}},
+	{"a post whose answer was lost is not posted twice", func(t *testing.T, r *Relay) {
+		r.Model.On("say it once").Say("Said.")
+		r.Break(AnswerLost)
+
+		r.Tag("say it once")
+
+		assert.Equal(t, []string{"Said."}, Texts(r.Settle()))
+	}},
+	{"a post the platform could not take is tried again", func(t *testing.T, r *Relay) {
+		r.Model.On("try hard").Say("Got through.")
+		r.Break(ServerError)
+
+		r.Tag("try hard")
+
+		assert.Equal(t, []string{"Got through."}, Texts(r.Settle()))
+	}},
+	{"a recycled connection is replaced", func(t *testing.T, r *Relay) {
+		r.Recycle()
+		r.Model.On("still there").Say("Still here.")
+
+		Eventually(t, "a new connection", r.Connected)
+		r.Tag("still there?")
+
+		assert.Equal(t, []string{"Still here."}, Texts(r.Settle()))
+	}},
+	{"a connection gone quiet is replaced", func(t *testing.T, r *Relay) {
+		r.Silence()
+		r.Model.On("can you hear me").Say("Loud and clear.")
+
+		Eventually(t, "a new connection", r.Connected)
+		r.Tag("can you hear me?")
+
+		assert.Equal(t, []string{"Loud and clear."}, Texts(r.Settle()))
+	}},
+	{"revoked access is shown to the owner", func(t *testing.T, r *Relay) {
+		r.Model.On("anyone home").Say("Nobody can read this.")
+		r.Revoke()
+
+		r.Tag("anyone home?")
+
+		Eventually(t, "the problem on the connection", func() bool { return r.Problem() != "" })
+		assert.Empty(t, r.Posts())
+	}},
+	{"a thread that is no longer sandboxed is not answered from", func(t *testing.T, r *Relay) {
+		r.Call("PATCH", "/chat/"+r.Thread.String(), map[string]any{"context_scope": "account"}, nil)
+
+		r.Tag("what do you remember about the owner?")
+
+		Eventually(t, "the problem on the connection", func() bool { return r.Problem() != "" })
+		assert.Empty(t, r.Posts())
+		assert.Empty(t, r.Model.Asked())
+	}},
+	{"a tag sent while the server restarts is answered", func(t *testing.T, r *Relay) {
+		r.Model.On("during the restart").Say("Back now.")
+		r.Stop()
+
+		r.Tag("sent during the restart")
+		r.Start()
+		Eventually(t, "the new server's connection", r.Connected)
+
+		assert.Equal(t, []string{"Back now."}, Texts(r.Settle()))
+	}},
+	{"during a rolling deployment one server holds the connection", func(t *testing.T, r *Relay) {
+		r.Model.On("who is it now").Say("Still me.")
+
+		r.RollingRedeploy(func() { assert.True(t, r.Connected(), "the new server waits its turn") })
+		Eventually(t, "the new server's connection", r.Connected)
+		r.Tag("who is it now?")
+
+		assert.Equal(t, []string{"Still me."}, Texts(r.Settle()))
+	}},
+	{"a turn cut off by a restart is not lost silently", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Finished.")
+		r.Tag("a long thought, please")
+		turn.WaitReached(t)
+
+		r.Redeploy()
+		turn.Release()
+		Eventually(t, "the new server's connection", r.Connected)
+
+		assert.Len(t, r.Settle(), 1, "the person gets the reply or is told to ask again")
+	}},
+	{"tags waiting for a turn at a restart are not lost silently", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Finished.")
+		r.Tag("a long thought, please")
+		turn.WaitReached(t)
+		waiting := r.Tag("and another thing")
+
+		r.Redeploy()
+		turn.Release()
+		Eventually(t, "the new server's connection", r.Connected)
+
+		posts := r.Settle()
+		assert.True(t, slices.ContainsFunc(posts, func(p Post) bool { return p.Under == waiting }),
+			"the waiting tag is answered, or its author told to ask again: %v", posts)
+	}},
+	{"a reply being posted at a restart still arrives", func(t *testing.T, r *Relay) {
+		r.Model.On("slow post").Say("Worth the wait.")
+		r.Break(RateLimited)
+		r.Tag("slow post")
+		Eventually(t, "the refused post", func() bool { return r.PostCalls() == 1 })
+
+		r.Redeploy()
+		Eventually(t, "the new server's connection", r.Connected)
+
+		assert.Equal(t, []string{"Worth the wait."}, Texts(r.Settle()))
+	}},
+}
+
+const settled = "All settled."
+
+// Settle has the persona answer one more tag and returns its other posts. The thread's turns run one
+// after another, so by then whatever was said before has been dealt with.
+func (r *Relay) Settle() []Post {
+	r.T.Helper()
+	r.Model.On("settle up").Say(settled)
+	r.Tag("settle up")
+	r.WaitForPost(settled)
+	return slices.DeleteFunc(r.Posts(), func(p Post) bool { return p.Text == settled })
+}
+
+// WaitForPost returns once the persona has posted text.
+func (r *Relay) WaitForPost(text string) {
+	r.T.Helper()
+	Eventually(r.T, "the post "+text, func() bool { return slices.Contains(Texts(r.Posts()), text) })
+}
+
+// Texts are the posts' texts.
+func Texts(posts []Post) []string {
+	out := make([]string, 0, len(posts))
+	for _, p := range posts {
+		out = append(out, p.Text)
+	}
+	return out
+}
+
+// WaitReached returns once a turn waits at the hold.
+func (h *Hold) WaitReached(t testing.TB) {
+	t.Helper()
+	select {
+	case <-h.Reached:
+	case <-time.After(waitFor):
+		require.FailNow(t, "the model was not asked")
+	}
+}
