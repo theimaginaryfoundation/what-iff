@@ -113,6 +113,8 @@ export interface PreservedParts {
   bySheet: Record<string, PreservedSheet>;
   /** Pivot cache definitions referenced from the workbook: cacheId to part path. */
   pivotCaches: { cacheId: string; path: string }[];
+  /** Pivot tables made here that have no fields yet: their parts only hold their names, and are not saved. */
+  unfinishedPivots?: string[];
   /** External workbook links, in the order the workbook lists them (formulas index them by position). */
   externalLinks: string[];
   vbaProject?: string;
@@ -124,6 +126,28 @@ export interface PreservedParts {
   extras?: XlsxExtras;
   /** Slicer and timeline parts, whose references are written after the rest (xlsx-slicers.ts). */
   slicers?: SlicerPreserved;
+}
+
+/** What a save writes: everything but the unfinished pivot tables and the caches made for them. */
+export function withoutUnfinishedPivots(p: PreservedParts): PreservedParts {
+  if (!p.unfinishedPivots?.length) return p;
+  const pivots = new Set(p.unfinishedPivots);
+  const left = new Set(
+    p.unfinishedPivots.flatMap(path => [
+      path,
+      ...(p.rels[path] ?? []).filter(r => r.type === REL_PIVOT_CACHE_DEF).map(r => resolveTarget(path, r.target)),
+    ]),
+  );
+  const kept = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([path]) => !left.has(path)));
+  return {
+    ...p,
+    parts: kept(p.parts),
+    rels: kept(p.rels),
+    pivotCaches: p.pivotCaches.filter(c => !left.has(c.path)),
+    bySheet: Object.fromEntries(
+      Object.entries(p.bySheet).map(([name, sheet]) => [name, { ...sheet, pivotTables: sheet.pivotTables.filter(t => !pivots.has(t)) }]),
+    ),
+  };
 }
 
 /** Whether the original package held anything that goes back by surgery. */

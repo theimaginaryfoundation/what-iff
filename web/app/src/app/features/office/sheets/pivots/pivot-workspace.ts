@@ -473,6 +473,10 @@ export class PivotWorkspace {
     }
     this.pendingPivotCacheIds.clear();
     this.entries.update(list => list.map(e => (dirtyCaches.has(e.cachePath) ? { ...e, dirty: false, isNew: false } : e)));
+    // One still new was never laid out.
+    this.preserved.unfinishedPivots = this.entries()
+      .filter(e => e.isNew)
+      .map(e => e.path);
   }
 }
 

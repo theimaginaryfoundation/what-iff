@@ -428,6 +428,26 @@ describe('pivots and slicers, opened and saved', () => {
     expect(((await after.pkg.text('xl/workbook.xml')) ?? '').match(/<pivotCache /g)).toHaveLength(1);
   });
 
+  it('leaves a new pivot without fields out of the file, says so, and writes it once it has some', async () => {
+    const ctx = await open();
+    const made = ctx.pivots.create(
+      { sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } },
+      { sheet: 'Pivot', row: 10, column: 0 },
+    );
+    if ('error' in made) throw new Error(made.error);
+    const first = await save(ctx);
+    await expectConsistent(first.pkg);
+    expect(first.pkg.paths().filter(p => /pivotTable2|pivotCacheDefinition2/.test(p))).toEqual([]);
+    expect(((await first.pkg.text('xl/workbook.xml')) ?? '').match(/<pivotCache /g)).toHaveLength(1);
+    expect(first.report.dropped).toEqual([{ feature: 'New pivot tables with no fields chosen', where: 'Pivot', count: 1 }]);
+
+    ctx.pivots.apply(made.entry.id, { ...made.entry.config, rows: ['Year'], values: [{ field: 'Qty', aggregate: 'sum' }] });
+    const second = await save(ctx);
+    await expectConsistent(second.pkg);
+    expect(second.pkg.has('xl/pivotTables/pivotTable2.xml')).toBe(true);
+    expect(second.report.dropped).toEqual([]);
+  });
+
   it('refuses a source without proper headers', async () => {
     const ctx = await open();
     ctx.grid.sheets['Data'][0][1] = null;

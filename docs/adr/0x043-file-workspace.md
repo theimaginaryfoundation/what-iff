@@ -142,7 +142,7 @@ All Univer packages must be the same version: a mismatched package loads a secon
 `features/office/xlsx` converts between ExcelJS and Univer's `IWorkbookData`; `features/office/sheets` is the editor.
 Saving writes through ExcelJS, then reinjects what it cannot carry from the original package.
 ExcelJS reads a copy of the package spelled the way Excel spells it (`xlsx-exceljs-input.ts`), because it throws on valid files from other writers such as openpyxl.
-Chart sheets, and the kept objects of a sheet renamed in the editor, are lost on save and reported as dropped, so the workspace asks first.
+Chart sheets, the kept objects of a sheet renamed in the editor, and new pivot tables with no fields chosen are left out on save and reported as dropped, so the workspace asks first.
 A sheet's protection, page setup, headers and footers and views go by its id in the editor, so they stay with it through a rename.
 
 | Feature | Behaviour |
@@ -168,6 +168,7 @@ The panel assigns fields to Rows, Columns, Values and Filters, with 11 aggregati
 An untouched pivot stays byte-identical. An edited one regenerates its layout XML and sets `refreshOnLoad`, so Excel rebuilds it on open.
 Pivots on one cache are rewritten together, so if one of them is view-only (calculations, filters, formatting tied to items) the rest are too.
 A layout that would grow over other cells asks first, whether it comes from an edit, a refresh or a slicer; a slicer that cannot apply leaves everything as it was and says why.
+A new pivot is not written until it has been laid out: before that its parts only hold its name, and a table definition without a location is not valid.
 
 **Slicers.** Pivot-backed and table-backed slicers are read, kept and written back, and filter from the panel.
 A pivot slicer recomputes every pivot it drives; a table slicer hides rows on the table's sheet, which need not be the slicer's, and writes the `filterColumn` of its own column.
