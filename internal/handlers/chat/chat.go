@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
@@ -23,6 +24,9 @@ import (
 	"github.com/gorilla/mux"
 	"go.uber.org/zap"
 )
+
+// chatNameTooLong is the answer to a name over models.MaxChatNameRunes.
+const chatNameTooLong = "Chat name must be at most 200 characters"
 
 const firstChatGreetingPromptLogContext = "first_chat_auto_greeting"
 
@@ -105,6 +109,10 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 	// Validate required fields
 	if req.Name == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Chat name is required", nil)
+		return
+	}
+	if utf8.RuneCountInString(req.Name) > models.MaxChatNameRunes {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, chatNameTooLong, nil)
 		return
 	}
 	normalizedTags, err := modeltypes.NormalizeAndValidateChatTags(req.Tags)
@@ -660,6 +668,10 @@ func (h *Handler) applyChatPatch(w http.ResponseWriter, existing *models.Chat, r
 		name := strings.TrimSpace(*req.Name)
 		if name == "" {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Chat name is required", nil)
+			return updated, false
+		}
+		if utf8.RuneCountInString(name) > models.MaxChatNameRunes {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, chatNameTooLong, nil)
 			return updated, false
 		}
 		updated.Name = name

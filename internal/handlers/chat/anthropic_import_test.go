@@ -166,13 +166,13 @@ func TestParseAnthropicArchive_ContinuesAfterMalformedEntry(t *testing.T) {
 }
 
 // TestParseAnthropicArchive_NormalizesTitles pins that a Claude export whose conversation name
-// is over-long or invisible still produces an importable conversation. Chat.name is MaxLen(200)
-// in bytes and NotEmpty, so before normalization these conversations either failed validation
+// is over-long or invisible still produces an importable conversation. Chat.name takes
+// 1 to 200 characters, so before normalization these conversations either failed validation
 // at insert and vanished from the import, or landed as a thread with no readable name.
 func TestParseAnthropicArchive_NormalizesTitles(t *testing.T) {
 	t.Parallel()
 
-	longName := strings.Repeat("漢", 200) // 600 bytes, well past the 200-byte column limit
+	longName := strings.Repeat("漢", 250)
 	body := `[
 		{"uuid":"u1","name":"` + longName + `","chat_messages":[{"sender":"human","text":"hi"}]},
 		{"uuid":"u2","name":"   ","chat_messages":[{"sender":"human","text":"hi"}]},
@@ -183,7 +183,7 @@ func TestParseAnthropicArchive_NormalizesTitles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, convs, 3)
 
-	require.LessOrEqual(t, len(convs[0].Title), models.MaxChatTitleBytes)
+	require.LessOrEqual(t, utf8.RuneCountInString(convs[0].Title), models.MaxChatNameRunes)
 	require.True(t, utf8.ValidString(convs[0].Title))
 
 	require.Equal(t, "Imported chat 2024-01-15 10:30", convs[1].Title,

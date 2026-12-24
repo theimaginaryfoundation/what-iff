@@ -973,6 +973,38 @@ func TestChatUpdate_UnavailableModelIsBadRequest(t *testing.T) {
 	}
 }
 
+// The limit is in characters, so a name in any script gets the same length.
+func TestChatNames_AreLimitedInCharacters(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeStore{
+		getChatFn: func(_ context.Context, _, id uuid.UUID) (*models.Chat, error) {
+			return &models.Chat{ID: id, Name: "before"}, nil
+		},
+		updateChatFn: func(_ context.Context, _ uuid.UUID, chat models.Chat) (*models.Chat, error) {
+			return &chat, nil
+		},
+	}
+	h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
+	fits := strings.Repeat("漢", models.MaxChatNameRunes)
+	for _, method := range []string{http.MethodPut, http.MethodPatch} {
+		if rr := serveChatUpdate(h, method, uuid.New(), `{"name":"`+fits+`"}`); rr.Code != http.StatusOK {
+			t.Fatalf("%s: a name at the limit: got %d body=%s", method, rr.Code, rr.Body.String())
+		}
+		rr := serveChatUpdate(h, method, uuid.New(), `{"name":"`+fits+`漢"}`)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), chatNameTooLong) {
+			t.Fatalf("%s: a name over the limit: got %d body=%s", method, rr.Code, rr.Body.String())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"name":"`+fits+`漢"}`))
+	rr := httptest.NewRecorder()
+	h.CreateChat(rr, req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New())))
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), chatNameTooLong) {
+		t.Fatalf("create: a name over the limit: got %d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
 func serveChatUpdate(h *Handler, method string, chatID uuid.UUID, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/api/chat/"+chatID.String(), strings.NewReader(body))
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))

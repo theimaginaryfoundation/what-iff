@@ -42,7 +42,7 @@ func (FileAttachment) Fields() []ent.Field {
 			Comment("Canonical S3 object key for the full-resolution file; set at upload time to decouple display name from storage path."),
 		field.String("folder").
 			Default("").
-			MaxLen(255).
+			MaxRuneLen(255).
 			Comment("Gallery folder path, e.g. \"charts/oura\"; \"\" is the top level. A label only: the S3 key is unaffected by moves."),
 		field.Bool("context_only").
 			Default(false).

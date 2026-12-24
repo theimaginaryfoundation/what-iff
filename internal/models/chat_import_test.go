@@ -24,7 +24,7 @@ func TestImportProgress_MarshalsImportedIDs(t *testing.T) {
 }
 
 // TestNormalizeImportedTitle covers the two ways an imported conversation used to disappear:
-// a title over the Chat.name byte limit failed Ent validation outright, and a blank-but-not-empty
+// a title over the Chat.name limit failed Ent validation outright, and a blank-but-not-empty
 // title slipped past the "" fallback check and landed as a thread with no visible name.
 func TestNormalizeImportedTitle(t *testing.T) {
 	t.Parallel()
@@ -42,7 +42,8 @@ func TestNormalizeImportedTitle(t *testing.T) {
 		{"spaces and tabs fall back", " \t\n ", fallback},
 		{"non-breaking space falls back", "  ", fallback},
 		{"zero-width space falls back", "​", fallback},
-		{"keeps a title exactly at the limit", strings.Repeat("a", MaxChatTitleBytes), strings.Repeat("a", MaxChatTitleBytes)},
+		{"keeps a title exactly at the limit", strings.Repeat("a", MaxChatNameRunes), strings.Repeat("a", MaxChatNameRunes)},
+		{"counts characters, not bytes", strings.Repeat("漢", MaxChatNameRunes), strings.Repeat("漢", MaxChatNameRunes)},
 	}
 
 	for _, tc := range tests {
@@ -62,11 +63,11 @@ func TestNormalizeImportedTitle_FitsTheColumnAndKeepsValidUTF8(t *testing.T) {
 		name  string
 		title string
 	}{
-		{"long ASCII", strings.Repeat("a", MaxChatTitleBytes+50)},
-		{"long CJK", strings.Repeat("漢", 200)},            // 3 bytes per rune
-		{"long emoji", strings.Repeat("\U0001f600", 100)}, // 4 bytes per rune
-		{"mixed widths", strings.Repeat("a漢\U0001f600", 60)},
-		{"trailing space before the cut", strings.Repeat("a", MaxChatTitleBytes-5) + strings.Repeat(" b", 20)},
+		{"long ASCII", strings.Repeat("a", MaxChatNameRunes+50)},
+		{"long CJK", strings.Repeat("漢", 250)},            // 3 bytes per rune
+		{"long emoji", strings.Repeat("\U0001f600", 250)}, // 4 bytes per rune
+		{"mixed widths", strings.Repeat("a漢\U0001f600", 80)},
+		{"trailing space before the cut", strings.Repeat("a", MaxChatNameRunes-5) + strings.Repeat(" b", 20)},
 	}
 
 	for _, tc := range tests {
@@ -74,8 +75,8 @@ func TestNormalizeImportedTitle_FitsTheColumnAndKeepsValidUTF8(t *testing.T) {
 			t.Parallel()
 			got := NormalizeImportedTitle(tc.title, fallback)
 
-			require.LessOrEqual(t, len(got), MaxChatTitleBytes,
-				"must fit the Chat.name MaxLen(200) byte validator")
+			require.LessOrEqual(t, utf8.RuneCountInString(got), MaxChatNameRunes,
+				"must fit the Chat.name validator")
 			require.True(t, utf8.ValidString(got), "must not cut in the middle of a rune")
 			require.NotEmpty(t, got, "must not violate the NotEmpty validator")
 			require.True(t, strings.HasSuffix(got, "…"), "a shortened title should say so")
