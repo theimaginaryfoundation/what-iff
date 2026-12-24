@@ -518,7 +518,7 @@ export class SlidesEditorComponent implements FileEditor {
   }
 
   setNotes(notes: string): void {
-    this.commit(updateSlide(this.deck(), this.slide().id, { notes }), { history: false });
+    this.commit(updateSlide(this.deck(), this.slide().id, { notes }));
   }
 
   // --- elements ----------------------------------------------------------------------------------
@@ -588,17 +588,12 @@ export class SlidesEditorComponent implements FileEditor {
     this.commit(updateElement(this.deck(), this.slide().id, el.id, { left: el.left + dx, top: el.top + dy }));
   }
 
-  onGestureStart(): void {
-    this.history.push(this.deck());
-    this.updateHistoryFlags();
-  }
-
   onRotationChange(change: { id: string; rotate: number }): void {
-    this.commit(updateElement(this.deck(), this.slide().id, change.id, { rotate: change.rotate }), { history: false });
+    this.commit(updateElement(this.deck(), this.slide().id, change.id, { rotate: change.rotate }));
   }
 
   onGeometryChange(change: { id: string; geometry: ElementGeometry }): void {
-    this.commit(updateElement(this.deck(), this.slide().id, change.id, change.geometry), { history: false });
+    this.commit(updateElement(this.deck(), this.slide().id, change.id, change.geometry));
   }
 
   onSelect(id: string | null): void {
@@ -734,10 +729,10 @@ export class SlidesEditorComponent implements FileEditor {
     this.setDirty(true);
   }
 
-  /** Applies a new deck; by default the previous one goes on the undo stack. */
-  private commit(deck: Deck, opts: { history?: boolean } = {}): void {
+  /** Applies a new deck; the previous one goes on the undo stack. */
+  private commit(deck: Deck): void {
     if (deck === this.deck()) return;
-    if (opts.history !== false) this.history.push(this.deck());
+    this.history.push(this.deck());
     this.deck.set(deck);
     this.updateHistoryFlags();
     this.setDirty(true);

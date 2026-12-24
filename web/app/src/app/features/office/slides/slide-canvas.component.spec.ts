@@ -136,15 +136,12 @@ describe('SlideCanvasComponent', () => {
     const shape = newShape('rect', 100, 100, 200, 100, '#FF0000');
     const el = render(slideWith(shape), { scale: 1, interactive: true });
     const select = vi.fn();
-    const start = vi.fn();
     const change = vi.fn();
     fixture.componentInstance.select.subscribe(select);
-    fixture.componentInstance.gestureStart.subscribe(start);
     fixture.componentInstance.geometryChange.subscribe(change);
     const target = el.querySelector<HTMLElement>('.slide__element')!;
     target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0, pointerId: 1 }));
     expect(select).toHaveBeenCalledWith(shape.id);
-    expect(start).toHaveBeenCalledWith(shape.id);
     const slide = el.querySelector<HTMLElement>('.slide')!;
     slide.dispatchEvent(
       new PointerEvent('pointermove', { bubbles: true, clientX: 100 + 30 * PX_PER_PT, clientY: 100 + 15 * PX_PER_PT, pointerId: 1 }),

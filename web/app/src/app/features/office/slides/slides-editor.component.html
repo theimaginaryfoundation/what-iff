@@ -229,7 +229,6 @@
           [editingId]="editingId()"
           [label]="readOnly() ? 'Slide ' + (slideIndex() + 1) : ''"
           (select)="onSelect($event)"
-          (gestureStart)="onGestureStart()"
           (geometryChange)="onGeometryChange($event)"
           (rotationChange)="onRotationChange($event)"
           (requestEdit)="onRequestEdit($event)"

@@ -85,8 +85,6 @@ export class SlideCanvasComponent {
   readonly textMarks = input<readonly CommentTextMark[]>([]);
 
   readonly select = output<string | null>();
-  /** The user started dragging or resizing: a point for the editor's undo history. */
-  readonly gestureStart = output<string>();
   readonly geometryChange = output<{ id: string; geometry: ElementGeometry }>();
   readonly rotationChange = output<{ id: string; rotate: number }>();
   readonly requestEdit = output<string>();
@@ -332,7 +330,6 @@ export class SlideCanvasComponent {
       centre: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
       startRotate: el.rotate,
     };
-    this.gestureStart.emit(el.id);
   }
 
   onHandlePointerDown(event: PointerEvent, el: SlideElement, handle: ResizeHandle): void {
@@ -355,7 +352,6 @@ export class SlideCanvasComponent {
       start: { left: el.left, top: el.top, width: el.width, height: el.height },
       pointerId: event.pointerId,
     };
-    this.gestureStart.emit(el.id);
   }
 
   onPointerMove(event: PointerEvent): void {

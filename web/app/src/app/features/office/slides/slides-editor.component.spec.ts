@@ -171,6 +171,42 @@ describe('SlidesEditorComponent', () => {
     expect(again.deck.slides[0].elements).toHaveLength(back.deck.slides[0].elements.length - 1);
   });
 
+  it('leaves undo and redo alone when a shape is only clicked, and undoes a drag in one step', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    const title = c.slide().elements[0];
+    const drag = (dx: number) => {
+      const shape = el.querySelector(`.slides__stage [data-element-id="${title.id}"]`)!;
+      const at = (x: number) => ({ bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: 0 });
+      shape.dispatchEvent(new PointerEvent('pointerdown', at(0)));
+      if (dx) shape.dispatchEvent(new PointerEvent('pointermove', at(dx)));
+      shape.dispatchEvent(new PointerEvent('pointerup', at(dx)));
+      fixture.detectChanges();
+    };
+    drag(0);
+    expect([c.canUndo(), c.canRedo()]).toEqual([false, false]);
+    drag(40);
+    expect(c.slide().elements[0].left).toBeGreaterThan(title.left);
+    c.undo();
+    expect(c.slide().elements[0].left).toBe(title.left);
+    fixture.detectChanges();
+    drag(0);
+    expect([c.canUndo(), c.canRedo()]).toEqual([false, true]);
+  });
+
+  it('undoes notes and shapes one at a time', async () => {
+    await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    const { id, left } = c.slide().elements[0];
+    c.selectedId.set(id);
+    c.nudge(10, 0);
+    c.setNotes('Longer notes');
+    c.undo();
+    expect([c.slide().notes, c.slide().elements[0].left]).toEqual(['Notes for one', left + 10]);
+    c.undo();
+    expect(c.slide().elements[0].left).toBe(left);
+  });
+
   it('does not offer to duplicate a table, which a save could not write', async () => {
     const el = await open(await samplePptx(), false);
     const c = fixture.componentInstance;
@@ -275,7 +311,6 @@ describe('SlidesEditorComponent', () => {
       fixture.detectChanges();
       const at = () => c.comments.threads()[0].anchor;
       expect(at()).toEqual(expect.objectContaining({ x: title.left + title.width, y: title.top }));
-      c.onGestureStart();
       c.onGeometryChange({
         id: title.id,
         geometry: { left: title.left + 50, top: title.top + 20, width: title.width, height: title.height },
