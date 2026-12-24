@@ -350,8 +350,7 @@ func (h *Handler) ExportRitual(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The zip is streamed: one file is in memory at a time, never the whole bundle and the zip.
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, slug))
+	handlerutils.SetAttachmentHeaders(w, slug+".zip", "application/zip")
 	w.WriteHeader(http.StatusOK)
 	bw, err := skills.NewBundleWriter(w, slug, skillMD)
 	if err == nil {

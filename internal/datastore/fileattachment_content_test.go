@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
+	"github.com/theimaginaryfoundation/what-iff/ent/filechunk"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -64,6 +64,13 @@ func TestSwapFileObject_VersionCheckAndSharedRows(t *testing.T) {
 	gotCtx, err := ds.GetFileAttachment(ctx, userID, ctxRow.ID)
 	require.NoError(t, err)
 	require.Equal(t, "users/u/files/v1_notes.md", gotCtx.S3Key, "a context-only row keeps what the reply saw")
+	atKey, err := ds.FileAttachmentsAtKey(ctx, userID, "users/u/files/v2_notes.md")
+	require.NoError(t, err)
+	require.Len(t, atKey, 2)
+	require.ElementsMatch(t, []uuid.UUID{orig.ID, copyRow.ID}, []uuid.UUID{atKey[0].ID, atKey[1].ID})
+	atKey, err = ds.FileAttachmentsAtKey(ctx, userID, "users/u/files/v1_notes.md")
+	require.NoError(t, err)
+	require.Empty(t, atKey, "neither a context-only row nor another user's")
 	theirs, err := ds.FindFileAttachmentsAtPath(ctx, other, "", "notes.md")
 	require.NoError(t, err)
 	require.Len(t, theirs, 1)
@@ -85,27 +92,60 @@ func createFileChunkTestSchema(t *testing.T, db *sql.DB) {
 		embedding blob,
 		sequence integer NOT NULL,
 		metadata json,
-		created_at datetime NOT NULL,
 		file_chunk_file_attachment uuid
 	)`)
 	require.NoError(t, err)
 }
 
-func TestClearFileChunks_ResetsStatusSoChunkingRunsAgain(t *testing.T) {
+func TestFileChunks_FollowTheVersionTheyWereMadeFrom(t *testing.T) {
 	ds, cleanup := newTestDatastore(t, createMemoryImportTestSchema, createAccountBackupTestSchema, createFileAttachmentTestSchema, alterChatsTableForAgentJobTests, createFileChunkTestSchema)
 	defer cleanup()
 	ctx := context.Background()
 	userID := createFATestUser(t, ds)
-	att, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "a.txt", FileType: "text/plain", S3Key: "k"})
+	att, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "a.txt", FileType: "text/plain", S3Key: "v1"})
 	require.NoError(t, err)
-	require.NoError(t, ds.SetFileChunkStatus(ctx, att.ID, fileattachment.ChunkStatusChunked))
-	err = ds.CreateFileChunks(ctx, att.ID, []FileChunkInput{{Content: "x", Sequence: 0}})
-	require.ErrorIs(t, err, ErrAlreadyChunked)
+	chunk := func(text string) []FileChunkInput {
+		return []FileChunkInput{{Content: text, Embedding: []float32{1}, Metadata: map[string]string{}}}
+	}
+	requireIndex := func(status string, want ...string) {
+		t.Helper()
+		got, err := ds.GetFileAttachment(ctx, userID, att.ID)
+		require.NoError(t, err)
+		require.Equal(t, status, got.ChunkStatus)
+		texts, err := ds.dbClient.FileChunk.Query().Select(filechunk.FieldContent).Strings(ctx)
+		require.NoError(t, err)
+		require.ElementsMatch(t, want, texts)
+	}
+	require.NoError(t, ds.CreateFileChunks(ctx, att.ID, chunk("upload")))
+	require.ErrorIs(t, ds.CreateFileChunks(ctx, att.ID, chunk("again")), ErrAlreadyChunked)
+	requireIndex("chunked", "upload")
 
-	require.NoError(t, ds.ClearFileChunks(ctx, att.ID))
-	got, err := ds.GetFileAttachment(ctx, userID, att.ID)
+	cleared, err := ds.ClearFileChunks(ctx, att.ID, "v1")
 	require.NoError(t, err)
-	require.Equal(t, "", got.ChunkStatus)
+	require.True(t, cleared)
+	requireIndex("pending")
+
+	swapped, err := ds.SwapFileObject(ctx, userID, att.ID, "v1", "v2", SwapFileObjectOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+	stored, err := ds.ReplaceFileChunks(ctx, att.ID, "v2", chunk("second"))
+	require.NoError(t, err)
+	require.True(t, stored)
+	requireIndex("chunked", "second")
+
+	// The first save's run finishes last.
+	stored, err = ds.ReplaceFileChunks(ctx, att.ID, "v1", chunk("first"))
+	require.NoError(t, err)
+	require.False(t, stored)
+	cleared, err = ds.ClearFileChunks(ctx, att.ID, "v1")
+	require.NoError(t, err)
+	require.False(t, cleared)
+	requireIndex("chunked", "second")
+
+	stored, err = ds.ReplaceFileChunks(ctx, att.ID, "v2", nil)
+	require.NoError(t, err)
+	require.True(t, stored)
+	requireIndex("chunked")
 }
 
 func TestUpdateFileAttachmentName_Hardening(t *testing.T) {

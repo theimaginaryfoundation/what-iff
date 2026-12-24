@@ -17,6 +17,7 @@ import { ChatMessageResponse } from '../models/message.model';
 import { PaginatedResponse } from '../models/common.model';
 import { Job } from '../models/job.model';
 import { apiErrorMessage } from '../utils/api-error.helpers';
+import { filenameFromContentDisposition, saveBlobAsFile } from '../utils/download.helpers';
 
 interface MarkChatReadResponse {
   updated_count: number;
@@ -311,28 +312,8 @@ export class ChatService {
       })
       .pipe(
         tap(response => {
-          // Extract filename from Content-Disposition header if available
-          const contentDisposition = response.headers.get('Content-Disposition');
-          let filename = 'chat-export.zip';
-
-          if (contentDisposition) {
-            const filenameMatch = contentDisposition.match(/filename="(.+)"/);
-            if (filenameMatch && filenameMatch[1]) {
-              filename = filenameMatch[1];
-            }
-          }
-
-          // Create a download link and trigger it
-          const blob = response.body;
-          if (blob) {
-            const url = window.URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = filename;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            window.URL.revokeObjectURL(url);
+          if (response.body) {
+            saveBlobAsFile(response.body, filenameFromContentDisposition(response.headers.get('Content-Disposition'), 'chat-export.zip'));
           }
         }),
         // Map to void since we're handling the download in the tap

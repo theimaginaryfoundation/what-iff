@@ -3,11 +3,8 @@ package personality
 import (
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -15,7 +12,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
-	"go.uber.org/zap"
 )
 
 func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
@@ -51,46 +47,21 @@ func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
 
 	fileAttachment.PersonalityID = &id
 
-	createdAttachment, err := h.ds.CreateFileAttachment(r.Context(), userID, fileAttachment)
+	createdAttachment, err := handlerutils.StoreAttachment(r.Context(), h.logger, handlerutils.AttachmentStorage{
+		Records:  h.ds,
+		Files:    h.agent.FileStore(),
+		Pipeline: h.agent.ChunkPipeline(),
+	}, userID, fileAttachment, tempFilePath, func(attachmentID uuid.UUID) string {
+		return storage.FileKeyForPersonality(userID, id, attachmentID, fileAttachment.Name)
+	})
 	if err != nil {
-		handlerutils.AbandonFileAttachmentUpload(r.Context(), fileAttachment, tempFilePath)
 		if errors.Is(err, datastore.ErrPersonalityNotFound) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Personality not found", err)
 			return
 		}
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error creating file attachment", err)
+		handlerutils.RespondWithUploadError(w, h.logger, err)
 		return
 	}
-
-	s3Key := storage.FileKeyForPersonality(userID, id, createdAttachment.ID, fileAttachment.Name)
-	if err := handlerutils.UploadToS3(r.Context(), h.agent.FileStore(), s3Key, tempFilePath, fileAttachment.FileType); err != nil {
-		h.logger.Error("S3 upload failed, rolling back file attachment record",
-			zap.Error(err),
-			zap.String("file_attachment_id", createdAttachment.ID.String()))
-		_ = h.ds.DeleteFileAttachment(r.Context(), userID, createdAttachment.ID)
-		_ = os.Remove(tempFilePath)
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error saving file — please retry", err)
-		return
-	}
-	if err := h.ds.SetFileAttachmentS3Key(r.Context(), userID, createdAttachment.ID, s3Key); err != nil {
-		h.logger.Warn("failed to persist personality attachment s3_key",
-			zap.String("file_attachment_id", createdAttachment.ID.String()),
-			zap.String("s3_key", s3Key),
-			zap.Error(err))
-	}
-	if strings.HasPrefix(fileAttachment.FileType, models.ImageMIMEPrefix) {
-		// Thumbnail is best-effort — failure never blocks the upload response.
-		handlerutils.UploadThumbnailFromPath(r.Context(), h.agent.FileStore(), h.logger, userID, createdAttachment.ID, tempFilePath)
-	}
-
-	handlerutils.TriggerAsyncFileChunking(
-		h.logger,
-		userID,
-		h.agent.ChunkPipeline(),
-		createdAttachment.ID,
-		tempFilePath,
-		fileAttachment.Name,
-	)
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, createdAttachment)
 }

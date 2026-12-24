@@ -214,7 +214,7 @@ func (f *fakeStore) DeleteFileAttachment(ctx context.Context, userID, id uuid.UU
 	return errors.New("not implemented")
 }
 func (f *fakeStore) SetFileAttachmentS3Key(ctx context.Context, userID, id uuid.UUID, s3Key string) error {
-	return errors.New("not implemented")
+	return nil
 }
 func (f *fakeStore) GetAvailableRituals(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.RitualFilters) (*models.PaginatedResponse, error) {
 	return nil, errors.New("not implemented")

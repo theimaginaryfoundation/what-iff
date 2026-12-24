@@ -1774,7 +1774,8 @@ func (a *Agent) generateAssistantForMessageOpenAI(ctx context.Context, userID uu
 		// metadata to SaveMessageAttachments.
 		afterSave: func(ctx context.Context, agentMessage *models.ChatMessage) {
 			if rawResp := adapter.LastRawResponse(); rawResp != nil {
-				a.OpenAIProvider.SaveMessageAttachments(ctx, userID, agentMessage.ID, rawResp)
+				unsaved := a.OpenAIProvider.SaveMessageAttachments(ctx, userID, agentMessage.ID, rawResp)
+				a.noteUnsavedFiles(ctx, userID, agentMessage.ID, unsaved)
 			}
 		},
 	}
@@ -3176,6 +3177,8 @@ func isTruncationStopReason(stopReason string) bool {
 // agentRun is the structured record of an Advanced turn (nil on Standard turns, whose reasoning is
 // result.Reasoning).
 // excludeFromMemory flags the reply of a turn kept out of memory (chatContext.memorySaveOff).
+// A generated file that cannot be stored does not fail the turn, whose text is already saved: the
+// reply is given a note about it instead (noteUnsavedFiles).
 func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID, result *provider.GenerateResponse, toolCalls []*models.ToolCall, generatedAttachments []*models.FileAttachment, generationModel string, generationPersonality string, generationMoodID *uuid.UUID, agentRun *models.AgentRun, excludeFromMemory bool) (*models.ChatMessage, error) {
 	agentMessage, err := a.ds.CreateChatMessage(ctx, userID, models.ChatMessage{
 		ChatID:           chatID,

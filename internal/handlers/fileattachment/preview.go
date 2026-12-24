@@ -48,6 +48,11 @@ func (h *Handler) PutFilePreview(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Only diagrams and web pages have a preview", nil)
 		return
 	}
+	if att.S3Key == "" {
+		// The preview's key is derived from the object's, so without one it would not be this file's.
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "This file has no stored content to preview", nil)
+		return
+	}
 	version, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("version")))
 	if err != nil || version < 1 {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "version must be the content_version the preview shows", err)

@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
-	"github.com/theimaginaryfoundation/what-iff/ent/filechunk"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -102,6 +101,27 @@ func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, ol
 	return true, nil
 }
 
+// FileAttachmentsAtKey returns the user's rows stored at s3Key: a file and the chat copies that
+// share its object. Context-only rows are left out, as they are from a save.
+func (d *Datastore) FileAttachmentsAtKey(ctx context.Context, userID uuid.UUID, s3Key string) ([]*models.FileAttachment, error) {
+	rows, err := d.dbClient.FileAttachment.Query().
+		Where(
+			entfileattachment.HasOwnerWith(user.ID(userID)),
+			entfileattachment.S3Key(s3Key),
+			entfileattachment.ContextOnly(false),
+		).
+		WithOwner().
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*models.FileAttachment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toFileAttachmentModel(r))
+	}
+	return out, nil
+}
+
 func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts SwapFileObjectOptions) *ent.FileAttachmentUpdate {
 	u.SetS3Key(newKey).SetUpdatedAt(now).AddContentVersion(1)
 	if opts.SizeBytes > 0 || opts.SHA256 != "" {
@@ -111,34 +131,6 @@ func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts S
 		u.SetContentSha256(opts.SHA256)
 	}
 	return u
-}
-
-// ClearFileChunks removes the file's search chunks and resets its chunk status, so the chunking
-// pipeline (whose CreateFileChunks is otherwise idempotent) indexes the new content after a save.
-func (d *Datastore) ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-	if _, err := tx.FileChunk.Delete().
-		Where(filechunk.HasFileAttachmentWith(entfileattachment.ID(fileAttachmentID))).
-		Exec(ctx); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-	if _, err := tx.FileAttachment.Update().
-		Where(entfileattachment.ID(fileAttachmentID)).
-		ClearChunkStatus().
-		Save(ctx); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-	return tx.Commit()
 }
 
 // UpdateFileAttachmentName renames one of the user's gallery files. The name is normalized

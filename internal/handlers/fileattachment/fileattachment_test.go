@@ -108,7 +108,13 @@ func (s stubStore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, old
 	return false, errors.New("swap not stubbed")
 }
 
-func (s stubStore) ClearFileChunks(context.Context, uuid.UUID) error { return nil }
+func (s stubStore) FileAttachmentsAtKey(context.Context, uuid.UUID, string) ([]*models.FileAttachment, error) {
+	return nil, nil
+}
+
+func (s stubStore) ClearFileChunks(context.Context, uuid.UUID, string) (bool, error) {
+	return true, nil
+}
 
 type stubAgent struct {
 	store storage.FileStore
@@ -509,6 +515,28 @@ func TestListFileAttachments_IgnoresInvalidDocsOnly(t *testing.T) {
 	h.ListFileAttachments(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Nil(t, captured.DocsOnly)
+}
+
+func TestListFileAttachments_RefusesAMalformedFilter(t *testing.T) {
+	for _, param := range []string{"chat_message_id", "personality_id", "min_date", "max_date"} {
+		t.Run(param, func(t *testing.T) {
+			h := &Handler{
+				logger: zap.NewNop(),
+				ds: stubStore{
+					listFn: func(context.Context, uuid.UUID, int, int, models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
+						t.Error("listed files without the filter")
+						return &models.PaginatedResponse{Results: []any{}}, nil
+					},
+				},
+				agent: &stubAgent{},
+			}
+			req, _ := requestWithUser(t, http.MethodGet, "/file-attachment?"+param+"=nope")
+			rec := httptest.NewRecorder()
+			h.ListFileAttachments(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.Contains(t, rec.Body.String(), param)
+		})
+	}
 }
 
 func TestListFileAttachments_ResponseIsJSON(t *testing.T) {

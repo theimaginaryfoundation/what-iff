@@ -12,7 +12,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
-	"go.uber.org/zap"
 )
 
 const personalityPortraitImageInstructions = `Render as a single square portrait image: one character, head and shoulders, centered composition, readable face, consistent lighting and style with the description. No text, no grid, no collage, no multiple panels.`
@@ -79,24 +78,12 @@ func (a *Agent) GeneratePersonalityPortraitImage(ctx context.Context, userID uui
 	}
 
 	s3Key := storage.FileKeyForImage(userID, created.ID, name)
-	if err := a.fileStore.UploadFile(ctx, s3Key, raw, "image/png"); err != nil {
-		_ = a.ds.DeleteFileAttachment(ctx, userID, created.ID)
-		return nil, fmt.Errorf("upload portrait: %w", err)
+	if err := storage.SaveAttachmentObject(ctx, a.logger, a.fileStore, a.ds, userID, created.ID, s3Key, func() error {
+		return a.fileStore.UploadFile(ctx, s3Key, raw, "image/png")
+	}); err != nil {
+		return nil, fmt.Errorf("save portrait: %w", err)
 	}
-	if err := a.ds.SetFileAttachmentS3Key(ctx, userID, created.ID, s3Key); err != nil {
-		if delErr := a.fileStore.DeleteFile(ctx, s3Key); delErr != nil {
-			a.logger.Warn("personality portrait: failed to delete s3 after key persist failure", zap.Error(delErr))
-		}
-		_ = a.ds.DeleteFileAttachment(ctx, userID, created.ID)
-		return nil, fmt.Errorf("persist portrait s3 key: %w", err)
-	}
-
-	if thumb, err := imageutil.GenerateThumbnail(raw, imageutil.DefaultThumbnailMaxPx); err == nil && len(thumb) > 0 {
-		thumbKey := storage.FileKeyForImageThumbnail(userID, created.ID)
-		if err := a.fileStore.UploadFile(ctx, thumbKey, thumb, "image/jpeg"); err != nil {
-			a.logger.Warn("personality portrait: thumbnail upload failed", zap.Error(err))
-		}
-	}
+	imageutil.UploadThumbnail(ctx, a.fileStore, a.logger, userID, created.ID, raw, nil)
 
 	return created, nil
 }

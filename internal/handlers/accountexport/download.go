@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/exportlink"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 )
 
@@ -195,8 +196,7 @@ func (h *Handler) serveLocalExport(w http.ResponseWriter, r *http.Request, fileP
 		downloadMessage(w, http.StatusServiceUnavailable, msgDownloadFailed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	handlerutils.SetAttachmentHeaders(w, name, "application/zip")
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 

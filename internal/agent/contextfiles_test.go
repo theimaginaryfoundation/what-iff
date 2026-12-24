@@ -2,11 +2,15 @@ package agent
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -140,4 +144,62 @@ func TestContextFilesForChat_SeamsWithoutADatastore(t *testing.T) {
 
 	containerStatusForChat = nil
 	require.Nil(t, a.ContainerStatusForChat(t.Context(), chat, files))
+}
+
+// The last ten user messages are found without reading the whole conversation: the Files tab asks
+// for this list every few seconds.
+func TestContextFilesForChat_LongThreadReadsOnlyWhatItNeeds(t *testing.T) {
+	a, ds, client, userID, chat := newSkillsAgentFixture(t)
+	ctx := context.Background()
+	t0 := time.Now().UTC().Add(-24 * time.Hour)
+	const turns = 80
+	attachedTo := make([]uuid.UUID, turns) // the file on each user message, oldest first
+	rows := make([]*ent.ChatMessageCreate, 0, 2*turns)
+	for i := range 2 * turns {
+		origin := chatmessage.OriginUser
+		if i%2 == 1 {
+			origin = chatmessage.OriginAssistant
+		}
+		rows = append(rows, client.ChatMessage.Create().SetChatID(chat.ID).SetMessage("m").SetOrigin(origin).SetSentAt(t0.Add(time.Duration(i)*time.Minute)))
+	}
+	messages, err := client.ChatMessage.CreateBulk(rows...).Save(ctx)
+	require.NoError(t, err)
+	for i := range turns {
+		att, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
+			Name: fmt.Sprintf("%d.txt", i), FileType: "text/plain", S3Key: fmt.Sprintf("k%d", i), ChatMessageID: &messages[2*i].ID,
+		})
+		require.NoError(t, err)
+		attachedTo[i] = att.ID
+	}
+
+	read := 0
+	client.ChatMessage.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			v, err := next.Query(ctx, q)
+			if found, ok := v.([]*ent.ChatMessage); ok {
+				read += len(found)
+			}
+			return v, err
+		})
+	}))
+	recentFiles := func() []uuid.UUID {
+		files, err := a.ContextFilesForChat(ctx, chat)
+		require.NoError(t, err)
+		var ids []uuid.UUID
+		for _, f := range files {
+			if slices.Contains(f.Reasons, ContextReasonAttachedRecent) {
+				ids = append(ids, f.Attachment.ID)
+			}
+		}
+		return ids
+	}
+
+	require.ElementsMatch(t, attachedTo[turns-recentUserMessagesInContext:], recentFiles())
+	require.LessOrEqual(t, read, 2*turns+1+recentUserMessagesInContext+1, "with no checkpoint every message is in context, but read only once")
+
+	read = 0
+	checkpoint := messages[len(messages)-2].SentAt
+	chat.LastCheckpointAt = &checkpoint
+	require.ElementsMatch(t, attachedTo[turns-recentUserMessagesInContext:], recentFiles())
+	require.LessOrEqual(t, read, 2+recentUserMessagesInContext+1)
 }

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -22,19 +23,37 @@ var sandboxLinkRegex = regexp.MustCompile(`\[[^\]]*\]\(sandbox:/mnt/data/[^)]+\)
 // Split text into sentences by looking for sentence-ending punctuation followed by whitespace or end of string
 var sentenceRegex = regexp.MustCompile(`([.!?]+)\s+`)
 
-func (a *OpenAIProvider) SaveMessageAttachments(ctx context.Context, userID, chatMessageID uuid.UUID, resp *responses.Response) error {
+// SaveMessageAttachments stores the images OpenAI's own image tool made for a reply, and returns how
+// many could not be stored, so the reply can say so.
+func (a *OpenAIProvider) SaveMessageAttachments(ctx context.Context, userID, chatMessageID uuid.UUID, resp *responses.Response) (unsaved int) {
 	for _, output := range resp.Output {
 		switch output.Type {
 		case "image_generation_call":
-			a.saveImageAttachment(ctx, userID, chatMessageID, output.AsImageGenerationCall())
+			if err := a.saveImageAttachment(ctx, userID, chatMessageID, output.AsImageGenerationCall()); err != nil {
+				a.zapLog().Error("failed to save generated image",
+					zap.String("chat_message_id", chatMessageID.String()),
+					zap.Error(err))
+				unsaved++
+			}
 		}
 	}
-
-	return nil
+	return unsaved
 }
 
-func (a *OpenAIProvider) saveImageAttachment(ctx context.Context, userID, chatMessageID uuid.UUID, image responses.ResponseOutputItemImageGenerationCall) {
+// saveImageAttachment stores one image as an attachment of the reply, or leaves nothing behind.
+func (a *OpenAIProvider) saveImageAttachment(ctx context.Context, userID, chatMessageID uuid.UUID, image responses.ResponseOutputItemImageGenerationCall) error {
 	a.zapLog().Info("image generation call response", zap.Any("extra_fields", image.JSON.ExtraFields))
+
+	rawBytes, err := base64.StdEncoding.DecodeString(image.Result)
+	if err != nil {
+		return fmt.Errorf("decode image result: %w", err)
+	}
+	if len(rawBytes) == 0 {
+		return errors.New("image result is empty")
+	}
+	if a.fileStore == nil {
+		return errors.New("no file store is configured")
+	}
 
 	imageName := fmt.Sprintf("image_%s.png", image.ID)
 	created, err := a.ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
@@ -44,55 +63,19 @@ func (a *OpenAIProvider) saveImageAttachment(ctx context.Context, userID, chatMe
 		ChatMessageID: &chatMessageID,
 	})
 	if err != nil {
-		a.zapLog().Error("failed to create file attachment", zap.Error(err))
-		return
-	}
-
-	// Decode the base64 image result and upload to S3 so the gallery can serve it.
-	rawBytes, decodeErr := base64.StdEncoding.DecodeString(image.Result)
-	if decodeErr != nil || len(rawBytes) == 0 {
-		a.zapLog().Error("failed to decode image result from OpenAI", zap.Error(decodeErr))
-		return
-	}
-
-	if a.fileStore == nil {
-		a.zapLog().Error("fileStore is nil; generated image cannot be persisted to S3 and will be lost",
-			zap.String("attachment_id", created.ID.String()))
-		return
+		return fmt.Errorf("create file attachment: %w", err)
 	}
 
 	// Stored compact, like every generated image (ADR 0x047 §9).
 	rawBytes = imageutil.CompactPNGForStorage(rawBytes)
 	imgKey := storage.FileKeyForImage(userID, created.ID, imageName)
-	if err := a.fileStore.UploadFile(ctx, imgKey, rawBytes, "image/png"); err != nil {
-		a.zapLog().Error("failed to upload generated image to S3; image will not be available in the gallery",
-			zap.String("attachment_id", created.ID.String()),
-			zap.String("s3_key", imgKey),
-			zap.Error(err))
-		return
+	if err := storage.SaveAttachmentObject(ctx, a.zapLog(), a.fileStore, a.ds, userID, created.ID, imgKey, func() error {
+		return a.fileStore.UploadFile(ctx, imgKey, rawBytes, "image/png")
+	}); err != nil {
+		return err
 	}
-
-	if err := a.ds.SetFileAttachmentS3Key(ctx, userID, created.ID, imgKey); err != nil {
-		a.zapLog().Warn("failed to persist attachment s3_key after image save",
-			zap.String("attachment_id", created.ID.String()),
-			zap.String("s3_key", imgKey),
-			zap.Error(err))
-	}
-
-	// Thumbnail is best-effort; failure never blocks the attachment record.
-	thumb, thumbErr := imageutil.GenerateThumbnail(rawBytes, imageutil.DefaultThumbnailMaxPx)
-	if thumbErr != nil {
-		a.zapLog().Warn("failed to generate thumbnail for generated image",
-			zap.String("attachment_id", created.ID.String()),
-			zap.Error(thumbErr))
-	} else {
-		thumbKey := storage.FileKeyForImageThumbnail(userID, created.ID)
-		if err := a.fileStore.UploadFile(ctx, thumbKey, thumb, "image/jpeg"); err != nil {
-			a.zapLog().Warn("failed to upload thumbnail to S3",
-				zap.String("attachment_id", created.ID.String()),
-				zap.Error(err))
-		}
-	}
+	imageutil.UploadThumbnail(ctx, a.fileStore, a.zapLog(), userID, created.ID, rawBytes, nil)
+	return nil
 }
 
 // StripOpenAIFileLinks removes sentences containing OpenAI sandbox file download links

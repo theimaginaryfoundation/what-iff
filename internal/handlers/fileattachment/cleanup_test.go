@@ -100,7 +100,11 @@ func (m *memRows) SwapFileObject(context.Context, uuid.UUID, uuid.UUID, string, 
 	return false, errors.New("not used here")
 }
 
-func (m *memRows) ClearFileChunks(context.Context, uuid.UUID) error { return nil }
+func (m *memRows) FileAttachmentsAtKey(context.Context, uuid.UUID, string) ([]*models.FileAttachment, error) {
+	return nil, nil
+}
+
+func (m *memRows) ClearFileChunks(context.Context, uuid.UUID, string) (bool, error) { return true, nil }
 
 func newLocalStore(t *testing.T) storage.FileStore {
 	t.Helper()

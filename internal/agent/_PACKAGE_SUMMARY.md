@@ -408,10 +408,10 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - **Prior-turn expression continuity:** When history/carry-over loads **`generation_expression`** on the latest assistant message, **`appendPriorTurnExpressionContinuity`** (`message_context_builder.go`) adds developer-oriented user/context segments (`The previous *assistant* message was classified with the expression: "<key>"` plus optional **`(usage hint: …)`** and **` Rationale: …`** when classifier reasoning was saved) **after** memories and mood in the segment list so the main model aligns with the last portrait choice while keeping a durable cache prefix for Claude.
 - **Expression images are filed in a folder:** `uploadExpressionCellAttachment` saves each generated expression cell (the default grid and the custom candidates) in `models.ExpressionFolder(personality name)`, so they land in `expressions/<name>` rather than the top level of the gallery.
   Personalities that share a name share a folder, and the folder is only a label; assigning an existing gallery image to an expression does not move it.
-- **Tool-generated attachments** are saved once their message is (`saveTurnFiles`, `turn_files.go`), on a context Stop does not cancel and `turnFilesTimeout` bounds.
-  One that cannot be stored is logged and left out, its row taken back, and never fails the turn.
+- **Tool-generated attachments** are saved once their message is (`saveTurnFiles`, `turn_files.go`; each file by `saveGeneratedFile`, `generated_file_save.go`), on a context Stop does not cancel and `turnFilesTimeout` bounds.
   They carry the `Folder` the tool chose (`generate_image`'s optional `folder`), so generated images can land in a gallery folder.
   A PNG among them is stored compacted (`imageutil.CompactPNGForStorage`, ADR 0x047 §9): near-lossless, about a third of a vendor's size; other formats are kept as sent.
+  A file that cannot be stored leaves no attachment, and does not fail the turn: the reply's text gets a closing note saying so (`noteUnsavedFiles`), also for images from OpenAI's own image tool (`provider.SaveMessageAttachments`).
   Personality portraits and expression-grid cells are stored the same way.
 - **Personality media jobs** (`enqueuePersonalityMediaJob`, `runPersonalityMediaJob`): default grids, candidate runs, wizard portraits and personality generation share one slot per user.
   A new one while the slot is taken is refused with `ErrPersonalityMediaJobActive`.
@@ -453,7 +453,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person moved, renamed or attached to a message.
   It also leaves any that something shows (`datastore.ImagesInUse`), which includes another personality, a mode or a share link.
   Untagged modal runs from before tagging are never swept.
-  A run is marked `swept_at` only when every delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
+  A run is marked `swept_at` only when every row delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
+  The stored image is released afterwards (`storage.ReleaseAttachmentObjects`), because a chat may hold a copy of the candidate that still uses it.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.
   On failure or unknown key, **no** portrait is selected (no default first slot).
   **`generation_expression_reasoning`** is persisted when set; continuity echoes it.

@@ -154,13 +154,13 @@ func (s *deadlineFileStore) UploadFile(ctx context.Context, key string, content 
 }
 
 // An upload that ends because its time ran out still takes its row back.
-func TestSaveTurnFile_AnUploadThatRunsOutOfTimeLeavesNoRow(t *testing.T) {
+func TestSaveGeneratedFile_AnUploadThatRunsOutOfTimeLeavesNoRow(t *testing.T) {
 	f := newTurnEndings(t)
 	_, msg := f.send(t, "hello")
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
 	f.a.fileStore = &hangingFileStore{recordingFileStore: f.files, onUpload: end}
-	err := f.a.saveTurnFile(ctx, f.userID, msg, &models.FileAttachment{Name: "a.txt", FileType: "text/plain", FileContent: "aGVsbG8="})
+	err := f.a.saveGeneratedFile(ctx, f.userID, msg, &models.FileAttachment{Name: "a.txt", FileType: "text/plain", FileContent: "aGVsbG8="})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Zero(t, f.client.FileAttachment.Query().CountX(context.Background()))
 }
@@ -174,6 +174,19 @@ func TestSaveTurnFiles_HasATimeLimit(t *testing.T) {
 	f.a.saveTurnFiles(context.Background(), f.userID, msg, []*models.FileAttachment{{Name: "a.txt", FileType: "text/plain", FileContent: "aGVsbG8="}})
 	require.True(t, store.bounded)
 	require.Len(t, f.files.objects, 1)
+}
+
+// The partial reply of a turn that ended early says so too when a file of it could not be stored.
+func TestSavePartialTurnFiles_NotesAFileThatCannotBeStored(t *testing.T) {
+	f := newTurnEndings(t)
+	_, msg := f.send(t, "hello")
+	f.a.fileStore = refusingFiles{&memFiles{files: map[string][]byte{}}, func(string) bool { return true }}
+	chatCtx := &chatContext{turnFiles: []*models.FileAttachment{generatedFile("notes.txt", "text/plain", "notes")}}
+	f.a.savePartialTurnFiles(context.Background(), f.userID, msg.ChatID, &msg.ID, chatCtx)
+	saved, err := f.a.ds.GetChatMessage(context.Background(), f.userID, msg.ID)
+	require.NoError(t, err)
+	require.Contains(t, saved.Message, unsavedFilesNote(1))
+	require.Zero(t, f.client.FileAttachment.Query().CountX(context.Background()))
 }
 
 func TestTurnEnding_ACompletedTurnKeepsItsFiles(t *testing.T) {

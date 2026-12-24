@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif" // register GIF decoder
 	"image/jpeg"
 	"io"
@@ -93,8 +94,13 @@ func scaledDimensions(srcW, srcH, maxPx int) (int, int) {
 	return max(1, srcW*maxPx/srcH), maxPx
 }
 
+// thumbnailBackground is what shows through the transparent parts of an image in its thumbnail.
+// JPEG has no transparency, and a mid-light gray keeps both dark and light artwork visible.
+var thumbnailBackground = color.Gray{Y: 0xB4}
+
 // GenerateThumbnail decodes data as an image, scales it so the longest edge is
 // at most maxPx pixels (aspect ratio preserved), and returns JPEG-encoded bytes.
+// Transparent parts are drawn over thumbnailBackground.
 func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 	if maxPx <= 0 {
 		maxPx = DefaultThumbnailMaxPx
@@ -117,6 +123,7 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 	}
 
 	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	xdraw.Draw(dst, dst.Bounds(), image.NewUniform(thumbnailBackground), image.Point{}, xdraw.Src)
 	xdraw.BiLinear.Scale(dst, dst.Bounds(), src, bounds, xdraw.Over, nil)
 
 	var buf bytes.Buffer
@@ -126,35 +133,20 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// UploadBytesToGalleryPath uploads data to the canonical gallery path for an
-// image attachment, and its thumbnail: thumb when the caller already made one,
-// otherwise one generated here. It returns the full-size upload's error: without
-// that object the attachment cannot be opened. The thumbnail is best-effort, so
-// its failure is only logged.
-func UploadBytesToGalleryPath(
-	ctx context.Context,
-	fileStore storage.FileStore,
-	logger *zap.Logger,
-	userID, attachmentID uuid.UUID,
-	filename, contentType string,
-	data, thumb []byte,
-) error {
-	if fileStore == nil || len(data) == 0 {
-		return nil
+// UploadThumbnail stores an image attachment's thumbnail: thumb when the caller already made one,
+// otherwise one generated from the image in data. Best-effort: a failure is logged, and the image
+// is shown full size instead.
+func UploadThumbnail(ctx context.Context, fileStore storage.FileStore, logger *zap.Logger, userID, attachmentID uuid.UUID, data, thumb []byte) {
+	if fileStore == nil {
+		return
 	}
-
-	imageKey := storage.FileKeyForImage(userID, attachmentID, filename)
-	if err := fileStore.UploadFile(ctx, imageKey, data, contentType); err != nil {
-		return fmt.Errorf("upload image to gallery path: %w", err)
-	}
-
 	if len(thumb) == 0 {
 		var err error
 		if thumb, err = GenerateThumbnail(data, DefaultThumbnailMaxPx); err != nil {
 			logger.Warn("imageutil: failed to generate thumbnail",
 				zap.String("attachment_id", attachmentID.String()),
 				zap.Error(err))
-			return nil
+			return
 		}
 	}
 	thumbKey := storage.FileKeyForImageThumbnail(userID, attachmentID)
@@ -163,5 +155,4 @@ func UploadBytesToGalleryPath(
 			zap.String("attachment_id", attachmentID.String()),
 			zap.Error(err))
 	}
-	return nil
 }

@@ -41,17 +41,17 @@ It talks to the remote through a small `Remote` interface and to storage through
 - **Change detection uses the remote's `last_message_time` as an opaque value.**
   A thread is changed when the value differs from the one stored on its link, not when it is later: the agent can set it slightly before the reply's own `sent_at`.
 - **A full walk after an incomplete run.**
-  The early stop assumes everything past an unchanged page is unchanged, which is false for threads never synced; so the walk goes to the end until a run succeeds without deferring threads (`RemoteSyncAccount.FullWalk`).
+  The early stop assumes everything past an unchanged page is unchanged, which is false for threads never synced and for threads that failed; so the walk goes to the end until a run succeeds without deferring threads (`RemoteSyncAccount.FullWalk`).
 - **The overlap is free.**
   A pull re-reads two minutes before its head to catch a message that committed late with an earlier timestamp; the datastore drops the ones already linked.
 - **401 and 403 stop the account** (`needs_attention`) until its settings are saved again; network errors, 429 and 5xx are retried next run, and one failing thread does not stop the others.
   A thread deleted remotely between the list and the read is skipped, not failed.
 - **Detached threads are seen, not read:** a link whose local thread was deleted records the remote's `last_message_time` without fetching messages, so it stops counting as changed.
 - **Leases, not leader locks.**
-  Any instance may run any account it claims; the lease is renewed after each thread and released when a run ends, however it ends.
+  Any instance may run any account it claims; the lease is renewed before each thread and released when a run ends, however it ends.
   Every claim carries its own lease id, and a run whose renewal finds the lease taken over (it stalled past it) stops without recording, so two runs never both believe they hold an account.
 
 ## Testing
 
 - `client_test.go` — address normalization, request shape, error classification (including a refused redirect) and the public-address default.
-- `syncer_test.go` — against a fake remote and a recording store: first and later runs, the overlap, early stop, rounds past the per-run cap (and stopping at a failing round), blank replies, background jitter, detached threads, a refused token, per-thread failures, `Start`, the lease released on cancel, a panicking run.
+- `syncer_test.go` — against a fake remote and a recording store: first and later runs, the overlap, early stop, rounds past the per-run cap (and stopping at a failing round), blank replies, background jitter, detached threads, a refused token, per-thread failures (their retry behind an unchanged page, and the lease they renew), `Start`, the lease released on cancel, a panicking run.

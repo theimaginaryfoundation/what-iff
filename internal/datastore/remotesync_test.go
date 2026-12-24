@@ -196,6 +196,20 @@ func TestRemoteSyncLeaseAndDueList(t *testing.T) {
 	assert.NotNil(t, acct.LastRunAt, "a wake reads it to skip fresh accounts")
 	assert.False(t, acct.FullWalk, "a clean run needs no full walk next time")
 
+	msg := "could not sync"
+	for name, last := range map[string]models.RemoteSyncRunResult{
+		"threads failed":         {Status: models.RemoteSyncStatusError, Error: &msg, Stats: models.RemoteSyncRunStats{ThreadsFailed: 1}},
+		"the list itself failed": {Status: models.RemoteSyncStatusError, Error: &msg},
+	} {
+		lease = uuid.New()
+		_, err = f.ds.ClaimRemoteSync(ctx, f.owner, lease, time.Now().Add(time.Minute))
+		require.NoError(t, err)
+		require.NoError(t, f.ds.FinishRemoteSyncRun(ctx, f.owner, lease, last))
+		acct, err = f.ds.GetRemoteSyncAccount(ctx, f.owner)
+		require.NoError(t, err)
+		assert.True(t, acct.FullWalk, "%s: what is missing may sit behind an unchanged page", name)
+	}
+
 	due, err = f.ds.ListDueRemoteSyncs(ctx, time.Now().Add(-time.Minute))
 	require.NoError(t, err)
 	assert.Empty(t, due, "ran recently")
@@ -205,7 +219,7 @@ func TestRemoteSyncLeaseAndDueList(t *testing.T) {
 	assert.Equal(t, f.owner, due[0].UserID)
 	assert.NotNil(t, due[0].LastRunAt, "the runner spreads runs out from it")
 
-	msg := "token refused"
+	msg = "token refused"
 	lease = uuid.New()
 	_, err = f.ds.ClaimRemoteSync(ctx, f.owner, lease, time.Now().Add(time.Minute))
 	require.NoError(t, err)

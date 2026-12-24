@@ -10,7 +10,6 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
-	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -190,8 +189,7 @@ func (h *Handler) ExportCharacterCard(w http.ResponseWriter, r *http.Request) {
 		body, contentType, extension = pngBody, "image/png", ".png"
 	}
 
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": stcard.FileStem(p.Name) + extension}))
+	handlerutils.SetAttachmentHeaders(w, stcard.FileStem(p.Name)+extension, contentType)
 	w.Header().Set("Cache-Control", "no-cache")
 	if _, err := w.Write(body); err != nil {
 		h.logger.Warn("failed to write character card response", zap.String("personality_id", personalityID.String()), zap.Error(err))

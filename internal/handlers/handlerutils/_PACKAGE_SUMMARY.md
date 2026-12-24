@@ -12,13 +12,16 @@
   Image normalization (`imageutil.NormalizeForUpload`) re-encodes every accepted image (PNG, JPEG, GIF, WebP) capped at 2048px (ADR 0x047 §9): a JPEG stays JPEG (quality 90, EXIF orientation applied), anything else becomes a compact PNG (`imageutil.CompactPNG`: exact palette up to 256 colours, near-lossless otherwise).
   So a WebP upload is stored, thumbnailed and sent to vendors as PNG, and the file is renamed to match.
   `ProcessUpload` returns an `*UploadError` (the status and message a client sees; it wraps `ErrUnsupportedFileType` or `ErrFileTooLarge` where they apply), and `RespondWithUploadError` writes one.
-  `StoreChatAttachment` is the storage half for a chat upload: the record, the object-store key (images under the gallery path with a thumbnail, other files under the chat), and chunking.
+  `StoreAttachment` is the storage half of every upload: the record, the object under the caller's key, a thumbnail for an image, and chunking.
+  If the object or its key cannot be saved, nothing is left behind, even when the request was cancelled (`storage.SaveAttachmentObject`).
+  The gallery import and the personality upload call it with their own keys, and `StoreChatAttachment` with a chat's (images under the gallery path, other files under the chat).
   The chat upload handler and the plugin attachment seam (`internal/server/plugin_attachments.go`) both call it.
   `ProcessUpload` records the spooled size (`whatiff.file.size`, operation `upload`) and the image `normalize` stage time.
-  `whatiff.file.uploads` counts each upload once: failures in `ProcessUpload`, the multipart parse in `UploadFileAttachment`, or `UploadToS3`, success in `TriggerAsyncFileChunking`, which every path calls exactly once after the attachment is stored.
+  `whatiff.file.uploads` counts each upload once: failures in `ProcessUpload`, the multipart parse in `UploadFileAttachment`, or `AbandonFileAttachmentUpload`, success in `TriggerAsyncFileChunking`, which every path calls exactly once after the attachment is stored.
   `TriggerAsyncFileChunking` runs its embeddings as the attachment's owner (`apicontext.WithUserID`), so they use that account's provider key after the request has ended.
   Callers must not count uploads themselves.
-  A caller whose attachment record fails to save calls `AbandonFileAttachmentUpload`, which counts the failure and removes the temp file.
+  A caller that turns a processed upload away calls `AbandonFileAttachmentUpload`, which counts the failure and removes the temp file.
+- **`download.go`:** `SetAttachmentHeaders` names and types a download; every handler that sends a file uses it, so a name with accents or emoji arrives intact (`filename*`) and older clients still find a plain `filename="…"`.
 - **`httpresponse.go`:** The response helpers every handler writes through — `RespondWithJSON`, `RespondWithHTML`, `RespondWithNoContent`, and `RespondWithError` (`RespondWithErrorDetails` adds the envelope's structured `details`).
   The last takes a code as its fourth argument: either a specific code from the models taxonomy, or `CodeNotSet` where none has been assigned yet, in which case the helper fills in the generic code for the status.
   A blank or whitespace-only code is treated as `CodeNotSet`.
@@ -62,7 +65,7 @@
 - `provider_errors_test.go` — the 409 envelope through wrapping, with no transport detail in the body; other errors are left to the caller.
 - `moderation_errors_test.go` — the 451 envelope with its details through wrapping, the 503 with no cause in the body, other errors left alone.
 - `fileattachment_test.go` — multipart and edge cases.
-- `fileattachment_ingest_test.go` — `ProcessUpload` without HTTP (type, size, normalization including WebP to PNG, provider failure) and `StoreChatAttachment` (key routing, thumbnail, rollback, cleanup).
+- `fileattachment_ingest_test.go` — `ProcessUpload` without HTTP (type, size, normalization including WebP to PNG, provider failure) and `StoreAttachment` and `StoreChatAttachment` (key routing, thumbnail, rollback, cleanup).
 - `fileattachment_failures_test.go` — the failure paths: unparseable/partial multipart, unreadable source, undecodable image, an unsaved S3 key, and what `TriggerAsyncFileChunking` does with files it will not chunk.
 - `fileattachment_metrics_test.go` — upload size/kind, the normalize stage, that each upload is counted exactly once, and provider-file cleanup for abandoned uploads.
 - `httpresponse_test.go` — that raw errors never reach the body, and that every error response carries a code (including unmapped statuses).
