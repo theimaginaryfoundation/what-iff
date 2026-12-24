@@ -1880,6 +1880,9 @@ export class ChatComposerComponent {
   }
 
   onKeydown(event: KeyboardEvent): void {
+    // Keys that belong to an input method (Enter picking a Japanese or Chinese candidate) are not
+    // for the composer. Safari ends the composition before that Enter and marks it only by code 229.
+    if (event.isComposing || event.keyCode === 229) return;
     // The emoji autocomplete popup owns navigation/accept keys while open, ahead
     // of both the slash menu and Enter-to-send.
     if (this.emojiAutocompleteOpen()) {

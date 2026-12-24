@@ -137,6 +137,20 @@ describe('ChatComposerComponent', () => {
     expect(spy).toHaveBeenCalledWith('hello');
   });
 
+  it.each([
+    ['while composing', { isComposing: true }],
+    ['just after composing, as Safari reports it', { keyCode: 229 }],
+  ])('leaves the Enter that accepts an input-method candidate alone (%s)', (_when, init) => {
+    const sent = vi.fn();
+    fixture.componentInstance.send.subscribe(sent);
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, ...init });
+
+    fixture.componentInstance.onKeydown(enter);
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(enter.defaultPrevented).toBe(false);
+  });
+
   it('keeps Shift+Enter as a newline action', () => {
     const spy = vi.fn().mockName('send');
     fixture.componentInstance.send.subscribe(spy);
