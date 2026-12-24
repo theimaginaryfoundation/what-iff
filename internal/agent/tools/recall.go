@@ -161,7 +161,7 @@ var RecallToolSpec = FunctionToolSpec{
 // tests inject a fake. Keeping the surface explicit documents recall's blast radius.
 type recallStore interface {
 	// GetRelatedMemories takes whether the asking chat is sandboxed and scopes in SQL.
-	GetRelatedMemories(ctx context.Context, userID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error)
+	GetRelatedMemories(ctx context.Context, userID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool, filter models.RelatedMemoryFilter) ([]*models.Memory, error)
 	GetMemory(ctx context.Context, userID, id uuid.UUID) (*models.Memory, error)
 	GetMemoryByIDPrefix(ctx context.Context, userID uuid.UUID, prefix string) (*models.Memory, error)
 	GetRelatedFileChunks(ctx context.Context, userID uuid.UUID, personalityID *uuid.UUID, chatID *uuid.UUID, queryEmbedding []float32, limit int) ([]datastore.FileChunkResult, error)
@@ -179,8 +179,8 @@ type recallStore interface {
 	// GetChatSummaryMemory and GetRelatedSummaryMemories back source_type=summaries search, fetch
 	// by conversation ID, and the conversation-mode summary attach (see ADR 0x017).
 	GetChatSummaryMemory(ctx context.Context, userID, chatID uuid.UUID) (*models.Memory, error)
-	// GetRelatedSummaryMemories takes the one chat whose summary may be searched (uuid.Nil: all).
-	GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error)
+	// GetRelatedSummaryMemories searches one chat's summary when the filter names it, else all.
+	GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, filter models.RelatedMemoryFilter) ([]*models.Memory, error)
 	// ListMemoryMergeEvents backs mode=lifecycle_events.
 	ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error)
 	// ListChatActivity, PreviousMessageTime and RelayPlatformsForChat back mode=digest.

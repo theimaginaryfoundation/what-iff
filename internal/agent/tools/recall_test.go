@@ -234,16 +234,24 @@ func (s recallImageStore) DownloadFile(context.Context, string) ([]byte, error) 
 }
 func (s recallImageStore) DeleteFile(context.Context, string) error { return nil }
 
-func (f *fakeRecallStore) GetRelatedMemories(_ context.Context, _, chatID uuid.UUID, _ []float32, _ uuid.UUID, sandboxed bool) ([]*models.Memory, error) {
+// inRelatedMemoryFilter mirrors the store's SQL for filter.
+func inRelatedMemoryFilter(m *models.Memory, filter models.RelatedMemoryFilter) bool {
+	return (filter.OnlyChatID == uuid.Nil || m.ChatID == filter.OnlyChatID) &&
+		withinWindow(m.CreatedAt, timeWindow{Min: filter.MinDate, Max: filter.MaxDate})
+}
+
+func (f *fakeRecallStore) GetRelatedMemories(_ context.Context, _, chatID uuid.UUID, _ []float32, _ uuid.UUID, sandboxed bool, filter models.RelatedMemoryFilter) ([]*models.Memory, error) {
 	f.lastRelatedSandboxed = sandboxed
 	out := make([]*models.Memory, 0, len(f.relatedMemories))
 	for _, m := range f.relatedMemories { // mirror the SQL scope the real store applies
 		if sandboxed && !(memoryScopeOf(m) == MemoryScopeChat && m.ChatID == chatID) {
 			continue
 		}
-		out = append(out, m)
+		if inRelatedMemoryFilter(m, filter) {
+			out = append(out, m)
+		}
 	}
-	return out, nil
+	return out[:min(len(out), 5)], nil // the real store's limit
 }
 func (f *fakeRecallStore) ListFileAttachmentsInChatScope(_ context.Context, _, chatID uuid.UUID, personalityID *uuid.UUID, _ int) ([]*models.FileAttachment, error) {
 	f.scopeCalls++
@@ -382,17 +390,16 @@ func (f *fakeRecallStore) GetChatSummaryMemory(_ context.Context, _, chatID uuid
 	}
 	return nil, nil
 }
-func (f *fakeRecallStore) GetRelatedSummaryMemories(_ context.Context, _ uuid.UUID, _ []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error) {
+func (f *fakeRecallStore) GetRelatedSummaryMemories(_ context.Context, _ uuid.UUID, _ []float32, limit int, filter models.RelatedMemoryFilter) ([]*models.Memory, error) {
 	f.lastSummaryLimit = limit
-	f.lastSummaryOnlyChat = onlyChatID
+	f.lastSummaryOnlyChat = filter.OnlyChatID
 	out := make([]*models.Memory, 0, len(f.relatedSummaries))
 	for _, m := range f.relatedSummaries { // mirror the SQL scope the real store applies
-		if onlyChatID != uuid.Nil && m.ChatID != onlyChatID {
-			continue
+		if inRelatedMemoryFilter(m, filter) {
+			out = append(out, m)
 		}
-		out = append(out, m)
 	}
-	return out, nil
+	return out[:min(len(out), limit)], nil
 }
 func (f *fakeRecallStore) ListMemoryMergeEvents(_ context.Context, _ uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error) {
 	f.lastMergePageNum = pageNum
@@ -613,6 +620,33 @@ func TestRecallCurrentConversationScopesFilesAndMemories(t *testing.T) {
 		out, _, _, _ = rt.Recall(context.Background(), chat, []byte(`{"mode":"search","query":"x",`+source+`"current_conversation":true}`))
 		if strings.Contains(out, "another conversation") || !strings.Contains(out, "this conversation so far") {
 			t.Fatalf("expected only this conversation's summary, got %s", out)
+		}
+	}
+}
+
+// The searches return only the closest few, so the scope must reach them: closer matches outside it
+// would otherwise take every place.
+func TestRecallScopesApplyBeforeTheSearchLimit(t *testing.T) {
+	chat := recallTestChat()
+	now := time.Now()
+	store := &fakeRecallStore{}
+	add := func(chatID uuid.UUID, content string, created time.Time) {
+		m := &models.Memory{ID: uuid.New(), ChatID: chatID, Content: content, CreatedAt: created}
+		store.relatedMemories = append(store.relatedMemories, m)
+		store.relatedSummaries = append(store.relatedSummaries, m)
+	}
+	for range 6 {
+		add(uuid.New(), "older and closer", now.AddDate(0, -2, 0))
+	}
+	add(chat.ID, "the one asked about", now)
+	rt := newTestRecallTool(store)
+
+	for _, source := range []string{"memories", "summaries"} {
+		for _, scope := range []string{`"time_scope":"last 7 days"`, `"current_conversation":true`} {
+			out, _, _, _ := rt.Recall(context.Background(), chat, []byte(`{"mode":"search","query":"x","source_type":"`+source+`",`+scope+`}`))
+			if !strings.Contains(out, "the one asked about") || strings.Contains(out, "older and closer") {
+				t.Errorf("%s with %s: got %s", source, scope, out)
+			}
 		}
 	}
 }

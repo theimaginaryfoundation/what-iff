@@ -2419,8 +2419,9 @@ func toMemoryRecord(m *ent.Memory) models.MemoryRecord {
 // GetRelatedMemories returns the active memories nearest queryEmbedding that the asking chat may
 // use: its own Chat-scoped memories plus User-scoped ones visible to the active personality. A
 // sandboxed chat gets only its own Chat-scoped memories. The scope is applied in the WHERE clause,
-// so a sandbox still gets a full set of its own matches (never a post-filtered top-5).
-func (d *Datastore) GetRelatedMemories(ctx context.Context, userId, chatId uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error) {
+// so a sandbox still gets a full set of its own matches (never a post-filtered top-5); filter
+// narrows them there too.
+func (d *Datastore) GetRelatedMemories(ctx context.Context, userId, chatId uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool, filter models.RelatedMemoryFilter) ([]*models.Memory, error) {
 
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
@@ -2441,14 +2442,14 @@ func (d *Datastore) GetRelatedMemories(ctx context.Context, userId, chatId uuid.
 	// Format vector as PostgreSQL array literal to avoid parameter binding issues
 	vectorStr := embVec.String()
 
-	readable := relatedMemoryReadable(chatId, activePersonalityID, sandboxed)
+	preds := append([]predicate.Memory{
+		memory.HasOwnerWith(user.ID(userId)),
+		memory.StatusEQ(memory.StatusActive),
+		relatedMemoryReadable(chatId, activePersonalityID, sandboxed),
+	}, relatedMemoryFilter(filter)...)
 	dbEmbeddings, err := tx.Embedding.Query().
 		Where(
-			embedding.HasMemoryWith(
-				memory.HasOwnerWith(user.ID(userId)),
-				memory.StatusEQ(memory.StatusActive),
-				readable,
-			),
+			embedding.HasMemoryWith(preds...),
 		).
 		Where(func(s *sql.Selector) {
 			// Use string formatting to embed vector and threshold directly in SQL
@@ -2518,14 +2519,29 @@ func relatedMemoryReadable(chatID, activePersonalityID uuid.UUID, sandboxed bool
 	return memory.Or(chatScoped, memory.And(memory.ScopeEQ(memory.ScopeUser), pinned))
 }
 
+// relatedMemoryFilter is filter as predicates, none for the zero value.
+func relatedMemoryFilter(filter models.RelatedMemoryFilter) []predicate.Memory {
+	var preds []predicate.Memory
+	if filter.MinDate != nil {
+		preds = append(preds, memory.CreatedAtGTE(*filter.MinDate))
+	}
+	if filter.MaxDate != nil {
+		preds = append(preds, memory.CreatedAtLTE(*filter.MaxDate))
+	}
+	if filter.OnlyChatID != uuid.Nil {
+		preds = append(preds, memory.HasChatWith(entchat.ID(filter.OnlyChatID)))
+	}
+	return preds
+}
+
 // GetRelatedSummaryMemories returns Summary-scope memories (per-chat checkpoint summaries) ranked
 // by vector distance to queryEmbedding. GetRelatedMemories intentionally excludes Summary-scope
 // rows (they are internal checkpoint state, not facts); this is the counterpart recall's
 // source_type=summaries search uses instead. limit is clamped to [1, 20], defaulting to 5.
 //
-// onlyChatID, when not uuid.Nil, restricts the search to that chat's own summary: a sandboxed chat
-// reads no other conversation's summary.
-func (d *Datastore) GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error) {
+// filter.OnlyChatID restricts the search to that chat's own summary: a sandboxed chat reads no
+// other conversation's summary.
+func (d *Datastore) GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, filter models.RelatedMemoryFilter) ([]*models.Memory, error) {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -2537,14 +2553,11 @@ func (d *Datastore) GetRelatedSummaryMemories(ctx context.Context, userID uuid.U
 	// Format vector as PostgreSQL array literal to avoid parameter binding issues
 	vectorStr := embVec.String()
 
-	summaryPreds := []predicate.Memory{
+	summaryPreds := append([]predicate.Memory{
 		memory.HasOwnerWith(user.ID(userID)),
 		memory.StatusEQ(memory.StatusActive),
 		memory.ScopeEQ(memory.ScopeSummary),
-	}
-	if onlyChatID != uuid.Nil {
-		summaryPreds = append(summaryPreds, memory.HasChatWith(entchat.ID(onlyChatID)))
-	}
+	}, relatedMemoryFilter(filter)...)
 	dbEmbeddings, err := d.dbClient.Embedding.Query().
 		Where(embedding.HasMemoryWith(summaryPreds...)).
 		Where(func(s *sql.Selector) {

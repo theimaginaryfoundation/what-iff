@@ -44,7 +44,8 @@ func withinWindow(ts time.Time, w timeWindow) bool {
 
 // gather runs semantic retrieval over the requested stores for a query, honoring time_scope and
 // current_conversation across every store (not just the conversation scan):
-//   - memories: filtered by CreatedAt (window) and, when current_conversation, to this chat's memories;
+//   - memories and summaries: created in the window and, when current_conversation, in this chat. The
+//     search applies both before its limit, so closer matches outside them don't hide the ones inside;
 //   - files: scoped to chat-only files when current_conversation, filtered by the attachment's upload time;
 //   - conversation: a keyword+time scan of the current conversation (only when current_conversation —
 //     there is no cross-conversation message vector index yet; conversation mode handles by-ID/time recall).
@@ -56,23 +57,21 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 		return r, fmt.Errorf("failed to embed query: %w", err)
 	}
 
+	filter := models.RelatedMemoryFilter{MinDate: window.Min, MaxDate: window.Max}
+	if currentConversation {
+		filter.OnlyChatID = chat.ID
+	}
+
 	if wantsMemories(src) {
-		mems, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed())
+		mems, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed(), filter)
 		if err != nil {
 			t.logger.Error("recall: memory search failed", zap.Error(err))
 			return r, fmt.Errorf("failed to search memories: %w", err)
 		}
 		for _, m := range mems {
-			if m == nil {
-				continue
+			if m != nil {
+				r.memories = append(r.memories, m)
 			}
-			if currentConversation && m.ChatID != chat.ID {
-				continue // "this conversation only" excludes user-scoped / other-chat memories
-			}
-			if !withinWindow(m.CreatedAt, window) {
-				continue
-			}
-			r.memories = append(r.memories, m)
 		}
 	}
 
@@ -122,25 +121,19 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 	}
 
 	if wantsSummaries(src) {
-		// A sandboxed chat finds only its own summary, as does "this conversation only" (filtered
-		// in SQL).
-		onlyChatID := sandboxChatID(chat)
-		if currentConversation {
-			onlyChatID = chat.ID
+		// A sandboxed chat finds only its own summary (filtered in SQL).
+		if chat.IsSandboxed() {
+			filter.OnlyChatID = sandboxChatID(chat)
 		}
-		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks, onlyChatID)
+		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks, filter)
 		if err != nil {
 			t.logger.Error("recall: summary search failed", zap.Error(err))
 			return r, fmt.Errorf("failed to search summaries: %w", err)
 		}
 		for _, m := range sums {
-			if m == nil {
-				continue
+			if m != nil {
+				r.chunks = append(r.chunks, summaryChunk(m, m.ChatID))
 			}
-			if !withinWindow(m.CreatedAt, window) {
-				continue
-			}
-			r.chunks = append(r.chunks, summaryChunk(m, m.ChatID))
 		}
 	}
 
@@ -606,7 +599,7 @@ func (t *RecallTool) related(ctx context.Context, chat *models.Chat, a recallArg
 	if err != nil {
 		return t.fail(recallModeRelated, fmt.Sprintf("failed to embed memory content: %v", err))
 	}
-	related, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed())
+	related, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed(), models.RelatedMemoryFilter{})
 	if err != nil {
 		return t.fail(recallModeRelated, fmt.Sprintf("failed to find related memories: %v", err))
 	}

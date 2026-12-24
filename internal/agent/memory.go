@@ -291,7 +291,7 @@ func (a *Agent) getMemories(ctx context.Context, userID uuid.UUID, chatID uuid.U
 			return memories, nil, userNameLine, err
 		}
 
-		dbMemories, err := a.ds.GetRelatedMemories(ctx, userID, chatID, memoryQueryEmbedding, personalityID, sandboxed)
+		dbMemories, err := a.ds.GetRelatedMemories(ctx, userID, chatID, memoryQueryEmbedding, personalityID, sandboxed, models.RelatedMemoryFilter{})
 		if err != nil {
 			a.logger.Error("failed to get related memories", zap.Error(err))
 			return memories, nil, userNameLine, err
