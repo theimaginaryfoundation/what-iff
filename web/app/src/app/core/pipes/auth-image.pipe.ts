@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Observable, of } from 'rxjs';
 import { catchError, map, shareReplay } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
+import { isOwnUrl } from '../utils/request-origin.helpers';
 
 interface CacheEntry {
   observable: Observable<string | null>;
@@ -15,6 +16,8 @@ interface CacheEntry {
  *
  * Usage:  <img [src]="imageUrl | authImage | async" />
  *
+ * Pictures come from this app only: a URL on another site gives null, and nothing is requested.
+ *
  * Results are memoized per URL so each image is fetched at most once per pipe
  * instance. Object URLs are revoked on pipe destruction to avoid memory leaks.
  */
@@ -26,6 +29,7 @@ export class AuthImagePipe implements PipeTransform, OnDestroy {
   transform(url: string | null | undefined): Observable<string | null> {
     if (!url) return of(null);
     const resolvedUrl = resolveImageUrl(url);
+    if (!isOwnUrl(resolvedUrl)) return of(null);
 
     const cached = this.cache.get(resolvedUrl);
     if (cached) return cached.observable;
