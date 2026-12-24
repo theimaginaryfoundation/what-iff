@@ -103,6 +103,7 @@ func (a *reasoningChatAdapter) AppendToolResults(results []ToolResult) {
 	for _, r := range results {
 		a.params.Messages = append(a.params.Messages, openai.ToolMessage(toolResultOutput(r), r.ID))
 	}
+	appendChatCompletionToolImages(&a.params.Messages, results)
 }
 
 func (a *reasoningChatAdapter) ForceFinalResponse(ctx context.Context) (*GenerateResponse, error) {

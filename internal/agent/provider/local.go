@@ -80,6 +80,7 @@ func (a *LocalAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, 
 	return nil, toolUses, nil
 }
 
+// AppendToolResults leaves out images the tools produced: a local turn is always text-only.
 func (a *LocalAdapter) AppendToolResults(results []ToolResult) {
 	for _, r := range results {
 		a.params.Messages = append(a.params.Messages, openai.ToolMessage(toolResultOutput(r), r.ID))

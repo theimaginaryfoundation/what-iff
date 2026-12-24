@@ -269,6 +269,43 @@ func TestOpenAICompatibleAdapters_AppendToolResults_FoldsIntoNextCall(t *testing
 	}
 }
 
+// A tool message carries text only, so the images tools made follow the round's tool messages in
+// captioned user messages. A local turn is always text-only.
+func TestChatCompletionsAdapters_AppendToolResults_SendsImages(t *testing.T) {
+	const twoCalls = `{"id":"c","object":"chat.completion","created":1,"model":"test","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[` +
+		`{"id":"call_1","type":"function","function":{"name":"draw","arguments":"{}"}},{"id":"call_2","type":"function","function":{"name":"note","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`
+	for _, spec := range chatCompletionsSpecs() {
+		t.Run(spec.name, func(t *testing.T) {
+			srv, requestBody := sequencedJSONServer(t, []string{twoCalls, chatCompletionTextJSON("c2", "nice")})
+			defer srv.Close()
+
+			a := spec.newAdapter(srv.URL)
+			_, _, err := a.Call(context.Background())
+			require.NoError(t, err)
+			a.AppendToolResults([]ToolResult{
+				{ID: "call_1", Output: "drawn", Images: []UserMessageImage{{RawBytes: []byte("img"), MediaType: "image/png"}}},
+				{ID: "call_2", Output: "noted", Images: []UserMessageImage{{MediaType: "image/png"}}},
+			})
+			_, _, err = a.Call(context.Background())
+			require.NoError(t, err)
+
+			msgs := decodeRequestMessages(t, requestBody(1))
+			if spec.name == "local" {
+				require.Len(t, msgs, 3)
+				return
+			}
+			require.Len(t, msgs, 4, "the assistant turn, two tool messages and one user message")
+			require.Equal(t, "tool", msgs[1]["role"])
+			require.Equal(t, "tool", msgs[2]["role"])
+			require.Equal(t, "user", msgs[3]["role"])
+			require.Equal(t, []any{
+				map[string]any{"type": "text", "text": GeneratedToolImageCaption},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,aW1n"}},
+			}, msgs[3]["content"])
+		})
+	}
+}
+
 func TestOpenAICompatibleAdapters_AppendToolResults_EmptyOutputDefaultsMessage(t *testing.T) {
 	for _, spec := range openAICompatSpecs() {
 		t.Run(spec.name, func(t *testing.T) {

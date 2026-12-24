@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -168,6 +169,38 @@ func TestRunSubagentChatCompletions_QwenSendsSkillToolsWhenToolCapable(t *testin
 	require.NoError(t, err)
 	require.Equal(t, "done", out.Output)
 	require.Equal(t, []string{"weather__lookup"}, toolNames(rec.bodies[0]))
+}
+
+// A sub-agent sees the images its tools produce, when its model takes images. Not parallel: it
+// replaces the package's extra tool handlers.
+func TestRunSubagentChatCompletions_ToolImagesFollowVisionSupport(t *testing.T) {
+	prev := extraToolHandlersForChat
+	t.Cleanup(func() { extraToolHandlersForChat = prev })
+	extraToolHandlersForChat = func(*Agent, *models.Chat) map[string]ExtraToolHandler {
+		return map[string]ExtraToolHandler{"screenshot": func(context.Context, []byte) (string, []*models.FileAttachment, error) {
+			return "taken", []*models.FileAttachment{{Name: "shot.png", FileType: "image/png", FileContent: "aGk="}}, nil
+		}}
+	}
+	for _, vision := range []bool{true, false} {
+		var bodies []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(body))
+			w.Header().Set("Content-Type", "application/json")
+			if len(bodies) == 1 {
+				_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"screenshot","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(chatCompletionTextBody("done")))
+		}))
+		_, err := newSubagentChatCompletionsAgent(srv.URL).runSubagentChatCompletions(context.Background(), uuid.New(),
+			subagentModelCapabilities{Provider: "qwen", ToolSupport: true, VisionSupport: vision}, "qwen3.7-plus",
+			buildSubagentModelContext("", "", "", "look"), []agenttools.FunctionToolSpec{{Name: "screenshot"}}, nil, false)
+		srv.Close()
+		require.NoError(t, err)
+		require.Len(t, bodies, 2)
+		require.Equal(t, vision, strings.Contains(bodies[1], "data:image/png;base64,aGk="), "vision=%t", vision)
+	}
 }
 
 // A model not flagged tool_support must get a specific error instead of silently

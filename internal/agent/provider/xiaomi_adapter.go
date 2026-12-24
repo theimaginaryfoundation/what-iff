@@ -151,6 +151,7 @@ func (a *XiaomiAdapter) AppendToolResults(results []ToolResult) {
 	for _, r := range results {
 		a.params.Messages = append(a.params.Messages, openai.ToolMessage(toolResultOutput(r), r.ID))
 	}
+	appendChatCompletionToolImages(&a.params.Messages, results)
 }
 
 func (a *XiaomiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateResponse, error) {

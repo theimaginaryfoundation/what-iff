@@ -448,7 +448,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   It is a separate developer segment (a user message on Claude and Chat Completions), not text in the reply, so a model does not copy it into replies (ADR 0x038's caution), and the carry-over middle trim never touches it.
   It is ordered by step, time and id and derived only from stored rows, so it is cacheable and the same on every rebuild.
   Without it a real receipt and an invented one replayed the same, and models learned to write receipts without calling the tool.
-  Within a turn, `generate_image` attaches each image's thumbnail (`FileAttachment.Thumbnail`); `toolResultImagesFromAttachments` shows the model that, and the save stores it as the gallery thumbnail.
+  Within a turn, `generate_image` attaches each image's thumbnail (`FileAttachment.Thumbnail`); `toolResultImagesFromAttachments` shows the model that, when it takes images, and the save stores it as the gallery thumbnail.
   A tool can also show a picture that is not a file of the reply (the `diagram` tool's preview, `tools.AddResultImage`): `executeToolUseWithRecovery` collects them per call and `shownToolImages` sends them to vision models only.
   Tool images without one (MCP screenshots, `find_context` fetches) still go at full size.
   Uploads are no longer mirrored to OpenAI's Files API, so there is no `file_id` path.
