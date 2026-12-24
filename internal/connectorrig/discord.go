@@ -33,6 +33,7 @@ type Discord struct {
 	channels map[string]*discordChannel
 	files    map[string][]byte
 	faults   []Fault
+	limited  time.Time // no message is taken until then
 	posts    int
 	fresh    map[string]string // nonce -> message id
 }
@@ -62,12 +63,18 @@ type DiscordBot struct {
 // DiscordMessage is a message in a channel.
 type DiscordMessage struct {
 	ID, Channel, Author, Text, ReplyTo string
+	// Everyone: it pings the whole channel. Roles are the roles it pings.
+	Everyone bool
+	Roles    []string
 
 	mentions []string
 	files    []discordFile
 	sent     time.Time
 	edited   *time.Time
 }
+
+// Pings are the users the message notifies.
+func (m DiscordMessage) Pings() []string { return m.mentions }
 
 type discordFile struct {
 	id, name, mime string
@@ -81,10 +88,16 @@ type discordSession struct {
 	bot     *DiscordBot
 	intents int
 	events  []map[string]any // by sequence number, from 1
+	conn    *discordConn     // nil while nothing is connected
+	ended   bool
+}
+
+// discordConn is one Gateway connection.
+type discordConn struct {
 	ws      *websocket.Conn
 	writeMu sync.Mutex
-	quiet   bool
-	ended   bool
+	// quiet: the network dropped the connection without closing it. Nothing arrives either way.
+	quiet bool
 }
 
 // Gateway intents (https://docs.discord.com/developers/events/gateway#gateway-intents).
@@ -285,7 +298,7 @@ func (d *Discord) Connections(b *DiscordBot) int {
 	defer d.mu.Unlock()
 	n := 0
 	for _, s := range b.sessions {
-		if s.ws != nil && !s.quiet {
+		if s.conn != nil && !s.conn.quiet {
 			n++
 		}
 	}
@@ -297,9 +310,9 @@ func (d *Discord) AskToReconnect(b *DiscordBot) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, s := range b.sessions {
-		if s.ws != nil {
-			s.write(map[string]any{"op": 7, "d": nil})
-			s.ws = nil
+		if s.conn != nil {
+			s.conn.write(map[string]any{"op": 7, "d": nil})
+			s.conn = nil
 		}
 	}
 }
@@ -309,18 +322,29 @@ func (d *Discord) GoQuiet(b *DiscordBot) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, s := range b.sessions {
-		s.quiet = true
+		if s.conn != nil {
+			s.conn.quiet = true
+		}
 	}
 }
 
+// mentioned are the users a text names (<@id>).
 func mentioned(text string) []string {
-	var out []string
+	users, _ := named(text)
+	return users
+}
+
+// named are the users and the roles (<@&id>) a text names.
+func named(text string) (users, roles []string) {
 	for _, part := range strings.Split(text, "<@")[1:] {
-		if id, _, ok := strings.Cut(part, ">"); ok {
-			out = append(out, id)
+		id, _, ok := strings.Cut(part, ">")
+		if role, isRole := strings.CutPrefix(id, "&"); ok && isRole {
+			roles = append(roles, role)
+		} else if ok {
+			users = append(users, strings.TrimPrefix(id, "!"))
 		}
 	}
-	return out
+	return users, roles
 }
 
 func (d *Discord) message(channel, id string) *DiscordMessage {
@@ -393,16 +417,16 @@ func (d *Discord) contentFree(b *DiscordBot, ch *discordChannel, data map[string
 func (s *discordSession) emit(event string, data map[string]any) {
 	e := map[string]any{"op": 0, "t": event, "s": len(s.events) + 1, "d": data}
 	s.events = append(s.events, e)
-	if s.ws != nil && !s.quiet {
-		s.write(e)
+	if s.conn != nil && !s.conn.quiet {
+		s.conn.write(e)
 	}
 }
 
-func (s *discordSession) write(v any) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_ = s.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_ = s.ws.WriteJSON(v)
+func (c *discordConn) write(v any) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = c.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = c.ws.WriteJSON(v)
 }
 
 func (d *Discord) userJSON(id string) map[string]any {
@@ -430,8 +454,8 @@ func (d *Discord) messageJSON(m *DiscordMessage, withReference bool) map[string]
 			"url": "https://cdn.discordapp.com/" + at + "?ex=1&is=2&hm=3", "proxy_url": "https://media.discordapp.net/" + at})
 	}
 	out := map[string]any{"id": m.ID, "channel_id": m.Channel, "author": d.userJSON(m.Author), "content": m.Text,
-		"timestamp": m.sent.Format(time.RFC3339Nano), "edited_timestamp": nil, "tts": false, "mention_everyone": false,
-		"mentions": mentions, "mention_roles": []any{}, "attachments": attachments, "embeds": []any{}, "pinned": false, "type": 0, "flags": 0}
+		"timestamp": m.sent.Format(time.RFC3339Nano), "edited_timestamp": nil, "tts": false, "mention_everyone": m.Everyone,
+		"mentions": mentions, "mention_roles": append([]string{}, m.Roles...), "attachments": attachments, "embeds": []any{}, "pinned": false, "type": 0, "flags": 0}
 	if m.edited != nil {
 		out["edited_timestamp"] = m.edited.Format(time.RFC3339Nano)
 	}
@@ -543,8 +567,13 @@ func (d *Discord) mayUse(w http.ResponseWriter, bot *DiscordBot, channel string)
 func (d *Discord) createMessage(w http.ResponseWriter, r *http.Request, bot *DiscordBot, channel string) {
 	d.posts++
 	fault := NoFault
-	if len(d.faults) > 0 {
+	if time.Now().Before(d.limited) {
+		fault = RateLimited
+	} else if len(d.faults) > 0 {
 		fault, d.faults = d.faults[0], d.faults[1:]
+		if fault == RateLimited {
+			d.limited = time.Now().Add(time.Second)
+		}
 	}
 	switch fault {
 	case ServerError:
@@ -598,6 +627,7 @@ func (d *Discord) createMessage(w http.ResponseWriter, r *http.Request, bot *Dis
 	var allowed struct {
 		Parse       []string `json:"parse"`
 		Users       []string `json:"users"`
+		Roles       []string `json:"roles"`
 		RepliedUser bool     `json:"replied_user"`
 	}
 	_ = json.Unmarshal(body.AllowedMentions, &allowed)
@@ -609,6 +639,9 @@ func (d *Discord) createMessage(w http.ResponseWriter, r *http.Request, bot *Dis
 	case len(body.Nonce) > 25:
 		refuseDiscord(w, http.StatusBadRequest, 50035, "Invalid Form Body")
 		return
+	case slices.Contains(allowed.Parse, "users") && len(allowed.Users) > 0 || slices.Contains(allowed.Parse, "roles") && len(allowed.Roles) > 0:
+		refuseDiscord(w, http.StatusBadRequest, 50035, "Invalid Form Body") // all of them, or these: not both
+		return
 	case strings.TrimSpace(body.Content) == "" && len(files) == 0:
 		refuseDiscord(w, http.StatusBadRequest, 50006, "Cannot send an empty message")
 		return
@@ -618,13 +651,14 @@ func (d *Discord) createMessage(w http.ResponseWriter, r *http.Request, bot *Dis
 		return
 	}
 	m := &DiscordMessage{Author: bot.ID, Text: body.Content, files: files}
-	// Only what allowed_mentions lets through is a mention.
-	var mentions []string
-	for _, id := range mentioned(body.Content) {
-		if body.AllowedMentions == nil || slices.Contains(allowed.Users, id) || slices.Contains(allowed.Parse, "users") {
-			mentions = append(mentions, id)
-		}
+	// Only what allowed_mentions lets through is a mention; without it, everything is.
+	lets := func(all string, listed []string, id string) bool {
+		return body.AllowedMentions == nil || slices.Contains(allowed.Parse, all) || slices.Contains(listed, id)
 	}
+	users, roles := named(body.Content)
+	mentions := slices.DeleteFunc(users, func(id string) bool { return !lets("users", allowed.Users, id) })
+	m.Roles = slices.DeleteFunc(roles, func(id string) bool { return !lets("roles", allowed.Roles, id) })
+	m.Everyone = (strings.Contains(body.Content, "@everyone") || strings.Contains(body.Content, "@here")) && lets("everyone", nil, "")
 	if body.Reference != nil {
 		to := d.message(channel, body.Reference.MessageID)
 		if to == nil && (body.Reference.FailIfNotExists == nil || *body.Reference.FailIfNotExists) {
@@ -666,8 +700,8 @@ func (d *Discord) serveGateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
-	hello := &discordSession{ws: ws}
-	hello.write(map[string]any{"op": 10, "d": map[string]any{"heartbeat_interval": heartbeatEvery.Milliseconds()}})
+	conn := &discordConn{ws: ws}
+	conn.write(map[string]any{"op": 10, "d": map[string]any{"heartbeat_interval": heartbeatEvery.Milliseconds()}})
 
 	var s *discordSession
 	for {
@@ -676,30 +710,26 @@ func (d *Discord) serveGateway(w http.ResponseWriter, r *http.Request) {
 			D  json.RawMessage `json:"d"`
 		}
 		if err := ws.ReadJSON(&in); err != nil {
-			d.closed(s, ws, websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway))
+			d.closed(s, conn, websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway))
 			return
 		}
 		switch in.Op {
 		case 1:
 			d.mu.Lock()
-			quiet := s != nil && s.quiet
+			quiet := conn.quiet
 			d.mu.Unlock()
 			if !quiet {
-				to := s
-				if to == nil {
-					to = hello
-				}
-				to.write(map[string]any{"op": 11})
+				conn.write(map[string]any{"op": 11})
 			}
 		case 2:
 			code := 0
-			if s, code = d.identify(ws, in.D); code != 0 {
+			if s, code = d.identify(conn, in.D); code != 0 {
 				_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, ""), time.Now().Add(time.Second))
 				return
 			}
 		case 6:
-			if s = d.resume(ws, in.D); s == nil {
-				hello.write(map[string]any{"op": 9, "d": false})
+			if s = d.resume(conn, in.D); s == nil {
+				conn.write(map[string]any{"op": 9, "d": false})
 			}
 		default:
 			d.t.Errorf("discord: gateway opcode %d, which the rig does not know", in.Op)
@@ -708,7 +738,7 @@ func (d *Discord) serveGateway(w http.ResponseWriter, r *http.Request) {
 }
 
 // identify starts a session, or says which code Discord closes the connection with.
-func (d *Discord) identify(ws *websocket.Conn, raw json.RawMessage) (*discordSession, int) {
+func (d *Discord) identify(conn *discordConn, raw json.RawMessage) (*discordSession, int) {
 	var id struct {
 		Token   string `json:"token"`
 		Intents int    `json:"intents"`
@@ -723,7 +753,7 @@ func (d *Discord) identify(ws *websocket.Conn, raw json.RawMessage) (*discordSes
 		if id.Intents&intentMessageContent != 0 && !b.MessageContent {
 			return nil, 4014 // disallowed intents
 		}
-		s := &discordSession{id: "session-" + d.snowflake(), bot: b, intents: id.Intents, ws: ws}
+		s := &discordSession{id: "session-" + d.snowflake(), bot: b, intents: id.Intents, conn: conn}
 		b.sessions = append(b.sessions, s)
 		s.emit("READY", map[string]any{"v": 9, "user": d.userJSON(b.ID), "session_id": s.id, "resume_gateway_url": "wss://gateway-rig.discord.gg",
 			"guilds": []any{map[string]any{"id": d.guild, "unavailable": true}}, "application": map[string]any{"id": b.AppID, "flags": 0}})
@@ -738,7 +768,7 @@ func (d *Discord) identify(ws *websocket.Conn, raw json.RawMessage) (*discordSes
 }
 
 // resume takes a session up again and replays what it missed; nil when it cannot.
-func (d *Discord) resume(ws *websocket.Conn, raw json.RawMessage) *discordSession {
+func (d *Discord) resume(conn *discordConn, raw json.RawMessage) *discordSession {
 	var in struct {
 		Token     string `json:"token"`
 		SessionID string `json:"session_id"`
@@ -752,9 +782,9 @@ func (d *Discord) resume(ws *websocket.Conn, raw json.RawMessage) *discordSessio
 			if s.id != in.SessionID || s.ended || in.Token != "Bot "+b.Token || b.revoked || in.Seq > len(s.events) {
 				continue
 			}
-			s.ws, s.quiet = ws, false
+			s.conn = conn
 			for _, e := range s.events[in.Seq:] {
-				s.write(e)
+				conn.write(e)
 			}
 			s.emit("RESUMED", map[string]any{})
 			return s
@@ -764,14 +794,14 @@ func (d *Discord) resume(ws *websocket.Conn, raw json.RawMessage) *discordSessio
 }
 
 // closed ends a connection. A normal close ends its session too; after any other it can be resumed.
-func (d *Discord) closed(s *discordSession, ws *websocket.Conn, normal bool) {
+func (d *Discord) closed(s *discordSession, conn *discordConn, normal bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if s == nil {
 		return
 	}
-	if s.ws == ws {
-		s.ws = nil
+	if s.conn == conn {
+		s.conn = nil
 		s.ended = normal
 	}
 }

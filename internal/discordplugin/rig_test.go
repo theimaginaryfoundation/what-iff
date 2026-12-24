@@ -211,6 +211,31 @@ func TestDiscordFileIsReadWithTheTag(t *testing.T) {
 	assert.Contains(t, r.Model.Asked()[0].Text(), "hello from the file")
 }
 
+// What the model writes notifies nobody but the person it answers.
+func TestDiscordReplyPingsOnlyWhoAsked(t *testing.T) {
+	r := newDiscordRig(t, nil)
+	r.Model.On("tell them").Say("@everyone and @here, <@" + r.bob + "> and <@&4242> should know.")
+
+	r.relay().Tag("tell them")
+
+	r.relay().Settle()
+	post := r.discord.Posts(r.bot, r.channel)[0]
+	assert.Contains(t, post.Text, "should know.")
+	assert.False(t, post.Everyone, "@everyone")
+	assert.Empty(t, post.Roles)
+	assert.Equal(t, []string{r.alice}, post.Pings())
+}
+
+func TestDiscordPostsWhenTheRateLimitIsOver(t *testing.T) {
+	r := newDiscordRig(t, nil)
+	r.Model.On("not so fast").Say("Here you go.")
+	r.discord.Fail(connectorrig.RateLimited)
+
+	r.relay().Tag("not so fast")
+
+	assert.Equal(t, []string{"Here you go."}, connectorrig.Texts(r.relay().Settle()))
+}
+
 func TestDiscordEditOfATagThatWaitsIsWhatIsAnswered(t *testing.T) {
 	r := newDiscordRig(t, nil)
 	relay := r.relay()
