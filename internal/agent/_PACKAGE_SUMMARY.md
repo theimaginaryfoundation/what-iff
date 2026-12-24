@@ -190,7 +190,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `beginCompactionEvent` adds the checkpoint turn's own tool calls and folds repeats into one row (`mergeLoadedContext`: at most 200 items, each cut to 600 runes).
   A tool output cut off when it was saved is skipped, not guessed at.
 - **Background backfill** (started from `internal/server`): `StartMemoryEmbeddingBackfill` (`memory_embedding_backfill.go`) embeds active non-Summary memories that have no Embedding row, via `datastore.BackfillMemoryEmbeddings` and the memory tool's batch embeddings call.
-  It runs once, at startup, on the server lifecycle context, and never on a timer: memories are embedded when they are saved, so it only catches up older rows and any save-time failure since the last restart.
+  It runs once, at startup, on the server's background context, which ends as soon as a shutdown begins, and never on a timer: memories are embedded when they are saved, so it only catches up older rows and any save-time failure since the last restart.
   The pass runs only on the instance that wins the Postgres advisory lock `MemoryEmbeddingBackfillLockKey` (default 80920033); other instances, and databases without advisory locks, skip it quietly.
   It does not start at all under mock/local LLM backends (`nonVendorLLM`), where embeddings have no provider.
   Both backfills are idempotent and only log failures; a pass stops early when the provider is unreachable (e.g. the deny-network client under mock/local backends).

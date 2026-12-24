@@ -69,7 +69,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   A new part starts before a file that would take the current part past 2 GiB (`filesExportPartMaxBytes`); a single larger file gets a part of its own.
   More than 25 parts (`filesExportMaxParts`, about 50 GiB) fails the job with a message rather than running for hours on a small task.
   One files export per user at a time (409, checked in-process and against non-terminal jobs), one per hour (429), and one build per API task (`maxConcurrentFilesExports`); the rest wait in the `queued` phase.
-  A run is bounded by `filesExportJobTimeout` (3 h, including the wait) and the server's lifecycle context.
+  A run is bounded by `filesExportJobTimeout` (3 h, including the wait) and the server's background context, which ends as soon as a shutdown begins.
   Any failure, panic, timeout or shutdown marks the job failed, audits `files_failed` and deletes the parts already uploaded.
   The job refreshes its row at least every 5 minutes while waiting or building, so the reaper's one-hour staleness bound never fails a live export on another instance.
 - **Files export coverage.**
@@ -102,7 +102,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - **Metrics** (through `telemetry.Global()`): exports and imports are tracked as `account_export` / `account_import` jobs (`TrackJob`, with panic and timeout outcomes).
   The wait for an import slot (`acquireImportSlot`, capacity `maxConcurrentAccountImports`) and for an export slot (`waitExportSlot`, for both kinds of export) is recorded on `whatiff.job.queue.wait`.
   The import timeout (`importJobTimeout`, 30 minutes) starts before that wait and covers it, so an import stuck ahead of a queued one can't hold it forever: a queued import that times out without a slot is failed with a retry message and tracked with a `timeout` outcome.
-  Imports run under the server's lifecycle context (passed to `NewHandler`), not the request that started them, so a shutdown interrupts a queued or running import: it is failed with a retry message and tracked with a `cancelled` outcome.
+  Imports run under the server's background context (passed to `NewHandler`), not the request that started them, so a shutdown interrupts a queued or running import: it is failed with a retry message and tracked with a `cancelled` outcome.
   Phases are timed on `whatiff.file.operation.duration` (export: `build_zip`, which includes the interleaved streaming upload, and `email`; import: `validate`, `personalities`, `conversations`, `summaries`, `memories`), and archive sizes and section counts go on `whatiff.file.size` and `whatiff.file.operation.items`.
   Memory counts are recorded by the datastore memory importer (operation `memory_import`), not repeated here.
 - Account-import uploads are staged to temporary files, restored by a bounded detached worker, and deleted regardless of terminal outcome; `AccountImportProgress` carries phases and the terminal result for polling.

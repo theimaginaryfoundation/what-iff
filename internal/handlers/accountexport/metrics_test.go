@@ -131,9 +131,9 @@ func TestRunAccountImportStopsWhenServerShutsDown(t *testing.T) {
 	ds, err := datastore.NewDatastore(client, db, zap.NewNop(), "12345678901234567890123456789012", nil)
 	require.NoError(t, err)
 
-	lifecycle, shutdown := context.WithCancel(context.Background())
+	background, shutdown := context.WithCancel(context.Background())
 	// A long timeout, so only the shutdown can end the wait.
-	h := &Handler{ds: ds, logger: zap.NewNop(), imports: make(chan struct{}, 1), importLimiter: newCooldownLimiter(importCooldown), importTimeout: time.Hour, lifecycleCtx: lifecycle}
+	h := &Handler{ds: ds, logger: zap.NewNop(), imports: make(chan struct{}, 1), importLimiter: newCooldownLimiter(importCooldown), importTimeout: time.Hour, backgroundCtx: background}
 	h.imports <- struct{}{}
 
 	done := make(chan struct{})
@@ -159,7 +159,7 @@ func TestBackgroundContextDefaultsToBackground(t *testing.T) {
 	require.NoError(t, (&Handler{}).backgroundContext().Err())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.Error(t, (&Handler{lifecycleCtx: ctx}).backgroundContext().Err())
+	require.Error(t, (&Handler{backgroundCtx: ctx}).backgroundContext().Err())
 }
 
 func TestRecordAccountImportItems(t *testing.T) {
