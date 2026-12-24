@@ -692,7 +692,9 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
 
     it('surfaces the server error when saving fails', async () => {
       user['timezone'] = 'America/Chicago';
-      authService.updateProfile.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'Invalid timezone' } })));
+      authService.updateProfile.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'Invalid timezone' } })),
+      );
       const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
       const component = fixture.componentInstance;
       await openAndWaitForProfile(fixture);

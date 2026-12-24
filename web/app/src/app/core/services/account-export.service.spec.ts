@@ -100,7 +100,7 @@ describe('AccountExportService', () => {
     expect(sessionStorage.getItem(ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY)).toBeNull();
   });
 
-  it('shows the server\'s own message, and never the request URL', () => {
+  it("shows the server's own message, and never the request URL", () => {
     const messages: string[] = [];
     const record = { error: (e: Error) => messages.push(e.message) };
     service.enqueue().subscribe(record);

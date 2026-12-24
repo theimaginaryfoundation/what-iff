@@ -1,17 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpResponse } from '@angular/common/http';
-import {
-  Observable,
-  BehaviorSubject,
-  throwError,
-  switchMap,
-  distinctUntilChanged,
-  tap,
-  map,
-  catchError,
-  of,
-  firstValueFrom,
-} from 'rxjs';
+import { Observable, BehaviorSubject, throwError, switchMap, distinctUntilChanged, tap, map, catchError, of, firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { Job } from '../models/job.model';
 import { JobService } from './job.service';

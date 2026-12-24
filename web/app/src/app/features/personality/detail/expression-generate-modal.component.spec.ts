@@ -364,7 +364,9 @@ describe('ExpressionGenerateModalComponent', () => {
 
   describe('generate errors', () => {
     it('uses the server message on 409', () => {
-      mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409, error: { message: 'job running' } })));
+      mediaJobs.startExpressionCandidates.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 409, error: { message: 'job running' } })),
+      );
       component.generate();
       expect(component.error()).toBe('job running');
       expect(component.generating()).toBe(false);
@@ -385,7 +387,9 @@ describe('ExpressionGenerateModalComponent', () => {
     });
 
     it('uses a generic message when the server gave none, never the transport text', () => {
-      mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500, url: '/api/personality' })));
+      mediaJobs.startExpressionCandidates.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 500, url: '/api/personality' })),
+      );
       component.generate();
       expect(component.error()).toBe('Generation failed.');
       mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => ({})));
