@@ -38,6 +38,12 @@ func TestResolverEndpoint(t *testing.T) {
 	_, err = r.Endpoint(ctx, f.alice, uuid.New())
 	require.ErrorIs(t, err, ErrNotFound)
 
+	require.NotErrorIs(t, err, ErrRead, "a missing connection is an answer")
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = r.Endpoint(cancelled, f.alice, ollama.ID)
+	require.ErrorIs(t, err, ErrRead, "a read that failed is told apart from a missing connection")
+
 	saved := CustomAddressesAllowed
 	t.Cleanup(func() { CustomAddressesAllowed = saved })
 	CustomAddressesAllowed = func() bool { return false }

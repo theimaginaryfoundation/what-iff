@@ -11,7 +11,8 @@ import (
 // their context and removed lines, not trusted line numbers: a hunk applies where its old lines
 // match exactly, nearest the line its header names when there is more than one match. Models often
 // get the counts and numbers in a header slightly wrong, so counts are ignored and a header without
-// numbers ("@@ @@") is accepted. All hunks apply or none do.
+// numbers ("@@ @@") is accepted. All hunks apply or none do. The file keeps its line endings: lines
+// are matched without a trailing "\r", and an added line ends like its neighbour.
 
 var hunkHeaderPattern = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@`)
 
@@ -112,6 +113,13 @@ func applyUnifiedDiff(content, diff string) (string, error) {
 	if content == "" {
 		lines = nil
 	}
+	// A last line without a newline has no ending of its own. It gets the one before it while the
+	// hunks apply, for the lines added after it, and whichever line ends up last loses it again.
+	borrowedEnding := false
+	if n := len(lines); n > 1 && !trailingNewline && !strings.HasSuffix(lines[n-1], "\r") {
+		lines[n-1] += lineCR(lines, n-2)
+		borrowedEnding = true
+	}
 	offset := 0 // lines added minus removed by the hunks applied so far
 	from := 0   // hunks apply in order and never overlap
 	for i, h := range hunks {
@@ -139,15 +147,18 @@ func applyUnifiedDiff(content, diff string) (string, error) {
 		next := make([]string, 0, len(lines)-len(h.old)+len(h.new))
 		next = append(next, lines[:pos]...)
 		src, added := pos, 0
+		cr := lineCR(lines, min(pos, len(lines)-1))
 		for _, op := range h.ops {
 			switch op {
 			case ' ':
 				next = append(next, lines[src])
+				cr = lineCR(lines, src)
 				src++
 			case '-':
+				cr = lineCR(lines, src)
 				src++
 			case '+':
-				next = append(next, h.new[added])
+				next = append(next, h.new[added]+cr)
 			}
 			if op != '-' {
 				added++
@@ -159,19 +170,30 @@ func applyUnifiedDiff(content, diff string) (string, error) {
 		offset += len(h.new) - len(h.old)
 	}
 	out := strings.Join(lines, "\n")
+	if borrowedEnding {
+		out = strings.TrimSuffix(out, "\r")
+	}
 	if trailingNewline || (content == "" && len(lines) > 0) {
 		out += "\n"
 	}
 	return out, nil
 }
 
+// lineCR is the "\r" of a line of a file with Windows line endings, or "".
+func lineCR(lines []string, i int) string {
+	if i >= 0 && i < len(lines) && strings.HasSuffix(lines[i], "\r") {
+		return "\r"
+	}
+	return ""
+}
+
 // findHunk returns where old occurs in lines at or after from: the occurrence nearest expected, or
-// with expected < 0 the only occurrence (-2 when there are several). -1 means none. A second pass
-// ignores trailing whitespace, which models often drop or add.
+// with expected < 0 the only occurrence (-2 when there are several). -1 means none. A line's "\r" is
+// not compared; a second pass ignores trailing whitespace too, which models often drop or add.
 func findHunk(lines, old []string, from, expected int) int {
 	for _, eq := range []func(a, b string) bool{
-		func(a, b string) bool { return a == b },
-		func(a, b string) bool { return strings.TrimRight(a, " \t") == strings.TrimRight(b, " \t") },
+		func(a, b string) bool { return strings.TrimSuffix(a, "\r") == strings.TrimSuffix(b, "\r") },
+		func(a, b string) bool { return strings.TrimRight(a, " \t\r") == strings.TrimRight(b, " \t\r") },
 	} {
 		best, count := -1, 0
 		for pos := from; pos+len(old) <= len(lines); pos++ {

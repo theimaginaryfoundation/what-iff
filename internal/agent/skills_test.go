@@ -274,6 +274,29 @@ func TestLoadAndUnloadSkillTools(t *testing.T) {
 	require.Empty(t, stored)
 }
 
+// A skill can be loaded and also belong to the mode. Unloading it forgets the load; the mode keeps it
+// active for this turn, so it is not offered for loading again.
+func TestUnloadSkill_KeepsAModesSkillActive(t *testing.T) {
+	a, ds, _, userID, chat := newSkillsAgentFixture(t)
+	ctx := context.Background()
+	notes := createTestSkill(t, ds, userID, models.Ritual{Name: "Notes"})
+	other := createTestSkill(t, ds, userID, models.Ritual{Name: "Other"})
+	_, err := ds.AddChatLoadedSkills(ctx, userID, chat.ID, []uuid.UUID{notes.ID})
+	require.NoError(t, err)
+
+	chatCtx := &chatContext{userID: userID, chat: chat, activeMoodRituals: []*models.Ritual{notes}}
+	a.prepareTurnSkills(ctx, userID, chatCtx, &models.ChatMessage{ChatID: chat.ID})
+	_, err = a.loadSkillTool(ctx, chatCtx, []byte(`{"skills":["other"]}`))
+	require.NoError(t, err)
+
+	_, err = a.unloadSkillTool(ctx, chatCtx, []byte(`{"skills":["all"]}`))
+	require.NoError(t, err)
+	require.Empty(t, chatCtx.loadedSkillIDs())
+	require.True(t, chatCtx.skills.isActive(notes.ID), "the mode's skill stays for the turn")
+	require.False(t, chatCtx.skills.isActive(other.ID))
+	require.Equal(t, []string{"other"}, loadableSkillSlugs(chatCtx.skills))
+}
+
 func TestLoadSkillTool_ListsBundleFilesAndLoadsFileRead(t *testing.T) {
 	a, ds, _, userID, chat := newSkillsAgentFixture(t)
 	ctx := context.Background()

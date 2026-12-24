@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -92,7 +93,7 @@ func TestCallSubagentModel_InheritsReasoningEffort(t *testing.T) {
 		assert.Equal(t, "max", bodies()[0]["output_config"].(map[string]any)["effort"])
 	})
 
-	t.Run("no selection sends nothing", func(t *testing.T) {
+	t.Run("no selection keeps GLM's fixed effort and cap", func(t *testing.T) {
 		t.Parallel()
 		ds, mock, cleanup := newTestDatastore(t)
 		defer cleanup()
@@ -104,7 +105,23 @@ func TestCallSubagentModel_InheritsReasoningEffort(t *testing.T) {
 		out, err := a.callSubagentModel(context.Background(), uuid.New(), "glm-5.2", buildSubagentModelContext("", "", "", "hi"), nil, false)
 		require.NoError(t, err)
 		assert.Empty(t, out.ReasoningEffort)
-		_, hasOutputConfig := bodies()[0]["output_config"]
-		assert.False(t, hasOutputConfig, "a sub-agent with no inherited effort keeps today's request")
+		assert.Equal(t, string(provider.ZAIReasoningEffort), bodies()[0]["output_config"].(map[string]any)["effort"],
+			"GLM reasons unasked, so its reasoning is always bounded, as on a chat turn")
+		assert.Equal(t, float64(provider.ReasoningMaxOutputTokens), bodies()[0]["max_tokens"])
+	})
+
+	t.Run("no selection sends other models nothing", func(t *testing.T) {
+		t.Parallel()
+		ds, mock, cleanup := newTestDatastore(t)
+		defer cleanup()
+		expectModelRow(mock, "claude-opus-5-5", "anthropic", true)
+		srv, bodies := bodyRecorder(t, claudeMessageTextJSONBody("msg_a", "claude"))
+		a := newTestAgent(ds)
+		a.ClaudeProvider = newHTTPTestClaudeProvider(srv.URL)
+
+		out, err := a.callSubagentModel(context.Background(), uuid.New(), "claude-opus-5-5", buildSubagentModelContext("", "", "", "hi"), nil, false)
+		require.NoError(t, err)
+		assert.Empty(t, out.ReasoningEffort)
+		assert.NotContains(t, bodies()[0], "output_config")
 	})
 }

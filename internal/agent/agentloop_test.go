@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -269,6 +270,31 @@ func TestExecuteToolUses_NotifiesPerToolGeneratedAttachments(t *testing.T) {
 	_, _, attachments := a.executeToolUses(context.Background(), ctx, 0, uses)
 	assert.NotEmpty(t, attachments)
 	assert.Equal(t, []string{"fake_tool"}, seen)
+}
+
+// The database takes no NUL bytes or invalid UTF-8, and a tool's text may hold either, so the calls
+// kept with the reply hold clean text. The model still gets the text as the tool sent it.
+func TestExecuteToolUses_KeepsTextTheDatabaseTakes(t *testing.T) {
+	prevExtra := extraToolHandlersForChat
+	t.Cleanup(func() { extraToolHandlersForChat = prevExtra })
+	extraToolHandlersForChat = func(_ *Agent, _ *models.Chat) map[string]ExtraToolHandler {
+		return map[string]ExtraToolHandler{
+			"fake_ok": func(context.Context, []byte) (string, []*models.FileAttachment, error) { return "a\x00b\xe7", nil, nil },
+			"fake_fail": func(context.Context, []byte) (string, []*models.FileAttachment, error) {
+				return "", nil, errors.New("c\x00d\xe7")
+			},
+		}
+	}
+	a := &Agent{logger: zap.NewNop()}
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), PersonalityID: uuid.New()}
+	ctx := offering(&chatContext{chat: chat}, "fake_ok", "fake_fail")
+	results, calls, _ := a.executeToolUses(context.Background(), ctx, 0, []provider.ToolUse{
+		{ID: "u1", Name: "fake_ok", Input: []byte(`{}`)}, {ID: "u2", Name: "fake_fail", Input: []byte(`{}`)},
+	})
+	require.Len(t, calls, 2)
+	assert.Equal(t, "ab\uFFFD", calls[0].ToolOutput)
+	assert.Contains(t, calls[1].ToolError, "cd\uFFFD")
+	assert.Equal(t, "a\x00b\xe7", results[0].Output)
 }
 
 // A file a tool only fetched for the model to look at (find_context's fetch mode) reaches the model

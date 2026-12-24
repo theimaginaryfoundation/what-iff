@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 type modelResolverOptions struct {
@@ -24,19 +25,41 @@ type modelResolverOptions struct {
 	UserID uuid.UUID
 }
 
+// modelReferenceError is a reference that names no model, or more than one. Its text is for the
+// model that made the call; any other resolver error is a failed read.
+type modelReferenceError string
+
+func (e modelReferenceError) Error() string { return string(e) }
+
+func modelReferenceErrorf(format string, args ...any) error {
+	return modelReferenceError(fmt.Sprintf(format, args...))
+}
+
+// modelReferenceMessage is what a tool tells the model about a resolver error: why the reference
+// did not resolve, or that the lookup failed. A database error's text goes to the log instead.
+func modelReferenceMessage(logger *zap.Logger, err error) string {
+	var ref modelReferenceError
+	if errors.As(err, &ref) {
+		return ref.Error()
+	}
+	logger.Error("model lookup for a tool call failed", zap.Error(err))
+	return "the model could not be looked up; try again"
+}
+
 // resolveModelByReference resolves a model from a raw string by trying, in order:
 //  1. UUID parse → exact lookup by ID.
 //  2. Case-insensitive exact name match (and display name when AllowDisplayName is set).
 //  3. Prefix match on name / display name (when AllowPrefixMatch is set).
 //
-// Agents should prefer UUIDs or exact model names to avoid ambiguity.
+// Agents should prefer UUIDs or exact model names to avoid ambiguity. A tool reports the error with
+// modelReferenceMessage.
 func (a *Agent) resolveModelByReference(ctx context.Context, raw string, opts modelResolverOptions) (*models.Model, error) {
 	query := strings.TrimSpace(raw)
 	if query == "" {
-		return nil, fmt.Errorf("model reference is required")
+		return nil, modelReferenceErrorf("model reference is required")
 	}
 	if a.ds == nil {
-		return nil, fmt.Errorf("model %q not found", query)
+		return nil, modelReferenceErrorf("model %q not found", query)
 	}
 
 	allModels, err := a.modelsVisibleTo(ctx, opts.UserID)
@@ -66,7 +89,7 @@ func (a *Agent) resolveModelByReference(ctx context.Context, raw string, opts mo
 		return exactMatches[0], nil
 	}
 	if len(exactMatches) > 1 {
-		return nil, fmt.Errorf("model reference %q is ambiguous (%d exact matches)", query, len(exactMatches))
+		return nil, modelReferenceErrorf("model reference %q is ambiguous (%d exact matches)", query, len(exactMatches))
 	}
 
 	if opts.AllowPrefixMatch {
@@ -85,11 +108,11 @@ func (a *Agent) resolveModelByReference(ctx context.Context, raw string, opts mo
 			return prefixMatches[0], nil
 		}
 		if len(prefixMatches) > 1 {
-			return nil, fmt.Errorf("model reference %q is ambiguous (%d prefix matches); supply a more specific name or use the model UUID", query, len(prefixMatches))
+			return nil, modelReferenceErrorf("model reference %q is ambiguous (%d prefix matches); supply a more specific name or use the model UUID", query, len(prefixMatches))
 		}
 	}
 
-	return nil, fmt.Errorf("model %q not found", query)
+	return nil, modelReferenceErrorf("model %q not found", query)
 }
 
 // modelsVisibleTo is the catalog, plus the account's own connection models when

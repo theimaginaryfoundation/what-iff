@@ -62,6 +62,42 @@ func TestMCPLifecycleTools_LoadAndUnloadFlow(t *testing.T) {
 	require.Empty(t, unloadRes.Remaining)
 }
 
+// A connector that answers is healthy even when it lists no tools, so an earlier failure's status
+// does not stay on it.
+func TestMCPDiscovery_AnEmptyToolListIsHealthy(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{"tools": []any{}}})
+	}))
+	defer srv.Close()
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
+	defer cleanup()
+
+	discover := func(status, reason string) *models.MCPServer {
+		require.NoError(t, agent.ds.UpdateMCPServerRuntimeState(ctx, chatCtx.userID, id, status, reason, 3, nil, nil))
+		servers, err := agent.ds.ListChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID)
+		require.NoError(t, err)
+		specs, _ := agent.discoverMCPFunctionToolSpecs(ctx, chatCtx.userID, servers, mcpclient.SessionState{})
+		require.Empty(t, specs)
+		servers, err = agent.ds.ListChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID)
+		require.NoError(t, err)
+		require.Len(t, servers, 1)
+		return servers[0]
+	}
+
+	got := discover(models.MCPServerStatusRefreshError, "server returned 503")
+	require.Equal(t, models.MCPServerStatusActive, got.Status)
+	require.Empty(t, got.StatusReason)
+	require.Zero(t, got.ToolCount)
+	require.NotNil(t, got.LastHealthyAt)
+
+	got = discover(models.MCPServerStatusNeedsMoreAccess, "sign in again")
+	require.Equal(t, models.MCPServerStatusNeedsMoreAccess, got.Status, "more access is still needed until a sign-in")
+	require.Equal(t, "sign in again", got.StatusReason)
+}
+
 func TestMCPLifecycleTools_UnloadAllWithoutServerID(t *testing.T) {
 	ctx := context.Background()
 	srv := newTestMCPRPCServer()

@@ -267,7 +267,7 @@ func (s *Store) get(ctx context.Context, userID, id uuid.UUID) (*ent.ProviderCon
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read provider connection: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrRead, err)
 	}
 	return row, nil
 }

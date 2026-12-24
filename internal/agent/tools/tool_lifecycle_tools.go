@@ -18,6 +18,7 @@ Inputs:
 
 Behavior:
 - tool names + no mcp_server_id: unload those built-in or MCP tools wherever they are loaded.
+- MCP tools can be named by their full or connector-local names, as in load_tools.
 - tools includes "all" or "*" + mcp_server_id set: unload all tools for that connector.
 - tools includes "all" or "*" + no mcp_server_id: unload every loaded tool in this chat, built-in and MCP.`
 

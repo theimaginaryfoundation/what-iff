@@ -407,6 +407,13 @@ func TestListFileAttachments_NameFilter(t *testing.T) {
 	require.Len(t, res.Results, 1)
 	got := res.Results[0].(*models.FileAttachment)
 	require.Equal(t, "budget-report.pdf", got.Name)
+
+	// ExactName takes the whole name, whatever its case.
+	for name, want := range map[string]int{"Budget-Report.pdf": 1, "budget": 0, "budget%": 0} {
+		res, err := ds.ListFileAttachments(ctx, userID, 1, 10, models.FileAttachmentFilters{ExactName: &name})
+		require.NoError(t, err)
+		require.Equal(t, want, res.TotalCount, name)
+	}
 }
 
 func TestListFileAttachments_FileTypeFilter(t *testing.T) {

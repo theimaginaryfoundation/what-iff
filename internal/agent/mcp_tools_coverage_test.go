@@ -30,13 +30,15 @@ func TestOpenAIChatCompletionFunctionTools_BuildsOneToolPerSpec(t *testing.T) {
 	require.Len(t, out, 2)
 }
 
-func TestGetSubagentMCPTools_NoRitualIDsReturnsNilWithoutDsCall(t *testing.T) {
+func TestGetSubagentMCPFunctionToolSpecs_NoRitualIDsReturnsNilWithoutDsCall(t *testing.T) {
 	t.Parallel()
 	a := &Agent{}
-	require.Nil(t, a.getSubagentMCPTools(context.Background(), uuid.New(), nil, "gpt-5.4"))
+	specs, servers := a.getSubagentMCPFunctionToolSpecs(context.Background(), uuid.New(), nil)
+	require.Nil(t, specs)
+	require.Nil(t, servers)
 }
 
-func TestGetSubagentMCPTools_ListRitualMCPServersErrorReturnsNil(t *testing.T) {
+func TestGetSubagentMCPFunctionToolSpecs_ListRitualMCPServersErrorReturnsNil(t *testing.T) {
 	t.Parallel()
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
@@ -45,8 +47,9 @@ func TestGetSubagentMCPTools_ListRitualMCPServersErrorReturnsNil(t *testing.T) {
 
 	a := newTestAgent(ds)
 	a.mcpClient = mcpclient.New(loopbackMCPHTTPClient(), nil)
-	got := a.getSubagentMCPTools(context.Background(), uuid.New(), []uuid.UUID{uuid.New()}, "gpt-5.4")
-	require.Nil(t, got)
+	specs, servers := a.getSubagentMCPFunctionToolSpecs(context.Background(), uuid.New(), []uuid.UUID{uuid.New()})
+	require.Nil(t, specs)
+	require.Nil(t, servers)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -183,16 +184,18 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 		if r.IsErr {
 			a.logToolFailure(chatCtx, round, uses[i], r, toolErrs[i])
 		}
+		// The text comes from outside (a connector, a web page), and one byte the database refuses
+		// would keep the calls, and with them the reply, from being saved.
 		tc := &models.ToolCall{
 			ToolName:  uses[i].Name,
-			ToolInput: string(uses[i].Input),
+			ToolInput: utils.StorableText(string(uses[i].Input)),
 			// Kept on an errored call too: it may be a form waiting for the person (dispatchMCPToolUse).
 			App: chatCtx.takeMCPApp(uses[i].ID),
 		}
 		if r.IsErr {
-			tc.ToolError = r.Output
+			tc.ToolError = utils.StorableText(r.Output)
 		} else {
-			tc.ToolOutput = r.Output
+			tc.ToolOutput = utils.StorableText(r.Output)
 		}
 		modelToolCalls[i] = tc
 	}

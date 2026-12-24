@@ -12,6 +12,7 @@ import (
 )
 
 type fakeSlackToolStore struct {
+	listErr  error // the channels cannot be read
 	bindings []models.SlackBinding
 	pending  []uuid.UUID
 	external bool // the chat is another relay's thread
@@ -28,7 +29,7 @@ func (f *fakeSlackToolStore) IsExternalRelayChat(_ context.Context, _, chatID uu
 }
 
 func (f *fakeSlackToolStore) ListSlackBindingsForPersonality(context.Context, uuid.UUID, uuid.UUID) ([]models.SlackBinding, error) {
-	return f.bindings, nil
+	return f.bindings, f.listErr
 }
 
 func (f *fakeSlackToolStore) SetSlackPendingPost(_ context.Context, _, bindingID, _ uuid.UUID, src models.SlackPendingPostSource) error {
@@ -99,9 +100,9 @@ func TestAnotherRelaysThreadReachesNoSlackChannels(t *testing.T) {
 	chat := testChat()
 	chat.ContextScope = models.ContextScopeAccount
 	store := &fakeSlackToolStore{bindings: []models.SlackBinding{slackBinding("Acme", "general")}, external: true}
-	assert.Empty(t, slackChannelsFor(context.Background(), store, chat))
+	assert.Empty(t, channelsRead(slackChannelsFor(context.Background(), store, chat)))
 	store.external = false
-	assert.Len(t, slackChannelsFor(context.Background(), store, chat), 1, "an ordinary chat reaches them all")
+	assert.Len(t, channelsRead(slackChannelsFor(context.Background(), store, chat)), 1, "an ordinary chat reaches them all")
 }
 
 func TestSlackPostMarksTheChosenChannel(t *testing.T) {
@@ -141,7 +142,7 @@ func TestSlackSandboxedOrRelayThreadsReachOnlyTheirOwnChannel(t *testing.T) {
 	own, other := slackBinding("Acme", "general"), slackBinding("Acme", "secret-plans")
 	own.ChatID = chat.ID
 	store := &fakeSlackToolStore{bindings: []models.SlackBinding{own, other}}
-	got := slackChannelsFor(context.Background(), store, chat)
+	got := channelsRead(slackChannelsFor(context.Background(), store, chat))
 	require.Len(t, got, 1, "a relay thread reaches only its own channel")
 	assert.Equal(t, own.ID, got[0].ID)
 
@@ -151,7 +152,7 @@ func TestSlackSandboxedOrRelayThreadsReachOnlyTheirOwnChannel(t *testing.T) {
 
 	sandboxed := testChat()
 	sandboxed.ContextScope = models.ContextScopeSandbox
-	assert.Empty(t, slackChannelsFor(context.Background(), store, sandboxed), "a sandboxed chat that is not a relay thread reaches none")
+	assert.Empty(t, channelsRead(slackChannelsFor(context.Background(), store, sandboxed)), "a sandboxed chat that is not a relay thread reaches none")
 
 	_, err := slackPost(context.Background(), store, chat, []byte(`{"channel":"#secret-plans"}`))
 	assert.Error(t, err)
