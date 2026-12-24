@@ -79,6 +79,8 @@ Your personality can organize files too. Ask "move the bakery logos into Bakery/
 
 A reply or a Markdown file can include a picture that lives on another website. WhatIff doesn't load it by itself, because loading it tells that website you're looking. You see a link such as **Show image from example.com** instead: select it to show the picture. Images your personality makes, and files you attach, always show.
 
+A diagram written in Mermaid that may use something from another website waits in the same way: select **Draw diagram** to see it.
+
 ## <a id="cost"></a>What It Costs
 
 <!-- slot: cost -->
