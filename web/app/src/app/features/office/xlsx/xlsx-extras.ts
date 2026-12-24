@@ -1,5 +1,7 @@
 import type ExcelJS from 'exceljs';
 
+import { importedSheetId } from './xlsx-preserve';
+
 /**
  * What ExcelJS reads and writes but Univer has no model for: page setup, headers and footers,
  * sheet views beyond the frozen panes, sheet protection, outline (group) levels, workbook
@@ -25,7 +27,7 @@ export interface XlsxSheetExtras {
 }
 
 export interface XlsxExtras {
-  /** By sheet name. */
+  /** By the id the sheet has in the editor, which stays when the sheet is renamed. */
   sheets: Record<string, XlsxSheetExtras>;
   properties?: Partial<ExcelJS.WorkbookProperties>;
   views?: Partial<ExcelJS.WorkbookView>[];
@@ -55,7 +57,7 @@ const DOCUMENT_FIELDS = [
 export function collectExtras(excel: ExcelJS.Workbook): XlsxExtras {
   const out: XlsxExtras = { sheets: {} };
   excel.eachSheet(ws => {
-    out.sheets[ws.name] = sheetExtras(ws);
+    out.sheets[importedSheetId(ws.id)] = sheetExtras(ws);
   });
   const model = excel.model as unknown as { themes?: Record<string, string> };
   if (model.themes && Object.keys(model.themes).length) out.themes = { ...model.themes };

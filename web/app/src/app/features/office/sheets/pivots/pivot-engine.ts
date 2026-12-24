@@ -72,6 +72,17 @@ export function compareLabels(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: 'base' }) || (a < b ? -1 : 1);
 }
 
+/** The smallest and largest of a non-empty list; Math.min(...) cannot take a long one as its arguments. */
+export function numberRange(numbers: readonly number[]): { min: number; max: number } {
+  let min = numbers[0];
+  let max = numbers[0];
+  for (const n of numbers) {
+    if (n < min) min = n;
+    if (n > max) max = n;
+  }
+  return { min, max };
+}
+
 export function aggregate(kind: Aggregate, values: readonly GridValue[]): number | null {
   const numbers = values.filter((v): v is number => typeof v === 'number');
   switch (kind) {
@@ -86,9 +97,9 @@ export function aggregate(kind: Aggregate, values: readonly GridValue[]): number
     case 'average':
       return numbers.length ? numbers.reduce((a, b) => a + b, 0) / numbers.length : null;
     case 'max':
-      return numbers.length ? Math.max(...numbers) : 0;
+      return numbers.length ? numberRange(numbers).max : 0;
     case 'min':
-      return numbers.length ? Math.min(...numbers) : 0;
+      return numbers.length ? numberRange(numbers).min : 0;
     default: {
       const sample = kind === 'stdDev' || kind === 'var';
       const n = numbers.length;

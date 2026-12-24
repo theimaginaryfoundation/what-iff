@@ -9,6 +9,7 @@ describe('comment text positions', () => {
   const paragraphs = [
     { align: 'left' as const, runs: [{ text: 'Revenue ' }, { text: 'up 18%', bold: true }] },
     { align: 'left' as const, runs: [] },
+    { align: 'left' as const, runs: [{ text: '', bold: true }] },
     { align: 'left' as const, runs: [{ text: 'Churn\nfell' }] },
   ];
   const render = () => {

@@ -22,7 +22,7 @@ import {
 import { DEFINED_NAME_WORKBOOK_SCOPE, RESOURCE_DEFINED_NAMES, UniverDefinedName } from './xlsx-defined-names';
 import { sheetToCsv, workbookToExcel, workbookToXlsx } from './xlsx-export';
 import { dateToSerial, delimitedTextToWorkbook, excelToWorkbook, parseDelimited, serialToDate, xlsxToWorkbook } from './xlsx-import';
-import { HALIGN, VALIGN, WRAP } from './xlsx-styles';
+import { HALIGN, VALIGN, WRAP, styleFromExcel, styleToExcel } from './xlsx-styles';
 
 // A 1x1 red PNG.
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
@@ -338,6 +338,29 @@ describe('xlsx import', () => {
     const sheetXml = (await (await OoxmlPackage.open(saved.bytes)).text('xl/worksheets/sheet1.xml'))!;
     expect(sheetXml).toContain('<f t="array" ref="C1:C2">A1:A2*10</f>');
     expect(sheetXml).toMatch(/<c r="B2"[^>]*><f>A2\*2<\/f>/);
+  });
+
+  it('turns rotated text the way Univer counts it, clockwise, and back', () => {
+    for (const [excel, univer] of [
+      [45, -45],
+      [90, -90],
+      [-30, 30],
+    ]) {
+      const style = styleFromExcel({ alignment: { textRotation: excel } as ExcelJS.Alignment });
+      expect(style).toEqual({ tr: { a: univer } });
+      expect(styleToExcel(style).alignment).toEqual({ textRotation: excel });
+    }
+  });
+
+  it("reads superscript and subscript as Univer's BaselineOffset values, and back", () => {
+    for (const [vertAlign, va] of [
+      ['subscript', 2],
+      ['superscript', 3],
+    ] as const) {
+      expect(styleFromExcel({ font: { vertAlign } })).toEqual({ va });
+      expect(styleToExcel({ va }).font).toEqual({ vertAlign });
+    }
+    expect(styleToExcel({ va: 1 })).toEqual({});
   });
 
   it('carries column and row default styles', async () => {

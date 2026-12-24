@@ -142,7 +142,8 @@ All Univer packages must be the same version: a mismatched package loads a secon
 `features/office/xlsx` converts between ExcelJS and Univer's `IWorkbookData`; `features/office/sheets` is the editor.
 Saving writes through ExcelJS, then reinjects what it cannot carry from the original package.
 ExcelJS reads a copy of the package spelled the way Excel spells it (`xlsx-exceljs-input.ts`), because it throws on valid files from other writers such as openpyxl.
-Chart sheets, and the kept objects of a sheet renamed in the editor, are lost on save and reported as dropped, so the workspace asks first.
+Chart sheets, the kept objects of a sheet renamed in the editor, and new pivot tables with no fields chosen are left out on save and reported as dropped, so the workspace asks first.
+A sheet's protection, page setup, headers and footers and views go by its id in the editor, so they stay with it through a rename.
 
 | Feature | Behaviour |
 |---|---|
@@ -157,6 +158,7 @@ Chart sheets, and the kept objects of a sheet renamed in the editor, are lost on
 The chart, pivot and slicer panels read the sheet through `SheetGrid`, a small interface over Univer's facade, so their logic is tested against an in-memory grid.
 
 **Charts.** Univer's open-source packages have no charts, so ours are pictures Univer can move and resize, drawn by `shared/chart-svg.ts` from a chart model parsed out of the chart XML.
+Negative values go on the other side of a zero line, except in pies and radar charts, which draw them as zero.
 They redraw from live cells, and leave out hidden rows when the chart does.
 The panel edits type, grouping, title, legend, axis titles, series references and colours, and adds and deletes charts.
 An untouched chart stays byte-identical, a chart whose cells changed gets new caches only, and an edit patches the original XML, keeping its style parts, formatting and `extLst`.
@@ -167,9 +169,11 @@ The panel assigns fields to Rows, Columns, Values and Filters, with 11 aggregati
 An untouched pivot stays byte-identical. An edited one regenerates its layout XML and sets `refreshOnLoad`, so Excel rebuilds it on open.
 Pivots on one cache are rewritten together, so if one of them is view-only (calculations, filters, formatting tied to items) the rest are too.
 A layout that would grow over other cells asks first, whether it comes from an edit, a refresh or a slicer; a slicer that cannot apply leaves everything as it was and says why.
+A new pivot is not written until it has been laid out: before that its parts only hold its name, and a table definition without a location is not valid. Until then it takes no slicer either.
 
 **Slicers.** Pivot-backed and table-backed slicers are read, kept and written back, and filter from the panel.
-A pivot slicer recomputes every pivot it drives; a table slicer hides rows and writes the table's `filterColumn`.
+A pivot slicer recomputes every pivot it drives; a table slicer hides rows on the table's sheet, which need not be the slicer's, and writes the `filterColumn` of its own column.
+The table's other filters stay in the file and keep their rows hidden. The editor reads only lists of values; which rows a condition, a colour or dates hide is taken from what is hidden when the file opens.
 They draw as pictures at their anchors. Univer's float DOM needs a React component, so they are not clickable on the grid.
 
 ### 9. Documents
@@ -275,6 +279,9 @@ Python loads from jsDelivr at run time, the kernel's default, rather than self-h
   - Timelines are kept but not shown.
   - Comments anchored to drawings are not written, and new comments are authored "WhatIff user", because Univer's current user is not wired to the signed-in user.
   - Renaming a sheet orphans its kept drawing and chart references.
+  - A row that both a table slicer and a filter the editor cannot work out hide in the file shows again when the slicer is cleared, until the filter is reapplied in Excel.
+  - When a slicer replaces such a filter on its own column and the table has another one, the rows only those filters hid show, because nothing says which filter hid which row. The other filter stays in the file and hides its rows again when reapplied in Excel.
+  - Removing a slicer takes its column's filter with it, except one the editor cannot work out that no choice in the slicer has replaced: that one stays, with its rows hidden.
 - **Documents.**
   - Table borders cannot be edited here, because Univer has no command for them.
   - Shading and text formatting from table styles are not applied, including banded rows and header-row colours; only their borders are.

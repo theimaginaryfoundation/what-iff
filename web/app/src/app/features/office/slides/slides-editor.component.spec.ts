@@ -168,6 +168,35 @@ describe('SlidesEditorComponent', () => {
     expect(again.deck.slides[0].elements).toHaveLength(back.deck.slides[0].elements.length - 1);
   });
 
+  it('undoes a drag through a colour picker in one step', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    c.insertShape('rect');
+    fixture.detectChanges();
+    const before = c.selectedFill();
+    const picker = () => el.querySelector('input[aria-label="Fill colour"]') as HTMLInputElement;
+    const drag = (...colors: string[]) => {
+      for (const color of colors) {
+        picker().value = color;
+        picker().dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+      }
+      picker().dispatchEvent(new Event('change'));
+    };
+    drag('#101010', '#202020', '#303030');
+    drag('#404040', '#505050');
+    expect(c.selectedFill()).toBe('#505050');
+    c.undo();
+    expect(c.selectedFill()).toBe('#303030');
+    c.undo();
+    expect(c.selectedFill()).toBe(before);
+    // A colour picked after an undo is a step of its own, even in the same picker.
+    c.setFill('#606060');
+    c.setBorder('#707070');
+    c.undo();
+    expect(c.selectedFill()).toBe('#606060');
+  });
+
   it('asks to save on Ctrl+S only while editable, and keeps shortcuts out of text being typed', async () => {
     const save = vi.fn();
     const el = await open(await samplePptx(), false);

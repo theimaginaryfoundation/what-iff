@@ -1,6 +1,6 @@
 import { safeLinkUrl } from '../shared/safe-link';
 import { Paragraph, Run } from '../pptx/deck-model';
-import { htmlToParagraphs } from '../pptx/pptx-text';
+import { EMPTY_LINE_ATTRIBUTE, htmlToParagraphs } from '../pptx/pptx-text';
 import { escapeHtml } from '../../../core/utils/escape-html';
 
 /**
@@ -9,8 +9,10 @@ import { escapeHtml } from '../../../core/utils/escape-html';
  * .pptx held travel the same road. Font sizes are points; the slide is laid out in points too.
  */
 
+const EMPTY_LINE = `<br ${EMPTY_LINE_ATTRIBUTE}>`;
+
 export function paragraphsToHtml(paragraphs: Paragraph[]): string {
-  if (!paragraphs.length) return '<p></p>';
+  if (!paragraphs.length) return `<p>${EMPTY_LINE}</p>`;
   const out: string[] = [];
   let openList: { type: 'bullet' | 'number'; level: number }[] = [];
   const closeLists = (toLevel: number) => {
@@ -45,11 +47,14 @@ function paragraphHtml(p: Paragraph): string {
   if (p.spaceBefore) style.push(`margin-top: ${p.spaceBefore}pt`);
   if (p.spaceAfter) style.push(`margin-bottom: ${p.spaceAfter}pt`);
   if (p.lineSpacing) style.push(`line-height: ${p.lineSpacing}`);
-  const runs = p.runs.map(runHtml).join('');
-  return `<p${style.length ? ` style="${style.join(';')}"` : ''}>${runs || '<br>'}</p>`;
+  // In an empty paragraph the line goes inside the last run, so what is typed takes its formatting.
+  const last = p.runs.some(r => r.text) ? -1 : p.runs.length - 1;
+  const runs = p.runs.map((r, i) => runHtml(r, i === last ? EMPTY_LINE : '')).join('');
+  return `<p${style.length ? ` style="${style.join(';')}"` : ''}>${runs || EMPTY_LINE}</p>`;
 }
 
-function runHtml(run: Run): string {
+/** A run as a span; `after` is HTML to end it with. */
+function runHtml(run: Run, after: string): string {
   const style: string[] = [];
   // Values come from the file and end up in a style attribute rendered as trusted HTML, so each
   // must be a plain value that cannot add declarations or load anything.
@@ -66,7 +71,7 @@ function runHtml(run: Run): string {
   if (highlight) style.push(`background-color: ${highlight}`);
   if (run.baseline === 'super') style.push('vertical-align: super;font-size: smaller');
   if (run.baseline === 'sub') style.push('vertical-align: sub;font-size: smaller');
-  const text = escapeHtml(run.text).replace(/\n/g, '<br>');
+  const text = escapeHtml(run.text).replace(/\n/g, '<br>') + after;
   const span = style.length ? `<span style="${style.join(';')}">${text}</span>` : `<span>${text}</span>`;
   const link = safeLinkUrl(run.link);
   return link ? `<a href="${escapeHtml(link)}">${span}</a>` : span;
