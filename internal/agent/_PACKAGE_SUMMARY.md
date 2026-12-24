@@ -101,7 +101,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `load_tools` on an unattended turn holds the same tools back (`withheld` in its result) and says why, instead of reporting them loaded.
   A tool list cut at a cap leaves the connector active with a status reason saying how many tools are offered (`cutToolListReason`).
   A connector that answers is healthy even with no tools; a health write that fails is logged.
-  When a refused access token could not be renewed, the status and reason the failed refresh recorded are kept (`failedTokenRefresh`).
+  When a refused access token could not be renewed, the status and reason the failed refresh recorded are kept (`tokenRefreshFailed`), and nothing is recorded when the person moved the connector or signed in again meanwhile (`connectedAnew`).
   A tool list from the cache records nothing, since the server was not asked.
 - **MCP Apps (`mcp_apps.go`):** an MCP tool with a `ui://` view saves `ToolCall.App` (connector, resource, tool name, raw result); `MCPAppView` and `CallMCPAppTool` serve the chat's view endpoints, re-checking the account's connector each time.
   The app is saved on an errored call too: a server can hand a write to a form and mark that result `isError` so the model stops (GitHub does).
