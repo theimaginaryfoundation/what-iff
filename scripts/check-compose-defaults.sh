@@ -21,17 +21,32 @@ echo "1/4 no non-empty compose fallback on a security-sensitive secret..."
 SECRET_VARS="JWT_SECRET JWT_REFRESH_SECRET TOKEN_ENCRYPTION_SECRET OPENAI_API_KEY ANTHROPIC_API_KEY STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET"
 bad=""
 for v in $SECRET_VARS; do
-  # Matches `VAR: ${VAR:-anything-non-empty}` — a bare `VAR:` or `VAR: ${VAR:-}`
-  # (empty fallback) both pass; only a *value* shipped in the file is a leak.
-  if grep -qE "^\s*${v}: \\\$\\{${v}:-[^}]+\\}" docker-compose.yml; then
-    bad="$bad $v"
+  # Everything except a plain passthrough fails: `VAR:`, `VAR: ${VAR}` or
+  # `VAR: ${VAR:-}`, quoted or not. Listing the safe forms means a new way of
+  # writing a value (a literal, `${VAR-value}`) is caught without being named
+  # here. A missing or repeated line fails too, so renaming a variable cannot
+  # quietly switch its check off.
+  lines="$(grep -E "^[[:space:]]*${v}:" docker-compose.yml)"
+  if [ "$(grep -c . <<< "$lines")" -ne 1 ]; then
+    echo "❌ expected exactly one '${v}:' line in docker-compose.yml"
+    fail=1
+    continue
   fi
+  value="$(sed -E "s/^[[:space:]]*${v}:[[:space:]]*//; s/[[:space:]]*$//" <<< "$lines")"
+  case "$value" in
+    \"*\") value="${value#\"}"; value="${value%\"}" ;;
+    \'*\') value="${value#\'}"; value="${value%\'}" ;;
+  esac
+  case "$value" in
+    '' | "\${$v}" | "\${$v:-}" | "\${$v-}") ;;
+    *) bad="$bad $v" ;;
+  esac
 done
 if [ -n "$bad" ]; then
-  echo "❌ compose ships a non-empty fallback for:$bad — a shipped value is public the moment this repo is public; remove the fallback"
+  echo "❌ compose ships a value for:$bad — a shipped value is public the moment this repo is public; pass the variable through instead"
   fail=1
 else
-  echo "✅ no secret-shaped compose fallbacks"
+  echo "✅ no compose value for a listed secret"
 fi
 
 echo "2/4 DESTRUCTIVE_MIGRATION defaults to false..."

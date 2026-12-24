@@ -1377,10 +1377,8 @@ func TestExportMemories_RoundTrip(t *testing.T) {
 //
 // Both use PostgreSQL-only pgvector SQL (the "<->" distance operator embedded via
 // sql.ExprP/sql.Expr) to rank by vector distance. SQLite has no such operator, so these
-// tests can only exercise the tx/predicate setup and the error-propagation path — the
-// actual similarity ranking is covered indirectly by embeddingCosineRelevance's own tests
-// and is otherwise only verifiable against real Postgres. This documents that these two
-// functions are not fully unit-testable under the current sqlite harness.
+// tests can only exercise the tx/predicate setup and the error-propagation path.
+// GetRelatedMemories' ranking is tested on Postgres in postgres_test.go.
 
 func TestGetRelatedMemories_PropagatesQueryError(t *testing.T) {
 	ctx := context.Background()

@@ -35,9 +35,9 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  # Tokenless Codecov upload via OIDC. Forks never receive repo secrets, so a
-  # CODECOV_TOKEN would silently skip coverage on exactly the PRs that most
-  # need review.
+  # Codecov upload via OIDC, so no CODECOV_TOKEN secret is needed. A fork PR
+  # gets neither this token nor secrets; its upload depends on Codecov accepting
+  # tokenless uploads.
   id-token: write
 
 jobs:

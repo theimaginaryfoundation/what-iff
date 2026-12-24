@@ -32,8 +32,7 @@ what it covers and why it's a separate suite.
   (`internal/agent/generate_personality.go`, and the same gate covers
   personality expression generation and the image-generation skill). Any
   test that exercises these needs a separate, explicitly-gated suite (real
-  `OPENAI_API_KEY`, opt-in like the backend's `integration` CI job) — not
-  part of the hermetic mock/local suite these specs target.
+  `OPENAI_API_KEY`, opt-in) — not part of the hermetic mock/local suite these specs target.
 - The backend must already be running (`make dev-up` or `make run-mock` /
   `make run-local`) — Playwright's `webServer` config only manages the
   Angular dev server.

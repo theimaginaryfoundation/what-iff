@@ -1,0 +1,30 @@
+name: Known vulnerabilities
+
+# Weekly, and never on a pull request: a new advisory is about the dependencies
+# main already has, not about the change under review. A failed run lists the
+# advisories and the calls that reach them. npm packages are left to
+# Dependabot, which covers web/app.
+on:
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # validate's build cache, restored only.
+      - name: Setup Go
+        uses: ./.github/actions/setup-go-cached
+        with:
+          name: validate
+
+      - name: Check the code the server reaches
+        run: make vuln-check

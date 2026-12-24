@@ -388,6 +388,8 @@ A write that links a row to an id from a request checks first that the id is the
 
 ## Testing
 
+- `postgres_test.go` — what SQLite cannot run: thread search and tag filters over JSON tags (including null and non-array values), nearest-first memory ranking, and the locks that keep parallel job runs and memory folds from overwriting each other.
+  Its `TestPostgres_*` tests are skipped unless `TEST_POSTGRES_DSN` is set; `make test-postgres` starts a database for them.
 - `chat_checkpoint_test.go`, `chatmessage_test.go`, `chatmessage_mark_read_test.go` — message and checkpoint behavior.
 - `background_notices_test.go` — a notice's life: counted, invisible to another account, dismissed and staying so for the same cause, shown again for a new code or for the same code from another provider or model, one failed write not undoing the rest, cleared by success, and gone with its chat.
 - `utilitymodels_test.go` — the deployment's and an account's settings side by side (never another account's), replacing and clearing a choice, Off replacing a model and a model replacing Off, an effort and tier kept and refused when unknown or on Off, what each scope may choose, and the cascades from a deleted model or account.

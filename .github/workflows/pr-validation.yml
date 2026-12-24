@@ -2,7 +2,7 @@ name: PR Validation
 
 on:
   pull_request:
-    # `labeled` is required so adding the run-integration label actually
+    # `labeled` is required so adding the run-local-model label actually
     # triggers a run (default types are opened/synchronize/reopened only).
     types: [opened, synchronize, reopened, labeled]
     branches: [main]
@@ -48,9 +48,9 @@ jobs:
     name: Validate Go Code
     runs-on: ubuntu-latest
 
-    # id-token is what makes the Codecov upload tokenless: the action exchanges
-    # this OIDC token for upload rights, which is the only mechanism that works
-    # from a fork PR (forks never receive repository secrets).
+    # id-token lets the Codecov action exchange an OIDC token for upload rights,
+    # so no CODECOV_TOKEN secret is needed. A fork PR gets neither this token nor
+    # secrets; its upload depends on Codecov accepting tokenless uploads.
     permissions:
       contents: read
       pull-requests: read
@@ -86,20 +86,6 @@ jobs:
           echo "Downloading Go dependencies..."
           go mod download
 
-      # Pinned version, matched to what's used locally, so a gitleaks release
-      # can't silently change what this check catches out from under CI.
-      # Checksum from the release's own gitleaks_8.30.1_checksums.txt, so a
-      # tampered or corrupted download is rejected rather than silently run.
-      - name: Install gitleaks
-        run: |
-          curl -sSL --fail \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
-            -o /tmp/gitleaks.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
-          gitleaks version
-
       # Ent's generated code is NOT checked in (see .gitignore) — it is produced
       # from ent/schema here, before the checks below compile against it. Uses the
       # same `make generate` target developers run, so the Makefile stays the
@@ -113,20 +99,15 @@ jobs:
           echo "✅ Code generation complete"
 
       # These mirror `make pre-commit` (fmt vet tidy build check-no-local-models
-      # check-compose-defaults check-public-hygiene check-package-summaries) by calling the same
-      # targets, so the Makefile stays the single source of truth for what
-      # each check actually runs.
+      # check-compose-defaults) by calling the same targets, so the Makefile
+      # stays the single source of truth for what each check actually runs. Its
+      # other two checks, check-public-hygiene and check-package-summaries, read
+      # the whole tree and run on every PR in hygiene.yml.
       - name: Check formatting
         run: make fmt
 
       - name: Run go vet
         run: make vet
-
-      # Generic secret/AI-attribution/absolute-path patterns only — see
-      # scripts/check-public-hygiene.sh's header. A second, private-name
-      # denylist runs outside this repo and never ships here.
-      - name: Check public hygiene
-        run: make check-public-hygiene
 
       - name: Check go mod tidy
         run: make tidy
@@ -137,15 +118,9 @@ jobs:
       - name: Check for insecure compose defaults
         run: make check-compose-defaults
 
-      # One sentence per line in _PACKAGE_SUMMARY.md, so concurrent PRs editing the
-      # same bullet only conflict when they change the same sentence.
-      - name: Check package summary line breaks
-        run: make check-package-summaries
-
       # Hermetic gate: mock LLM, dummy keys, race detector. No provider secret
       # is available to this job by design — the default suite must pass with
-      # no real key. Real-provider tests live behind //go:build integration and
-      # run only in a separate, secret-gated job.
+      # no real key. No CI job calls a real provider.
       #
       # Intentionally NOT `make test` (what `make pre-commit` runs locally):
       # `make pre-commit` verifies the suite passes at all, while this job is
@@ -185,7 +160,7 @@ jobs:
   # Postgres via docker compose, real register/login/chat/job pipeline
   # against the mock LLM. A separate job (not a step in `validate`) so this
   # doesn't lengthen that job's critical path — they run in parallel.
-  # Not opt-in like local-model-smoke/integration below: with carryforward,
+  # Not opt-in like local-model-smoke below: with carryforward,
   # a backend PR that skipped this would show the *previous* commit's
   # mock-e2e coverage for code the suite never actually ran against.
   mock-e2e:
@@ -257,6 +232,41 @@ jobs:
           path: ${{ steps.go.outputs.paths }}
           key: ${{ steps.go.outputs.key }}
 
+  # What only a real Postgres shows: the queries, ranking and locks SQLite
+  # cannot run, and whether this build starts on a database an earlier build
+  # filled. The other suites all start from an empty one.
+  postgres:
+    name: Postgres (queries, upgrade)
+    runs-on: ubuntu-latest
+
+    # The same setting `make build` compiles with, so validate's build cache
+    # already holds these packages.
+    env:
+      CGO_ENABLED: '0'
+
+    steps:
+      # Two commits deep: HEAD^1 is what the upgrade starts from. On a pull
+      # request HEAD is the merge commit, so that is the tip of main.
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      # Restored only; validate saves it.
+      - name: Setup Go
+        uses: ./.github/actions/setup-go-cached
+        with:
+          name: validate
+
+      - name: Generate Ent code
+        run: make generate
+
+      - name: Run the Postgres tests
+        run: make test-postgres
+
+      - name: Upgrade a filled database
+        run: make upgrade-e2e UPGRADE_BASE=HEAD^1
+
   # Resolves the baked CI image's `e2e-ollama` target (docker/ci/Dockerfile,
   # published by ci-image.yml), which bundles the pinned Ollama binary and
   # model weights the smoke test below needs — same job as e2e-local-llm.yml,
@@ -285,8 +295,8 @@ jobs:
           fi
 
   # Real-inference smoke test against a tiny local model served by Ollama.
-  # Opt-in via the 'run-local-model' label (like 'integration' below) rather
-  # than running on every push: real-inference jobs are more failure-prone
+  # Opt-in via the 'run-local-model' label rather than running on every
+  # push: real-inference jobs are more failure-prone
   # (model-pull timeouts, nondeterministic output) than the hermetic mock
   # gate above, and installing/pulling a model on every commit is wasteful.
   # continue-on-error stays true even when triggered, since a flaky pull
@@ -322,32 +332,3 @@ jobs:
 
       - name: Run local-model smoke test
         run: make test-ci-local
-
-  # Opt-in real-provider integration tests. Runs only when the repository has
-  # an OPENAI_API_KEY secret configured AND the PR carries the
-  # 'run-integration' label — never by default, never with mock keys.
-  integration:
-    name: Integration Tests (real providers, opt-in)
-    runs-on: ubuntu-latest
-    if: contains(github.event.pull_request.labels.*.name, 'run-integration')
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      # validate's build cache, restored only: these opt-in jobs run on pull
-      # requests, which never save.
-      - name: Setup Go
-        uses: ./.github/actions/setup-go-cached
-        with:
-          name: validate
-
-      - name: Run integration-tagged tests
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          if [ -z "$OPENAI_API_KEY" ]; then
-            echo "OPENAI_API_KEY secret not configured; skipping"
-            exit 0
-          fi
-          go test -tags integration ./internal/gate/... -v
