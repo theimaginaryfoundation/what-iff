@@ -47,8 +47,12 @@
           <select [value]="filters().personalityId" (change)="onPersonalityFilterChange($any($event.target).value)">
             <option value="">Any personality</option>
             <option [value]="globalPersonalityFilter">{{ globalScopeLabel }}</option>
+            <!-- These arrive after the select has its value, so each says itself whether it is the one. -->
             @for (personality of personalities(); track personality.id) {
-              <option [value]="personality.id">{{ personality.label }}</option>
+              <option [value]="personality.id" [selected]="filters().personalityId === personality.id">{{ personality.label }}</option>
+            }
+            @if (filteredPersonalityIds().length > 1) {
+              <option [value]="filters().personalityId" [selected]="true">{{ filteredPersonalityIds().length }} personalities</option>
             }
           </select>
         </label>
@@ -245,6 +249,10 @@
         </div>
       }
 
+      @if (actionError(); as message) {
+        <p class="memories-list__action-error" role="alert">{{ message }}</p>
+      }
+
       <app-memory-card-grid
         [memories]="memories()"
         [personalities]="personalities()"
@@ -253,6 +261,7 @@
         [isArchivedView]="isArchivedView()"
         [readOnly]="isSummariesView()"
         [pinUpdatingId]="pinUpdatingId()"
+        [savingId]="savingId()"
         [loading]="loading()"
         [error]="error()"
         [totalPages]="totalPages()"

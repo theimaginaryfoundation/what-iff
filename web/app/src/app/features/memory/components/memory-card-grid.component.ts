@@ -20,6 +20,7 @@ export class MemoryCardGridComponent {
   readonly isArchivedView = input(false);
   readonly readOnly = input(false);
   readonly pinUpdatingId = input<string | null>(null);
+  readonly savingId = input<string | null>(null);
   readonly loading = input(false);
   readonly error = input<string | null>(null);
   readonly totalPages = input(1);

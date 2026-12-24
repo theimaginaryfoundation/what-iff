@@ -3,14 +3,17 @@ import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnIni
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Subscription, fromEvent } from 'rxjs';
+import { Observable, Subscription, fromEvent } from 'rxjs';
 
 import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { Memory, MemoryMergeEvent, MemoryScopeMoveInput, MemorySort } from '../../core/models/memory.model';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../core/utils/load-all-pages';
 import { GLOBAL_SCOPE_LABEL, toMemoryCardVm } from './helpers/memory-vm.helpers';
 import {
+  filteredPersonalityIds,
   parseQueryParams,
   serializeFilters,
   normalizeDateRange,
@@ -80,6 +83,10 @@ export class MemoriesListTabComponent implements OnInit {
   readonly threadDialogMemories = signal<Memory[] | null>(null);
   readonly searchDraft = signal('');
   readonly pinUpdatingId = signal<string | null>(null);
+  /** The memory whose inline edit is being saved; its card stays open until the save succeeds. */
+  readonly savingId = signal<string | null>(null);
+  /** Why the last edit, pin, star, archive or delete was refused; cleared when the next one starts. */
+  readonly actionError = signal<string | null>(null);
   readonly focusedId = signal<string | null>(null);
   readonly mergeEvents = signal<MemoryMergeEvent[]>([]);
   readonly mergeEventsLoading = signal(false);
@@ -135,14 +142,16 @@ export class MemoriesListTabComponent implements OnInit {
     }
     return `${n} memor${n === 1 ? 'y' : 'ies'}`;
   });
+  /** The personalities the list is filtered to; the sidebar can pick more than one. */
+  readonly filteredPersonalityIds = computed(() => filteredPersonalityIds(this.filters()));
   /** The create dialog starts where the list is looking: a filtered personality, or the Thread tab. */
   readonly createInitialLevel = computed<MemoryCreateLevel>(() => {
     if (this.isThreadView()) return 'thread';
     return this.createInitialPersonalityId() ? 'personality' : 'global';
   });
   readonly createInitialPersonalityId = computed(() => {
-    const personalityId = this.filters().personalityId;
-    return personalityId && personalityId !== GLOBAL_PERSONALITY_FILTER ? personalityId : null;
+    const ids = this.filteredPersonalityIds();
+    return ids.length === 1 ? ids[0] : null;
   });
   readonly showDesktopFocusRail = computed(() => !!this.focusedMemory() && this.isDesktopFocusLayout());
   readonly showMobileFocusModal = computed(() => !!this.focusedMemory() && !this.isDesktopFocusLayout());
@@ -150,10 +159,10 @@ export class MemoriesListTabComponent implements OnInit {
   ngOnInit(): void {
     this.bindDesktopFocusLayout();
 
-    this.personalityService.listPersonalities(1, 200).subscribe({
-      next: result => {
+    loadAllPages((page, limit) => this.personalityService.listPersonalities(page, limit)).subscribe({
+      next: list => {
         this.personalities.set(
-          (result.results ?? []).map(item => ({
+          list.map(item => ({
             id: item.id,
             label: item.name,
             accent_color: item.accent_color ?? null,
@@ -167,7 +176,8 @@ export class MemoriesListTabComponent implements OnInit {
       },
     });
 
-    this.route.queryParams.subscribe(params => {
+    // The page shell keeps this route alive while its tabs come and go.
+    this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
       const parsed = parseQueryParams(params);
       const page = parsePage(params['page']);
       this.searchDraft.set(parsed.query);
@@ -234,9 +244,13 @@ export class MemoriesListTabComponent implements OnInit {
   onFilterChanged(partial: Partial<MemoryViewFilters>): void {
     const next = { ...this.filters(), ...partial };
     this.view.setFilters(partial);
+    this.writeFiltersToUrl(next);
+  }
+
+  private writeFiltersToUrl(filters: MemoryViewFilters): void {
     void this.router.navigate([], {
       queryParams: {
-        ...serializeFilters(next),
+        ...serializeFilters(filters),
         tab: this.route.snapshot.queryParamMap.get('tab'),
       },
       replaceUrl: true,
@@ -253,8 +267,9 @@ export class MemoriesListTabComponent implements OnInit {
     if (status === 'summaries') {
       this.clearSelection();
       this.clearFocus();
-      this.onFilterChanged({ status, scope: 'all', level: 'all' });
+      this.view.setFilters({ status, scope: 'all', level: 'all' });
       this.view.selectAllAssociations();
+      this.writeFiltersToUrl(this.filters());
       return;
     }
     this.onFilterChanged({ status, scope: 'all', level: 'all' });
@@ -389,6 +404,7 @@ export class MemoriesListTabComponent implements OnInit {
 
   confirmDelete(): void {
     const ids = this.deleteTargetIds();
+    this.actionError.set(null);
     const request$ = ids.length === 1 ? this.view.deleteOne(ids[0]) : this.view.deleteSelected();
     request$.subscribe({
       next: () => {
@@ -399,8 +415,9 @@ export class MemoriesListTabComponent implements OnInit {
         }
         this.view.load(this.currentPage());
       },
-      error: () => {
+      error: error => {
         this.deleteModalOpen.set(false);
+        this.reportFailure(error, ids.length === 1 ? 'Could not delete the memory.' : 'Could not delete the memories.');
       },
     });
   }
@@ -424,9 +441,18 @@ export class MemoriesListTabComponent implements OnInit {
   }
 
   onInlineSaveMemory(event: { id: string; content: string }): void {
+    this.actionError.set(null);
+    this.savingId.set(event.id);
     this.memoryService.patchMemory(event.id, { content: event.content }).subscribe({
-      next: () => this.view.load(this.currentPage()),
-      error: () => this.view.load(this.currentPage()),
+      next: () => {
+        this.savingId.set(null);
+        this.view.load(this.currentPage());
+      },
+      // No reload here: it would replace the card, and the text still in its editor.
+      error: error => {
+        this.savingId.set(null);
+        this.reportFailure(error, 'Could not save the memory. Your text is still in the editor.');
+      },
     });
   }
 
@@ -435,40 +461,49 @@ export class MemoriesListTabComponent implements OnInit {
   }
 
   onMemoryPinChange(event: { id: string; pinnedPersonalityId: string | null }): void {
+    this.actionError.set(null);
     this.pinUpdatingId.set(event.id);
     this.memoryService.updateMemoryPin(event.id, event.pinnedPersonalityId).subscribe({
       next: () => {
         this.pinUpdatingId.set(null);
         this.view.load(this.currentPage());
       },
-      error: () => {
+      error: error => {
         this.pinUpdatingId.set(null);
+        this.reportFailure(error, 'Could not pin the memory.');
         this.view.load(this.currentPage());
       },
     });
   }
 
   onToggleStar(event: { id: string; starred: boolean }): void {
-    this.view.patchOne(event.id, { starred: event.starred }).subscribe({
+    this.patchAndReload(this.view.patchOne(event.id, { starred: event.starred }), 'Could not change the star.');
+  }
+
+  /** Runs a change and reloads the list whatever came of it, saying so when it was refused. */
+  private patchAndReload(request$: Observable<void>, failure: string): void {
+    this.actionError.set(null);
+    request$.subscribe({
       next: () => this.view.load(this.currentPage()),
-      error: () => this.view.load(this.currentPage()),
+      error: error => {
+        this.reportFailure(error, failure);
+        this.view.load(this.currentPage());
+      },
     });
+  }
+
+  private reportFailure(error: unknown, fallback: string): void {
+    this.actionError.set(apiErrorMessage(error, fallback));
   }
 
   onArchiveOne(memoryId: string): void {
     const nextStatus = this.isArchivedView() ? 'active' : 'inactive';
-    this.view.patchOne(memoryId, { status: nextStatus }).subscribe({
-      next: () => this.view.load(this.currentPage()),
-      error: () => this.view.load(this.currentPage()),
-    });
+    this.patchAndReload(this.view.patchOne(memoryId, { status: nextStatus }), 'Could not archive or unarchive the memory.');
   }
 
   onArchiveSelected(): void {
     const nextStatus = this.isArchivedView() ? 'active' : 'inactive';
-    this.view.patchSelected({ status: nextStatus }).subscribe({
-      next: () => this.view.load(this.currentPage()),
-      error: () => this.view.load(this.currentPage()),
-    });
+    this.patchAndReload(this.view.patchSelected({ status: nextStatus }), 'Could not archive or unarchive the memories.');
   }
 
   /**

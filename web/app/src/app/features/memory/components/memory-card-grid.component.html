@@ -19,6 +19,7 @@
         [isArchivedView]="isArchivedView()"
         [readOnly]="readOnly() || memory.level === 'summary'"
         [pinUpdating]="pinUpdatingId() === memory.id"
+        [saving]="savingId() === memory.id"
         (toggleSelect)="toggleSelect.emit($event)"
         (focus)="focus.emit($event)"
         (save)="save.emit($event)"

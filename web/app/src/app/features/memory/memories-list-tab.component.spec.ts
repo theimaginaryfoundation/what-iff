@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection, signal, computed } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Params, Router } from '@angular/router';
@@ -16,6 +17,7 @@ import {
   MemoryViewFilters,
   normalizeDateRange,
 } from './helpers/memory-filter.helpers';
+import { MemoryCardComponent } from './components/memory-card.component';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 
 const SAMPLE_MEMORY: Memory = {
@@ -376,6 +378,40 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
 });
 
 describe('MemoriesListTabComponent filters wiring', () => {
+  it('stops reading the URL once its tab is closed', async () => {
+    const params = new Subject<Params>();
+    const { fixture, view } = await createComponent({ queryParams: params });
+    fixture.destroy();
+    params.next({ query: 'coffee' });
+    expect(view.applyFilters).not.toHaveBeenCalled();
+  });
+
+  it('leaves the personality out of the URL on Summaries, which lists every thread', async () => {
+    const view = makeViewService({ filters: { personalityId: PERSONALITY_A.id } });
+    view.selectAllAssociations.mockImplementation(() => view.setFilters({ personalityId: '' }));
+    const { component, router } = await createComponent({ view });
+    component.setStatusFilter('summaries');
+    expect(router.navigate).toHaveBeenLastCalledWith([], {
+      queryParams: expect.not.objectContaining({ personality_id: PERSONALITY_A.id }),
+      replaceUrl: true,
+    });
+  });
+
+  it('shows the personality a link names once the list of them has loaded', async () => {
+    const view = makeViewService({ filters: { personalityId: PERSONALITY_B.id } });
+    const { fixture } = await createComponent({ view, personalities: [PERSONALITY_A, PERSONALITY_B] });
+    const select = (fixture.nativeElement as HTMLElement).querySelector('.memories-list__filters select') as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toContain(PERSONALITY_B.name);
+  });
+
+  it('shows how many personalities the sidebar picked, and starts a new memory on none of them', async () => {
+    const view = makeViewService({ filters: { personalityId: `${PERSONALITY_A.id},${PERSONALITY_B.id}` } });
+    const { component, fixture } = await createComponent({ view, personalities: [PERSONALITY_A, PERSONALITY_B] });
+    const select = (fixture.nativeElement as HTMLElement).querySelector('.memories-list__filters select') as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toContain('2 personalities');
+    expect(component.createInitialPersonalityId()).toBeNull();
+  });
+
   it('trims the search query and applies it as a filter, merging into the current URL, on Enter', async () => {
     const { fixture, view, router } = await createComponent();
     const host = fixture.nativeElement as HTMLElement;
@@ -1076,22 +1112,66 @@ describe('MemoriesListTabComponent per-card single actions', () => {
     expect(view.deleteSelected).not.toHaveBeenCalled();
   });
 
-  it('reloads the list on both inline-save success and failure', async () => {
+  it('reloads the list after an inline save, and keeps the typed text with the reason when it is refused', async () => {
     const patchMemory = vi
       .fn()
       .mockReturnValueOnce(of(SAMPLE_MEMORY))
-      .mockReturnValueOnce(throwError(() => new Error('fail')));
+      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'That memory is too long' } })));
     const memoryService = makeMemoryService({ patchMemory });
     const view = makeViewService({ currentPage: 2 });
-    const { component } = await createComponent({ view, memoryService });
+    const { component, fixture } = await createComponent({ view, memoryService });
+    const host = fixture.nativeElement as HTMLElement;
 
     component.onInlineSaveMemory({ id: 'm-1', content: 'Updated' });
     expect(patchMemory).toHaveBeenCalledWith('m-1', { content: 'Updated' });
     expect(view.load).toHaveBeenCalledWith(2);
 
     view.load.mockClear();
-    component.onInlineSaveMemory({ id: 'm-1', content: 'Updated again' });
-    expect(view.load).toHaveBeenCalledWith(2);
+    const card = fixture.debugElement.query(d => d.componentInstance instanceof MemoryCardComponent)
+      .componentInstance as MemoryCardComponent;
+    card.startEdit();
+    card.draft.set('Updated again');
+    fixture.detectChanges();
+    host.querySelector<HTMLButtonElement>('.memory-card__save')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(patchMemory).toHaveBeenLastCalledWith('m-1', { content: 'Updated again' });
+    // Reloading would replace the card and the text in it.
+    expect(view.load).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLTextAreaElement>('.memory-card__textarea')?.value).toBe('Updated again');
+    expect(host.querySelector('.memories-list__action-error')?.textContent).toContain('That memory is too long');
+  });
+
+  it('says why a pin, star, archive or delete was refused, until the next change', async () => {
+    const refused = (message: string) => throwError(() => new HttpErrorResponse({ status: 409, error: { message } }));
+    const view = makeViewService({ selectedIds: ['m-1'] });
+    const memoryService = makeMemoryService({ updateMemoryPin: vi.fn().mockReturnValue(refused('no pin')) });
+    const { component, fixture } = await createComponent({ view, memoryService });
+    const alert = () => {
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).querySelector('.memories-list__action-error')?.textContent;
+    };
+
+    component.onMemoryPinChange({ id: 'm-1', pinnedPersonalityId: 'persona-1' });
+    expect(alert()).toBe('no pin');
+    view.patchOne.mockReturnValueOnce(refused('no star'));
+    component.onToggleStar({ id: 'm-1', starred: true });
+    expect(alert()).toBe('no star');
+    view.patchOne.mockReturnValueOnce(refused('no archive'));
+    component.onArchiveOne('m-1');
+    expect(alert()).toBe('no archive');
+    view.patchSelected.mockReturnValueOnce(refused('no bulk archive'));
+    component.onArchiveSelected();
+    expect(alert()).toBe('no bulk archive');
+    view.deleteOne.mockReturnValueOnce(refused('no delete'));
+    component.onDeleteSingle('m-1');
+    component.confirmDelete();
+    expect(alert()).toBe('no delete');
+
+    view.patchOne.mockReturnValueOnce(of(void 0));
+    component.onToggleStar({ id: 'm-1', starred: true });
+    expect(alert()).toBeUndefined();
   });
 
   it('navigates to the memory detail route on focus-panel edit', async () => {
