@@ -1190,7 +1190,6 @@ ${text}`
     const trimmed = nextValue.trim();
     if (!trimmed || trimmed === thread.name) return;
     this.session.setThreadName(trimmed);
-    void this.threadList.refresh();
   }
 
   cancelThreadRename(): void {
