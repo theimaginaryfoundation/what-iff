@@ -26,6 +26,7 @@ type fakeProvider struct {
 	runtimeErr     error
 	created        *models.MCPServer
 	updated        *models.MCPServer
+	tokenUpdate    models.MCPServerAuthTokenUpdate
 	secretUpdate   models.MCPOAuthSecretUpdate
 	page, pageSize int
 }
@@ -54,8 +55,8 @@ func (f *fakeProvider) ListMCPServers(_ context.Context, _ uuid.UUID, page, page
 	f.page, f.pageSize = page, pageSize
 	return &models.PaginatedResponse{Results: []any{}}, nil
 }
-func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, _ models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
-	f.updated, f.secretUpdate = &server, secret
+func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, token models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
+	f.updated, f.tokenUpdate, f.secretUpdate = &server, token, secret
 	return &server, nil
 }
 func (f *fakeProvider) UpdateMCPServerRuntimeState(_ context.Context, userID, mcpServerID uuid.UUID, status, reason string, toolCount int, checkedAt, healthyAt *time.Time) error {
@@ -221,34 +222,49 @@ func TestTestMCPServerConnection_Success(t *testing.T) {
 	require.Equal(t, 3, resp.ToolCount)
 }
 
-func TestTestMCPServerConnection_UsesStoredTokenWhenAuthOmitted(t *testing.T) {
+func TestTestMCPServerConnection_SavedTokenIsForTheSavedAddress(t *testing.T) {
 	t.Parallel()
 
 	connectorID := uuid.New()
-	prober := &fakeProber{toolCount: 2}
 	provider := &fakeProvider{
 		getFn: func(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.MCPServer, error) {
 			require.Equal(t, connectorID, id)
-			return &models.MCPServer{
-				ID:        connectorID,
-				ServerURL: "https://saved.example/mcp",
-				AuthToken: "saved-token",
-			}, nil
+			return &models.MCPServer{ID: connectorID, ServerURL: "https://8.8.4.4/mcp", AuthToken: "saved-token"}, nil
 		},
 	}
+	for _, tc := range []struct {
+		name, serverURL, authentication string
+		// token is what reaches the server; tested is whether anything does.
+		token  string
+		tested bool
+	}{
+		{"the saved address, no token sent", "https://8.8.4.4/mcp", "", "saved-token", true},
+		{"the saved address, written differently", "HTTPS://8.8.4.4/mcp/", "", "saved-token", true},
+		{"another address, no token sent", "https://8.8.8.8/mcp", "", "", false},
+		{"another path, no token sent", "https://8.8.4.4/other", "", "", false},
+		{"another port, no token sent", "https://8.8.4.4:8443/mcp", "", "", false},
+		{"another address with its own token", "https://8.8.8.8/mcp", `,"authentication":"new-token"`, "new-token", true},
+		{"another address without a token", "https://8.8.8.8/mcp", `,"authentication":null`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prober := &fakeProber{toolCount: 2}
+			rr := httptest.NewRecorder()
+			newRouter(provider, prober).ServeHTTP(rr, newAuthedRequest(t, http.MethodPost, "/mcp-servers/test-connection",
+				[]byte(`{"server_url":"`+tc.serverURL+`","connector_id":"`+connectorID.String()+`"`+tc.authentication+`}`)))
 
-	router := newRouter(provider, prober)
-	req := newAuthedRequest(t, http.MethodPost, "/mcp-servers/test-connection", []byte(`{
-		"server_url":"https://8.8.8.8/mcp",
-		"connector_id":"`+connectorID.String()+`"
-	}`))
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, req)
-
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.NotNil(t, prober.last)
-	require.Equal(t, "saved-token", prober.last.AuthToken)
-	require.Equal(t, "https://8.8.8.8/mcp", prober.last.ServerURL)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			var resp testMCPServerConnectionResponse
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+			require.Equal(t, tc.tested, resp.Pass)
+			if !tc.tested {
+				require.Zero(t, prober.calls)
+				require.Contains(t, resp.Message, "Enter its token again")
+				return
+			}
+			require.Equal(t, tc.token, prober.last.AuthToken)
+			require.Equal(t, tc.serverURL, prober.last.ServerURL)
+		})
+	}
 }
 
 func TestTestMCPServerConnection_ExplicitNullAuthClearsSavedToken(t *testing.T) {

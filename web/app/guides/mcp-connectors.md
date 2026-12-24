@@ -66,6 +66,7 @@ A couple of things worth knowing:
 
 - <a id="custom-headers"></a>**A service that wants its key somewhere else,** such as an `X-API-Key` header, needs a custom header. Open **Advanced**, select **+ Add header** under **Custom headers**, and enter the header's name and value. You can add up to 10. Values are encrypted and never shown again. A few headers WhatIff sets itself, including `Authorization`, can't be added here.
 - When you edit a connector later, the token field starts out empty so your saved token stays private. Leave it empty to keep the token you have, type a new one to replace it, or select the trash icon to remove it when you save.
+- **Moving a connector to a new URL?** Enter its token again, and any custom header values. WhatIff only sends a saved token to the address you saved it for, so it asks rather than passing your old key to a new server.
 
 ## <a id="oauth"></a>2b. Sign In with OAuth
 
@@ -137,7 +138,7 @@ For a token connector, select **Test** before or after saving. WhatIff reaches o
 - **Connection successful. Tools discovered: 12.** You're all set, and that's how many tools the server offers.
 - **Connection failed.** followed by the reason. The table below covers the usual suspects.
 
-Because Test uses whatever's in the form, it's a handy way to try a URL or token before you commit to it. When you're editing a saved connector, an empty token field tests with the saved token. A successful test of the saved settings also resets the connector's status to **active**. A test of changes you haven't saved yet leaves the status alone.
+Because Test uses whatever's in the form, it's a handy way to try a URL or token before you commit to it. When you're editing a saved connector, an empty token field tests with the saved token, as long as the URL is the saved one. A successful test of the saved settings also resets the connector's status to **active**. A test of changes you haven't saved yet leaves the status alone.
 
 For OAuth connectors, first save and select **Authenticate**. WhatIff automatically lists the available tools after sign-in. Once authenticated, you can also edit the saved connector and select **Test** to check it again. If you haven't signed in yet, the button reads **Authenticate to test**. A saved OAuth token can only be tested against the saved server address; save URL changes and authenticate as needed before testing.
 
