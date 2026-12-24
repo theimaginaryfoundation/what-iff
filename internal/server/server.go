@@ -169,46 +169,10 @@ func (s *Server) setupRoutes() {
 		s.logger.Info("sign-ups limited to email domains", zap.Strings("domains", s.config.SignupPolicy.Domains()))
 	}
 
-	// Reconcile account import/export jobs orphaned by a previous restart. They run in detached
-	// in-process workers, so any left non-terminal can never finish; mark them failed instead of
-	// leaving them "processing" forever (a client that resumes progress would otherwise poll them
-	// indefinitely). The 1h staleness bound is well past the 30m import timeout, so a live import on
-	// another instance (whose progress writes keep updated_at fresh) is never clobbered. A files
-	// export runs longer but refreshes its job at least every 5 minutes, queued or building.
-	if n, rerr := dataStore.FailInterruptedJobs(context.Background(),
-		[]string{models.JobTypeAccountImport, models.JobTypeAccountExport, models.JobTypeAccountFilesExport},
-		time.Now().Add(-time.Hour),
-		"Interrupted by a server restart"); rerr != nil {
-		s.logger.Warn("startup: failed to reconcile interrupted import/export jobs", zap.Error(rerr))
-	} else if n > 0 {
-		s.logger.Info("startup: marked interrupted import/export jobs failed", zap.Int("count", n))
-	}
-
-	// Same for chat turns. A chat_message job whose worker died with the previous process stays
-	// non-terminal forever, and a client returning to its thread resumes it — a permanently stuck
-	// "thinking" reply. No chat turn runs anywhere near 30 minutes, so the bound leaves turns in
-	// flight on another instance alone. They are marked failed (not cancelled) so the thread shows
-	// the turn's failure banner instead of silently dropping it. agent_job_run turns (webhook
-	// background, scheduled runs) are reaped the same way so none is left non-terminal forever.
-	// An Advanced run (ADR 0x026) can run for hours, but it writes its job (draft, progress) at
-	// every step and tool call, so a live one stays fresh; one that died keeps its work: its draft
-	// is finalized into a partial reply first.
-	if n, rerr := dataStore.FailInterruptedAdvancedJobs(context.Background(),
-		[]string{agent.JobTypeChatMessage, agent.JobTypeAgentJobRun},
-		time.Now().Add(-30*time.Minute),
-		"Interrupted by a server restart"); rerr != nil {
-		s.logger.Warn("startup: failed to finalize interrupted Advanced runs", zap.Error(rerr))
-	} else if n > 0 {
-		s.logger.Info("startup: saved interrupted Advanced runs as partial replies", zap.Int("count", n))
-	}
-	if n, rerr := dataStore.FailInterruptedJobs(context.Background(),
-		[]string{agent.JobTypeChatMessage, agent.JobTypeAgentJobRun},
-		time.Now().Add(-30*time.Minute),
-		"Interrupted by a server restart"); rerr != nil {
-		s.logger.Warn("startup: failed to reconcile interrupted chat jobs", zap.Error(rerr))
-	} else if n > 0 {
-		s.logger.Info("startup: marked interrupted chat jobs failed", zap.Int("count", n))
-	}
+	// End the jobs whose worker died, now and for as long as the server runs: one cut off by this
+	// restart was written moments ago, so it only passes for abandoned some minutes from now.
+	reconcileInterruptedJobs(context.Background(), dataStore, s.logger)
+	go watchInterruptedJobs(s.lifecycleCtx, dataStore, s.logger, interruptedJobsEvery)
 
 	// Job backlog gauges (unfinished jobs by type/status and the oldest one's age), sampled at
 	// each metrics export after the reconcile above so orphans don't show as backlog.

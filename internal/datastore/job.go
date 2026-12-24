@@ -487,15 +487,15 @@ func (d *Datastore) UpdateJobStatus(ctx context.Context, userID, id uuid.UUID, s
 }
 
 // FailInterruptedJobs marks non-terminal (pending/processing) jobs of the given types, not updated
-// since olderThan, as failed. It is meant to run once at startup: these jobs run in detached
-// in-process workers, so one left non-terminal after a restart is orphaned — its worker died with the
-// previous process — and would otherwise stay "processing" forever (and be re-polled by a client that
-// resumes progress).
+// since olderThan, as failed. The server runs it at startup and every minute after: these jobs run in
+// detached in-process workers, so one left non-terminal after a restart is orphaned — its worker died
+// with the previous process — and would otherwise stay "processing" forever (and be re-polled by a
+// client that resumes progress).
 //
 // The olderThan (staleness) bound keeps this safe when more than one API instance runs: an import
 // that is genuinely in flight on another instance refreshes updated_at as it writes progress, so it
 // stays newer than olderThan and is never clobbered. Callers should pass a threshold comfortably past
-// the longest job timeout. Returns the number of jobs reconciled.
+// the longest a live job goes without a write. Returns the number of jobs reconciled.
 func (d *Datastore) FailInterruptedJobs(ctx context.Context, jobTypes []string, olderThan time.Time, message string) (int, error) {
 	if d == nil || d.dbClient == nil || len(jobTypes) == 0 {
 		return 0, nil
@@ -1045,8 +1045,23 @@ func (d *Datastore) DeleteJob(ctx context.Context, userID, id uuid.UUID) error {
 	return nil
 }
 
-// FindActivePersonalityMediaJob returns the newest non-terminal personality
-// background job for the user, if any.
+// PersonalityMediaJobStaleAfter is how long an unfinished personality background job may go without
+// a write before its worker is taken as dead. Its worker sends the same heartbeat as a chat turn's
+// (TouchJob), so the bound is the same: four missed heartbeats.
+const PersonalityMediaJobStaleAfter = TurnJobStaleAfter
+
+// livePersonalityJob matches a personality background job whose worker is still running: not
+// finished, and written within PersonalityMediaJobStaleAfter. A server that stops takes its workers
+// with it, so without the time bound a job it left behind would count as running forever.
+func livePersonalityJob() predicate.Job {
+	return job.And(
+		job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+		job.UpdatedAtGTE(time.Now().Add(-PersonalityMediaJobStaleAfter)),
+	)
+}
+
+// FindActivePersonalityMediaJob returns the user's newest running personality
+// background job, if any.
 func (d *Datastore) FindActivePersonalityMediaJob(ctx context.Context, userID uuid.UUID) (*models.Job, error) {
 	j, err := d.dbClient.Job.Query().
 		Where(
@@ -1056,7 +1071,7 @@ func (d *Datastore) FindActivePersonalityMediaJob(ctx context.Context, userID uu
 				"personality_portrait",
 				"personality_generation",
 			),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			livePersonalityJob(),
 		).
 		Order(job.ByCreatedAt(sql.OrderDesc())).
 		WithOwner().
@@ -1426,7 +1441,7 @@ func (d *Datastore) JobStatus(ctx context.Context, userID, jobID uuid.UUID) (mod
 	return models.JobStatus(st), nil
 }
 
-// FindActivePersonalityGenerationJob returns the newest non-terminal personality_generation
+// FindActivePersonalityGenerationJob returns the newest running personality_generation
 // job for the given flow and user, if any.
 func (d *Datastore) FindActivePersonalityGenerationJob(ctx context.Context, userID, flowID uuid.UUID) (*models.Job, error) {
 	ref := flowID.String()
@@ -1435,11 +1450,12 @@ func (d *Datastore) FindActivePersonalityGenerationJob(ctx context.Context, user
 			job.HasOwnerWith(user.ID(userID)),
 			job.JobTypeEQ("personality_generation"),
 			job.ReferenceEQ(ref),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			livePersonalityJob(),
 		).
 		Order(job.ByCreatedAt(sql.OrderDesc())).
 		WithOwner().
-		Only(ctx)
+		// First, not Only: more than one running job must not turn the lookup into an error.
+		First(ctx)
 	if ent.IsNotFound(err) {
 		return nil, nil
 	}

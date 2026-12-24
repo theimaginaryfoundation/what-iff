@@ -205,7 +205,7 @@ A write that links a row to an id from a request checks first that the id is the
 - **Job metrics:** `CreateJob` counts `whatiff.jobs.enqueued` by `job_type`.
   Status writers (`UpdateJob`, `UpdateJobStatus`, `SetJobResult`, the partial-response finalizers and `MarkChatJobCancelled`) record `whatiff.job.age_at_status` (time since creation) by `job_type` and `status`, only when the status actually changes, so a repeated write of the same status never counts twice.
   To tell, the writers read the prior status in place of the old existence check (no extra round trip); `MarkChatJobCancelled` does one extra `created_at` read only when it cancelled something.
-  The startup bulk `FailInterruptedJobs` is not recorded.
+  The bulk `FailInterruptedJobs` is not recorded.
 - **Job backlog gauges:** `job_backlog.go`'s `JobBacklog` groups unfinished jobs by type and status (one grouped count on the indexed `status` column, plus one oldest-row read per group), and `RegisterJobBacklogGauges` samples it into `whatiff.jobs.backlog` and `whatiff.jobs.oldest_age` once per metrics export.
   Every API instance reports the same database-wide values, so dashboards take the max across instances, not the sum.
 - **Scheduler lock:** `scheduler_lock.go` supports single active scheduler instance in multi-replica deployments (see `internal/server` config flags).
@@ -238,9 +238,10 @@ A write that links a row to an id from a request checks first that the id is the
   `job_test.go` (`TestFindActiveTurnJobForChat`, `TestFindActiveTurnJobForChat_StaleRepliedTurnsAgeOut`, `TestFindActiveTurnJobForChat_SkipsStaleGeneratingTurn`) covers a scheduled run ahead of a queued user turn, the post-inference fallback, stale post-inference turns, a stale generating turn ahead of a live one, other threads and other users.
   They cover every turn job type (`turnJobTypes`: `chat_message` and `agent_job_run`, whose reference is the chat id or a user message id).
   `MarkChatJobCancelled` only moves a non-terminal turn job to cancelled (clearing both drafts); a terminal job is left alone.
-  `FailInterruptedJobs` also runs for `chat_message` and `agent_job_run` at startup (30m staleness bound), so a turn orphaned by a restart is failed instead of resumed forever.
+  `FailInterruptedJobs` also runs for `chat_message` and `agent_job_run` (30m staleness bound), so a turn orphaned by a crash is failed instead of resumed forever.
+- **Running personality jobs:** `FindActivePersonalityMediaJob`, `FindActivePersonalityGenerationJob` and `ResetFlow` count a job as running only while it is unfinished and written within `PersonalityMediaJobStaleAfter` (2m, `livePersonalityJob`), so one whose server stopped does not hold the user's slot.
 - **Per-chat turn order:** `ListPendingTurnJobsForChat` lists a chat's pending and processing turn jobs, oldest first, leaving out the asking job; the agent's turn gate polls it (read-only, no lock).
-  The cutoff is the gate's stale bound: crash orphans past `inference_complete` are never reaped at startup, and without it they could fill the row limit and hide a live turn.
+  The cutoff is the gate's stale bound: crash orphans past `inference_complete` are never reaped, and without it they could fill the row limit and hide a live turn.
   It filters on the status index (`StatusIn`), the owner foreign key column directly, and selects only the gate's fields, so the common case (no other live turn for the user) is one cheap query; the chat-message lookup runs only for message-keyed candidates.
   `TouchJob` is the turn heartbeat (refreshes `updated_at`).
   `FinishTurnJobIfActive` finishes a turn job its worker left non-terminal, deciding from the row (complete when the caller saw its reply, the row has a `result_id`, or its status is past `inference_complete`; failed otherwise) with writes conditional on the job still being non-terminal, so it never overwrites a status another instance wrote.

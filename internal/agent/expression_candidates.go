@@ -285,8 +285,14 @@ func (a *Agent) generateExpressionCandidates(ctx context.Context, userID, person
 	return out, nil
 }
 
+// expressionCandidateCleanupTimeout bounds deleting a failed run's candidates.
+const expressionCandidateCleanupTimeout = time.Minute
+
 // deleteExpressionCandidates best-effort removes uploaded candidate images (stored objects + row).
+// It runs on past ctx's deadline: the run may have failed because its time ran out.
 func (a *Agent) deleteExpressionCandidates(ctx context.Context, userID uuid.UUID, candidates []ExpressionCandidate) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), expressionCandidateCleanupTimeout)
+	defer cancel()
 	ids := make([]uuid.UUID, 0, len(candidates))
 	for _, c := range candidates {
 		ids = append(ids, c.ImageID)

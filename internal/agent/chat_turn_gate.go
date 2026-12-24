@@ -36,7 +36,7 @@ import (
 //
 // Every live turn heartbeats its job row (chatTurnHeartbeatInterval), queued or running, so a job
 // whose worker died stops blocking after chatTurnStaleAfter. On shutdown the process finishes its
-// in-flight turn jobs (FailInFlightTurns); the startup reaper and Stop clean up the rest. A turn
+// in-flight turn jobs (FailInFlightTurns); the reaper and Stop clean up the rest. A turn
 // that waits longer than chatTurnWaitTimeout fails with ErrChatTurnWaitTimeout rather than run
 // concurrently.
 
@@ -230,7 +230,7 @@ func (a *Agent) awaitChatTurn(ctx context.Context, job *models.Job, chatID uuid.
 func (g *chatTurnGate) acquire(ctx context.Context, job *models.Job, chatID uuid.UUID, recordWait func(time.Duration)) (func(), error) {
 	g.tracker.add(job.ID, job.UserID, chatID)
 	hbCtx, stopHeartbeat := context.WithCancel(context.WithoutCancel(ctx))
-	go g.heartbeat(hbCtx, job)
+	go heartbeatJob(hbCtx, g.store, g.logger, g.heartbeatInterval, job)
 	release := func() {
 		stopHeartbeat()
 		g.tracker.remove(job.ID)
@@ -255,20 +255,26 @@ func (g *chatTurnGate) acquire(ctx context.Context, job *models.Job, chatID uuid
 	return release, nil
 }
 
-// heartbeat refreshes the job's updated_at until ctx ends, so other instances see a live turn.
-func (g *chatTurnGate) heartbeat(ctx context.Context, job *models.Job) {
-	if g.heartbeatInterval <= 0 {
+// jobToucher refreshes a job's updated_at.
+type jobToucher interface {
+	TouchJob(ctx context.Context, userID, id uuid.UUID) error
+}
+
+// heartbeatJob refreshes the job's updated_at until ctx ends, so any instance can tell a job that
+// is being worked on from one whose worker died.
+func heartbeatJob(ctx context.Context, store jobToucher, logger *zap.Logger, every time.Duration, job *models.Job) {
+	if every <= 0 {
 		return
 	}
-	ticker := time.NewTicker(g.heartbeatInterval)
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := g.store.TouchJob(ctx, job.UserID, job.ID); err != nil && ctx.Err() == nil {
-				g.logger.Warn("chat turn heartbeat failed", zap.String("job_id", job.ID.String()), zap.Error(err))
+			if err := store.TouchJob(ctx, job.UserID, job.ID); err != nil && ctx.Err() == nil {
+				logger.Warn("job heartbeat failed", zap.String("job_id", job.ID.String()), zap.Error(err))
 			}
 		}
 	}
@@ -288,7 +294,7 @@ func (a *Agent) noteTurnJobStatus(job *models.Job) {
 
 // awaitUserChatTurn is awaitChatTurn for handleUserMessage, which owns its job's status. Its
 // release also makes sure the job is terminal: a job the worker left non-terminal (a failed final
-// status write) is otherwise left for Stop or the startup reaper.
+// status write) is otherwise left for Stop or the reaper.
 func (a *Agent) awaitUserChatTurn(ctx context.Context, job *models.Job, chatID uuid.UUID) (func(), error) {
 	wake, err := a.awaitChatTurn(ctx, job, chatID)
 	if err != nil {

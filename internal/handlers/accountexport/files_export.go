@@ -34,7 +34,7 @@ const (
 	// tasks are small, and big file loads have taken them down before. Others wait their turn.
 	maxConcurrentFilesExports = 1
 	// filesExportHeartbeat is how often a waiting or running export refreshes its job row. The
-	// startup reaper (FailInterruptedJobs) fails jobs not updated for an hour, so a live export on
+	// reaper (FailInterruptedJobs) fails jobs not updated for an hour, so a live export on
 	// another instance must stay fresher than that.
 	filesExportHeartbeat = 5 * time.Minute
 	// filesExportTick is how often a running build checks whether its heartbeat is due.
@@ -277,7 +277,7 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 	stamp := time.Now().UTC()
 	// Progress is written from onProgress (after each file, throttled) and by the heartbeat below,
 	// which rewrites the latest progress when nothing else has for filesExportHeartbeat. A single
-	// large or slow object can take longer than that to copy, and the startup reaper fails jobs
+	// large or slow object can take longer than that to copy, and the reaper fails jobs
 	// not updated for an hour. progressMu covers both writers, so an older snapshot never lands
 	// after a newer one.
 	var (

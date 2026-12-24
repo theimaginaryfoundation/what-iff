@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -13,7 +14,17 @@ import (
 	"go.uber.org/zap"
 )
 
-// runPersonalityMediaJob executes work in the background with standard status transitions.
+// personalityMediaJobTimeout bounds one personality background job. It leaves room for a likeness
+// call and an image call that each run to the default provider call timeout (10 minutes).
+const personalityMediaJobTimeout = 20 * time.Minute
+
+// personalityMediaJobHeartbeat is how often a running job refreshes its row. The slot lookup skips
+// jobs without a write for datastore.PersonalityMediaJobStaleAfter. A var so tests can shorten it.
+var personalityMediaJobHeartbeat = chatTurnHeartbeatInterval
+
+// runPersonalityMediaJob executes work in the background with standard status transitions. work's
+// context ends after personalityMediaJobTimeout; the status writes around it are not bound by it, so
+// a run that times out is still recorded as failed.
 func (a *Agent) runPersonalityMediaJob(
 	parentCtx context.Context,
 	job *models.Job,
@@ -73,7 +84,11 @@ func (a *Agent) runPersonalityMediaJob(
 		return
 	}
 
-	resultID, err := work(runCtx)
+	workCtx, endWork := context.WithTimeout(runCtx, personalityMediaJobTimeout)
+	defer endWork()
+	go heartbeatJob(workCtx, a.ds, a.logger, personalityMediaJobHeartbeat, job)
+	resultID, err := work(workCtx)
+	endWork()
 	if err != nil {
 		if _, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, providerkeys.FailureText(err)); failErr != nil {
 			a.logger.Error("personality media job: failed to mark failed",

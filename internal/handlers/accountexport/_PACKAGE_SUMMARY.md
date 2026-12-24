@@ -62,7 +62,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   One files export per user at a time (409, checked in-process and against non-terminal jobs), one per hour (429), and one build per API task (`maxConcurrentFilesExports`); the rest wait in the `queued` phase.
   A run is bounded by `filesExportJobTimeout` (3 h, including the wait) and the server's lifecycle context.
   Any failure, panic, timeout or shutdown marks the job failed, audits `files_failed` and deletes the parts already uploaded.
-  The job refreshes its row at least every 5 minutes while waiting or building, so the startup reaper's one-hour staleness bound never fails a live export on another instance.
+  The job refreshes its row at least every 5 minutes while waiting or building, so the reaper's one-hour staleness bound never fails a live export on another instance.
 - **Files export coverage.**
   Every file row is exported once per stored object (reference copies and context-only rows share their original's object), categorised by `exporter.FileExportCategoryOf`; a row whose object is gone is listed as `missing`.
   The last part's summary compares the objects stored under each area of `users/{id}/` with those exported, and lists what is deliberately not included (`exporter.FilesNotIncluded`).
@@ -88,7 +88,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   Summary embeddings are generated in **bounded batches** (not one OpenAI request per conversation) and **capped** at `maxSummariesIndexed`, and the pass stops cleanly on cancellation — so a large restore cannot spend the import window on summary indexing.
   `indexSummaryMemories` takes the embed/upsert as injected dependencies so this is unit-testable.
 - The optional `selection` is **size- and cardinality-bounded** (`maxSelectionBytes`, `maxSelectionIDs`) via `parseImportSelection` before the archive is even validated, so a caller can't force large allocations/UUID parsing up front.
-- Interrupted (server-restart-orphaned) import/export jobs are reconciled to `failed` at startup via `datastore.FailInterruptedJobs` (staleness-bounded so a live job on another instance is never clobbered) — they run in detached in-process workers and would otherwise stay `processing` forever.
+- Interrupted (server-restart-orphaned) import/export jobs are reconciled to `failed` by the server, at startup and every minute after, via `datastore.FailInterruptedJobs` (staleness-bounded so a live job on another instance is never clobbered) — they run in detached in-process workers and would otherwise stay `processing` forever.
 - **Metrics** (through `telemetry.Global()`): exports and imports are tracked as `account_export` / `account_import` jobs (`TrackJob`, with panic and timeout outcomes).
   The wait for an import slot (`acquireImportSlot`, capacity `maxConcurrentAccountImports`) is recorded on `whatiff.job.queue.wait`; it is the only real queue in the API.
   The import timeout (`importJobTimeout`, 30 minutes) starts before that wait and covers it, so an import stuck ahead of a queued one can't hold it forever: a queued import that times out without a slot is failed with a retry message and tracked with a `timeout` outcome.

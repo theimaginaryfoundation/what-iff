@@ -58,6 +58,10 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
   Web search gets its own instrumented client that keeps `websearch.DefaultTimeout`, the file store is wrapped with `storage.Instrument`, and a linked email transport with `email.Instrument` (dependency `ses`); the no-op sender is left unwrapped.
 - **Metering wiring:** `setupRoutes` calls `metering.New(dataStore, logger)` when it is non-nil.
   The private metering implementation registers `metering.New` via `init()` (reading its own configuration from the environment) and is linked by `cmd/api-server`; when omitted (e.g. the open-source build), `metering.New` is nil and `Agent.NewAgent` falls back to `metering.NoopMeter`.
+- **Interrupted jobs (`interrupted_jobs.go`):** imports, exports, chat turns and personality media jobs run in detached goroutines, so a job whose process stops is left unfinished.
+  `reconcileInterruptedJobs` marks those not written for a while as failed, at startup and then every minute.
+  The bound per group (1 hour for imports and exports, 30 minutes for turns, 2 minutes for personality media jobs) is longer than a live job of that group goes without a write, because another instance may be running it.
+  A pass at startup alone would miss the jobs that restart cut off, which were written moments before.
 - **Scheduler:** `EnableAgentJobsScheduler`, `AgentJobsSchedulerDistributed`, advisory lock key and retry tuning — only one leader should run scheduled jobs in multi-instance deployments.
 - **Route ordering:** Comments in `server.go` document mux precedence (specific paths before `/{id}` patterns).
 - **HTTP metrics:** `otelmux` uses a **noop** `MeterProvider` so it does not emit semconv HTTP histograms (body size ×2 + duration); `metricsMiddleware` alone records `http_server_request_duration` with **`http.route`** = mux path template (normalized) or path regexp, else **`unmatched`** — never the raw URL path (avoids ID-shaped cardinality); **`http.status_class`** is `1xx`–`5xx` or `other`.
@@ -65,6 +69,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 ## Testing
 
 - `config_test.go` — configuration parsing behavior, including explicit-ENV/`LLM_BACKEND` gating cases.
+- `interrupted_jobs_test.go` — every detached job type is covered with its bound, Advanced drafts are saved first, and the passes repeat until the server stops.
 - `server_test.go` — the request metric's route template and status class (`telemetry.HTTPStatusClass`), route normalization / `metricHTTPRoute`.
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
 - `plugin_attachments_test.go` — the ingester end to end over fakes: size limit, chat lookup, save, unsupported type, provider and object-store failures.

@@ -292,7 +292,7 @@ func (d *Datastore) ResetFlow(ctx context.Context, userID, flowID uuid.UUID) (*m
 			job.HasOwnerWith(user.ID(userID)),
 			job.JobTypeEQ("personality_generation"),
 			job.ReferenceEQ(flowID.String()),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			livePersonalityJob(),
 		).
 		Exist(ctx)
 	if err != nil {
