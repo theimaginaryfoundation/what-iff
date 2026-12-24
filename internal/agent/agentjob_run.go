@@ -83,13 +83,15 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 		discardRun = a.logWebhookRun(detachedCtx, userID)
 	}
 
+	// The run owns backgroundJob once it starts (its status writes replace it): read its id first.
+	jobID := backgroundJob.ID
 	runCtx, cancel := context.WithCancel(detachedCtx)
-	a.registerRunningJobCancel(backgroundJob.ID, userID, cancel)
+	a.registerRunningJobCancel(jobID, userID, cancel)
 	// A Stop handled by another API instance reaches the run through the job's status, as for a
 	// user's turn: without the watch it would only mark the row cancelled, and the run's own status
 	// writes would later overwrite that.
-	go a.watchChatJobCancel(runCtx, userID, backgroundJob.ID, cancel)
-	go func(jobID uuid.UUID, runCtx context.Context) {
+	go a.watchChatJobCancel(runCtx, userID, jobID, cancel)
+	go func(runCtx context.Context) {
 		defer cancel()
 		defer a.unregisterRunningJobCancel(jobID)
 		// Registered before the panic guard so it runs after it; a panic keeps the initial outcome.
@@ -196,11 +198,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 		}
 
 		// Phases through inference → expression → compaction are finalized inside HandleAgentJobPrompt.
-	}(backgroundJob.ID, runCtx)
+	}(runCtx)
 
 	return &models.ChatMessageResponse{
-		ID:    backgroundJob.ID,
-		JobID: backgroundJob.ID.String(),
+		ID:    jobID,
+		JobID: jobID.String(),
 		Type:  JobTypeAgentJobRun,
 	}, nil
 }
