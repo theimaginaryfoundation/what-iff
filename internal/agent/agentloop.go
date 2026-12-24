@@ -171,6 +171,7 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 		progress.Started(round, use)
 		results[i], generatedAttachments[i], toolErrs[i] = a.executeToolUseWithRecovery(ctx, chatCtx, use)
 		progress.Finished(results[i])
+		chatCtx.rememberToolRead(use.Name, results[i].Output)
 		// What the tool made is not stored until the reply is; later calls this turn still reach it
 		// (reference_images, find_context fetch: what-iff#547).
 		chatCtx.rememberTurnFiles(generatedAttachments[i])

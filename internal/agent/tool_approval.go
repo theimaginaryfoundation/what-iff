@@ -158,12 +158,16 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 	if err != nil {
 		return "", err
 	}
+	if !pending.preApproved && !canAsk {
+		return "", pending.unavailableErr()
+	}
+	end := approvalEndStopped
+	ended := a.startApprovalWatch(ctx, chatCtx, name, input, pending)
+	defer func() { ended(end) }()
 	if pending.preApproved {
+		end = approvalEndPreApproved
 		a.logger.Info("tool approval skipped: pre-approved", zap.String("tool", name))
 		return pending.execute(ctx, approvalRecord{})
-	}
-	if !canAsk {
-		return "", pending.unavailableErr()
 	}
 	payload := models.AgentPromptPayload{
 		Kind:     models.AgentPromptKindApproval,
@@ -185,6 +189,14 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 		zap.String("prompt_id", out.promptID.String()),
 		zap.String("status", string(out.status)),
 		zap.Bool("approved", approved))
+	switch {
+	case approved:
+		end = approvalEndApproved
+	case out.answered():
+		end = approvalEndDeclined
+	default:
+		end = approvalEndNoAnswer
+	}
 	if !approved {
 		return marshalToolJSON(notApprovedResult(name, pending.notApproved, out))
 	}
