@@ -44,9 +44,9 @@
   A run takes its slot in one step with the check (`ReserveAgentJobRun`, in `handleSchedulerCongestion`) and keeps it for the window, whether it works, fails, is stopped or dies.
   Only a run the plan or credits refused gives it back (`agent.RefusedByPlan`, `discardRun`).
   Deferred and skipped runs are never logged; webhook background runs are logged by the agent and count, but are never held back.
-- **One-off jobs over the run limit:** they are deferred twice, like a job with a long interval.
-  If there is still no room, or the limit cannot be read, the job ends `failed` with the reason in `last_error` (`failSkippedOneOff`): left active, it would run at some later restart, long after its time.
-  A run cut short by a shutdown leaves the job as it is.
+- **One-off jobs over the run limit:** they are deferred twice, like a job with a long interval, also when the limit cannot be read.
+  If there is still no room after that, the job ends `failed` with the reason in `last_error` (`failSkippedOneOff`): left active, it would run at some later restart, long after its time.
+  An instance that stops being the leader before it can defer the run leaves the job active, and the next leader runs it at once.
   A one-off job moved to a later time while a retry waits is left for its new time (`oneOffEarlySlack`).
 - **Edits during a run:** a run works out its next run and status from the job as it started (`AgentJobRunRecord.Job`), and the datastore stores them only while the job still has that schedule.
   So a one-off job moved to tomorrow from inside its own run stays active, and `recordAgentJobRunAttempt` takes a job out of the scheduler only when the stored job is no longer active.

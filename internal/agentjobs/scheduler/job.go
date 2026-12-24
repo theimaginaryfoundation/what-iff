@@ -466,8 +466,8 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 //   - manual run (RunAgentJobNow): skip immediately, whatever the recurrence.
 //
 // A one-off job whose run is skipped has no later run to wait for, so it ends as failed
-// (failSkippedOneOff). A run cut short by a shutdown is not a skip: the job stays as it is and runs
-// when the scheduler is back.
+// (failSkippedOneOff). It is deferred the same way when the limit cannot be read (deferOneOff), and
+// left to the next leader when this instance has stopped being one (skipForSchedulerError).
 //
 // It returns true when the current execution should stop (either deferred or skipped).
 func (m *Manager) handleSchedulerCongestion(
@@ -485,8 +485,8 @@ func (m *Manager) handleSchedulerCongestion(
 		StartedAt:  runAt,
 	}, schedulerMaxExecutionsPerWindow, schedulerExecutionWindow)
 	if err != nil {
-		recordRun(ctx, runOutcomeSkippedCongestion)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			recordRun(ctx, runOutcomeSkippedCongestion)
 			m.logger.Debug("scheduler congestion check cancelled", zap.String("user_id", userID.String()))
 			return uuid.Nil, true
 		}
@@ -494,8 +494,11 @@ func (m *Manager) handleSchedulerCongestion(
 			zap.String("user_id", userID.String()),
 			zap.Error(err),
 		)
-		m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
-		m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedInfraReason)
+		if err := m.deferOneOff(userID, job, opts); err != nil {
+			m.skipForSchedulerError(ctx, userID, chatID, job, runAt, opts, err)
+			return uuid.Nil, true
+		}
+		recordRun(ctx, runOutcomeDeferred)
 		return uuid.Nil, true
 	}
 	if runID != uuid.Nil {
@@ -538,9 +541,7 @@ func (m *Manager) handleSchedulerCongestion(
 				zap.Error(err),
 			)
 			m.logRunLimit(ctx, runLimitSkipped, userID, agentJobID, source, used)
-			recordRun(ctx, runOutcomeSkippedCongestion)
-			m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
-			m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedInfraReason)
+			m.skipForSchedulerError(ctx, userID, chatID, job, runAt, opts, err)
 			return uuid.Nil, true
 		} else {
 			m.logger.Info("deferred agent job execution due to scheduler congestion",
@@ -559,6 +560,30 @@ func (m *Manager) handleSchedulerCongestion(
 	m.passOverSkippedRepeatRun(ctx, job, runAt)
 	m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedLimitReason)
 	return uuid.Nil, true
+}
+
+// errNoRetryLeft is deferOneOff's answer for a run that is not to be tried again.
+var errNoRetryLeft = errors.New("no retry left for this run")
+
+// deferOneOff puts off a scheduled run of a one-off job, with the same retries as a run over the
+// limit. It returns an error when the run has no retry coming.
+func (m *Manager) deferOneOff(userID uuid.UUID, job *models.AgentJob, opts executionOptions) error {
+	if job == nil || opts.manual || job.ScheduleType != models.AgentJobScheduleTypeAt || opts.deferredRetryCount >= schedulerLongRecurrenceRetryLimit {
+		return errNoRetryLeft
+	}
+	return m.scheduleDeferredRetry(job.ID, userID, opts.deferredRetryCount+1, recurrenceBucketLong)
+}
+
+// skipForSchedulerError skips a run that could be neither made nor deferred, says so in its thread
+// and ends a one-off job as failed. The exception is a one-off job whose instance has just stopped
+// being the leader: it is overdue and still active, so the next leader runs it.
+func (m *Manager) skipForSchedulerError(ctx context.Context, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time, opts executionOptions, deferErr error) {
+	recordRun(ctx, runOutcomeSkippedCongestion)
+	if errors.Is(deferErr, ErrSchedulerNotActive) && job != nil && job.ScheduleType == models.AgentJobScheduleTypeAt {
+		return
+	}
+	m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
+	m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedInfraReason)
 }
 
 // failSkippedOneOff ends a one-off job whose scheduled run was skipped, with the reason. Left
