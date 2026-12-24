@@ -25,11 +25,17 @@ export interface SlideWriteContext {
   doc: Document;
   /** Adds (or reuses) an external hyperlink relationship and returns its id. */
   hyperlinkRel(url: string): string;
+  /** Adds (or reuses) the relationship to another slide and returns its id; null when that slide is gone. */
+  slideRel(path: string): string | null;
+  /** What a relationship points to, as the importer reads a link: a web address or a part's path. */
+  linkTarget(relId: string): string | null;
   /** Stores an image and returns the relationship id of the part. */
   imageRel(dataUrl: string): string | null;
   /** The next free `p:cNvPr` id on the slide. */
   nextShapeId(): number;
   warn(feature: string): void;
+  /** Reports something the saved file will not have. */
+  drop(feature: string): void;
 }
 
 // --- node identity ------------------------------------------------------------------------------
@@ -308,6 +314,14 @@ export function patchParagraphs(txBody: Element, paragraphs: Paragraph[], import
   const doc = ctx.doc;
   const oldPs = children(txBody, A, 'p');
   const fallbackRPr = txBody.getElementsByTagNameNS(A, 'rPr')[0] ?? txBody.getElementsByTagNameNS(A, 'endParaRPr')[0] ?? null;
+  // Links as the file has them, by target: a jump to a slide or a tooltip is more than its target.
+  const links = new Map<string, Element>();
+  for (const link of Array.from(txBody.getElementsByTagNameNS(A, 'hlinkClick'))) {
+    const target = ctx.linkTarget(attr(link, R, 'id') ?? '');
+    if (target && !links.has(target)) links.set(target, link);
+  }
+  const actions = () => Array.from(txBody.getElementsByTagNameNS(A, 'hlinkClick')).filter(link => !attr(link, R, 'id')).length;
+  const actionsBefore = actions();
   for (const p of oldPs) txBody.removeChild(p);
   const list = paragraphs.length ? paragraphs : [{ align: 'left' as const, runs: [] }];
   list.forEach((para, i) => {
@@ -326,17 +340,18 @@ export function patchParagraphs(txBody: Element, paragraphs: Paragraph[], import
       pieces.forEach((piece, k) => {
         if (k > 0) {
           const br = p.appendChild(doc.createElementNS(A, 'a:br'));
-          br.appendChild(runProperties(doc, base, run, wasRuns, ctx));
+          br.appendChild(runProperties(doc, base, run, { wasRuns, links }, ctx));
         }
         if (piece === '' && pieces.length > 1) return;
         const r = p.appendChild(doc.createElementNS(A, 'a:r'));
-        r.appendChild(runProperties(doc, base, run, wasRuns, ctx));
+        r.appendChild(runProperties(doc, base, run, { wasRuns, links }, ctx));
         r.appendChild(doc.createElementNS(A, 'a:t')).textContent = xmlSafe(piece);
       });
     });
     if (endRPr) p.appendChild(endRPr.cloneNode(true));
     txBody.appendChild(p);
   });
+  if (actions() < actionsBefore) ctx.drop('Links to the next, previous, first or last slide in edited text');
 }
 
 function paragraphProperties(
@@ -404,26 +419,37 @@ const TOGGLES: { name: string; isOn: (run: Run) => boolean; on: (run: Run) => st
   { name: 'baseline', isOn: run => !!run.baseline, on: run => (run.baseline === 'super' ? '30000' : '-25000'), off: '0' },
 ];
 
+/** The target the model has for a jump to another slide: that slide's part. */
+const SLIDE_PART = /^ppt\/slides\/slide\d+\.xml$/;
+
+/** What a text body held before the edit. */
+interface TextBefore {
+  /** The runs of the template's paragraph, as imported. */
+  wasRuns: Run[];
+  /** The body's `a:hlinkClick` elements, by the target the model has for them. */
+  links: Map<string, Element>;
+}
+
 /**
  * Run properties from a template with the model run's formatting set on top. An absent property is
  * inherited from the placeholder or master, so one that is off says so where the template did or
- * where the paragraph had it on (`wasRuns`, as imported).
+ * where the paragraph had it on.
  */
-function runProperties(doc: Document, template: Element | null, run: Run, wasRuns: Run[], ctx: SlideWriteContext): Element {
+function runProperties(doc: Document, template: Element | null, run: Run, before: TextBefore, ctx: SlideWriteContext): Element {
   const rPr = template ? (template.cloneNode(true) as Element) : doc.createElementNS(A, 'a:rPr');
   if (rPr.localName !== 'rPr') {
     // An endParaRPr template becomes a run's rPr.
     const fresh = doc.createElementNS(A, 'a:rPr');
     for (const a of Array.from(rPr.attributes)) fresh.setAttribute(a.name, a.value);
     for (const k of Array.from(rPr.childNodes)) fresh.appendChild(k.cloneNode(true));
-    return runProperties(doc, fresh, run, wasRuns, ctx);
+    return runProperties(doc, fresh, run, before, ctx);
   }
   if (!rPr.hasAttribute('lang')) rPr.setAttribute('lang', 'en-US');
   rPr.removeAttribute('dirty');
   rPr.removeAttribute('err');
   for (const { name, isOn, on, off } of TOGGLES) {
     if (isOn(run)) rPr.setAttribute(name, on(run));
-    else if (rPr.hasAttribute(name) || wasRuns.some(isOn)) rPr.setAttribute(name, off);
+    else if (rPr.hasAttribute(name) || before.wasRuns.some(isOn)) rPr.setAttribute(name, off);
   }
   setOrRemove(rPr, 'sz', run.fontSize ? Math.round(run.fontSize * 100) : null);
   if (run.color) {
@@ -437,10 +463,19 @@ function runProperties(doc: Document, template: Element | null, run: Run, wasRun
     const latin = rPr.appendChild(doc.createElementNS(A, 'a:latin'));
     latin.setAttribute('typeface', run.fontFace);
   }
-  removeChildren(rPr, ['hlinkClick']);
-  if (run.link) {
-    const link = rPr.appendChild(doc.createElementNS(A, 'a:hlinkClick'));
-    link.setAttributeNS(R, 'r:id', ctx.hyperlinkRel(run.link));
+  const own = child(rPr, A, 'hlinkClick');
+  const ownTarget = own && ctx.linkTarget(attr(own, R, 'id') ?? '');
+  // An action with no target, such as "next slide", is not in the model and stays with the run's other properties.
+  if (run.link ? ownTarget !== run.link : ownTarget) {
+    removeChildren(rPr, ['hlinkClick']);
+    const kept = run.link && before.links.get(run.link);
+    if (kept) rPr.appendChild(kept.cloneNode(true));
+    else if (run.link) {
+      const id = SLIDE_PART.test(run.link) ? ctx.slideRel(run.link) : ctx.hyperlinkRel(run.link);
+      const link = id && rPr.appendChild(doc.createElementNS(A, 'a:hlinkClick'));
+      if (link) link.setAttributeNS(R, 'r:id', id);
+      if (link && SLIDE_PART.test(run.link)) link.setAttribute('action', 'ppaction://hlinksldjump');
+    }
   }
   sortChildren(rPr, R_PR_ORDER);
   return rPr;

@@ -69,7 +69,9 @@ function runHtml(run: Run): string {
   const text = escapeHtml(run.text).replace(/\n/g, '<br>');
   const span = style.length ? `<span style="${style.join(';')}">${text}</span>` : `<span>${text}</span>`;
   const link = safeLinkUrl(run.link);
-  return link ? `<a href="${escapeHtml(link)}">${span}</a>` : span;
+  if (link) return `<a href="${escapeHtml(link)}">${span}</a>`;
+  // A link that is not followed here, such as a jump to another slide, keeps its target for the saved file.
+  return run.link ? `<a data-kept-link="${escapeHtml(run.link)}">${span}</a>` : span;
 }
 
 /**

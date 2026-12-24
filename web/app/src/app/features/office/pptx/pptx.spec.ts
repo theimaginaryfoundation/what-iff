@@ -14,6 +14,7 @@ import {
   updateElement,
   updateSlide,
 } from '../slides/deck-commands';
+import { domToParagraphs, paragraphsToHtml } from '../slides/text-dom';
 import { OoxmlPackage } from '../shared/ooxml';
 import { ChartElement, Deck, ImageElement, Run, ShapeElement, TableElement, blankDeck, emptyTextBody, plainText } from './deck-model';
 import { deckToPptx, normalizePackage } from './pptx-export';
@@ -452,6 +453,52 @@ describe('pptx patch export', () => {
 
     const none = await saveBody(body(run('Plain'), ''), ([a]) => [{ ...a, text: 'Plainer' }]);
     expect(none.xml).toContain(`<a:rPr lang="en-US" sz="1800">`);
+  });
+
+  it('keeps links to other slides when their text is formatted or typed in', async () => {
+    const rel =
+      '<Relationship Id="rId77" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide2.xml"/>';
+    const jump = '<a:hlinkClick r:id="rId77" action="ppaction://hlinksldjump" tooltip="Sales"/>';
+    const next = '<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"/>';
+    const run = (text: string, link = '') => `<a:r><a:rPr lang="en-US">${link}</a:rPr><a:t>${text}</a:t></a:r>`;
+    const body = `<p:txBody><a:bodyPr/><a:lstStyle/><a:p>${run('See ')}${run('sales', jump)}${run(' or ')}</a:p><a:p>${run('next', next)}</a:p></p:txBody>`;
+    const jumps = (xml: string) => xml.match(/<a:hlinkClick [^>]*>/g);
+
+    const formatted = await saveBody(body, runs => runs.map((r, i) => (i < 2 ? { ...r, bold: true } : r)), rel);
+    expect(formatted.before[1].link).toBe('ppt/slides/slide2.xml');
+    expect(jumps(formatted.xml)).toEqual([jump, next]);
+    expect(formatted.rels).not.toContain('hyperlink');
+    expect(formatted.report.dropped).toEqual([]);
+
+    // Typing goes through the canvas: the text as HTML, and back.
+    const typed = await saveBody(
+      body,
+      runs => {
+        const box = document.createElement('div');
+        box.innerHTML = paragraphsToHtml([{ align: 'left', runs }]);
+        box.querySelector('span')!.textContent = 'Look at ';
+        return domToParagraphs(box)[0].runs;
+      },
+      rel,
+    );
+    expect(typed.runs.slice(0, 2)).toMatchObject([{ text: 'Look at ' }, { text: 'sales', link: 'ppt/slides/slide2.xml' }]);
+    expect(jumps(typed.xml)).toEqual([jump, next]);
+
+    // The model cannot tell this link from the text around it, so its loss is reported.
+    const mixed = await saveBody(`<p:txBody><a:bodyPr/><a:lstStyle/><a:p>${run('Go to ')}${run('next', next)}</a:p></p:txBody>`, runs =>
+      runs.map(r => ({ ...r, italic: true })),
+    );
+    expect(mixed.report.dropped.map(d => d.feature)).toEqual(['Links to the next, previous, first or last slide in edited text']);
+  });
+
+  it('writes a link to another slide in a copied text box', async () => {
+    const { original, deck } = await imported();
+    const box = newTextBox(0, 0, 100, 40, 'Go');
+    box.text!.paragraphs[0].runs[0].link = 'ppt/slides/slide2.xml';
+    const { bytes } = await deckToPptx(addElement(deck, deck.slides[0].id, box), { original, imported: deck });
+    const parts = await partsOf(bytes);
+    const id = /<a:hlinkClick r:id="(\w+)" action="ppaction:\/\/hlinksldjump"\/>/.exec(parts.get('ppt/slides/slide1.xml')!)![1];
+    expect(parts.get('ppt/slides/_rels/slide1.xml.rels')).toMatch(new RegExp(`Id="${id}" Type="[^"]*/slide" Target="slide2.xml"/>`));
   });
 
   it('keeps animations and custom geometry through an unrelated edit', async () => {
