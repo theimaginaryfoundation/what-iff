@@ -973,7 +973,8 @@ func (d *Datastore) ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID,
 			entmerge.UserIDEQ(userID),
 			entmerge.MergeTypeNEQ(entmerge.MergeTypeCreate),
 		).
-		Order(ent.Desc(entmerge.FieldCreatedAt))
+		// The id breaks ties between events of one merge, so paging neither skips nor repeats one.
+		Order(ent.Desc(entmerge.FieldCreatedAt, entmerge.FieldID))
 
 	if filters.Query != nil && *filters.Query != "" {
 		query = query.Where(entmerge.ContentContainsFold(*filters.Query))

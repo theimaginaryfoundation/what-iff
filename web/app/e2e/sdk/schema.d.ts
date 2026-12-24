@@ -9188,7 +9188,7 @@ export interface paths {
         put?: never;
         /**
          * Patch memories in batch
-         * @description Applies the same patch to multiple memories (e.g. move / archive). Useful for bulk Move (level + pinned_personality_id) and Archive (status). When all_or_none is true, the first failure aborts remaining ids; each successful UpdateMemory is already committed (not one encompassing transaction). When all_or_none is false, missing ids are skipped; unexpected errors abort.
+         * @description Applies the same patch to multiple memories (e.g. move / archive). Useful for bulk Move (level + pinned_personality_id) and Archive (status). When all_or_none is true, the batch runs in one transaction, so if any id fails nothing is changed. When all_or_none is false, missing ids are skipped; unexpected errors abort.
          */
         post: {
             parameters: {

@@ -221,7 +221,7 @@ func TestPrepareConversations_OriginMapping(t *testing.T) {
 }
 
 // TestPrepareConversations_NormalizesTitles is the OpenAI counterpart of the Anthropic title
-// test: Chat.name is MaxLen(200) in bytes and NotEmpty, so an over-long title used to fail
+// test: Chat.name takes 1 to 200 characters, so an over-long title used to fail
 // validation and drop the conversation, and a blank-but-not-empty one used to slip past the
 // synthesized-title fallback and land as a thread with no readable name.
 func TestPrepareConversations_NormalizesTitles(t *testing.T) {
@@ -229,7 +229,7 @@ func TestPrepareConversations_NormalizesTitles(t *testing.T) {
 
 	msgs := []migration.SimplifiedMessage{{Role: "user", Text: "Hello", CreateTime: floatPtr(1700000001)}}
 	raw := []migration.SimplifiedConversation{
-		conv("id-long", strings.Repeat("漢", 200), floatPtr(1700000000), msgs),
+		conv("id-long", strings.Repeat("漢", 250), floatPtr(1700000000), msgs),
 		conv("id-blank", "   ", floatPtr(1700000000), msgs),
 		conv("id-zero-width", "​", floatPtr(1700000000), msgs),
 		conv("id-trim", "  Trimmed  ", floatPtr(1700000000), msgs),
@@ -238,8 +238,8 @@ func TestPrepareConversations_NormalizesTitles(t *testing.T) {
 	convs, _, _ := prepareConversations(raw, fixedNow)
 	require.Len(t, convs, 4)
 
-	require.LessOrEqual(t, len(convs[0].Title), models.MaxChatTitleBytes,
-		"must fit the Chat.name MaxLen(200) byte validator")
+	require.LessOrEqual(t, utf8.RuneCountInString(convs[0].Title), models.MaxChatNameRunes,
+		"must fit the Chat.name validator")
 	require.True(t, utf8.ValidString(convs[0].Title), "must not cut in the middle of a rune")
 
 	fallback := "Imported chat " + floatToTime(1700000000).Format("2006-01-02 15:04")

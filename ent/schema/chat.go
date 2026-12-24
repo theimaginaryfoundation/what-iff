@@ -24,7 +24,7 @@ func (Chat) Fields() []ent.Field {
 			Immutable(),
 		field.String("name").
 			NotEmpty().
-			MaxLen(200).
+			MaxRuneLen(200).
 			Comment("Name of the chat session, auto-generated from first message but user can edit"),
 		field.String("response_id").
 			Optional().

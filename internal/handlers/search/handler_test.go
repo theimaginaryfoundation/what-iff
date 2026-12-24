@@ -143,7 +143,7 @@ func TestSearch_AggregatesAcrossSections(t *testing.T) {
 			require.Equal(t, "atlas", *filters.Query)
 			return &models.PaginatedResponse{Results: []any{
 				&models.Chat{ID: chatID, Name: "Atlas roadmap", Tags: []string{"planning"}, UpdatedAt: now},
-				&models.Chat{ID: uuid.New(), Name: "Unrelated chat", UpdatedAt: now},
+				&models.Chat{ID: uuid.New(), Name: "Planning", CheckpointSummary: "We compared atlas projections", UpdatedAt: now},
 			}, Page: 1}, nil
 		},
 		latestMessagesForChats: func(ids []uuid.UUID) (map[uuid.UUID]string, error) {
@@ -195,8 +195,9 @@ func TestSearch_AggregatesAcrossSections(t *testing.T) {
 	}
 
 	chatSection := bySectionType[TypeChat]
-	require.Len(t, chatSection.Results, 1, "non-matching chats are filtered by score")
-	require.Equal(t, "Atlas roadmap", chatSection.Results[0].Label)
+	require.Len(t, chatSection.Results, 2, "a chat the datastore matched on its summary is kept")
+	require.Equal(t, "Atlas roadmap", chatSection.Results[0].Label, "a name match ranks above a summary match")
+	require.Equal(t, "Planning", chatSection.Results[1].Label)
 	require.Equal(t, "/chat/"+chatID.String(), chatSection.Results[0].Route)
 	require.Equal(t, TypeChat, chatSection.Results[0].IconType)
 	require.NotEmpty(t, chatSection.Results[0].Snippet, "chat hits enrich with the latest message body")
@@ -277,7 +278,7 @@ func TestSearch_PerSectionErrorReturnsEmptyResults(t *testing.T) {
 	require.Len(t, bySectionType[TypeMemory].Results, 1, "other sections still serve hits")
 }
 
-func TestSearch_LimitPerTypeForwardedToDatastore(t *testing.T) {
+func TestSearch_LoadsMoreRowsThanItShows(t *testing.T) {
 	t.Parallel()
 
 	gotLimit := 0
@@ -304,11 +305,46 @@ func TestSearch_LimitPerTypeForwardedToDatastore(t *testing.T) {
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code)
-	require.Equal(t, 7, gotLimit)
+	require.Equal(t, 35, gotLimit)
 }
 
-// recordingStore wraps a Store and notes the pageSize passed to ListChats so
-// the limit-forwarding test can assert it without mutating the fakeStore.
+// The datastore returns the newest matches first, whatever matched, so an older chat with exactly
+// the searched name comes last.
+func TestSearch_OlderExactMatchOutranksNewerWeakOnes(t *testing.T) {
+	t.Parallel()
+
+	exact := uuid.New()
+	rows := []any{&models.Chat{ID: uuid.New(), Name: "Zebra notes", CheckpointSummary: "about atlas"}}
+	for range 5 {
+		rows = append(rows, &models.Chat{ID: uuid.New(), Name: "Cluster notes", CheckpointSummary: "about atlas"})
+	}
+	rows = append(rows, &models.Chat{ID: exact, Name: "Atlas"})
+	store := &recordingStore{Store: &fakeStore{
+		listChats: func(models.ChatFilters) (*models.PaginatedResponse, error) {
+			return &models.PaginatedResponse{Results: rows, Page: 1}, nil
+		},
+		latestMessagesForChats: func(ids []uuid.UUID) (map[uuid.UUID]string, error) {
+			require.Len(t, ids, 5, "snippets are loaded only for the rows shown")
+			return map[uuid.UUID]string{exact: "the latest message"}, nil
+		},
+	}}
+
+	req, _ := newRequest(t, "/search?query=atlas&types=chat&limit_per_type=5")
+	rr := httptest.NewRecorder()
+	newRouter(store).ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var resp SearchResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	results := resp.Sections[0].Results
+	require.Len(t, results, 5)
+	require.Equal(t, exact.String(), results[0].ID)
+	require.Equal(t, "the latest message", results[0].Snippet)
+	require.Equal(t, "Zebra notes", results[4].Label, "among equal matches the newest are kept")
+}
+
+// recordingStore wraps a Store, notes the pageSize passed to ListChats and keeps to it, as the
+// datastore does.
 type recordingStore struct {
 	Store
 	recordLimit func(int)
@@ -318,5 +354,9 @@ func (r *recordingStore) ListChats(ctx context.Context, userID uuid.UUID, pageNu
 	if r.recordLimit != nil {
 		r.recordLimit(pageSize)
 	}
-	return r.Store.ListChats(ctx, userID, pageNum, pageSize, filters)
+	page, err := r.Store.ListChats(ctx, userID, pageNum, pageSize, filters)
+	if err == nil && len(page.Results) > pageSize {
+		page.Results = page.Results[:pageSize]
+	}
+	return page, err
 }

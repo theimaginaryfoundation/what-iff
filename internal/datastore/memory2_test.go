@@ -337,10 +337,9 @@ func TestCreateMemoryFromInput_ValidationFailures(t *testing.T) {
 			input: models.CreateMemoryInput{Content: "x", Level: models.MemoryLevelGlobal, Type: models.MemoryType("bogus")},
 		},
 		{
-			// validateLevelInput's per-level branches return a plain error (not wrapped in
-			// ErrInvalidRequestBody) — only the default/unknown-level branch wraps it.
-			name:  "thread memory without chat_id",
-			input: models.CreateMemoryInput{Content: "x", Level: models.MemoryLevelThread},
+			name:    "thread memory without chat_id",
+			input:   models.CreateMemoryInput{Content: "x", Level: models.MemoryLevelThread},
+			wantErr: ErrInvalidRequestBody,
 		},
 		{
 			name:    "chat not owned by user",

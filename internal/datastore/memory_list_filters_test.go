@@ -208,6 +208,9 @@ func TestListMemories_SortUpdatedDesc(t *testing.T) {
 	second, err := ds.CreateMemoryFromInput(ctx, userID, models.CreateMemoryInput{Content: "second created", Level: models.MemoryLevelGlobal})
 	require.NoError(t, err)
 
+	// A coarse clock can give all of these writes the same time, so put the second one in the past.
+	require.NoError(t, ds.dbClient.Memory.UpdateOneID(second.ID).SetUpdatedAt(time.Now().Add(-time.Minute)).Exec(ctx))
+
 	// Touch the first-created memory last, so updated_desc must resurface it first
 	// even though created_desc (the default) would put it last.
 	newContent := "first created, updated last"

@@ -54,6 +54,13 @@ func scoreFields(needle string, fields ...string) int {
 	return best
 }
 
+// matchScore is scoreFields for a row the datastore returned for the query. The datastore also
+// matches fields that are not shown (a chat's summary, a skill's slug), so a row none of the given
+// fields explain still counts as the weakest match.
+func matchScore(needle string, fields ...string) int {
+	return max(scoreFields(needle, fields...), ScoreSubstring)
+}
+
 // hasWordBoundaryMatch reports whether `needle` appears in `haystack` at the
 // start of a word (i.e. the preceding rune is not a letter or digit). Used to
 // rank "atlas roadmap" higher for query "road" than "carrot road" only would

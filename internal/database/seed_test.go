@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"entgo.io/ent/dialect"
@@ -68,4 +70,26 @@ func TestRequireCatalogDefault(t *testing.T) {
 // A real backend seeds the catalog only where the build asks.
 func TestSeedModelCatalog_OffByDefault(t *testing.T) {
 	require.False(t, SeedModelCatalog())
+}
+
+func TestFreeUsername(t *testing.T) {
+	taken := map[string]bool{"sam": true, "admin": true, "admin2": true}
+	for email, want := range map[string]string{
+		"alex@example.com":                       "alex",
+		"sam@example.com":                        "sam2",
+		"me@example.com":                         "admin3",
+		"@example.com":                           "admin3",
+		strings.Repeat("x", 41) + "@example.com": "admin3",
+		strings.Repeat("x", 40) + "@example.com": strings.Repeat("x", 40),
+	} {
+		got, err := freeUsername(email, func(name string) (bool, error) { return taken[name], nil })
+		if err != nil || got != want {
+			t.Errorf("freeUsername(%q) = %q, %v; want %q", email, got, err, want)
+		}
+	}
+
+	down := errors.New("connection refused")
+	if _, err := freeUsername("sam@example.com", func(string) (bool, error) { return false, down }); !errors.Is(err, down) {
+		t.Errorf("freeUsername() error = %v, want the lookup's", err)
+	}
 }

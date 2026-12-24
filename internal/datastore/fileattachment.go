@@ -578,7 +578,8 @@ func (d *Datastore) ListFileAttachments(ctx context.Context, userID uuid.UUID, p
 	query = query.
 		Offset(offset).
 		Limit(pageSize).
-		Order(ent.Desc(entfileattachment.FieldCreatedAt))
+		// The id breaks ties between files saved together, so paging neither skips nor repeats one.
+		Order(ent.Desc(entfileattachment.FieldCreatedAt, entfileattachment.FieldID))
 
 	// Execute query with selected fields (excluding file_content for performance)
 	entFileAttachments, err := query.Select(
