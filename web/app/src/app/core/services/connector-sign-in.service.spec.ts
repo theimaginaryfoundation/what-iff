@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
@@ -62,13 +63,21 @@ describe('ConnectorSignInService', () => {
   });
 
   it('takes an answer once, and passes on why it failed', async () => {
-    finishOAuth.mockReturnValue(throwError(() => new Error('started from another account')));
+    finishOAuth.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 403, error: { error: 'started from another account' } })));
     tab().expectAnswer(url('mine'));
     expect(await tab().handOver({ state: 'mine' })).toEqual({ success: false, message: 'started from another account' });
     const again = tab().handOver({ state: 'mine' });
     await vi.advanceTimersByTimeAsync(2000);
     expect(await again).toBeNull();
     expect(finishOAuth).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the answer again when the server could not be reached', async () => {
+    finishOAuth.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 })));
+    finishOAuth.mockReturnValueOnce(of({ success: true, message: 'ok', redirect_url: 'https://app.example.com/' }));
+    tab().expectAnswer(url('mine'));
+    expect(await tab().handOver({ state: 'mine' })).toMatchObject({ success: false, retry: true });
+    expect(await tab().handOver({ state: 'mine' })).toEqual({ success: true, message: 'ok' });
   });
 
   it('does without channels', async () => {

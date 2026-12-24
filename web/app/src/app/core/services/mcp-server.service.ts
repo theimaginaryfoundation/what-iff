@@ -57,9 +57,12 @@ export class MCPServerService {
       .pipe(catchError(this.handleError));
   }
 
-  /** Finishes a connector sign-in; the server takes the answer only from the account that started it. */
+  /**
+   * Finishes a connector sign-in; the server takes the answer only from the account that started it.
+   * Errors are passed through as they came, so the caller can tell whether to try again.
+   */
   finishOAuth(answer: MCPServerSignInAnswer): Observable<FinishMCPServerOAuthResponse> {
-    return this.http.post<FinishMCPServerOAuthResponse>(`${this.apiUrl}/oauth/finish`, answer).pipe(catchError(this.handleError));
+    return this.http.post<FinishMCPServerOAuthResponse>(`${this.apiUrl}/oauth/finish`, answer);
   }
 
   /**

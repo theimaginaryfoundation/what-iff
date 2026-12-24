@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Location } from '@angular/common';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -60,12 +61,47 @@ describe('ConnectorSignInPageComponent', () => {
     expect(keptSignInAnswer()).toBeNull();
   });
 
+  const refused = (status: number, error: unknown = null) => throwError(() => new HttpErrorResponse({ status, error }));
+  const button = (page: HTMLElement, name: string) =>
+    page.querySelector<HTMLButtonElement>(`[data-testid="connector-sign-in-${name}"] button`);
+
   it('says so when another account started it, and does not try again', async () => {
-    api.finishOAuth.mockReturnValue(throwError(() => new Error('This sign-in was started from another account')));
+    api.finishOAuth.mockReturnValue(refused(403, { error: 'This sign-in was started from another account' }));
     const page = await render(btoa(JSON.stringify(answer)));
     expect(page.textContent).toContain('started from another account');
+    expect(button(page, 'retry')).toBeNull();
     expect(keptSignInAnswer()).toBeNull();
     expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 401, 404, 502])('keeps the answer after a %i, and finishes when tried again', async status => {
+    api.finishOAuth.mockReturnValueOnce(refused(status));
+    const page = await render(btoa(JSON.stringify(answer)));
+    expect(keptSignInAnswer()).toEqual(answer);
+
+    button(page, 'retry')!.click();
+    await vi.waitFor(() => expect(router.navigateByUrl).toHaveBeenCalledWith('/chat/1?oauth_status=success', { replaceUrl: true }));
+    expect(api.finishOAuth).toHaveBeenCalledTimes(2);
+    expect(keptSignInAnswer()).toBeNull();
+  });
+
+  it('gives the answer up when the person leaves for the connectors', async () => {
+    api.finishOAuth.mockReturnValue(refused(502));
+    const page = await render(btoa(JSON.stringify(answer)));
+    button(page, 'connectors')!.click();
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/integrations');
+    expect(keptSignInAnswer()).toBeNull();
+  });
+
+  it('hands the answer over again when the other tab could not reach the server', async () => {
+    auth.isLoggedIn.mockReturnValue(false);
+    tabs.handOver.mockResolvedValueOnce({ success: false, message: 'offline', retry: true });
+    tabs.handOver.mockResolvedValueOnce({ success: true, message: 'ok' });
+    const page = await render(btoa(JSON.stringify(answer)));
+    button(page, 'retry')!.click();
+    await vi.waitFor(() => expect(fixture.componentInstance.state()).toBe('done'));
+    expect(tabs.handOver).toHaveBeenCalledTimes(2);
+    expect(keptSignInAnswer()).toBeNull();
   });
 
   it('without a session, lets the tab that started it finish', async () => {

@@ -2,6 +2,8 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import { MCPServerSignInAnswer } from '../models/mcp-server.model';
+import { apiErrorMessage } from '../utils/api-error.helpers';
+import { mayFinishLater } from '../utils/connector-sign-in-answer';
 import { MCPServerService } from './mcp-server.service';
 
 const CHANNEL = 'connector-sign-in';
@@ -12,6 +14,8 @@ const FINISHED_WITHIN_MS = 60_000;
 interface HandedOverSignIn {
   success: boolean;
   message: string;
+  /** The answer was not used up: handing it over again may work. */
+  retry?: boolean;
 }
 
 type Message =
@@ -63,7 +67,7 @@ export class ConnectorSignInService {
             FINISHED_WITHIN_MS,
           );
         } else if (message?.kind === 'finished' && message.state === answer.state) {
-          end({ success: message.success, message: message.message });
+          end({ success: message.success, message: message.message, retry: message.retry });
         }
       };
       channel.postMessage({ kind: 'answer', answer } satisfies Message);
@@ -79,7 +83,11 @@ export class ConnectorSignInService {
       const { success, message } = await firstValueFrom(this.api.finishOAuth(answer));
       result = { success, message };
     } catch (error: unknown) {
-      result = { success: false, message: error instanceof Error ? error.message : 'Could not finish the sign-in.' };
+      result = { success: false, message: apiErrorMessage(error, 'Could not finish the sign-in.') };
+      if (mayFinishLater(error)) {
+        this.started.add(state);
+        result.retry = true;
+      }
     }
     channel.postMessage({ kind: 'finished', state, ...result } satisfies Message);
   }

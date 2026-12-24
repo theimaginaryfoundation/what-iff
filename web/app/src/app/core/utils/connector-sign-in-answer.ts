@@ -1,3 +1,5 @@
+import { HttpErrorResponse } from '@angular/common/http';
+
 import { MCPServerSignInAnswer } from '../models/mcp-server.model';
 
 /** The page a connector's provider sends people back to, through the API's callback. */
@@ -19,7 +21,16 @@ export function parseSignInAnswer(fragment: string | null): MCPServerSignInAnswe
   }
 }
 
-/** Keeps an answer for this tab while the person signs in, so it isn't lost on the way. */
+/**
+ * Whether the same answer may still be taken after this error. The server turns a sign-in down for good
+ * with a 400 or a 403; anything else (no network, a server that is restarting, an ended session) says
+ * nothing about it.
+ */
+export function mayFinishLater(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && error.status !== 400 && error.status !== 403;
+}
+
+/** Keeps an answer for this tab until it is used, so it isn't lost while the person signs in or tries again. */
 export function keepSignInAnswer(answer: MCPServerSignInAnswer): void {
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ answer, at: Date.now() }));

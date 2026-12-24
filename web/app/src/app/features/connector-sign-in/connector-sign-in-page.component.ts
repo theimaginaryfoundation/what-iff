@@ -9,11 +9,13 @@ import { MCPServerSignInAnswer } from '../../core/models/mcp-server.model';
 import { AuthService } from '../../core/services/auth.service';
 import { ConnectorSignInService } from '../../core/services/connector-sign-in.service';
 import { MCPServerService } from '../../core/services/mcp-server.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import {
   CONNECTOR_SIGN_IN_PATH,
   dropSignInAnswer,
   keepSignInAnswer,
   keptSignInAnswer,
+  mayFinishLater,
   parseSignInAnswer,
 } from '../../core/utils/connector-sign-in-answer';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
@@ -56,7 +58,15 @@ type State = 'working' | 'signed-out' | 'done' | 'failed';
             <h1 id="connector-sign-in-title">The connector wasn't connected</h1>
             <p role="alert" data-testid="connector-sign-in-error">{{ message() }}</p>
             <div class="connector-sign-in__actions">
-              <ui-button variant="primary" (activate)="openConnectors()">Go to connectors</ui-button>
+              @if (canRetry()) {
+                <ui-button variant="primary" data-testid="connector-sign-in-retry" (activate)="retry()">Try again</ui-button>
+              }
+              <ui-button
+                [variant]="canRetry() ? 'secondary' : 'primary'"
+                data-testid="connector-sign-in-connectors"
+                (activate)="openConnectors()"
+                >Go to connectors</ui-button
+              >
             </div>
           }
         }
@@ -99,6 +109,8 @@ type State = 'working' | 'signed-out' | 'done' | 'failed';
     }
     .connector-sign-in__actions {
       display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
       margin-top: 0.5rem;
     }
   `,
@@ -114,6 +126,7 @@ export class ConnectorSignInPageComponent implements OnInit {
 
   readonly state = signal<State>('working');
   readonly message = signal('');
+  readonly canRetry = signal(false);
 
   async ngOnInit(): Promise<void> {
     const arrived = parseSignInAnswer(this.route.snapshot.fragment);
@@ -125,6 +138,29 @@ export class ConnectorSignInPageComponent implements OnInit {
       this.fail('There is no sign-in to finish here. Start authentication again.');
       return;
     }
+    await this.attempt(answer);
+  }
+
+  async retry(): Promise<void> {
+    const answer = keptSignInAnswer();
+    if (!answer) {
+      this.fail('This sign-in is too old to finish. Start authentication again.');
+      return;
+    }
+    this.state.set('working');
+    await this.attempt(answer);
+  }
+
+  signIn(): void {
+    void this.router.navigate(['/auth/login'], { queryParams: { returnUrl: CONNECTOR_SIGN_IN_PATH } });
+  }
+
+  openConnectors(): void {
+    dropSignInAnswer(); // else the route guard would lead back here
+    void this.router.navigateByUrl('/integrations');
+  }
+
+  private async attempt(answer: MCPServerSignInAnswer): Promise<void> {
     if (await hasSession(this.auth, this.externalAuth)) {
       await this.finish(answer);
       return;
@@ -134,33 +170,33 @@ export class ConnectorSignInPageComponent implements OnInit {
       this.state.set('signed-out');
       return;
     }
-    dropSignInAnswer();
-    if (result.success) this.state.set('done');
-    else this.fail(result.message);
-  }
-
-  signIn(): void {
-    void this.router.navigate(['/auth/login'], { queryParams: { returnUrl: CONNECTOR_SIGN_IN_PATH } });
-  }
-
-  openConnectors(): void {
-    void this.router.navigateByUrl('/integrations');
-  }
-
-  private async finish(answer: MCPServerSignInAnswer): Promise<void> {
-    dropSignInAnswer();
-    try {
-      const { redirect_url } = await firstValueFrom(this.api.finishOAuth(answer));
-      // The page the sign-in was started from shows the result, from the address's parameters.
-      const back = new URL(redirect_url, window.location.origin);
-      await this.router.navigateByUrl(back.pathname + back.search, { replaceUrl: true });
-    } catch (error: unknown) {
-      this.fail(error instanceof Error ? error.message : 'Could not finish the sign-in. Start authentication again.');
+    if (result.success) {
+      dropSignInAnswer();
+      this.state.set('done');
+    } else {
+      this.fail(result.message, result.retry);
     }
   }
 
-  private fail(message: string): void {
+  private async finish(answer: MCPServerSignInAnswer): Promise<void> {
+    let back: URL;
+    try {
+      const { redirect_url } = await firstValueFrom(this.api.finishOAuth(answer));
+      back = new URL(redirect_url, window.location.origin);
+    } catch (error: unknown) {
+      this.fail(apiErrorMessage(error, 'Could not finish the sign-in.'), mayFinishLater(error));
+      return;
+    }
+    dropSignInAnswer();
+    // The page the sign-in was started from shows the result, from the address's parameters.
+    await this.router.navigateByUrl(back.pathname + back.search, { replaceUrl: true });
+  }
+
+  /** Shows why it failed. The answer is kept only while it may still work. */
+  private fail(message: string, canRetry = false): void {
+    if (!canRetry) dropSignInAnswer();
     this.message.set(message);
+    this.canRetry.set(canRetry);
     this.state.set('failed');
   }
 }
