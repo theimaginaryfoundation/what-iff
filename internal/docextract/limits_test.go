@@ -28,7 +28,10 @@ func readWithin(t *testing.T, kind Kind, data []byte, most int) (Text, error) {
 	)
 	used := allocated(func() { got, err = extract(context.Background(), kind, data, defaultLimits) })
 	t.Logf("%d bytes allocated for a file of %d", used, len(data))
-	require.Less(t, used, most)
+	if !raceEnabled {
+		// The race detector makes sync.Pool drop the JSON decoders kept for reuse at random.
+		require.Less(t, used, most)
+	}
 	return got, err
 }
 
