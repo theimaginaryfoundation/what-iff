@@ -120,6 +120,10 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// The comment was not sent, so the agent was not asked to change its file.
 		undoComment()
+		if errors.Is(err, datastore.ErrChatNotFound) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
+			return
+		}
 		if errors.Is(err, agent.ErrQuotaExceeded) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, models.ErrCodeQuotaExceeded,
 				"You're out of credits.", nil)
@@ -285,11 +289,11 @@ func (h *Handler) GetChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respMessage, err := h.ds.GetChatMessage(r.Context(), userID, messageID)
-	if ent.IsNotFound(err) {
+	if errors.Is(err, datastore.ErrChatMessageNotFound) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat message not found", err)
 		return
 	} else if err != nil {
-		h.logger.Error("failed to get recipe", zap.String("user_id", userID.String()), zap.Error(err))
+		h.logger.Error("failed to get chat message", zap.String("user_id", userID.String()), zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "failed to get chat message", err)
 		return
 	}
@@ -436,6 +440,10 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 		messagePage, err = h.ds.ListChatMessagesBefore(r.Context(), userID, chatID, beforeSentAt, beforeID, pageSize, filters)
 	} else {
 		messagePage, err = h.ds.ListChatMessages(r.Context(), userID, chatID, page, pageSize, filters)
+	}
+	if errors.Is(err, datastore.ErrChatNotFound) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
+		return
 	}
 	if err != nil {
 		h.logger.Error("failed to list chat messages", zap.String("user_id", userID.String()), zap.Error(err))
