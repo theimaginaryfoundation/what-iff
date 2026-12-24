@@ -124,7 +124,7 @@ export class AccountExportService {
 
   private handleError(error: any): Observable<never> {
     const message = error.error?.error || error.message || 'Unable to request an account export.';
-    return throwError(() => new Error(message));
+    return throwError(() => new Error(message, { cause: error }));
   }
 
   private readActiveImportJob(): string | null {

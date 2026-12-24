@@ -90,6 +90,17 @@ describe('FilesExportCardComponent', () => {
     expect(component.running()).toBe(false);
   });
 
+  it('keeps watching when one read of the status fails', async () => {
+    accountExport.getFilesExportStatus.mockReturnValueOnce(throwError(() => new Error('Bad gateway')));
+    const component = TestBed.createComponent(FilesExportCardComponent).componentInstance;
+
+    await component.requestFilesExport();
+
+    await vi.waitFor(() => expect(component.message()).toBe('Reconnecting…'));
+    expect(component.running()).toBe(true);
+    await vi.waitFor(() => expect(component.phase()).toBe('complete'), { timeout: 4000 });
+  });
+
   it('reports a failed job with its message', async () => {
     accountExport.getFilesExportStatus.mockReturnValue(
       of({ id: 'files-job-1', status: 'failed', error: 'boom', progress: '{"phase":"failed","message":"Failed to store files export"}' }),
