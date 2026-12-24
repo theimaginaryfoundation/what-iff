@@ -41,7 +41,7 @@ type jobServer struct {
 	userID uuid.UUID
 }
 
-func newJobServer(t *testing.T, sender email.Sender, lifecycle context.Context) *jobServer {
+func newJobServer(t *testing.T, sender email.Sender, background context.Context) *jobServer {
 	t.Helper()
 	db, err := sql.Open("sqlite3", "file:"+filepath.Join(t.TempDir(), "jobs.db")+"?_fk=1&_busy_timeout=10000&_txlock=immediate")
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func newJobServer(t *testing.T, sender email.Sender, lifecycle context.Context) 
 	store := &bundleStore{streamingStore: newStreamingStore(t)}
 	user := client.User.Create().SetUsername("ada").SetEmail("ada@example.com").SetPasswordHash("hash").SaveX(context.Background())
 	return &jobServer{t: t, db: db, store: store, userID: user.ID,
-		h: NewHandler(ds, zap.NewNop(), store, sender, false, nil, lifecycle)}
+		h: NewHandler(ds, zap.NewNop(), store, sender, false, nil, background)}
 }
 
 func (s *jobServer) post(serve http.HandlerFunc, req *http.Request) *httptest.ResponseRecorder {
@@ -145,10 +145,10 @@ func (s *hangingSender) SendExportReady(ctx context.Context, _ string, _ email.E
 }
 
 func TestAccountExport_ShutdownFailsTheJobAndRemovesTheArchive(t *testing.T) {
-	lifecycle, shutdown := context.WithCancel(context.Background())
+	background, shutdown := context.WithCancel(context.Background())
 	defer shutdown()
 	sender := &hangingSender{called: make(chan struct{})}
-	s := newJobServer(t, sender, lifecycle)
+	s := newJobServer(t, sender, background)
 
 	rec := s.requestExport()
 	select {
@@ -195,9 +195,9 @@ func TestAccountExport_WaitsForASlot(t *testing.T) {
 }
 
 func TestAccountExport_ShutdownEndsTheWaitForASlot(t *testing.T) {
-	lifecycle, shutdown := context.WithCancel(context.Background())
+	background, shutdown := context.WithCancel(context.Background())
 	defer shutdown()
-	s := newJobServer(t, &captureSender{}, lifecycle)
+	s := newJobServer(t, &captureSender{}, background)
 	for range cap(s.h.exports) {
 		s.h.exports <- struct{}{}
 	}

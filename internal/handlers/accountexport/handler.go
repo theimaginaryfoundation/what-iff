@@ -94,10 +94,10 @@ type Handler struct {
 	// importTimeout bounds one account import, including its wait for a slot (importJobTimeout;
 	// tests shorten it).
 	importTimeout time.Duration
-	// lifecycleCtx is cancelled when the server shuts down; background exports and imports derive
-	// from it so a shutdown interrupts them and they are marked failed, instead of the process
-	// ending with their jobs still "processing". Nil means Background.
-	lifecycleCtx context.Context
+	// backgroundCtx ends as soon as the server begins to shut down; exports and imports derive
+	// from it so that a shutdown interrupts them and they are marked failed, instead of the process
+	// ending with their jobs still "processing". Nil means context.Background.
+	backgroundCtx context.Context
 	// links mints the emailed download links (UseDownloadLinks); nil emails presigned URLs.
 	links *exportlink.Signer
 	// auditor records export activity read by the activity log; ds in production, nil-safe.
@@ -115,11 +115,12 @@ type exportAuditor interface {
 // when false, memory import is skipped (export is unaffected). httpClient is the server's shared
 // provider HTTP client (instrumented, and the deny-network transport under a non-vendor
 // LLM_BACKEND), which supplies the key per request, so the client is built without one; nil keeps
-// the SDK default. lifecycleCtx is the server's shutdown context (nil for none): background
-// exports and imports run under it, not under the request that started them, which ends with the response.
-func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.FileStore, sender email.Sender, openAIConfigured bool, httpClient *http.Client, lifecycleCtx context.Context) *Handler {
+// the SDK default. backgroundCtx is the server's background context, which ends as soon as a
+// shutdown begins (nil for none): exports and imports run under it, not under the request that
+// started them, which ends with the response.
+func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.FileStore, sender email.Sender, openAIConfigured bool, httpClient *http.Client, backgroundCtx context.Context) *Handler {
 	h := &Handler{
-		lifecycleCtx:  lifecycleCtx,
+		backgroundCtx: backgroundCtx,
 		ds:            ds,
 		logger:        logger,
 		fileStore:     fileStore,
@@ -384,7 +385,7 @@ func (a *activeUsers) release(userID uuid.UUID) {
 }
 
 // Wait returns once the exports and imports running in the background have ended, or with ctx's
-// error when ctx ends first. At shutdown, call it after cancelling the lifecycle context: each job
+// error when ctx ends first. At shutdown, call it after cancelling the background context: each job
 // then stops and records that it failed, which takes a moment the process must stay alive for.
 func (h *Handler) Wait(ctx context.Context) error {
 	done := make(chan struct{})
@@ -403,11 +404,11 @@ func (h *Handler) Wait(ctx context.Context) error {
 	}
 }
 
-// backgroundContext is the parent for work that outlives the request: the server's lifecycle
-// context, so shutdown reaches it.
+// backgroundContext is the parent for work that outlives the request: the server's background
+// context, which ends as soon as a shutdown begins.
 func (h *Handler) backgroundContext() context.Context {
-	if h.lifecycleCtx != nil {
-		return h.lifecycleCtx
+	if h.backgroundCtx != nil {
+		return h.backgroundCtx
 	}
 	return context.Background()
 }

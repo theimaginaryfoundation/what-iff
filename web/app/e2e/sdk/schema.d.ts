@@ -1888,7 +1888,7 @@ export interface paths {
         get?: never;
         /**
          * Post the next reply to a channel
-         * @description Arms the composer toggle. The next reply in the thread is posted to the binding's channel; the request expires after 30 minutes.
+         * @description Arms the composer toggle. The next reply in the thread is posted to the binding's channel; the request expires after 30 minutes. A binding that is broken, or whose bot is paused, cannot be armed (409); a pause also stops a post already armed.
          */
         put: {
             parameters: {
@@ -1911,6 +1911,7 @@ export interface paths {
                 };
                 401: components["responses"]["DiscordUnauthorized"];
                 404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
                 500: components["responses"]["DiscordServerError"];
             };
         };
@@ -22833,7 +22834,7 @@ export interface components {
             ids: string[];
             patch: components["schemas"]["MemoryPatchRequest"];
             /**
-             * @description When true, stop on the first failure. Already-patched rows from earlier ids in the request are kept (per-id transactions). When false, skip missing ids; unexpected errors still fail the request.
+             * @description When true, fail the whole patch if any id fails (single transaction), so nothing is changed. When false, skip missing ids; unexpected errors still fail the request.
              * @default false
              */
             all_or_none: boolean;

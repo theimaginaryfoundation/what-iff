@@ -1,26 +1,24 @@
 import { writeTextToClipboard } from './clipboard.helpers';
+import { replaceForTest } from './replace-property.test-fixtures';
 
 /** A page served over plain http has no navigator.clipboard, only execCommand. */
 describe('writeTextToClipboard without the Clipboard API', () => {
-  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   let copied: string | null;
 
   beforeEach(() => {
     copied = null;
-    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
-    document.execCommand = vi.fn(() => {
+    replaceForTest(navigator, 'clipboard', { value: undefined });
+    const execCommand = vi.fn(() => {
       const textarea = document.querySelector('textarea')!;
       // A browser can focus a textarea when it selects it; jsdom does not.
       textarea.focus();
       copied = textarea.value;
       return true;
     });
+    replaceForTest(document, 'execCommand', { value: execCommand });
   });
 
   afterEach(() => {
-    if (original) Object.defineProperty(navigator, 'clipboard', original);
-    else delete (navigator as { clipboard?: unknown }).clipboard;
-    delete (document as { execCommand?: unknown }).execCommand;
     document.body.replaceChildren();
   });
 

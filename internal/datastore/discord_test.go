@@ -620,6 +620,61 @@ func TestPendingPostsAreConsumedOnceAndExpire(t *testing.T) {
 	assert.Empty(t, pending)
 }
 
+// Two replies that finish together in a thread both look for a requested post; one takes it.
+func TestAPendingPostGoesToOneOfTwoRepliesFinishingTogether(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	b := f.binding(t, f.bot(t).ID, "c1")
+	require.NoError(t, f.ds.SetDiscordPendingPost(ctx, f.owner, b.ID, f.chat, models.DiscordPostFromComposer))
+
+	var other []uuid.UUID
+	raced := false
+	f.ds.dbClient.DiscordPendingPost.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if !raced && m.Op().Is(ent.OpDelete) {
+				raced = true // the other reply gets in between the read and the delete
+				var err error
+				other, err = f.ds.ConsumeDiscordPendingPosts(ctx, f.owner, f.chat)
+				require.NoError(t, err)
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	ids, err := f.ds.ConsumeDiscordPendingPosts(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{b.ID}, append(ids, other...), "posted once")
+}
+
+func TestAPausedDiscordBotStaysPausedAndTakesNoPosts(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	arm := func() error {
+		return f.ds.SetDiscordPendingPost(ctx, f.owner, b.ID, f.chat, models.DiscordPostFromComposer)
+	}
+	set := func(st models.DiscordBotStatus) *models.DiscordBindingTarget {
+		_, err := f.ds.UpdateDiscordBot(ctx, f.owner, bot.ID, models.DiscordBotPatch{Status: &st})
+		require.NoError(t, err)
+		target, err := f.ds.GetDiscordBindingTarget(ctx, b.ID)
+		require.NoError(t, err)
+		return target
+	}
+
+	assert.False(t, set(models.DiscordBotDisabled).Live())
+	assert.ErrorIs(t, arm(), ErrDiscordBindingPaused)
+	require.NoError(t, f.ds.SetDiscordBotStatus(ctx, bot.ID, models.DiscordBotInvalidToken, "a late refusal"))
+	got, err := f.ds.GetDiscordBot(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.DiscordBotDisabled, got.Status, "the relay does not undo a pause")
+
+	assert.True(t, set(models.DiscordBotIntentDisabled).Live(), "it can still post")
+	require.NoError(t, arm())
+	set(models.DiscordBotActive)
+	require.NoError(t, f.ds.SetDiscordBindingStatus(ctx, b.ID, models.DiscordBindingBroken, "gone"))
+	assert.ErrorIs(t, arm(), ErrDiscordBindingPaused)
+}
+
 func TestDeletingABotRemovesItsBindings(t *testing.T) {
 	f := newDiscordFixture(t)
 	ctx := context.Background()

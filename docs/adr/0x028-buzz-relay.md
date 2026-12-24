@@ -63,7 +63,10 @@ A persona joins a community (`buzz_community`: the agent plus a relay URL) in on
   It reaches back at most an hour: a channel quiet for longer resumes from an hour ago, and mentions older than that are left unanswered rather than answered late.
   A binding the gateway stops listening to (its community or persona paused, inbound off, broken) loses its mark, in the same write that pauses or breaks it, so turning it back on does not answer what was said meanwhile, whichever process leads the gateway by then.
   A mark is written only while the binding is listened to, so a late write from a closing session cannot bring it back.
-  The mark moves when an event arrives, not when it is answered: mentions still waiting behind a running turn when the process stops can be lost.
+  The mark moves when an event arrives, not when it is answered, so it does not bring back a mention that was waiting behind a running turn when the process stopped.
+- A server that stops ends its work in order, and the next leader posts the replies and gives the notices it could not ([ADR 0x025](0x025-discord-relay.md) §2).
+  Whoever's mention was waiting is asked to ask again, like the person whose turn was cut off.
+  An event that arrives after the server began to stop is left unrecorded: the next leader's subscription delivers it again.
 - A connection that drops soon after subscribing does not reset the reconnect backoff; only one that stayed up for a minute does.
 - Events are verified (id and Schnorr signature) before anything else; an event whose signature does not check out, or whose id, pubkey or signature is not lowercase hex as NIP-01 requires, is dropped.
   Events that neither mention the persona nor reply in a thread are dropped on arrival, before any lookup.
@@ -199,8 +202,8 @@ The relay can be tried end to end without the Buzz desktop app:
   Creating and managing communities from the app (host = community, NIP-FI letting What Iff mint identity assertions, as sketched in the 2026-10-22 design notes) stays out of scope.
 - Moving data into or out of a sandbox on purpose (ADR 0x025's open item), which Buzz makes more pressing: promoting a room's learnings to the owner's account, and giving a room a curated brief.
 - Agent-to-agent conversation and its loop guards, shared with the Discord follow-up (done in [ADR 0x031](0x031-relay-turn-batching-and-loop-guard.md), with batching of queued mentions).
-- Deleting a persona or a relay thread leaves its Buzz identity or binding in place (as for Discord): the gateway keeps connecting, and mentions try to start turns in a missing chat until the binding is marked broken.
-  Cleaning these up belongs with the same fix for Discord.
+- Deleting a relay thread leaves its binding in place (as for Discord): the gateway keeps connecting, and mentions try to start turns in a missing chat until the binding is marked broken.
+  Cleaning this up belongs with the same fix for Discord.
 - DMs, reactions, edits and deletes from Buzz, forum channels, canvases and artifacts, and NIP-AE engrams.
 - Checking, on the first hosted run, that relay turns stay out of the owner's own chat allowance: the private overlay treats every `metering.TurnSource` other than the app's as external, so `buzz` should need nothing of its own.
 - Sharing the composer toggle and key-chip components between the two relays.

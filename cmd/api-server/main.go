@@ -33,6 +33,8 @@ import (
 	"go.uber.org/zap"
 )
 
+// The process's time to stop is these two and the server's own time to record what was cut off:
+// 25 seconds at most (see server.Server.Shutdown).
 const (
 	gracefulShutdownTimeout  = 15 * time.Second
 	telemetryShutdownTimeout = 5 * time.Second

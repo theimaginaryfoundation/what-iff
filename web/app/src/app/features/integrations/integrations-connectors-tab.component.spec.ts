@@ -10,6 +10,7 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { MCPServerService } from '../../core/services/mcp-server.service';
 import { RitualService } from '../../core/services/ritual.service';
 import { IntegrationsConnectorsTabComponent } from './integrations-connectors-tab.component';
+import { replaceForTest } from '../../core/utils/replace-property.test-fixtures';
 
 describe('IntegrationsConnectorsTabComponent', () => {
   let fixture: ComponentFixture<IntegrationsConnectorsTabComponent>;
@@ -543,7 +544,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
   it('copies the redirect URI', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() }, configurable: true });
+    replaceForTest(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() } });
     component.formAuthMode.set('oauth');
     fixture.detectChanges();
 
@@ -555,8 +556,8 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
   it('copies the redirect URI on a page without the Clipboard API, and shows it for two seconds after the last press', async () => {
     vi.useFakeTimers();
-    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
-    document.execCommand = vi.fn(() => true);
+    replaceForTest(navigator, 'clipboard', { value: undefined });
+    replaceForTest(document, 'execCommand', { value: vi.fn(() => true) });
     try {
       component.formAuthMode.set('oauth');
       fixture.detectChanges();
@@ -568,7 +569,6 @@ describe('IntegrationsConnectorsTabComponent', () => {
       vi.advanceTimersByTime(500);
       expect(component.redirectUriCopied()).toBe(false);
     } finally {
-      delete (document as { execCommand?: unknown }).execCommand;
       vi.useRealTimers();
     }
   });

@@ -742,6 +742,14 @@ func (d *Datastore) DeletePersonality(ctx context.Context, userID, id uuid.UUID)
 		return err
 	}
 
+	if err := stopRelaysOf(ctx, tx, userID, id); err != nil {
+		d.logger.Error("failed to stop a personality's chat connections", zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
 	// Delete personality
 	err = tx.Personality.DeleteOneID(id).Exec(ctx)
 	if err != nil {

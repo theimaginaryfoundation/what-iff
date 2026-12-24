@@ -1043,7 +1043,7 @@ func TestFinalizeChatJobWithPartial_UnsupportedTerminalStatus(t *testing.T) {
 	created, err := ds.CreateJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	_, _, err = ds.finalizeChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", nil, job.StatusPending, "", "")
+	_, _, err = ds.finalizeChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", nil, partialEnding{status: job.StatusPending})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unsupported partial-response terminal status")
 }

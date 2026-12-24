@@ -10,8 +10,8 @@ import (
 )
 
 // nameCache remembers workspace members' display names (users.info) per app, so a busy channel
-// does not ask Slack for the same person on every message. A failed lookup is remembered too,
-// briefly, as "".
+// does not ask Slack for the same person on every message. A failed lookup is remembered too, for
+// failedNameTTL, with the name known before it or "".
 type nameCache struct {
 	ttl time.Duration
 
@@ -29,6 +29,9 @@ type nameEntry struct {
 	at   time.Time
 }
 
+// failedNameTTL is how long a failed lookup is not tried again.
+const failedNameTTL = 30 * time.Second
+
 // maxCachedNames bounds the cache; past it, the cache starts over.
 const maxCachedNames = 5000
 
@@ -43,9 +46,9 @@ func (c *nameCache) get(ctx context.Context, slack Slack, app models.SlackAppCre
 	if ok && time.Since(e.at) < c.ttl {
 		return e
 	}
-	fresh := nameEntry{name: e.name, at: time.Now()} // on a failed lookup, keep what we had
+	fresh := nameEntry{name: e.name, at: time.Now().Add(failedNameTTL - c.ttl)} // on a failed lookup, keep what we had
 	if u, err := slack.UserInfo(ctx, app.BotToken, userID); err == nil && u != nil {
-		fresh.name = u.DisplayName()
+		fresh = nameEntry{name: u.DisplayName(), at: time.Now()}
 	}
 	e = fresh
 	c.mu.Lock()

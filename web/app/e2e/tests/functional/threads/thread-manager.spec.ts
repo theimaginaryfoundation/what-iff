@@ -79,13 +79,8 @@ test('filters the list by title search', { tag: '@serial' }, async ({ seed, thre
 });
 
 test('exposes the personality filter', { tag: '@serial' }, async ({ seed, threadListPanel, userWithPersonality }) => {
-  // Real bug found via exploration: the filter's options are derived from the
-  // *loaded threads* (`uniquePersonalityOptions(allThreads())` in
-  // core/services/thread-list.service.ts:55), not from the account's
-  // personality list, so a personality with no threads — which is exactly what
-  // this fixture creates — is never offered as an option.
-  test.fixme(true, 'Personality filter omits thread-less personalities — see #41');
-
+  // The filter offers every personality of the account, not only those of the
+  // loaded threads.
   await seed.thread();
   await threadListPanel.navigateTo();
 

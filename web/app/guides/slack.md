@@ -241,6 +241,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "That channel is paused or needs attention, so nothing is posted there. Turn it back on first." | The app is paused, its tokens are refused, or the channel is broken. Fix that on the Slack tab, then try posting again. |
 | It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and the app isn't paused. If the thread was taken out of its sandbox, mentions are paused until you acknowledge it or use **Move to another thread**. Messages from other bots are only answered with **Answer other apps' bots** on, and edits to old messages are never answered. |
 | "Sorry, I couldn't reply to that just now." | The reply failed on WhatIff's side. The notice deliberately says nothing about your account. Check the relay thread to see what happened, then mention it again. |
+| "I was restarted before I could answer. Please ask me again." | WhatIff restarted while your personality was working on that message, or before it got to it. It doesn't start over by itself, because it may already have done part of the work. Mention it again. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
 
