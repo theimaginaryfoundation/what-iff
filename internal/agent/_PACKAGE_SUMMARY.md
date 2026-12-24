@@ -237,6 +237,8 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   Provenance is on the row (`chat_id` = source thread, whose `source` is the import origin; `pinned_personality_id` = the scope decision) and the per-run log reports the personality and pinned count.
   This runs for both the summarized and short-thread paths so an import leaves the user with ~10-20 memories per rehydrated thread.
   **`WaitForThreadRehydration`** is the inference gate: `handleUserMessage`/`handleEphemeralPrompt` call it to stall a turn (bounded by `rehydrationWaitTimeout`, graceful degrade on timeout) until an in-flight summary settles.
+  A running summary heartbeats its job (`trackRehydration`), so the gate can tell a dead one: a job with no write for `rehydrationStaleAfter` is failed and its thread released (`ReleaseDeadChatRehydration`), and the turn starts the summary again.
+  On shutdown, `InterruptInFlightRehydrations` releases the threads this process was summarizing.
 - **Per-chat turn serialization (`chat_turn_gate.go`, #254):** turns in one chat run one at a time, in job order, across API instances.
   `handleUserMessage` and `handleEphemeralPrompt` call the gate (`awaitUserChatTurn` / `beginEphemeralChatTurn`) after the job is marked processing and before the rehydration gate and `prepareChatContext`, so a queued turn builds its context on the earlier turn's reply.
   It is job-ordered single-flight: a turn waits until no older `chat_message`/`agent_job_run` job in its chat is pending or processing (`ListPendingTurnJobsForChat`, ordered by `created_at` then id at microsecond precision).
@@ -578,6 +580,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `thread_rehydration_test.go` — imported-thread split at n-5 turns, assistant counting, char-budget chunking, and transcript rendering.
 - `agentjob_run_test.go` — agent-job entry points, plus a scheduled run's ticket being stoppable until its reply is saved (`TestStoppableTurnTicket`) and a stopped run reporting the stop (`TestStoppedTurnError`).
 - `chat_turn_gate_test.go` — turn gate on an in-memory `chatTurnStore` (`agentTestHooks.ChatTurnStore`): waits until the older turn has replied (a turn past `inference_complete` does not block), terminal/stale/newer/other-chat jobs don't block, heartbeats, timeout, cancel (context and job cancelled while queued), per-chat wake, job-order serialization, the waiting note, shutdown finishing, scheduled-run tickets (including ending one at its reply).
+- `thread_rehydration_recovery_test.go` — a turn takes over a summary whose worker died; shutdown releases this process's summaries.
 - `checkpoint_claim_test.go` — the per-chat checkpoint claim: skipped while another runs or when the claim fails, released even if the turn's context ended.
 - `checkpoint_window_test.go` — the post-checkpoint history window start (#268): after the reply, before the user message when another message arrived mid-turn, and the fallbacks.
 - `message_test.go`, `message_timezone_test.go` — attachment labels, memories, tool-call context, human-readable `[sys:…]` timezone stamps (weekday + local offset).

@@ -195,6 +195,8 @@ type Agent struct {
 
 	// turns tracks this process's live chat turns for the per-chat turn gate (chat_turn_gate.go).
 	turns chatTurnTracker
+	// rehydrations tracks this process's running thread summaries, for shutdown (thread_rehydration.go).
+	rehydrations chatTurnTracker
 	// prompts wakes turns waiting on an agent prompt this instance answered (ADR 0x042).
 	prompts promptWaiters
 }

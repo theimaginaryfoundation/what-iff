@@ -44,6 +44,10 @@ const (
 	rehydrationWaitTimeout  = 120 * time.Second
 	rehydrationPollInterval = 1 * time.Second
 
+	// rehydrationStaleAfter is how long a summary's job may go without a write before its worker is
+	// taken for dead. A running summary heartbeats its job, as a live turn does.
+	rehydrationStaleAfter = datastore.TurnJobStaleAfter
+
 	// importMemoryMaxPerThread caps how many seeded memories we keep per imported thread so one long
 	// conversation can't flood the user's memory store. Set generously: extraction is intentionally
 	// eager (see importMemoryExtractionInstructions), so this is a safety ceiling, not a target.
@@ -68,6 +72,9 @@ func (a *Agent) WaitForThreadRehydration(ctx context.Context, userID, chatID uui
 	if err != nil {
 		a.logger.Warn("rehydration gate: failed to read state", zap.String("chat_id", chatID.String()), zap.Error(err))
 		return
+	}
+	if isRehydrationInFlight(info.State) {
+		info = a.releaseDeadRehydration(ctx, userID, chatID, info)
 	}
 	state := info.State
 	if info.NeedsRehydration() {
@@ -119,6 +126,27 @@ func (a *Agent) WaitForThreadRehydration(ctx context.Context, userID, chatID uui
 	}
 }
 
+// releaseDeadRehydration frees an in-flight chat whose summary worker is gone (its process stopped),
+// so this turn can start the summary again instead of waiting for a run that will never end. It
+// returns the chat's rehydration info as it then stands. Best effort: on an error the turn waits.
+func (a *Agent) releaseDeadRehydration(ctx context.Context, userID, chatID uuid.UUID, info datastore.ChatRehydrationInfo) datastore.ChatRehydrationInfo {
+	released, err := a.ds.ReleaseDeadChatRehydration(ctx, userID, chatID, rehydrationStaleAfter)
+	if err != nil {
+		a.logger.Warn("rehydration gate: failed to check for a dead summary run", zap.String("chat_id", chatID.String()), zap.Error(err))
+		return info
+	}
+	if !released {
+		return info
+	}
+	a.logger.Info("rehydration gate: released a summary run that died", zap.String("chat_id", chatID.String()))
+	current, err := a.ds.GetChatRehydrationInfo(ctx, userID, chatID)
+	if err != nil {
+		a.logger.Warn("rehydration gate: failed to re-read state", zap.String("chat_id", chatID.String()), zap.Error(err))
+		return info
+	}
+	return current
+}
+
 func isRehydrationInFlight(state string) bool {
 	return state == models.RehydrationStatePending || state == models.RehydrationStateProcessing
 }
@@ -158,13 +186,41 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 		return false
 	}
 
+	stopTracking := a.trackRehydration(detachedCtx, job, chatID)
 	go func() {
+		defer stopTracking()
 		finish := a.startJobRun(detachedCtx, job)
 		outcome := telemetry.JobOutcomePanic
 		defer func() { finish(outcome) }()
 		outcome = a.runThreadRehydration(detachedCtx, userID, chatID, job.ID)
 	}()
 	return true
+}
+
+// trackRehydration records a summary run as this process's and heartbeats its job, so other turns
+// and instances can tell it from one whose worker died. stop ends both.
+func (a *Agent) trackRehydration(ctx context.Context, job *models.Job, chatID uuid.UUID) (stop func()) {
+	a.rehydrations.add(job.ID, job.UserID, chatID)
+	ctx, cancel := context.WithCancel(ctx)
+	if g := a.chatTurnGate(); g != nil {
+		go g.heartbeat(ctx, job)
+	}
+	return func() {
+		cancel()
+		a.rehydrations.remove(job.ID)
+	}
+}
+
+// InterruptInFlightRehydrations ends the summaries this process is running, for a shutdown that will
+// not let them complete: each chat is released so its next use starts the summary again. Best
+// effort: errors are logged.
+func (a *Agent) InterruptInFlightRehydrations(ctx context.Context) {
+	for jobID, run := range a.rehydrations.snapshot() {
+		if err := a.ds.InterruptChatRehydration(ctx, run.userID, run.chatID, jobID, "Interrupted by a server shutdown"); err != nil {
+			a.logger.Warn("shutdown: failed to release an in-flight thread rehydration",
+				zap.String("chat_id", run.chatID.String()), zap.Error(err))
+		}
+	}
 }
 
 // runThreadRehydration executes the summarization and persists the checkpoint + window pointer.
