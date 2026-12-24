@@ -1,8 +1,8 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, OnDestroy, Signal, WritableSignal, computed, effect, inject, isDevMode, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { firstValueFrom, Subscription, finalize } from 'rxjs';
-import { take } from 'rxjs/operators';
+import { firstValueFrom, Subject, Subscription, finalize } from 'rxjs';
+import { filter, take } from 'rxjs/operators';
 
 import { ChatService } from '../../core/services/chat.service';
 import { ThreadListService } from '../../core/services/thread-list.service';
@@ -65,6 +65,8 @@ export class ChatSessionService implements OnDestroy {
   private threadChanges: ThreadChange[] = [];
   /** Threads with a change on its way to the server. */
   private readonly savingThreads = new Set<string>();
+  /** Emits after each change is saved or refused. */
+  private readonly threadChangeSettled = new Subject<void>();
   private readonly _model = signal<Model | null>(null);
   private readonly _loading = signal(false);
   private readonly _error = signal<string | null>(null);
@@ -518,10 +520,13 @@ export class ChatSessionService implements OnDestroy {
     }
 
     this.turn.beginSend();
+    // Cleared here rather than on success, so a setting that fails to save meanwhile still says so.
+    this._error.set(null);
     this.draft.set('');
     this.storeDraft(chat.id, '');
 
     const ritualPayload = rituals.length ? [...rituals] : undefined;
+    if (this.hasThreadChanges(chat.id)) await this.threadChangesSettled(chat.id);
 
     let response;
     try {
@@ -558,7 +563,6 @@ export class ChatSessionService implements OnDestroy {
       // up by the turn's resume-on-entry when the user returns. Leave the active thread alone.
       return { status: 'sent' };
     }
-    this._error.set(null);
     this.turn.sendAccepted(chat.id, response.id, response.job_id);
     return { status: 'sent' };
   }
@@ -586,7 +590,11 @@ export class ChatSessionService implements OnDestroy {
       }
     }
     const steer = this.isGenerating();
-    if (!steer) this.turn.beginSend();
+    this._error.set(null);
+    if (!steer) {
+      this.turn.beginSend();
+      if (this.hasThreadChanges(chat.id)) await this.threadChangesSettled(chat.id);
+    }
     let response;
     try {
       response = await firstValueFrom(
@@ -599,7 +607,6 @@ export class ChatSessionService implements OnDestroy {
       return { status: 'failed', error };
     }
     if (!this.isActiveThread(chat.id)) return { status: 'sent' };
-    this._error.set(null);
     if (!steer) this.turn.sendAccepted(chat.id, response.id, response.job_id);
     return { status: 'sent' };
   }
@@ -639,6 +646,7 @@ export class ChatSessionService implements OnDestroy {
 
     this.turn.beginRetry(message.id);
     this._error.set(null);
+    if (this.hasThreadChanges(chat.id)) await this.threadChangesSettled(chat.id);
     try {
       const response = await firstValueFrom(this.messageService.retryUserMessage(chat.id, message.id));
       if (this.isActiveThread(chat.id)) this.turn.sendAccepted(chat.id, message.id, response.job_id);
@@ -851,6 +859,19 @@ export class ChatSessionService implements OnDestroy {
       if (!this.pendingModelChange()) this._model.set(null);
     }
     this.saveNextThreadChange(change.chatId);
+    this.threadChangeSettled.next();
+  }
+
+  private hasThreadChanges(chatId: string): boolean {
+    return this.threadChanges.some(change => change.chatId === chatId);
+  }
+
+  /**
+   * Resolves once the thread has no change left to save. A new turn waits for this, since the
+   * server runs it with the model and settings saved on the thread at that moment.
+   */
+  private async threadChangesSettled(chatId: string): Promise<void> {
+    await firstValueFrom(this.threadChangeSettled.pipe(filter(() => !this.hasThreadChanges(chatId))));
   }
 
   /** Whether the active thread has a model pick that is not saved yet. */

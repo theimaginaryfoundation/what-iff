@@ -832,6 +832,25 @@ describe('ChatSessionService', () => {
       expect(service.thread()?.reasoning_effort).toBe('high');
     });
 
+    it.each([
+      ['a message', () => service.sendMessage('hi'), () => messageService.sendMessage],
+      ['a retry', () => service.retryUserMessage(message('user-msg', 'User')), () => messageService.retryUserMessage],
+    ])('sends %s only once the changes made before it are saved', async (_what, send, request) => {
+      service.setReasoningEffort('high');
+      service.setModel(model);
+      const sending = send();
+      expect(service.isGenerating()).toBe(true);
+
+      answers[0].next({ ...chat, reasoning_effort: 'high' });
+      await Promise.resolve();
+      expect(request()).not.toHaveBeenCalled();
+
+      answers[1].error(new Error('no such model'));
+      await sending;
+      expect(request()).toHaveBeenCalledTimes(1);
+      expect(service.error()).toBe('Failed to update model. Please try again.');
+    });
+
     it('still saves a waiting change after the user moved on', () => {
       chatService.getChat.mockImplementation(id => of(id === 'chat-2' ? secondChat : chat));
       service.setModel(model);
