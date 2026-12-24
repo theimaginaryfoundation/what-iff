@@ -504,7 +504,8 @@ func communityName(info *buzzrelay.RelayInfo, ep buzzrelay.Endpoint) string {
 // returns the community as it then is, or community itself when that cannot be read, and carries on
 // when the owner closes the page meanwhile.
 func (h *Handler) recheck(ctx context.Context, userID uuid.UUID, community *models.BuzzCommunity, withProfile bool) *models.BuzzCommunity {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	detached := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(detached, recheckTimeout)
 	defer cancel()
 	conn, err := h.Store.GetBuzzConnection(ctx, userID, community.ID)
 	if err != nil {
@@ -513,12 +514,22 @@ func (h *Handler) recheck(ctx context.Context, userID uuid.UUID, community *mode
 	}
 	status, detail := h.probe(ctx, conn)
 	if withProfile && status == models.BuzzCommunityActive {
-		if err := h.publishProfile(ctx, userID, conn); err != nil {
-			h.Logger.Warn("buzz profile publish failed", zap.Error(err))
+		published := make(chan struct{})
+		go func() {
+			defer close(published)
+			ctx, cancel := context.WithTimeout(detached, profileTimeout)
+			defer cancel()
+			if err := h.publishProfile(ctx, userID, conn); err != nil {
+				h.Logger.Warn("buzz profile publish failed", zap.Error(err))
+			}
+		}()
+		select {
+		case <-published:
+		case <-ctx.Done(): // a portrait can take long to upload; the owner does not wait for it
 		}
 	}
 	// The probe may have used up its time; its result is still recorded.
-	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	recordCtx, cancelRecord := context.WithTimeout(detached, recordTimeout)
 	defer cancelRecord()
 	if err := h.Store.SetBuzzCommunityState(recordCtx, community.ID, status, detail); err != nil {
 		h.Logger.Warn("buzz community recheck: record the result", zap.String("community_id", community.ID.String()), zap.Error(err))
@@ -529,11 +540,14 @@ func (h *Handler) recheck(ctx context.Context, userID uuid.UUID, community *mode
 	return community
 }
 
-// recheckTimeout bounds asking a community and publishing the profile there; recordTimeout,
-// saving what came of it.
-const (
-	recheckTimeout = 45 * time.Second
-	recordTimeout  = 5 * time.Second
+// How long a recheck takes at most: recheckTimeout to ask the community and wait for the profile,
+// recordTimeout to save what came of it. Together they stay well below the server's WriteTimeout, or
+// the owner of a slow community would get no answer at all. profileTimeout bounds publishing the
+// profile, which goes on after the answer.
+var (
+	recheckTimeout = 8 * time.Second
+	recordTimeout  = 2 * time.Second
+	profileTimeout = 45 * time.Second
 )
 
 // probe asks the community something only members may read (the persona's own profile).

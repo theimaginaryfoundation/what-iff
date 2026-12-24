@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -206,6 +207,8 @@ type fakeRelay struct {
 	published []nostr.Event
 	// during runs while the community is being asked.
 	during func()
+	// publishing runs while an event is being published.
+	publishing func()
 }
 
 func (r *fakeRelay) Info(context.Context, buzzrelay.Endpoint) (*buzzrelay.RelayInfo, error) {
@@ -237,6 +240,10 @@ func (r *fakeRelay) Query(ctx context.Context, _ buzzrelay.Endpoint, s buzzrelay
 }
 
 func (r *fakeRelay) Publish(_ context.Context, _ buzzrelay.Endpoint, _ buzzrelay.Signer, ev *nostr.Event) error {
+	if r.publishing != nil {
+		r.publishing()
+		return nil
+	}
 	r.published = append(r.published, *ev)
 	return nil
 }
@@ -391,6 +398,36 @@ func TestACheckGoesOnWhenTheOwnerLeavesThePage(t *testing.T) {
 
 	require.Equal(t, http.StatusCreated, code, out)
 	assert.Equal(t, "active", out["status"], "a member is not shown as out of reach")
+}
+
+// The answer has to go out before the server's write timeout, however slow the community is.
+func TestASlowCommunityIsAddedInTime(t *testing.T) {
+	limit := recheckTimeout
+	recheckTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { recheckTimeout = limit })
+	r := newRig(t)
+	r.createAgent()
+	r.relay.member = true
+	path := "/buzz/agents/" + r.agentID.String() + "/communities"
+
+	r.relay.during = func() { time.Sleep(2 * recheckTimeout) }
+	code, out := r.do(http.MethodPost, path, map[string]any{"relay_url": "slow.example"})
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, "error", out["status"], "recorded although the check used up its time")
+
+	r.relay.during = nil
+	upload := make(chan struct{})
+	published := make(chan struct{})
+	r.relay.publishing = func() { <-upload; close(published) }
+	code, out = r.do(http.MethodPost, path, map[string]any{"relay_url": "acme.example"})
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, "active", out["status"])
+	close(upload)
+	select {
+	case <-published:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the profile was not published after the answer")
+	}
 }
 
 func TestAttestationsMustBeSignedForThePersona(t *testing.T) {

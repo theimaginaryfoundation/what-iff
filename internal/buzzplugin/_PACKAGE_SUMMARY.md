@@ -16,6 +16,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 - **`Handler` (`handlers.go`):** identities (generate the persona's key, pause, remove, publish the profile), communities (join by open relay, invite with join terms, or an admin adding the npub; optional owner attestation; check again; pause), channels (list, join a public one), bindings (create with a sandboxed relay thread or an acknowledged existing one), a thread's Buzz state and the composer toggle.
   After a change it kicks the supervisor so the gateway reconciles at once.
   A community is saved before it is checked (`recheck`); the check finishes and is recorded when the owner leaves the page, and never resumes a community paused meanwhile.
+  The owner waits at most ten seconds for it, less than the server's write timeout; a profile that takes longer to publish goes on after the answer.
   Moving a binding whose thread was deleted (`buzzrelay.ThreadDeletedError`) to another thread (`chat_id` on update) also reactivates it (#492); one broken for another reason stays broken.
 
 ## Key types and entry points
