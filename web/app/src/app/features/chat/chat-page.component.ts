@@ -912,13 +912,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   /** Adds text from elsewhere (the scratchpad, an MCP App) after whatever is already typed. */
   private appendToDraft(text: string): void {
     const current = this.session.draft().trim();
-    this.session.draft.set(
-      current
-        ? `${current}
-
-${text}`
-        : text,
-    );
+    this.session.draft.set(current ? `${current}\n\n${text}` : text);
   }
 
   /**
