@@ -461,7 +461,7 @@ func agentFriendlyMCPStatusDetail(status string) string {
 	case models.MCPServerStatusActive:
 		return "Connector is healthy and available for tool discovery."
 	case models.MCPServerStatusRefreshError:
-		return "Connector is reachable, but authentication refresh needs attention."
+		return "Connector has a temporary problem; it is tried again automatically."
 	case models.MCPServerStatusInvalid:
 		return "Connector discovery failed. Check authentication or server configuration."
 	case models.MCPServerStatusDisabled:

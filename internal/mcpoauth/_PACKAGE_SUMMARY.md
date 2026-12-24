@@ -33,11 +33,14 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
 - Every app instance runs a `Sweeper`, and an advisory lock (`RefreshLockKey`) lets one sweep at a time: a refresh token often works only once, and a strict provider ends the sign-in when it sees one twice.
   Where the database has no advisory locks (SQLite) the sweep runs without.
 - A turn that finds the access token expired or refused marks a connector that has a refresh token `refresh_failed`, not `invalid` (`discoveryFailureStatus` in `internal/agent`): the sweep refreshes the first and leaves the second to the person.
-  When the server refuses the refreshed token as well, the connector becomes `invalid`: new tokens do not help, and only a new sign-in can.
+  When the MCP server refuses the refreshed token as well, the connector becomes `invalid`: new tokens do not help, and only a new sign-in can.
+- Only a refusal ends a sign-in: an OAuth error, or a 400 or 401, from the sign-in server, `MCP_OAUTH_MAX_FAILURES` times in a row (`isRefusal`).
+  Anything else (no connection, a timeout, 5xx, 429, a page that is not JSON) leaves the connector `refresh_failed` and is tried again after a pause that doubles up to half an hour (`refreshRetryDelay`), however long the outage lasts.
+- A refresh is saved, or recorded as failed, only while the connector still holds the refresh token that was sent, so a sign-in that happens meanwhile is kept.
 
 ## Testing
 
-- `service_test.go` (start, callback, refresh); `discovery_test.go` (discovery order, issuer/PKCE/resource checks, legacy servers, internal-address refusal, challenge parsing, registration, `resource` and `iss` handling) against `httptest` servers on loopback.
+- `service_test.go` (start, callback); `refresh_test.go` (which failures end a sign-in, retries, sign-ins during a sweep); `discovery_test.go` (discovery order, issuer/PKCE/resource checks, legacy servers, internal-address refusal, challenge parsing, registration, `resource` and `iss` handling) against `httptest` servers on loopback.
 
 ## Related documentation
 

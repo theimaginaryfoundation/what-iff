@@ -202,8 +202,8 @@ Each connector in your list shows a status. When something needs your attention,
 | `active` | All good. WhatIff reached the server and saw its tools. |
 | `expiring` | OAuth access is nearly up. WhatIff will renew it for you; nothing to do yet. |
 | `needs_more_access` | The server wants permissions you haven't granted yet. Select **Reconnect for more access** and approve them. |
-| `refresh_failed` | Renewal didn't work. WhatIff will retry a few times, or you can select **Reauthenticate** to sort it out now. |
-| `invalid` | The server turned WhatIff away, or OAuth renewal gave up. For OAuth, select **Reauthenticate**. For a token, edit the connector, enter a working token, and select **Test**. |
+| `refresh_failed` | Something didn't answer just now: the server, or the service's sign-in when access was due for renewal. WhatIff keeps trying by itself, and your sign-in is kept. |
+| `invalid` | The server turned WhatIff away, or the service no longer accepts your sign-in. For OAuth, select **Reauthenticate**. For a token, edit the connector, enter a working token, and select **Test**. |
 
 If you see an amber warning badge under a connector's description, WhatIff can no longer read its saved token, and threads will skip it until it's fixed. Edit the connector, enter the token again, and save.
 

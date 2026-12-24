@@ -1124,6 +1124,9 @@ func authHeaderForServer(server *models.MCPServer, now time.Time) (string, error
 			return "", fmt.Errorf("oauth connector is not authenticated")
 		}
 		if server.OAuthAccessTokenExpiresAt != nil && now.After(server.OAuthAccessTokenExpiresAt.UTC()) {
+			if server.OAuthHasRefreshToken {
+				return "", fmt.Errorf("oauth access token is expired; a new one is requested automatically, so this may work again in a few minutes")
+			}
 			return "", fmt.Errorf("oauth access token is expired; reauthenticate connector")
 		}
 		return "Bearer " + accessToken, nil

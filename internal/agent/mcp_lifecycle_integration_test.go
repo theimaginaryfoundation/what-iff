@@ -360,6 +360,8 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 			oauth_authenticated_at datetime,
 			oauth_last_refresh_at datetime,
 			oauth_refresh_fail_count integer NOT NULL DEFAULT 0,
+			oauth_refresh_retries integer NOT NULL DEFAULT 0,
+			oauth_refresh_retry_at datetime NULL,
 			status text NOT NULL DEFAULT 'active',
 			status_reason text NOT NULL DEFAULT '',
 			last_checked_at datetime,

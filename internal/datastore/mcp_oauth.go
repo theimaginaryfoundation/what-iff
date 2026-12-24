@@ -209,7 +209,7 @@ func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpSer
 		// A fresh access token indicates recovery from prior OAuth auth/refresh errors. A refresh
 		// carries the same scopes, though, so it doesn't settle a request for more access
 		// (needs_more_access): only a sign-in (AuthenticatedAt set) does.
-		upd = upd.SetOauthRefreshFailCount(0)
+		upd = upd.SetOauthRefreshFailCount(0).SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
 		if set.AuthenticatedAt != nil {
 			// A sign-in asked for the connector's saved scopes: record them, so a later refusal
 			// can tell scopes waiting for a reconnect from scopes the provider didn't grant.
@@ -262,7 +262,14 @@ func (d *Datastore) MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID
 	if failure.Terminal {
 		status = models.MCPServerStatusInvalid
 	}
-	upd = upd.AddOauthRefreshFailCount(1)
+	if failure.Refused {
+		upd = upd.AddOauthRefreshFailCount(1)
+	}
+	if failure.RetryAt != nil {
+		upd = upd.AddOauthRefreshRetries(1).SetOauthRefreshRetryAt(failure.RetryAt.UTC())
+	} else {
+		upd = upd.SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
+	}
 	// A transient failure doesn't replace needs_more_access: the sign-in it asks for fixes both,
 	// and the next refresh would otherwise see no step-up to keep. A terminal one still wins.
 	if failure.Terminal || current.Status != models.MCPServerStatusNeedsMoreAccess {
@@ -275,6 +282,9 @@ func (d *Datastore) MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID
 	return tx.Commit()
 }
 
+// ListOAuthMCPServersDueForRefresh returns connectors whose access token runs out before the given
+// time or whose last refresh failed. Ones waiting for a later retry are left out here, not by the
+// caller: enough of them would fill the limit and keep the others from being refreshed.
 func (d *Datastore) ListOAuthMCPServersDueForRefresh(ctx context.Context, before time.Time, limit int) ([]*models.MCPServer, error) {
 	if limit <= 0 {
 		limit = 100
@@ -289,6 +299,7 @@ func (d *Datastore) ListOAuthMCPServersDueForRefresh(ctx context.Context, before
 				entmcp.OauthAccessTokenExpiresAtLTE(before),
 				entmcp.StatusEQ(models.MCPServerStatusRefreshError),
 			),
+			entmcp.Or(entmcp.OauthRefreshRetryAtIsNil(), entmcp.OauthRefreshRetryAtLTE(time.Now().UTC())),
 		).
 		WithOwner().
 		Limit(limit).

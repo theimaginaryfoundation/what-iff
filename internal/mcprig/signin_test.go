@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -23,6 +24,13 @@ const (
 
 func (r *rig) sweep() {
 	mcpoauth.NewSweeper(r.oauth, r.locks, 0, refreshAhead, maxFailures).Sweep(context.Background())
+}
+
+// sweepWhenDue is the sweep at the time a refresh that got no answer is to be tried again.
+func (r *rig) sweepWhenDue() {
+	r.t.Helper()
+	require.NoError(r.t, r.db.MCPServer.Update().ClearOauthRefreshRetryAt().Exec(context.Background()))
+	r.sweep()
 }
 
 // advisoryLocks stands in for the database's advisory locks, which SQLite does not have.
@@ -193,22 +201,6 @@ func TestRefusedRefreshAsksForANewSignIn(t *testing.T) {
 	assert.Equal(t, "found bugs", tn.shown(1).Text)
 }
 
-func TestSignInServerDownForAMomentDuringARefresh(t *testing.T) {
-	t.Parallel()
-	r := newRig(t, claude)
-	auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute})
-	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
-	tracker.signIn()
-
-	auth.Set(func(o *mcptest.AuthOptions) { o.Down = true })
-	r.sweep()
-	assert.Equal(t, models.MCPServerStatusRefreshError, tracker.saved().Status)
-
-	auth.Set(func(o *mcptest.AuthOptions) { o.Down = false })
-	r.sweep()
-	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
-}
-
 // Each copy of the app runs the sweep. While one waits for new tokens the other must not send the
 // same refresh token: only one of them would get new tokens for it, and a strict sign-in server
 // takes the second use for theft and ends the sign-in.
@@ -318,21 +310,54 @@ func TestConnectorMovedToAnotherServer(t *testing.T) {
 	assert.Equal(t, "two boards", tn.shown(1).Text)
 }
 
-func TestSignInServerDownForLongerDuringARefresh(t *testing.T) {
-	t.Skip("three failed refreshes in a row, a few minutes at the default settings, ask the person for a new sign-in " +
-		"even when the sign-in server was only unreachable and the refresh token still works")
+// An outage of the sign-in server says nothing about the sign-in, however long it lasts.
+func TestSignInServerDownDuringARefresh(t *testing.T) {
+	t.Parallel()
+	for name, sweeps := range map[string]int{"for a moment": 1, "for longer": maxFailures + 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, claude)
+			auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute})
+			tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+			tracker.signIn()
+
+			auth.Set(func(o *mcptest.AuthOptions) { o.Down = true })
+			for i := range sweeps {
+				r.sweepWhenDue()
+				r.sweep()
+				assert.Equal(t, i+1, auth.Refreshes(), "one try, then a pause")
+			}
+			assert.Equal(t, models.MCPServerStatusRefreshError, tracker.saved().Status)
+			assert.Contains(t, tracker.saved().StatusReason, "Temporary problem")
+
+			auth.Set(func(o *mcptest.AuthOptions) { o.Down, o.TokenLifetime = false, time.Hour })
+			r.sweepWhenDue()
+			assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+			assert.Empty(t, tracker.saved().StatusReason)
+			tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+			assert.Equal(t, "found bugs", tn.shown(1).Text)
+		})
+	}
+}
+
+// The access token runs out while the sign-in server is down. The turn goes on without the connector,
+// and the person is not asked for a sign-in that is still good.
+func TestTokenRunsOutWhileTheSignInServerIsDown(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)
-	auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute})
+	auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: time.Second})
 	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
 	tracker.signIn()
+	auth.Set(func(o *mcptest.AuthOptions) { o.Down, o.TokenLifetime = true, time.Hour })
+	r.eventually("the token to run out", func() bool { return time.Now().After(*tracker.saved().OAuthAccessTokenExpiresAt) })
 
-	auth.Set(func(o *mcptest.AuthOptions) { o.Down = true })
-	for range maxFailures + 1 {
-		r.sweep()
-	}
-	auth.Set(func(o *mcptest.AuthOptions) { o.Down = false })
 	r.sweep()
+	r.say("are you there?", says("Yes."))
+	assert.Equal(t, models.MCPServerStatusRefreshError, tracker.saved().Status)
+	assert.Contains(t, tracker.saved().StatusReason, "automatically")
 
-	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+	auth.Set(func(o *mcptest.AuthOptions) { o.Down = false })
+	r.sweepWhenDue()
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
 }

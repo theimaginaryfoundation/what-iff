@@ -226,6 +226,9 @@ func (a *AuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if r.PostForm.Get("grant_type") == "refresh_token" {
+		a.refreshes++
+	}
 	if a.opts.Down {
 		plain(w, http.StatusServiceUnavailable, "try again later")
 		return
@@ -234,7 +237,6 @@ func (a *AuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 	case "authorization_code":
 		a.exchangeCode(w, r.PostForm)
 	case "refresh_token":
-		a.refreshes++
 		a.exchangeRefresh(w, r.PostForm)
 	default:
 		a.refuse(w, "unsupported_grant_type", "token request with grant_type %q", r.PostForm.Get("grant_type"))

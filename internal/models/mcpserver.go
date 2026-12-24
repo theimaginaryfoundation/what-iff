@@ -63,6 +63,9 @@ type MCPServer struct {
 	// means the connector sends nothing extra.
 	FixedArguments map[string]any `json:"fixed_arguments,omitempty"`
 
+	// OAuthRefreshRetries counts the token refreshes in a row that got no usable answer.
+	OAuthRefreshRetries int `json:"-"`
+
 	// UnattendedWrites is which tools turns nobody is watching may run (ADR 0x061 §2): one of
 	// the MCPUnattendedWrites values, allow when empty.
 	UnattendedWrites string `json:"unattended_writes"`
@@ -158,8 +161,13 @@ type MCPOAuthTokenSet struct {
 type MCPOAuthRefreshFailure struct {
 	// Reason is shown to the person.
 	Reason string
+	// Refused is whether the sign-in server refused the refresh token, rather than being out of
+	// reach. Only refusals in a row are counted, since only they say something about the sign-in.
+	Refused bool
 	// Terminal ends the sign-in: the refresh is not tried again until the person signs in.
 	Terminal bool
+	// RetryAt is when to try again; nil is at the next sweep.
+	RetryAt *time.Time
 	// RefreshToken is the refresh token that was sent. A connector that holds another one by then
 	// is left alone, since the failure says nothing about that one. Empty for a failed sign-in.
 	RefreshToken string
