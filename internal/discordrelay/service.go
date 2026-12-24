@@ -513,6 +513,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		var posted []string
 		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], nonces, toFiles(files), mentions)
 		ids = append(ids, posted...)
+		if len(ids) > 0 {
+			replyTo = "" // the first part went out as the reply; another would notify the author again
+		}
 		unsure = (unsure && len(posted) == 0) || (err != nil && !notTaken(err))
 		if errors.Is(err, ErrNoAccess) && len(files) > 0 && len(ids) < len(parts) {
 			// Missing the Attach Files permission is common and does not stop
@@ -530,9 +533,6 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 			break
 		}
 		backoff *= 2
-		if len(ids) > 0 {
-			replyTo = "" // the first part already went out as the reply
-		}
 	}
 	if ferr := s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, relaykit.Unconfirmed(err, unsure)); ferr != nil {
 		log.Error("discord relay: finish outbound", zap.Error(ferr))

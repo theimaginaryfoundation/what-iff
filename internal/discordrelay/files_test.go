@@ -100,6 +100,22 @@ func TestMissingAttachPermissionFallsBackToTextAndLeavesTheBindingAlone(t *testi
 	assert.Equal(t, models.DiscordLinkSent, h.store.outbound()[0].Status)
 }
 
+// Refused with the files after a first part went out, the rest is not another reply to the asker:
+// that would ping them again.
+func TestTextSentInPlaceOfRefusedFilesPingsOnce(t *testing.T) {
+	h := newHarness(t)
+	id := h.replyWithFiles(strings.Repeat("a", MaxMessageRunes+100), map[string]int{"cat.png": 10})
+	h.discord.errs, h.discord.partial = []error{ErrNoAccess}, 1
+
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: id}, "c", "m1", nil)
+
+	posts := h.discord.allPosts()
+	require.Len(t, posts, 2)
+	assert.Equal(t, "m1", posts[0].replyTo)
+	assert.Empty(t, posts[1].replyTo)
+	assert.Equal(t, models.DiscordLinkSent, h.store.outbound()[0].Status)
+}
+
 func TestFilesAreResentOnARetry(t *testing.T) {
 	h := newHarness(t)
 	id := h.replyWithFiles("Here", map[string]int{"cat.png": 10})
