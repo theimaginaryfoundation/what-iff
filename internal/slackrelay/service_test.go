@@ -345,6 +345,9 @@ func (s *fakeSlack) RemoveReaction(_ context.Context, _, _, ts, name string) err
 func (s *fakeSlack) UserInfo(_ context.Context, _, id string) (*User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.lookupErr != nil {
+		return nil, s.lookupErr
+	}
 	u, ok := s.users[id]
 	if !ok {
 		return nil, &Error{Method: "users.info", Code: "user_not_found"}
@@ -866,6 +869,30 @@ func TestAClaimedOrFoldedReply(t *testing.T) {
 	h.svc.post(h.ctx, h.target, replyID, "", nil)
 	require.Len(t, h.slack.sent(), 1)
 	assert.Equal(t, answer, h.slack.sent()[0].Text, "narration the app folds away is not posted")
+}
+
+// One failed lookup does not leave a person nameless for as long as a name is kept.
+func TestANameIsLookedUpAgainSoonAfterAFailure(t *testing.T) {
+	h := newHarness(t)
+	c := nameCache{ttl: time.Hour}
+	name := func() string { return c.get(h.ctx, h.slack, h.app, "UALICE").name }
+	age := func(by time.Duration) {
+		for k, e := range c.entries {
+			e.at = e.at.Add(-by)
+			c.entries[k] = e
+		}
+	}
+	h.slack.lookupErr = errors.New("connection reset")
+	assert.Empty(t, name())
+
+	h.slack.lookupErr = nil
+	assert.Empty(t, name(), "not asked again at once")
+	age(failedNameTTL)
+	assert.Equal(t, "alice", name())
+
+	h.slack.lookupErr = errors.New("connection reset")
+	age(time.Hour)
+	assert.Equal(t, "alice", name(), "a known name outlives a failed refresh")
 }
 
 func TestAComposerRequestPostsTheNextReply(t *testing.T) {
