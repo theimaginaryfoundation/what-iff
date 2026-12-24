@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -68,6 +69,9 @@ const (
 // it returns (which may be nil) is called once with how the call ended. It can only watch: it gets a
 // copy of the call and its turn, its answer is not read, and a panic in it is logged and ignored.
 //
+// ctx is not the turn's, which leads to the running turn (turnChatContextFrom): it carries only the
+// trace, and it doesn't end with the turn, so a watcher sets its own time limit.
+//
 // Both run on the turn's goroutine, so they must return at once. Set it from an init(), before any
 // turn runs, and leave it: turns read it without a lock.
 var watchToolApproval func(ctx context.Context, use approvalWatchTools, call approvalWatch) func(approvalEnd)
@@ -92,8 +96,9 @@ func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, to
 		toolReads:     slices.Clone(chatCtx.toolReads),
 	}
 	use := a.approvalWatchTools(call.userID, call.chatID)
+	watchCtx := trace.ContextWithSpanContext(context.Background(), trace.SpanContextFromContext(ctx))
 	var ended func(approvalEnd)
-	a.guardApprovalWatch(tool, func() { ended = watchToolApproval(ctx, use, call) })
+	a.guardApprovalWatch(tool, func() { ended = watchToolApproval(watchCtx, use, call) })
 	return func(end approvalEnd) {
 		if ended != nil {
 			a.guardApprovalWatch(tool, func() { ended(end) })

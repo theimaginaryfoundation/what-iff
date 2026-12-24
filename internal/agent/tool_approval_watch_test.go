@@ -14,6 +14,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -89,6 +90,29 @@ func TestApprovalWatch_GetsACopyOfTheTurn(t *testing.T) {
 	assert.Equal(t, `{"a":1}`, string(input))
 	assert.Equal(t, []string{"and quickly"}, h.chatCtx.steerNotes)
 	assert.Equal(t, []toolRead{{tool: "fetch_url", text: "a page"}}, h.chatCtx.toolReads)
+}
+
+// The turn's context leads to the running turn, so the watcher gets one that only keeps the trace.
+func TestApprovalWatch_ContextIsNotTheTurns(t *testing.T) {
+	installBuildGatedTool(t)
+	installApprovalWatch(t)
+	var got context.Context
+	watchToolApproval = func(ctx context.Context, _ approvalWatchTools, _ approvalWatch) func(approvalEnd) {
+		got = ctx
+		return nil
+	}
+	h := newApprovalHarness(t, time.Minute)
+	span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
+	ctx, cancel := context.WithCancel(trace.ContextWithSpanContext(context.Background(), span))
+	done := h.call(t, ctx, buildGatedToolName, map[string]any{})
+	nextPrompt(t, h.prompts)
+	cancel()
+	require.ErrorIs(t, wait(t, done).err, context.Canceled)
+
+	assert.Nil(t, turnChatContextFrom(got))
+	assert.Empty(t, toolUseIDFrom(got))
+	assert.Equal(t, span, trace.SpanContextFromContext(got))
+	assert.NoError(t, got.Err(), "it outlives the turn")
 }
 
 func TestApprovalWatchTools(t *testing.T) {
