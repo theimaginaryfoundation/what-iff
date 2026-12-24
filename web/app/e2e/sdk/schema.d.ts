@@ -17503,7 +17503,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an image
-         * @description Deletes one of the user's images: the stored object (unless a copy still references it), its thumbnail, then the row. Only images; other files go through `DELETE /file-attachment/{id}` or the bulk `POST /image-gallery/delete`.
+         * @description Deletes one of the user's images: the row, then its thumbnail and the stored object (unless a copy still references it). Only images; other files go through `DELETE /file-attachment/{id}` or the bulk `POST /image-gallery/delete`.
          */
         delete: {
             parameters: {
@@ -17881,7 +17881,7 @@ export interface paths {
         put?: never;
         /**
          * Delete many gallery files
-         * @description Deletes the given files (images, documents or any other upload), each with the cleanup its own route does: an image as `DELETE /image-gallery/{id}` (its stored image and thumbnail), any other file as `DELETE /file-attachment/{id}` (its stored objects, unless a chat-reuse copy still references them). One failure does not stop the rest. Ids that are not the caller's files, or do not exist, are reported in `failed` as "not found" rather than failing the request. Duplicate ids are deleted once.
+         * @description Deletes the given files (images, documents or any other upload) as `DELETE /file-attachment/{id}` does: each row, then its stored objects, unless a chat-reuse copy still references them. One failure does not stop the rest. Ids that are not the caller's files, or do not exist, are reported in `failed` as "not found" rather than failing the request. Duplicate ids are deleted once.
          */
         post: {
             parameters: {
@@ -20139,7 +20139,7 @@ export interface components {
             failed: {
                 /** Format: uuid */
                 id: string;
-                /** @description Why, safe to show the user. One of "not found", "could not read the file", "could not delete the stored image", "could not delete the provider's copy" or "could not delete the file". */
+                /** @description Why, safe to show the user. One of "not found", "could not read the file" or "could not delete the file". */
                 error: string;
             }[];
         };

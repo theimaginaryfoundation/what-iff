@@ -132,7 +132,7 @@ func (f *memFiles) deletedKeys() []string {
 	return out
 }
 
-func TestDeleteByKind(t *testing.T) {
+func TestDeleteFileByKind(t *testing.T) {
 	user := uuid.New()
 	tests := []struct {
 		name        string
@@ -143,7 +143,7 @@ func TestDeleteByKind(t *testing.T) {
 		wantKeys    func(models.FileAttachment) []string
 	}{
 		{
-			name:        "image: full object, thumbnail, then row",
+			name:        "image: the row, then its object and thumbnail",
 			att:         models.FileAttachment{FileType: "image/png", S3Key: "users/u/img.png", Name: "img.png"},
 			wantRowGone: true,
 			wantKeys: func(a models.FileAttachment) []string {
@@ -151,20 +151,23 @@ func TestDeleteByKind(t *testing.T) {
 			},
 		},
 		{
-			name:        "image without a stored key uses the derived one",
+			name:        "image without a stored key releases every derived one",
 			att:         models.FileAttachment{FileType: "image/jpeg", Name: "old.jpg"},
 			wantRowGone: true,
 			wantKeys: func(a models.FileAttachment) []string {
-				return []string{storage.FileKeyForImage(user, a.ID, a.Name), storage.FileKeyForImageThumbnail(user, a.ID)}
+				return []string{storage.FileKeyForImage(user, a.ID, a.Name), storage.FileKeyFallback(user, a.ID, a.Name), storage.FileKeyForImageThumbnail(user, a.ID)}
 			},
 		},
 		{
-			name: "image whose full object cannot be deleted keeps its row",
+			name: "image whose object cannot be deleted still goes, leaving an orphan",
 			att:  models.FileAttachment{FileType: "image/png", S3Key: "users/u/stuck.png"},
 			setup: func(_ *memStore, f *memFiles, _ models.FileAttachment) {
 				f.failOn = map[string]bool{"users/u/stuck.png": true}
 			},
-			wantStage: StageStorage,
+			wantRowGone: true,
+			wantKeys: func(a models.FileAttachment) []string {
+				return []string{storage.FileKeyForImageThumbnail(user, a.ID)}
+			},
 		},
 		{
 			name: "image thumbnail failure does not stop the delete",
@@ -190,6 +193,28 @@ func TestDeleteByKind(t *testing.T) {
 			wantRowGone: true,
 		},
 		{
+			name: "image sharing its object with a copy leaves the object",
+			att:  models.FileAttachment{FileType: "image/png", S3Key: "users/u/shared.png"},
+			setup: func(s *memStore, _ *memFiles, a models.FileAttachment) {
+				s.add(user, models.FileAttachment{FileType: "image/png", S3Key: "users/u/shared.png", OriginalID: &a.ID})
+			},
+			wantRowGone: true,
+			wantKeys: func(a models.FileAttachment) []string {
+				return []string{storage.FileKeyForImageThumbnail(user, a.ID)}
+			},
+		},
+		{
+			name: "image shown on a reply leaves the object the reply shows",
+			att:  models.FileAttachment{FileType: "image/png", S3Key: "users/u/fetched.png"},
+			setup: func(s *memStore, _ *memFiles, _ models.FileAttachment) {
+				s.add(user, models.FileAttachment{FileType: "image/png", S3Key: "users/u/fetched.png", ContextOnly: true})
+			},
+			wantRowGone: true,
+			wantKeys: func(a models.FileAttachment) []string {
+				return []string{storage.FileKeyForImageThumbnail(user, a.ID)}
+			},
+		},
+		{
 			name: "a failed row delete is a record failure",
 			att:  models.FileAttachment{FileType: "text/plain"},
 			setup: func(s *memStore, _ *memFiles, a models.FileAttachment) {
@@ -213,7 +238,7 @@ func TestDeleteByKind(t *testing.T) {
 			if tt.setup != nil {
 				tt.setup(store, files, att)
 			}
-			err := New(store, files, zap.NewNop()).Delete(context.Background(), user, att.ID)
+			err := New(store, files, zap.NewNop()).DeleteFile(context.Background(), user, att.ID)
 
 			if tt.wantStage != "" {
 				require.Error(t, err)
@@ -230,6 +255,29 @@ func TestDeleteByKind(t *testing.T) {
 			}
 			assert.Equal(t, want, files.deletedKeys())
 		})
+	}
+}
+
+// An image and its chat copy are one stored object: whichever goes first leaves it for the other,
+// and the last one takes it.
+func TestDeleteImageAndCopyInEitherOrder(t *testing.T) {
+	const key = "users/u/shared.png"
+	for _, copyFirst := range []bool{false, true} {
+		user := uuid.New()
+		store, files := newMemStore(), &memFiles{}
+		original := store.add(user, models.FileAttachment{FileType: "image/png", S3Key: key})
+		reused := store.add(user, models.FileAttachment{FileType: "image/png", S3Key: key, OriginalID: &original.ID})
+		first, last := original.ID, reused.ID
+		if copyFirst {
+			first, last = last, first
+		}
+		svc := New(store, files, nil)
+
+		require.NoError(t, svc.DeleteImage(context.Background(), user, first))
+		assert.NotContains(t, files.deletedKeys(), key, "copyFirst=%v", copyFirst)
+
+		require.NoError(t, svc.DeleteImage(context.Background(), user, last))
+		assert.Contains(t, files.deletedKeys(), key, "copyFirst=%v", copyFirst)
 	}
 }
 
@@ -267,7 +315,7 @@ func TestDeleteManyReportsEachIDAndKeepsGoing(t *testing.T) {
 	img := store.add(user, models.FileAttachment{FileType: "image/png", S3Key: "users/u/a.png"})
 	doc := store.add(user, models.FileAttachment{FileType: "application/pdf", S3Key: "users/u/b.pdf"})
 	broken := store.add(user, models.FileAttachment{FileType: "image/png", S3Key: "users/u/broken.png"})
-	files.failOn = map[string]bool{"users/u/broken.png": true}
+	store.deleteErr[broken.ID] = errors.New("db down")
 	theirs := store.add(uuid.New(), models.FileAttachment{FileType: "image/png", S3Key: "users/x/c.png"})
 	missing := uuid.New()
 
@@ -277,11 +325,12 @@ func TestDeleteManyReportsEachIDAndKeepsGoing(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{img.ID, doc.ID}, res.Deleted)
 	assert.Equal(t, []Failure{
 		{ID: theirs.ID, Error: "not found"},
-		{ID: broken.ID, Error: "could not delete the stored image"},
+		{ID: broken.ID, Error: "could not delete the file"},
 		{ID: missing, Error: "not found"},
 	}, res.Failed)
 	assert.True(t, store.has(theirs.ID), "another user's file is never touched")
 	assert.True(t, store.has(broken.ID))
+	assert.NotContains(t, files.deletedKeys(), "users/u/broken.png", "a file whose row stays keeps its object")
 	assert.Contains(t, files.deletedKeys(), "users/u/b.pdf", "the document's object goes with its row")
 }
 
@@ -310,7 +359,6 @@ func TestPublicMessage(t *testing.T) {
 		{ErrNotFound, "not found"},
 		{ErrNotImage, "not an image"},
 		{&StepError{Stage: StageLookup, Err: errors.New("x")}, "could not read the file"},
-		{&StepError{Stage: StageStorage, Err: errors.New("x")}, "could not delete the stored image"},
 		{&StepError{Stage: StageRecord, Err: errors.New("x")}, "could not delete the file"},
 		{errors.New("anything else"), "could not delete the file"},
 	}
