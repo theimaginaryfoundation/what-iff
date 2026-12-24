@@ -25,7 +25,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 | Symbol | Notes |
 |--------|--------|
-| `Server` | `Start` (nil on a clean stop, before running requests have finished) and `Shutdown` (waits for them and for the plugins' drains, then marks interrupted turns failed). |
+| `Server` | `Start` (nil on a clean stop, before running requests have finished) and `Shutdown` (waits for them, then marks interrupted turns failed). |
 | `NewServer` | Single composition root for the API process. |
 | `Config` / `NewConfig` | Environment wiring for containerized/local deployment. |
 | `Server.Handler` | The routes without a listener, for test servers. |
@@ -69,10 +69,10 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 - `config_test.go` — configuration parsing behavior, including explicit-ENV/`LLM_BACKEND` gating cases.
 - `server_test.go` — the request metric's route template and status class (`telemetry.HTTPStatusClass`), route normalization / `metricHTTPRoute`.
-- `shutdown_test.go` — plugins' drains run on a live lifecycle, beside the HTTP shutdown, and `Shutdown` waits for them.
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
 - `plugin_attachments_test.go` — the ingester end to end over fakes: size limit, chat lookup, save, unsupported type, provider and object-store failures.
 - `account_key_routes_test.go` — the key routes follow the resolver's `AccountsSupplyKeys()`, including through a wrapping resolver.
+- `shutdown_test.go` — plugins' drains run on a live lifecycle, beside the HTTP shutdown, and `Shutdown` waits for them.
 
 ## Related documentation
 
