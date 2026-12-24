@@ -1,0 +1,188 @@
+<section class="browser-pane" aria-labelledby="browser-pane-title">
+  <header class="browser-pane__top">
+    <h2 id="browser-pane-title" [class.sr-only]="tabs().length > 1"><ui-globe-icon [size]="14" /> Browser</h2>
+    @if (tabs().length > 1) {
+      <ul class="browser-pane__tabs" aria-label="Browser tabs">
+        @for (tab of tabs(); track tab.id) {
+          <li class="browser-pane__tab" [class.browser-pane__tab--active]="tab.active">
+            <button type="button" [attr.aria-current]="tab.active ? 'true' : null" [title]="tabName(tab)" (click)="selectTab(tab)">
+              {{ tabName(tab) }}
+            </button>
+            <button
+              type="button"
+              [attr.aria-label]="'Close tab: ' + tabName(tab)"
+              (click)="live()?.send({ type: 'close_tab', tab: tab.id })"
+            >
+              <ui-x-icon [size]="10" />
+            </button>
+          </li>
+        }
+      </ul>
+    }
+    <div class="browser-pane__window">
+      @if (pane.browser()) {
+        <ui-button size="xs" variant="ghost" ariaLabel="Close the browser and its tabs" (activate)="end()">Close browser</ui-button>
+      }
+      @if (expandable()) {
+        <ui-icon-button
+          size="xs"
+          [ariaLabel]="pane.expanded() ? 'Show the browser beside the thread' : 'Expand the browser'"
+          (activate)="pane.toggleExpanded()"
+        >
+          @if (pane.expanded()) {
+            <ui-contract-icon [size]="14" />
+          } @else {
+            <ui-expand-icon [size]="14" />
+          }
+        </ui-icon-button>
+      }
+      <ui-icon-button
+        size="xs"
+        ariaLabel="Hide the browser"
+        uiTooltip="Hide (the browser stays open)"
+        placement="bottom"
+        (activate)="pane.hide()"
+      >
+        <ui-x-icon [size]="14" />
+      </ui-icon-button>
+    </div>
+  </header>
+
+  <form class="browser-pane__bar" role="search" aria-label="Browser address" (submit)="go($event)">
+    <ui-icon-button size="xs" ariaLabel="Back" [disabled]="!usable() || !state()?.can_back" (activate)="live()?.send({ type: 'back' })">
+      <ui-arrow-left-icon [size]="14" />
+    </ui-icon-button>
+    <ui-icon-button
+      size="xs"
+      ariaLabel="Forward"
+      [disabled]="!usable() || !state()?.can_forward"
+      (activate)="live()?.send({ type: 'forward' })"
+    >
+      <ui-arrow-right-icon [size]="14" />
+    </ui-icon-button>
+    <ui-icon-button size="xs" ariaLabel="Reload" [disabled]="!usable() || !url()" (activate)="live()?.send({ type: 'reload' })">
+      <ui-refresh-icon [size]="14" />
+    </ui-icon-button>
+    <input
+      #address
+      class="browser-pane__address"
+      type="text"
+      inputmode="url"
+      enterkeyhint="go"
+      autocomplete="off"
+      autocapitalize="off"
+      autocorrect="off"
+      spellcheck="false"
+      aria-label="Address or search"
+      placeholder="Search or type an address"
+      [value]="typed() ?? url()"
+      (input)="typed.set(address.value)"
+      (focus)="address.select()"
+      (blur)="typed.set(null); address.value = url()"
+      (keydown.escape)="resetAddress($event)"
+    />
+  </form>
+
+  @if (coversThread() && pane.answerNeeded()) {
+    <p class="browser-pane__answer" role="status">
+      <span>The thread is waiting for your answer.</span>
+      <ui-button size="xs" variant="primary" (activate)="pane.hide()">Go to the thread</ui-button>
+    </p>
+  }
+
+  <div class="browser-pane__page">
+    @if (pane.browser() && live(); as connection) {
+      <app-browser-view
+        [pageTitle]="state()?.title ?? ''"
+        [activity]="state()?.activity ?? null"
+        [list]="connection.list()"
+        (message)="connection.send($event)"
+        (resized)="connection.resize($event.width, $event.height)"
+        (chosen)="connection.choose($event)"
+        (listClosed)="connection.list.set(null)"
+        (leave)="leavePage()"
+        (notice)="connection.say($event)"
+      />
+    }
+
+    @if (!pane.browser() && pane.error()) {
+      <div class="browser-pane__cover" role="alert">
+        <p>{{ pane.error() }}</p>
+        <ui-button size="sm" variant="primary" (activate)="pane.start()">Try again</ui-button>
+      </div>
+    } @else if (pane.starting()) {
+      <div class="browser-pane__cover" role="status"><ui-spinner [size]="20" ariaLabel="" /> Starting the browser…</div>
+    } @else if (!pane.browser()) {
+      <div class="browser-pane__cover" role="status">
+        <p><strong>The browser is closed</strong></p>
+        <p>It closes after a while without use. Its tabs and sign-ins are gone.</p>
+        <ui-button size="sm" variant="primary" (activate)="pane.start()">Open a new one</ui-button>
+      </div>
+    } @else if (status() === "connecting") {
+      <div class="browser-pane__cover" role="status"><ui-spinner [size]="20" ariaLabel="" /> Connecting…</div>
+    } @else if (status() === "failed") {
+      <div class="browser-pane__cover" role="alert">
+        <p>The connection to the browser was lost.</p>
+        <ui-button size="sm" variant="primary" (activate)="live()?.retry()">Try again</ui-button>
+      </div>
+    } @else if (live()?.dialog(); as dialog) {
+      <form
+        #dialogBox
+        class="browser-pane__cover browser-pane__cover--dialog"
+        (submit)="$event.preventDefault(); answerDialog(true)"
+        (keydown.escape)="$event.preventDefault(); $event.stopPropagation(); answerDialog(false)"
+      >
+        <div class="browser-pane__dialog" role="alertdialog" aria-labelledby="browser-dialog-title" aria-describedby="browser-dialog-text">
+          <p id="browser-dialog-title">
+            <strong>{{ dialog.kind === "beforeunload" ? "Leave this page?" : "The page says" }}</strong>
+          </p>
+          <p id="browser-dialog-text" class="browser-pane__dialog-text">
+            {{ dialog.kind === "beforeunload" ? "What you entered may not be saved." : dialog.message }}
+          </p>
+          @if (dialog.kind === "prompt") {
+            <input #promptText type="text" autocomplete="off" aria-labelledby="browser-dialog-text" [value]="dialog.default" />
+          }
+          <div class="browser-pane__dialog-actions">
+            @if (dialog.kind !== "alert") {
+              <ui-button size="sm" (activate)="answerDialog(false)">{{ dialog.kind === "beforeunload" ? "Stay" : "Cancel" }}</ui-button>
+            }
+            <ui-button size="sm" variant="primary" (activate)="answerDialog(true)">{{
+              dialog.kind === "beforeunload" ? "Leave" : "OK"
+            }}</ui-button>
+          </div>
+        </div>
+      </form>
+    } @else if (status() === "reconnecting") {
+      <p class="browser-pane__chip" role="status">Reconnecting…</p>
+    } @else if (blank()) {
+      <p class="browser-pane__hint">
+        Type an address or a search above, or ask {{ pane.agentName() }} to look something up. Sites you sign in to here are signed out when
+        the browser closes.
+      </p>
+    }
+  </div>
+
+  @if (pane.browser()) {
+    <footer class="browser-pane__status" [class.browser-pane__status--mine]="personOnly()">
+      @if (live()?.notice() || pane.error(); as notice) {
+        <p role="alert">{{ notice }}</p>
+      } @else if (personOnly()) {
+        <p role="status">You’re in control. {{ pane.agentName() }} can’t see or use this until you give it back.</p>
+      } @else if (state()?.activity; as activity) {
+        <p role="status" [title]="activity.label">{{ pane.agentName() }}: {{ activity.label }}</p>
+      } @else {
+        <p>You and {{ pane.agentName() }} can both use this browser.</p>
+      }
+      @if (touch) {
+        <ui-button size="xs" variant="ghost" [disabled]="!usable()" (activate)="view()?.toggleKeyboard()">Keyboard</ui-button>
+      }
+      <span id="browser-pane-control">
+        @if (personOnly()) {
+          <ui-button size="xs" variant="primary" [disabled]="!usable()" (activate)="setControl('agent')">Give back</ui-button>
+        } @else {
+          <ui-button size="xs" [disabled]="!usable()" (activate)="setControl('user')">Take over</ui-button>
+        }
+      </span>
+    </footer>
+  }
+</section>

@@ -8552,6 +8552,178 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /chat/{chatId}/browser:
+    parameters:
+      - name: chatId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: The chat's shared browser
+      description: >-
+        Whether this server has shared browsers (ADR 0x066) and whether the chat has one open.
+        Where `enabled` is false the other browser routes don't exist.
+      tags: [Shared Browser]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The chat's browser, `null` when none is open
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedBrowserState'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Chat not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Open the chat's shared browser
+      description: >-
+        Opens a browser beside the chat, or returns the one that is open, and goes to `url` if one
+        is given. Words that aren't an address become a web search. A page that doesn't load is
+        not an error here: the browser shows its own.
+      tags: [Shared Browser]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+                  description: A web address (http or https), or words to search for
+      responses:
+        '200':
+          description: The open browser
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedBrowserState'
+        '400':
+          description: Not an address that can be opened
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Chat not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: >-
+            The account or the server has as many browsers open as it may, or the account is out
+            of credits (code `quota_exceeded`, only where usage is metered)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The browser couldn't be started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      summary: Close the chat's shared browser
+      description: Closes it and deletes its cookies and sign-ins. Closing none is not an error.
+      tags: [Shared Browser]
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: No browser is open
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Chat not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /chat/{chatId}/browser/ticket:
+    post:
+      summary: Get a ticket for the browser's live view
+      description: >-
+        A single-use ticket, good for a minute, for `GET /browser/live`. A new one replaces an
+        unused one.
+      tags: [Shared Browser]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: chatId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket]
+                properties:
+                  ticket:
+                    type: string
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Chat not found, or it has no open browser
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /browser/live:
+    get:
+      summary: The browser's live view (WebSocket)
+      description: >-
+        Upgrades to a WebSocket, from an allowed origin only. The first message must be
+        `{"type":"ticket","ticket":"..."}`; without a good one the server answers
+        `{"type":"closed","reason":"ticket"}` and hangs up. After that the server sends each
+        picture of the page as a binary JPEG and everything else as JSON, and the client sends its
+        clicks and keys as JSON. The messages are the web app's own and may change with it:
+        see `internal/browser/live.go`.
+      tags: [Shared Browser]
+      security: []
+      responses:
+        '101':
+          description: Switching to the WebSocket
+        '400':
+          description: Not a WebSocket request
+        '403':
+          description: The origin is not allowed
   /chat/{chatId}/background-notices/{noticeId}/dismiss:
     post:
       summary: Dismiss a background notice
@@ -14828,6 +15000,30 @@ components:
           type: string
           format: date-time
       required: [job_id, status, personality_id, candidates, created_at]
+    SharedBrowserState:
+      type: object
+      required: [enabled, browser]
+      properties:
+        enabled:
+          type: boolean
+          description: Whether this server has shared browsers
+        browser:
+          type: object
+          nullable: true
+          required: [id, control, created_at]
+          properties:
+            id:
+              type: string
+              format: uuid
+            control:
+              type: string
+              enum: [agent, user]
+              description: >-
+                `agent`: both may use it. `user`: the person took over, and the agent can neither
+                see it nor act in it.
+            created_at:
+              type: string
+              format: date-time
     BackgroundNotice:
       type: object
       required: [id, chat_id, step, code, count, created_at, updated_at]
@@ -19243,6 +19439,8 @@ tags:
     description: New accounts choose a starter personality to begin with (ADR 0x057)
   - name: System
     description: System health and status endpoints
+  - name: Shared Browser
+    description: The browser a person and their agent share beside a chat (ADR 0x066)
   - name: Share Links
     description: Public links to the user's files, and the share site's reads of them (ADR 0x051)
   - name: Provider Keys

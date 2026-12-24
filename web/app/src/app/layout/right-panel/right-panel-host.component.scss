@@ -39,3 +39,49 @@
   width: 320px;
   z-index: 2;
 }
+
+// A docked file and the shared browser take turns in the column, with a switch above them.
+.app-right-panel__stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.app-right-panel__pane {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.app-right-panel__pane[hidden] {
+  display: none;
+}
+
+.app-right-panel__switch {
+  border-bottom: 1px solid var(--color-border-base);
+  border-left: 1px solid var(--color-border-base);
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.app-right-panel__switch button {
+  border-radius: 0.375rem;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  max-width: 16rem;
+  overflow: hidden;
+  padding: 0.25rem 0.625rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-right-panel__switch button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface-base));
+  color: var(--color-accent);
+}
+
+.app-right-panel__switch button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}

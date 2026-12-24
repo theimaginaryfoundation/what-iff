@@ -12,7 +12,7 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { FileWorkspacePanelComponent } from './file-workspace-panel.component';
-import { FileWorkspaceService, LARGE_VIEWPORT_QUERY, MEDIUM_VIEWPORT_QUERY } from './file-workspace.service';
+import { DOCKED_WIDTH_MAX_FRACTION, FileWorkspaceService, LARGE_VIEWPORT_QUERY, MEDIUM_VIEWPORT_QUERY } from './file-workspace.service';
 
 const row: FileAttachment = { id: 'f-1', user_id: 'u-1', name: 'notes.txt', file_type: 'text/plain', created_at: '2026-05-01T00:00:00Z' };
 
@@ -121,7 +121,10 @@ describe('FileWorkspacePanelComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const start = service.dockedWidth();
-    fixture.componentInstance.onResizerKey(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
-    expect(service.dockedWidth()).toBe(Math.min(fixture.componentInstance.maxWidth(), start + 40));
+    const edge = (fixture.nativeElement as HTMLElement).querySelector('[role="separator"]')!;
+    edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    expect(service.dockedWidth()).toBe(Math.min(Math.round(window.innerWidth * DOCKED_WIDTH_MAX_FRACTION), start + 40));
+    edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    expect(service.dockedWidth()).toBe(start);
   });
 });

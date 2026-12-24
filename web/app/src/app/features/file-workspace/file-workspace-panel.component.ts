@@ -1,4 +1,4 @@
-import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 
@@ -10,8 +10,9 @@ import { imageEditingUnavailableReason } from '../../core/models/user.model';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { ContextPanelService } from '../chat/services/context-panel.service';
 import { OverlayComponent } from '../../shared/ui/overlay/overlay.component';
+import { DockResizerComponent } from './dock-resizer.component';
 import { FileWorkspaceComponent } from './file-workspace.component';
-import { DOCKED_WIDTH_MAX_FRACTION, DOCKED_WIDTH_MIN_FRACTION, FileWorkspaceService } from './file-workspace.service';
+import { FileWorkspaceService } from './file-workspace.service';
 import { MarkupResult } from './markup/image-markup.component';
 import { injectMarkupSender } from './markup/markup-upload';
 import { LoggerService } from '../../core/services/logger.service';
@@ -25,19 +26,11 @@ import { LoggerService } from '../../core/services/logger.service';
 @Component({
   selector: 'app-file-workspace-panel',
   standalone: true,
-  imports: [FileWorkspaceComponent, NgTemplateOutlet, OverlayComponent],
+  imports: [DockResizerComponent, FileWorkspaceComponent, NgTemplateOutlet, OverlayComponent],
   template: `
     @if (workspace.layout() === 'docked') {
       <div class="workspace-panel workspace-panel--docked" [style.width.px]="workspace.dockedWidth()">
-        <div
-          class="workspace-panel__resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the file panel"
-          tabindex="0"
-          (pointerdown)="startResize($event)"
-          (keydown)="onResizerKey($event)"
-        ></div>
+        <app-dock-resizer label="Resize the file panel" />
         <ng-container *ngTemplateOutlet="body" />
       </div>
     } @else {
@@ -95,21 +88,6 @@ import { LoggerService } from '../../core/services/logger.service';
         min-width: 0;
         position: relative;
       }
-      .workspace-panel__resizer {
-        cursor: col-resize;
-        height: 100%;
-        left: -3px;
-        position: absolute;
-        top: 0;
-        width: 6px;
-        z-index: 1;
-      }
-      .workspace-panel__resizer:hover,
-      .workspace-panel__resizer:focus-visible {
-        background: var(--accent);
-        opacity: 0.5;
-        outline: none;
-      }
       .workspace-panel__missing {
         align-items: center;
         color: var(--text-secondary);
@@ -135,16 +113,12 @@ export class FileWorkspacePanelComponent {
   private readonly files = inject(FileAttachmentService);
   private readonly confirmationService = inject(ConfirmationService);
   private readonly contextPanel = inject(ContextPanelService);
-  private readonly document = inject(DOCUMENT);
   private readonly logger = inject(LoggerService);
   private readonly sendMarkup = injectMarkupSender();
   private readonly preferences = toSignal(inject(UserPreferencesService).preferences$, { initialValue: null });
 
   /** Said on the markup surface when the agent will not be able to use the markup (ADR 0x047 §5). */
   readonly markupNotice = computed(() => imageEditingUnavailableReason(this.preferences()));
-
-  readonly minWidth = computed(() => Math.round((this.document.defaultView?.innerWidth ?? 1280) * DOCKED_WIDTH_MIN_FRACTION));
-  readonly maxWidth = computed(() => Math.round((this.document.defaultView?.innerWidth ?? 1280) * DOCKED_WIDTH_MAX_FRACTION));
 
   close(): void {
     this.workspace.requestClose();
@@ -241,30 +215,5 @@ export class FileWorkspacePanelComponent {
         });
       },
     });
-  }
-
-  /** Drags the panel's left edge; the width is the distance from the pointer to the right edge. */
-  startResize(event: PointerEvent): void {
-    event.preventDefault();
-    const view = this.document.defaultView;
-    if (!view) return;
-    const move = (e: PointerEvent) => this.workspace.setDockedWidth(view.innerWidth - e.clientX);
-    const stop = () => {
-      view.removeEventListener('pointermove', move);
-      view.removeEventListener('pointerup', stop);
-    };
-    view.addEventListener('pointermove', move);
-    view.addEventListener('pointerup', stop);
-  }
-
-  onResizerKey(event: KeyboardEvent): void {
-    const step = 40;
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      this.workspace.setDockedWidth(this.workspace.dockedWidth() + step);
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      this.workspace.setDockedWidth(this.workspace.dockedWidth() - step);
-    }
   }
 }

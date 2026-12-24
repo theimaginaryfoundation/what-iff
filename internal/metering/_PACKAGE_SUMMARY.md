@@ -19,7 +19,7 @@ Defines the implementation-independent metering contract used by the agent.
 
 ## Dependencies
 
-- **Inbound:** `internal/agent` performs checks and recording; `internal/server` wires the meter; the private metering implementation registers the production factory.
+- **Inbound:** `internal/agent` performs checks and recording for turns, `internal/browser` for shared browsers; `internal/server` wires the meter; the private metering implementation registers the production factory.
 - **Outbound:** `internal/datastore` and `zap` appear only in the factory signature and no-op logging.
 
 ## Non-obvious decisions
@@ -28,6 +28,8 @@ Defines the implementation-independent metering contract used by the agent.
 - `Usage.MessageID` is a plain fact the agent owns (the assistant message the turn produced), not metering data.
 - Speech (ADR 0x052) is metered as its own action types, `speech_synthesis` and `transcription`, with `Usage.SpeechProvider`, `SpeechCharacters` (synthesis; `SpeechTrackCharacters` is the track's running total, so a meter rounding to whole credits rounds each track once, not each segment) and `AudioSeconds` (transcription); like images, it is checked with no model tier, so a meter never prices it as chat.
   It exists so an implementation can persist a link from a recorded turn to the message whose Context X-ray it paid for; `NoopMeter` ignores it and the core reads it back nowhere.
+- A shared browser (ADR 0x066) is metered by time as `shared_browser`, with `Usage.BrowserSeconds` and `BrowserHost`: one check before it opens, one record when it closes, by `internal/browser` and not by a turn.
+  The record comes with a decision made at closing, which may be a refusal; the browser was used all the same.
 - `source.go` carries where a turn was started from: the entry points set it (`WithTurnSource`: the app, the webhook, or a plugin's own name such as `discord` from `plugins.UserTurn.Source`), the agent copies it onto the turn's own context, and an implementation reads it in `Check` (`TurnSourceFromContext`) and gets it in `Usage.Source`, so turns strangers start through a relay can be metered apart from the owner's own chat traffic.
 - Reasoning effort and the Advanced loop (ADR 0x026) are plain facts on `Usage`: `ReasoningEffort` (set only when the user selected an effort, the model honours it, and it is above the model's native level, so a lower effort never costs more than none), `AgentLoop`, `Calls` (each model call's `CallUsage`: model, input, cached input, cache writes, output and reasoning tokens) with `CallsReported` (Calls is complete; do not price `Tokens` on top), and `Step` / `TurnID` (an Advanced run is recorded once per finished step plus a final record, all with the turn's gate Decision; all carry the turn's id).
   `Decision.Err` tells a Check that could not decide from a quota refusal.

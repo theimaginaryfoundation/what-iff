@@ -20,6 +20,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/websearch"
+	"github.com/theimaginaryfoundation/what-iff/internal/browser"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/filecomments"
 	"github.com/theimaginaryfoundation/what-iff/internal/filesave"
@@ -148,6 +149,8 @@ type Agent struct {
 	pushNotifier pushnotify.Notifier
 	// webSearch backs the first-party web search tools; nil when not configured (ADR 0x021).
 	webSearch *websearch.Service
+	// browser is the shared browser (browser_tool.go); nil when the operator set no host.
+	browser sharedBrowser
 	// imageGenerators are the image vendors this deployment can call, keyed by
 	// vendor; the user's preference picks one (imageGeneratorForUser).
 	imageGenerators map[models.ModelProvider]provider.ImageGenerator
@@ -229,6 +232,8 @@ type AgentConfig struct {
 	// WebSearch backs the first-party web_search / fetch_page tools (ADR 0x021). Nil leaves them
 	// off and vendor-native web search in place. NewAgent ignores it under non-vendor backends.
 	WebSearch *websearch.Service
+	// Browser is the shared browser (ADR 0x066) behind the browser tool. Nil leaves the tool out.
+	Browser *browser.Service
 	// LifecycleContext is cancelled on app shutdown and used for detached work.
 	// Nil defaults to context.Background().
 	LifecycleContext context.Context
@@ -333,6 +338,7 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		meter:                        cfg.Meter,
 		pushNotifier:                 cfg.PushNotifier,
 		webSearch:                    vendorOnlyWebSearch(cfg),
+		browser:                      sharedBrowserOrNil(cfg.Browser),
 		pushEnabled:                  cfg.PushNotifier != nil,
 		runningJobCancels:            make(map[uuid.UUID]runningJobCancel),
 		lifecycleCtx:                 cfg.LifecycleContext,

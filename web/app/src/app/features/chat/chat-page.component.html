@@ -110,6 +110,19 @@
             <ui-file-icon [size]="12" />
             <span>Export</span>
           </button>
+          @if (browser.enabled()) {
+            <button
+              type="button"
+              class="chat-page__close"
+              [class.chat-page__close--on]="browser.browser()"
+              [attr.aria-label]="browser.open() ? 'Hide browser' : browser.browser() ? 'Show browser' : 'Open browser'"
+              uiTooltip="Browser: look at the web together with this personality"
+              placement="bottom"
+              (click)="browser.toggle()"
+            >
+              <ui-globe-icon [size]="14" />
+            </button>
+          }
           <button
             type="button"
             class="chat-page__close"
@@ -275,6 +288,13 @@
               (answer)="session.answerPrompt(prompt.id, $event)"
             />
           }
+          <app-browser-chat-bar
+            [chatId]="session.thread()?.id ?? null"
+            [agentName]="selectedPersonalityName()"
+            [calls]="session.liveToolCalls()"
+            [settled]="session.settledTurns()"
+            [answerNeeded]="!!session.pendingPrompt()"
+          />
           <app-background-notices [chatId]="session.thread()?.id ?? null" [settled]="session.settledTurns()" />
           <app-chat-command-panel-host [chatId]="session.thread()?.id ?? null" [personalityId]="session.thread()?.personality_id ?? null" />
           <app-chat-send-outlet />
