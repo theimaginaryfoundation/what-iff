@@ -60,9 +60,10 @@ func NewClient(logger *zap.Logger) (*ent.Client, *sql.DB, error) {
 		}
 
 		dbDriver = dialect.Postgres
-		dsn = fmt.Sprintf("host=%s port=%s user=%s "+
-			"password=%s dbname=%s sslmode=%s",
-			dbHost, dbPort, dbUser, dbPass, dbName, sslMode)
+		dsn = postgresDSN([][2]string{
+			{"host", dbHost}, {"port", dbPort}, {"user", dbUser},
+			{"password", dbPass}, {"dbname", dbName}, {"sslmode", sslMode},
+		})
 	case "mysql":
 		dbDriver = dialect.MySQL
 		dsn = fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?parseTime=true",
@@ -88,6 +89,20 @@ func NewClient(logger *zap.Logger) (*ent.Client, *sql.DB, error) {
 
 	logger.Info("Database connection established", zap.String("host", dbHost), zap.String("database", dbName))
 	return client, db, nil
+}
+
+// postgresDSN joins settings into a lib/pq connection string. Values are quoted, since a space, a
+// backslash or a leading quote in a password would otherwise end or change it. An empty setting is
+// left out, so lib/pq uses its own default.
+func postgresDSN(settings [][2]string) string {
+	escape := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+	var parts []string
+	for _, s := range settings {
+		if s[1] != "" {
+			parts = append(parts, s[0]+"='"+escape.Replace(s[1])+"'")
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // databaseType defaults to PostgreSQL because it is the only supported local and deployed
