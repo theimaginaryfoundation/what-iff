@@ -158,7 +158,7 @@ var relayScenarios = []struct {
 		assert.Equal(t, []string{"Seven.", "It is lucky."}, Texts(r.Settle()))
 	}},
 	{"a long reply arrives whole, in parts", func(t *testing.T, r *Relay) {
-		long := strings.TrimSpace(strings.Repeat("All work and no play makes a dull persona. ", 5*r.Longest/2/43))
+		long := strings.TrimSpace(strings.Repeat("All work and no play makes a dull persona.\n", 5*r.Longest/2/43))
 		r.Model.On("tell me a story").Say(long)
 
 		r.Tag("tell me a story")
@@ -183,7 +183,9 @@ var relayScenarios = []struct {
 		r.SayAsPersona("talking to myself")
 
 		r.Settle()
-		assert.Len(t, r.Model.Prompts(), 1, "only the settling tag started a turn")
+		if assert.Len(t, r.Model.Prompts(), 1, "only the settling tag started a turn") {
+			assert.NotContains(t, r.Model.Prompts()[0], "talking to myself")
+		}
 	}},
 	{"tags that arrive during a turn are answered together after it", func(t *testing.T, r *Relay) {
 		first := r.Model.On("first question").Wait("First answer.")

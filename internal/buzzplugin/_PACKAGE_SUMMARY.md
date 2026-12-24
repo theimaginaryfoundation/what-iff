@@ -41,4 +41,6 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 ## Testing
 
 - `plugin_test.go` covers the resume marks.
+- `rig_test.go` drives whole messages through `internal/connectorrig`: the scenarios every relay shares, plus files, who a reply mentions, talk that is not for the persona, and removal from a channel.
+  The `newOutside` variable is where it sets a quicker pace; the community on loopback needs only `BUZZ_ALLOW_PRIVATE_RELAYS`.
 - `handlers_test.go` uses a fake store and relay: terms and age flow, re-adding a community without spending the invite, attestation checks, access states, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, key normalisation, the post-without-asking switch kept by a move, ownership, and the gateway kick.

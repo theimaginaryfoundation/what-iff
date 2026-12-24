@@ -16,16 +16,17 @@ Only tests import it.
 - **`Relay`, `TestRelay` (`relay.go`):** the scenarios every chat relay must pass, written against a small description of a platform.
 - **`Slack` (`slack.go`):** a Slack workspace: the Web API, Socket Mode and the file host.
 - **`Discord` (`discord.go`):** a Discord server: the REST API, the Gateway (sessions that resume, intents, heartbeats) and the CDN.
+- **`Buzz` (`buzz.go`):** a Buzz community: a Nostr relay that checks every signature, its HTTP bridge and its media store.
 - **`LeaderLock` (`lock.go`):** stands in for the Postgres advisory lock, which SQLite does not have.
 
 ## Key types and entry points
 
-- `NewWorld`, `World`, `Eventually`, `Model`, `Turn`, `Hold`, `Relay`, `TestRelay`, `Post`, `Fault`, `Taken`, `LeaderLock`, `NewSlack`, `Slack`, `SlackApp`, `SlackPost`, `NewDiscord`, `Discord`, `DiscordBot`, `DiscordPost`.
+- `NewWorld`, `World`, `Eventually`, `Model`, `Turn`, `Hold`, `Relay`, `TestRelay`, `Post`, `Fault`, `Taken`, `LeaderLock`, `NewSlack`, `Slack`, `SlackApp`, `SlackPost`, `NewDiscord`, `Discord`, `DiscordBot`, `DiscordPost`, `NewBuzz`, `Buzz`, `BuzzPerson`, `BuzzPost`.
 
 ## Dependencies
 
-- **Inbound:** the rig tests of `internal/slackplugin` and `internal/discordplugin` (`rig_test.go`).
-- **Outbound:** `internal/server`, `internal/database`, `internal/telemetry`, `internal/models`, `internal/relaykit`, `ent`.
+- **Inbound:** the rig tests of `internal/slackplugin`, `internal/discordplugin` and `internal/buzzplugin` (`rig_test.go`).
+- **Outbound:** `internal/server`, `internal/database`, `internal/telemetry`, `internal/models`, `internal/relaykit`, `internal/buzzrelay/nostr`, `ent`.
 
 ## Non-obvious decisions
 
@@ -33,6 +34,8 @@ Only tests import it.
   They answer with the platform's error codes for what the platform refuses (a missing scope, a revoked token, a channel the bot is not in) and fail the scenario on a method, field or length the platform does not document, so a change that only works against a lenient double is caught.
 - **The public-address guard stays in place.**
   Each plugin takes the outside it talks to from one package variable (`newOutside`), and only its tests replace it with the fake on loopback.
+- **The Buzz community signs and checks events with the product's own `nostr` package.**
+  That package is held to the standard's published vectors in its own tests, so the rig need not carry a second implementation.
 - **Nothing sleeps to synchronise.**
   Scenarios wait on conditions with a deadline (`Eventually`), and `Taken` says when the relay has dealt with a message, so "nothing was posted" is checked after the fact.
 - **Two servers in one process are only close to two processes.**

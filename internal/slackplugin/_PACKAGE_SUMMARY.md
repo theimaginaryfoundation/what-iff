@@ -36,4 +36,6 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 ## Testing
 
+- `rig_test.go` drives whole messages through `internal/connectorrig`: the scenarios every relay shares, plus files, replies to an answer still being posted, posts sent through the persona's own app, quoted threads, removal from a channel and a revoked app token.
+  The `newOutside` variable is where it swaps in the stand-in for Slack and a quicker pace.
 - `handlers_test.go` uses a fake store and Slack: the manifest, token checks (wrong kinds, revoked, two apps), replacing tokens, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, id cleaning, joining channels, the post-without-asking switch kept by a move, ownership, resuming only undoing a pause, member-id cleaning, and the gateway's fingerprint.
