@@ -7,12 +7,14 @@ RUN apt-get update \
         chromium ca-certificates curl socat tini util-linux \
         fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10001 browser
+    && useradd --no-create-home --home-dir /tmp --uid 10001 browser
 
 COPY start.sh /usr/local/bin/start-browser
-RUN chmod 755 /usr/local/bin/start-browser
+# A Windows checkout may have given the script CRLF line ends.
+RUN sed -i 's/\r$//' /usr/local/bin/start-browser && chmod 755 /usr/local/bin/start-browser
 
 USER browser
+ENV HOME=/tmp
 EXPOSE 9222
 HEALTHCHECK --interval=10s --timeout=3s --retries=6 \
     CMD curl -fsS -o /dev/null http://127.0.0.1:9222/json/version

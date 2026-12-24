@@ -148,7 +148,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp:mode=1777
-      - /home/browser:mode=1777
     mem_limit: ${BROWSER_MEMORY_LIMIT:-2g}
     pids_limit: 1000
     restart: unless-stopped
