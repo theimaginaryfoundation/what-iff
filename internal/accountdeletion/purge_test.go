@@ -267,8 +267,8 @@ func TestClaimIsExclusive(t *testing.T) {
 }
 
 // Postgres refuses text that is not valid UTF-8, and SQLite does not, so this checks what is stored:
-// a long reason must not end in half a character.
-func TestFailPurge_StoresALongReasonAsValidText(t *testing.T) {
+// a long reason must not end in half a character, and what Postgres refuses is replaced or left out.
+func TestFailPurge_StoresTheReasonAsValidText(t *testing.T) {
 	ctx := context.Background()
 	client, ds := newPurgeTestDB(t)
 	id := seedAccount(t, client, "long-reason")
@@ -282,12 +282,15 @@ func TestFailPurge_StoresALongReasonAsValidText(t *testing.T) {
 	claimed, err := ds.ClaimDueAccountDeletion(ctx, later, "pod-a", later.Add(claimLease))
 	require.NoError(t, err)
 
-	reason := strings.Repeat("a", 999) + "é and more"
-	require.NoError(t, ds.FailAccountDeletionPurge(ctx, claimed.ID, "pod-a", reason, later.Add(claimLease)))
-
-	stored, err := client.AccountDeletion.Get(ctx, claimed.ID)
-	require.NoError(t, err)
-	require.Equal(t, strings.Repeat("a", 999), stored.LastError)
+	for reason, want := range map[string]string{
+		strings.Repeat("a", 999) + "é and more": strings.Repeat("a", 999),
+		"storage answered \x00\xff":             "storage answered \uFFFD",
+	} {
+		require.NoError(t, ds.FailAccountDeletionPurge(ctx, claimed.ID, "pod-a", reason, later.Add(claimLease)))
+		stored, err := client.AccountDeletion.Get(ctx, claimed.ID)
+		require.NoError(t, err)
+		require.Equal(t, want, stored.LastError)
+	}
 }
 
 func TestPurgeRenewsTheClaimBeforeEachHook(t *testing.T) {

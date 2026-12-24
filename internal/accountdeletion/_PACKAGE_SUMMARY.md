@@ -26,7 +26,7 @@ Self-service account deletion, Google-style: the owner confirms with a code emai
 ## Dependencies
 
 - **Inbound:** `internal/server` builds the service, purger and runner and calls `InitHooks`; `internal/handlers/accountdeletion` and `internal/handlers/user` call them.
-- **Outbound:** `internal/datastore` (the `account_deletions` table, `users.deletion_scheduled_for`, `ExecPurgeBatch`), `internal/storage`, `internal/email`.
+- **Outbound:** `internal/datastore` (the `account_deletions` table, `users.deletion_scheduled_for`, `ExecPurgeBatch`), `internal/storage`, `internal/email`, `internal/utils` (an error text the database takes).
 - **Lock:** enforced outside this package: `internal/middleware.AuthMiddleware` answers `403 account_pending_deletion` for a locked account except on the deletion routes, `GET /api/user/profile` and the account export (the owner can still take their data out); webhook-token auth refuses the account's tokens; `internal/agent` refuses turns (relays, webhooks, jobs); the agent-job scheduler skips runs; `pushnotify.SkipLockedAccounts` drops pushes.
 
 ## Non-obvious decisions

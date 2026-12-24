@@ -27,6 +27,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -415,13 +416,9 @@ func EmailHash(key []byte, addr string) string {
 // ScheduleHookFailedRef is the ref an OnSchedule failure is recorded under.
 func ScheduleHookFailedRef(hook string) string { return "schedule_hook_failed:" + hook }
 
-// shortError trims an error for a ref or an audit row.
+// shortError is an error's text for a ref or an audit row: short, and text the database takes.
 func shortError(err error) string {
-	msg := err.Error()
-	if len(msg) > 200 {
-		msg = msg[:200]
-	}
-	return msg
+	return utils.TruncateBytes(utils.StorableText(err.Error()), 200)
 }
 
 // codeHash binds the code to the account, so a stored hash says nothing on its own.
