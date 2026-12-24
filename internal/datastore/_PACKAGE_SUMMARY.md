@@ -70,7 +70,7 @@ A write that links a row to an id from a request checks first that the id is the
     `job_steer.go`'s `ClaimSteerMessages` returns each follow-up's document comment context (`FileComments`) with its text, so a comment sent mid-run keeps what it is about.
     `agentfile.go` backs the agent file tools (ADR 0x034): `FindFileAttachmentsAtPath` (folder + case-insensitive name, gallery rows only), `SwapAgentFileObject` (compare-and-swap of an agent-authored row's `s3_key`) and `CountAgentFiles`.
     `fileattachment_content.go` backs the file workspace (ADR 0x043 §3): `SwapFileObject` (compare-and-swap of a row's `s3_key`, optionally guarded by `content_version` as If-Match, bumping the version and storing `size_bytes` and `content_sha256`; with `MoveSharedRows` every non-context-only row of the owner on the old key moves too, so a gallery file and its chat copies stay one file).
-    `FileAttachmentsAtKey` lists those rows afterwards, for what is stored per row (thumbnails, search chunks).
+    It returns the rows it moved, read in the same transaction, for what is stored per row (thumbnails, search chunks).
     `ClearFileChunks` and `ReplaceFileChunks` (`filechunk.go`) re-index a save: each works only while the row is still at the object key it was called for, so a slow run for an older version cannot overwrite a newer one's chunks.
     `SwapAgentFileObject` is `SwapFileObject` with `AgentOnly` and `MoveSharedRows`, so an agent's edit reaches the chat copies of its file too; context-only rows keep the version a reply showed.
     `ListAgentFilesCreatedInChat` lists the agent files written in a conversation by `created_by_chat_id`, which the agent file tools now always set (ADR 0x043 §4).

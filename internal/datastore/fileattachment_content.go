@@ -46,20 +46,21 @@ type SwapFileObjectOptions struct {
 
 // SwapFileObject points the user's file id at newKey, a newly uploaded version, provided it still
 // points at oldKey (and, with ExpectVersion, is still at that version). It bumps content_version,
-// stores the new size and hash and records the change time. It reports whether the swap happened:
-// false means the row changed under the caller (or is gone, or opts exclude it), and the caller
-// should drop newKey and re-read.
-func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts SwapFileObjectOptions) (bool, error) {
+// stores the new size and hash and records the change time. It returns every row it moved, for what
+// is stored per row (thumbnails, search chunks); they are read in the same transaction, so a swap
+// that commits always names them. None means the row changed under the caller (or is gone, or opts
+// exclude it), and the caller should drop newKey and re-read.
+func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts SwapFileObjectOptions) ([]*models.FileAttachment, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return false, err
+		return nil, err
 	}
-	rollback := func(err error) (bool, error) {
+	rollback := func(err error) ([]*models.FileAttachment, error) {
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
-		return false, err
+		return nil, err
 	}
 	now := time.Now()
 	primary := tx.FileAttachment.Update().
@@ -95,31 +96,23 @@ func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, ol
 			return rollback(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// FileAttachmentsAtKey returns the user's rows stored at s3Key: a file and the chat copies that
-// share its object. Context-only rows are left out, as they are from a save.
-func (d *Datastore) FileAttachmentsAtKey(ctx context.Context, userID uuid.UUID, s3Key string) ([]*models.FileAttachment, error) {
-	rows, err := d.dbClient.FileAttachment.Query().
-		Where(
-			entfileattachment.HasOwnerWith(user.ID(userID)),
-			entfileattachment.S3Key(s3Key),
-			entfileattachment.ContextOnly(false),
-		).
+	// newKey was unused until now, so the rows on it are the ones just moved.
+	rows, err := tx.FileAttachment.Query().
+		Where(entfileattachment.HasOwnerWith(user.ID(userID)), entfileattachment.S3Key(newKey)).
 		WithOwner().
 		All(ctx)
 	if err != nil {
+		d.logger.Error("failed to read the rows of a swapped file", zap.Error(err))
+		return rollback(err)
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	out := make([]*models.FileAttachment, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, toFileAttachmentModel(r))
+	moved := make([]*models.FileAttachment, 0, len(rows))
+	for _, row := range rows {
+		moved = append(moved, toFileAttachmentModel(row))
 	}
-	return out, nil
+	return moved, nil
 }
 
 func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts SwapFileObjectOptions) *ent.FileAttachmentUpdate {

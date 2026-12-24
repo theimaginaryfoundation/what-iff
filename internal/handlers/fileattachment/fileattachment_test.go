@@ -26,7 +26,7 @@ type stubStore struct {
 	getFn            func(context.Context, uuid.UUID, uuid.UUID) (*models.FileAttachment, error)
 	deleteFn         func(context.Context, uuid.UUID, uuid.UUID) error
 	referencedKeysFn func(context.Context, []string) (map[string]bool, error)
-	swapFn           func(context.Context, uuid.UUID, uuid.UUID, string, string, datastore.SwapFileObjectOptions) (bool, error)
+	swapFn           func(context.Context, uuid.UUID, uuid.UUID, string, string, datastore.SwapFileObjectOptions) ([]*models.FileAttachment, error)
 	// comments is a file's stored comment set, when a test keeps one.
 	comments *models.FileCommentSet
 }
@@ -101,15 +101,11 @@ func (s stubStore) ExistingFileAttachmentIDs(context.Context, []uuid.UUID) (map[
 	return map[uuid.UUID]bool{}, nil
 }
 
-func (s stubStore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) (bool, error) {
+func (s stubStore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) ([]*models.FileAttachment, error) {
 	if s.swapFn != nil {
 		return s.swapFn(ctx, userID, id, oldKey, newKey, opts)
 	}
-	return false, errors.New("swap not stubbed")
-}
-
-func (s stubStore) FileAttachmentsAtKey(context.Context, uuid.UUID, string) ([]*models.FileAttachment, error) {
-	return nil, nil
+	return nil, errors.New("swap not stubbed")
 }
 
 func (s stubStore) ClearFileChunks(context.Context, uuid.UUID, string) (bool, error) {

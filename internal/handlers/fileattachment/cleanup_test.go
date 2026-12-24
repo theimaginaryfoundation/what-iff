@@ -96,12 +96,8 @@ func (m *memRows) ExistingFileAttachmentIDs(_ context.Context, ids []uuid.UUID) 
 	return out, nil
 }
 
-func (m *memRows) SwapFileObject(context.Context, uuid.UUID, uuid.UUID, string, string, datastore.SwapFileObjectOptions) (bool, error) {
-	return false, errors.New("not used here")
-}
-
-func (m *memRows) FileAttachmentsAtKey(context.Context, uuid.UUID, string) ([]*models.FileAttachment, error) {
-	return nil, nil
+func (m *memRows) SwapFileObject(context.Context, uuid.UUID, uuid.UUID, string, string, datastore.SwapFileObjectOptions) ([]*models.FileAttachment, error) {
+	return nil, errors.New("not used here")
 }
 
 func (m *memRows) ClearFileChunks(context.Context, uuid.UUID, string) (bool, error) { return true, nil }

@@ -14,7 +14,7 @@ Replaces the content of one of a user's files from the file workspace (ADR 0x043
 ## Dependencies
 
 - **Inbound:** `internal/handlers/fileattachment`.
-- **Outbound:** `internal/datastore` (`SwapFileObject`, `ClearFileChunks`, `ReplaceFileChunks` through the chunker, `GetFileAttachment`, `FileAttachmentsAtKey`, key references), `internal/storage` (object store, key builders, `ReleaseReplacedObject`), `internal/imageutil` (thumbnails), `internal/agent/filechunker` (re-indexing), `internal/filechange`.
+- **Outbound:** `internal/datastore` (`SwapFileObject`, `ClearFileChunks`, `ReplaceFileChunks` through the chunker, `GetFileAttachment`, key references), `internal/storage` (object store, key builders, `ReleaseReplacedObject`), `internal/imageutil` (thumbnails), `internal/agent/filechunker` (re-indexing), `internal/filechange`.
 
 ## Non-obvious decisions
 
