@@ -37,6 +37,9 @@ func (h *Handler) allowEmailChange(w http.ResponseWriter, r *http.Request, userI
 		return false
 	}
 	if req.Email == current.Email {
+		// Not passed on: the store would compare it with every other account's, ignoring case, and
+		// refuse the whole update when an older account's address differs from it only by case.
+		req.Email = ""
 		return true
 	}
 	if !current.HasPassword {

@@ -96,6 +96,7 @@ func TestProfileUpdateWithoutAnEmailChangeNeedsNoPassword(t *testing.T) {
 			require.Equal(t, http.StatusOK, updateProfile(t, store, body).Code)
 			require.NotNil(t, store.updated.FirstName)
 			require.Equal(t, "Ada", *store.updated.FirstName)
+			require.Empty(t, store.updated.Email, "the store checks an address it is given against every other account's")
 		}
 	}
 }
