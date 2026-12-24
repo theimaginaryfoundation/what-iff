@@ -34,6 +34,9 @@ func (h *Handler) CreateRole(w http.ResponseWriter, r *http.Request) {
 	if err == datastore.ErrRoleNameExists {
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Role name already exists", err)
 		return
+	} else if err == datastore.ErrBuiltinRole {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "This name is reserved for a built-in role", nil)
+		return
 	} else if err == datastore.ErrInvalidRoleName {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid role name", err)
 		return
@@ -148,6 +151,9 @@ func (h *Handler) UpdateRole(w http.ResponseWriter, r *http.Request) {
 	} else if err == datastore.ErrRoleNameExists {
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Role name already exists", err)
 		return
+	} else if err == datastore.ErrBuiltinRole {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Built-in roles cannot be renamed, and other roles cannot take their names", nil)
+		return
 	} else if err != nil {
 		h.logger.Error("failed to update role",
 			zap.String("role_id", roleID.String()),
@@ -179,6 +185,9 @@ func (h *Handler) DeleteRole(w http.ResponseWriter, r *http.Request) {
 	err = h.ds.DeleteRole(r.Context(), roleID)
 	if ent.IsNotFound(err) || err == datastore.ErrRoleNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Role not found", err)
+		return
+	} else if err == datastore.ErrBuiltinRole {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Built-in roles cannot be deleted", nil)
 		return
 	} else if err != nil {
 		h.logger.Error("failed to delete role",

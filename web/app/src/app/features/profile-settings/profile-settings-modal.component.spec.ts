@@ -646,6 +646,78 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
       expect(component.message()?.type).toBe('success');
     });
 
+    it('forgets typed passwords when it is closed without saving', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      const component = fixture.componentInstance;
+      await openAndWaitForProfile(fixture);
+      component.passwordForm.patchValue({ current_password: 'the-password', new_password: 'another-password' });
+
+      component.close();
+      fixture.detectChanges();
+      await openAndWaitForProfile(fixture);
+
+      expect(component.passwordForm.value).toEqual({ current_password: null, new_password: null, confirm_password: null });
+    });
+
+    it('forgets the password typed for a new email when it is closed without saving', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      const component = fixture.componentInstance;
+      await openAndWaitForProfile(fixture);
+      component.profileForm.patchValue({ email: 'new@example.com' });
+      component.emailPassword.setValue('the-password');
+
+      component.close();
+      fixture.detectChanges();
+      await openAndWaitForProfile(fixture);
+      component.profileForm.patchValue({ email: 'new@example.com' });
+
+      expect(component.emailPassword.value).toBe('');
+      await component.saveProfile();
+      expect(authService.updateProfile).not.toHaveBeenCalled();
+    });
+
+    it('asks for the current password when the email changes, and sends it', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      const component = fixture.componentInstance;
+      await openAndWaitForProfile(fixture);
+      const passwordField = () => fixture.nativeElement.querySelector('[data-testid="email-change-password"]') as HTMLElement | null;
+      expect(passwordField()).toBeNull();
+
+      const email = fixture.nativeElement.querySelector('input[formControlName="email"]') as HTMLInputElement;
+      email.value = 'new@example.com';
+      email.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+      expect(passwordField()).not.toBeNull();
+
+      await component.saveProfile();
+      expect(authService.updateProfile).not.toHaveBeenCalled();
+      expect(component.message()?.type).toBe('error');
+
+      component.emailPassword.setValue('the-password');
+      authService.updateProfile.mockReturnValue(of({ ...user, email: 'new@example.com' }));
+      await component.saveProfile();
+      expect(authService.updateProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'new@example.com', current_password: 'the-password' }),
+      );
+      expect(component.emailPassword.value).toBe('');
+      expect(component.emailChanged()).toBe(false);
+    });
+
+    it('sends no password when the email stays the same', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+      await fixture.componentInstance.saveProfile();
+      expect(authService.updateProfile).toHaveBeenCalledWith(expect.objectContaining({ current_password: undefined }));
+    });
+
+    it('does not let an account without a password edit its email', async () => {
+      user['has_password'] = false;
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+      const email = fixture.nativeElement.querySelector('input[formControlName="email"]') as HTMLInputElement;
+      expect(email.readOnly).toBe(true);
+    });
+
     it('selects the offered browser timezone on click and saves it on Save Changes', async () => {
       mockBrowserTimezone('Europe/Berlin');
       user['timezone'] = 'America/New_York';

@@ -18,6 +18,9 @@ const (
 type TokenClaims struct {
 	UserID uuid.UUID `json:"user_id"`
 	Role   string    `json:"role"`
+	// TokenID is never set on an access token. It is read so that a refresh token, which has one, is
+	// not accepted as an access token.
+	TokenID string `json:"token_id,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -99,7 +102,8 @@ func generateRefreshToken(userID uuid.UUID, tokenID string) (string, error) {
 
 // ValidateAccessToken validates the JWT access token and returns the claims.
 // The signing method is pinned to HS256 exactly (not the HMAC family) so a
-// token signed with any other algorithm is rejected outright.
+// token signed with any other algorithm is rejected outright. So is a refresh
+// token, which stays true when a deployment gives both secrets the same value.
 func ValidateAccessToken(tokenString string) (*TokenClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &TokenClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if token.Method.Alg() != jwt.SigningMethodHS256.Alg() {
@@ -112,7 +116,7 @@ func ValidateAccessToken(tokenString string) (*TokenClaims, error) {
 		return nil, err
 	}
 
-	if claims, ok := token.Claims.(*TokenClaims); ok && token.Valid {
+	if claims, ok := token.Claims.(*TokenClaims); ok && token.Valid && claims.TokenID == "" {
 		return claims, nil
 	}
 
@@ -133,7 +137,7 @@ func ValidateRefreshToken(tokenString string) (*RefreshTokenClaims, error) {
 		return nil, err
 	}
 
-	if claims, ok := token.Claims.(*RefreshTokenClaims); ok && token.Valid {
+	if claims, ok := token.Claims.(*RefreshTokenClaims); ok && token.Valid && claims.TokenID != "" {
 		return claims, nil
 	}
 

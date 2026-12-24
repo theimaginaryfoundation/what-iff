@@ -119,8 +119,12 @@ type Config struct {
 	RequireBilling  bool // Feature flag to enable/disable billing
 	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
 	// visitor cannot set (CLIENT_IP_HEADER, e.g. CloudFront-Viewer-Address); share-link unlock
-	// limits use it (ADR 0x051 §4). Empty uses the connection's address.
+	// limits (ADR 0x051 §4) and sign-in limits use it. Empty uses the connection's address for share
+	// links and, unless ClientIPDirect is set, turns the sign-in limits off.
 	ClientIPHeader string
+	// ClientIPDirect is set by CLIENT_IP_HEADER=none: visitors connect without a proxy between, so
+	// the connection's address is theirs.
+	ClientIPDirect bool
 	// ClientIPProxySecret (CLIENT_IP_PROXY_SECRET), when set, must arrive in the
 	// X-Client-IP-Proxy-Secret header for ClientIPHeader to be trusted: set it where the API can be
 	// reached other than through the proxy that sets the address header.
@@ -387,6 +391,8 @@ func NewConfig() *Config {
 		awsRegion = "us-east-2"
 	}
 
+	clientIPHeader, clientIPDirect := parseClientIPHeader(os.Getenv("CLIENT_IP_HEADER"))
+
 	return &Config{
 		Host:                                host,
 		Port:                                port,
@@ -438,7 +444,8 @@ func NewConfig() *Config {
 		SignupPolicy:                        signupPolicy,
 		SignupPolicyErr:                     signupPolicyErr,
 		RequireBilling:                      requireBilling,
-		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
+		ClientIPHeader:                      clientIPHeader,
+		ClientIPDirect:                      clientIPDirect,
 		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),
 		PublicAPIURL:                        strings.TrimSpace(os.Getenv("PUBLIC_API_URL")),
 		OnboardingCatalogue:                 os.Getenv("ONBOARDING_CATALOGUE"),
@@ -512,4 +519,14 @@ func atLeast(name string, d, min time.Duration) time.Duration {
 // (REGRESSION_MODE, dev) and ENV=test (CI e2e, whose clean-up uses it).
 func (c *Config) immediateAccountDeletionAllowed() bool {
 	return c.RegressionMode || strings.EqualFold(strings.TrimSpace(c.Environment), "test")
+}
+
+// parseClientIPHeader reads CLIENT_IP_HEADER: the name of a header, or "none" for a server that
+// visitors connect to directly.
+func parseClientIPHeader(raw string) (header string, direct bool) {
+	header = strings.TrimSpace(raw)
+	if strings.EqualFold(header, "none") {
+		return "", true
+	}
+	return header, false
 }

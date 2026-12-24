@@ -13,7 +13,7 @@ Answers whether a request has just proved it comes from the account's owner, for
 
 ## Dependencies
 
-- **Inbound:** `internal/server` builds it; `internal/accountkeys` asks it before a provider key is set.
+- **Inbound:** `internal/server` builds it; `internal/accountkeys` asks it before a provider key is set, and `internal/handlers/user` before the account's email changes.
 - **Outbound:** none beyond the `Passwords` interface.
 
 ## Non-obvious decisions

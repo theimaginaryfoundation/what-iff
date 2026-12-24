@@ -44,6 +44,9 @@ type UserResponse struct {
 	// DeletionScheduledFor is set while the account is scheduled for deletion and locked
 	// (internal/accountdeletion). The client shows only the restore screen while it is set.
 	DeletionScheduledFor *time.Time `json:"deletion_scheduled_for,omitempty"`
+	// HasPassword is false when an identity provider manages the account's sign-in: there is no
+	// password here to change or to confirm an email change with.
+	HasPassword bool `json:"has_password"`
 }
 
 // TokenPair represents a pair of access and refresh tokens
@@ -65,6 +68,16 @@ type UpdatePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+// UpdatePasswordResponse answers a password change. Changing the password ends the account's
+// session, so the response carries the tokens of a new one for the client that made the change.
+type UpdatePasswordResponse struct {
+	Message string `json:"message"`
+	// AccessToken and RefreshToken are empty when the new session could not be started; the client
+	// then signs in again when its access token expires.
+	AccessToken  string `json:"access_token,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+}
+
 // UpdateUserRequest represents the data needed to update user profile. A name left out (nil) is
 // kept, and an empty one is cleared. An empty email or timezone is kept, since neither may be blank.
 type UpdateUserRequest struct {
@@ -72,6 +85,8 @@ type UpdateUserRequest struct {
 	FirstName *string `json:"first_name,omitempty"`
 	LastName  *string `json:"last_name,omitempty"`
 	Timezone  string  `json:"timezone,omitempty"`
+	// CurrentPassword confirms a change of Email; other changes do not need it.
+	CurrentPassword string `json:"current_password,omitempty"`
 }
 
 // RefreshTokenRequest represents a request to refresh an access token

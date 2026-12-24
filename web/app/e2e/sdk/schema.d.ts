@@ -261,6 +261,16 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description Too many registrations from this address; Retry-After says how many seconds to wait */
+                429: {
+                    headers: {
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -316,6 +326,16 @@ export interface paths {
                 /** @description Invalid credentials */
                 401: {
                     headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many failed sign-ins from this address; Retry-After says how many seconds to wait */
+                429: {
+                    headers: {
+                        "Retry-After"?: number;
                         [name: string]: unknown;
                     };
                     content: {
@@ -442,7 +462,10 @@ export interface paths {
         };
         /**
          * Update user profile
-         * @description Updates the current user's profile information
+         * @description Updates the current user's profile information. Changing `email` also needs
+         *     `current_password`, as account exports and deletion codes are sent to that address; sending
+         *     the current address back unchanged does not. An account whose sign-in an identity provider
+         *     manages (`has_password` is false) cannot change its email.
          */
         put: {
             parameters: {
@@ -477,6 +500,18 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /**
+                 * @description `reauthentication_required`: the email would change and `current_password` was missing
+                 *     or wrong
+                 */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -645,7 +680,10 @@ export interface paths {
         get?: never;
         /**
          * Update user password
-         * @description Updates the current user's password
+         * @description Updates the current user's password and ends the account's session, so earlier refresh tokens
+         *     stop working. The answer carries the tokens of a new session for the client that made the
+         *     change, which should replace the ones it holds. Access tokens already issued stay valid until
+         *     they expire.
          */
         put: {
             parameters: {
@@ -668,7 +706,10 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @example Password updated successfully */
-                            message?: string;
+                            message: string;
+                            /** @description Absent when a new session could not be started; sign in again */
+                            access_token?: string;
+                            refresh_token?: string;
                         };
                     };
                 };
@@ -4368,7 +4409,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or is a built-in name (user, admin, super_admin) in another case */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4522,7 +4563,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or the change would rename a built-in role or give another role a built-in name */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4587,6 +4628,15 @@ export interface paths {
                 };
                 /** @description Role not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Built-in roles (user, admin, super_admin) cannot be deleted */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -19250,6 +19300,7 @@ export interface components {
             username: string;
             /** Format: email */
             email: string;
+            /** @description At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one) */
             password: string;
             first_name?: string;
             last_name?: string;
@@ -19355,6 +19406,8 @@ export interface components {
              * @description Set while the account is scheduled for deletion and locked; the client shows only the restore screen
              */
             deletion_scheduled_for?: string;
+            /** @description False when an identity provider manages the account's sign-in, so there is no password here and the email cannot be changed */
+            has_password?: boolean;
         };
         /**
          * @example {
@@ -19387,6 +19440,7 @@ export interface components {
         };
         UpdatePasswordRequest: {
             current_password: string;
+            /** @description At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one) */
             new_password: string;
         };
         /**
@@ -19405,6 +19459,8 @@ export interface components {
             last_name?: string;
             /** @description IANA timezone (e.g. America/New_York) for scheduling */
             timezone?: string;
+            /** @description Needed only when email changes */
+            current_password?: string;
         };
         /**
          * @example {

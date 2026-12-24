@@ -40,6 +40,9 @@ type Config struct {
 	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
 	// visitor cannot set (CloudFront-Viewer-Address); empty to use the connection's (ADR 0x051 §4).
 	ClientIPHeader string
+	// DirectConnections says that visitors connect without a proxy between, so the connection's
+	// address is theirs. Only SignInVisitor needs to be told.
+	DirectConnections bool
 	// ProxySecret, when set, is what the proxy sends in ProxySecretHeader: ClientIPHeader is trusted
 	// only on a request that carries it, as a visitor who reaches the API another way could set the
 	// address header to anything. A deployment whose API is reachable other than through the proxy

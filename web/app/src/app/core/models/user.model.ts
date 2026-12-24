@@ -31,6 +31,8 @@ export interface UserResponse {
   updated_at: string;
   /** Set while the account is scheduled for deletion and locked; only the restore screen works. */
   deletion_scheduled_for?: string;
+  /** False when an identity provider manages the account's sign-in: its email cannot be changed here. */
+  has_password?: boolean;
 }
 
 export interface LoginResponse {
@@ -54,11 +56,20 @@ export interface UpdateUserRequest {
   first_name?: string;
   last_name?: string;
   timezone?: string;
+  /** Needed only when `email` changes. */
+  current_password?: string;
 }
 
 export interface UpdatePasswordRequest {
   current_password: string;
   new_password: string;
+}
+
+/** A password change ends the account's session; the tokens, when present, are a new one for this browser. */
+export interface UpdatePasswordResponse {
+  message: string;
+  access_token?: string;
+  refresh_token?: string;
 }
 
 export interface UsageStats {

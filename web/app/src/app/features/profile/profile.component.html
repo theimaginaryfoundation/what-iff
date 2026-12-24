@@ -98,8 +98,12 @@
                 class="bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
                 [class.border-red-500]="profileForm.get('email')?.invalid && profileForm.get('email')?.touched"
                 placeholder="Enter your email address"
+                [readonly]="currentUser()?.has_password === false"
                 required
               />
+              @if (currentUser()?.has_password === false) {
+                <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">This is the address of the account you sign in with.</p>
+              }
               @if (profileForm.get("email")?.invalid && profileForm.get("email")?.touched) {
                 <div class="mt-2 text-sm text-red-600 dark:text-red-400">
                   @if (profileForm.get("email")?.hasError("required")) {
@@ -114,6 +118,23 @@
                 </div>
               }
             </div>
+            @if (emailChanged()) {
+              <div data-testid="email-change-password">
+                <label for="emailChangePassword" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">
+                  Password to confirm the new email *
+                </label>
+                <ui-password-field label="password to confirm the new email">
+                  <input
+                    type="password"
+                    id="emailChangePassword"
+                    [formControl]="emailPassword"
+                    autocomplete="current-password"
+                    class="bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
+                    placeholder="Enter your current password"
+                  />
+                </ui-password-field>
+              </div>
+            }
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label for="firstName" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white"> First Name </label>

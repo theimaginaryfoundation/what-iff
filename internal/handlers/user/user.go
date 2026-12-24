@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/reauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
@@ -30,6 +31,8 @@ type userStore interface {
 	SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error)
 	ResumeTimezoneFollowing(ctx context.Context, userID uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error
+	// StartUserSession issues tokens for a user the request has already authenticated.
+	StartUserSession(ctx context.Context, userID uuid.UUID) (*models.TokenPair, error)
 	DeleteUser(ctx context.Context, userID uuid.UUID) error
 	RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error)
 	GetUserPreferences(ctx context.Context, userID uuid.UUID) (*models.UserPreferences, error)
@@ -55,12 +58,16 @@ type Handler struct {
 	// imageGenerationProviders lists the image vendors the caller holds a key for,
 	// reported with the user's preferences. Nil reports none.
 	imageGenerationProviders func(ctx context.Context) []string
+	// reauth confirms the account's owner before its email changes. Nil refuses every change.
+	reauth reauth.Confirmer
 	// purgeAccount, when set, is how DeleteUser deletes the account: the same full purge the
 	// scheduled deletion runs (internal/accountdeletion), covering tables no cascade reaches.
 	purgeAccount func(ctx context.Context, userID uuid.UUID) error
 	// immediateDeletionOff refuses DeleteUser: outside test and regression deployments an
 	// account is deleted only through the verified flow under /account/deletion.
 	immediateDeletionOff bool
+	// limits holds the sign-in and registration limits. Nil limits nothing.
+	limits *attemptLimits
 }
 
 // NewHandler creates a new Handler instance.
@@ -94,6 +101,12 @@ func (h *Handler) WithImmediateDeletion(purge func(ctx context.Context, userID u
 	return h
 }
 
+// WithReauth sets how the account's owner confirms a change of the account's email.
+func (h *Handler) WithReauth(c reauth.Confirmer) *Handler {
+	h.reauth = c
+	return h
+}
+
 // WithFileStore sets the store DeleteUser purges the account's uploaded files from.
 func (h *Handler) WithFileStore(fs storage.FileStore) *Handler {
 	h.fileStore = fs
@@ -124,8 +137,18 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate required fields
+	req.Email = strings.TrimSpace(req.Email)
 	if req.Username == "" || req.Email == "" || req.Password == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Username, email, and password are required", nil)
+		return
+	}
+
+	if !validEmail(req.Email) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Enter a valid email address", nil)
+		return
+	}
+	if problem := newPasswordProblem(req.Password); problem != "" {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, problem, nil)
 		return
 	}
 
@@ -134,7 +157,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	// stamps terms_accepted_at only then), so a signup that provides none leaves
 	// it null rather than recording consent that was never given.
 
-	emailLower := strings.ToLower(strings.TrimSpace(req.Email))
+	emailLower := strings.ToLower(req.Email)
 	if h.environment == "prod" || h.environment == "production" {
 		localPart, _, _ := strings.Cut(emailLower, "@")
 		if strings.Contains(localPart, "+") {
@@ -150,6 +173,10 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		_, domain, _ := strings.Cut(emailLower, "@") // log the domain only, not the address
 		h.logger.Info("registration blocked - email domain not allowed", zap.String("domain", domain))
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, models.ErrCodeSignupRestricted, "Registration is currently restricted. Contact support if you believe this is an error.", nil)
+		return
+	}
+
+	if !h.allowRegistration(w, r) {
 		return
 	}
 
@@ -198,8 +225,16 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	notFailed, ok := h.beginSignIn(w, r, req.Username)
+	if !ok {
+		return
+	}
+
 	// Authenticate user using datastore
 	user, tokenPair, err := h.store.GetUserByCredentials(r.Context(), req)
+	if !errors.Is(err, datastore.ErrInvalidCredentials) {
+		notFailed()
+	}
 	if err != nil {
 		if err == datastore.ErrInvalidCredentials {
 			handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Invalid credentials", nil)
@@ -258,6 +293,10 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.allowEmailChange(w, r, userID, &req) {
+		return
+	}
+
 	// Update user profile using datastore
 	user, err := h.store.UpdateUserProfile(r.Context(), userID, req)
 	if err != nil {
@@ -293,6 +332,11 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if problem := newPasswordProblem(req.NewPassword); problem != "" {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, problem, nil)
+		return
+	}
+
 	// Update password using datastore
 	err := h.store.UpdateUserPassword(r.Context(), userID, req)
 	if err != nil {
@@ -309,7 +353,14 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, map[string]string{"message": "Password updated successfully"})
+	res := models.UpdatePasswordResponse{Message: "Password updated successfully"}
+	if tokens, err := h.store.StartUserSession(r.Context(), userID); err != nil {
+		// The password is changed either way; without new tokens the client signs in again.
+		h.logger.Warn("failed to start a session after a password change", zap.String("user_id", userID.String()), zap.Error(err))
+	} else {
+		res.AccessToken, res.RefreshToken = tokens.AccessToken, tokens.RefreshToken
+	}
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, res)
 }
 
 // DeleteUser handles deleting a user account
@@ -413,7 +464,7 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	// Refresh token using datastore
 	tokenPair, err := h.store.RefreshUserToken(r.Context(), req.RefreshToken)
 	if err != nil {
-		if err == datastore.ErrUserNotFound || err == datastore.ErrInvalidCredentials {
+		if errors.Is(err, datastore.ErrUserNotFound) || errors.Is(err, datastore.ErrInvalidCredentials) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Invalid refresh token", nil)
 		} else {
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error refreshing token", err)

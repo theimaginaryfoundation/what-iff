@@ -170,6 +170,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many registrations from this address; Retry-After says how many seconds to wait
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/login:
     post:
@@ -198,6 +208,16 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many failed sign-ins from this address; Retry-After says how many seconds to wait
+          headers:
+            Retry-After:
+              schema:
+                type: integer
           content:
             application/json:
               schema:
@@ -263,7 +283,11 @@ paths:
 
     put:
       summary: Update user profile
-      description: Updates the current user's profile information
+      description: |
+        Updates the current user's profile information. Changing `email` also needs
+        `current_password`, as account exports and deletion codes are sent to that address; sending
+        the current address back unchanged does not. An account whose sign-in an identity provider
+        manages (`has_password` is false) cannot change its email.
       tags: [User Management]
       requestBody:
         required: true
@@ -286,6 +310,14 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: |
+            `reauthentication_required`: the email would change and `current_password` was missing
+            or wrong
           content:
             application/json:
               schema:
@@ -378,7 +410,11 @@ paths:
   /user/password:
     put:
       summary: Update user password
-      description: Updates the current user's password
+      description: |
+        Updates the current user's password and ends the account's session, so earlier refresh tokens
+        stop working. The answer carries the tokens of a new session for the client that made the
+        change, which should replace the ones it holds. Access tokens already issued stay valid until
+        they expire.
       tags: [User Management]
       requestBody:
         required: true
@@ -393,10 +429,16 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [message]
                 properties:
                   message:
                     type: string
                     example: "Password updated successfully"
+                  access_token:
+                    type: string
+                    description: Absent when a new session could not be started; sign in again
+                  refresh_token:
+                    type: string
         '400':
           description: Invalid request data
           content:
@@ -2490,7 +2532,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or is a built-in name (user, admin, super_admin) in another case
           content:
             application/json:
               schema:
@@ -2595,7 +2637,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or the change would rename a built-in role or give another role a built-in name
           content:
             application/json:
               schema:
@@ -2638,6 +2680,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Built-in roles (user, admin, super_admin) cannot be deleted
           content:
             application/json:
               schema:
@@ -13173,6 +13221,7 @@ components:
         password:
           type: string
           minLength: 8
+          description: At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one)
         first_name:
           type: string
           maxLength: 50
@@ -13307,6 +13356,9 @@ components:
           type: string
           format: date-time
           description: Set while the account is scheduled for deletion and locked; the client shows only the restore screen
+        has_password:
+          type: boolean
+          description: False when an identity provider manages the account's sign-in, so there is no password here and the email cannot be changed
       required:
         - id
         - username
@@ -13372,6 +13424,7 @@ components:
         new_password:
           type: string
           minLength: 8
+          description: At least 8 characters, and at most 72 bytes in UTF-8 (letters outside ASCII take more than one)
       required:
         - current_password
         - new_password
@@ -13394,6 +13447,9 @@ components:
           type: string
           maxLength: 64
           description: IANA timezone (e.g. America/New_York) for scheduling
+        current_password:
+          type: string
+          description: Needed only when email changes
       example:
         email: "newemail@example.com"
         first_name: "John"

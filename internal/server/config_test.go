@@ -242,3 +242,21 @@ func TestNewConfig_LLMCallTimeouts(t *testing.T) {
 		})
 	}
 }
+
+func TestNewConfig_ClientIPHeader(t *testing.T) {
+	for raw, want := range map[string]struct {
+		header string
+		direct bool
+	}{
+		"":                            {"", false},
+		" CloudFront-Viewer-Address ": {"CloudFront-Viewer-Address", false},
+		"none":                        {"", true},
+		"None":                        {"", true},
+	} {
+		t.Setenv("CLIENT_IP_HEADER", raw)
+		c := NewConfig()
+		if c.ClientIPHeader != want.header || c.ClientIPDirect != want.direct {
+			t.Errorf("CLIENT_IP_HEADER=%q: header %q, direct %v; want %q, %v", raw, c.ClientIPHeader, c.ClientIPDirect, want.header, want.direct)
+		}
+	}
+}

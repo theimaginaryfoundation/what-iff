@@ -9,6 +9,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 - **`Handler`:** `/api/...` user routes (exact paths in `user.go`); uses `internal/auth` and datastore.
 - Registration validates signup policy before user creation: production rejects `+` email aliases, and the deployment's sign-up policy (`internal/signup`, `SIGNUP_ALLOWED_DOMAINS`) applies in every environment.
   An empty policy permits all emails.
+- Registration needs a valid email address, and a password being set (registration and `PUT /user/password`) needs 8 characters and at most the 72 bytes bcrypt takes (`validEmail`, `password_rules.go`).
 
 ## Dependencies
 
@@ -21,8 +22,13 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 - Production's plus-alias restriction is driven by `server.Config.Environment` (`ENV`); the sign-up policy comes from `server.Config.SignupPolicy` (`WithSignupPolicy`).
   The same policy is enforced for accounts provisioned from an external identity, in the datastore (`signup_policy.go`).
   Both checks run before datastore/Stripe side effects.
+- **Failed sign-ins and registrations are limited per visitor address** (`signin_limit.go`), in memory: 10 failed sign-ins to one account and 100 in total per 15 minutes, and 20 registrations per hour, then 429 with `Retry-After`.
+  Nothing is counted per account alone, as anyone could then keep an account's owner out, and nothing is limited until the deployment says how visitors reach it (`CLIENT_IP_HEADER`, `sharelink.Config.SignInVisitor`), as everyone could share one address.
 - **Preferences report the deployment's image vendors.**
   `WithImageGenerationProviders` (set by `internal/server` from the key resolver, asked per request) is echoed as the read-only `image_generation_providers` on GET/PUT `/user/preferences`, so the settings UI offers only vendors the caller has a key for.
+- **Changing the account's email takes more than a session** (`email_change.go`): account exports and deletion codes are sent to it, so `PUT /user/profile` asks for the current password through `internal/reauth` when the address differs, and answers 403 `reauthentication_required` without it.
+  An account whose sign-in an identity provider manages has no password and cannot change its email here.
+  A handler built without `WithReauth` refuses every change.
 - **Account deletion purges stored files.**
   With a store from `WithFileStore`, `DeleteUser` removes everything under `users/{id}/` and the account's `exports/{id}/` bundles after the row delete (`storage.PurgeUserObjects`), best effort.
   With `WithImmediateDeletion` (the server always sets it), `DeleteUser` instead runs `accountdeletion.Service.DeleteNow`: the full purge, which also covers tables no cascade reaches, and a tombstone.
@@ -38,10 +44,14 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 
 ## Testing
 
+- `email_test.go` — what counts as an email address (`validEmail`).
+- `session_test.go` — refresh, registration and password change.
 - `user_test.go` — selected HTTP behaviors.
 - `user_status_test.go` — the status and message each account route gives for each store error, that a route acts on the signed-in user and not on an id in the body, and the usage periods.
+- `signin_limit_test.go` — the sign-in and registration limits, and what they leave alone.
 - `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user, and passing `reported_at` through.
 - `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` or a default personality the user does not own is a 400.
+- `email_change_test.go` — which email changes are allowed.
 
 ## Related documentation
 

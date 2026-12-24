@@ -395,9 +395,20 @@ func (s *Server) setupRoutes() {
 	accountdeletion.InitHooks(accountdeletion.Deps{DataStore: dataStore, Logger: s.logger})
 	accountDeletionService := accountdeletion.NewService(dataStore, exportSender, s.logger, s.config.AccountDeletionGracePeriod).
 		WithEmailHashSecret(os.Getenv("JWT_SECRET"))
+	shareLinkConfig := sharelink.Config{
+		Secret:            os.Getenv("JWT_SECRET"),
+		ClientIPHeader:    s.config.ClientIPHeader,
+		DirectConnections: s.config.ClientIPDirect,
+		ProxySecret:       s.config.ClientIPProxySecret,
+	}
+	if s.config.ClientIPHeader == "" && !s.config.ClientIPDirect {
+		s.logger.Info("sign-in and registration limits are off: CLIENT_IP_HEADER does not say how visitors reach this server")
+	}
 	userHandler := user.NewHandler(dataStore, s.logger, s.config.Environment).
+		WithReauth(reauth.New(dataStore)).
 		WithSignupPolicy(s.config.SignupPolicy).
 		WithFileStore(fileStore).
+		WithAttemptLimits(shareLinkConfig.SignInVisitor).
 		WithImmediateDeletion(func(ctx context.Context, userID uuid.UUID) error {
 			return accountDeletionService.DeleteNow(ctx, userID, accountPurger)
 		}, s.config.immediateAccountDeletionAllowed()).
@@ -475,11 +486,7 @@ func (s *Server) setupRoutes() {
 	webhookHandler.RegisterWebhookRoutes(webhookRouter)
 	mcpServerHandler.RegisterPublicRoutes(apiRouter)
 	// Share links (ADR 0x051): the share site's visitors read shared files without signing in.
-	shareLinkHandler := sharelink.NewHandler(dataStore, agent.FileStore, s.logger, sharelink.Config{
-		Secret:         os.Getenv("JWT_SECRET"),
-		ClientIPHeader: s.config.ClientIPHeader,
-		ProxySecret:    s.config.ClientIPProxySecret,
-	})
+	shareLinkHandler := sharelink.NewHandler(dataStore, agent.FileStore, s.logger, shareLinkConfig)
 	shareLinkHandler.RegisterPublicRoutes(apiRouter)
 	// Emailed export download links: the signed token in the path is the credential.
 	if links := exportlink.New(os.Getenv("JWT_SECRET"), s.config.PublicAPIURL); links != nil {

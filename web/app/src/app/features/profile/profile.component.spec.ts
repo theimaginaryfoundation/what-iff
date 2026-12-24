@@ -386,6 +386,21 @@ describe('ProfileComponent', () => {
         expect(component.isLoading()).toBe(false);
       });
 
+      it('asks for the current password when the email changes, and sends it', async () => {
+        component.profileForm.patchValue({ email: 'new@example.com' });
+        await component.onSubmit();
+        expect(mockAuthService.updateProfile).not.toHaveBeenCalled();
+        expect(component.errorMessage()).toBe('Enter your current password to change your email address.');
+
+        mockAuthService.updateProfile.mockReturnValue(of({ ...mockUser, email: 'new@example.com' }));
+        component.emailPassword.setValue('the-password');
+        await component.onSubmit();
+        expect(mockAuthService.updateProfile).toHaveBeenCalledWith(
+          expect.objectContaining({ email: 'new@example.com', current_password: 'the-password' }),
+        );
+        expect(component.emailPassword.value).toBe('');
+      });
+
       it('clears an emptied name, and leaves an empty timezone out', async () => {
         mockAuthService.updateProfile.mockReturnValue(of(mockUser));
 
