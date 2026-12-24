@@ -23,7 +23,7 @@ import (
 
 // maxDecodedBytes is the most memory an image's pixels may take while it is decoded, and also what
 // those of all the images being processed at one time may take together. It has room for a
-// 100-megapixel phone photo as a JPEG and for a 50-megapixel PNG.
+// 100-megapixel phone photo as a JPEG and for a 50-megapixel PNG (25 when it is interlaced).
 const maxDecodedBytes = 200 << 20
 
 // maxDecodedSide is the longest side an image may have, the most JPEG and GIF can hold. Scaling
@@ -99,17 +99,32 @@ func decodedBytes(r io.ReadSeeker) (size int64, alone bool, err error) {
 		return webpBytes(r)
 	case "gif":
 		return pixels, false, nil
-	}
-	switch cfg.ColorModel {
-	case color.Gray16Model, color.RGBA64Model, color.NRGBA64Model:
-		return pixels * 8, false, nil
-	case color.GrayModel, color.RGBAModel, color.NRGBAModel: // grey can have a transparent shade
-		return pixels * 4, false, nil
-	}
-	if _, ok := cfg.ColorModel.(color.Palette); ok {
-		return pixels, false, nil
+	case "png":
+		perPixel, err := pngBytesPerPixel(r, cfg.ColorModel)
+		return pixels * perPixel, false, err
 	}
 	return pixels * 8, false, nil
+}
+
+// pngBytesPerPixel is what a PNG takes for each pixel. An interlaced one holds seven smaller pictures
+// that add up to the whole, and each is decoded into a picture of its own before it is copied.
+func pngBytesPerPixel(r io.Reader, model color.Model) (int64, error) {
+	perPixel := int64(8)
+	switch model {
+	case color.GrayModel, color.RGBAModel, color.NRGBAModel: // grey can have a transparent shade
+		perPixel = 4
+	}
+	if _, ok := model.(color.Palette); ok {
+		perPixel = 1
+	}
+	var head [29]byte // the signature and the header chunk, whose last byte is the interlace method
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return 0, err
+	}
+	if head[28] != 0 {
+		perPixel *= 2
+	}
+	return perPixel, nil
 }
 
 // jpegBytesPerPixel is what a JPEG takes for each pixel. Its planes are kept as they are stored; a

@@ -21,6 +21,29 @@ import (
 // pngOf is a PNG with the given header and, when whole, its rows of zeroes; otherwise no pixels.
 func pngOf(t *testing.T, w, h, depth int, colorType byte, whole bool) []byte {
 	t.Helper()
+	var rows [][2]int
+	if whole {
+		rows = [][2]int{{w, h}}
+	}
+	return pngFile(t, w, h, depth, colorType, 0, rows)
+}
+
+// interlacedPNG is a whole interlaced PNG of zeroes: seven small pictures, one after the other.
+func interlacedPNG(t *testing.T, w, h, depth int, colorType byte) []byte {
+	t.Helper()
+	var passes [][2]int
+	for _, p := range [][4]int{{8, 8, 0, 0}, {8, 8, 4, 0}, {4, 8, 0, 4}, {4, 4, 2, 0}, {2, 4, 0, 2}, {2, 2, 1, 0}, {1, 2, 0, 1}} {
+		passes = append(passes, [2]int{(w - p[2] + p[0] - 1) / p[0], (h - p[3] + p[1] - 1) / p[1]})
+	}
+	data := pngFile(t, w, h, depth, colorType, 1, passes)
+	_, _, err := image.Decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	return data
+}
+
+// pngFile is a PNG with the given header, whose pixels are zeroes for pictures of the given sizes.
+func pngFile(t *testing.T, w, h, depth int, colorType, interlace byte, pictures [][2]int) []byte {
+	t.Helper()
 	var out bytes.Buffer
 	chunk := func(name string, data []byte) {
 		_ = binary.Write(&out, binary.BigEndian, uint32(len(data)))
@@ -31,12 +54,16 @@ func pngOf(t *testing.T, w, h, depth int, colorType byte, whole bool) []byte {
 	out.WriteString(pngSignature)
 	head := binary.BigEndian.AppendUint32(nil, uint32(w))
 	head = binary.BigEndian.AppendUint32(head, uint32(h))
-	chunk("IHDR", append(head, byte(depth), colorType, 0, 0, 0))
+	chunk("IHDR", append(head, byte(depth), colorType, 0, 0, interlace))
+	if colorType == 3 {
+		chunk("PLTE", make([]byte, 6))
+	}
 	var pixels bytes.Buffer
 	z := zlib.NewWriter(&pixels)
-	if whole {
-		row := make([]byte, 1+(w*depth+7)/8)
-		for range h {
+	channels := map[byte]int{0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colorType]
+	for _, size := range pictures {
+		row := make([]byte, 1+(size[0]*depth*channels+7)/8)
+		for range size[1] {
 			_, err := z.Write(row)
 			require.NoError(t, err)
 		}
@@ -64,6 +91,7 @@ func TestAnImageWithTooManyPixelsIsRefusedUndecoded(t *testing.T) {
 		"a valid black and white image": pngOf(t, 20000, 20000, 1, grey, true),
 		"16 bits a channel":             pngOf(t, 6000, 6000, 16, rgba, false),
 		"only a header":                 pngOf(t, 1<<16-1, 1<<16-1, 8, rgba, false),
+		"an interlaced image":           interlacedPNG(t, 4000, 4000, 16, rgba),
 		"a strip":                       pngOf(t, 1, 1<<20, 8, rgba, false),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -131,6 +159,9 @@ func TestDecodedBytesCoversTheDecoder(t *testing.T) {
 		"PNG, opaque":                  encodePNGOf(opaque),
 		"PNG, grey":                    encodePNGOf(image.NewGray(bounds)),
 		"PNG, palette":                 encodePNGOf(image.NewPaletted(bounds, color.Palette{color.Black, color.White})),
+		"PNG, interlaced":              interlacedPNG(t, side, side, 8, 6),
+		"PNG, interlaced, 16 bits":     interlacedPNG(t, side, side, 16, 6),
+		"PNG, interlaced, palette":     interlacedPNG(t, side, side, 8, 3),
 		"GIF":                          animated.Bytes(),
 		"JPEG, grey":                   encodeJPEGOf(image.NewGray(bounds)),
 		"JPEG, colour":                 yuv,
