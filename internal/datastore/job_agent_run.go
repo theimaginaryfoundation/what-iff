@@ -51,7 +51,6 @@ func (d *Datastore) CreateJobDraftToolCall(ctx context.Context, userID, jobID uu
 		return ErrJobNotFound
 	}
 	create := d.dbClient.ToolCall.Create().
-		SetToolName(tc.ToolName).
 		SetDraftJobID(jobID)
 	if tc.ID != uuid.Nil {
 		create.SetID(tc.ID)
@@ -64,22 +63,27 @@ func (d *Datastore) CreateJobDraftToolCall(ctx context.Context, userID, jobID uu
 	return nil
 }
 
-// setToolCallFields copies a tool call's optional fields onto a create builder.
+// setToolCallFields copies what a tool call says onto a create builder. Tools return whatever text
+// they like, so it is cleaned for the database here (dbText), where every saved call passes.
 func setToolCallFields(create *ent.ToolCallCreate, tc *models.ToolCall) {
+	create.SetToolName(dbText(tc.ToolName))
 	if strings.TrimSpace(tc.ToolInput) != "" {
-		create.SetToolInput(tc.ToolInput)
+		create.SetToolInput(dbText(tc.ToolInput))
 	}
 	if tc.ToolOutput != "" {
-		create.SetToolOutput(tc.ToolOutput)
+		create.SetToolOutput(dbText(tc.ToolOutput))
 	}
 	if tc.ToolError != "" {
-		create.SetToolError(tc.ToolError)
+		create.SetToolError(dbText(tc.ToolError))
 	}
 	if tc.Step > 0 {
 		create.SetStep(tc.Step)
 	}
 	if tc.App != nil {
-		create.SetApp(tc.App)
+		app := *tc.App
+		app.Result = dbJSON(app.Result)
+		app.ModelContext = dbJSON(app.ModelContext)
+		create.SetApp(&app)
 	}
 }
 
