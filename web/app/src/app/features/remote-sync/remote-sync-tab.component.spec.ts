@@ -2,7 +2,7 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { RemoteSyncService, RemoteSyncSettings } from './remote-sync.service';
@@ -174,6 +174,38 @@ describe('RemoteSyncTabComponent', () => {
       expect(text('remote-sync-status-badge')).toBe('In sync');
     });
     expect(text('remote-sync-threads')).toBe('13');
+  });
+
+  it('keeps following a run when one read of it fails', async () => {
+    await render(IN_SYNC);
+    component.pollMs = 5;
+    api.runNow.mockReturnValue(of({ ...IN_SYNC, running: true }));
+    api.get.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 }))).mockReturnValue(of(IN_SYNC));
+    await click('remote-sync-run-now');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(text('remote-sync-status-badge')).toBe('In sync');
+    });
+    expect((el('remote-sync-run-now') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('ignores an answer that arrives after syncing was stopped', async () => {
+    await render(IN_SYNC);
+    component.pollMs = 1;
+    const late = new Subject<RemoteSyncSettings>();
+    api.runNow.mockReturnValue(of({ ...IN_SYNC, running: true }));
+    api.get.mockClear().mockReturnValue(late);
+    await click('remote-sync-run-now');
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    confirmation.confirm.mockResolvedValue(true);
+    api.remove.mockReturnValue(of(undefined));
+    await click('remote-sync-remove');
+    late.next({ ...IN_SYNC, running: true });
+    late.complete();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(component.settings()?.configured).toBe(false);
+    expect(api.get).toHaveBeenCalledTimes(1);
   });
 
   it('stops syncing only after confirming', async () => {
