@@ -129,7 +129,8 @@ func classifyFileAttachmentSource(e *ent.FileAttachment) models.FileAttachmentSo
 // Rows with an empty/NULL s3_key never match and are always kept.
 //
 // Context-only rows (CreateContextReference) are reference copies by definition and are always
-// left out, even once the original is deleted and they are the earliest row for their key.
+// left out, even once the original is deleted and they are the earliest row for their key. For the
+// same reason they never count as the earlier row: the surviving chat copy is the file then.
 func excludeReferenceCopies() predicate.FileAttachment {
 	notACopy := func(s *sql.Selector) {
 		s.Where(sql.P(func(b *sql.Builder) {
@@ -145,7 +146,9 @@ func excludeReferenceCopies() predicate.FileAttachment {
 			b.WriteString(s.C(entfileattachment.FieldS3Key))
 			b.WriteString(" AND ")
 			b.WriteString(s.C(entfileattachment.FieldS3Key))
-			b.WriteString(" <> '' AND (fa_orig.")
+			b.WriteString(" <> '' AND NOT fa_orig.")
+			b.WriteString(entfileattachment.FieldContextOnly)
+			b.WriteString(" AND (fa_orig.")
 			b.WriteString(entfileattachment.FieldCreatedAt)
 			b.WriteString(" < ")
 			b.WriteString(s.C(entfileattachment.FieldCreatedAt))
@@ -413,7 +416,10 @@ func (d *Datastore) ListFileAttachments(ctx context.Context, userID uuid.UUID, p
 	if filters.Name != nil && *filters.Name != "" {
 		search := *filters.Name
 		expressionImageIDs, exprErr := tx.PersonalityExpression.Query().
-			Where(personalityexpression.HasPersonalityWith(personality.NameContainsFold(search))).
+			Where(personalityexpression.HasPersonalityWith(
+				personality.HasUserWith(user.ID(userID)),
+				personality.NameContainsFold(search),
+			)).
 			QueryImage().
 			IDs(ctx)
 		if exprErr != nil {
@@ -585,6 +591,12 @@ func (d *Datastore) ListFileAttachments(ctx context.Context, userID uuid.UUID, p
 		// (ADR 0x050 §6) are keyed by the content version.
 		entfileattachment.FieldContentVersion,
 		entfileattachment.FieldUpdatedAt,
+		// Who wrote the file: Source is worked out from the origin.
+		entfileattachment.FieldOrigin,
+		entfileattachment.FieldSkillID,
+		entfileattachment.FieldSizeBytes,
+		entfileattachment.FieldCreatedByPersonalityID,
+		entfileattachment.FieldCreatedByChatID,
 	).All(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("list.failed", "Entity", "file attachments"), zap.Error(err))
