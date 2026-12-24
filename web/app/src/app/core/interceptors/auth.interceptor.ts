@@ -5,6 +5,11 @@ import { throwError, from } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
 
+/** Whether a refresh failed for a reason that may pass, rather than because it was refused. */
+function isTemporaryFailure(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && (error.status === 0 || error.status === 429 || error.status >= 500);
+}
+
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const authService = inject(AuthService);
   const externalAuth = inject(ExternalAuthProvider);
@@ -78,6 +83,15 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         }
 
         return authService.refreshToken().pipe(
+          catchError((refreshError: unknown) => {
+            // Offline or a server fault says nothing about the session: keep it, and report that
+            // error, as a 401 would read as signed out.
+            if (isTemporaryFailure(refreshError)) {
+              return throwError(() => refreshError);
+            }
+            authService.logout();
+            return throwError(() => error);
+          }),
           switchMap(() => {
             // Retry the original request with the new token
             const newToken = authService.getAccessToken();
@@ -85,11 +99,6 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
               headers: req.headers.set('Authorization', `Bearer ${newToken}`),
             });
             return next(retryReq);
-          }),
-          catchError(() => {
-            // If refresh fails, logout and return the error
-            authService.logout();
-            return throwError(() => error);
           }),
         );
       }

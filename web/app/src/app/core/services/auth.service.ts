@@ -2,7 +2,7 @@ import { Injectable, inject, signal, Injector } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { Observable, BehaviorSubject, throwError, firstValueFrom } from 'rxjs';
-import { tap, catchError } from 'rxjs/operators';
+import { tap, catchError, finalize, shareReplay } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ExternalAuthProvider, ExternalSessionTokens } from '../auth/external-auth.provider';
 import {
@@ -62,6 +62,9 @@ export class AuthService {
   private readonly preferenceStorage = AuthService.resolvePreferenceStorage();
   private static readonly PASSWORD_POLICY_MESSAGE = getPasswordPolicyDescription(environment.passwordPolicy);
   private static readonly NEW_PASSWORD_REQUIRED = 'NEW_PASSWORD_REQUIRED';
+
+  /** The refresh request under way, if any: see refreshToken. */
+  private refreshInFlight: Observable<RefreshTokenResponse> | null = null;
 
   private currentUserSubject = new BehaviorSubject<UserResponse | null>(null);
   public currentUser$ = this.currentUserSubject.asObservable();
@@ -144,9 +147,18 @@ export class AuthService {
     this.router.navigate(['/auth/login']);
   }
 
+  /**
+   * Exchanges the refresh token for a new pair. Callers that ask while a refresh is under way share
+   * it: each refresh replaces the refresh token, so a second request with the old one is refused.
+   * It does not sign out when the refresh fails; authInterceptor decides that.
+   */
   refreshToken(): Observable<RefreshTokenResponse> {
     if (!this.localEnabled) {
       return throwError(() => new Error('Local authentication is disabled'));
+    }
+
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
     }
 
     const refreshToken = this.getRefreshToken();
@@ -156,15 +168,21 @@ export class AuthService {
     }
 
     const refreshData: RefreshTokenRequest = { refresh_token: refreshToken };
-    return this.http.post<RefreshTokenResponse>(`${this.apiUrl}/refresh`, refreshData).pipe(
+    this.refreshInFlight = this.http.post<RefreshTokenResponse>(`${this.apiUrl}/refresh`, refreshData).pipe(
       tap(response => {
-        this.storeTokens(response.access_token, response.refresh_token);
+        const current = this.getRefreshToken();
+        if (!current) {
+          throw new Error('Signed out during the refresh');
+        }
+        // A newer pair (from a password change, say) stays.
+        if (current === refreshToken) {
+          this.storeTokens(response.access_token, response.refresh_token);
+        }
       }),
-      catchError(error => {
-        this.logout();
-        return throwError(() => error);
-      }),
+      finalize(() => (this.refreshInFlight = null)),
+      shareReplay(1),
     );
+    return this.refreshInFlight;
   }
 
   getUserProfile(): Observable<UserResponse> {

@@ -95,6 +95,20 @@ describe('authInterceptor', () => {
     expect(auth.logout).toHaveBeenCalledTimes(1);
   });
 
+  it('passes a failed retry on without signing out', async () => {
+    const result = firstValueFrom(http.put(`${API}/user/password`, {}));
+    await tick();
+    backend.expectOne(`${API}/user/password`).flush({}, { status: 401, statusText: 'Unauthorized' });
+    // The session is fine: this 401 is about the current password that was typed.
+    backend
+      .expectOne(`${API}/user/password`)
+      .flush({ message: 'Current password is incorrect' }, { status: 401, statusText: 'Unauthorized' });
+
+    const error = (await result.catch((e: unknown) => e)) as HttpErrorResponse;
+    expect(error.error).toEqual({ message: 'Current password is incorrect' });
+    expect(auth.logout).not.toHaveBeenCalled();
+  });
+
   it.each(['/user/login', '/user/register', '/user/refresh'])('does not refresh after a 401 from %s', async path => {
     const result = firstValueFrom(http.post(`${API}${path}`, {}));
     await tick();
@@ -169,5 +183,62 @@ describe('authInterceptor with AuthService, an expired session at startup', () =
     expect(sessionStorage.getItem('refresh_token')).toBeNull();
     expect(auth.isLoggedIn()).toBe(false);
     expect(router.navigate).toHaveBeenCalledWith(['/auth/login']);
+  });
+
+  /** Starts the session and gives back two requests that both came back 401. */
+  async function twoRejectedRequests() {
+    const auth = TestBed.inject(AuthService);
+    await tick();
+    await tick();
+    backend.expectOne(`${API}/user/profile`).flush({ id: 'u1' });
+    const http = TestBed.inject(HttpClient);
+    const results = ['/chats', '/models'].map(path => firstValueFrom(http.get(`${API}${path}`)).catch((e: unknown) => e));
+    await tick();
+    for (const path of ['/chats', '/models']) {
+      backend.expectOne(`${API}${path}`).flush({}, { status: 401, statusText: 'Unauthorized' });
+    }
+    await tick();
+    return { auth, results };
+  }
+
+  it('refreshes once for requests that are rejected together', async () => {
+    const { auth, results } = await twoRejectedRequests();
+    // Each refresh replaces the refresh token, so a second one would be refused.
+    backend.expectOne(`${API}/user/refresh`).flush({ access_token: 'fresh', refresh_token: 'refresh-2' });
+    backend.expectOne(`${API}/chats`).flush('chats');
+    backend.expectOne(`${API}/models`).flush('models');
+    expect(await Promise.all(results)).toEqual(['chats', 'models']);
+    expect(auth.isLoggedIn()).toBe(true);
+
+    // The next expiry refreshes again, with the new refresh token.
+    auth.refreshToken().subscribe();
+    await tick();
+    const next = backend.expectOne(`${API}/user/refresh`);
+    expect(next.request.body).toEqual({ refresh_token: 'refresh-2' });
+    next.flush({ access_token: 'fresh-3', refresh_token: 'refresh-3' });
+  });
+
+  it.each([0, 429, 503])('keeps the session when the refresh could not be answered (%i)', async status => {
+    const { auth, results } = await twoRejectedRequests();
+    const refresh = backend.expectOne(`${API}/user/refresh`);
+    if (status === 0) refresh.error(new ProgressEvent('offline'));
+    else refresh.flush({}, { status, statusText: 'Unavailable' });
+
+    for (const error of (await Promise.all(results)) as HttpErrorResponse[]) {
+      expect(error.status).toBe(status);
+    }
+    expect(auth.isLoggedIn()).toBe(true);
+    expect(sessionStorage.getItem('refresh_token')).toBe('refresh');
+  });
+
+  it('does not bring back a session that ended while it was being refreshed', async () => {
+    const { auth, results } = await twoRejectedRequests();
+    auth.logout();
+    backend.expectOne(`${API}/user/refresh`).flush({ access_token: 'fresh', refresh_token: 'refresh-2' });
+    for (const error of (await Promise.all(results)) as HttpErrorResponse[]) {
+      expect(error.status).toBe(401);
+    }
+    expect(sessionStorage.getItem('access_token')).toBeNull();
+    expect(sessionStorage.getItem('refresh_token')).toBeNull();
   });
 });

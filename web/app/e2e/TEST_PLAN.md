@@ -118,22 +118,8 @@ password), `New Password`, `Confirm New Password`, `Update Password`.
 - [x] Change password with a correct current password, verify the new
       password logs in successfully on next login (and the old one doesn't)
       — `profile.spec.ts`
-- [x] Change password with an incorrect current password — **found a real
-      bug**: the backend correctly returns 401 ("Current password is incorrect",
-      `internal/handlers/user/user.go`), but the frontend's global
-      `auth.interceptor.ts` treats _any_ 401 (other than on `/user/login`,
-      `/user/register`, `/user/refresh`) as session expiry. It calls
-      `authService.refreshToken()`, retries the original request, and when
-      that retry also 401s (refreshing the token doesn't fix a wrong
-      password) the shared `catchError` calls `authService.logout()`. Net
-      effect: entering the wrong current password force-logs the user out
-      instead of showing an inline error. Test written as `test.fixme` in
-      `profile.spec.ts` documenting the current (wrong) behavior — flip it
-      once the wrong-current-password force-logout bug is fixed (either
-      exclude password-change-style 401s
-      from the interceptor, or have `/user/password` respond with a status
-      the interceptor doesn't treat as session-expiry, e.g. 400/403 —
-      either fix works, pick whichever the team prefers).
+- [x] Change password with an incorrect current password, verify the form shows
+      the error and the session continues — `profile.spec.ts`
 
 ### 4. Billing
 
