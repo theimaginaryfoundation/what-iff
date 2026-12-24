@@ -54,8 +54,7 @@ func (e *ConflictError) Error() string {
 // Store is the datastore surface a save needs; *datastore.Datastore satisfies it.
 type Store interface {
 	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
-	SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) (bool, error)
-	FileAttachmentsAtKey(ctx context.Context, userID uuid.UUID, s3Key string) ([]*models.FileAttachment, error)
+	SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) ([]*models.FileAttachment, error)
 	ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string) (bool, error)
 	storage.AttachmentKeyRefs
 }
@@ -150,7 +149,7 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 		return nil, err
 	}
 	sum := sha256.Sum256(req.Content)
-	swapped, err := s.ds.SwapFileObject(ctx, userID, att.ID, att.S3Key, key, datastore.SwapFileObjectOptions{
+	moved, err := s.ds.SwapFileObject(ctx, userID, att.ID, att.S3Key, key, datastore.SwapFileObjectOptions{
 		ExpectVersion:  req.IfMatch,
 		SizeBytes:      int64(len(req.Content)),
 		SHA256:         hex.EncodeToString(sum[:]),
@@ -161,7 +160,7 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 		// object beats a row pointing at a deleted one.
 		return nil, err
 	}
-	if !swapped {
+	if len(moved) == 0 {
 		s.dropObject(ctx, key)
 		cur, err := s.ds.GetFileAttachment(ctx, userID, att.ID)
 		if err != nil {
@@ -173,11 +172,6 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 		return nil, &ConflictError{Current: cur.ContentVersion}
 	}
 	storage.ReleaseReplacedObject(context.WithoutCancel(ctx), s.logger, s.files, s.ds, att.S3Key, att)
-	moved, err := s.ds.FileAttachmentsAtKey(context.WithoutCancel(ctx), userID, key)
-	if err != nil {
-		s.logger.Warn("file save: could not find the file's copies, updating the saved file only", zap.String("file_attachment_id", att.ID.String()), zap.Error(err))
-		moved = []*models.FileAttachment{att}
-	}
 	if isImage {
 		s.storeThumbnails(ctx, userID, moved, thumb)
 	}

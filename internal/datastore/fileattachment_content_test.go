@@ -3,10 +3,12 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/filechunk"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -31,22 +33,26 @@ func TestSwapFileObject_VersionCheckAndSharedRows(t *testing.T) {
 	require.NoError(t, err, "another owner's row on the same key is never touched")
 
 	stale := 7
-	ok, err := ds.SwapFileObject(ctx, userID, orig.ID, orig.S3Key, "users/u/files/v2_notes.md", SwapFileObjectOptions{ExpectVersion: &stale})
+	moved, err := ds.SwapFileObject(ctx, userID, orig.ID, orig.S3Key, "users/u/files/v2_notes.md", SwapFileObjectOptions{ExpectVersion: &stale})
 	require.NoError(t, err)
-	require.False(t, ok, "a stale If-Match version does not swap")
-	ok, err = ds.SwapFileObject(ctx, userID, orig.ID, "users/u/files/wrong.md", "users/u/files/v2_notes.md", SwapFileObjectOptions{})
+	require.Empty(t, moved, "a stale If-Match version does not swap")
+	moved, err = ds.SwapFileObject(ctx, userID, orig.ID, "users/u/files/wrong.md", "users/u/files/v2_notes.md", SwapFileObjectOptions{})
 	require.NoError(t, err)
-	require.False(t, ok, "a stale old key does not swap")
-	ok, err = ds.SwapFileObject(ctx, userID, orig.ID, orig.S3Key, "users/u/files/v2_notes.md", SwapFileObjectOptions{AgentOnly: true})
+	require.Empty(t, moved, "a stale old key does not swap")
+	moved, err = ds.SwapFileObject(ctx, userID, orig.ID, orig.S3Key, "users/u/files/v2_notes.md", SwapFileObjectOptions{AgentOnly: true})
 	require.NoError(t, err)
-	require.False(t, ok, "AgentOnly refuses a user upload")
+	require.Empty(t, moved, "AgentOnly refuses a user upload")
 
 	v1 := 1
-	ok, err = ds.SwapFileObject(ctx, userID, orig.ID, orig.S3Key, "users/u/files/v2_notes.md", SwapFileObjectOptions{
+	moved, err = ds.SwapFileObject(ctx, userID, orig.ID, orig.S3Key, "users/u/files/v2_notes.md", SwapFileObjectOptions{
 		ExpectVersion: &v1, SizeBytes: 42, SHA256: "abc", MoveSharedRows: true,
 	})
 	require.NoError(t, err)
-	require.True(t, ok)
+	require.Len(t, moved, 2, "neither the context-only row nor another user's")
+	require.ElementsMatch(t, []uuid.UUID{orig.ID, copyRow.ID}, []uuid.UUID{moved[0].ID, moved[1].ID})
+	for _, row := range moved {
+		require.Equal(t, 2, row.ContentVersion, "read after the move")
+	}
 
 	got, err := ds.GetFileAttachment(ctx, userID, orig.ID)
 	require.NoError(t, err)
@@ -64,13 +70,6 @@ func TestSwapFileObject_VersionCheckAndSharedRows(t *testing.T) {
 	gotCtx, err := ds.GetFileAttachment(ctx, userID, ctxRow.ID)
 	require.NoError(t, err)
 	require.Equal(t, "users/u/files/v1_notes.md", gotCtx.S3Key, "a context-only row keeps what the reply saw")
-	atKey, err := ds.FileAttachmentsAtKey(ctx, userID, "users/u/files/v2_notes.md")
-	require.NoError(t, err)
-	require.Len(t, atKey, 2)
-	require.ElementsMatch(t, []uuid.UUID{orig.ID, copyRow.ID}, []uuid.UUID{atKey[0].ID, atKey[1].ID})
-	atKey, err = ds.FileAttachmentsAtKey(ctx, userID, "users/u/files/v1_notes.md")
-	require.NoError(t, err)
-	require.Empty(t, atKey, "neither a context-only row nor another user's")
 	theirs, err := ds.FindFileAttachmentsAtPath(ctx, other, "", "notes.md")
 	require.NoError(t, err)
 	require.Len(t, theirs, 1)
@@ -80,6 +79,41 @@ func TestSwapFileObject_VersionCheckAndSharedRows(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, page.TotalCount, "the copy still hides behind the original in the gallery")
 	require.Equal(t, orig.ID, page.Results[0].(*models.FileAttachment).ID)
+}
+
+// The caller refreshes what is stored per row for the rows a swap returns. A swap that commits
+// without naming them would leave the chat copies with the old thumbnails and search text.
+func TestSwapFileObject_MovesNothingWhenTheMovedRowsCannotBeRead(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createFATestUser(t, ds)
+	orig, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "p.png", FileType: "image/png", S3Key: "v1"})
+	require.NoError(t, err)
+	copyRow, err := ds.CreateFileAttachmentReference(ctx, userID, orig.ID)
+	require.NoError(t, err)
+
+	dbDown := errors.New("db down")
+	failReads := true
+	ds.dbClient.FileAttachment.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			if failReads {
+				return nil, dbDown
+			}
+			return next.Query(ctx, q)
+		})
+	}))
+	moved, err := ds.SwapFileObject(ctx, userID, orig.ID, "v1", "v2", SwapFileObjectOptions{MoveSharedRows: true})
+	require.ErrorIs(t, err, dbDown)
+	require.Empty(t, moved)
+
+	failReads = false
+	for _, id := range []uuid.UUID{orig.ID, copyRow.ID} {
+		got, err := ds.GetFileAttachment(ctx, userID, id)
+		require.NoError(t, err)
+		require.Equal(t, "v1", got.S3Key)
+		require.Equal(t, 1, got.ContentVersion)
+	}
 }
 
 // createFileChunkTestSchema adds the file_chunks table the SQLite fixtures lack (chunk tests
@@ -127,7 +161,7 @@ func TestFileChunks_FollowTheVersionTheyWereMadeFrom(t *testing.T) {
 
 	swapped, err := ds.SwapFileObject(ctx, userID, att.ID, "v1", "v2", SwapFileObjectOptions{})
 	require.NoError(t, err)
-	require.True(t, swapped)
+	require.Len(t, swapped, 1)
 	stored, err := ds.ReplaceFileChunks(ctx, att.ID, "v2", chunk("second"))
 	require.NoError(t, err)
 	require.True(t, stored)

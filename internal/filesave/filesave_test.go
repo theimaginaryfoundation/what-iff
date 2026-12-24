@@ -37,11 +37,11 @@ func (f *fakeStore) GetFileAttachment(_ context.Context, userID, id uuid.UUID) (
 	return &cp, nil
 }
 
-func (f *fakeStore) SwapFileObject(_ context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) (bool, error) {
+func (f *fakeStore) SwapFileObject(_ context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) ([]*models.FileAttachment, error) {
 	f.swaps = append(f.swaps, opts)
 	row := f.rows[id]
 	if !f.swapOK || row.S3Key != oldKey || (opts.ExpectVersion != nil && *opts.ExpectVersion != row.ContentVersion) {
-		return false, nil
+		return nil, nil
 	}
 	row.S3Key, row.ContentVersion, row.ContentSHA256 = newKey, row.ContentVersion+1, opts.SHA256
 	size := opts.SizeBytes
@@ -53,18 +53,14 @@ func (f *fakeStore) SwapFileObject(_ context.Context, userID, id uuid.UUID, oldK
 			}
 		}
 	}
-	return true, nil
-}
-
-func (f *fakeStore) FileAttachmentsAtKey(_ context.Context, userID uuid.UUID, s3Key string) ([]*models.FileAttachment, error) {
-	var rows []*models.FileAttachment
-	for _, row := range f.rows {
-		if row.UserID == userID && row.S3Key == s3Key && !row.ContextOnly {
-			cp := *row
-			rows = append(rows, &cp)
+	var moved []*models.FileAttachment
+	for _, other := range f.rows {
+		if other.S3Key == newKey {
+			cp := *other
+			moved = append(moved, &cp)
 		}
 	}
-	return rows, nil
+	return moved, nil
 }
 
 func (f *fakeStore) ClearFileChunks(_ context.Context, id uuid.UUID, s3Key string) (bool, error) {
