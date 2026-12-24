@@ -205,7 +205,10 @@ func (s *Service) setDefaults() {
 	s.botNames = &botCache[[]string]{ttl: botNamesTTL, retry: botNamesRetry, read: s.Store.DiscordBotNames, what: "the bot's names for the name trigger"}
 	s.listenChannels = &botCache[[]string]{ttl: listenChannelsTTL, retry: listenChannelsTTL, read: s.Store.DiscordListeningChannels, what: "the bot's listening channels"}
 	s.setListenDefaults()
-	s.turns.Max, s.turns.Gather = s.Policy.BatchMax, s.Policy.Gather
+	s.turns.Max = s.Policy.BatchMax
+	if s.Policy.Gather != 0 {
+		s.turns.Gather = s.Policy.Gather
+	}
 	s.turns.Place = func(w inboundWork) string { return placeKey(w.target.Binding.ID, w.msg.ChannelID) }
 	// Overheard messages ride along with what they belong to and never take a real tag's place.
 	s.turns.Counts = func(w inboundWork) bool { return addressed(w.reason) }
