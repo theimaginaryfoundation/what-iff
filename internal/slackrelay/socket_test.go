@@ -159,3 +159,30 @@ func TestSocketAppID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "AVIX", id)
 }
+
+// Closing must not wait for Slack: the server that closes holds the lock another one needs.
+func TestSocketClosesWhileItWaitsForSlacksHello(t *testing.T) {
+	dialled := make(chan struct{}, 1)
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		dialled <- struct{}{}
+		_, _, _ = ws.ReadMessage() // no hello; ends when the client closes
+	}))
+	defer srv.Close()
+	sock := OpenSocket(context.Background(), SocketConfig{AppToken: "xapp-1", Opener: &fakeSocketMode{srv: srv}, Dialer: websocket.DefaultDialer,
+		OnEvent: func(EventCallback) {}})
+	<-dialled
+
+	closed := make(chan struct{})
+	go func() { _ = sock.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		assert.Fail(t, "still waiting for the hello")
+	}
+}

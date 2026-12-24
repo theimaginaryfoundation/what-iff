@@ -191,6 +191,8 @@ func dial(ctx context.Context, opener Opener, dialer *websocket.Dialer, appToken
 	if err != nil {
 		return nil, nil, fmt.Errorf("slack socket: dial: %w", err)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = ws.Close() }) // a read does not heed ctx
+	defer stop()
 	ws.SetReadLimit(4 << 20)
 	_ = ws.SetReadDeadline(time.Now().Add(helloTimeout))
 	for {
