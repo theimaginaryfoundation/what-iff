@@ -71,6 +71,7 @@ func newSlackRig(t *testing.T) *slackRig {
 			timing: slackrelay.SocketTiming{PingEvery: 50 * time.Millisecond, ReadTimeout: time.Second, MinBackoff: 10 * time.Millisecond},
 			tune: func(s *slackrelay.Service) {
 				s.PollEvery, s.RetryBackoff, s.Policy.Gather = 20*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+				s.Stopping.Grace, s.Recovery.Every = 50*time.Millisecond, 50*time.Millisecond
 			},
 			events: func(to eventSink) eventSink { return takenSink{to, &r.taken} },
 		}
@@ -163,12 +164,7 @@ func (r *slackRig) relay() *connectorrig.Relay {
 			return deref(apps[0].LastError) + deref(bindings[0].LastError)
 		},
 		PostTool: "post_to_slack", PostToolArgs: `{"channel":"#general"}`,
-		Longest: slackrelay.MaxMessageRunes, Notice: slackrelay.NoticeFailed,
-		Skip: map[string]string{
-			"a turn cut off by a restart is not lost silently":           "the restart ends the turn and nothing tells the person",
-			"tags waiting for a turn at a restart are not lost silently": "waiting mentions are held in memory only, and Slack was told they arrived",
-			"a reply being posted at a restart still arrives":            "a post ends with the server and nothing takes it up again",
-		},
+		Longest: slackrelay.MaxMessageRunes, Notice: slackrelay.NoticeFailed, RestartNotice: slackrelay.NoticeRestarted,
 	}
 }
 

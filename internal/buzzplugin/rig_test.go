@@ -59,6 +59,7 @@ func newBuzzRig(t *testing.T) *buzzRig {
 			timing: buzzrelay.SessionTiming{PingEvery: 50 * time.Millisecond, ReadTimeout: time.Second, MinBackoff: 10 * time.Millisecond},
 			tune: func(s *buzzrelay.Service) {
 				s.PollEvery, s.RetryBackoff, s.Policy.Gather = 20*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+				s.Stopping.Grace, s.Recovery.Every = 50*time.Millisecond, 50*time.Millisecond
 			},
 			events: func(to eventSink) eventSink { return takenSink{to, &r.taken} },
 		}
@@ -153,11 +154,7 @@ func (r *buzzRig) relay() *connectorrig.Relay {
 			return deref(agents[0].Communities[0].LastError) + deref(bindings[0].LastError)
 		},
 		PostTool: "post_to_buzz", PostToolArgs: `{"channel":"#general"}`,
-		Longest: buzzrelay.MaxMessageBytes, Notice: buzzrelay.NoticeFailed,
-		Skip: map[string]string{
-			"a turn cut off by a restart is not lost silently": "the restart ends the turn and nothing tells the person",
-			"a reply being posted at a restart still arrives":  "a post ends with the server and nothing takes it up again",
-		},
+		Longest: buzzrelay.MaxMessageBytes, Notice: buzzrelay.NoticeFailed, RestartNotice: buzzrelay.NoticeRestarted,
 	}
 }
 

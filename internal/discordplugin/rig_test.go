@@ -90,6 +90,7 @@ func newDiscordRig(t *testing.T, binding map[string]any) *discordRig {
 			reconcileEvery: 20 * time.Millisecond, retryLockEvery: 20 * time.Millisecond,
 			tune: func(s *discordrelay.Service) {
 				s.PollEvery, s.RetryBackoff, s.Policy.Gather = 20*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+				s.Stopping.Grace, s.Recovery.Every = 50*time.Millisecond, 50*time.Millisecond
 				lull := 50 * time.Millisecond
 				s.Listening = discordrelay.ListenTiming{LullRecent: lull, MaxRecent: lull, LullQuiet: lull, MaxQuiet: lull, Gap: time.Millisecond}
 				s.Background = &r.joins
@@ -179,12 +180,9 @@ func (r *discordRig) relay() *connectorrig.Relay {
 			return deref(bots[0].LastError) + deref(bindings[0].LastError)
 		},
 		PostTool: "post_to_discord", PostToolArgs: `{"channel":"#general"}`,
-		Longest: discordrelay.MaxMessageRunes, Notice: discordrelay.NoticeFailed,
+		Longest: discordrelay.MaxMessageRunes, Notice: discordrelay.NoticeFailed, RestartNotice: discordrelay.NoticeRestarted,
 		Skip: map[string]string{
-			"a tag sent while the server restarts is answered":           "a new Discord session starts from now, and the relay does not read back what it missed",
-			"a turn cut off by a restart is not lost silently":           "the restart ends the turn and nothing tells the person",
-			"tags waiting for a turn at a restart are not lost silently": "waiting tags are held in memory only",
-			"a reply being posted at a restart still arrives":            "a post ends with the server and nothing takes it up again",
+			"a tag sent while the server restarts is answered": "a new Discord session starts from now, and the relay does not read back what it missed",
 		},
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/job"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/database"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"github.com/theimaginaryfoundation/what-iff/internal/server"
@@ -111,6 +112,49 @@ func (w *World) Redeploy() {
 	w.start()
 }
 
+// RedeployWithin is Redeploy with less time to shut down in than a server normally has, so that it
+// must leave what takes longer.
+func (w *World) RedeployWithin(limit time.Duration) {
+	w.T.Helper()
+	w.stopWithin(limit, false)
+	w.start()
+}
+
+// Kill ends the server without a chance to shut down: from here on it can save nothing.
+func (w *World) Kill() {
+	w.T.Helper()
+	require.NoError(w.T, w.server.client.Close())
+	// The rest only closes its connections, as the end of its process would.
+	w.stopWithin(0, true)
+	if w.Lock != nil {
+		Eventually(w.T, "the killed server's connections to close", func() bool { return w.Lock.holder() == nil })
+	}
+}
+
+// LoseTurn has the turn a killed server was running look as it does once the server has been gone
+// for a while: nothing has been heard of it.
+func (w *World) LoseTurn() {
+	w.T.Helper()
+	n, err := w.DB.Job.Update().Where(job.StatusIn(job.StatusPending, job.StatusProcessing)).
+		SetUpdatedAt(time.Now().Add(-2 * datastore.TurnJobStaleAfter)).Save(context.Background())
+	require.NoError(w.T, err)
+	require.Equal(w.T, 1, n)
+}
+
+// SaveReply saves text as the reply of the turn a killed server was running, as if the server had
+// got that far.
+func (w *World) SaveReply(thread uuid.UUID, text string) {
+	w.T.Helper()
+	ctx := context.Background()
+	reply, err := w.DB.ChatMessage.Create().SetChatID(thread).SetMessage(text).
+		SetOrigin(chatmessage.OriginAssistant).SetSentAt(time.Now()).Save(ctx)
+	require.NoError(w.T, err)
+	n, err := w.DB.Job.Update().Where(job.StatusIn(job.StatusPending, job.StatusProcessing)).
+		SetStatus(job.StatusInferenceComplete).SetResultID(reply.ID).Save(ctx)
+	require.NoError(w.T, err)
+	require.Equal(w.T, 1, n)
+}
+
 // RollingRedeploy starts the next server beside the running one, then stops the old one: for a
 // moment both are up.
 func (w *World) RollingRedeploy(overlap func()) {
@@ -153,7 +197,9 @@ func (w *World) start() {
 }
 
 // stop is safe to call twice. cleanup leaves the failure of a shutdown unreported.
-func (w *World) stop(cleanup bool) {
+func (w *World) stop(cleanup bool) { w.stopWithin(15*time.Second, cleanup) }
+
+func (w *World) stopWithin(limit time.Duration, cleanup bool) {
 	in := w.server
 	if in == nil || in.stopped {
 		return
@@ -163,7 +209,7 @@ func (w *World) stop(cleanup bool) {
 	if w.Lock != nil {
 		led = w.Lock.holder()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	in.http.Close()
 	err := in.api.Shutdown(ctx)

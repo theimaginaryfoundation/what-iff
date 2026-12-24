@@ -11,6 +11,7 @@ Only tests import it.
 - **`World` (`server.go`):** a deployment.
   A SQLite database that outlives any one server, a server from `server.NewServer`, a signed-up owner, and API calls as that owner.
   `Redeploy`, `RollingRedeploy`, `Stop` and `Start` replace the server the way a deployment does: a graceful shutdown, then its database connection is closed, so nothing it still had in hand is saved.
+  `RedeployWithin` gives the shutdown less time than it needs, and `Kill` gives it none; `SaveReply` and `LoseTurn` then set how far the killed server's turn had got.
 - **`Model` (`model.go`):** an OpenAI-compatible server the scenario scripts by words of the message a turn answers (`On(...).Say`, `Use`, `Fail`, `Wait`).
   It fails the scenario when it is sent a conversation a provider would refuse, or when the script calls a tool the turn does not offer.
 - **`Relay`, `TestRelay` (`relay.go`):** the scenarios every chat relay must pass, written against a small description of a platform.

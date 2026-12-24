@@ -57,8 +57,9 @@ type Relay struct {
 	PostTool, PostToolArgs string
 	// Longest is the platform's longest message, in characters.
 	Longest int
-	// Notice is posted when a turn fails.
-	Notice string
+	// Notice is posted when a turn fails, and RestartNotice when a restart left a tag without an
+	// answer.
+	Notice, RestartNotice string
 
 	// Skip are scenarios (by name) this platform does not pass yet, with the reason. Set
 	// CONNECTOR_RIG_ALL=1 to run them anyway.
@@ -361,6 +362,54 @@ var relayScenarios = []struct {
 		Eventually(t, "the new server's connection", r.Connected)
 
 		assert.Equal(t, []string{"Worth the wait."}, Texts(r.Settle()))
+	}},
+	{"a person is told about a restart once however many tags it cost", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Finished.")
+		r.Tag("a long thought, please")
+		turn.WaitReached(t)
+		r.Tag("and another thing")
+		newest := r.Tag("and one more")
+
+		r.Redeploy()
+		turn.Release()
+		Eventually(t, "the new server's connection", r.Connected)
+
+		assert.Equal(t, []Post{{Text: r.RestartNotice, Under: newest}}, r.Settle())
+	}},
+	{"a reply the old server had no time to post is posted by the next", func(t *testing.T, r *Relay) {
+		r.Model.On("slow post").Say("Worth the wait.")
+		r.Break(RateLimited)
+		id := r.Tag("slow post")
+		Eventually(t, "the refused post", func() bool { return r.PostCalls() == 1 })
+
+		r.RedeployWithin(1200 * time.Millisecond)
+		r.WaitForPost("Worth the wait.")
+
+		assert.Equal(t, []Post{{Text: "Worth the wait.", Under: id}}, r.Settle())
+	}},
+	{"a killed server's saved reply is posted by the next", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Never said.")
+		id := r.Tag("a long thought, please")
+		turn.WaitReached(t)
+
+		r.Kill()
+		r.SaveReply(r.Thread, "Finished.")
+		r.Start()
+		r.WaitForPost("Finished.")
+
+		assert.Equal(t, []Post{{Text: "Finished.", Under: id}}, r.Settle())
+	}},
+	{"a killed server's turn is not lost silently", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Never said.")
+		id := r.Tag("a long thought, please")
+		turn.WaitReached(t)
+
+		r.Kill()
+		r.LoseTurn()
+		r.Start()
+		r.WaitForPost(r.RestartNotice)
+
+		assert.Equal(t, []Post{{Text: r.RestartNotice, Under: id}}, r.Settle())
 	}},
 }
 
