@@ -553,6 +553,26 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.redirectUriCopied()).toBe(true);
   });
 
+  it('copies the redirect URI on a page without the Clipboard API, and shows it for two seconds after the last press', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    document.execCommand = vi.fn(() => true);
+    try {
+      component.formAuthMode.set('oauth');
+      fixture.detectChanges();
+      await component.copyRedirectUri();
+      vi.advanceTimersByTime(1500);
+      await component.copyRedirectUri();
+      vi.advanceTimersByTime(1500);
+      expect(component.redirectUriCopied()).toBe(true);
+      vi.advanceTimersByTime(500);
+      expect(component.redirectUriCopied()).toBe(false);
+    } finally {
+      delete (document as { execCommand?: unknown }).execCommand;
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the Bearer format as the token placeholder and links hints to the connectors guide', () => {
     const token = fixture.debugElement.query(By.css('input[placeholder="Bearer your-token"]'));
     expect(token).toBeTruthy();

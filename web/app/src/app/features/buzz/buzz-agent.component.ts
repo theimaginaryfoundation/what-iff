@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DOCUMENT, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
+import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { BuzzAgent, BuzzService } from './buzz.service';
 import { BuzzAddCommunityComponent } from './buzz-add-community.component';
 import { BuzzCommunityComponent } from './buzz-community.component';
@@ -65,6 +66,7 @@ import { BUZZ_UI, buzzStatusClass, buzzStatusLabel } from './buzz-ui';
 export class BuzzAgentComponent {
   private readonly buzz = inject(BuzzService);
   private readonly confirm = inject(ConfirmationService);
+  private readonly document = inject(DOCUMENT);
   readonly state = inject(BuzzTabState);
 
   readonly agent = input.required<BuzzAgent>();
@@ -73,15 +75,16 @@ export class BuzzAgentComponent {
   readonly statusClass = buzzStatusClass;
   readonly statusLabel = buzzStatusLabel;
   readonly copied = signal(false);
+  private copiedTimer?: ReturnType<typeof setTimeout>;
 
   async copyNpub(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(this.agent().npub);
-      this.copied.set(true);
-      setTimeout(() => this.copied.set(false), 2000);
-    } catch {
+    if (!(await writeTextToClipboard(this.document, this.agent().npub))) {
       this.state.error.set('Could not copy automatically. Select the npub and copy it.');
+      return;
     }
+    this.copied.set(true);
+    clearTimeout(this.copiedTimer);
+    this.copiedTimer = setTimeout(() => this.copied.set(false), 2000);
   }
 
   async syncProfile(): Promise<void> {
