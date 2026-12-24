@@ -283,6 +283,32 @@ describe('authInterceptor with AuthService, an expired session at startup', () =
     expect(sessionStorage.getItem('access_token')).toBeNull();
     expect(auth.isLoggedIn()).toBe(false);
   });
+
+  it.each([200, 401])('leaves a new session alone when the refresh of the old one answers %i late', async status => {
+    const auth = TestBed.inject(AuthService);
+    await tick();
+    await tick();
+    backend.expectOne(`${API}/user/profile`).flush({}, { status: 401, statusText: 'Unauthorized' });
+    await tick();
+    const lateRefresh = backend.expectOne(`${API}/user/refresh`);
+
+    auth.logout();
+    const signingIn = auth.login({ username: 'gori', password: 'test-password' }, 'local');
+    await tick();
+    backend
+      .expectOne(`${API}/user/login`)
+      .flush({ access_token: 'new-access', refresh_token: 'new-refresh', user: { id: 'u1', username: 'gori' } });
+    await signingIn;
+    if (status === 200) lateRefresh.flush({ access_token: 'fresh', refresh_token: 'refresh-2' });
+    else lateRefresh.flush({}, { status, statusText: 'Unauthorized' });
+    await tick();
+
+    expect(sessionStorage.getItem('access_token')).toBe('new-access');
+    expect(sessionStorage.getItem('refresh_token')).toBe('new-refresh');
+    expect(auth.isLoggedIn()).toBe(true);
+    // Once, for the sign-out the user asked for.
+    expect(router.navigate).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('authInterceptor with an external provider', () => {

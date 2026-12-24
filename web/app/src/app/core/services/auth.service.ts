@@ -71,6 +71,8 @@ export class AuthService {
   private static readonly NEW_PASSWORD_REQUIRED = 'NEW_PASSWORD_REQUIRED';
 
   private refreshInFlight: Observable<RefreshTokenResponse> | null = null;
+  /** Counts the sessions that ended, so a late answer can tell whether its own is still open. */
+  private endedSessions = 0;
 
   private currentUserSubject = new BehaviorSubject<UserResponse | null>(null);
   public currentUser$ = this.currentUserSubject.asObservable();
@@ -109,12 +111,18 @@ export class AuthService {
    * server will not take even when it is renewed.
    */
   private verifySession(): void {
+    // The user may sign out, or in again, before the answer: it then says nothing about the session
+    // that is open by now. A rejected refresh has signed out already, too.
+    const endedBefore = this.endedSessions;
+    const sessionIsOver = () => this.endedSessions !== endedBefore;
     this.http.get<UserResponse>(`${this.apiUrl}/profile`).subscribe({
-      next: user => this.setAuthState(user),
+      next: user => {
+        if (!sessionIsOver()) this.setAuthState(user);
+      },
       error: (error: unknown) => {
+        if (sessionIsOver()) return;
         if (error instanceof HttpErrorResponse && error.status === 401) {
-          // A rejected refresh has signed out already.
-          if (this.getAccessToken()) this.endSession();
+          this.endSession();
         } else if (error instanceof HttpErrorResponse && error.status === 403) {
           this.clearAuthState();
         } else {
@@ -607,6 +615,7 @@ export class AuthService {
   }
 
   private clearAuthState(): void {
+    this.endedSessions++;
     this.injector.get(CurrentTimezoneService).stop();
     this.clearTokens();
     this.currentUserSubject.next(null);
