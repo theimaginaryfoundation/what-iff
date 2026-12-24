@@ -758,18 +758,24 @@ func (s *Slack) serveUpload(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	file, _, err := r.FormFile("file")
 	if up == nil || err != nil {
-		http.Error(w, "no such upload", http.StatusBadRequest)
+		refuseSlack(w, http.StatusBadRequest, "no such upload")
 		return
 	}
 	data, _ := io.ReadAll(file)
 	if len(data) != up.size {
-		http.Error(w, "size mismatch", http.StatusBadRequest)
+		refuseSlack(w, http.StatusBadRequest, "size mismatch")
 		return
 	}
 	s.mu.Lock()
 	up.file.Data, up.sent = data, true
 	s.mu.Unlock()
 	fmt.Fprintf(w, "OK - %d", len(data))
+}
+
+// refuseSlack answers in plain text, as Slack does outside the Web API.
+func refuseSlack(w http.ResponseWriter, status int, why string) {
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, why)
 }
 
 func (s *Slack) serveFile(w http.ResponseWriter, r *http.Request) {
@@ -798,7 +804,7 @@ func (s *Slack) serveSocket(w http.ResponseWriter, r *http.Request) {
 	delete(s.tickets, ticket) // each URL opens one connection
 	s.mu.Unlock()
 	if app == nil {
-		http.Error(w, "invalid ticket", http.StatusForbidden)
+		refuseSlack(w, http.StatusForbidden, "invalid ticket")
 		return
 	}
 	ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
