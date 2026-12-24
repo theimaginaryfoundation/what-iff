@@ -11,9 +11,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// Limits on what the messages of one turn may bring into the relay thread (the same as
-// Discord's): the app's own upload cap is 30 MB, and this is lower so one mention cannot make
-// the server pull in a large download.
+// Limits on what the messages of one turn may bring into the relay thread. The app's own upload
+// cap is 30 MB; this is lower so one mention cannot make the server pull in a large download.
 const (
 	MaxInboundAttachments = 4
 	MaxInboundFileBytes   = 20 << 20

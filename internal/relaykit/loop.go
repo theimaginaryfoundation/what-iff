@@ -24,7 +24,7 @@ const (
 	DefaultChainGap = 30 * time.Minute
 )
 
-// Policy is how a relay paces its turns, the same for Discord and Buzz. Zero fields take
+// Policy is how a relay paces its turns, the same for every relay. Zero fields take
 // their defaults.
 type Policy struct {
 	// BatchMax bounds the messages waiting per relay thread (TurnQueue.Max).

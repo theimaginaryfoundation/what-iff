@@ -1,4 +1,4 @@
-// Package relaykit is the machinery the chat relays (Discord, Buzz) share: one turn at a
+// Package relaykit is the machinery the chat relays share: one turn at a
 // time per relay thread, batching what arrives meanwhile, the agent-to-agent loop guard, the
 // bookkeeping that matches a finished reply to the tag that asked for it, a leader-locked supervisor for long-lived connections, the
 // public-address guard for outbound connections, and the speaker-label and allow-list rules.

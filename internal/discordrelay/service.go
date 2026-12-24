@@ -77,9 +77,6 @@ const (
 	NoticeBusy   = "I'm getting a lot of messages at once, so I skipped some. Tag me again if I missed yours."
 )
 
-// UnrestrictedWarning is recorded on a binding (its last_error, shown in the app,
-// never posted to Discord) when tags are being dropped because the bound thread
-// is no longer sandboxed and the binding carries no acknowledgement.
 // ThreadDeletedError is recorded on a binding (status broken) when its relay thread no longer
 // exists, so the app shows why tags go unanswered. Repointing the binding clears it.
 const ThreadDeletedError = "The relay thread was deleted. Connect this channel to another thread."
@@ -88,6 +85,9 @@ const ThreadDeletedError = "The relay thread was deleted. Connect this channel t
 // starts from Discord is not the owner's own chat traffic.
 const TurnSource = "discord"
 
+// UnrestrictedWarning is recorded on a binding (its last_error, shown in the app,
+// never posted to Discord) when tags are being dropped because the bound thread
+// is no longer sandboxed and the binding carries no acknowledgement.
 const UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Discord tags are not answered. " +
 	"Sandbox the thread again, or acknowledge that anyone allowed to tag the bot may use everything the thread can read."
 
