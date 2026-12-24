@@ -12,6 +12,9 @@ import (
 // Cheap runs f, which reads or changes a file, and fails the test when it takes longer than any
 // file within the limits should, or allocates more than maxBytes. A test that uses it does not run
 // beside others, whose memory would count.
+//
+// Under the race detector it only runs f: that takes 10 to 25 times as long, and sync.Pool, which
+// the regexp and JSON packages use, drops memory at random and allocates it again.
 func Cheap(t testing.TB, maxBytes uint64, f func()) {
 	t.Helper()
 	var before, after runtime.MemStats
@@ -20,6 +23,9 @@ func Cheap(t testing.TB, maxBytes uint64, f func()) {
 	f()
 	took := time.Since(start)
 	runtime.ReadMemStats(&after)
+	if raceEnabled {
+		return
+	}
 	if took > 30*time.Second {
 		t.Fatalf("took %s", took)
 	}
