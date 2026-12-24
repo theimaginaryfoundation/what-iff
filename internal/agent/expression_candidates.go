@@ -296,12 +296,14 @@ func (a *Agent) deleteExpressionCandidates(ctx context.Context, userID uuid.UUID
 	}
 }
 
-// deleteExpressionImages deletes candidate images (stored object, thumbnail and row) and reports
-// every one it could not delete. An image already gone counts as deleted. When the stored object
-// can't be deleted the row is kept, so a later attempt still finds it; when the row can't be read,
-// the row delete is still tried (the object may then be left behind) and the failure reported.
+// deleteExpressionImages deletes candidate images (row, thumbnail and stored object) and reports
+// every row it could not delete. An image already gone counts as deleted. A candidate reused in a
+// chat shares its stored object with the chat's copy, so the rows go first and then only the
+// objects no other row uses; one that can't be deleted is logged and left behind. When a row can't
+// be read, its delete is still tried (the object may then be left behind) and the failure reported.
 func (a *Agent) deleteExpressionImages(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID) error {
 	var errs []error
+	var deleted []models.FileAttachment
 	for _, id := range imageIDs {
 		att, err := a.ds.GetFileAttachment(ctx, userID, id)
 		switch {
@@ -316,19 +318,12 @@ func (a *Agent) deleteExpressionImages(ctx context.Context, userID uuid.UUID, im
 			}
 			continue
 		}
-		if a.fileStore != nil {
-			if att.S3Key != "" {
-				if err := a.fileStore.DeleteFile(ctx, att.S3Key); err != nil {
-					errs = append(errs, fmt.Errorf("delete object of %s: %w", id, err))
-					continue
-				}
-			}
-			// The thumbnail is derived and may never have been made; a miss is not a failure.
-			_ = a.fileStore.DeleteFile(ctx, storage.FileKeyForImageThumbnail(userID, id))
-		}
 		if err := a.ds.DeleteFileAttachment(ctx, userID, id); err != nil {
 			errs = append(errs, fmt.Errorf("delete %s: %w", id, err))
+			continue
 		}
+		deleted = append(deleted, *att)
 	}
+	storage.ReleaseAttachmentObjects(context.WithoutCancel(ctx), a.logger, a.fileStore, a.ds, userID, deleted)
 	return errors.Join(errs...)
 }

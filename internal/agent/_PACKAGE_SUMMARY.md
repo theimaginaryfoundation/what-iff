@@ -436,7 +436,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   That is how the agent learns what the person chose on the card.
   `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
   Untagged modal runs from before tagging are never swept.
-  A run is marked `swept_at` only when every delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
+  A run is marked `swept_at` only when every row delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
+  The stored image is released afterwards (`storage.ReleaseAttachmentObjects`), because a chat may hold a copy of the candidate that still uses it.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.
   On failure or unknown key, **no** portrait is selected (no default first slot).
   **`generation_expression_reasoning`** is persisted when set; continuity echoes it.
