@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -349,5 +351,26 @@ func TestManagerRun_DistributedShutdownReleasesLock(t *testing.T) {
 	}
 	if s.stopCalls == 0 {
 		t.Fatalf("expected scheduler stop on shutdown")
+	}
+}
+
+// A manager makes a scheduler each time it becomes leader; only one goroutine reads their misfires.
+func TestNewQuartzSchedulerSharesOneMisfireReader(t *testing.T) {
+	m, err := NewManager(&fakeDatastoreProvider{}, nil, zap.NewNop(), Config{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	stacks := func() int {
+		buf := make([]byte, 1<<20)
+		return strings.Count(string(buf[:runtime.Stack(buf, true)]), "created by github.com/theimaginaryfoundation/what-iff/internal/agentjobs/scheduler.(*Manager).newQuartzScheduler")
+	}
+	before := stacks()
+	for range 3 {
+		if _, err := m.newQuartzScheduler(); err != nil {
+			t.Fatalf("newQuartzScheduler() error = %v", err)
+		}
+	}
+	if started := stacks() - before; started != 1 {
+		t.Fatalf("started %d misfire readers, want 1", started)
 	}
 }

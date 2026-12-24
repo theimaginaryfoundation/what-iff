@@ -156,6 +156,11 @@ type Manager struct {
 
 	schedulerFactory   func() (quartz.Scheduler, error)
 	lockHealthInterval time.Duration
+	// misfires gets the missed jobs of every scheduler this manager makes (one each time it becomes
+	// leader), read by one goroutine. Quartz never closes it, so a channel and a reader per
+	// scheduler would be left behind on every change of leader.
+	misfires     chan quartz.ScheduledJob
+	readMisfires sync.Once
 	// now is the clock reconcile reads (time.Now; tests fix it).
 	now func() time.Time
 
@@ -190,6 +195,7 @@ func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Confi
 		inFlight:           map[uuid.UUID]bool{},
 		rng:                rand.New(rand.NewSource(time.Now().UnixNano())),
 		lockHealthInterval: schedulerLockHealthInterval,
+		misfires:           make(chan quartz.ScheduledJob, schedulerMisfireBufferSize),
 		now:                time.Now,
 	}
 	m.schedulerFactory = m.newQuartzScheduler
@@ -197,17 +203,16 @@ func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Confi
 }
 
 func (m *Manager) newQuartzScheduler() (quartz.Scheduler, error) {
-	misfires := make(chan quartz.ScheduledJob, schedulerMisfireBufferSize)
 	s, err := quartz.NewStdScheduler(
 		quartz.WithWorkerLimit(schedulerWorkerLimit),
 		quartz.WithOutdatedThreshold(schedulerOutdatedThreshold),
-		quartz.WithMisfiredChan(misfires),
+		quartz.WithMisfiredChan(m.misfires),
 		quartz.WithJobMetadata(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create scheduler: %w", err)
 	}
-	go m.logMisfires(misfires)
+	m.readMisfires.Do(func() { go m.logMisfires(m.misfires) })
 	return s, nil
 }
 
