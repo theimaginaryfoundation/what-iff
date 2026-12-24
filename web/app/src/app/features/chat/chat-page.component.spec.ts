@@ -777,6 +777,20 @@ describe('ChatPageComponent', () => {
       await vi.waitFor(() => expect(fixture.componentInstance.bookmarkJumpStatus()).toBeNull());
     });
 
+    it('ends quietly when the user goes to another thread during the search', async () => {
+      let finish: (found: boolean) => void = () => undefined;
+      loadOlderUntil().mockReturnValue(new Promise(resolve => (finish = resolve)));
+      queryParams$.next(convertToParamMap({ checkpoint: 'reply-7' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(fixture.componentInstance.bookmarkJumpStatus()).toContain('Jumping');
+
+      params$.next(convertToParamMap({ id: 'chat-2' }));
+      finish(false);
+      await vi.waitFor(() => expect(fixture.componentInstance.bookmarkJumpPending()).toBe(false));
+      expect(fixture.componentInstance.bookmarkJumpStatus()).toBeNull();
+    });
+
     it('says so when the checkpoint is not in the thread', async () => {
       loadOlderUntil().mockResolvedValue(false);
       queryParams$.next(convertToParamMap({ checkpoint: 'gone' }));

@@ -1150,9 +1150,16 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     // batches prepend while the reader sits at the bottom, and without this they'd snap the view
     // back down before we reach the target.
     const list = this.messageList();
+    const threadId = this.routeThreadId();
     list?.beginJump();
     try {
       const found = await this.session.loadOlderMessagesUntil(messageId);
+      if (this.routeThreadId() !== threadId) {
+        // The user went to another thread meanwhile; "not found" would read as being about that one.
+        this.bookmarkJumpPending.set(false);
+        this.bookmarkJumpStatus.set(null);
+        return;
+      }
       if (!found) {
         this.failBookmarkJump();
         return;
