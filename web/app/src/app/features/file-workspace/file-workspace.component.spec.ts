@@ -599,6 +599,58 @@ describe('FileWorkspaceComponent', () => {
     expect(el.textContent).toContain('The editor could not be loaded.');
   });
 
+  describe('while the editor is loading', () => {
+    let arrive: () => void;
+    let fail: () => void;
+    beforeEach(() => {
+      const loading = new Promise((resolve, reject) => {
+        arrive = () => resolve(FakeEditorComponent);
+        fail = () => reject(new Error('stale chunk'));
+      });
+      editorLoad.mockReturnValueOnce(loading);
+    });
+
+    it('opens on the new bytes when the same file reloads', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      const editing = ws.startEdit();
+      download.mockReturnValue(of(textBlob('changed by the agent')));
+      ws['reloadContent']();
+      arrive();
+      await editing;
+      const editor = ws['editorRef']?.instance as FakeEditorComponent | undefined;
+      expect(await editor?.blob().text()).toBe('changed by the agent');
+    });
+
+    it('still says why it could not be loaded when the same file reloads', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await show(file());
+      const ws = fixture.componentInstance;
+      const editing = ws.startEdit();
+      ws['reloadContent']();
+      fail();
+      await editing;
+      expect(ws.mode()).toBe('view');
+      expect(ws.saveError()).toContain('The editor could not be loaded.');
+    });
+
+    it('opens over neither the next file nor a closed workspace', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      const editing = ws.startEdit();
+      await show(file({ id: 'f-2', name: 'other.txt' }));
+      arrive();
+      await editing;
+      expect(ws['editorRef']).toBeNull();
+      expect(ws.mode()).toBe('view');
+
+      const closing = ws.startEdit();
+      fixture.destroy();
+      await closing;
+      expect(ws['editorRef']).toBeNull();
+    });
+  });
+
   it('asks before leaving edit mode or closing with unsaved changes', async () => {
     const closed = vi.fn();
     fixture.componentInstance.close.subscribe(closed);

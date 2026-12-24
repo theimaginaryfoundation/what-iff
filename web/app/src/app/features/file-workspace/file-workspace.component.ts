@@ -296,6 +296,7 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
       this.workspace.setUnsaved(false);
       this.generation += 1;
       this.destroyEditor();
+      this.mode.set('view'); // an editor still loading must not open in a workspace that is gone
     });
   }
 
@@ -311,23 +312,26 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
     }
     const load = this.loadEditor(this.kind());
     const outlet = this.editorOutlet();
-    const blob = this.blob();
-    if (!load || !outlet || !blob) return;
+    if (!load || !outlet || !this.blob()) return;
     this.mode.set('edit');
     this.saveError.set(null);
-    const generation = this.generation;
+    const file = this.file();
+    // Compared by file, not generation: the same file can reload meanwhile, and Edit still stands.
+    const stillWanted = () => this.isShown(file) && this.mode() === 'edit';
     let type: Type<FileEditor>;
     try {
       type = (await load) as Type<FileEditor>;
     } catch (error) {
       console.error('The editor could not be loaded', error);
-      if (generation === this.generation) {
+      if (stillWanted()) {
         this.mode.set('view');
         this.saveError.set('The editor could not be loaded. Reload the page and try again.');
       }
       return;
     }
-    if (generation !== this.generation || this.mode() !== 'edit' || this.editorRef) return;
+    // Read here, so the editor opens on what a reload brought.
+    const blob = this.blob();
+    if (!stillWanted() || !blob || this.editorRef) return;
     const ref = outlet.createComponent(type);
     ref.setInput('file', this.file());
     ref.setInput('blob', blob);
