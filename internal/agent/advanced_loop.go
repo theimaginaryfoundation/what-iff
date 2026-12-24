@@ -660,6 +660,7 @@ func (r *advancedRun) compact(ctx context.Context, step int) error {
 		r.hooks.configure(next)
 	}
 	r.adapter = next
+	r.chatCtx.compactedAt = len(r.retiredUsage)
 	r.compactions++
 	r.a.logger.Info("advanced loop compacted its context", zap.Int("step", step), zap.Int("tool_calls", len(r.toolCalls)))
 	return nil

@@ -1065,6 +1065,9 @@ type chatContext struct {
 	// callInFlight is set while a model call is running or was cut short, so a Stop's usage record
 	// estimates that one call and nothing when Stop lands between calls.
 	callInFlight bool
+	// compactedAt is how many calls an Advanced run had made when it last replaced its context with a
+	// work log (0 when it has not); see minNextCallInput.
+	compactedAt int
 	// textBeforeCall is the text a stopped or failed Standard turn streamed in the calls that
 	// finished: what is left of its partial reply is what the call cut short wrote.
 	textBeforeCall string
@@ -3885,9 +3888,30 @@ func estimateOpenAICancelUsage(modelContext *provider.ModelContext, partialOutpu
 	return inputEstimate, outputEstimate, true
 }
 
-// cancelUsageLocalEstimate is the token_source of a stopped call whose tokens are counted here,
-// because the provider reported none.
-const cancelUsageLocalEstimate = "openai_local_estimate"
+const (
+	// cancelUsageLocalEstimate is the token_source of a stopped call whose tokens are counted here,
+	// because the provider reported none.
+	cancelUsageLocalEstimate = "openai_local_estimate"
+	// cancelUsageEarlierCall is the token_source of a stopped call whose input is taken from an
+	// earlier call of the turn (minNextCallInput).
+	cancelUsageEarlierCall = "earlier_call_input"
+)
+
+// minNextCallInput is the least input the turn's next model call can have: every call sends the
+// input of the one before it again, with what has happened since. The first call after an Advanced
+// run compacted its context starts from the turn's original context instead, which is what the
+// turn's first call sent. 0 when no call has finished.
+func (c *chatContext) minNextCallInput() int64 {
+	n := len(c.calls)
+	switch {
+	case n == 0:
+		return 0
+	case n == c.compactedAt:
+		return c.calls[0].InputTokens
+	default:
+		return c.calls[n-1].InputTokens
+	}
+}
 
 func cancelledInputTokensForBilling(
 	err error,
@@ -3950,6 +3974,12 @@ func (a *Agent) recordCancelledChatUsage(
 		partialText,
 		a.tokenCounter,
 	)
+	outputEstimated := tokenSource == cancelUsageLocalEstimate
+	if least := chatCtx.minNextCallInput(); chatCtx.callInFlight && !providerUsageAvailable && inputTokens < least {
+		// The estimate counts only the turn's original context, without tool schemas and results,
+		// and some providers have none at all.
+		inputTokens, tokenSource = least, cancelUsageEarlierCall
+	}
 	metadata := map[string]interface{}{
 		"cancelled":                true,
 		"token_source":             tokenSource,
@@ -3979,7 +4009,7 @@ func (a *Agent) recordCancelledChatUsage(
 			if outputKnown {
 				call.OutputTokens = outputTokens
 			}
-			if tokenSource == cancelUsageLocalEstimate {
+			if outputEstimated {
 				// Estimated from the whole partial: leave out what the finished calls wrote.
 				if n, err := a.tokenCounter.CountTokens(chatCtx.textBeforeCall); err == nil {
 					call.OutputTokens = max(0, call.OutputTokens-int64(n))

@@ -188,11 +188,11 @@ func TestTurnEnding_StopDuringTheReply(t *testing.T) {
 			require.Contains(t, f.files.objects, replies[0].Edges.FileAttachments[0].S3Key)
 
 			var turn []metering.Usage
-			calls := 0
+			var allCalls []metering.CallUsage
 			for _, u := range f.meter.recorded() {
 				if u.ActionType == models.ActionTypeChatMessage {
 					turn = append(turn, u)
-					calls += len(u.Calls)
+					allCalls = append(allCalls, u.Calls...)
 					require.Equal(t, metering.TurnSourceWebhook, u.Source)
 				}
 			}
@@ -200,10 +200,12 @@ func TestTurnEnding_StopDuringTheReply(t *testing.T) {
 			last := turn[len(turn)-1]
 			require.Equal(t, true, last.Metadata["cancelled"])
 			require.True(t, last.CallsReported)
-			require.Equal(t, 3, calls, "two finished calls, and the one Stop cut short")
+			require.Len(t, allCalls, 3, "two finished calls, and the one Stop cut short")
+			before := allCalls[1]
 			cut := last.Calls[len(last.Calls)-1]
 			require.Equal(t, last.Tokens, cut.InputTokens)
-			require.Positive(t, cut.InputTokens)
+			require.Positive(t, before.InputTokens)
+			require.GreaterOrEqual(t, cut.InputTokens, before.InputTokens, "it sent all the call before it had")
 			require.Zero(t, cut.OutputTokens, "it had written nothing yet")
 		})
 	}
@@ -354,6 +356,48 @@ func TestTurnEnding_AStoppedAdvancedJobRunKeepsItsFiles(t *testing.T) {
 	require.Len(t, replies, 1)
 	require.Equal(t, datastore.PartialAgentRunMessage, replies[0].Message)
 	require.Len(t, replies[0].Edges.FileAttachments, 1)
+}
+
+// The call Stop cut short is never recorded with less input than it must have had: a provider that
+// did not get to report its usage leaves only an estimate that misses the turn's tool results.
+func TestRecordCancelledChatUsage_TheCutCallsInput(t *testing.T) {
+	stopped := provider.WrapCanceledWithUsage(context.Canceled, provider.CancelUsage{})
+	reported := provider.WrapCanceledWithUsage(context.Canceled, provider.CancelUsage{InputTokens: 95_000, OutputTokens: 7, Available: true, Source: "claude_stream_usage"})
+	finished := []provider.CallUsage{{InputTokens: 20_000}, {InputTokens: 90_000}}
+	for name, tc := range map[string]struct {
+		provider, model string
+		cause           error
+		betweenCalls    bool
+		compactedAt     int
+		want            int64
+	}{
+		"Claude, nothing reported":               {provider: "anthropic", model: "claude-sonnet-4-5", cause: stopped, want: 90_000},
+		"OpenAI, nothing reported":               {provider: "openai", model: "gpt-5.1", cause: stopped, want: 90_000},
+		"Claude, reported":                       {provider: "anthropic", model: "claude-sonnet-4-5", cause: reported, want: 95_000},
+		"Stop landed between calls":              {provider: "openai", model: "gpt-5.1", cause: context.Canceled, betweenCalls: true, want: 90_000},
+		"the run had just compacted its context": {provider: "openai", model: "gpt-5.1", cause: stopped, compactedAt: 2, want: 20_000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			meter := &recordingMeter{}
+			a := &Agent{logger: zap.NewNop(), meter: meter, tokenCounter: provider.NewTokenCounter()}
+			chatCtx := &chatContext{modelProvider: tc.provider, model: tc.model, callsReported: true, callInFlight: !tc.betweenCalls, compactedAt: tc.compactedAt}
+			chatCtx.setCalls(append([]provider.CallUsage(nil), finished...))
+			modelContext := &provider.ModelContext{}
+			modelContext.Append(provider.SegmentKindUserMessage, provider.RoleUser, "hello", false)
+
+			a.recordCancelledChatUsage(context.Background(), &models.Job{}, &models.ChatMessage{}, chatCtx, modelContext, metering.Decision{Allowed: true}, tc.cause, nil)
+			records := meter.recorded()
+			require.Len(t, records, 1)
+			require.Equal(t, tc.want, records[0].Tokens)
+			if tc.betweenCalls {
+				require.Len(t, records[0].Calls, 2)
+				return
+			}
+			require.Len(t, records[0].Calls, 3)
+			require.Equal(t, tc.want, records[0].Calls[2].InputTokens)
+			require.Equal(t, tc.want, records[0].Metadata["input_tokens"])
+		})
+	}
 }
 
 // The provider ran a stopped turn's web searches, so they are recorded with it.
