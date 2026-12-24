@@ -86,20 +86,6 @@ jobs:
           echo "Downloading Go dependencies..."
           go mod download
 
-      # Pinned version, matched to what's used locally, so a gitleaks release
-      # can't silently change what this check catches out from under CI.
-      # Checksum from the release's own gitleaks_8.30.1_checksums.txt, so a
-      # tampered or corrupted download is rejected rather than silently run.
-      - name: Install gitleaks
-        run: |
-          curl -sSL --fail \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
-            -o /tmp/gitleaks.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
-          gitleaks version
-
       # Ent's generated code is NOT checked in (see .gitignore) — it is produced
       # from ent/schema here, before the checks below compile against it. Uses the
       # same `make generate` target developers run, so the Makefile stays the
@@ -113,20 +99,15 @@ jobs:
           echo "✅ Code generation complete"
 
       # These mirror `make pre-commit` (fmt vet tidy build check-no-local-models
-      # check-compose-defaults check-public-hygiene check-package-summaries) by calling the same
-      # targets, so the Makefile stays the single source of truth for what
-      # each check actually runs.
+      # check-compose-defaults) by calling the same targets, so the Makefile
+      # stays the single source of truth for what each check actually runs. Its
+      # other two checks, check-public-hygiene and check-package-summaries, read
+      # the whole tree and run on every PR in hygiene.yml.
       - name: Check formatting
         run: make fmt
 
       - name: Run go vet
         run: make vet
-
-      # Generic secret/AI-attribution/absolute-path patterns only — see
-      # scripts/check-public-hygiene.sh's header. A second, private-name
-      # denylist runs outside this repo and never ships here.
-      - name: Check public hygiene
-        run: make check-public-hygiene
 
       - name: Check go mod tidy
         run: make tidy
@@ -136,11 +117,6 @@ jobs:
 
       - name: Check for insecure compose defaults
         run: make check-compose-defaults
-
-      # One sentence per line in _PACKAGE_SUMMARY.md, so concurrent PRs editing the
-      # same bullet only conflict when they change the same sentence.
-      - name: Check package summary line breaks
-        run: make check-package-summaries
 
       # Hermetic gate: mock LLM, dummy keys, race detector. No provider secret
       # is available to this job by design — the default suite must pass with

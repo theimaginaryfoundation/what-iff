@@ -9,7 +9,7 @@
 # this allowlist to cover a real finding — narrow the finding instead.
 #
 # Validated against gitleaks v8.30.1's default ruleset (the version pinned
-# in pr-validation.yml and expected locally). Re-check every allowlist entry
+# in hygiene.yml and expected locally). Re-check every allowlist entry
 # still matches the intended finding — not something broader the rule
 # changed to catch — when bumping the pinned gitleaks version.
 title = "what-iff"
