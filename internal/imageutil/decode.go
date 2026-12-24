@@ -23,7 +23,8 @@ import (
 
 // maxDecodedBytes is the most memory an image's pixels may take while it is decoded, and also what
 // those of all the images being processed at one time may take together. It has room for a
-// 100-megapixel phone photo as a JPEG and for a 50-megapixel PNG (25 when it is interlaced).
+// 100-megapixel phone photo as a standard JPEG, for a progressive JPEG of 27 megapixels (13 with its
+// colours in full detail), and for a 50-megapixel PNG (25 when it is interlaced).
 const maxDecodedBytes = 200 << 20
 
 // maxDecodedSide is the longest side an image may have, the most JPEG and GIF can hold. Scaling

@@ -61,9 +61,9 @@ var (
 	ErrFileTooLarge        = fmt.Errorf("file too large (max %dMB)", maxUploadMb)
 )
 
-// ImageTooLargeMessage is what a client sees when an image has more pixels than the server decodes
-// (imageutil.ErrTooLarge).
-const ImageTooLargeMessage = "The image has too many pixels: make it smaller and try again"
+// ImageTooLargeMessage is what a client sees when an image takes more memory than the server decodes
+// one in (imageutil.ErrTooLarge). A progressive JPEG takes five times what a standard one does.
+const ImageTooLargeMessage = "The image is too large to process: make it smaller, or save it as a standard (not progressive) JPEG, and try again"
 
 // UploadError is why an upload was rejected, in the terms the HTTP layer reports it: the status
 // and the message a client sees. Err is the underlying cause, for logs and errors.Is.
