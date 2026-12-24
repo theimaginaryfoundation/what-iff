@@ -156,6 +156,22 @@ func TestSocketDroppedAfterHelloBacksOff(t *testing.T) {
 	assert.Less(t, f.connections(), 15, "redialled without backing off")
 }
 
+// Slack asks for a new connection every few hours, and sometimes several times in a row. None of
+// them is a failure to back off from.
+func TestSocketDoesNotBackOffWhenSlackAsksForANewConnection(t *testing.T) {
+	f := newFakeSocketMode(t)
+	for n := 1; n <= 10; n++ {
+		f.script[n] = []any{map[string]any{"type": "disconnect", "reason": "refresh_requested"}}
+	}
+
+	sock := OpenSocket(context.Background(), SocketConfig{AppToken: "xapp-1", Opener: f, Dialer: websocket.DefaultDialer,
+		Timing: SocketTiming{MinBackoff: 10 * time.Millisecond}})
+	defer sock.Close()
+
+	// Doubling from 10 ms, the tenth would come after five seconds.
+	require.Eventually(t, func() bool { return f.connections() >= 10 }, 3*time.Second, 5*time.Millisecond)
+}
+
 func TestClosingASocketDoesNotWaitForAHello(t *testing.T) {
 	f := newFakeSocketMode(t)
 	f.mute = true
