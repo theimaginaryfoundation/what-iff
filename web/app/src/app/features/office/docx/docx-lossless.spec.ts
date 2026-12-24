@@ -177,6 +177,20 @@ const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
       `<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="15840" w:code="1"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="360"/>` +
       `<w:pgNumType w:fmt="lowerRoman"/><w:cols w:num="2" w:space="720" w:equalWidth="0"><w:col w:w="2000" w:space="720"/><w:col w:w="6640"/></w:cols></w:sectPr>`,
   },
+  {
+    name: 'a cell merged across rows and columns',
+    body: TABLE([
+      TC('A', '<w:gridSpan w:val="2"/><w:vMerge w:val="restart"/>', 3000) + TC('B', '', 3000),
+      TC('', '<w:gridSpan w:val="2"/><w:vMerge/>', 3000) + TC('C', '', 3000),
+    ]),
+  },
+  {
+    name: 'a row indented in the grid',
+    body: TABLE([
+      TC('A') + TC('B', '', 2000) + TC('C', '', 3000),
+      `<w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/></w:trPr>${TC('D', '', 2000)}`,
+    ]),
+  },
 ];
 
 describe('saving a Word file with no edit', () => {
@@ -243,6 +257,47 @@ describe('links and fields in a saved Word file', () => {
     expect(inserted).toHaveLength(1);
     expect(inserted[0].parentElement?.tagName).toBe('w:hyperlink');
     expect(within(inserted[0], 'w:fldChar')).toHaveLength(3);
+  });
+});
+
+describe('tables in a saved Word file', () => {
+  it('give every cell its own columns under and beside merged cells', async () => {
+    const block = '<w:gridSpan w:val="2"/><w:vMerge w:val="restart"/>';
+    const square = await save(
+      TABLE([TC('A', block, 3000) + TC('B', '', 3000), TC('', '<w:gridSpan w:val="2"/><w:vMerge/>', 3000) + TC('C', '', 3000)]),
+    );
+    expect(rowsOf(await square.after)).toEqual([
+      [
+        { text: 'A', width: '3000', span: '2', merge: 'restart' },
+        { text: 'B', width: '3000', span: '1', merge: null },
+      ],
+      [
+        { text: '', width: '3000', span: '2', merge: 'continue' },
+        { text: 'C', width: '3000', span: '1', merge: null },
+      ],
+    ]);
+    const beside = await save(
+      TABLE([
+        TC('A') + TC('B', '', 2000) + TC('C', '<w:vMerge w:val="restart"/>', 3000),
+        TC('Wide', '<w:gridSpan w:val="2"/>', 3000) + TC('', '<w:vMerge/>', 3000),
+      ]),
+    );
+    expect(rowsOf(await beside.after)[1]).toEqual([
+      { text: 'Wide', width: '3000', span: '2', merge: null },
+      { text: '', width: '3000', span: '1', merge: 'continue' },
+    ]);
+  });
+
+  it('continue a merged cell with its own shading and lines', async () => {
+    const { after } = await save(
+      TABLE([
+        TC('A', '<w:vMerge w:val="restart"/><w:shd w:val="clear" w:color="auto" w:fill="FFEE00"/>') + TC('B', '', 2000) + TC('C', '', 3000),
+        TC('', '<w:vMerge/>') + TC('D', '', 2000) + TC('E', '', 3000),
+      ]),
+    );
+    const continued = within(within(await after, 'w:tr')[1], 'w:tc')[0];
+    expect(within(continued, 'w:shd')[0].getAttribute('w:fill')).toBe('FFEE00');
+    expect(within(continued, 'w:top')[0].getAttribute('w:val')).toBe('nil');
   });
 });
 

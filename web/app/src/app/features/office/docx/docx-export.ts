@@ -866,15 +866,20 @@ class DocxWriter {
     const rows: { xml: string; start: number; end: number }[] = [];
     let i = from + 1; // past TABLE_START
     let rowIndex = 0;
-    // Vertical merges: a cell with rowSpan > 1 marks the covered cells below as continuations.
-    const vMergeContinue = new Set<string>();
+    // A row holds one cell per grid column, covered ones included, so a cell's index is its column.
+    // Vertical merges: Word has a cell in every row of the merge, so the cells below one with
+    // rowSpan > 1 are written as continuations of it, as wide as it is.
+    const continues = new Map<string, DocTableCell>();
     while (i < to && stream[i] === TOKEN.TABLE_ROW_START) {
       const row = table.tableRows[rowIndex];
       i++;
       const rowStart = i - 1;
       const cells: { xml: string; start: number; end: number }[] = [];
       let cellIndex = 0;
-      let gridCol = 0;
+      // Columns the row leaves empty at its start and end (an indented row): no cell stands there.
+      let gridBefore = 0;
+      let gridAfter = 0;
+      let spanEnd = 0;
       while (i < to && stream[i] === TOKEN.TABLE_CELL_START) {
         const cellStart = i + 1;
         let depth = 0;
@@ -889,33 +894,23 @@ class DocxWriter {
         }
         const cell = row?.tableCells[cellIndex];
         const covered = cell && (cell.rowSpan === 0 || cell.columnSpan === 0);
-        if (!covered) {
-          const span = cell?.columnSpan ?? 1;
-          const continues = vMergeContinue.has(`${rowIndex}:${gridCol}`);
-          if (cell?.rowSpan && cell.rowSpan > 1) for (let r = 1; r < cell.rowSpan; r++) vMergeContinue.add(`${rowIndex + r}:${gridCol}`);
+        const owner = continues.get(`${rowIndex}:${cellIndex}`);
+        if (!covered || owner) {
+          const shown = owner ?? cell;
+          const span = shown?.columnSpan ?? 1;
+          const width = widths.slice(cellIndex, cellIndex + span).reduce((a, b) => a + b, 0);
+          const merged = !!cell?.rowSpan && cell.rowSpan > 1;
+          if (cell && merged) for (let r = 1; r < cell.rowSpan!; r++) continues.set(`${rowIndex + r}:${cellIndex}`, cell);
           cells.push({
             start: cellStart - 1,
             end: j,
-            xml: this.cellXml(
-              ctx,
-              cellStart,
-              j - 1,
-              cell,
-              widths.slice(gridCol, gridCol + span).reduce((a, b) => a + b, 0),
-              continues ? 'continue' : cell?.rowSpan && cell.rowSpan > 1 ? 'restart' : null,
-            ),
+            xml: this.cellXml(ctx, cellStart, owner ? cellStart : j - 1, shown, width, owner ? 'continue' : merged ? 'restart' : null),
           });
-          gridCol += span;
-        } else if (vMergeContinue.has(`${rowIndex}:${gridCol}`)) {
-          // The covered cell under a vertical merge is written as a continuation cell.
-          cells.push({
-            start: cellStart - 1,
-            end: j,
-            xml: this.cellXml(ctx, cellStart, cellStart, cell, widths[gridCol] ?? 0, 'continue'),
-          });
-          gridCol += 1;
-        } else {
-          gridCol += 1;
+          spanEnd = cellIndex + span;
+          gridAfter = 0;
+        } else if (cellIndex >= spanEnd) {
+          if (cells.length) gridAfter++;
+          else gridBefore++;
         }
         cellIndex++;
         i = j + 1;
@@ -928,6 +923,8 @@ class DocxWriter {
           name: 'trHeight',
           xml: `<w:trHeight w:val="${pxToTwips(row.trHeight.val.v)}" w:hRule="${row.trHeight.hRule === 2 ? 'exact' : 'atLeast'}"/>`,
         });
+      if (gridBefore) trPr.push({ name: 'gridBefore', xml: `<w:gridBefore w:val="${gridBefore}"/>` });
+      if (gridAfter) trPr.push({ name: 'gridAfter', xml: `<w:gridAfter w:val="${gridAfter}"/>` });
       if (row?.cantSplit) trPr.push({ name: 'cantSplit', xml: '<w:cantSplit/>' });
       if (row?.repeatHeaderRow) trPr.push({ name: 'tblHeader', xml: '<w:tblHeader/>' });
       const trPrXml = orderedProperties(trPr, row?.docxTrPr, TRPR_ORDER);
