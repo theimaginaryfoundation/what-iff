@@ -4,6 +4,7 @@ import { VoiceCostOutletComponent } from '../../../../extensions/voice-cost-outl
 import { SpeechAutoplayService } from '../../../../core/services/speech-autoplay.service';
 import { SpeechPlayerService } from '../../../../core/services/speech-player.service';
 import { RadioComponent } from '../../../../shared/ui/radio/radio.component';
+import { listenForOutsideClick } from '../../../../shared/ui/helpers/outside-click.helpers';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
 type Choice = 'default' | 'on' | 'off';
@@ -20,7 +21,7 @@ let nextId = 0;
   standalone: true,
   imports: [RadioComponent, TooltipDirective, VoiceCostOutletComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:click)': 'onDocumentClick($event)', '(document:keydown.escape)': 'onEscape($event)' },
+  host: { '(document:keydown.escape)': 'onEscape($event)' },
   template: `
     @if (shown()) {
       <span class="autoplay">
@@ -172,6 +173,12 @@ export class AutoplayToggleComponent {
     { value: 'off' as Choice, label: 'Never, in this chat' },
   ]);
 
+  constructor() {
+    listenForOutsideClick(() => {
+      if (this.open()) this.close(false);
+    });
+  }
+
   toggle(): void {
     if (this.open()) {
       this.close(false);
@@ -193,10 +200,6 @@ export class AutoplayToggleComponent {
     this.open.set(false);
     this.error.set('');
     if (refocus) this.host.nativeElement.querySelector<HTMLElement>('[data-testid="autoplay-toggle"]')?.focus();
-  }
-
-  onDocumentClick(event: Event): void {
-    if (this.open() && !this.host.nativeElement.contains(event.target as Node)) this.close(false);
   }
 
   onEscape(event: Event): void {

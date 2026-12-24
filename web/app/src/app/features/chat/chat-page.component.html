@@ -58,7 +58,7 @@
                   [value]="threadNameDraft()"
                   (input)="threadNameDraft.set($any($event.target).value)"
                   (blur)="commitThreadRename($any($event.target).value)"
-                  (keydown.enter)="commitThreadRename($any($event.target).value)"
+                  (keydown.enter)="commitThreadRenameOnEnter($any($event))"
                   (keydown.escape)="cancelThreadRename()"
                   aria-label="Rename thread"
                   autofocus
@@ -239,7 +239,6 @@
           <app-message-list
             [conversationId]="session.thread()?.id ?? null"
             [groups]="groups()"
-            [checkpointMessageId]="checkpointMessageId()"
             [hasMoreOlder]="session.hasMoreOlderMessages()"
             [loadingOlder]="session.loadingOlderMessages()"
             [assistantAvatarUrl]="selectedPersonalityAvatarUrl()"
@@ -333,6 +332,9 @@
         </div>
       </section>
     } @else {
+      @if (session.error()) {
+        <p class="chat-page__error" role="alert">{{ session.error() }}</p>
+      }
       <app-thread-list-panel
         class="chat-page__thread-manager"
         [activeThreadId]="session.thread()?.id ?? null"

@@ -107,6 +107,18 @@ describe('ChatStreamingService', () => {
     });
   });
 
+  it('still shows queued text at once on a tab switch after the chat page was left and reopened', () => {
+    service.configure({ intervalMs: 10000 });
+    service.destroy();
+    service.configure({ intervalMs: 10000 });
+    const message = { id: 'm', chat_id: 'chat1', message: '', origin: 'Assistant', sent_at: '' } as ChatMessage;
+    service.appendServerChunks(message.id, ['queued update'], { animate: true });
+
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(service.getDisplayMessage(message)).toBe('queued update');
+  });
+
   describe('stopStreaming', () => {
     it('should set full text when stopped', () => {
       const message: ChatMessage = {
