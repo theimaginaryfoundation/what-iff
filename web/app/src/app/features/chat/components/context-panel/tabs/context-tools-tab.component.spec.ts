@@ -265,6 +265,45 @@ describe('ContextToolsTabComponent', () => {
       const second = chatService.patchChat.mock.calls[1][1] as { disabled_tools: string[] };
       expect([...second.disabled_tools].sort()).toEqual(['update_scratchpad', 'web_search']);
     });
+
+    it('hands the saved chat to the session, and clears the error of an earlier save', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      chatService.patchChat.mockReturnValueOnce(throwError(() => new Error('offline')));
+      await fixture.componentInstance.toggleTool('web_search', false);
+      expect(fixture.componentInstance.error()).toBe('offline');
+
+      await fixture.componentInstance.toggleTool('web_search', false);
+      expect(TestBed.inject(ContextPanelService).threadUpdate()?.disabled_tools).toEqual(['web_search']);
+      expect(fixture.componentInstance.error()).toBeNull();
+    });
+
+    it('still sends a change that was waiting when the person moved to another thread', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      const first = new Subject<unknown>();
+      chatService.patchChat.mockReturnValueOnce(first);
+      const saved = fixture.componentInstance.toggleTool('update_scratchpad', false);
+      await new Promise(resolve => setTimeout(resolve));
+      const waiting = fixture.componentInstance.toggleTool('web_search', false);
+
+      fixture.componentRef.setInput('chat', {
+        id: 'chat-2',
+        user_id: 'u',
+        name: 'Other',
+        disabled_tools: [],
+        created_at: '',
+        updated_at: '',
+      });
+      fixture.detectChanges();
+      first.next({ id: 'chat-1', disabled_tools: ['update_scratchpad'] });
+      first.complete();
+      await saved;
+      await waiting;
+
+      expect(chatService.patchChat).toHaveBeenCalledTimes(2);
+      expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { disabled_tools: ['update_scratchpad', 'web_search'] });
+      expect(fixture.componentInstance.isToolEnabled('web_search')).toBe(true);
+      expect(TestBed.inject(ContextPanelService).threadUpdate()).toBeNull();
+    });
   });
 
   it('asks for the tools of the thread it shows', () => {

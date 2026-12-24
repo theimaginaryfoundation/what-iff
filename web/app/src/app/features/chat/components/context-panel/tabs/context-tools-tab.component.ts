@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnChanges, SimpleChanges, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnChanges, SimpleChanges, computed, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
@@ -563,6 +563,8 @@ export class ContextToolsTabComponent implements OnChanges {
   private readonly chatService = inject(ChatService);
   private readonly contextPanel = inject(ContextPanelService);
   private readonly router = inject(Router);
+  /** A save can finish after the tab closed, when another thread may be on screen. */
+  private destroyed = false;
 
   readonly toolsLoading = signal(false);
   readonly mcpLoading = signal(false);
@@ -593,8 +595,11 @@ export class ContextToolsTabComponent implements OnChanges {
   });
   /** Sections the person opened. All start closed; while searching every section with a match is open. */
   readonly expandedGroups = signal<ReadonlySet<string>>(loadExpandedGroups());
-  /** The disabled tools the person set while a save is pending; null once the chat from the server is current. */
-  private readonly pendingDisabled = signal<ReadonlySet<string> | null>(null);
+  /**
+   * The disabled tools the person set, per thread, until the server has them. Kept per thread so a
+   * change still waiting behind another save is not lost when the person moves to another thread.
+   */
+  private readonly pendingDisabled = signal<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   /** Tool saves run in order on this chain. */
   private toolSaves: Promise<void> = Promise.resolve();
   readonly visibleSkills = computed(() =>
@@ -621,6 +626,10 @@ export class ContextToolsTabComponent implements OnChanges {
     this.searchText.set('');
   }
 
+  constructor() {
+    inject(DestroyRef).onDestroy(() => (this.destroyed = true));
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
     const chatChange = changes['chat'];
     if (!chatChange) {
@@ -629,7 +638,6 @@ export class ContextToolsTabComponent implements OnChanges {
     const prevId = chatChange.previousValue?.id;
     const nextId = chatChange.currentValue?.id;
     if (prevId !== nextId) {
-      this.pendingDisabled.set(null);
       void this.loadForChat();
     }
   }
@@ -669,7 +677,17 @@ export class ContextToolsTabComponent implements OnChanges {
 
   /** The thread's disabled tools as the person last set them: the pending set while a save is under way. */
   private disabledTools(): ReadonlySet<string> {
-    return this.pendingDisabled() ?? new Set(this.chat()?.disabled_tools ?? []);
+    const chat = this.chat();
+    return (chat && this.pendingDisabled().get(chat.id)) ?? new Set(chat?.disabled_tools ?? []);
+  }
+
+  private setPendingDisabled(chatId: string, disabled: ReadonlySet<string> | null): void {
+    this.pendingDisabled.update(current => {
+      const next = new Map(current);
+      if (disabled) next.set(chatId, disabled);
+      else next.delete(chatId);
+      return next;
+    });
   }
 
   toggleTool(toolName: string, enabled: boolean): Promise<void> {
@@ -692,24 +710,26 @@ export class ContextToolsTabComponent implements OnChanges {
         disabled.add(name);
       }
     }
-    this.pendingDisabled.set(disabled);
+    this.setPendingDisabled(chat.id, disabled);
     this.toolSaves = this.toolSaves.then(() => this.saveDisabledTools(chat.id));
     return this.toolSaves;
   }
 
   private async saveDisabledTools(chatId: string): Promise<void> {
-    const wanted = this.pendingDisabled();
-    // Nothing left to send: an earlier save already sent this set, failed, or the thread changed.
-    if (!wanted || this.chat()?.id !== chatId) return;
+    const wanted = this.pendingDisabled().get(chatId);
+    // Nothing left to send: an earlier save already sent this set, or failed.
+    if (!wanted) return;
     try {
       const updated = await firstValueFrom(this.chatService.patchChat(chatId, { disabled_tools: [...wanted] }));
-      if (this.chat()?.id !== chatId) return;
-      this.contextPanel.setActiveChat(updated);
-      if (this.pendingDisabled() === wanted) this.pendingDisabled.set(null);
+      if (this.isShown(chatId)) {
+        // The session owns the chat: without this its older copy would come back and undo the change.
+        this.contextPanel.publishThreadUpdate(updated);
+        this.error.set(null);
+      }
+      if (this.pendingDisabled().get(chatId) === wanted) this.setPendingDisabled(chatId, null);
     } catch (error) {
-      if (this.chat()?.id !== chatId) return;
-      this.pendingDisabled.set(null);
-      this.error.set(apiErrorMessage(error, 'Failed to update tool settings'));
+      this.setPendingDisabled(chatId, null);
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to update tool settings'));
     }
   }
 
@@ -767,7 +787,7 @@ export class ContextToolsTabComponent implements OnChanges {
 
   /** Whether the thread is still the one shown; an answer for one the person has left is dropped. */
   private isShown(chatId: string | undefined): boolean {
-    return this.chat()?.id === chatId;
+    return !this.destroyed && this.chat()?.id === chatId;
   }
 
   private async loadSkills(chatId: string | undefined): Promise<void> {
