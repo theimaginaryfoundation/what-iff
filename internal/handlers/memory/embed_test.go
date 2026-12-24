@@ -104,6 +104,10 @@ func (f *fakeMemoryStore) UpdateMemory(_ context.Context, _ uuid.UUID, memoryID 
 	return &cp, nil
 }
 
+func (f *fakeMemoryStore) UpdateMemoryPin(context.Context, uuid.UUID, uuid.UUID, *uuid.UUID) (*models.Memory, error) {
+	return nil, errors.New("unused")
+}
+
 func (f *fakeMemoryStore) PatchMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchPatchMemoryInput) (*models.BatchPatchMemoryResult, error) {
 	out := make([]*models.Memory, 0, len(input.IDs))
 	for _, id := range input.IDs {

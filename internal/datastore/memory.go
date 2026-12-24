@@ -353,25 +353,25 @@ func validateLevelInput(input models.CreateMemoryInput) error {
 	switch input.Level {
 	case models.MemoryLevelGlobal:
 		if input.PinnedPersonalityID != nil && *input.PinnedPersonalityID != uuid.Nil {
-			return fmt.Errorf("global memory cannot include pinned_personality_id")
+			return fmt.Errorf("%w: global memory cannot include pinned_personality_id", ErrInvalidRequestBody)
 		}
 	case models.MemoryLevelPersonality:
 		if input.PinnedPersonalityID == nil || *input.PinnedPersonalityID == uuid.Nil {
-			return fmt.Errorf("personality memory requires pinned_personality_id")
+			return fmt.Errorf("%w: personality memory requires pinned_personality_id", ErrInvalidRequestBody)
 		}
 	case models.MemoryLevelThread:
 		if input.ChatID == nil || *input.ChatID == uuid.Nil {
-			return fmt.Errorf("thread memory requires chat_id")
+			return fmt.Errorf("%w: thread memory requires chat_id", ErrInvalidRequestBody)
 		}
 		if input.PinnedPersonalityID != nil && *input.PinnedPersonalityID != uuid.Nil {
-			return fmt.Errorf("thread memory cannot include pinned_personality_id")
+			return fmt.Errorf("%w: thread memory cannot include pinned_personality_id", ErrInvalidRequestBody)
 		}
 	case models.MemoryLevelSummary:
 		if input.ChatID == nil || *input.ChatID == uuid.Nil {
-			return fmt.Errorf("summary memory requires chat_id")
+			return fmt.Errorf("%w: summary memory requires chat_id", ErrInvalidRequestBody)
 		}
 		if input.PinnedPersonalityID != nil && *input.PinnedPersonalityID != uuid.Nil {
-			return fmt.Errorf("summary memory cannot include pinned_personality_id")
+			return fmt.Errorf("%w: summary memory cannot include pinned_personality_id", ErrInvalidRequestBody)
 		}
 	default:
 		return fmt.Errorf("%w: invalid memory level: %s", ErrInvalidRequestBody, input.Level)
@@ -1477,7 +1477,7 @@ func (d *Datastore) UpdateMemoryPin(ctx context.Context, userID, memoryID uuid.U
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
-		return nil, fmt.Errorf("%s", i18n.T2("memory.pin_scope_invalid", "MemoryID", memoryID.String(), "Scope", string(entMemory.Scope)))
+		return nil, fmt.Errorf("%w: only a global or personality memory can be pinned", ErrInvalidRequestBody)
 	}
 
 	// If pinnedPersonalityID is provided, verify it belongs to the user
@@ -1504,7 +1504,7 @@ func (d *Datastore) UpdateMemoryPin(ctx context.Context, userID, memoryID uuid.U
 			if rerr := tx.Rollback(); rerr != nil {
 				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 			}
-			return nil, fmt.Errorf("%s", i18n.T2("memory.personality_not_found_or_unauthorized", "PersonalityID", pinnedPersonalityID.String(), "UserID", userID.String()))
+			return nil, ErrPersonalityNotFound
 		}
 	}
 
