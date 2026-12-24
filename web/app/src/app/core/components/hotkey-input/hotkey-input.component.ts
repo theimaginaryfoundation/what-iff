@@ -168,6 +168,10 @@ export class HotkeyInputComponent implements ControlValueAccessor, OnDestroy {
   clearHotkeys(): void {
     if (this.disabled) return;
     this.setValue('');
+    // The clear button goes away with the keys, and its focus would fall back to the page. This comes
+    // before the message, which the field clears when it takes focus.
+    const field = this.hotkeyInput.nativeElement;
+    if (field.contains(document.activeElement)) field.focus();
     this.showMessage('success', 'Hotkeys cleared');
   }
 

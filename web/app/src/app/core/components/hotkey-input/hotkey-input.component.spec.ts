@@ -119,6 +119,13 @@ describe('HotkeyInputComponent', () => {
       expect(press(clearButton(), 'Enter', { code: 'Enter' })).toBe(true);
       expect(press(clearButton(), ' ', { code: 'Space' })).toBe(true);
       expect(component.parsedHotkeys()).toEqual(['ctrl', 'keyg']);
+
+      clearButton().focus();
+      clearButton().click();
+      fixture.detectChanges();
+      expect(component.parsedHotkeys()).toEqual([]);
+      expect(document.activeElement).toBe(field());
+      expect(fixture.nativeElement.querySelector('[role="status"]')?.textContent).toContain('Hotkeys cleared');
     });
   });
 });
