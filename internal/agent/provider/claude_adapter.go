@@ -63,9 +63,17 @@ func ClaudeFunctionTool(name, description string, properties map[string]interfac
 	}
 }
 
+// sanitizeClaudeSchemaProperties cleans the schema of each property. Its own keys are the names of
+// parameters, which may be called what an unsupported keyword is called ("default").
 func sanitizeClaudeSchemaProperties(properties map[string]interface{}) map[string]interface{} {
-	sanitized, _ := sanitizeClaudeSchemaValue(properties).(map[string]interface{})
-	return sanitized
+	if properties == nil {
+		return nil
+	}
+	out := make(map[string]interface{}, len(properties))
+	for name, schema := range properties {
+		out[name] = sanitizeClaudeSchemaValue(schema)
+	}
+	return out
 }
 
 func sanitizeClaudeSchemaValue(v interface{}) interface{} {
@@ -74,6 +82,10 @@ func sanitizeClaudeSchemaValue(v interface{}) interface{} {
 		out := make(map[string]interface{}, len(val))
 		for k, inner := range val {
 			if _, unsupported := claudeUnsupportedSchemaKeys[k]; unsupported {
+				continue
+			}
+			if nested, ok := inner.(map[string]interface{}); ok && k == "properties" {
+				out[k] = sanitizeClaudeSchemaProperties(nested)
 				continue
 			}
 			out[k] = sanitizeClaudeSchemaValue(inner)

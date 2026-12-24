@@ -165,7 +165,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   `BuildClaudeParams` delegates to **`BuildClaudeParamsWithMaxTokens`**, which treats `<= 0` as `DefaultMaxContentLength`.
   This matches `OpenAIResponseParamsOptions.MaxOutputTokens` on the Responses path.
   A response truncated at the cap is otherwise indistinguishable from a complete one — `GenerateResponse.StopReason` (`max_tokens`) is the only signal.
-- **Tool JSON:** `ClaudeFunctionTool` strips unsupported JSON-schema features so shared function specs work on Anthropic; provider tests use local schema fixtures to avoid importing the agent tool catalog.
+- **Tool JSON:** `ClaudeFunctionTool` strips unsupported JSON-schema keywords (never a parameter that has a keyword's name) so shared function specs work on Anthropic; provider tests use local schema fixtures to avoid importing the agent tool catalog.
 - **Claude input-token totals include cached tokens:** Anthropic's `Usage.InputTokens` is the **uncached** portion only; the cached prompt prefix is reported separately in `CacheReadInputTokens` / `CacheCreationInputTokens`.
   `claudeTotalInputTokens` / `claudeBetaTotalInputTokens` sum all three so `GenerateResponse.InputTokens` and the recorded usage metrics (`genAICall.recordUsage`) match the true prompt size (OpenAI already reports a single combined `InputTokens`).
   Skipping this under-reports cached chats by the whole prefix (was ~3k constant) and starves the checkpoint token heuristics.

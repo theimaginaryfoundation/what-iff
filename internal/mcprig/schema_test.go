@@ -91,6 +91,30 @@ func TestSchemaWithSharedDefinitions(t *testing.T) {
 	}
 }
 
+// A parameter may be called what a schema keyword is called.
+func TestParametersNamedLikeSchemaKeywords(t *testing.T) {
+	t.Parallel()
+	for _, v := range vendors {
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, v)
+			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "set_alert", InputSchema: args(map[string]any{
+				"maximum": map[string]any{"type": "integer", "maximum": 100}, "default": text("Fallback"),
+			}, "maximum")})
+			tracker := r.connect(srv, nil)
+
+			tn := r.say("alert me", tracker.loads("set_alert"),
+				calls(tracker.tool("set_alert"), map[string]any{"maximum": 5, "default": "none"}), says("Set."))
+
+			offered, _ := tn.rounds[1].tool(tracker.tool("set_alert"))
+			properties := object(offered.Schema["properties"])
+			assert.Contains(t, properties, "maximum")
+			assert.Contains(t, properties, "default")
+			assert.Len(t, srv.Calls("set_alert"), 1)
+		})
+	}
+}
+
 // MCP allows longer tool names than some model APIs, and names that differ only in letters the
 // model APIs do not take. One such tool must not fail every message in the chat.
 func TestToolNamesTheModelAPIsDoNotTake(t *testing.T) {
