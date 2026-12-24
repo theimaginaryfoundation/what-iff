@@ -198,6 +198,39 @@ describe('ChatSessionService', () => {
     expect(service.draft()).toBe('saved draft');
   });
 
+  describe('leaving a thread before the draft autosave runs', () => {
+    beforeEach(() => {
+      service.setActive('chat-1');
+      draftService.saveDraft.mockClear();
+      draftService.clearDraft.mockClear();
+      service.draft.set('half a thought');
+      TestBed.tick();
+    });
+
+    it.each([
+      ['switching threads', () => service.setActive('chat-2')],
+      ['closing the thread', () => service.clearActive()],
+      ['leaving the page', () => service.ngOnDestroy()],
+    ])('keeps the text when %s', (_how, leave) => {
+      leave();
+      expect(draftService.saveDraft.mock.calls).toEqual([['chat-1', 'half a thought']]);
+    });
+
+    it('does not bring a sent message back as a draft', async () => {
+      await service.sendMessage('half a thought');
+      service.setActive('chat-2');
+      expect(draftService.saveDraft).not.toHaveBeenCalled();
+      expect(draftService.clearDraft).toHaveBeenCalledWith('chat-1');
+    });
+  });
+
+  it('leaves the stored draft alone when nothing was typed', () => {
+    draftService.getDraft.mockReturnValue({ chatId: 'chat-1', message: 'stored', timestamp: 1 });
+    service.setActive('chat-1');
+    service.setActive('chat-2');
+    expect(draftService.saveDraft).not.toHaveBeenCalled();
+  });
+
   it('refreshes the send gate when a chat job finishes', async () => {
     service.setActive('chat-1');
     await service.sendMessage('hello');

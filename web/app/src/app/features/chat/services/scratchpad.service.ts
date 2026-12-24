@@ -16,14 +16,22 @@ export class ScratchpadService {
   readonly value = signal('');
   readonly summary = signal('');
 
-  private activeChatId: string | null = null;
+  /**
+   * The chat being shown and whether its text has edits no save has picked up. Replaced when
+   * another chat is opened, so a save that finishes later can tell its chat is gone.
+   */
+  private opened: { readonly chatId: string | null; dirty: boolean } = { chatId: null, dirty: false };
   private canSave = false;
-  private dirty = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The last save still on its way to the server, or null. */
+  private inFlight: Promise<void> | null = null;
 
   async load(chatId: string | null, canSave: boolean): Promise<void> {
+    // Text typed inside the debounce belongs to the chat shown until now: save it before moving on.
     this.cancelPending();
-    this.activeChatId = chatId;
+    if (this.opened.dirty) void this.persist();
+    if (chatId !== this.opened.chatId) this.opened = { chatId, dirty: false };
+    const opened = this.opened;
     this.canSave = canSave;
     this.status.set('idle');
     this.error.set(null);
@@ -35,16 +43,21 @@ export class ScratchpadService {
 
     this.loading.set(true);
     try {
+      // The next chat can share this scratchpad (same personality), so read it after the save.
+      if (this.inFlight) await this.inFlight;
+      if (this.opened !== opened) return;
+      // The save failed: its error is showing and the text is only here, so keep it.
+      if (opened.dirty) return;
       const context = await firstValueFrom(this.chatService.getChatContext(chatId));
-      if (this.activeChatId !== chatId) return;
+      if (this.opened !== opened) return;
       this.value.set(context.active_scratchpad ?? '');
       this.summary.set(context.summary ?? '');
-      this.dirty = false;
+      opened.dirty = false;
     } catch (error) {
-      if (this.activeChatId !== chatId) return;
+      if (this.opened !== opened) return;
       this.error.set(apiErrorMessage(error, 'Failed to load scratchpad'));
     } finally {
-      if (this.activeChatId === chatId) {
+      if (this.opened === opened) {
         this.loading.set(false);
       }
     }
@@ -52,7 +65,7 @@ export class ScratchpadService {
 
   updateDraft(next: string): void {
     this.value.set(next);
-    this.dirty = true;
+    this.opened.dirty = true;
     this.status.set('idle');
     this.error.set(null);
     this.scheduleSave();
@@ -64,8 +77,8 @@ export class ScratchpadService {
    * clobber in-progress input.
    */
   async refresh(): Promise<void> {
-    if (!this.activeChatId || this.dirty || this.status() === 'saving') return;
-    await this.load(this.activeChatId, this.canSave);
+    if (!this.opened.chatId || this.opened.dirty || this.status() === 'saving') return;
+    await this.load(this.opened.chatId, this.canSave);
   }
 
   async saveNow(): Promise<void> {
@@ -85,19 +98,31 @@ export class ScratchpadService {
     }, SAVE_DEBOUNCE_MS);
   }
 
+  /** Saves the text as it is now. Saves go out one at a time, so an older one never lands last. */
   private async persist(): Promise<void> {
-    const chatId = this.activeChatId;
-    if (!chatId || !this.canSave) return;
+    const opened = this.opened;
+    if (!opened.chatId || !this.canSave) return;
 
+    const text = this.value();
+    // Cleared as the save starts, so typing during it marks the text dirty again.
+    opened.dirty = false;
     this.status.set('saving');
     this.error.set(null);
+    const save = this.sendSave(opened, opened.chatId, text, this.inFlight);
+    this.inFlight = save;
+    await save;
+    if (this.inFlight === save) this.inFlight = null;
+  }
+
+  private async sendSave(opened: { dirty: boolean }, chatId: string, text: string, previous: Promise<void> | null): Promise<void> {
+    if (previous) await previous;
     try {
-      await firstValueFrom(this.chatService.patchChatContext(chatId, { active_scratchpad: this.value() }));
-      if (this.activeChatId !== chatId) return;
-      this.dirty = false;
+      await firstValueFrom(this.chatService.patchChatContext(chatId, { active_scratchpad: text }));
+      if (this.opened !== opened || opened.dirty) return;
       this.status.set('saved');
     } catch (error) {
-      if (this.activeChatId !== chatId) return;
+      if (this.opened !== opened) return;
+      opened.dirty = true;
       this.status.set('error');
       this.error.set(apiErrorMessage(error, 'Failed to save scratchpad'));
     }

@@ -65,6 +65,8 @@ export class ChatSessionService implements OnDestroy {
   private lastCheckpointAt = '';
   private checkpointBaselineInitialized = false;
   private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The active thread's draft as last loaded or stored, to tell whether typing is still unsaved. */
+  private storedDraft = '';
   private readonly subscriptions = new Subscription();
   /**
    * Counts turns that fully ended on the active thread, post-processing included: a checkpoint
@@ -171,13 +173,7 @@ export class ChatSessionService implements OnDestroy {
       if (this.autosaveTimer) {
         clearTimeout(this.autosaveTimer);
       }
-      this.autosaveTimer = setTimeout(() => {
-        if (draft.trim()) {
-          this.draftService.saveDraft(chatId, draft);
-        } else {
-          this.draftService.clearDraft(chatId);
-        }
-      }, AUTOSAVE_DEBOUNCE_MS);
+      this.autosaveTimer = setTimeout(() => this.storeDraft(chatId, draft), AUTOSAVE_DEBOUNCE_MS);
     });
 
     effect(() => {
@@ -188,6 +184,7 @@ export class ChatSessionService implements OnDestroy {
 
   setActive(threadId: string): void {
     if (threadId === this.activeThreadId) return;
+    this.flushDraft();
 
     const requestedThreadId = threadId;
     this.turn.reset();
@@ -206,8 +203,8 @@ export class ChatSessionService implements OnDestroy {
     this.messageService.setCurrentChatId(threadId);
     this.messageService.clearMessages();
 
-    const draft = this.draftService.getDraft(threadId);
-    this.draft.set(draft?.message ?? '');
+    this.storedDraft = this.draftService.getDraft(threadId)?.message ?? '';
+    this.draft.set(this.storedDraft);
 
     this.subscriptions.add(
       this.chatService.getChat(threadId).subscribe({
@@ -427,7 +424,31 @@ export class ChatSessionService implements OnDestroy {
     });
   }
 
+  /** Stores the active thread's draft: what comes back when the thread is reopened. */
+  private storeDraft(threadId: string, draft: string): void {
+    this.storedDraft = draft;
+    if (draft.trim()) {
+      this.draftService.saveDraft(threadId, draft);
+    } else {
+      this.draftService.clearDraft(threadId);
+    }
+  }
+
+  /**
+   * Stores typing the autosave has not reached yet; call before leaving a thread. An unchanged
+   * draft is left alone, since another tab may have stored a newer one.
+   */
+  private flushDraft(): void {
+    if (this.autosaveTimer) {
+      clearTimeout(this.autosaveTimer);
+      this.autosaveTimer = null;
+    }
+    const draft = untracked(this.draft);
+    if (this.activeThreadId && draft !== this.storedDraft) this.storeDraft(this.activeThreadId, draft);
+  }
+
   clearActive(): void {
+    this.flushDraft();
     this.turn.reset();
     this.deferredSync = null;
     this.activeThreadId = null;
@@ -479,7 +500,7 @@ export class ChatSessionService implements OnDestroy {
 
     this.turn.beginSend();
     this.draft.set('');
-    this.draftService.clearDraft(chat.id);
+    this.storeDraft(chat.id, '');
 
     const ritualPayload = rituals.length ? [...rituals] : undefined;
 
@@ -571,7 +592,7 @@ export class ChatSessionService implements OnDestroy {
    */
   private async sendFollowUp(chatId: string, message: string, options: ChatSendMessageOptions): Promise<ChatSendMessageResult> {
     this.draft.set('');
-    this.draftService.clearDraft(chatId);
+    this.storeDraft(chatId, '');
     try {
       await firstValueFrom(
         this.messageService.sendMessage(chatId, {
@@ -903,9 +924,7 @@ export class ChatSessionService implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    if (this.autosaveTimer) {
-      clearTimeout(this.autosaveTimer);
-    }
+    this.flushDraft();
     this.turn.dispose();
     this.subscriptions.unsubscribe();
     this.streamingService.destroy();
