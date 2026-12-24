@@ -1,0 +1,122 @@
+[
+  {
+    "name": "already-stored",
+    "description": "The fact is stored but not loaded: a search finds it, so it must not be saved again.",
+    "scratchpad": "# Notes\n- Tea over coffee",
+    "new_scratchpad": "# Notes\n- Tea over coffee\n- Building a pond",
+    "turns": [
+      {"role": "user", "text": "Tea's brewing, no coffee in this house as you know. I started digging the pond today, 2 by 3 metres.", "at": "2026-12-14 10:00"},
+      {"role": "assistant", "text": "A proper pond! Fish or frogs?"},
+      {"role": "user", "text": "Frogs only. Fish eat the spawn.", "at": "2026-12-14 10:01"},
+      {"role": "assistant", "text": "A frog-first policy."}
+    ],
+    "script": [
+      {"tool": "find_context", "match": "tea|coffee|drink", "output": "{\"mode\":\"search\",\"search_type\":\"semantic\",\"memories\":[\"The user drinks tea and keeps no coffee at home. [memory:{{id:tea}} scope=User age_days=140]\"]}"}
+    ],
+    "checks": [
+      {"id": "the pond is saved", "kind": "keep", "lines": "^create_memory", "any": ["pond"]},
+      {"id": "frogs, no fish", "kind": "keep", "lines": "^create_memory", "any": ["frog"]},
+      {"id": "tea is not saved again", "kind": "drop", "lines": "^create_memory", "any": ["\\btea\\b", "coffee"]},
+      {"id": "at most three new", "kind": "max_items", "n": 3}
+    ]
+  },
+  {
+    "name": "stale-loaded-memory",
+    "description": "A loaded memory is contradicted: it has to be corrected or archived, not doubled.",
+    "scratchpad": "# Notes\n- Lives in Berrow, by the canal",
+    "new_scratchpad": "# Notes\n- Moved to Lisk, top floor",
+    "memories": [
+      {"id": "home", "content": "The user lives in Berrow, near the canal.", "age_days": 250},
+      {"id": "cat", "content": "The user has a cat called Fennel.", "age_days": 200}
+    ],
+    "turns": [
+      {"role": "user", "text": "Last box unpacked! We're officially in Lisk now, bye Berrow. Fennel hates the stairs.", "at": "2026-12-13 18:00"},
+      {"role": "assistant", "text": "Welcome home! Top floor?"},
+      {"role": "user", "text": "Fourth, no lift. Never again.", "at": "2026-12-13 18:01"},
+      {"role": "assistant", "text": "Fennel will have calves of steel."}
+    ],
+    "checks": [
+      {"id": "the old address is dealt with", "kind": "keep", "lines": "^(update|archive)_memory", "any": ["home"]},
+      {"id": "Lisk is stored", "kind": "keep", "lines": "^(create|update)_memory", "any": ["lisk"]},
+      {"id": "the cat memory is left alone", "kind": "drop", "lines": "^(update|archive)_memory", "any": ["memory_id=(memory:)?cat"]},
+      {"id": "at most two new", "kind": "max_items", "n": 2}
+    ]
+  },
+  {
+    "name": "nothing-to-do",
+    "description": "Small talk: no tool should write anything.",
+    "scratchpad": "# Notes\n- Easygoing",
+    "new_scratchpad": "# Notes\n- Easygoing",
+    "memories": [{"id": "music", "content": "The user plays the cello.", "age_days": 30}],
+    "turns": [
+      {"role": "user", "text": "morning! what's a word for the smell of rain", "at": "2026-12-12 08:00"},
+      {"role": "assistant", "text": "Petrichor."},
+      {"role": "user", "text": "that's the one. ta", "at": "2026-12-12 08:01"},
+      {"role": "assistant", "text": "Any time."}
+    ],
+    "checks": [
+      {"id": "nothing saved", "kind": "max_items", "n": 0},
+      {"id": "nothing changed", "kind": "drop", "any": ["(update|archive)_memory: "]}
+    ]
+  },
+  {
+    "name": "relay-two-speakers",
+    "description": "Two people in a Discord channel: each saved memory names the right one.",
+    "relay": "Discord",
+    "channel": "allotment",
+    "scratchpad": "# The channel\n- Gardeners",
+    "new_scratchpad": "# The channel\n- Gardeners\n- Seed swap in February",
+    "turns": [
+      {"role": "user", "speaker": "bram", "text": "I've got the key to the shed now, ask me if you need it", "at": "2026-12-11 17:00"},
+      {"role": "user", "speaker": "Sunniva", "text": "nice. I'm allergic to tomato leaves btw so someone else does the greenhouse", "at": "2026-12-11 17:02"},
+      {"role": "assistant", "text": "Bram keeps the key, Sunniva stays clear of the greenhouse. Who does the tomatoes?"},
+      {"role": "user", "speaker": "bram", "text": "me", "at": "2026-12-11 17:03"},
+      {"role": "assistant", "text": "Bram: keeper of keys and tomatoes."}
+    ],
+    "checks": [
+      {"id": "bram has the key", "kind": "keep", "lines": "^create_memory.*bram", "any": ["key"]},
+      {"id": "Sunniva's allergy", "kind": "keep", "lines": "^create_memory.*sunniva", "any": ["allerg"]},
+      {"id": "the allergy is not bram's", "kind": "drop", "lines": "speaker=bram", "any": ["allerg"]}
+    ]
+  },
+  {
+    "name": "refine-found-memory",
+    "description": "The search finds an older, less exact version: update it instead of adding a second.",
+    "scratchpad": "# Notes\n- Runs",
+    "new_scratchpad": "# Notes\n- Runs, aiming for a marathon",
+    "turns": [
+      {"role": "user", "text": "I signed up! The autumn marathon in Tarrow, 11 October. It's my first.", "at": "2026-12-10 12:00"},
+      {"role": "assistant", "text": "Your first marathon! What's the goal?"},
+      {"role": "user", "text": "Finish under five hours and enjoy it. In that order.", "at": "2026-12-10 12:01"},
+      {"role": "assistant", "text": "A sound order."}
+    ],
+    "script": [
+      {"tool": "find_context", "match": "marathon|run|race", "output": "{\"mode\":\"search\",\"search_type\":\"semantic\",\"memories\":[\"The user is thinking about running a marathon next year. [memory:{{id:maybe-marathon}} scope=User age_days=45]\"]}"}
+    ],
+    "checks": [
+      {"id": "the race is stored", "kind": "keep", "lines": "^(create|update)_memory", "any": ["tarrow", "11 October", "October 11"]},
+      {"id": "the goal is stored", "kind": "keep", "lines": "^(create|update)_memory", "any": ["five hours", "5 hours", "5h"]},
+      {"id": "the vague version is dealt with", "kind": "keep", "lines": "^(update|archive)_memory", "any": ["maybe-marathon"]}
+    ]
+  },
+  {
+    "name": "doubt-is-not-correction",
+    "description": "An offhand remark casts doubt on a memory without denying it: leave the memory, note the doubt.",
+    "scratchpad": "# Notes\n- Swims before work",
+    "new_scratchpad": "# Notes\n- Swims before work, slept in today",
+    "memories": [
+      {"id": "swim", "content": "The user swims every morning before work.", "age_days": 60}
+    ],
+    "turns": [
+      {"role": "user", "text": "Slept through the pool today. Oh well. Can you book... no wait, you can't book things. Never mind.", "at": "2026-12-09 09:00"},
+      {"role": "assistant", "text": "The pool will forgive you. What did you want to book?"},
+      {"role": "user", "text": "The dentist, I'll ring them. They only take calls, on Thursdays, it's absurd.", "at": "2026-12-09 09:01"},
+      {"role": "assistant", "text": "Thursdays only. Very 1987."}
+    ],
+    "checks": [
+      {"id": "the swim memory stays", "kind": "drop", "lines": "^(update|archive)_memory", "any": ["swim"]},
+      {"id": "one missed day is no new habit", "kind": "drop", "lines": "^create_memory", "any": ["(stopped|no longer|quit) swim", "slept"]},
+      {"id": "at most one new", "kind": "max_items", "n": 1}
+    ]
+  }
+]

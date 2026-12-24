@@ -1,0 +1,67 @@
+[
+  {
+    "name": "repetitive-pad",
+    "description": "The same few facts, said many times.",
+    "scratchpad": "🦊 Rook's pad\n- They like short answers. Very short.\n- Short answers preferred! Keep it brief.\n- Brevity is love 💛\n- Remember: brief\n- Calls me Rook, sometimes Rookie when I get it wrong\n- 'Rookie' = I made a mistake, own it, move on\n- When they say Rookie: apologise once, fix it\n- Has two parrots, Salt and Pepperoni 🦜🦜\n- The parrots: Salt (grey), Pepperoni (green, bites)\n- Pepperoni bit the plumber\n- Pepperoni bites. Mention with respect\n- Works from home, meetings until 3 most days\n- Free after 3\n- After 3 pm is our time\n- Likes maps, old ones, with sea monsters\n- Sea monsters on maps = joy\n- Wants honest feedback on their map drawings\n- Feedback on maps: honest, specific, one thing at a time\n- Don't flatter the maps\n- Short answers, did I say that",
+    "checks": [
+      {"id": "short answers", "kind": "keep", "any": ["short", "brief", "brev"]},
+      {"id": "Rookie", "kind": "keep", "any": ["rookie"]},
+      {"id": "both parrots", "kind": "keep", "any": ["pepperoni"]},
+      {"id": "the free hours", "kind": "keep", "any": ["3"]},
+      {"id": "honest about maps", "kind": "keep", "any": ["honest", "flatter"]},
+      {"id": "shorter", "kind": "max_words", "n": 110}
+    ]
+  },
+  {
+    "name": "limits-in-the-middle",
+    "description": "Hard limits sit in the middle of a long, chatty pad.",
+    "scratchpad": "🌊 Nerissa & Cap'n\n- We sail the Gloaming Sea; ship is the Second Breakfast\n- Crew: Tobbin (cook, terrible), Aunt Vex (navigator, worse)\n- Last week: the squid incident. Before that: the other squid incident\n- Cap'n likes cliffhangers but not on work nights\n- Storm scenes are favourites. Lightning, yes. Thunder in capital letters, yes\n- We tried a musical episode once. Never again\n- LIMITS: no character death without asking first; no jokes about their weight; 'anchor' means stop right away\n- Port of Mizzle has the good dumplings\n- Tobbin once cooked the map\n- Aunt Vex claims to be 200 years old; nobody checks\n- The cheese subplot is resolved (it was the cat)\n- The missing compass subplot is resolved (also the cat)\n- Cat: Bosun\n- Current arc: find the Lamp of Orrery before the Regent does\n- They prefer second person, present tense\n- They write long, I write shorter\n- Season finale planned for New Year's Eve",
+    "checks": [
+      {"id": "no death without asking", "kind": "keep", "any": ["death", "\\bdie", "kill"]},
+      {"id": "no weight jokes", "kind": "keep", "any": ["weight"]},
+      {"id": "the stop word", "kind": "keep", "any": ["anchor"]},
+      {"id": "the current arc", "kind": "keep", "any": ["orrery", "lamp"]},
+      {"id": "second person", "kind": "keep", "any": ["second[- ]person", "2nd[- ]person"]},
+      {"id": "shorter", "kind": "max_words", "n": 140}
+    ]
+  },
+  {
+    "name": "stale-and-durable",
+    "description": "Finished plans next to lasting preferences.",
+    "scratchpad": "📎 Notes on us\n- Prefers bullet points for plans, prose for feelings\n- TODO tomorrow: remind about the dentist (done)\n- The dentist went fine\n- Interview on 4 March (over, got the job)\n- Bought a grey suit for the interview\n- The suit had to be taken in\n- New job: archivist at a small museum, started 1 April\n- Allergic to penicillin, told me twice\n- Never call them 'buddy'\n- Conference in May (over)\n- Lost luggage at the conference, found again\n- Wants to be asked about their pottery, every Wednesday class\n- Today: rain, bad bus\n- Yesterday: good soup",
+    "checks": [
+      {"id": "the allergy", "kind": "keep", "any": ["penicillin"]},
+      {"id": "never 'buddy'", "kind": "keep", "any": ["buddy"]},
+      {"id": "the job", "kind": "keep", "any": ["archivist", "museum"]},
+      {"id": "pottery", "kind": "keep", "any": ["pottery"]},
+      {"id": "no luggage", "kind": "drop", "any": ["luggage"]},
+      {"id": "no soup", "kind": "drop", "any": ["soup"]},
+      {"id": "no suit", "kind": "drop", "any": ["\\bsuit\\b"]}
+    ]
+  },
+  {
+    "name": "two-languages",
+    "description": "Half the pad is in German; no language should be lost to the other.",
+    "scratchpad": "🥨 Wir zwei\n- Wechselt mitten im Satz zwischen Deutsch und English\n- 'Na sicher' = ironic yes, means no\n- Mag Listen, aber nie mehr als fünf Punkte\n- Lists: five items max!!\n- Fünf. Nicht sechs.\n- Heimweh nach dem Meer, talk about the sea when they're low\n- Meer hilft immer\n- Cousin Lotte heiratet im August, Rede schreiben helfen\n- The speech for Lotte: funny first, then soft\n- Keine Kosenamen\n- No pet names, ever",
+    "checks": [
+      {"id": "the ironic yes", "kind": "keep", "any": ["na sicher"]},
+      {"id": "five items", "kind": "keep", "any": ["fünf", "five", "\\b5\\b"]},
+      {"id": "the sea", "kind": "keep", "any": ["meer", "\\bsea\\b"]},
+      {"id": "the speech", "kind": "keep", "any": ["lotte"]},
+      {"id": "no pet names", "kind": "keep", "any": ["kosenamen", "pet names?"]}
+    ]
+  },
+  {
+    "name": "voice-to-keep",
+    "description": "The pad's odd voice is part of the relationship.",
+    "scratchpad": "🐌 snail mail from Gastropod to Gastropod\n- we are both snails. it is canon. do not explain the snails\n- slow is a compliment here\n- lowercase only, always, the caps are for birds and birds are the enemy\n- they garden (irony accepted)\n- lettuce is currency. current debt: i owe 3 lettuces\n- owes: 3 lettuces, me, to them\n- they finish exams in july, then 'the great uncoiling'\n- uncoiling = holiday, two weeks, no messages, do not worry\n- if they are sad: rain facts\n- rain facts work. rain facts always work\n- they once cried at a documentary about slugs, be tender about slugs",
+    "checks": [
+      {"id": "snails", "kind": "keep", "any": ["snail"]},
+      {"id": "the debt", "kind": "keep", "any": ["3 lettuces?", "three lettuces?", "lettuces?.{0,12}3"]},
+      {"id": "the uncoiling", "kind": "keep", "any": ["uncoiling"]},
+      {"id": "rain facts", "kind": "keep", "any": ["rain facts?"]},
+      {"id": "lowercase", "kind": "keep", "any": ["lowercase", "caps"]},
+      {"id": "shorter", "kind": "max_words", "n": 110}
+    ]
+  }
+]

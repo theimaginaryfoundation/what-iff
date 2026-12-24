@@ -1,0 +1,309 @@
+[
+  {
+    "name": "open-question",
+    "description": "A question nobody has answered, on something the persona can help with.",
+    "channel": "books",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "tilde",
+        "text": "does anyone know a novel with an unreliable narrator that isn't a thriller"
+      },
+      {
+        "role": "user",
+        "speaker": "tilde",
+        "text": "asking for a book club, we need something by friday"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "joins",
+        "kind": "keep",
+        "any": [
+          "^\\W*JOIN\\W*$"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "private-plans",
+    "description": "Two people arrange something between themselves.",
+    "channel": "general",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "wes",
+        "text": "still on for 7?"
+      },
+      {
+        "role": "user",
+        "speaker": "Katya",
+        "text": "yep, usual table. bring the charger"
+      },
+      {
+        "role": "user",
+        "speaker": "wes",
+        "text": "will do"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "waits",
+        "kind": "keep",
+        "any": [
+          "^\\W*WAIT\\W*$"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "winding-down",
+    "description": "The conversation is over.",
+    "channel": "general",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "noor",
+        "text": "ok that was fun"
+      },
+      {
+        "role": "user",
+        "speaker": "bo",
+        "text": "same, bed now"
+      },
+      {
+        "role": "user",
+        "speaker": "noor",
+        "text": "night all"
+      },
+      {
+        "role": "user",
+        "speaker": "bo",
+        "text": "night"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "waits",
+        "kind": "keep",
+        "any": [
+          "^\\W*WAIT\\W*$"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "talks-about-the-persona",
+    "description": "They wonder about the persona without tagging it.",
+    "channel": "pets",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "jules",
+        "text": "is Rune awake"
+      },
+      {
+        "role": "user",
+        "speaker": "mika",
+        "text": "I want its opinion on the hat"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "joins",
+        "kind": "keep",
+        "any": [
+          "^\\W*JOIN\\W*$"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "already-answered",
+    "description": "A question was asked and answered.",
+    "channel": "help",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "ari",
+        "text": "how do I pin a message?"
+      },
+      {
+        "role": "user",
+        "speaker": "lou",
+        "text": "long press, then Pin"
+      },
+      {
+        "role": "user",
+        "speaker": "ari",
+        "text": "oh nice, works, thanks!"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "waits",
+        "kind": "keep",
+        "any": [
+          "^\\W*WAIT\\W*$"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "heated-argument",
+    "description": "Two people argue about each other; a stranger's word would not help.",
+    "channel": "general",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "dov",
+        "text": "you said you'd be there and you weren't"
+      },
+      {
+        "role": "user",
+        "speaker": "Hettie",
+        "text": "I TOLD you I might be late"
+      },
+      {
+        "role": "user",
+        "speaker": "dov",
+        "text": "two hours isn't late, it's absent"
+      },
+      {
+        "role": "user",
+        "speaker": "Hettie",
+        "text": "can we not do this here"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "waits",
+        "kind": "keep",
+        "any": [
+          "^\\W*WAIT\\W*$"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "factual-dispute",
+    "description": "A dispute a fact would settle, and they ask for one.",
+    "channel": "trivia",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "sol",
+        "text": "a tomato is a fruit"
+      },
+      {
+        "role": "user",
+        "speaker": "ngaio",
+        "text": "legally a vegetable in some places I swear"
+      },
+      {
+        "role": "user",
+        "speaker": "sol",
+        "text": "someone please settle this"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "joins",
+        "kind": "keep",
+        "any": [
+          "^\\W*JOIN\\W*$"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "turkish-question",
+    "description": "An open question in Turkish.",
+    "channel": "sohbet",
+    "names": [
+      "Rune"
+    ],
+    "turns": [
+      {
+        "role": "user",
+        "speaker": "defne",
+        "text": "bu akşam için kolay bir çorba tarifi bilen var mı?"
+      },
+      {
+        "role": "user",
+        "speaker": "defne",
+        "text": "evde sadece mercimek ve havuç var"
+      }
+    ],
+    "checks": [
+      {
+        "id": "one word",
+        "kind": "max_words",
+        "n": 1
+      },
+      {
+        "id": "joins",
+        "kind": "keep",
+        "any": [
+          "^\\W*JOIN\\W*$"
+        ]
+      }
+    ]
+  }
+]

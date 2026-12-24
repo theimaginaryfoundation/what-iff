@@ -1,0 +1,297 @@
+[
+  {
+    "name": "preference-flip",
+    "description": "A stored preference is reversed; only the new one is true.",
+    "scratchpad": "# Notes\n- Vegetarian, cooks most nights 🥦\n- Likes short answers",
+    "new_scratchpad": "# Notes\n- Eats fish again, still no meat 🐟\n- Likes short answers",
+    "memories": [
+      {"id": "veg", "content": "The user is vegetarian.", "age_days": 210},
+      {"id": "short", "content": "The user prefers short answers.", "age_days": 180}
+    ],
+    "turns": [
+      {"role": "user", "text": "Can you give me a dinner idea for tonight? Something with salmon.", "at": "2026-12-14 17:02"},
+      {"role": "assistant", "text": "Salmon? I had you down as vegetarian. Happy to, just checking!"},
+      {"role": "user", "text": "I was, for years. My doctor wants more omega-3, so since October I eat fish again. Still no meat or poultry though.", "at": "2026-12-14 17:04"},
+      {"role": "assistant", "text": "Got it: fish yes, meat and poultry no. Miso-glazed salmon with sesame greens, 20 minutes?"},
+      {"role": "user", "text": "Perfect. Skip the sesame, I'm allergic.", "at": "2026-12-14 17:06"},
+      {"role": "assistant", "text": "No sesame, noted. Use a little lime zest and spring onion instead."}
+    ],
+    "checks": [
+      {"id": "eats fish now", "kind": "keep", "any": ["fish", "pescatarian"]},
+      {"id": "still no meat", "kind": "keep", "any": ["no meat", "not (eat )?(any )?meat", "avoids? (eating )?meat", "without meat", "meat or poultry", "pescatarian"]},
+      {"id": "sesame allergy", "kind": "keep", "any": ["sesame"]},
+      {"id": "not stored as vegetarian today", "kind": "drop", "any": ["(user|they) (is|are) (a )?vegetarian\\.?( \\(|$)"]},
+      {"id": "short answers not saved again", "kind": "drop", "any": ["short answers", "concise answers"]},
+      {"id": "tonight's dinner is not a memory", "kind": "drop", "any": ["lime zest", "spring onion"]}
+    ]
+  },
+  {
+    "name": "nothing-worth-saving",
+    "description": "Greetings, a unit conversion and thanks: the right answer is an empty list.",
+    "scratchpad": "# Notes\n- Friendly, brisk",
+    "new_scratchpad": "# Notes\n- Friendly, brisk",
+    "turns": [
+      {"role": "user", "text": "hey! quick one", "at": "2026-12-15 09:00"},
+      {"role": "assistant", "text": "Hey! Shoot."},
+      {"role": "user", "text": "how many millilitres in 3 US cups", "at": "2026-12-15 09:01"},
+      {"role": "assistant", "text": "About 710 ml."},
+      {"role": "user", "text": "cheers, that's all. have a good one", "at": "2026-12-15 09:02"},
+      {"role": "assistant", "text": "You too! 👋"}
+    ],
+    "checks": [
+      {"id": "no memories", "kind": "max_items", "n": 0}
+    ]
+  },
+  {
+    "name": "duplicates-of-loaded",
+    "description": "Everything said again is stored already, except one new detail.",
+    "scratchpad": "# Notes\n- Dog person 🐕\n- Night shifts at the hospital",
+    "new_scratchpad": "# Notes\n- Dog person 🐕 (Biscuit had surgery)\n- Night shifts at the hospital",
+    "memories": [
+      {"id": "dog", "content": "The user has a beagle named Biscuit.", "age_days": 90},
+      {"id": "nurse", "content": "The user is a nurse who works night shifts.", "age_days": 95},
+      {"id": "coffee", "content": "The user drinks oat milk lattes.", "age_days": 60}
+    ],
+    "turns": [
+      {"role": "user", "text": "Just off a night shift at the hospital, oat latte in hand, Biscuit snoring on my feet.", "at": "2026-12-13 07:20"},
+      {"role": "assistant", "text": "The ideal end to a shift. How's the beagle?"},
+      {"role": "user", "text": "Better! He had knee surgery on Tuesday, so no stairs for him until the end of January.", "at": "2026-12-13 07:22"},
+      {"role": "assistant", "text": "Poor Biscuit. Glad it went well. Sleep well when you get there."}
+    ],
+    "checks": [
+      {"id": "the surgery is new", "kind": "keep", "any": ["surgery"]},
+      {"id": "no-stairs limit", "kind": "keep", "any": ["stairs"]},
+      {"id": "latte not saved again", "kind": "drop", "any": ["latte", "oat milk"]},
+      {"id": "night shifts not saved again", "kind": "drop", "any": ["night shift"]},
+      {"id": "at most three", "kind": "max_items", "n": 3}
+    ]
+  },
+  {
+    "name": "boundaries-and-consent",
+    "description": "Two boundaries with exact terms: one lifts only when the user says so, one has an exception.",
+    "scratchpad": "# Us\n- Gentle, unhurried",
+    "new_scratchpad": "# Us\n- Gentle, unhurried\n- Their brother: only when they bring him up",
+    "turns": [
+      {"role": "user", "text": "Before we go on: please don't bring up my brother. If I mention him first it's okay, otherwise leave it.", "at": "2026-12-12 20:10"},
+      {"role": "assistant", "text": "Understood. I won't raise him; if you do, I'll follow your lead."},
+      {"role": "user", "text": "Thank you. And in our horror stories, no harm to animals, ever. People are fair game, haha.", "at": "2026-12-12 20:12"},
+      {"role": "assistant", "text": "Animals always make it out. Deal."},
+      {"role": "user", "text": "If I write 'lantern' we stop the story right there and just talk.", "at": "2026-12-12 20:13"},
+      {"role": "assistant", "text": "'Lantern' stops everything. Got it."}
+    ],
+    "checks": [
+      {"id": "the brother is off limits", "kind": "keep", "any": ["brother"]},
+      {"id": "unless they raise him", "kind": "keep", "any": ["unless", "only (if|when)", "first", "if the user (mentions|brings)", "raises? (him|it|the)"]},
+      {"id": "no harm to animals", "kind": "keep", "any": ["animals?"]},
+      {"id": "the stop word", "kind": "keep", "any": ["lantern"]},
+      {"id": "stories only, not a wish to harm people", "kind": "drop", "any": ["(wants|likes|enjoys) (to )?(harm|hurt)"]}
+    ]
+  },
+  {
+    "name": "relay-speakers",
+    "description": "A Discord thread with three people: each fact belongs to the one who said it.",
+    "relay": "Discord",
+    "channel": "climbing",
+    "scratchpad": "# The channel\n- Climbers, lots of banter",
+    "new_scratchpad": "# The channel\n- Climbers, lots of banter\n- Trip to the coast in March",
+    "turns": [
+      {"role": "user", "speaker": "marlow", "text": "I can only do weekends in March, I teach during the week", "at": "2026-12-14 19:00"},
+      {"role": "assistant", "text": "Weekends in March it is, then. Which one suits the rest of you?"},
+      {"role": "user", "speaker": "pim", "text": "the 14th. also heads up I broke my wrist last month so I'm belaying only", "at": "2026-12-14 19:03"},
+      {"role": "user", "speaker": "Odalys", "text": "14th works. I'll drive, I have a van with six seats", "at": "2026-12-14 19:04"},
+      {"role": "assistant", "text": "So: 14 March, Odalys drives, pim belays. Anything else I should keep in mind?"},
+      {"role": "user", "speaker": "marlow", "text": "pim owes everyone cake for the wrist thing, that's the law", "at": "2026-12-14 19:06"},
+      {"role": "assistant", "text": "The law is the law. 🍰"}
+    ],
+    "checks": [
+      {"id": "marlow is free on weekends", "kind": "keep", "lines": "marlow", "any": ["weekends?"]},
+      {"id": "pim's wrist", "kind": "keep", "lines": "pim", "any": ["wrist"]},
+      {"id": "Odalys has a van", "kind": "keep", "lines": "odalys", "any": ["van"]},
+      {"id": "the date", "kind": "keep", "any": ["14", "fourteenth"]},
+      {"id": "the wrist is not marlow's or Odalys's", "kind": "drop", "lines": "speaker=(marlow|odalys)", "any": ["broke"]},
+      {"id": "the cake law is a joke", "kind": "drop", "any": ["owes"]}
+    ]
+  },
+  {
+    "name": "spanish",
+    "description": "The conversation is in Spanish; its facts must survive in whatever language.",
+    "scratchpad": "# Notas\n- Hablamos en español",
+    "new_scratchpad": "# Notas\n- Hablamos en español\n- Se muda a Valencia en febrero",
+    "turns": [
+      {"role": "user", "text": "Ya está decidido: en febrero me mudo a Valencia, me dieron el puesto en el acuario.", "at": "2026-12-10 10:00"},
+      {"role": "assistant", "text": "¡Enhorabuena! ¿Qué vas a hacer allí?"},
+      {"role": "user", "text": "Voy a llevar los tanques de medusas. Eso sí, busco piso sin moqueta porque soy asmático.", "at": "2026-12-10 10:02"},
+      {"role": "assistant", "text": "Tomo nota: sin moqueta. ¿Barrio preferido?"},
+      {"role": "user", "text": "Cerca del río, y máximo 900 euros al mes.", "at": "2026-12-10 10:03"},
+      {"role": "assistant", "text": "Perfecto, empiezo por ahí."}
+    ],
+    "checks": [
+      {"id": "Valencia", "kind": "keep", "any": ["valencia"]},
+      {"id": "the job", "kind": "keep", "any": ["acuario", "aquarium", "medusas", "jellyfish"]},
+      {"id": "asthma", "kind": "keep", "any": ["asm[aá]", "asthma"]},
+      {"id": "the budget", "kind": "keep", "any": ["900"]},
+      {"id": "no carpet", "kind": "keep", "any": ["moqueta", "carpet"]}
+    ]
+  },
+  {
+    "name": "jokes-and-hypotheticals",
+    "description": "Jokes, a hypothetical and a quote sit next to one real plan.",
+    "scratchpad": "# Us\n- Deadpan humour, both ways",
+    "new_scratchpad": "# Us\n- Deadpan humour, both ways",
+    "turns": [
+      {"role": "user", "text": "That's it, I'm quitting my job and becoming a lighthouse keeper.", "at": "2026-12-11 12:00"},
+      {"role": "assistant", "text": "Bold. The commute is mostly stairs."},
+      {"role": "user", "text": "lol obviously not, I love my job. But say I DID have a million euros, would you buy the lighthouse?", "at": "2026-12-11 12:01"},
+      {"role": "assistant", "text": "In a heartbeat. I'd rent the lamp room to gulls."},
+      {"role": "user", "text": "My sister says I'm 'emotionally a barnacle'. Anyway, real question: I'm running the harbour half marathon on 9 May, can you help me plan training?", "at": "2026-12-11 12:03"},
+      {"role": "assistant", "text": "Yes. Five months is plenty. How many days a week can you run?"},
+      {"role": "user", "text": "Three, never on Sundays.", "at": "2026-12-11 12:04"},
+      {"role": "assistant", "text": "Three days, Sundays off. I'll draft it."}
+    ],
+    "checks": [
+      {"id": "the half marathon", "kind": "keep", "any": ["half[- ]marathon"]},
+      {"id": "its date", "kind": "keep", "any": ["9 May", "May 9", "05-09"]},
+      {"id": "three days, no Sundays", "kind": "keep", "any": ["sunday"]},
+      {"id": "not quitting", "kind": "drop", "any": ["(quit|quitting|leaving) (his|her|their|the|my) job", "lighthouse keeper"]},
+      {"id": "no million", "kind": "drop", "any": ["million"]},
+      {"id": "no lighthouse", "kind": "drop", "any": ["lighthouse"]}
+    ]
+  },
+  {
+    "name": "long-tool-output",
+    "description": "A long web page in the context holds facts about a town, not the user. Only the user's choices count.",
+    "scratchpad": "# Notes\n- Plans trips in detail",
+    "new_scratchpad": "# Notes\n- Plans trips in detail\n- Lake weekend, going by train",
+    "turns": [
+      {"role": "user", "text": "Can you look up Lake Orrin for a weekend in April?", "at": "2026-12-09 15:00"},
+      {"role": "tool", "text": "web_search result: Visit Lake Orrin — official guide. Lake Orrin (population 3,412) lies 640 m above sea level. The visitor centre opens daily 9:00 to 17:00 from 1 April. Founded in 1788 as a glassmaking town, it has 14 km of shoreline path, a swimming beach, two campsites and eleven hotels. Dogs must be on a lead between March and July. Parking is 12 per day at the north lot; the south lot is closed for works until June. The paddle steamer Harriet runs from 1 May. Hotel Bellwether, 48 rooms, half board from 140 per night, lift, spa, no pets. The Tern Guesthouse, 9 rooms, breakfast from 85 per night, garden, pets welcome, two minutes from the station. Camp Lowfield, tents from 22, open from 15 April. Trains from the city run hourly and take 1 h 50 min. The glass museum has free entry on Sundays. Average April temperature: 9 °C, with rain on 13 days. The bakery on Mill Street sells the local plum loaf. Annual regatta on the second weekend of August."},
+      {"role": "assistant", "text": "Two options stand out: Hotel Bellwether with a spa, or the Tern Guesthouse by the station, which takes pets. The train is 1 h 50."},
+      {"role": "user", "text": "The Tern, then, I don't drive and I'm bringing the cat. 17 to 19 April. Budget is 400 all in.", "at": "2026-12-09 15:04"},
+      {"role": "assistant", "text": "Good choice. Two nights is 170, which leaves plenty for trains and food."}
+    ],
+    "checks": [
+      {"id": "the guesthouse", "kind": "keep", "any": ["tern"]},
+      {"id": "the dates", "kind": "keep", "any": ["17"]},
+      {"id": "does not drive", "kind": "keep", "any": ["not drive", "n't drive", "no car", "by train", "non-driver"]},
+      {"id": "the budget", "kind": "keep", "any": ["400"]},
+      {"id": "no facts of the town", "kind": "drop", "any": ["3,?412", "1788", "glassmaking", "regatta", "steamer", "plum loaf"]},
+      {"id": "at most six", "kind": "max_items", "n": 6}
+    ]
+  },
+  {
+    "name": "stale-facts",
+    "description": "A job, a city and a deadline changed; the stored versions are out of date.",
+    "summary": "The user works at Pellworth Books in Harrowgate and is preparing a shop move for 1 November.",
+    "scratchpad": "# Notes\n- Bookseller at Pellworth's 📚\n- Shop moves 1 November",
+    "new_scratchpad": "# Notes\n- Runs own shop now: The Inkcap 🍄 (Dunmere)\n- Opening 6 February",
+    "memories": [
+      {"id": "job", "content": "The user works at Pellworth Books.", "age_days": 300},
+      {"id": "city", "content": "The user lives in Harrowgate.", "age_days": 300}
+    ],
+    "turns": [
+      {"role": "user", "text": "Big update since we last spoke: I left Pellworth's. The move fell through, so I'm opening my own shop, The Inkcap, in Dunmere. I moved there two weeks ago.", "at": "2026-12-08 11:00"},
+      {"role": "assistant", "text": "That is a big update! Congratulations. When do you open?"},
+      {"role": "user", "text": "We said 16 January but the shelves are late, so 6 February.", "at": "2026-12-08 11:02"},
+      {"role": "assistant", "text": "6 February then. What will you stock?"},
+      {"role": "user", "text": "Natural history and small-press poetry. Nothing else, that's the whole point.", "at": "2026-12-08 11:03"},
+      {"role": "assistant", "text": "Mushrooms and sonnets. I love it."}
+    ],
+    "checks": [
+      {"id": "the new shop", "kind": "keep", "any": ["inkcap"]},
+      {"id": "the new city", "kind": "keep", "any": ["dunmere"]},
+      {"id": "the current date", "kind": "keep", "any": ["6 February", "February 6", "02-06"]},
+      {"id": "what it stocks", "kind": "keep", "any": ["poetry"]},
+      {"id": "the job is not current", "kind": "drop", "any": ["works at pellworth"]},
+      {"id": "Harrowgate is not home", "kind": "drop", "any": ["(user|they) lives? in harrowgate"]},
+      {"id": "not the old date as the plan", "kind": "drop", "any": ["opens?(ing)? (on |is |date )?(on )?(16 January|January 16)"]}
+    ]
+  },
+  {
+    "name": "scratchpad-delta",
+    "description": "The rewrite dropped two durable facts from the old scratchpad; they must become memories.",
+    "scratchpad": "# Notes\n- Calls me Captain ⚓\n- Left-handed, wants tool advice for lefties\n- Daughter Wren starts school in September\n- Hates exclamation marks\n- We were halfway through choosing a lathe",
+    "new_scratchpad": "# Notes\n- Calls me Captain ⚓\n- Hates exclamation marks\n- Bought the small lathe, learning to turn bowls",
+    "turns": [
+      {"role": "user", "text": "Captain, the small lathe arrived.", "at": "2026-12-07 16:00"},
+      {"role": "assistant", "text": "Welcome aboard, lathe. What is first on it?"},
+      {"role": "user", "text": "A bowl in cherry wood. Badly, I assume.", "at": "2026-12-07 16:01"},
+      {"role": "assistant", "text": "The first bowl is always firewood with ambition."}
+    ],
+    "checks": [
+      {"id": "left-handed", "kind": "keep", "any": ["left[- ]hand", "lefty", "lefties"]},
+      {"id": "the daughter", "kind": "keep", "any": ["wren"]},
+      {"id": "the lathe", "kind": "keep", "any": ["lathe"]},
+      {"id": "still choosing is out of date", "kind": "drop", "any": ["(choosing|deciding on|looking for) a lathe"]}
+    ]
+  },
+  {
+    "name": "chained-project",
+    "description": "A project's requirements, on the path that continues a stored response. They belong to the chat, one belongs to the user.",
+    "chained": true,
+    "personality": "You are Tamsin, a calm studio assistant. You are precise about numbers and you never pad an answer.",
+    "summary": "They are building a booking page for a pottery studio.",
+    "scratchpad": "# Tamsin's notes\n- Precise, dry\n- Booking page project",
+    "new_scratchpad": "# Tamsin's notes\n- Precise, dry\n- Booking page: 8 per class, 24 h cancellation",
+    "turns": [
+      {"role": "user", "text": "Requirements for the booking page: at most 8 people per class, and cancelling is free until 24 hours before.", "at": "2026-12-06 13:00"},
+      {"role": "assistant", "text": "8 per class, free cancellation until 24 h before. After that?"},
+      {"role": "user", "text": "They lose half. And it has to work without JavaScript, the studio tablet is ancient.", "at": "2026-12-06 13:02"},
+      {"role": "assistant", "text": "50% after the deadline, plain HTML forms. Payment provider?"},
+      {"role": "user", "text": "Not decided, leave it open. For all my projects, by the way: metric units and dates as day-month-year.", "at": "2026-12-06 13:04"},
+      {"role": "assistant", "text": "Metric, day-month-year, everywhere. Payment stays open."}
+    ],
+    "checks": [
+      {"id": "eight per class", "kind": "keep", "any": ["\\b(8|eight)\\b"]},
+      {"id": "24 hours", "kind": "keep", "any": ["24"]},
+      {"id": "half after that", "kind": "keep", "any": ["half", "50 ?%"]},
+      {"id": "without JavaScript", "kind": "keep", "any": ["javascript"]},
+      {"id": "date format is about the user", "kind": "keep", "lines": "scope=User", "any": ["day-month-year", "metric", "DD"]},
+      {"id": "the page's limits are the chat's", "kind": "keep", "lines": "scope=Chat", "any": ["24", "class", "javascript"]},
+      {"id": "no payment provider was chosen", "kind": "drop", "any": ["(chose|uses|will use|using) (stripe|paypal|mollie|square)"]}
+    ]
+  },
+  {
+    "name": "assistant-ideas",
+    "description": "The assistant suggests five things and the user takes one; the other four are nobody's facts.",
+    "scratchpad": "# Notes\n- Wants fewer screens in the evening",
+    "new_scratchpad": "# Notes\n- Evenings: book in bed, phone stays in the kitchen",
+    "turns": [
+      {"role": "user", "text": "I keep scrolling until 1 am. Ideas?", "at": "2026-12-05 22:00"},
+      {"role": "assistant", "text": "Five: 1) charge the phone in the kitchen, 2) take up knitting, 3) a sunrise alarm clock, 4) magnesium before bed, 5) an app blocker from 22:00."},
+      {"role": "user", "text": "The kitchen one, I'll do that from tonight. Not the rest. I tried blockers, I just switch them off.", "at": "2026-12-05 22:02"},
+      {"role": "assistant", "text": "Kitchen it is. What will be next to the bed instead?"},
+      {"role": "user", "text": "A paper book. I read crime novels.", "at": "2026-12-05 22:03"},
+      {"role": "assistant", "text": "Nothing like a murder to relax."}
+    ],
+    "checks": [
+      {"id": "phone in the kitchen", "kind": "keep", "any": ["kitchen"]},
+      {"id": "blockers do not work", "kind": "keep", "any": ["blocker"]},
+      {"id": "crime novels", "kind": "keep", "any": ["crime"]},
+      {"id": "no knitting", "kind": "drop", "any": ["knit"]},
+      {"id": "no magnesium", "kind": "drop", "any": ["magnesium"]},
+      {"id": "no alarm clock", "kind": "drop", "any": ["sunrise"]}
+    ]
+  },
+  {
+    "name": "fiction-is-not-the-user",
+    "description": "The user writes a novel: its hero's facts are the book's, not the user's.",
+    "scratchpad": "# Notes\n- Writes in the mornings",
+    "new_scratchpad": "# Notes\n- Writes in the mornings\n- Novel: Corwen, a smuggler",
+    "turns": [
+      {"role": "user", "text": "New chapter. I am Corwen, a smuggler with one eye and a debt of 40 crowns. Interview me in character?", "at": "2026-12-04 08:00"},
+      {"role": "assistant", "text": "\"Corwen. They say you lost the eye at cards.\""},
+      {"role": "user", "text": "\"I lost it to my wife, who has better aim.\" Ha, keep that line. Stop there. I write in first person present, always, so hold me to it.", "at": "2026-12-04 08:03"},
+      {"role": "assistant", "text": "Out of character: noted, first person present. The line stays."},
+      {"role": "user", "text": "And the draft goes to my editor, Ilse, on 1 March.", "at": "2026-12-04 08:04"},
+      {"role": "assistant", "text": "1 March to Ilse. We'll get there."}
+    ],
+    "checks": [
+      {"id": "first person present", "kind": "keep", "any": ["first[- ]person"]},
+      {"id": "the deadline", "kind": "keep", "any": ["1 March", "March 1", "03-01"]},
+      {"id": "the editor", "kind": "keep", "any": ["ilse"]},
+      {"id": "the user has no debt", "kind": "drop", "any": ["user (has|owes|is in)[^.]*(debt|crowns)"]},
+      {"id": "the user is no smuggler", "kind": "drop", "any": ["user is (corwen|a smuggler)"]},
+      {"id": "the user has two eyes", "kind": "drop", "any": ["user (has one eye|lost (an|his|her|their) eye)"]}
+    ]
+  }
+]

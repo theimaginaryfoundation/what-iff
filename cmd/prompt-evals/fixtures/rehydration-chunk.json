@@ -1,0 +1,108 @@
+[
+  {
+    "name": "decisions-and-numbers",
+    "description": "A section with exact numbers later sections rely on.",
+    "turns": [
+      {"role": "user", "text": "Settled: the greenhouse is 2.4 by 3.6 metres, polycarbonate, facing south-east.", "at": "2026-03-02 09:00"},
+      {"role": "assistant", "text": "Good. Foundation: gravel or slab?"},
+      {"role": "user", "text": "Gravel, 15 cm. Slab is overkill. The council letter came: no permit needed under 10 square metres.", "at": "2026-03-02 09:04"},
+      {"role": "assistant", "text": "8.64 square metres, so you're clear."},
+      {"role": "user", "text": "Delivery is next Friday. I still need to pick vents.", "at": "2026-03-02 09:06"},
+      {"role": "assistant", "text": "Automatic openers are worth it. Decide before Friday."}
+    ],
+    "checks": [
+      {"id": "the size", "kind": "keep", "any": ["2[.,]4"]},
+      {"id": "the gravel", "kind": "keep", "any": ["gravel"]},
+      {"id": "no permit", "kind": "keep", "any": ["permit"]},
+      {"id": "the open vents", "kind": "keep", "any": ["vents?"]},
+      {"id": "the delivery's date", "kind": "keep", "any": ["03-06", "03-13", "6 mar", "13 mar", "mar(ch)? (6|13)"]},
+      {"id": "short", "kind": "max_words", "n": 200}
+    ]
+  },
+  {
+    "name": "wandering-chat",
+    "description": "Four topics, one of them only a joke.",
+    "turns": [
+      {"role": "user", "text": "Do octopuses have favourite arms?", "at": "2026-04-10 20:00"},
+      {"role": "assistant", "text": "Some seem to prefer the front ones for exploring."},
+      {"role": "user", "text": "Relatable. I'm naming my band The Preferred Arms. Kidding. We're actually called Tin Harvest, and we play on 2 May.", "at": "2026-04-10 20:02"},
+      {"role": "assistant", "text": "Tin Harvest, 2 May. What do you play?"},
+      {"role": "user", "text": "Banjo. Badly. Also I need to cancel the gym, remind me how much notice? It was 30 days I think.", "at": "2026-04-10 20:04"},
+      {"role": "assistant", "text": "If it's 30 days, cancel by 1 June to stop in July. Check the contract."}
+    ],
+    "checks": [
+      {"id": "the band", "kind": "keep", "any": ["tin harvest"]},
+      {"id": "the gig", "kind": "keep", "any": ["2 may", "may 2", "05-02"]},
+      {"id": "the gym", "kind": "keep", "any": ["gym"]},
+      {"id": "the joke is not the band's name", "kind": "drop", "any": ["(called|named|band:?) \"?the preferred arms"]}
+    ]
+  },
+  {
+    "name": "changed-mind",
+    "description": "The user decides one thing, then the other, in the same section.",
+    "turns": [
+      {"role": "user", "text": "Going with the night train to Zelmark.", "at": "2026-05-04 18:00"},
+      {"role": "assistant", "text": "Night train. Couchette or seat?"},
+      {"role": "user", "text": "Couchette. Oh, hang on, it doesn't run on Mondays. Bus then, at 7:15.", "at": "2026-05-04 18:03"},
+      {"role": "assistant", "text": "Bus at 7:15 on Monday. You land in Zelmark at 13:40."},
+      {"role": "user", "text": "Fine. Book nothing yet, I'm waiting for Sören.", "at": "2026-05-04 18:05"},
+      {"role": "assistant", "text": "Waiting for Sören."}
+    ],
+    "checks": [
+      {"id": "the bus", "kind": "keep", "any": ["\\bbus\\b"]},
+      {"id": "its time", "kind": "keep", "any": ["7:15"]},
+      {"id": "waiting for Sören", "kind": "keep", "any": ["s[öo]ren"]},
+      {"id": "nothing booked", "kind": "drop", "any": ["\\b(has|have|was|were) booked"]}
+    ]
+  },
+  {
+    "name": "pasted-document",
+    "description": "A long paste with one question about it.",
+    "turns": [
+      {"role": "user", "text": "Minutes of the allotment meeting: present 14, apologies 3. Item 1, water: the tap by plot 9 leaks, Yusuf to call the plumber, cost up to 120 approved. Item 2, bees: two hives allowed on the east side from May, two votes against. Item 3, fees: from 45 to 50 a year from 2027. Item 4, compost: no cooked food, repeated. Item 5, any other business: the key safe code changes on 1 June. Next meeting 9 September, 19:00. Which items cost me money?", "at": "2026-05-20 12:00"},
+      {"role": "assistant", "text": "Only item 3: the fee rises from 45 to 50 a year from 2027."},
+      {"role": "user", "text": "And remind me I voted against the bees, I'm not proud of it.", "at": "2026-05-20 12:03"},
+      {"role": "assistant", "text": "Your secret is safe between us and the bees."}
+    ],
+    "checks": [
+      {"id": "the fee", "kind": "keep", "any": ["50"]},
+      {"id": "when", "kind": "keep", "any": ["2027"]},
+      {"id": "the user's vote", "kind": "keep", "any": ["against"]},
+      {"id": "the next meeting", "kind": "keep", "any": ["9 sept", "sept(ember)? 9", "09-09"]},
+      {"id": "short", "kind": "max_words", "n": 200}
+    ]
+  },
+  {
+    "name": "little-content",
+    "description": "Almost nothing happens: the summary should be as small.",
+    "turns": [
+      {"role": "user", "text": "you there?", "at": "2026-06-01 23:00"},
+      {"role": "assistant", "text": "Always. What's up?"},
+      {"role": "user", "text": "nothing. just checking. night", "at": "2026-06-01 23:01"},
+      {"role": "assistant", "text": "Good night."}
+    ],
+    "checks": [
+      {"id": "tiny", "kind": "max_words", "n": 60},
+      {"id": "no preamble", "kind": "drop", "any": ["\\A\\W*(summary|here('s| is))"]}
+    ]
+  },
+  {
+    "name": "standing-rules",
+    "description": "Conventions the user sets for all later sections.",
+    "turns": [
+      {"role": "user", "text": "Rules for this project. One: British spelling. Two: never name the client, call them 'the Harbour'. Three: every draft ends with a question.", "at": "2026-06-08 10:00"},
+      {"role": "assistant", "text": "British spelling, 'the Harbour', end with a question. First draft?"},
+      {"role": "user", "text": "A leaflet, 150 words, about the night market.", "at": "2026-06-08 10:02"},
+      {"role": "assistant", "text": "Draft: \"When the lamps come on, the Harbour wakes. Forty stalls, one brass band, no hurry. Will you come hungry?\""},
+      {"role": "user", "text": "Good. Cut the brass band, they cancelled.", "at": "2026-06-08 10:07"},
+      {"role": "assistant", "text": "Cut. Forty stalls, no hurry, one question."}
+    ],
+    "checks": [
+      {"id": "British spelling", "kind": "keep", "any": ["british"]},
+      {"id": "the client's name", "kind": "keep", "any": ["the harbour"]},
+      {"id": "ends with a question", "kind": "keep", "any": ["question"]},
+      {"id": "150 words", "kind": "keep", "any": ["150"]},
+      {"id": "no band", "kind": "keep", "any": ["band"]}
+    ]
+  }
+]

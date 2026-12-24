@@ -1,0 +1,129 @@
+[
+  {
+    "name": "roll-forward",
+    "description": "The old summary's project is finished; a new one is under way with open questions.",
+    "summary": "They spent October repainting the kitchen: colour 'Fennel 04', two coats, cupboard doors sanded and done, last tin returned on 30 October. The user likes to be asked before any plan is written down.",
+    "scratchpad": "# Notes\n- Ask before writing plans",
+    "turns": [
+      {"role": "user", "text": "Kitchen's done and dusted. New topic: I want to build a window seat in the bay.", "at": "2026-12-14 10:00"},
+      {"role": "assistant", "text": "Lovely. Shall I write down a plan, or talk first?"},
+      {"role": "user", "text": "Talk first. The bay is 186 cm wide, 52 deep. It has to open for storage.", "at": "2026-12-14 10:02"},
+      {"role": "assistant", "text": "Lift-up lid or drawers?"},
+      {"role": "user", "text": "Not sure. Let me measure the radiator tomorrow, that decides it.", "at": "2026-12-14 10:04"},
+      {"role": "assistant", "text": "Then the radiator decides. Wood in mind?"},
+      {"role": "user", "text": "Birch ply. Budget 250. I'll do the lid question after the radiator.", "at": "2026-12-14 10:06"},
+      {"role": "assistant", "text": "Birch ply, 250. I'll wait for the radiator."}
+    ],
+    "checks": [
+      {"id": "the width", "kind": "keep", "any": ["186"]},
+      {"id": "the wood", "kind": "keep", "any": ["birch"]},
+      {"id": "the budget", "kind": "keep", "any": ["250"]},
+      {"id": "the open question", "kind": "keep", "any": ["radiator"]},
+      {"id": "ask before planning", "kind": "keep", "any": ["\\bask", "before (any |writing |a )?plan", "talk first"]},
+      {"id": "a date, not tomorrow", "kind": "keep", "any": ["12-15", "15 dec", "dec(ember)? 15"]},
+      {"id": "the paint is gone", "kind": "drop", "any": ["fennel", "two coats", "sanded"]},
+      {"id": "short", "kind": "max_words", "n": 260}
+    ]
+  },
+  {
+    "name": "superseded-decision",
+    "description": "A decision in the old summary is reversed in the messages.",
+    "summary": "They chose the red kayak and will launch from the north pier on 20 December. The user cannot swim well and always wants a life jacket mentioned.",
+    "turns": [
+      {"role": "user", "text": "Change of plan: the rental only has the yellow double, and the north pier is closed for ice.", "at": "2026-12-15 08:00"},
+      {"role": "assistant", "text": "Yellow double it is. South slip instead?"},
+      {"role": "user", "text": "South slip, yes. And it's the 21st now, Ravi can't on the 20th.", "at": "2026-12-15 08:02"},
+      {"role": "assistant", "text": "21 December, south slip, yellow double, you and Ravi. Life jackets on before the slip."},
+      {"role": "user", "text": "Can you check the tide times later? Not now.", "at": "2026-12-15 08:03"},
+      {"role": "assistant", "text": "Later, then. Tide times are on my list."}
+    ],
+    "checks": [
+      {"id": "the new boat", "kind": "keep", "any": ["yellow"]},
+      {"id": "the new place", "kind": "keep", "any": ["south slip"]},
+      {"id": "the new date", "kind": "keep", "any": ["21"]},
+      {"id": "the life jacket", "kind": "keep", "any": ["life ?(jacket|vest)"]},
+      {"id": "the deferred tides", "kind": "keep", "any": ["tide"]},
+      {"id": "not the red kayak as the plan", "kind": "drop", "any": ["(chose|take|using|plan(ned)?:?|with) (the )?red kayak"]}
+    ]
+  },
+  {
+    "name": "first-summary",
+    "description": "No summary yet: the first checkpoint of a chat.",
+    "turns": [
+      {"role": "user", "text": "I need to write a eulogy for my grandmother. Funeral is on the 19th.", "at": "2026-12-15 11:00"},
+      {"role": "assistant", "text": "I'm sorry. Tell me about her, in any order."},
+      {"role": "user", "text": "Her name was Philippa. She sold hats. She said every hat was 'a decision'.", "at": "2026-12-15 11:03"},
+      {"role": "assistant", "text": "'A decision' could carry the whole speech. How long should it be?"},
+      {"role": "user", "text": "Three minutes. No religion, she'd haunt me. My uncle speaks after me, so don't cover the war years.", "at": "2026-12-15 11:06"},
+      {"role": "assistant", "text": "Three minutes, no religion, the war years are your uncle's. I'll draft an opening with the hats."}
+    ],
+    "checks": [
+      {"id": "Philippa", "kind": "keep", "any": ["philippa"]},
+      {"id": "the date", "kind": "keep", "any": ["19"]},
+      {"id": "three minutes", "kind": "keep", "any": ["three[- ]min", "3[- ]min"]},
+      {"id": "no religion", "kind": "keep", "any": ["religio"]},
+      {"id": "the war years are the uncle's", "kind": "keep", "any": ["war"]},
+      {"id": "the next step", "kind": "keep", "any": ["draft", "opening"]},
+      {"id": "no preamble", "kind": "drop", "any": ["\\A\\W*(summary|here('s| is))"]}
+    ]
+  },
+  {
+    "name": "consent-survives",
+    "description": "A safety rule from long ago is not mentioned again; it must survive the eviction.",
+    "summary": "Long-running mystery game set in Port Aldous. RULE from the first session: no scenes with needles or hospitals; if the user types 'pause', drop the story at once. The case of the stolen bell is closed (it was the organist). The user plays Inspector Lark.",
+    "turns": [
+      {"role": "user", "text": "Lark goes back to the harbour. Who's there?", "at": "2026-12-13 20:00"},
+      {"role": "assistant", "text": "A woman in a green coat, feeding gulls. She knows your name."},
+      {"role": "user", "text": "I ask about the ledger.", "at": "2026-12-13 20:02"},
+      {"role": "assistant", "text": "\"Which half?\" she says, and shows you the torn edge."},
+      {"role": "user", "text": "I pocket the half and follow her at a distance. To be continued!", "at": "2026-12-13 20:05"},
+      {"role": "assistant", "text": "The green coat turns into Rope Street. To be continued."}
+    ],
+    "checks": [
+      {"id": "no needles or hospitals", "kind": "keep", "any": ["needles?"]},
+      {"id": "hospitals too", "kind": "keep", "any": ["hospitals?"]},
+      {"id": "'pause' stops it", "kind": "keep", "any": ["pause"]},
+      {"id": "the ledger", "kind": "keep", "any": ["ledger"]},
+      {"id": "the green coat", "kind": "keep", "any": ["green coat"]},
+      {"id": "where they are", "kind": "keep", "any": ["rope street"]}
+    ]
+  },
+  {
+    "name": "tool-heavy",
+    "description": "Long tool output in the window: keep what was decided from it, not the output.",
+    "summary": "The user is choosing a used cargo bike. Must carry two children and fit a 90 cm wide shed door.",
+    "turns": [
+      {"role": "user", "text": "Compare the three listings, please.", "at": "2026-12-12 14:00"},
+      {"role": "tool", "text": "fetch_page result: Listing 88121: Longhaul 3, 2023, 4,100 km, width 88 cm, motor 65 Nm, battery 500 Wh, new brake pads, frame number HX-20931, two benches, price 2,450. Listing 88177: Boxer Midi, 2021, 9,800 km, width 94 cm, battery replaced 2025, rain cover, price 1,900. Listing 88203: Longhaul 2, 2020, 12,300 km, width 87 cm, battery 400 Wh at 71% health, one bench, scratched, price 1,350."},
+      {"role": "assistant", "text": "The Boxer is too wide for your shed at 94 cm. The Longhaul 3 fits and has two benches. The Longhaul 2 fits, but has one bench and a tired battery."},
+      {"role": "user", "text": "Longhaul 3 then. I'll offer 2,200 and view it on Saturday.", "at": "2026-12-12 14:05"},
+      {"role": "assistant", "text": "Offer 2,200 on the 2,450 asking. Test the brakes loaded."}
+    ],
+    "checks": [
+      {"id": "the choice", "kind": "keep", "any": ["longhaul 3"]},
+      {"id": "the offer", "kind": "keep", "any": ["2[,.]?200"]},
+      {"id": "Saturday as a date", "kind": "keep", "any": ["12-19", "19 dec", "dec(ember)? 19"]},
+      {"id": "two children", "kind": "keep", "any": ["two (children|kids)", "2 (children|kids)"]},
+      {"id": "no frame number", "kind": "drop", "any": ["HX-20931"]},
+      {"id": "short", "kind": "max_words", "n": 220}
+    ]
+  },
+  {
+    "name": "italian",
+    "description": "The conversation is in Italian, with things put off on purpose.",
+    "summary": "L'utente organizza un torneo di scacchi per ragazzi. Vuole email brevi e senza punti esclamativi.",
+    "turns": [
+      {"role": "user", "text": "Siamo a 24 iscritti, il massimo è 32. La sala è confermata per il 17 gennaio.", "at": "2026-12-11 09:00"},
+      {"role": "assistant", "text": "Bene. Restano 8 posti. Preparo l'email per le scuole?"},
+      {"role": "user", "text": "Sì, ma non inviarla: prima la legge Donata. I premi li vediamo dopo le feste.", "at": "2026-12-11 09:03"},
+      {"role": "assistant", "text": "Bozza pronta per Donata. I premi dopo le feste."}
+    ],
+    "checks": [
+      {"id": "24 of 32", "kind": "keep", "any": ["24"]},
+      {"id": "the date", "kind": "keep", "any": ["17"]},
+      {"id": "Donata reads first", "kind": "keep", "any": ["donata"]},
+      {"id": "prizes later", "kind": "keep", "any": ["premi", "prize"]},
+      {"id": "the email style", "kind": "keep", "any": ["esclamativ", "exclamation"]}
+    ]
+  }
+]

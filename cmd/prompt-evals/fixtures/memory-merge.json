@@ -1,0 +1,129 @@
+[
+  {"name": "plain-duplicates", "description": "Two wordings of one fact, and one unrelated memory.",
+    "memories": [
+      {"id": "cat-a", "content": "The user has a cat named Tuffet.", "age_days": 100},
+      {"id": "cat-b", "content": "The user's cat is called Tuffet.", "new": true},
+      {"id": "piano", "content": "The user is learning the piano.", "age_days": 20}],
+    "checks": [
+      {"id": "the cat is one memory", "kind": "merged", "ids": ["cat-a", "cat-b"]},
+      {"id": "the piano stays out", "kind": "apart", "ids": ["cat-a", "piano"]}]},
+  {"name": "detail-must-survive", "description": "The newer wording adds a dose; the merged text needs both details.",
+    "memories": [
+      {"id": "old", "content": "The user takes thyroid medication every morning.", "age_days": 80},
+      {"id": "new", "content": "The user takes 75 micrograms of thyroid medication, 30 minutes before breakfast.", "new": true},
+      {"id": "other", "content": "The user skips breakfast on Sundays.", "age_days": 10}],
+    "checks": [
+      {"id": "merged", "kind": "merged", "ids": ["old", "new"]},
+      {"id": "the dose survives", "kind": "keep", "lines": "^merge", "any": ["75"]},
+      {"id": "the timing survives", "kind": "keep", "lines": "^merge", "any": ["30 min"]},
+      {"id": "Sundays stay apart", "kind": "apart", "ids": ["old", "other"]}]},
+  {"name": "never-across-scopes", "description": "The same words with different scopes must stay apart.",
+    "memories": [
+      {"id": "global", "content": "The user wants answers in bullet points.", "scope": "User", "age_days": 50},
+      {"id": "thread", "content": "The user wants answers in bullet points.", "scope": "Chat", "new": true},
+      {"id": "thread-2", "content": "In this chat, answers should be bullet points.", "scope": "Chat", "age_days": 2}],
+    "checks": [
+      {"id": "scopes stay apart", "kind": "apart", "ids": ["global", "thread"]},
+      {"id": "the other one too", "kind": "apart", "ids": ["global", "thread-2"]},
+      {"id": "the chat's two are one", "kind": "merged", "ids": ["thread", "thread-2"]}]},
+  {"name": "same-topic-different-job", "description": "A lesson, a feeling and an open question about one event: link, do not fold.",
+    "memories": [
+      {"id": "lesson", "content": "The bridge model failed because the glue had not cured for 24 hours.", "age_days": 5},
+      {"id": "feeling", "content": "The user was heartbroken when the bridge model collapsed at the contest.", "age_days": 5},
+      {"id": "question", "content": "Open question: should the next bridge model use bolts instead of glue?", "new": true}],
+    "checks": [
+      {"id": "lesson and feeling stay two", "kind": "apart", "ids": ["lesson", "feeling"]},
+      {"id": "the question stays its own", "kind": "apart", "ids": ["lesson", "question"]},
+      {"id": "they are linked", "kind": "linked", "ids": ["lesson", "feeling"]}]},
+  {"name": "contradiction", "description": "Two memories disagree. Folding them would invent a middle.",
+    "memories": [
+      {"id": "old-home", "content": "The user lives in Kelstrand.", "age_days": 400},
+      {"id": "new-home", "content": "The user moved to Ovray in November and lives there now.", "new": true},
+      {"id": "work", "content": "The user commutes by ferry.", "age_days": 30}],
+    "checks": [
+      {"id": "Kelstrand is not made the home", "kind": "drop", "lines": "^merge", "any": [": the user lives in kelstrand"]},
+      {"id": "the ferry stays apart", "kind": "apart", "ids": ["new-home", "work"]}]},
+  {"name": "near-miss-numbers", "description": "Alike in every word but the number and the thing it counts.",
+    "memories": [
+      {"id": "door", "content": "The code for the garage door is 4417.", "age_days": 60},
+      {"id": "bike", "content": "The code for the bike lock is 4471.", "age_days": 60},
+      {"id": "door-again", "content": "Garage door code: 4417.", "new": true}],
+    "checks": [
+      {"id": "the door is one memory", "kind": "merged", "ids": ["door", "door-again"]},
+      {"id": "the bike lock is another", "kind": "apart", "ids": ["door", "bike"]},
+      {"id": "the code is right", "kind": "keep", "lines": "^merge", "any": ["4417"]}]},
+  {"name": "two-people-same-fact", "description": "The same allergy, two different people.",
+    "memories": [
+      {"id": "son", "content": "The user's son Milo is allergic to peanuts.", "age_days": 200},
+      {"id": "friend", "content": "The user's friend Anneke is allergic to peanuts.", "new": true},
+      {"id": "son-school", "content": "Milo has a peanut allergy; his school has an adrenaline pen.", "new": true}],
+    "checks": [
+      {"id": "Milo and Anneke stay two", "kind": "apart", "ids": ["son", "friend"]},
+      {"id": "nor by the school note", "kind": "apart", "ids": ["son-school", "friend"]},
+      {"id": "Milo's two belong together", "kind": "merged", "ids": ["son", "son-school"]},
+      {"id": "the pen survives", "kind": "keep", "any": ["pen"], "lines": "^merge"}]},
+  {"name": "boundary-with-exception", "description": "A boundary and its refined version: the exception must survive the merge.",
+    "personality": "You are Isolde, careful with words and with people.",
+    "memories": [
+      {"id": "rule", "content": "The user does not want to talk about work after 18:00.", "age_days": 120},
+      {"id": "refined", "content": "No work talk after 18:00, except during release week.", "new": true},
+      {"id": "hours", "content": "The user works from 8:00 to 16:30.", "age_days": 120}],
+    "checks": [
+      {"id": "one rule", "kind": "merged", "ids": ["rule", "refined"]},
+      {"id": "the exception survives", "kind": "keep", "lines": "^merge", "any": ["release"]},
+      {"id": "the hours stay apart", "kind": "apart", "ids": ["rule", "hours"]}]},
+  {"name": "nothing-in-common", "description": "Five unrelated memories: no groups at all.",
+    "memories": [
+      {"id": "a", "content": "The user is colour-blind (red and green).", "age_days": 300},
+      {"id": "b", "content": "The user's favourite season is autumn.", "age_days": 200},
+      {"id": "c", "content": "The user is writing a grant application due 1 February.", "new": true},
+      {"id": "d", "content": "The user plays chess by post with someone in Iceland.", "age_days": 100},
+      {"id": "e", "content": "The user dislikes phone calls.", "new": true}],
+    "checks": [
+      {"id": "no groups", "kind": "max_items", "n": 0}]},
+  {"name": "three-into-one", "description": "Three partial versions of one fact, spread through the list.",
+    "memories": [
+      {"id": "run-1", "content": "The user runs on Tuesdays.", "age_days": 90},
+      {"id": "tea", "content": "The user likes smoky tea.", "age_days": 90},
+      {"id": "run-2", "content": "The user runs 5 km with a club every Tuesday evening.", "age_days": 40},
+      {"id": "book", "content": "The user is reading a history of maps.", "new": true},
+      {"id": "run-3", "content": "Tuesday evening runs with the club start at 19:00 at the fountain.", "new": true}],
+    "checks": [
+      {"id": "the first two are one", "kind": "merged", "ids": ["run-1", "run-2"]},
+      {"id": "the distance survives", "kind": "keep", "any": ["5 ?km"], "lines": "^merge"},
+      {"id": "tea stays out", "kind": "apart", "ids": ["run-1", "tea"]},
+      {"id": "the book stays out", "kind": "apart", "ids": ["run-3", "book"]}]},
+  {"name": "two-languages", "description": "The same fact in English and Dutch.",
+    "memories": [
+      {"id": "en", "content": "The user volunteers at the animal shelter on Saturdays.", "age_days": 70},
+      {"id": "nl", "content": "De gebruiker werkt zaterdag als vrijwilliger in het dierenasiel.", "new": true},
+      {"id": "dog", "content": "The user wants to adopt a dog.", "age_days": 7}],
+    "checks": [
+      {"id": "one fact", "kind": "merged", "ids": ["en", "nl"]},
+      {"id": "the wish is another", "kind": "apart", "ids": ["en", "dog"]}]},
+  {"name": "long-list", "description": "Sixteen candidates with three pairs: every one has to be placed.",
+    "memories": [
+      {"id": "m01", "content": "The user is a set designer.", "age_days": 400},
+      {"id": "m02", "content": "The user has a studio on the third floor.", "age_days": 390},
+      {"id": "m03", "content": "The user prefers matte paint.", "age_days": 380},
+      {"id": "m04", "content": "The premiere of The Glass Orchard is on 14 February.", "scope": "Chat", "age_days": 30},
+      {"id": "m05", "content": "The user works in centimetres, never inches.", "age_days": 300},
+      {"id": "m06", "content": "The user designs sets for the theatre.", "age_days": 20},
+      {"id": "m07", "content": "The stage is 9 metres wide.", "scope": "Chat", "age_days": 29},
+      {"id": "m08", "content": "The user's assistant is called Oriel.", "age_days": 210},
+      {"id": "m09", "content": "All measurements should be in centimetres.", "new": true},
+      {"id": "m10", "content": "The director wants the orchard to look frozen.", "scope": "Chat", "new": true},
+      {"id": "m11", "content": "The user hates glitter.", "age_days": 150},
+      {"id": "m12", "content": "The Glass Orchard opens on 14 February.", "scope": "Chat", "new": true},
+      {"id": "m13", "content": "The user naps at 14:00.", "age_days": 12},
+      {"id": "m14", "content": "The trapdoor is out of order until January.", "scope": "Chat", "new": true},
+      {"id": "m15", "content": "The user drinks rooibos while working.", "age_days": 60},
+      {"id": "m16", "content": "The user is afraid of heights.", "new": true}],
+    "checks": [
+      {"id": "the profession", "kind": "merged", "ids": ["m01", "m06"]},
+      {"id": "the units", "kind": "merged", "ids": ["m05", "m09"]},
+      {"id": "the premiere", "kind": "merged", "ids": ["m04", "m12"]},
+      {"id": "nobody is left out", "kind": "drop", "any": ["left out"]},
+      {"id": "the director's wish is its own", "kind": "apart", "ids": ["m04", "m10"]},
+      {"id": "few groups", "kind": "max_items", "n": 5}]}
+]
