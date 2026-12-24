@@ -44,6 +44,14 @@
   A run takes its slot in one step with the check (`ReserveAgentJobRun`, in `handleSchedulerCongestion`) and keeps it for the window, whether it works, fails, is stopped or dies.
   Only a run the plan or credits refused gives it back (`agent.RefusedByPlan`, `discardRun`).
   Deferred and skipped runs are never logged; webhook background runs are logged by the agent and count, but are never held back.
+- **One-off jobs over the run limit:** they are deferred twice, like a job with a long interval, also when the limit cannot be read.
+  If there is still no room after that, the job ends `failed` with the reason in `last_error` (`failSkippedOneOff`): left active, it would run at some later restart, long after its time.
+  An instance that stops being the leader before it can defer the run leaves the job active, and the next leader runs it at once.
+  A one-off job moved to a later time while a retry waits is left for its new time (`oneOffEarlySlack`).
+- **Edits during a run:** a run works out its next run and status from the job as it started (`AgentJobRunRecord.Job`), and the datastore stores them only while the job still has that schedule.
+  So a one-off job moved to tomorrow from inside its own run stays active, and `recordAgentJobRunAttempt` takes a job out of the scheduler only when the stored job is no longer active.
+- **Recording a run:** a failed write is tried again for about 20 seconds (`runRecordRetryDelays`).
+  If it still fails, the job keeps its old state, so a finished one-off job stays active and runs once more when the scheduler next starts.
 - **Running at once is a separate limit:** one run per job (the run claim), and no limit on how many different jobs a user has running.
   Do not use one number for the other.
 - **Diagnosing the run limit:** `logRunLimit` writes one `agent job run limit` line per decision (info when a run is deferred, skipped or refused; debug when allowed) with the limit, the runs in the window by source, the window's bounds, the user and, separately, `active_jobs`.
@@ -66,7 +74,6 @@
 - **Stopped runs:** the thread's Stop cancels a scheduled run's turn (ADR 0x039).
   The run returns an error wrapping `agent.ErrTurnStopped`, which `runStopped` tells apart: `last_error` reads `StoppedRunText`, no failure message is posted to the thread, a one-off job ends `complete` rather than `failed`, and the run counts as `stopped`.
   A run cancelled for any other reason (a worker shutting down) carries plain `context.Canceled` and is recorded as a failure.
-  A stopped one-off job still ends `failed`, and the run counts as `failed` in the metrics.
 - **Job parameters (ADR 0x044):** the run sends the prompt rendered with the job's parameter values (`params.Render`), and the reply's `job_run` records that rendered prompt.
   A job whose values are missing is skipped with outcome `skipped_needs_values`; saves keep an active job's values complete, so this only guards races and hand-run paused jobs, which the API already refuses.
   `needs_values` jobs are never scheduled, like every non-active status.

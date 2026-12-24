@@ -253,6 +253,9 @@ A write that links a row to an id from a request checks first that the id is the
   `SetUserCurrentTimezoneAt` applies reports in the order the browser made them: one older than `current_timezone_reported_at` is ignored, and a future time counts as now.
   It keeps a day of changes (`current_timezone_changes`); when they look like devices disagreeing (`modeltypes.TimezoneFlapping`) and the user has a following job, it pauses following (`timezone_following_paused_at`, `current_timezone` cleared) until `ResumeTimezoneFollowing`.
   `RecordAgentJobRun` also stores the run's timezone (`last_run_timezone`) for the scheduler's no-rerun guard.
+  It always stores the run itself, but the next run and status only while the job still has the schedule the run had (`AgentJob.SameSchedule`), so a schedule saved during a run wins.
+  `RecordAgentJobSkip` guards the next run of a skipped run the same way.
+- **`CheckAgentJobUpdate`:** finds what the writes of a job update would refuse (thread, personality, model, a repeat series that has had its runs) without writing, because an update is saved one field at a time.
 - **`SetAgentJobOverrides`:** `personality_id` must belong to the job owner; `model_id` must be a model the owner can use (the catalog, or one of its own connections' models).
   Partial updates use `models.SetAgentJobOverridesPatch` so omitted JSON fields are not overwritten.
   Invalid IDs return `ErrInvalidRequestBody`.

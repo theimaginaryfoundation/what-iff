@@ -14,6 +14,7 @@ type AgentJobProvider interface {
 	CreateAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob) (*models.AgentJob, error)
 	ListAgentJobs(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.AgentJobFilters) (*models.PaginatedResponse, error)
 	GetAgentJob(ctx context.Context, userID, id uuid.UUID) (*models.AgentJob, error)
+	CheckAgentJobUpdate(ctx context.Context, userID, id uuid.UUID, check models.AgentJobUpdateCheck) error
 	UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUID, title *string) (*models.AgentJob, error)
 	UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error)
 	UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error)

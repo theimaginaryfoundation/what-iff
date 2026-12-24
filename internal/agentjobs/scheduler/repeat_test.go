@@ -117,17 +117,17 @@ func (s *repeatRunStore) GetAgentJob(_ context.Context, _, _ uuid.UUID) (*models
 	return &j, nil
 }
 
-func (s *repeatRunStore) RecordAgentJobSkip(context.Context, uuid.UUID, uuid.UUID, *time.Time, string) error {
+func (s *repeatRunStore) RecordAgentJobSkip(context.Context, uuid.UUID, models.AgentJob, *time.Time, string) error {
 	return nil
 }
 
-func (s *repeatRunStore) RecordAgentJobRun(_ context.Context, _, _ uuid.UUID, _ time.Time, _ string, next *time.Time, errMsg string, status *models.AgentJobStatus) (*models.AgentJob, error) {
-	s.recorded = append(s.recorded, recordedRun{next: next, errMsg: errMsg, status: status})
+func (s *repeatRunStore) RecordAgentJobRun(_ context.Context, _ uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error) {
+	s.recorded = append(s.recorded, recordedRun{next: run.NextRunAt, errMsg: run.Error, status: run.Status})
 	// Mirror the datastore: a recorded run counts towards the series.
 	s.job.RepeatRunCount++
-	s.job.NextRunAt = next
-	if status != nil {
-		s.job.Status = *status
+	s.job.NextRunAt = run.NextRunAt
+	if run.Status != nil {
+		s.job.Status = *run.Status
 	}
 	return s.job, nil
 }

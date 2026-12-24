@@ -49,6 +49,16 @@ func TestParseRepeatSchedule(t *testing.T) {
 	assert.Contains(t, interp.req.Instructions, "schedule_type=repeat")
 }
 
+// The job keeps the caller's timezone whatever zone the interpreter answers with.
+func TestParseRepeatScheduleKeepsTheCallersTimezone(t *testing.T) {
+	t.Parallel()
+	interp := &cannedInterpreter{reply: `{"schedule_type":"repeat","schedule":"","run_at":"","interval_minutes":30,"max_runs":5,"timezone":"Mars/Olympus","human_summary":"","error_message":""}`}
+
+	preview, err := Parse(context.Background(), interp, uuid.New(), "every 30 minutes, 5 times", "Europe/London", time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, "Europe/London", preview.Timezone)
+}
+
 func TestParseRepeatScheduleStartingNow(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)

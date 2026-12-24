@@ -29,20 +29,22 @@ type ephemeralPromptOptions struct {
 // HandleAgentJobPromptAsync creates a background job and processes the prompt asynchronously.
 // It returns once the handoff to background processing succeeds. This is a webhook's background
 // message: it counts towards the user's agent-job run limit but is never held back by it (ADR 0x064).
-func (a *Agent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error) {
-	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ephemeralPromptOptions{countsAsJobRun: true})
+// ritualIDs are the skills sent with the message, applied as in HandleAgentJobPrompt. A chat the
+// user doesn't have is datastore.ErrChatNotFound.
+func (a *Agent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, ritualIDs []uuid.UUID) (*models.ChatMessageResponse, error) {
+	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ritualIDs, ephemeralPromptOptions{countsAsJobRun: true})
 }
 
 // HandleWelcomeMessagePromptAsync enqueues onboarding welcome generation without
 // charging quota or recording usage events for the auto-generated turn.
 func (a *Agent) HandleWelcomeMessagePromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error) {
-	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ephemeralPromptOptions{
+	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, nil, ephemeralPromptOptions{
 		skipQuotaCheck:     true,
 		skipUsageRecording: true,
 	})
 }
 
-func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, opts ephemeralPromptOptions) (*models.ChatMessageResponse, error) {
+func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, ritualIDs []uuid.UUID, opts ephemeralPromptOptions) (*models.ChatMessageResponse, error) {
 	// IMPORTANT: detach from request cancellation before enqueue + background execution.
 	// We only copy required values (user ID, timezone, plan) into a fresh Background context.
 	detachedCtx, ok := middleware.CopyUserToIDContext(ctx, context.Background())
@@ -60,6 +62,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 
 	if prompt == "" {
 		return nil, fmt.Errorf("prompt is required")
+	}
+
+	// The caller only hears about the job, so a chat that isn't there is refused before there is one.
+	if _, err := a.ds.GetChat(detachedCtx, userID, chatID); err != nil {
+		return nil, fmt.Errorf("failed to get chat: %w", err)
 	}
 
 	backgroundJob, err := a.ds.CreateJob(detachedCtx, userID, models.Job{
@@ -131,7 +138,7 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			prompt,
 			modelOverrideID,
 			personalityOverrideID,
-			nil,
+			ritualIDs,
 			backgroundJob,
 			models.ActionTypeJobRun,
 			telemetry.CallPathAgentJob,
@@ -345,34 +352,31 @@ func (a *Agent) handleEphemeralPrompt(
 			return nil, err
 		}
 	}
+	// The job's personality is read before the context is prepared, whose recall reads its memories. One
+	// that is gone leaves the thread's own; any other failure ends the run, which would otherwise
+	// answer as somebody else.
+	var personality *models.Personality
+	if personalityOverrideID != nil {
+		personality, err = a.ds.GetPersonality(ctx, userID, *personalityOverrideID)
+		if errors.Is(err, datastore.ErrPersonalityNotFound) {
+			a.logger.Warn("job personality not found; using the thread's",
+				zap.String("chat_id", chatID.String()), zap.String("personality_id", personalityOverrideID.String()))
+			personality = nil
+		} else if err != nil {
+			return nil, fmt.Errorf("failed to load the job's personality: %w", err)
+		}
+	}
 	// The memory load shows live on the run's ticket, as on a user's turn.
 	// A job's context is what its parameters say: its turns retrieve at standard depth (ADR 0x056).
-	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model)
+	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model, personality)
 	if err != nil {
 		return nil, err
 	}
 
-	// Overrides below apply only to this run; the save after inference writes continuity only, so
-	// they never reach the Chat row.
+	// The job's model and personality apply only to this run; the save after inference writes
+	// continuity only, so they never reach the Chat row.
 	if model != nil {
 		runChatOnModel(chatCtx.chat, model)
-	}
-	if personalityOverrideID != nil {
-		personality, err := a.ds.GetPersonality(ctx, userID, *personalityOverrideID)
-		if err == nil && personality != nil {
-			chatCtx.chat.PersonalityID = personality.ID
-			chatCtx.chat.SystemPrompt = personality.SystemPrompt
-			if chatCtx.chat.IsSandboxed() {
-				// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
-				chatCtx.chat.Scratchpad, err = a.ds.GetSandboxScratchpad(ctx, userID, chatCtx.chat.ID, personality.ID)
-				if err != nil {
-					a.logger.Warn("failed to load sandbox scratchpad for job personality", zap.Error(err))
-					chatCtx.chat.Scratchpad = ""
-				}
-			} else {
-				chatCtx.chat.Scratchpad = personality.Scratchpad
-			}
-		}
 	}
 
 	// Reasoning effort and agent loop: the job's (on ctx), then the thread's active mode, then
@@ -422,10 +426,11 @@ func (a *Agent) handleEphemeralPrompt(
 		return nil, fmt.Errorf("unexpected nil response")
 	}
 	// The reply is saved: a Stop from here on would cancel only the bookkeeping for a reply already
-	// in the thread (its continuity write, the ticket's result, post-processing), so it no longer
-	// reaches the run.
+	// in the thread (its continuity write, the ticket's result, the usage record, the checkpoint), so
+	// neither a late Stop nor a cancelled job reaches it.
 	releaseStop()
-	ephemeralUserMessage.Tokens = resp.InputTokens
+	ctx = context.WithoutCancel(ctx)
+	ephemeralUserMessage.Tokens = turnContextTokens(chatCtx, resp)
 
 	// Update chat metadata for thread continuity + sorting.
 	chatCtx.chat.ResponseID = &resp.ID
@@ -434,8 +439,9 @@ func (a *Agent) handleEphemeralPrompt(
 
 	// Persist only thread continuity: chatCtx.chat carries this job's model/personality overrides
 	// and the turn-start copy of everything else, none of which may be written back (#347).
+	// Best effort, as on a user's turn: the reply is in the thread, so the run did not fail.
 	if err := a.ds.UpdateChatContinuity(ctx, userID, chatCtx.chat.ID, resp.ID, &lastMessageTime); err != nil {
-		return nil, fmt.Errorf("failed to update chat metadata: %w", err)
+		a.logger.Warn("failed to update chat continuity after an agent job's reply", zap.String("chat_id", chatID.String()), zap.Error(err))
 	}
 
 	// The reply and the chat's response chain are saved, so a turn queued behind this one may start;
@@ -451,18 +457,21 @@ func (a *Agent) handleEphemeralPrompt(
 		}
 		endTurn(nil)
 	}
-	if err := a.advanceJobInferenceComplete(ctx, trackingJob, agentMessage.ID); err != nil {
-		return nil, fmt.Errorf("failed to advance agent job after inference: %w", err)
+	// A phase that can't be recorded fails the job, but only after the post-processing, which records
+	// the reply's usage.
+	phaseErr := a.advanceJobInferenceComplete(ctx, trackingJob, agentMessage.ID)
+	if phaseErr != nil {
+		phaseErr = fmt.Errorf("failed to advance agent job after inference: %w", phaseErr)
+	} else if err := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage); err != nil {
+		phaseErr = fmt.Errorf("agent job expression phase: %w", err)
 	}
-
-	exprErr := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage)
 
 	donePostProcess := a.timeTurnStage(ctx, turnStagePostProcess)
 	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext, actionType, qd, opts.skipUsageRecording)
 	donePostProcess()
 
-	if exprErr != nil {
-		return nil, fmt.Errorf("agent job expression phase: %w", exprErr)
+	if phaseErr != nil {
+		return nil, phaseErr
 	}
 	if err := a.advanceChatJobStatus(ctx, trackingJob, models.JobStatusCompactionComplete); err != nil {
 		return nil, fmt.Errorf("advance agent job to compaction_complete: %w", err)
