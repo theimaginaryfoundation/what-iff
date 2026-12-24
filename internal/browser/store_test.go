@@ -16,10 +16,11 @@ type memStore struct {
 	open    map[uuid.UUID]*models.BrowserSession
 	tickets map[string]uuid.UUID
 	reasons map[uuid.UUID]string
+	gone    map[uuid.UUID]bool // deleted threads
 }
 
 func newMemStore() *memStore {
-	return &memStore{open: map[uuid.UUID]*models.BrowserSession{}, tickets: map[string]uuid.UUID{}, reasons: map[uuid.UUID]string{}}
+	return &memStore{open: map[uuid.UUID]*models.BrowserSession{}, tickets: map[string]uuid.UUID{}, reasons: map[uuid.UUID]string{}, gone: map[uuid.UUID]bool{}}
 }
 
 func (m *memStore) CreateBrowserSession(_ context.Context, s *models.BrowserSession) (*models.BrowserSession, error) {
@@ -130,7 +131,7 @@ func (m *memStore) ListExpiredBrowserSessions(_ context.Context, idleSince, open
 	defer m.mu.Unlock()
 	var out []*models.BrowserSession
 	for _, o := range m.open {
-		if o.LastUsedAt.Before(idleSince) || o.CreatedAt.Before(openedBefore) {
+		if o.LastUsedAt.Before(idleSince) || o.CreatedAt.Before(openedBefore) || m.gone[o.ChatID] {
 			row := *o
 			out = append(out, &row)
 		}

@@ -159,3 +159,23 @@ func TestService_OpenFor(t *testing.T) {
 		})
 	}
 }
+
+func TestService_ADeletedThreadsBrowserDoesNotCountAgainstTheLimit(t *testing.T) {
+	t.Parallel()
+	host, store, meter := &fakeHost{}, newMemStore(), &fakeMeter{}
+	s := NewService(host, store, Limits{Idle: time.Hour, MaxDuration: time.Hour, PerUser: 1, Total: 5}, meter, zap.NewNop())
+	ctx, user, chat := context.Background(), uuid.New(), uuid.New()
+	first, err := s.Open(ctx, user, chat)
+	require.NoError(t, err)
+	_, err = s.Open(ctx, user, uuid.New())
+	require.ErrorIs(t, err, ErrTooMany)
+
+	store.mu.Lock()
+	store.gone[chat] = true
+	store.mu.Unlock()
+	_, err = s.Open(ctx, user, uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, 1, host.closed)
+	assert.Equal(t, ClosedThreadGone, store.reasons[first.ID])
+	assert.Len(t, meter.recorded(), 1)
+}

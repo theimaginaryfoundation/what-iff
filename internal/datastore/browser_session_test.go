@@ -23,6 +23,8 @@ func createBrowserSessionTestSchema(t *testing.T, db *sql.DB) {
 	m, err := schema.NewMigrate(entsql.OpenDB(dialect.SQLite, db), schema.WithForeignKeys(false))
 	require.NoError(t, err)
 	require.NoError(t, m.Create(context.Background(), migrate.BrowserSessionsTable))
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS chats (id uuid PRIMARY KEY)`)
+	require.NoError(t, err)
 }
 
 func openTestBrowser(t *testing.T, ds *Datastore, userID, chatID uuid.UUID) *models.BrowserSession {
@@ -113,10 +115,13 @@ func TestBrowserSession_ATicketWorksOnce(t *testing.T) {
 }
 
 func TestBrowserSession_ListExpired(t *testing.T) {
-	ds, cleanup := newTestDatastore(t, createBrowserSessionTestSchema)
+	var db *sql.DB
+	ds, cleanup := newTestDatastore(t, func(t *testing.T, d *sql.DB) { db = d; createBrowserSessionTestSchema(t, d) })
 	defer cleanup()
-	ctx, now := context.Background(), time.Now()
-	s := openTestBrowser(t, ds, uuid.New(), uuid.New())
+	ctx, now, chatID := context.Background(), time.Now(), uuid.New()
+	_, err := db.Exec(`INSERT INTO chats (id) VALUES (?)`, chatID)
+	require.NoError(t, err)
+	s := openTestBrowser(t, ds, uuid.New(), chatID)
 	for name, tc := range map[string]struct {
 		idleSince, openedBefore time.Time
 		want                    int
@@ -129,9 +134,15 @@ func TestBrowserSession_ListExpired(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, tc.want, name)
 	}
-	_, err := ds.CloseBrowserSession(ctx, s.ID, "idle")
+	_, err = db.Exec(`DELETE FROM chats`)
 	require.NoError(t, err)
-	got, err := ds.ListExpiredBrowserSessions(ctx, now.Add(time.Hour), now.Add(time.Hour))
+	got, err := ds.ListExpiredBrowserSessions(ctx, now.Add(-time.Hour), now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.Len(t, got, 1, "the thread is gone")
+
+	_, err = ds.CloseBrowserSession(ctx, s.ID, "idle")
+	require.NoError(t, err)
+	got, err = ds.ListExpiredBrowserSessions(ctx, now.Add(time.Hour), now.Add(time.Hour))
 	require.NoError(t, err)
 	require.Empty(t, got)
 }

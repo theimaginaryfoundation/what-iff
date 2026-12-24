@@ -46,6 +46,8 @@ const (
 	ClosedIdle    = "idle"
 	ClosedTooLong = "max_duration"
 	ClosedLost    = "lost"
+	// ClosedThreadGone: the thread it belonged to was deleted.
+	ClosedThreadGone = "thread_deleted"
 	// ClosedOverLimit is one that opened at the same moment as another and was one too many.
 	ClosedOverLimit = "over_limit"
 )
@@ -133,7 +135,12 @@ func (s *Service) Open(ctx context.Context, userID, chatID uuid.UUID) (*models.B
 	if err == nil || !errors.Is(err, ErrNotOpen) {
 		return session, err
 	}
-	if err := s.checkLimits(ctx, userID, 1); err != nil {
+	err = s.checkLimits(ctx, userID, 1)
+	if errors.Is(err, ErrTooMany) { // One that is due to close must not stand in the way.
+		s.closeExpired(ctx)
+		err = s.checkLimits(ctx, userID, 1)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if d := s.checkMeter(ctx, userID); d.Err != nil {
@@ -382,7 +389,7 @@ func hashTicket(ticket string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Run closes browsers nobody uses until ctx ends.
+// Run closes browsers nobody uses, or whose thread was deleted, until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -407,9 +414,11 @@ func (s *Service) closeExpired(ctx context.Context) {
 		return
 	}
 	for _, session := range expired {
-		reason := ClosedIdle
+		reason := ClosedThreadGone
 		if session.CreatedAt.Before(oldest) {
 			reason = ClosedTooLong
+		} else if session.LastUsedAt.Before(now.Add(-s.limits.Idle)) {
+			reason = ClosedIdle
 		}
 		if err := s.Close(ctx, session, reason); err != nil {
 			s.logger.Error("could not close an expired browser", zap.String("browser_id", session.ID.String()), zap.Error(err))

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entbrowser "github.com/theimaginaryfoundation/what-iff/ent/browsersession"
+	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -151,13 +153,14 @@ func (d *Datastore) CloseBrowserSession(ctx context.Context, id uuid.UUID, reaso
 	return n > 0, err
 }
 
-// ListExpiredBrowserSessions lists open browsers nobody has used since idleSince, or that were
-// opened before openedBefore.
+// ListExpiredBrowserSessions lists open browsers nobody has used since idleSince, that were opened
+// before openedBefore, or whose thread is gone. Threads are deleted from many places, so this is
+// the one that notices.
 func (d *Datastore) ListExpiredBrowserSessions(ctx context.Context, idleSince, openedBefore time.Time) ([]*models.BrowserSession, error) {
 	rows, err := d.dbClient.BrowserSession.Query().
 		Where(
 			entbrowser.StatusEQ(entbrowser.StatusOpen),
-			entbrowser.Or(entbrowser.LastUsedAtLT(idleSince), entbrowser.CreatedAtLT(openedBefore)),
+			entbrowser.Or(entbrowser.LastUsedAtLT(idleSince), entbrowser.CreatedAtLT(openedBefore), browserThreadGone),
 		).
 		Limit(100).
 		All(ctx)
@@ -169,6 +172,12 @@ func (d *Datastore) ListExpiredBrowserSessions(ctx context.Context, idleSince, o
 		out = append(out, browserSessionFromEnt(row))
 	}
 	return out, nil
+}
+
+func browserThreadGone(s *sql.Selector) {
+	chats := sql.Table(entchat.Table)
+	s.Where(sql.NotExists(sql.Select(chats.C(entchat.FieldID)).From(chats).
+		Where(sql.ColumnsEQ(chats.C(entchat.FieldID), s.C(entbrowser.FieldChatID)))))
 }
 
 func browserSessionResult(row *ent.BrowserSession, err error) (*models.BrowserSession, error) {

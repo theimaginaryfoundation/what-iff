@@ -7,7 +7,7 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 ## Responsibilities
 
 - **Configuration (`config.go`):** `Enabled` is the operator switch (`BROWSER_HOST`).
-  `Start` builds the `Service` from the environment, runs the guard proxy the host needs and the pass that closes unused browsers.
+  `Start` builds the `Service` from the environment, runs the guard proxy the host needs and the pass that closes unused browsers and those of deleted threads.
 - **Hosts (`host.go`):** `Host` opens, reaches and closes a browser.
   `chromium` gives each person a browser context in one Chromium, with the guard proxy as its only way to the web; `cloudflare` opens a Browser Run browser for each.
 - **Guard proxy (`guardproxy.go`):** a forward proxy that connects to public addresses only, checked as each connection is made.
