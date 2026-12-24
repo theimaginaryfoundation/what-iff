@@ -280,6 +280,8 @@ Python loads from jsDelivr at run time, the kernel's default, rather than self-h
   - Comments anchored to drawings are not written, and new comments are authored "WhatIff user", because Univer's current user is not wired to the signed-in user.
   - Renaming a sheet orphans its kept drawing and chart references.
   - A row that both a table slicer and a filter the editor cannot work out hide in the file shows again when the slicer is cleared, until the filter is reapplied in Excel.
+  - When a slicer replaces such a filter on its own column and the table has another one, the rows only those filters hid show, because nothing says which filter hid which row. The other filter stays in the file and hides its rows again when reapplied in Excel.
+  - Removing a slicer takes its column's filter with it, except one the editor cannot work out that no choice in the slicer has replaced: that one stays, with its rows hidden.
 - **Documents.**
   - Table borders cannot be edited here, because Univer has no command for them.
   - Shading and text formatting from table styles are not applied, including banded rows and header-row colours; only their borders are.

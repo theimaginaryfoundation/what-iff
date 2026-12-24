@@ -248,15 +248,37 @@ describe('pivots and slicers, opened and saved', () => {
       expect(await filterColumns(ctx)).toBe(CUSTOM);
     });
 
+    const YEAR = '<filterColumn colId="1"><customFilters><customFilter operator="greaterThan" val="2024"/></customFilters></filterColumn>';
+
     it('replaces a condition on its own column when an item is chosen', async () => {
-      const ctx = await open({
-        filterColumns:
-          '<filterColumn colId="1"><customFilters><customFilter operator="greaterThan" val="2024"/></customFilters></filterColumn>',
-        hidden: [1, 2],
-      });
+      const ctx = await open({ filterColumns: YEAR, hidden: [1, 2] });
       ctx.slicers.click('Year', '2024', false);
       expect(hidden(ctx)).toEqual([3, 4]);
       expect(await filterColumns(ctx)).toBe('<filterColumn colId="1"><filters><filter val="2024"/></filters></filterColumn>');
+    });
+
+    it('shows the rows a replaced condition may have hidden when another one is left', async () => {
+      const ctx = await open({ filterColumns: YEAR + CUSTOM, hidden: [1, 2, 4] });
+      ctx.slicers.click('Year', '2024', false);
+      // Row 2 passes both filters. Row 1 fails the one on Qty, which cannot be worked out here.
+      expect(hidden(ctx)).toEqual([3, 4]);
+      ctx.slicers.clearFilter('Year');
+      expect(hidden(ctx)).toEqual([]);
+      expect(await filterColumns(ctx)).toBe(CUSTOM);
+    });
+
+    it('still hides what a list of values leaves out when a slicer replaces a condition', async () => {
+      const region = '<filterColumn colId="0"><filters><filter val="North"/></filters></filterColumn>';
+      const ctx = await open({ filterColumns: region + YEAR + CUSTOM, hidden: [1, 2, 3, 4] });
+      ctx.slicers.click('Year', '2024', false);
+      expect(hidden(ctx)).toEqual([2, 3, 4]);
+    });
+
+    it('keeps a condition nobody replaced when the slicer on its column is removed', async () => {
+      const ctx = await open({ filterColumns: YEAR, hidden: [1, 2] });
+      ctx.slicers.remove('Year');
+      expect(hidden(ctx)).toEqual([1, 2]);
+      expect(await filterColumns(ctx)).toBe(YEAR);
     });
   });
 

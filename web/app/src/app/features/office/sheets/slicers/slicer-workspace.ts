@@ -219,9 +219,10 @@ export class SlicerWorkspace {
 
   /**
    * Works out which of `hidden` the table's other filters hide. A list of values says so itself. The
-   * rest cannot be worked out here, so theirs are the rows none of `slicers` leaves out.
+   * rest cannot be worked out here, so theirs are the rows none of `slicers` leaves out; with `null`
+   * nothing says which rows are theirs, and only the lists hold any.
    */
-  private holdRows(table: TableModel, hidden: Iterable<number>, slicers: readonly SlicerEntry[]): void {
+  private holdRows(table: TableModel, hidden: Iterable<number>, slicers: readonly SlicerEntry[] | null): void {
     const sheet = sheetOfTable(this.preserved, table.path);
     const owned = new Set(this.slicersOf(table).map(e => this.offsetOf(table, e)));
     const lists = Object.entries(table.filters)
@@ -245,7 +246,7 @@ export class SlicerWorkspace {
     const held = [...hidden].filter(
       row =>
         readable.some(l => !l.shown.has(label(row, l.offset))) ||
-        (unreadable && !slicers.some(s => s.excluded.includes(label(row, this.offsetOf(table, s))))),
+        (unreadable && !!slicers && !slicers.some(s => s.excluded.includes(label(row, this.offsetOf(table, s))))),
     );
     this.heldRows.set(table.path, new Set(held));
   }
@@ -385,7 +386,9 @@ export class SlicerWorkspace {
     this.changedFilters.set(table.path, changed.add(offset));
     if (!table.otherFilters.includes(offset)) return;
     table.otherFilters = table.otherFilters.filter(o => o !== offset);
-    this.holdRows(table, this.heldRows.get(table.path) ?? [], []);
+    // The rows this filter hid cannot be told from those of another that cannot be read. Letting them all
+    // go can show a row too many; holding them would keep rows hidden that no filter in the file explains.
+    this.holdRows(table, this.heldRows.get(table.path) ?? [], null);
   }
 
   /** What a new slicer can attach to. */
@@ -467,6 +470,7 @@ export class SlicerWorkspace {
   remove(name: string): void {
     const entry = this.entries().find(e => e.name === name);
     if (!entry) return;
+    // A filter the slicer could not read shows as nothing left out. It was never the slicer's, so it stays.
     if (entry.excluded.length) this.setExcluded(name, []);
     this.pictures?.remove(entry);
     const book = this.preserved.slicers!;
