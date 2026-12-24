@@ -212,21 +212,20 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 // lets account-memory references be remapped safely in either case.
 func (d *Datastore) ImportedChatIDsByHash(ctx context.Context, userID uuid.UUID, hashes []string) (map[string]uuid.UUID, error) {
 	out := make(map[string]uuid.UUID, len(hashes))
-	if len(hashes) == 0 {
-		return out, nil
-	}
-	rows, err := d.dbClient.Chat.Query().
-		Where(
-			entchat.HasOwnerWith(user.ID(userID)),
-			entchat.ImportHashIn(hashes...),
-		).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range rows {
-		if c.ImportHash != "" {
-			out[c.ImportHash] = c.ID
+	for _, chunk := range distinctChunks(hashes) {
+		rows, err := d.dbClient.Chat.Query().
+			Where(
+				entchat.HasOwnerWith(user.ID(userID)),
+				entchat.ImportHashIn(chunk...),
+			).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range rows {
+			if c.ImportHash != "" {
+				out[c.ImportHash] = c.ID
+			}
 		}
 	}
 	return out, nil

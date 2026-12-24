@@ -52,3 +52,27 @@ func TestMemoryImportIDLookups_AcceptMoreIDsThanOneStatement(t *testing.T) {
 		})
 	}
 }
+
+// An account import finds its restored chats by hash, one for each conversation in the archive.
+func TestImportedChatIDsByHash_AcceptsMoreHashesThanOneStatement(t *testing.T) {
+	ctx := context.Background()
+	ds, cleanup := newMemoryTestDatastore(t)
+	defer cleanup()
+	userID, chatID := uuid.New(), uuid.New()
+	createTestUser(t, ds, userID)
+	createTestChat(t, ds, chatID, userID)
+	require.NoError(t, ds.dbClient.Chat.UpdateOneID(chatID).SetImportHash("known").Exec(ctx))
+
+	hashes := make([]string, 40_000)
+	for i := range hashes {
+		hashes[i] = uuid.NewString()
+	}
+	hashes[len(hashes)-1] = "known"
+	got, err := ds.ImportedChatIDsByHash(ctx, userID, hashes)
+	require.NoError(t, err)
+	require.Equal(t, map[string]uuid.UUID{"known": chatID}, got)
+
+	got, err = ds.ImportedChatIDsByHash(ctx, userID, nil)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
