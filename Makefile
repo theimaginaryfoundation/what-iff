@@ -472,6 +472,13 @@ check-no-local-models: $(ENT_SENTINEL) ## Audit that no embedded/downloaded loca
 check-compose-defaults: ## Fail if docker-compose.yml or its Go config re-ships an insecure default
 	@./scripts/check-compose-defaults.sh
 
+# Pinned so a new release cannot change what the scheduled check reports.
+GOVULNCHECK_VERSION ?= v1.1.4
+
+.PHONY: vuln-check
+vuln-check: $(ENT_SENTINEL) ## Report known vulnerabilities in the Go code this build can reach (downloads govulncheck)
+	@go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 .PHONY: check-public-hygiene
 check-public-hygiene: ## Fail if secrets, AI attribution, or absolute home paths appear in tracked files
 	@./scripts/check-public-hygiene.sh
