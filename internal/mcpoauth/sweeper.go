@@ -83,7 +83,7 @@ func (s *Sweeper) Sweep(ctx context.Context) {
 	case err != nil:
 		// A database without advisory locks has one app instance. A passing error is no reason to
 		// let tokens run out either.
-		s.service.logger.Debug("oauth refresh sweep runs without a lock", zap.Error(err))
+		s.service.logger.Warn("oauth refresh sweep runs without a lock", zap.Error(err))
 	case !acquired:
 		return
 	default:

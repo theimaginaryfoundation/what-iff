@@ -3,8 +3,10 @@ package mcpoauth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // refreshStore holds connectors that are due for a refresh, and what a sweep did to each.
@@ -183,4 +187,44 @@ func TestRefreshRetryDelay(t *testing.T) {
 	assert.Equal(t, 16*time.Minute, refreshRetryDelay(4))
 	assert.Equal(t, maxRefreshRetry, refreshRetryDelay(5))
 	assert.Equal(t, maxRefreshRetry, refreshRetryDelay(1000))
+}
+
+// The log is the only place that says why a sign-in or a refresh failed. It must not hold the token
+// endpoint's query, where a person may have put a key, nor a token.
+func TestTokenFailuresAreLogged(t *testing.T) {
+	refusing, _ := tokenServer(t, http.StatusBadRequest, `{"error":"invalid_grant","error_description":"token was revoked"}`)
+	working, _ := tokenServer(t, http.StatusOK, `{"access_token":"at-secret"}`)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	for name, tc := range map[string]struct {
+		tokenURL, want string
+		saveErr        error
+	}{
+		"refused":      {tokenURL: refusing, want: "invalid_grant: token was revoked"},
+		"unreachable":  {tokenURL: gone.URL + "?key=k-secret", want: "oauth token request to " + strings.TrimPrefix(gone.URL, "http://") + " failed"},
+		"save failure": {tokenURL: working, saveErr: errors.New("database is away"), want: "database is away"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			core, logs := observer.New(zap.WarnLevel)
+			server := dueConnector(tc.tokenURL)
+			store := newRefreshStore(server)
+			store.server, store.saveErr = server, tc.saveErr
+			svc := New(store, loopbackHTTPClient(), zap.New(core), Config{})
+			logs.TakeAll()
+
+			_, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "code-secret"})
+			require.NoError(t, err)
+			svc.RefreshDueConnectors(context.Background(), time.Hour, 3)
+
+			entries := logs.All()
+			require.Len(t, entries, 2, "one for the sign-in, one for the refresh")
+			for _, e := range entries {
+				fields := e.ContextMap()
+				assert.Equal(t, server.ID.String(), fields["server_id"])
+				assert.Equal(t, server.UserID.String(), fields["user_id"])
+				assert.Contains(t, fields["error"], tc.want)
+				assert.NotContains(t, fmt.Sprint(fields), "secret")
+			}
+		})
+	}
 }

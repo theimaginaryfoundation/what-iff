@@ -250,10 +250,12 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	}
 
 	tokenRes, err := s.exchangeAuthorizationCode(ctx, server, p.Code, session.CodeVerifier)
+	log := s.logger.With(zap.String("server_id", session.MCPServerID.String()), zap.String("user_id", session.UserID.String()))
 	if err != nil {
+		log.Warn("mcp oauth code exchange failed", zap.Error(err))
 		msg := "Failed to exchange OAuth authorization code."
 		if markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, session.UserID, session.MCPServerID, models.MCPOAuthRefreshFailure{Reason: msg}); markErr != nil {
-			s.logger.Warn("failed to mark oauth exchange failure", zap.Error(markErr))
+			log.Warn("failed to mark oauth exchange failure", zap.Error(markErr))
 		}
 		return fail(redirect, server.ID, msg), nil
 	}
@@ -273,6 +275,7 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 		return fail(redirect, server.ID, "This connector was deleted, so there is nothing to sign in to."), nil
 	}
 	if err != nil {
+		log.Error("failed to save mcp oauth tokens after a sign-in", zap.Error(err))
 		return fail(redirect, server.ID, "Failed to persist OAuth tokens."), nil
 	}
 	msg := "Connector authentication completed."
@@ -344,11 +347,12 @@ func refreshFailure(server *models.MCPServer, err error, maxFailures int) models
 
 // refreshConnector gets a new access token for a connector from the sweep's list.
 func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer, maxFailures int) {
+	log := s.logger.With(zap.String("server_id", listed.ID.String()), zap.String("user_id", listed.UserID.String()))
 	// The connectors before this one may have taken minutes, enough for the person to sign in again.
 	server, err := s.store.GetMCPServer(ctx, listed.UserID, listed.ID)
 	if err != nil {
 		if !errors.Is(err, datastore.ErrMCPServerNotFound) {
-			s.logger.Warn("read connector before its oauth refresh", zap.String("server_id", listed.ID.String()), zap.Error(err))
+			log.Warn("failed to read a connector before its oauth refresh", zap.Error(err))
 		}
 		return
 	}
@@ -363,9 +367,11 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 		if ctx.Err() != nil {
 			return // The app is stopping.
 		}
-		err := s.store.MarkMCPServerOAuthRefreshFailure(ctx, server.UserID, server.ID, refreshFailure(server, err, maxFailures))
-		if err != nil && !errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
-			s.logger.Warn("mark oauth refresh failure failed", zap.Error(err))
+		failure := refreshFailure(server, err, maxFailures)
+		log.Warn("mcp oauth refresh failed", zap.Bool("refused", failure.Refused), zap.Bool("sign_in_ended", failure.Terminal), zap.Error(err))
+		markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, server.UserID, server.ID, failure)
+		if markErr != nil && !errors.Is(markErr, datastore.ErrMCPOAuthTokensReplaced) {
+			log.Warn("failed to mark oauth refresh failure", zap.Error(markErr))
 		}
 		return
 	}
@@ -388,7 +394,7 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 	defer cancel()
 	err = s.store.SaveMCPServerOAuthTokens(saveCtx, server.UserID, server.ID, set)
 	if err != nil && !errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
-		s.logger.Warn("oauth token save failed", zap.String("server_id", server.ID.String()), zap.Error(err))
+		log.Error("failed to save refreshed mcp oauth tokens", zap.Error(err))
 	}
 }
 
@@ -477,7 +483,12 @@ func (s *Service) tokenRequest(ctx context.Context, server *models.MCPServer, fo
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		// A *url.Error spells out the whole address, and one typed in may carry a key.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("oauth token request to %s failed: %w", parsedTokenURL.Host, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes+1))
