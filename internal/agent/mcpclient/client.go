@@ -3,7 +3,9 @@ package mcpclient
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -220,15 +222,13 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 		return nil, false, err
 	}
 
-	prefix := connectorPrefix(server)
+	rawTools = namedOnce(rawTools)
+	fullNames := toolFullNames(connectorPrefix(server), rawTools)
 	out := make([]ConnectorTool, 0, len(rawTools))
 	meta := make(map[string]toolUIMeta, len(rawTools))
 	defs := make(map[string]AppToolDefinition, len(rawTools))
 	for _, t := range rawTools {
-		name := strings.TrimSpace(t.Name)
-		if name == "" {
-			continue
-		}
+		name := t.Name
 		ui := parseToolUIMeta(t.Meta)
 		meta[name] = ui
 		defs[name] = appToolDefinition(t)
@@ -236,14 +236,13 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 			// An MCP App's helper tool, for its view to call: never offered to the model.
 			continue
 		}
-		fullName := "mcp__" + prefix + "__" + sanitizeForToolName(name)
 		props, req := parseInputSchema(t.InputSchema)
 		out = append(out, ConnectorTool{
 			ConnectorID:     server.ID,
 			ConnectorName:   server.Name,
 			ConnectorStatus: strings.TrimSpace(server.Status),
 			Name:            name,
-			FullName:        fullName,
+			FullName:        fullNames[name],
 			Description:     mcpToolDescription(server, t),
 			Properties:      props,
 			Required:        req,
@@ -422,6 +421,47 @@ func connectorPrefix(server *models.MCPServer) string {
 		return id
 	}
 	return sanitizeForToolName(server.Name)
+}
+
+// maxFullToolName is the longest function name every model API takes (OpenAI's and Gemini's limit).
+const maxFullToolName = 64
+
+// namedOnce drops tools without a name and repeats of a name: a call could only ever reach one of
+// them, and the model APIs refuse a request that offers the same name twice.
+func namedOnce(tools []mcpToolDefinition) []mcpToolDefinition {
+	seen := make(map[string]bool, len(tools))
+	out := make([]mcpToolDefinition, 0, len(tools))
+	for _, t := range tools {
+		t.Name = strings.TrimSpace(t.Name)
+		if t.Name == "" || seen[t.Name] {
+			continue
+		}
+		seen[t.Name] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+// toolFullNames gives each of a connector's tools the name the model calls it by, keyed by the
+// tool's own name. A name that is too long, or that another tool's name also turns into, ends in a
+// hash of the tool's own name. Every tool that shares a name gets one, so that which tool a name
+// reaches never depends on the order the server lists them in.
+func toolFullNames(prefix string, tools []mcpToolDefinition) map[string]string {
+	names := make(map[string]string, len(tools))
+	uses := make(map[string]int, len(tools))
+	for _, t := range tools {
+		names[t.Name] = "mcp__" + prefix + "__" + sanitizeForToolName(t.Name)
+		uses[names[t.Name]]++
+	}
+	for name, full := range names {
+		if len(full) <= maxFullToolName && uses[full] == 1 {
+			continue
+		}
+		sum := sha256.Sum256([]byte(name))
+		suffix := "_" + hex.EncodeToString(sum[:4])
+		names[name] = strings.TrimRight(full[:min(len(full), maxFullToolName-len(suffix))], "_") + suffix
+	}
+	return names
 }
 
 func sanitizeForToolName(name string) string {

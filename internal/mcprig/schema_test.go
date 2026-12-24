@@ -1,6 +1,7 @@
 package mcprig
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,4 +55,42 @@ func TestRefusedArgumentsLetTheModelTryAgain(t *testing.T) {
 	assert.Contains(t, tn.shown(1).Text, "arguments.query is required")
 	assert.True(t, tn.shown(1).IsError)
 	assert.Equal(t, "found bugs", tn.shown(2).Text)
+}
+
+// MCP allows longer tool names than some model APIs, and names that differ only in letters the
+// model APIs do not take. One such tool must not fail every message in the chat.
+func TestToolNamesTheModelAPIsDoNotTake(t *testing.T) {
+	t.Parallel()
+	long := "repository_" + strings.Repeat("a", 60)
+	named := func(name string) mcptest.Tool {
+		return mcptest.Tool{Name: name, Description: "This is " + name, Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("ran " + name) }}
+	}
+	for _, v := range vendors {
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, v)
+			srv := r.server(mcptest.Options{}, named(long+"_read"), named(long+"_write"), named("issue.get"), named("issue_get"))
+			tracker := r.connect(srv, nil)
+			// The model picks a tool by its description, as the name is not the server's own.
+			pick := func(name string) step {
+				return func(rd round) answer {
+					for _, tool := range rd.Tools {
+						if strings.Contains(tool.Description, "This is "+name+" ") {
+							return calls(tool.Name, nil)(rd)
+						}
+					}
+					t.Errorf("%s is not offered", name)
+					return says("Not there.")(rd)
+				}
+			}
+
+			tn := r.say("use each", tracker.loads("*"),
+				pick(long+"_read"), pick(long+"_write"), pick("issue.get"), pick("issue_get"), says("Done."))
+
+			assert.Equal(t, "ran "+long+"_read", tn.shown(1).Text)
+			assert.Equal(t, "ran "+long+"_write", tn.shown(2).Text)
+			assert.Equal(t, "ran issue.get", tn.shown(3).Text)
+			assert.Equal(t, "ran issue_get", tn.shown(4).Text)
+		})
+	}
 }

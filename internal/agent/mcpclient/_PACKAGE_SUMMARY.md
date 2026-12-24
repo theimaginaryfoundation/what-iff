@@ -39,6 +39,9 @@ In-process MCP runtime client for connector tool discovery and invocation.
   Redirects are followed only within the same origin, so a bearer token or request body is never replayed to another host or downgraded to http.
 - Discovery and execution use JSON-RPC method calls (`initialize`, `tools/list`, `tools/call`) with best-effort `notifications/initialized`.
 - `tools/list` follows `nextCursor` until there is none or it repeats, at most `maxToolListPages` pages and `maxListedTools` tools; hitting a cap is logged.
+- A tool's full name is at most 64 characters, the shortest limit among the model APIs (`toolFullNames`).
+  A longer name, and every name that another tool's also turns into (`issue.get` and `issue_get`), ends in a hash of the tool's own name.
+  A repeated name is offered once: the model APIs refuse a request with two tools of one name.
 - Tool results keep every content block (`tool_result.go`, ADR 0x042 §4): `text` goes to the output; `image`, `audio` and `blob` become attachments.
   An embedded `resource` adds its text under a label naming its URI, or attaches its blob; a `resource_link` is listed and marked as not opened.
   An embedded `ui://` resource is an app's interface (HTML for a view), so it is named in one line and its contents are left out.
@@ -96,6 +99,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `fixed_arguments_test.go` covers the merge (unset passthrough, fixed wins, nested merge, non-object arguments), the schema strip, and an end-to-end connector through a model call, an app view's call, and an edit through the cache.
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
 - `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text, blob and `ui://`), resource links, structured content beside links and attachments, the note for blocks not shown, and a view's data added once (`withViewData`).
+- `tool_names_test.go` covers the names tools get when their own are too long or clash.
 - `tools_list_test.go` covers paged `tools/list`, a repeated cursor and both caps.
 - `connector_roundtrip_test.go` exercises discovery, session headers, create/read/update/read, rejection, and verified cleanup over JSON and SSE, including legacy JSON-in-text results.
   Fault cases detect stale writes, unflagged errors, mutations after rejection, wrong targets, missing capabilities, ownership changes, and failed cleanup.
