@@ -191,6 +191,11 @@ type gateway struct {
 	marks  resumeMarks
 }
 
+// maxEventsAtOnce bounds the events of one connection being looked at together. The relay is an
+// address its user chose, and each event costs lookups on the server everyone shares; past this
+// many, its messages wait in the socket.
+const maxEventsAtOnce = 8
+
 // eventSink takes the events that may concern the persona (the service).
 type eventSink interface {
 	HandleEvent(ctx context.Context, bindingID uuid.UUID, ev nostr.Event)
@@ -368,6 +373,7 @@ func (g *gateway) dial(ctx context.Context, c models.BuzzConnection) (relaykit.C
 	log := g.logger.With(zap.String("community_id", c.Community.ID.String()), zap.String("relay", c.Community.RelayURL))
 	communityID := c.Community.ID
 	personaPub := c.Agent.PubKey
+	slots := make(relaykit.Slots, maxEventsAtOnce)
 	session := g.client.Open(ctx, buzzrelay.SessionConfig{
 		Endpoint: ep,
 		Signer:   signer,
@@ -375,7 +381,7 @@ func (g *gateway) dial(ctx context.Context, c models.BuzzConnection) (relaykit.C
 		Start:    start,
 		Timing:   g.timing,
 		Logger:   log,
-		OnEvent: func(subID string, ev nostr.Event) {
+		OnEvent: func(session context.Context, subID string, ev nostr.Event) {
 			defer relaykit.Recover(log, "a Buzz event") // this is the connection's read loop
 			id, err := uuid.Parse(strings.TrimPrefix(subID, subPrefix))
 			if err != nil {
@@ -394,7 +400,7 @@ func (g *gateway) dial(ctx context.Context, c models.BuzzConnection) (relaykit.C
 			if !buzzrelay.MayConcern(ev, personaPub) {
 				return
 			}
-			relaykit.Go(log, "a Buzz event", func() { g.events.HandleEvent(ctx, id, ev) })
+			slots.Go(session, log, "a Buzz event", func() { g.events.HandleEvent(ctx, id, ev) })
 		},
 		OnState: func(st buzzrelay.SessionState, detail string) {
 			status := models.BuzzCommunityError

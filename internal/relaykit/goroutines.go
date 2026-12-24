@@ -1,6 +1,8 @@
 package relaykit
 
 import (
+	"context"
+
 	"go.uber.org/zap"
 )
 
@@ -22,4 +24,21 @@ func Go(logger *zap.Logger, what string, fn func()) {
 		defer Recover(logger, what)
 		fn()
 	}()
+}
+
+// Slots bounds how many goroutines run at once: make(Slots, n) lets n.
+type Slots chan struct{}
+
+// Go is Go once a slot is free. It waits for one, so a caller that reads events takes no more of them
+// meanwhile, and gives up without running fn when ctx ends first.
+func (s Slots) Go(ctx context.Context, logger *zap.Logger, what string, fn func()) {
+	select {
+	case s <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	Go(logger, what, func() {
+		defer func() { <-s }()
+		fn()
+	})
 }

@@ -3,6 +3,8 @@ package buzzplugin
 import (
 	"context"
 	"net/http"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,15 +33,21 @@ type buzzRig struct {
 	binding    models.BuzzBinding
 	alice, bob *connectorrig.BuzzPerson
 	taken      connectorrig.Taken
+	// look, when set, runs first for each event the relay looks at.
+	look atomic.Pointer[func()]
 }
 
 // takenSink notes the messages the relay has dealt with.
 type takenSink struct {
 	eventSink
 	taken *connectorrig.Taken
+	look  *atomic.Pointer[func()]
 }
 
 func (s takenSink) HandleEvent(ctx context.Context, bindingID uuid.UUID, ev nostr.Event) {
+	if look := s.look.Load(); look != nil {
+		(*look)()
+	}
 	s.eventSink.HandleEvent(ctx, bindingID, ev)
 	s.taken.Add(ev.ID)
 }
@@ -62,7 +70,7 @@ func newBuzzRig(t *testing.T) *buzzRig {
 				s.PollEvery, s.RetryBackoff, s.Policy.Gather = 20*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
 				s.Stopping.Grace, s.Recovery.Every = 50*time.Millisecond, 50*time.Millisecond
 			},
-			events: func(to eventSink) eventSink { return takenSink{to, &r.taken} },
+			events: func(to eventSink) eventSink { return takenSink{to, &r.taken, &r.look} },
 		}
 	}
 	r.World = connectorrig.NewWorld(t)
@@ -197,6 +205,34 @@ func TestBuzzTalkThatIsNotForThePersonaIsLeftAlone(t *testing.T) {
 
 	assert.Equal(t, []string{"Seven."}, connectorrig.Texts(r.relay().Settle()))
 	assert.Len(t, r.Model.Prompts(), 2, "the question and the settling tag")
+}
+
+// A community's relay is an address its user chose: it cannot have more than a few events looked at
+// at once, and the rest are not lost.
+func TestBuzzLooksAtAFewEventsAtOnce(t *testing.T) {
+	r := newBuzzRig(t)
+	var looking, most atomic.Int32
+	release := make(chan struct{})
+	look := func() {
+		n := looking.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		<-release
+		looking.Add(-1)
+	}
+	r.look.Store(&look)
+
+	var ids []string
+	for i := range maxEventsAtOnce + 4 {
+		ids = append(ids, r.buzz.Say(r.bob, r.channel, connectorrig.BuzzPost{Text: "@Vix " + strconv.Itoa(i), Mentions: []string{r.vix}}))
+	}
+	connectorrig.Eventually(t, "a full set of events", func() bool { return looking.Load() == maxEventsAtOnce })
+	assert.Never(t, func() bool { return looking.Load() > maxEventsAtOnce }, 100*time.Millisecond, 5*time.Millisecond)
+	close(release)
+	for _, id := range ids {
+		r.taken.Wait(t, id, 1)
+	}
+	assert.EqualValues(t, maxEventsAtOnce, most.Load())
 }
 
 func TestBuzzRemovalFromTheChannelIsShownToTheOwner(t *testing.T) {

@@ -87,6 +87,33 @@ func TestGoLogsAPanic(t *testing.T) {
 	<-done
 }
 
+func TestSlotsMakeTheCallerWait(t *testing.T) {
+	slots := make(Slots, 2)
+	release := make(chan struct{})
+	for range 2 {
+		slots.Go(t.Context(), nil, "a test", func() { <-release; panic("a slot is free again all the same") })
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	returned := make(chan struct{})
+	go func() {
+		slots.Go(ctx, nil, "a test", func() { t.Error("ran after its caller gave up") })
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("did not wait for a slot")
+	case <-time.After(20 * time.Millisecond):
+	}
+	cancel()
+	<-returned
+
+	close(release)
+	ran := make(chan struct{})
+	slots.Go(t.Context(), nil, "a test", func() { close(ran) })
+	<-ran
+}
+
 // fakeClock is a Clock that moves only when told to.
 type fakeClock struct {
 	mu      sync.Mutex
