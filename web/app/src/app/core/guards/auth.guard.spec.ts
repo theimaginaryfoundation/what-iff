@@ -4,7 +4,36 @@ import { Router } from '@angular/router';
 
 import { AuthService } from '../services/auth.service';
 import { ExternalAuthProvider, NoopExternalAuthProvider } from '../auth/external-auth.provider';
-import { guestGuard } from './auth.guard';
+import { LOAD_PAGE, authGuard, guestGuard } from './auth.guard';
+
+describe('authGuard', () => {
+  function setup(needsFreshPage: boolean) {
+    const loadPage = vi.fn();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: AuthService, useValue: { isLoggedIn: () => true, needsFreshPage: () => needsFreshPage } },
+        { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+        { provide: Router, useValue: { navigate: vi.fn() } },
+        { provide: LOAD_PAGE, useValue: loadPage },
+      ],
+    });
+    const allowed = TestBed.runInInjectionContext(() => authGuard({} as any, { url: '/chat/latest?tab=1' } as any));
+    return { allowed, loadPage };
+  }
+
+  it('lets a signed-in user in', async () => {
+    const { allowed, loadPage } = setup(false);
+    expect(await allowed).toBe(true);
+    expect(loadPage).not.toHaveBeenCalled();
+  });
+
+  it('loads the page from the start after a sign-in that follows a sign-out', async () => {
+    const { allowed, loadPage } = setup(true);
+    expect(await allowed).toBe(false);
+    expect(loadPage).toHaveBeenCalledWith('/chat/latest?tab=1');
+  });
+});
 
 describe('guestGuard', () => {
   it('redirects authenticated users to chat', async () => {

@@ -6,8 +6,10 @@ import { Router } from '@angular/router';
 
 import { environment } from '../../../environments/environment';
 import { ExternalAuthProvider, NoopExternalAuthProvider } from '../auth/external-auth.provider';
+import { AccountExportService } from './account-export.service';
 import { AuthService } from './auth.service';
 import { ConfirmationService } from './confirmation.service';
+import { CurrentTimezoneService } from './current-timezone.service';
 import { UnsavedChangesService } from './unsaved-changes.service';
 import { LoggerService } from './logger.service';
 
@@ -61,6 +63,46 @@ describe('AuthService session check at startup', () => {
     expect(sessionStorage.getItem('access_token')).toBeNull();
     expect(sessionStorage.getItem('refresh_token')).toBeNull();
     expect(TestBed.inject(AuthService).isLoggedIn()).toBe(false);
+  });
+});
+
+describe('AuthService signing out and in on one page', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: Router, useValue: { navigate: vi.fn() } },
+        { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+        { provide: LoggerService, useValue: { error: vi.fn() } },
+        { provide: CurrentTimezoneService, useValue: { start: vi.fn(), stop: vi.fn() } },
+      ],
+    });
+  });
+
+  afterEach(() => sessionStorage.clear());
+
+  it('asks for a fresh page for the next account, and keeps nothing of the last one in session storage', async () => {
+    const auth = TestBed.inject(AuthService);
+    const http = TestBed.inject(HttpTestingController);
+    const signIn = async (id: string) => {
+      const done = auth.login({ username: id, password: 'x' }, 'local');
+      await Promise.resolve();
+      http.expectOne(`${environment.apiUrl}/user/login`).flush({ access_token: id, refresh_token: id, user: { id, username: id } });
+      await done;
+    };
+
+    await signIn('first');
+    expect(auth.needsFreshPage()).toBe(false);
+    TestBed.inject(AccountExportService).trackActiveImport('job-of-first');
+
+    auth.logout();
+    expect(sessionStorage.length).toBe(0);
+
+    await signIn('second');
+    expect(auth.needsFreshPage()).toBe(true);
   });
 });
 

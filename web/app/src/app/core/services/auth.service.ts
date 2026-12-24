@@ -21,6 +21,7 @@ import { ConfirmationService } from './confirmation.service';
 import { LoggerService } from './logger.service';
 import { UnsavedChangesService } from './unsaved-changes.service';
 import { ThemeService, THEME_STORAGE_KEY } from './theme.service';
+import { ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY } from './account-export.service';
 import { CurrentTimezoneService } from './current-timezone.service';
 import { getPasswordPolicyDescription } from '../utils/password-policy';
 import { apiErrorMessage } from '../utils/api-error.helpers';
@@ -68,6 +69,8 @@ export class AuthService {
   // Signal for reactive UI updates
   public isLoggedIn = signal<boolean>(false);
   public currentUser = signal<UserResponse | null>(null);
+
+  private sessionEnded = false;
 
   constructor() {
     // Initialize auth state without making HTTP calls to avoid circular dependency
@@ -476,6 +479,14 @@ export class AuthService {
   // Legacy JWT Authentication Methods (for parallel auth during transition)
   // =============================================================================
 
+  /**
+   * Whether a session ended since this page was loaded. Services all over the app keep what they
+   * loaded for that account, so the next sign-in starts on a freshly loaded page (see authGuard).
+   */
+  needsFreshPage(): boolean {
+    return this.sessionEnded;
+  }
+
   getAccessToken(): string | null {
     return sessionStorage.getItem('access_token');
   }
@@ -521,6 +532,7 @@ export class AuthService {
     sessionStorage.removeItem('access_token');
     sessionStorage.removeItem('refresh_token');
     sessionStorage.removeItem('external_access_token');
+    sessionStorage.removeItem(ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY);
   }
 
   private persistExternalTokens(tokens: ExternalSessionTokens | null | undefined, context: string): void {
@@ -565,6 +577,7 @@ export class AuthService {
   }
 
   private clearAuthState(): void {
+    this.sessionEnded = true;
     this.injector.get(CurrentTimezoneService).stop();
     this.clearTokens();
     this.currentUserSubject.next(null);
