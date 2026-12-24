@@ -213,7 +213,7 @@ func TestUpdateMemory_MovingUserMemoryPreservesSourceChat(t *testing.T) {
 	require.True(t, hasChat)
 }
 
-func TestPatchMemoriesBatch_AllOrNoneAbortsOnMissingButKeepsEarlierWrites(t *testing.T) {
+func TestPatchMemoriesBatch_AllOrNoneChangesNothingWhenOneIsMissing(t *testing.T) {
 	ctx := context.Background()
 	ds, cleanup := newMemoryTestDatastore(t)
 	defer cleanup()
@@ -224,21 +224,45 @@ func TestPatchMemoriesBatch_AllOrNoneAbortsOnMissingButKeepsEarlierWrites(t *tes
 	kept, err := ds.CreateMemoryFromInput(ctx, userID, models.CreateMemoryInput{Content: "original", Level: models.MemoryLevelGlobal})
 	require.NoError(t, err)
 
+	// The missing id sorts after every other, so the real memory is patched before the batch fails.
 	newContent := "patched before the batch failed"
 	result, err := ds.PatchMemoriesBatch(ctx, userID, models.BatchPatchMemoryInput{
-		IDs:       []uuid.UUID{kept.ID, uuid.New()},
+		IDs:       []uuid.UUID{kept.ID, uuid.Max},
 		Patch:     models.MemoryPatch{Content: &newContent},
 		AllOrNone: true,
 	})
 	require.ErrorIs(t, err, ErrMemoryNotFound)
 	require.Nil(t, result)
 
-	// Each id's UpdateMemory call is its own transaction, so all_or_none for
-	// patch does NOT roll back ids that already succeeded before the failure —
-	// unlike DeleteMemoriesBatch's all_or_none, which shares one transaction.
 	reloaded, err := ds.GetMemory(ctx, userID, kept.ID)
 	require.NoError(t, err)
-	require.Equal(t, newContent, reloaded.Content, "already-patched rows are kept even though the batch call reports an error")
+	require.Equal(t, "original", reloaded.Content)
+}
+
+func TestPatchMemoriesBatch_AllOrNoneReturnsResultsInRequestOrder(t *testing.T) {
+	ctx := context.Background()
+	ds, cleanup := newMemoryTestDatastore(t)
+	defer cleanup()
+
+	userID := uuid.New()
+	createTestUser(t, ds, userID)
+	ids := make([]uuid.UUID, 4)
+	for i := range ids {
+		mem, err := ds.CreateMemoryFromInput(ctx, userID, models.CreateMemoryInput{Content: "m", Level: models.MemoryLevelGlobal})
+		require.NoError(t, err)
+		ids[i] = mem.ID
+	}
+
+	starred := true
+	result, err := ds.PatchMemoriesBatch(ctx, userID, models.BatchPatchMemoryInput{
+		IDs: ids, Patch: models.MemoryPatch{Starred: &starred}, AllOrNone: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 4, result.UpdatedCount)
+	for i, mem := range result.Results {
+		require.Equal(t, ids[i], mem.ID)
+		require.True(t, mem.Starred)
+	}
 }
 
 func TestPatchMemoriesBatch_PartialSkipsMissingAndWrongOwnerContinues(t *testing.T) {

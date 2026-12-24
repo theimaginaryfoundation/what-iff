@@ -2,11 +2,18 @@ package datastore
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -44,4 +51,27 @@ func TestUpdateMemoryPin_RefusalsAreTheCallersErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrPersonalityNotFound)
 	_, err = ds.UpdateMemoryPin(ctx, userID, thread.ID, nil)
 	require.ErrorIs(t, err, ErrInvalidRequestBody)
+}
+
+// UpdateMemory writes every column back, so it must hold the row from its read on. SQLite has no
+// row locks, so this checks the statement sent to Postgres.
+func TestUpdateMemory_LocksTheRowItReads(t *testing.T) {
+	var read string
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(_, actual string) error {
+		read = actual
+		return nil
+	})))
+	require.NoError(t, err)
+	defer db.Close()
+	ds, err := NewDatastore(ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), db, zap.NewNop(), "12345678901234567890123456789012", nil)
+	require.NoError(t, err)
+	stop := errors.New("the read is all this test needs")
+	mock.ExpectBegin()
+	mock.ExpectQuery("").WillReturnError(stop)
+	mock.ExpectRollback()
+
+	starred := true
+	_, err = ds.UpdateMemory(context.Background(), uuid.New(), uuid.New(), models.MemoryPatch{Starred: &starred})
+	require.ErrorIs(t, err, stop)
+	require.True(t, strings.HasSuffix(read, "FOR UPDATE"), read)
 }
