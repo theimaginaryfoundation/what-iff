@@ -376,3 +376,30 @@ func TestTurnEnding_AStoppedTurnRecordsItsWebSearches(t *testing.T) {
 	require.Equal(t, models.ActionTypeWebSearch, records[1].ActionType)
 	require.Equal(t, 2, records[1].WebSearchCount)
 }
+
+// A second retry of a message, sent while the first is still being checked, joins the first one's
+// run instead of starting another.
+func TestRetryUserChatMessage_TwoAtOnceStartOneRun(t *testing.T) {
+	f := newTurnEndings(t)
+	ctx := middleware.ContextWithUser(context.Background(), f.userID, "")
+	msg, err := f.ds.CreateChatMessage(ctx, f.userID, models.ChatMessage{ChatID: f.chatID, Message: mockWait + "hello", Origin: models.MessageOriginUser})
+	require.NoError(t, err)
+
+	var other *models.ChatMessageResponse
+	previous := moderateTurnText
+	t.Cleanup(func() { moderateTurnText = previous })
+	moderateTurnText = func(context.Context, *Agent, ModerationCheck) (ModerationVerdict, error) {
+		moderateTurnText = nil
+		var err error
+		other, err = f.a.RetryUserChatMessage(ctx, f.chatID, msg.ID)
+		require.NoError(t, err)
+		return ModerationVerdict{}, nil
+	}
+	resp, err := f.a.RetryUserChatMessage(ctx, f.chatID, msg.ID)
+	require.NoError(t, err)
+	require.Equal(t, other.JobID, resp.JobID)
+	require.Equal(t, 1, f.client.Job.Query().CountX(ctx))
+
+	require.NoError(t, f.a.CancelJob(ctx, f.userID, uuid.MustParse(resp.JobID)))
+	waitForRun(t, f.a, resp.JobID)
+}

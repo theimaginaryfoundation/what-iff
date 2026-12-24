@@ -944,7 +944,15 @@ func (a *Agent) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid
 	if err := a.moderateSavedUserMessage(detachedCtx, userID, msg, ModerationPathRetry); err != nil {
 		return nil, err
 	}
-	return a.rerunUserMessage(detachedCtx, userID, msg, "retry")
+	// Checked again as the run is created: another retry may have started one since.
+	run, created, err := a.ds.RetryTurn(detachedCtx, userID, messageID, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create job: %w", err)
+	}
+	if !created {
+		return &models.ChatMessageResponse{ID: messageID, JobID: run.ID.String(), Type: JobTypeChatMessage}, nil
+	}
+	return a.startUserMessageRun(detachedCtx, userID, run, msg, "retry"), nil
 }
 
 // detachTurnContext detaches a turn started from a request from the request's cancellation: the
@@ -959,25 +967,6 @@ func detachTurnContext(ctx context.Context) (context.Context, uuid.UUID, error) 
 	detachedCtx = metering.WithTurnSource(detachedCtx, turnSource)
 	userID, _ := middleware.GetUserIDFromContext(detachedCtx)
 	return detachedCtx, userID, nil
-}
-
-// rerunUserMessage starts another chat_message job answering the saved user message msg (a
-// retry), on detachedCtx (detachTurnContext). action names the path in the job's logs.
-func (a *Agent) rerunUserMessage(detachedCtx context.Context, userID uuid.UUID, msg *models.ChatMessage, action string) (*models.ChatMessageResponse, error) {
-	if err := a.ds.SetChatMessageLastError(detachedCtx, userID, msg.ID, nil, ""); err != nil {
-		a.logger.Warn("failed to clear last_error_message before "+action, zap.Error(err))
-	}
-
-	newJob, err := a.ds.CreateJob(detachedCtx, userID, models.Job{
-		JobType:     JobTypeChatMessage,
-		Reference:   msg.ID.String(),
-		Status:      models.JobStatusPending,
-		DraftDeltas: []string{},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create job: %w", err)
-	}
-	return a.startUserMessageRun(detachedCtx, userID, newJob, msg, action), nil
 }
 
 // startUserMessageRun starts newJob, a chat_message job just created for the saved user message

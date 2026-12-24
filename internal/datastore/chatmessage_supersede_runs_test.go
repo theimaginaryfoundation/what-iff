@@ -120,6 +120,41 @@ func TestRegenerateTurn_StartsOneRunAtATime(t *testing.T) {
 }
 
 // RegenerateTurn flags the user message out of memory when asked, and clears its last error.
+// A retry starts one run at a time too, but hands back the one that is running.
+func TestRetryTurn_StartsOneRunAtATime(t *testing.T) {
+	ds, cleanup := newSupersedeTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	f := newSupersedeFixture(t, ds)
+	u1 := f.add(t, models.MessageOriginUser, "u1")
+	boom := "boom"
+	require.NoError(t, ds.SetChatMessageLastError(ctx, f.userID, u1, &boom, "code"))
+
+	first, created, err := ds.RetryTurn(ctx, f.userID, u1, time.Now())
+	require.NoError(t, err)
+	require.True(t, created)
+	require.Equal(t, models.JobStatusPending, first.Status)
+	require.Nil(t, f.get(t, u1).LastErrorMessage)
+
+	again, created, err := ds.RetryTurn(ctx, f.userID, u1, time.Now())
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, first.ID, again.ID)
+
+	// A finished run, and one whose worker died, do not hold up the next retry.
+	f.finish(t, first)
+	second, created, err := ds.RetryTurn(ctx, f.userID, u1, time.Now())
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NotEqual(t, first.ID, second.ID)
+	_, created, err = ds.RetryTurn(ctx, f.userID, u1, time.Now().Add(TurnJobStaleAfter+time.Minute))
+	require.NoError(t, err)
+	require.True(t, created)
+
+	_, _, err = ds.RetryTurn(ctx, uuid.New(), u1, time.Now())
+	require.ErrorIs(t, err, ErrChatMessageNotFound, "another account's message")
+}
+
 func TestRegenerateTurn_FlagsAndClearsTheUserMessage(t *testing.T) {
 	ds, cleanup := newSupersedeTestDatastore(t)
 	defer cleanup()

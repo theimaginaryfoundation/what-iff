@@ -199,6 +199,7 @@ A write that links a row to an id from a request checks first that the id is the
   `GetChatMessage` by id still returns a superseded message.
   `SupersedeTurn` and `RegenerateTurn` act on the latest turn only (`ErrTurnNotLatest`), and settle by run: a turn's runs are its turn jobs (`chat_message`, and `agent_job_run` on the sync path) whose reference is the user message, and its replies are the `result_id`s those runs recorded (only a turn with no run, imported history, falls back to the assistant messages after it, except a scheduled run's).
   Both, and `SettleTurnReply`, lock the user message row first (`lockRowForUpdate`; no clause on SQLite), so per turn they run one at a time: `RegenerateTurn` re-checks there that no run is unfinished (`ErrTurnRunning`) and creates the new run's job in the same transaction; `SupersedeTurn` returns the turn's unfinished runs for the caller to stop.
+  `RetryTurn` creates a retry's run the same way, but returns the unfinished run when there is one.
   `SettleTurnReply` (and `finalizeChatJobWithPartial`, which takes the lock before it writes the chat row) supersedes a reply whose turn was taken back or whose run is no longer the turn's newest, records it on its run otherwise, and links `superseded_by` from the replies a regenerate replaced.
   Both clear `chat.response_id`.
   The bookmark lists (`ListChatMessageBookmarks`, `ListChatMessageBookmarksPage`) leave superseded messages out too.
