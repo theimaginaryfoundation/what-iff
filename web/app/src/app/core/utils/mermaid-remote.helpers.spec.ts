@@ -29,6 +29,10 @@ describe('mayLoadFromElsewhere', () => {
     ['a colour in a directive', '%%{init: {"c4":{"person_bg_color":"url(//other.test/1)"}}}%%\nC4Context'],
     ['an HTML label', `sequenceDiagram\n A->>B: $$x$$ <img src='${U}1.png'>`],
     ['an HTML label with entities', 'sequenceDiagram\n A->>B: $$x$$ #lt;img src=#47;#47;other.test/1.png#gt;'],
+    ...['/&Tab;/', '/&NewLine;/', '/&#9/', '&#104ttps:', 'ht&#x74ps:', '/#Tab;/', '/#9;/', '#104;ttps:'].map(start => [
+      `an HTML label whose address starts with ${start}`,
+      `classDiagram\n class A["$$x$$ <img src='${start}other.test/1.png'>"]`,
+    ]),
   ])('holds back a diagram with %s', (_what, source) => {
     expect(mayLoadFromElsewhere(source)).toBe(true);
   });
@@ -45,6 +49,7 @@ describe('mayLoadFromElsewhere', () => {
       'a stereotype',
       'classDiagram\n class Shape {\n <<interface>>\n +draw(int x) List~int~\n }\n Shape <|-- Circle\n style Shape fill:#fff;',
     ],
+    ['an icon and grey colours', 'flowchart TD\n A@{ icon: "fa:bell", label: "Bell" }\n style A fill:#333;stroke:#ccc;'],
     ['a relationship', `erDiagram\n A ||--o{ B : has\n A { string url "${U}" }`],
   ])('draws a diagram with %s', (_what, source) => {
     expect(mayLoadFromElsewhere(source)).toBe(false);

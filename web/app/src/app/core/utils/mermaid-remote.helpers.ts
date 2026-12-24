@@ -44,8 +44,13 @@ const ADDRESS = new RegExp(
     'https?:',
     ENCODED,
     JOINED,
-    // A slash, colon or backslash as an entity, in HTML's form or Mermaid's (`#47;`).
-    '[&#]#?(?:0*(?:47|58|92)|x0*(?:2f|3a|5c)|sol|colon|bsol)\\b',
+    // A slash, colon or backslash as an entity, in HTML's form or Mermaid's (`#47;`), or a tab or line
+    // break, which the browser drops from an address.
+    '[&#]#?(?:0*(?:47|58|92)|x0*(?:2f|3a|5c)|sol|colon|bsol|tab|newline)\\b',
+    // Any other character by its number, as it may be a letter of `https:`. Mermaid's form counts up to
+    // 127, the last one an address can need, so that most grey colours (`#333;`) do not.
+    '&#',
+    '#0*(?:\\d\\d?|1[01]\\d|12[0-7]);',
   ].join('|'),
   'i',
 );
