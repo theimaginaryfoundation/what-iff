@@ -539,13 +539,10 @@ class DocxWriter {
   private runsXml(ctx: WriteContext, from: number, to: number, baseTs: DocTextStyle, paragraphDirectTs: DocTextStyle | undefined): string {
     const stream = ctx.body.dataStream;
     const runs = (ctx.body.textRuns ?? []).filter(r => r.ed > from && r.st < to).sort((a, b) => a.st - b.st);
-    const ranges = (ctx.body.customRanges ?? [])
-      .filter(r => r.endIndex >= from && r.startIndex < to)
-      .sort((a, b) => a.startIndex - b.startIndex);
+    const flows = flowRanges(ctx.body).filter(r => r.endIndex >= from && r.startIndex < to);
     const out: string[] = [];
-    let i = from;
     const runAt = (pos: number): DocTextRun | undefined => runs.find(r => r.st <= pos && pos < r.ed);
-    const flush = (map: Map<number, string[]>, at: number) => {
+    const flush = <K>(map: Map<K, string[]>, at: K) => {
       const marks = map.get(at);
       if (marks) {
         out.push(...marks);
@@ -609,72 +606,66 @@ class DocxWriter {
       flush();
       return pieces.length ? `<w:r>${rPr}${pieces.join('')}</w:r>` : '';
     };
-    while (i < to) {
-      const ch = stream[i];
-      if (ch === TOKEN.CUSTOM_BLOCK) {
-        flush(ctx.before, i);
-        const raw = ctx.rawRunAt.get(i);
-        const blockId = ctx.blockAt.get(i);
-        const drawing = blockId ? ctx.scope.drawings?.[blockId] : undefined;
-        if (raw) out.push(raw);
-        else if (drawing) out.push(this.drawingRunXml(ctx, drawing));
-        else this.fidelity.drop('Blocks without a drawing');
-        flush(ctx.after, i);
-        i++;
-        continue;
-      }
-      const note = ctx.noteAt.get(i);
-      if (note) {
-        flush(ctx.before, i);
-        out.push(note);
-        flush(ctx.after, i);
-        i++;
-        continue;
-      }
-      const range = ranges.find(r => r.startIndex === i && (r.rangeType === CUSTOM_RANGE.HYPERLINK || r.rangeType === CUSTOM_RANGE.FIELD));
-      if (range) {
-        const rangeEnd = Math.min(to, range.endIndex + 1);
-        flush(ctx.outerOpen, i);
-        const inner: string[] = [];
-        const saved = out.length;
-        emitText(i, rangeEnd, runXml);
-        inner.push(...out.splice(saved));
-        if (range.rangeType === CUSTOM_RANGE.HYPERLINK) {
-          const url = savedLinkUrl(range.properties);
-          const tooltip = range.properties?.['tooltip'] ? ` w:tooltip="${escapeXml(String(range.properties['tooltip']))}"` : '';
-          if (url.startsWith('#')) out.push(`<w:hyperlink w:anchor="${escapeXml(url.slice(1))}"${tooltip}>${inner.join('')}</w:hyperlink>`);
-          else {
-            const relId = ctx.addRel(ctx.rels, REL_TYPE.hyperlink, url, true);
-            out.push(`<w:hyperlink r:id="${relId}"${tooltip}>${inner.join('')}</w:hyperlink>`);
-          }
-        } else {
-          const instruction = String(range.properties?.['instruction'] ?? 'PAGE');
-          out.push(
-            `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${escapeXml(instruction)} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${inner.join('')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`,
-          );
+    /** The content of [start, end). `inside` holds the links and fields already opened around it. */
+    const emitContent = (start: number, end: number, inside: DocCustomRange[]) => {
+      let i = start;
+      while (i < end) {
+        const range = flows.find(r => r.startIndex === i && !inside.includes(r));
+        if (range) {
+          const rangeEnd = Math.min(end, range.endIndex + 1);
+          flush(ctx.outerOpen, range);
+          const at = out.length;
+          emitContent(i, rangeEnd, [...inside, range]);
+          const inner = out.splice(at).join('');
+          out.push(range.rangeType === CUSTOM_RANGE.HYPERLINK ? this.hyperlinkXml(ctx, range, inner) : fieldXml(range, inner));
+          flush(ctx.outerClose, range);
+          i = rangeEnd;
+          continue;
         }
-        flush(ctx.outerClose, rangeEnd - 1);
-        i = rangeEnd;
-        continue;
+        const note = ctx.noteAt.get(i);
+        if (note || stream[i] === TOKEN.CUSTOM_BLOCK) {
+          flush(ctx.before, i);
+          out.push(note ?? this.customBlockXml(ctx, i));
+          flush(ctx.after, i);
+          i++;
+          continue;
+        }
+        const block = stream.indexOf(TOKEN.CUSTOM_BLOCK, i);
+        const nextStop = Math.min(
+          end,
+          block === -1 ? end : block,
+          ...flows.filter(r => r.startIndex > i).map(r => r.startIndex),
+          ...[...ctx.noteAt.keys()].filter(k => k > i),
+        );
+        emitText(i, nextStop, runXml);
+        i = nextStop;
       }
-      const nextStop = Math.min(
-        to,
-        ...ranges
-          .filter(r => r.startIndex > i && (r.rangeType === CUSTOM_RANGE.HYPERLINK || r.rangeType === CUSTOM_RANGE.FIELD))
-          .map(r => r.startIndex),
-        ...[...ctx.noteAt.keys()].filter(k => k > i),
-        (() => {
-          const b = stream.indexOf(TOKEN.CUSTOM_BLOCK, i);
-          return b === -1 || b >= to ? to : b;
-        })(),
-      );
-      emitText(i, nextStop, runXml);
-      i = nextStop;
-    }
+    };
+    emitContent(from, to, []);
     // Marks on the paragraph mark itself (a collapsed bookmark at the end of a paragraph).
     flush(ctx.before, to);
     flush(ctx.after, to);
     return out.join('');
+  }
+
+  /** What a custom-block sentinel stands for: a run kept from the original, or a picture. */
+  private customBlockXml(ctx: WriteContext, at: number): string {
+    const raw = ctx.rawRunAt.get(at);
+    if (raw) return raw;
+    const blockId = ctx.blockAt.get(at);
+    const drawing = blockId ? ctx.scope.drawings?.[blockId] : undefined;
+    if (drawing) return this.drawingRunXml(ctx, drawing);
+    this.fidelity.drop('Blocks without a drawing');
+    return '';
+  }
+
+  private hyperlinkXml(ctx: WriteContext, range: DocCustomRange, inner: string): string {
+    const url = savedLinkUrl(range.properties);
+    const tooltip = range.properties?.['tooltip'] ? ` w:tooltip="${escapeXml(String(range.properties['tooltip']))}"` : '';
+    const target = url.startsWith('#')
+      ? `w:anchor="${escapeXml(url.slice(1))}"`
+      : `r:id="${ctx.addRel(ctx.rels, REL_TYPE.hyperlink, url, true)}"`;
+    return `<w:hyperlink ${target}${tooltip}>${inner}</w:hyperlink>`;
   }
 
   /**
@@ -683,15 +674,16 @@ class DocxWriter {
    * only patch mode keeps; a fresh file drops them.
    */
   private planMarkers(ctx: WriteContext, body: DocBody, isMain: boolean): void {
-    const push = (map: Map<number, string[]>, at: number, xml: string) => map.set(at, [...(map.get(at) ?? []), xml]);
-    const pushFirst = (map: Map<number, string[]>, at: number, xml: string) => map.set(at, [xml, ...(map.get(at) ?? [])]);
-    const isFlowRange = (r: DocCustomRange) => r.rangeType === CUSTOM_RANGE.HYPERLINK || r.rangeType === CUSTOM_RANGE.FIELD;
+    const push = <K>(map: Map<K, string[]>, at: K, xml: string) => map.set(at, [...(map.get(at) ?? []), xml]);
+    const pushFirst = <K>(map: Map<K, string[]>, at: K, xml: string) => map.set(at, [xml, ...(map.get(at) ?? [])]);
+    const flows = flowRanges(body);
     /** Wraps run-level content, staying outside a hyperlink or field it holds whole so the XML nests. */
     const wrap = (start: number, end: number, open: string, close: string) => {
-      const flows = (body.customRanges ?? []).filter(isFlowRange);
-      if (flows.some(h => h.startIndex === start && h.endIndex <= end)) push(ctx.outerOpen, start, open);
+      const first = flows.find(h => h.startIndex === start && h.endIndex <= end);
+      if (first) push(ctx.outerOpen, first, open);
       else push(ctx.before, start, open);
-      if (flows.some(h => h.endIndex === end && h.startIndex >= start)) pushFirst(ctx.outerClose, end, close);
+      const last = flows.find(h => h.endIndex === end && h.startIndex >= start);
+      if (last) pushFirst(ctx.outerClose, last, close);
       else pushFirst(ctx.after, end, close);
     };
     // A comment thread: every comment in it is marked over the same text, as Word marks replies.
@@ -1095,15 +1087,39 @@ interface WriteContext {
   /** Marks (bookmarks, comment ranges) emitted before the character at a position, and after it. */
   before: Map<number, string[]>;
   after: Map<number, string[]>;
-  /** Tags that go outside a hyperlink or field starting or ending here. */
-  outerOpen: Map<number, string[]>;
-  outerClose: Map<number, string[]>;
+  /** Tags that go around a hyperlink or field, by its range. */
+  outerOpen: Map<DocCustomRange, string[]>;
+  outerClose: Map<DocCustomRange, string[]>;
   /** The XML of a line or column break that is not a plain `<w:br/>`. */
   breakAt: Map<number, string>;
   rPrChanges: DocCustomRange[];
   blockSdts: DocCustomRange[];
   rowSdts: DocCustomRange[];
   cellSdts: DocCustomRange[];
+}
+
+/**
+ * The hyperlinks and fields of a body, outermost first where several start together. A link inside
+ * a link is left out: Word follows only the outer one.
+ */
+function flowRanges(body: DocBody): DocCustomRange[] {
+  const isLink = (r: DocCustomRange) => r.rangeType === CUSTOM_RANGE.HYPERLINK;
+  const flows = (body.customRanges ?? [])
+    .filter(r => isLink(r) || r.rangeType === CUSTOM_RANGE.FIELD)
+    .sort((a, b) => a.startIndex - b.startIndex || b.endIndex - a.endIndex || a.rangeType - b.rangeType);
+  let linkEnd = -1;
+  return flows.filter(r => {
+    if (!isLink(r)) return true;
+    if (r.startIndex <= linkEnd) return false;
+    linkEnd = r.endIndex;
+    return true;
+  });
+}
+
+function fieldXml(range: DocCustomRange, inner: string): string {
+  const instruction = String(range.properties?.['instruction'] ?? 'PAGE');
+  const mark = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  return `${mark('begin')}<w:r><w:instrText xml:space="preserve"> ${escapeXml(instruction)} </w:instrText></w:r>${mark('separate')}${inner}${mark('end')}`;
 }
 
 function dirOf(path: string): string {

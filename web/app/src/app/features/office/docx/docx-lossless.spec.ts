@@ -159,6 +159,8 @@ const TOC =
   P(FLD('end'));
 
 const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
+  { name: 'a legacy drawing in a link', body: P(LINK(T('see ') + PICT + T(' it'))) },
+  { name: 'a note reference in a link', body: P(LINK(T('see') + NOTE + T(' it'))) },
   {
     name: 'headers, footers and page numbers of each section',
     body:
@@ -214,6 +216,35 @@ const runProperties = (root: Element, text: string) =>
   within(root, 'w:r')
     .find(r => r.textContent === text)!
     .getElementsByTagName('w:rPr')[0];
+
+describe('links and fields in a saved Word file', () => {
+  it('hold everything that was in them', async () => {
+    const link = async (body: string) => {
+      const saved = await save(P(T('Before ') + LINK(body) + T(' after')));
+      const links = within(await saved.after, 'w:hyperlink');
+      expect(links).toHaveLength(1);
+      expect((await saved.after).textContent).toMatch(/^Before .* after$/);
+      return links[0];
+    };
+    const first = await link(picture() + T('text'));
+    expect(within(first, 'w:drawing')).toHaveLength(1);
+    expect(first.textContent).toBe('text');
+    expect(within(await link(T('text') + picture()), 'w:drawing')).toHaveLength(1);
+    expect(within(await link(picture()), 'w:drawing')).toHaveLength(1);
+    expect(within(await link(T('text') + PICT), 'w:pict')).toHaveLength(1);
+    expect(within(await link(T('text') + NOTE), 'w:footnoteReference')).toHaveLength(1);
+    expect(within(await link(FIELD('PAGEREF there', T('4'))), 'w:fldChar')).toHaveLength(3);
+  });
+
+  it('nest with a tracked insertion that covers part of them', async () => {
+    const ins = (inner: string) => `<w:ins w:id="5" w:author="A">${inner}</w:ins>`;
+    const { after } = await save(P(LINK(T('page ') + ins(FIELD('PAGEREF there', T('4'))))));
+    const inserted = within(await after, 'w:ins');
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].parentElement?.tagName).toBe('w:hyperlink');
+    expect(within(inserted[0], 'w:fldChar')).toHaveLength(3);
+  });
+});
 
 describe('sections in a saved Word file', () => {
   const section = (refs: string, text: string) => P(`<w:pPr><w:sectPr>${refs}${PAGE}${MARGINS}</w:sectPr></w:pPr>${T(text)}`);
