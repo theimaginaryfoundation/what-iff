@@ -374,9 +374,12 @@ func sliceAxisInto3(total int) [3]int {
 // then splits width and height into three bands; if width or height is not divisible by 3, the last
 // column(s) or row(s) absorb the extra 1–2 pixels so generation still succeeds despite trim/model drift.
 func SlicePNGGrid3x3(pngData []byte) ([][]byte, error) {
-	img, err := png.Decode(bytes.NewReader(pngData))
+	img, format, err := imageutil.Decode(pngData)
 	if err != nil {
 		return nil, fmt.Errorf("decode png: %w", err)
+	}
+	if format != "png" {
+		return nil, fmt.Errorf("decode png: the image is %s", format)
 	}
 	rgba := imageToRGBA(img)
 	b0 := rgba.Bounds()

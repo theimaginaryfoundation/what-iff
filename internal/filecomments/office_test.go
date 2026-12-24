@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/filesave"
@@ -86,5 +87,37 @@ func TestOfficeChangeSavesANewVersionOverTheOneRead(t *testing.T) {
 	store.file.Name = "notes.md"
 	if _, err := office.List(ctx, uuid.New(), store.file.ID); !errors.Is(err, ErrNotText) {
 		t.Fatalf("not office: %v", err)
+	}
+}
+
+func TestOfficeFilesAreReadOneAtATime(t *testing.T) {
+	files := memFiles{"k1": []byte("doc")}
+	store := &fakeStore{file: &models.FileAttachment{ID: uuid.New(), S3Key: "k1", Name: "Brief.docx", ContentVersion: 1}}
+	office := NewOffice(store, files, &memSaver{store: store, files: files}, map[string]officecomments.Format{".docx": appendFormat{}})
+	short := func() context.Context {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	_, err := office.Change(context.Background(), uuid.New(), nil, store.file.ID, func(_ officecomments.Format, data []byte) ([]byte, string, error) {
+		if _, err := office.List(short(), uuid.New(), store.file.ID); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("list beside a change: %v", err)
+		}
+		if _, err := office.Change(short(), uuid.New(), nil, store.file.ID, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("change beside a change: %v", err)
+		}
+		return data, "t", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The turn is given back, also when reading a file panics.
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = office.Change(short(), uuid.New(), nil, store.file.ID, func(officecomments.Format, []byte) ([]byte, string, error) { panic("read") })
+	}()
+	if _, err := office.List(short(), uuid.New(), store.file.ID); err != nil {
+		t.Fatal(err)
 	}
 }

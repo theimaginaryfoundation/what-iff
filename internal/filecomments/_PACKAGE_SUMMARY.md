@@ -17,6 +17,7 @@ Keeps the comments on text, code and image files (ADR 0x045) and draw.io diagram
 - **`Update`** (`agent.go`, ADR 0x046) reads a file's threads with the text they are on, applies a change and writes it, again once when the file or comments changed in between.
   Its change sets authorship itself (the agent's comments are the agent's), so it skips `keepAuthorship`; **`AnchorOn`** places a thread by quoting the text (`ErrQuoteNotFound`, `ErrQuoteAmbiguous`) and **`Lines`** names a range's lines.
 - **`Office`** (`office.go`, ADR 0x046) reads and changes the comments inside Word, PowerPoint and Excel files through the `internal/officecomments` formats, by extension.
+  It reads or changes one file at a time in the process, because a large one takes some hundred MB while it is read; a caller waits its turn until its context ends.
   A change replaces the file's content (no earlier version is kept, ADR 0x043), saved through `filesave.Service.Replace` over the version read and started again once when someone saved meanwhile (`ErrStaleContent` after that).
 - **`MentionContext`** (`mention.go`, ADR 0x046) renders the context a comment that mentions the agent sends with its message: the file, what the thread is on and the thread before the comment, bounded in length; `ShortQuote` is the quote a link to the thread shows.
 - **Images:** every thread is on the whole file (`anchor` null, no quote); no text is read and an edit leaves the threads as they are.

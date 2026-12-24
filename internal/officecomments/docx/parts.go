@@ -1,6 +1,7 @@
 package docx
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -76,6 +77,8 @@ type comments struct {
 	paths    map[string]string
 	comments []*wordComment
 	people   []person
+	// personIDs are the panel's ids by author.
+	personIDs map[string]string
 }
 
 func readComments(p *pkg) (*comments, error) {
@@ -87,7 +90,7 @@ func readComments(p *pkg) (*comments, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &comments{p: p, mainPath: mainPath, paths: map[string]string{}}
+	c := &comments{p: p, mainPath: mainPath, paths: map[string]string{}, personIDs: map[string]string{}}
 	for _, part := range commentParts {
 		for _, r := range rels {
 			if r.typ == part.rel && !r.external {
@@ -160,8 +163,9 @@ func readComments(p *pkg) (*comments, error) {
 		return nil, err
 	}
 	used := map[string]bool{}
+	textBytes := 0
 	if r != nil {
-		for _, el := range r.all(nsW, "comment") {
+		for _, el := range r.topmost(nsW, "comment") {
 			wordID, ok := el.attr(nsW, "id")
 			if !ok {
 				continue
@@ -188,6 +192,10 @@ func readComments(p *pkg) (*comments, error) {
 			texts := make([]string, len(paragraphs))
 			for i, p := range paragraphs {
 				texts[i] = paragraphText(p)
+				// A paragraph's text has that of any inside it, so it can count more than once.
+				if textBytes += len(texts[i]); textBytes > officecomments.MaxPartBytes {
+					return nil, officecomments.ErrTooLarge
+				}
 			}
 			wc := &wordComment{wordID: wordID, id: id, author: author, text: strings.Join(texts, "\n"),
 				lastParaID: lastParaID, durableID: durableID}
@@ -215,6 +223,9 @@ func readComments(p *pkg) (*comments, error) {
 				pr.userID, _ = presence[0].attr(nsW15, "userId")
 			}
 			c.people = append(c.people, pr)
+			if _, ok := c.personIDs[pr.author]; !ok {
+				c.personIDs[pr.author] = officecomments.PersonID(pr.providerID, pr.userID, pr.author)
+			}
 		}
 	}
 	return c, nil
@@ -252,10 +263,8 @@ func wordDate(value string) time.Time {
 
 // personID is the panel's id for an author, as the browser's personFor.
 func (c *comments) personID(author string) string {
-	for _, p := range c.people {
-		if p.author == author {
-			return officecomments.PersonID(p.providerID, p.userID, author)
-		}
+	if id, ok := c.personIDs[author]; ok {
+		return id
 	}
 	return "author:" + author
 }
@@ -288,6 +297,7 @@ func (c *comments) threads() ([]*thread, map[string]*thread) {
 		return at
 	}
 	var list []*thread
+	roots := map[*thread][]*wordComment{} // more than one when comments share an id
 	byWordID := map[string]*thread{}
 	byID := map[string]*thread{}
 	for _, wc := range c.comments {
@@ -299,11 +309,15 @@ func (c *comments) threads() ([]*thread, map[string]*thread) {
 			list = append(list, t)
 		}
 		if wc == root {
-			t.comments = append([]*wordComment{wc}, t.comments...)
+			roots[t] = append(roots[t], wc)
 		} else {
 			t.comments = append(t.comments, wc)
 		}
 		byWordID[wc.wordID] = t
+	}
+	for t, first := range roots {
+		slices.Reverse(first)
+		t.comments = append(first, t.comments...)
 	}
 	return list, byWordID
 }

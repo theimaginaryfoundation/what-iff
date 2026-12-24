@@ -29,8 +29,8 @@ var _ officecomments.Format = Format{}
 type thread struct {
 	officecomments.Thread
 	slide *slide
-	// cm is the modern comment element, nil for a legacy thread.
-	cm *node
+	// legacy is a thread not in the modern form.
+	legacy bool
 	// pos is the pin's offset in points from the slide's top-left, for a thread on no shape.
 	pos     [2]float64
 	onShape bool
@@ -42,33 +42,55 @@ func (d *deck) slideThreads(sl *slide) []thread {
 	if slideRoot == nil {
 		return nil
 	}
-	list := shapes(slideRoot)
+	byID := shapesByID(shapes(slideRoot))
 	var out []thread
+	add := func(t thread) bool {
+		if err := d.p.budget.Place(t.Thread); err != nil {
+			d.p.fail(err)
+			return false
+		}
+		out = append(out, t)
+		return true
+	}
+	seen := map[string]bool{}
 	for _, r := range d.p.rels(sl.path) {
 		if r.External {
 			continue
+		}
+		if r.Type == relModernComments || r.Type == relLegacyComments {
+			if target := resolveTarget(sl.path, r.Target); seen[target] {
+				continue
+			} else {
+				seen[target] = true
+			}
 		}
 		switch r.Type {
 		case relModernComments:
 			root, _ := d.p.xml(resolveTarget(sl.path, r.Target))
 			for _, cm := range root.kids(nsP188, "cm") {
-				out = append(out, d.modernThread(sl, list, cm))
+				if !add(d.modernThread(sl, byID, cm)) {
+					return nil
+				}
 			}
 		case relLegacyComments:
 			root, _ := d.p.xml(resolveTarget(sl.path, r.Target))
-			out = append(out, d.legacyThreads(sl, root)...)
+			for _, t := range d.legacyThreads(sl, root) {
+				if !add(t) {
+					return nil
+				}
+			}
 		}
 	}
 	return out
 }
 
-func (d *deck) modernThread(sl *slide, list []shape, cm *node) thread {
+func (d *deck) modernThread(sl *slide, byID map[string]*shape, cm *node) thread {
 	comment := func(el *node) officecomments.Comment {
-		id, name := person(d.authorByID(el.attr("authorId")), "")
-		return officecomments.Comment{ID: el.attr("id"), AuthorID: id, AuthorName: name,
+		by := d.personByID(el.attr("authorId"))
+		return officecomments.Comment{ID: el.attr("id"), AuthorID: by.id, AuthorName: by.name,
 			CreatedAt: parseTime(el.attr("created")), Text: bodyText(el.kid(nsP188, "txBody"))}
 	}
-	t := thread{slide: sl, cm: cm}
+	t := thread{slide: sl}
 	t.ID = cm.attr("id")
 	t.Comments = append(t.Comments, comment(cm))
 	for _, r := range cm.kid(nsP188, "replyLst").kids(nsP188, "reply") {
@@ -96,7 +118,7 @@ func (d *deck) modernThread(sl *slide, list []shape, cm *node) thread {
 	}
 	var sh *shape
 	if shapeMk != nil {
-		sh = shapeByID(list, shapeMk.attr("id"))
+		sh = byID[shapeMk.attr("id")]
 	}
 	if pos := cm.kid(nsP188, "pos"); pos != nil {
 		x, _ := strconv.ParseFloat(pos.attr("x"), 64)
@@ -117,7 +139,7 @@ func (d *deck) modernThread(sl *slide, list []shape, cm *node) thread {
 		cp := atoi(txMk.attr("cp"))
 		n := atoi(txMk.attr("len"))
 		if cp >= 0 && n > 0 {
-			if words := strings.TrimSpace(utf16Slice(sh.text(), cp, n)); words != "" {
+			if words := strings.TrimSpace(sh.words(cp, n)); words != "" {
 				t.On = words
 			}
 		}
@@ -155,12 +177,15 @@ func (d *deck) legacyThreads(sl *slide, root *node) []thread {
 		if idx == "" {
 			idx = "0"
 		}
-		id, name := person(nil, d.legacyNames[authorID])
+		by, ok := d.legacyPeople[authorID]
+		if !ok {
+			by = person(nil, "")
+		}
 		var text string
 		if t := cm.kid(nsP, "text"); t != nil {
 			text = t.Text
 		}
-		c := officecomments.Comment{ID: legacyGUID(authorID, idx), AuthorID: id, AuthorName: name,
+		c := officecomments.Comment{ID: legacyGUID(authorID, idx), AuthorID: by.id, AuthorName: by.name,
 			CreatedAt: parseTime(cm.attr("dt")), Text: text}
 		if parent := cm.first(nsP15, "parentCm"); parent != nil {
 			pa, pi := parent.attr("authorId"), parent.attr("idx")
@@ -173,7 +198,7 @@ func (d *deck) legacyThreads(sl *slide, root *node) []thread {
 			replies = append(replies, reply{legacyGUID(pa, pi), c})
 			continue
 		}
-		t := &thread{slide: sl}
+		t := &thread{slide: sl, legacy: true}
 		t.ID = c.ID
 		t.On = fmt.Sprintf("Slide %d", sl.num)
 		t.Where = fmt.Sprintf("slide %d", sl.num)
@@ -204,23 +229,29 @@ func (d *deck) threads() []thread {
 	var out []thread
 	for _, sl := range d.slides {
 		out = append(out, d.slideThreads(sl)...)
+		if d.p.err != nil {
+			return nil // nothing is made of a file with a part that cannot be read
+		}
 	}
 	return out
 }
 
-func (d *deck) find(id string) *thread {
+func (d *deck) find(id string) (*thread, error) {
 	all := d.threads()
+	if d.p.err != nil {
+		return nil, d.p.err
+	}
 	for i := range all {
 		if all[i].ID == id {
-			return &all[i]
+			return &all[i], nil
 		}
 	}
 	for i := range all {
 		if strings.EqualFold(all[i].ID, id) {
-			return &all[i]
+			return &all[i], nil
 		}
 	}
-	return nil
+	return nil, officecomments.ErrNoThread
 }
 
 // List returns every thread of the file, slide by slide.
@@ -245,11 +276,11 @@ func (Format) Reply(data []byte, threadID string, c officecomments.Comment) ([]b
 	if err != nil {
 		return nil, err
 	}
-	t := d.find(threadID)
-	if t == nil {
-		return nil, officecomments.ErrNoThread
+	t, err := d.find(threadID)
+	if err != nil {
+		return nil, err
 	}
-	if t.cm == nil {
+	if t.legacy {
 		if t = d.modernize(t.slide, t.ID); t == nil {
 			return nil, officecomments.ErrNoThread
 		}
@@ -286,14 +317,14 @@ func (Format) Resolve(data []byte, threadID string, resolved bool) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	t := d.find(threadID)
-	if t == nil {
-		return nil, officecomments.ErrNoThread
+	t, err := d.find(threadID)
+	if err != nil {
+		return nil, err
 	}
 	if t.Resolved == resolved {
 		return data, nil
 	}
-	if t.cm == nil {
+	if t.legacy {
 		if t = d.modernize(t.slide, t.ID); t == nil {
 			return nil, officecomments.ErrNoThread
 		}
@@ -392,7 +423,14 @@ func (d *deck) addCMs(sl *slide, build func(p188, a string) string, slideEdits [
 		cms := build(p188, a)
 		if decls := ns.decls(); decls != "" {
 			// Declared on the list's root, as the browser writes it.
-			d.p.put(path, applyEdits(data, []edit{appendChild(data, root, cms), {Start: root.Start + 1 + len(qname(data, root)), End: root.Start + 1 + len(qname(data, root)), Text: decls}}))
+			name := len("<" + qname(data, root))
+			add := appendChild(data, root, cms)
+			if root.SelfClosing { // the edit writes the start tag again
+				add.Text = add.Text[:name] + decls + add.Text[name:]
+				d.p.put(path, applyEdits(data, []edit{add}))
+			} else {
+				d.p.put(path, applyEdits(data, []edit{add, {Start: root.Start + name, End: root.Start + name, Text: decls}}))
+			}
 		} else {
 			d.p.put(path, applyEdits(data, []edit{appendChild(data, root, cms)}))
 		}

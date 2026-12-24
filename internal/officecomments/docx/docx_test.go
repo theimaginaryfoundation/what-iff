@@ -20,7 +20,7 @@ const (
 
 type part struct{ name, body string }
 
-func build(t *testing.T, parts ...part) []byte {
+func build(t testing.TB, parts ...part) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -39,7 +39,7 @@ func build(t *testing.T, parts ...part) []byte {
 	return buf.Bytes()
 }
 
-func entries(t *testing.T, data []byte) map[string]string {
+func entries(t testing.TB, data []byte) map[string]string {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -58,7 +58,7 @@ func entries(t *testing.T, data []byte) map[string]string {
 	return out
 }
 
-func rawEntries(t *testing.T, data []byte) map[string][]byte {
+func rawEntries(t testing.TB, data []byte) map[string][]byte {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -93,7 +93,7 @@ func document(body string) string {
 }
 
 // plain is a file with no comments.
-func plain(t *testing.T, body string) []byte {
+func plain(t testing.TB, body string) []byte {
 	return build(t,
 		part{"[Content_Types].xml", contentTypes},
 		part{"_rels/.rels", rootRels},
@@ -105,7 +105,7 @@ func plain(t *testing.T, body string) []byte {
 
 // commented is a file as the browser saves one thread with a reply, resolved, by a WhatIff user
 // and an agent.
-func commented(t *testing.T) []byte {
+func commented(t testing.TB) []byte {
 	head := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
 	mc := `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"`
 	rels := head + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
@@ -391,6 +391,33 @@ func TestHostileInput(t *testing.T) {
 	}
 }
 
+// A part another program wrote can quote and space its attributes in any way XML allows.
+func TestAttributesWrittenAnotherWay(t *testing.T) {
+	f := New()
+	extended := strings.NewReplacer(`w15:done="1"`, `w15:done = '1'`, ` xmlns:w15="`, "\nxmlns:w15 = \"").Replace(string(commentedEntry(t, "word/commentsExtended.xml")))
+	data := replaceEntry(t, commented(t), "word/commentsExtended.xml", extended)
+	threads, err := f.List(data)
+	if err != nil || len(threads) != 1 || !threads[0].Resolved {
+		t.Fatalf("%+v %v", threads, err)
+	}
+	out, err := f.Resolve(data, threads[0].ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := officecommentstest.WellFormed(out); err != nil {
+		t.Fatal(err)
+	}
+	if threads, err = f.List(out); err != nil || threads[0].Resolved {
+		t.Fatalf("still resolved: %+v %v", threads, err)
+	}
+	if out, err = f.Reply(data, threads[0].ID, officecomments.Comment{AuthorName: "Helper", Text: "Done."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := officecommentstest.WellFormed(out); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAWord2007CommentIsNotRepliedToOrResolvedAsIfItWere(t *testing.T) {
 	// The commented file with its first comment's paragraph ids taken away, as Word 2007 wrote it.
 	old := strings.NewReplacer(` w14:paraId="1A2B0000"`, ``, ` w14:paraId="1A2B3C4D"`, ``).Replace(string(commentedEntry(t, "word/comments.xml")))
@@ -408,12 +435,12 @@ func TestAWord2007CommentIsNotRepliedToOrResolvedAsIfItWere(t *testing.T) {
 	}
 }
 
-func commentedEntry(t *testing.T, name string) []byte {
+func commentedEntry(t testing.TB, name string) []byte {
 	return []byte(entries(t, commented(t))[name])
 }
 
 // replaceEntry is data with one entry's content replaced, the rest as they were.
-func replaceEntry(t *testing.T, data []byte, name, content string) []byte {
+func replaceEntry(t testing.TB, data []byte, name, content string) []byte {
 	t.Helper()
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -428,4 +455,50 @@ func replaceEntry(t *testing.T, data []byte, name, content string) []byte {
 		parts = append(parts, part{f.Name, body})
 	}
 	return build(t, parts...)
+}
+
+func TestPartsOfUnusualShape(t *testing.T) {
+	f := New()
+	agent := officecomments.Comment{AuthorName: "Helper", Text: "Done."}
+
+	// Text after a paragraph inside a paragraph is found where it is.
+	nested := plain(t, `<w:p><w:r><w:t>before</w:t></w:r><w:p><w:r><w:t>inner</w:t></w:r></w:p><w:r><w:t>after it</w:t></w:r></w:p>`)
+	out, id, err := f.Add(nested, officecomments.Anchor{Quote: "after"}, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if threads, err := f.List(out); err != nil || threads[0].ID != id || threads[0].On != "after" {
+		t.Fatalf("%+v %v", threads, err)
+	}
+
+	// Text that runs from a run into one inside it cannot be marked.
+	inside := plain(t, `<w:p><w:r><w:t>ab</w:t><w:r><w:t>cd</w:t></w:r></w:r></w:p>`)
+	if _, _, err := f.Add(inside, officecomments.Anchor{Quote: "bc"}, agent); !errors.Is(err, officecomments.ErrBadAnchor) {
+		t.Fatalf("a run inside a run: %v", err)
+	}
+
+	// Two comments of a thread with one paragraph id between them.
+	same := strings.ReplaceAll(string(commentedEntry(t, "word/comments.xml")), "22223333", "1A2B3C4D")
+	data := replaceEntry(t, commented(t), "word/comments.xml", same)
+	threads, err := f.List(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range threads {
+		out, err := f.Resolve(data, th.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := officecommentstest.WellFormed(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A comment part that uses Word's prefix for something else is left alone.
+	taken := strings.ReplaceAll(string(commentedEntry(t, "word/commentsExtended.xml")), "w15", "x")
+	taken = strings.Replace(taken, "<x:commentsEx ", `<x:commentsEx xmlns:w15="urn:other" `, 1)
+	data = replaceEntry(t, commented(t), "word/commentsExtended.xml", taken)
+	if _, err := f.Reply(data, "0ABC0001", agent); !errors.Is(err, officecomments.ErrNotOffice) {
+		t.Fatalf("a prefix in use: %v", err)
+	}
 }

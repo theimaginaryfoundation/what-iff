@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -43,5 +44,35 @@ func TestXMLTextDropsWhatXMLCannotHold(t *testing.T) {
 	}
 	if got := XMLText(strings.Repeat("é", 3)); got != "ééé" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// The attributes of each tag are counted on their own, whatever comes before the tag.
+func TestDecoderLimitsTheAttributesOfEachTag(t *testing.T) {
+	attrs := func(n int) string { return strings.Repeat(` a=""`, n) }
+	for _, c := range []struct {
+		name, part string
+		want       error
+	}{
+		{"the most there may be", `<a` + attrs(MaxTagAttrs) + `/>`, io.EOF},
+		{"one more", `<a` + attrs(MaxTagAttrs+1) + `/>`, ErrTooLarge},
+		{"one more, after a space", `<r> <a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"one more, after text", `<r>x=y<a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"one more, after an entity", `<r>&lt;<a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"one more, after CDATA", `<r><![CDATA[<]]><a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"one more, after an element", `<r><b/><a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"many tags with text between them", `<r>` + strings.Repeat(` <a`+attrs(MaxTagAttrs/2)+`/>=`, 4) + `</r>`, io.EOF},
+		{"equals signs in text", `<r> <b/>` + strings.Repeat("=", MaxTagAttrs+1) + `</r>`, io.EOF},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := NewDecoder([]byte(c.part))
+			var err error
+			for err == nil {
+				_, err = d.Token()
+			}
+			if !errors.Is(err, c.want) {
+				t.Fatalf("%v, want %v", err, c.want)
+			}
+		})
 	}
 }

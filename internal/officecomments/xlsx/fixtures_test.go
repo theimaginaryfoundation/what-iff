@@ -86,7 +86,7 @@ Comment:
 	return out
 }
 
-func build(t *testing.T, entries []entry) []byte {
+func build(t testing.TB, entries []entry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
@@ -106,7 +106,7 @@ func build(t *testing.T, entries []entry) []byte {
 }
 
 // parts unzips a package: its parts by name, and their names in order.
-func parts(t *testing.T, data []byte) (map[string]string, []string) {
+func parts(t testing.TB, data []byte) (map[string]string, []string) {
 	t.Helper()
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -131,7 +131,7 @@ func parts(t *testing.T, data []byte) (map[string]string, []string) {
 }
 
 // raw is each entry's stored (compressed) bytes.
-func raw(t *testing.T, data []byte) map[string][]byte {
+func raw(t testing.TB, data []byte) map[string][]byte {
 	t.Helper()
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

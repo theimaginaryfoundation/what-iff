@@ -67,6 +67,9 @@ func (p *pkg) write(name string, data []byte) {
 // bytes is the whole package: untouched entries copied as they were, in their order, changed
 // ones written again in their place and new ones at the end.
 func (p *pkg) bytes() ([]byte, error) {
+	if err := officecomments.CheckChanged(p.changed); err != nil {
+		return nil, err
+	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	put := func(name string, method uint16, data []byte, like *zip.FileHeader) error {

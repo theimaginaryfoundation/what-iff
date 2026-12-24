@@ -59,6 +59,9 @@ func (Format) List(data []byte) ([]officecomments.Thread, error) {
 			if s.kind != "body" {
 				th.Where = s.kind + ", " + th.Where
 			}
+			if err := c.p.budget.Place(th); err != nil {
+				return nil, err
+			}
 			out = append(out, placed{th, si, r.start})
 		}
 	}
@@ -97,31 +100,36 @@ func (Format) Add(data []byte, at officecomments.Anchor, first officecomments.Co
 	}
 	body := stories[0]
 
-	// Every occurrence, in document order, within one paragraph each.
+	// Occurrences in document order, within one paragraph each, up to the one asked for or, when
+	// none is, the second.
+	enough := at.Occurrence
+	if enough == 0 {
+		enough = 2
+	}
 	type match struct {
 		segs       []segment
 		start, end int
 	}
-	var matches []match
+	found := 0
+	var m match // the last one found
 	for _, segs := range body.paragraphSegments() {
 		text := segmentsText(segs)
-		for from := 0; ; {
+		for from := 0; found < enough; {
 			i := strings.Index(text[from:], at.Quote)
 			if i < 0 {
 				break
 			}
-			matches = append(matches, match{segs, from + i, from + i + len(at.Quote)})
+			m = match{segs, from + i, from + i + len(at.Quote)}
+			found++
 			from += i + len(at.Quote)
 		}
 	}
 	switch {
-	case len(matches) == 0 || at.Occurrence > len(matches) || at.Occurrence < 0:
+	case found == 0 || at.Occurrence > found:
 		return nil, "", officecomments.ErrQuoteNotFound
-	case at.Occurrence == 0 && len(matches) > 1:
+	case at.Occurrence == 0 && found > 1:
 		return nil, "", officecomments.ErrQuoteAmbiguous
 	}
-	m := matches[max(at.Occurrence, 1)-1]
-
 	w, err := c.newComment(first, "", false)
 	if err != nil {
 		return nil, "", err
@@ -145,6 +153,9 @@ func (Format) Add(data []byte, at officecomments.Anchor, first officecomments.Co
 		}
 	}
 	startRun, endRun := startCut.el.parent, endCut.el.parent
+	if startRun != endRun && (startRun.contains(endRun) || endRun.contains(startRun)) {
+		return nil, "", officecomments.ErrBadAnchor // a run inside another cannot be split around it
+	}
 	var edits []edit
 	if startRun == endRun {
 		edits = append(edits, edit{startRun.start, startRun.end, rewriteRun(body.data, startRun, []cut{startCut, endCut})})
