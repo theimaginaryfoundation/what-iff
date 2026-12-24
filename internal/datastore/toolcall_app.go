@@ -48,6 +48,6 @@ func (d *Datastore) SetToolCallAppModelContext(ctx context.Context, userID, chat
 		return ErrToolCallNotFound
 	}
 	app := *tc.App
-	app.ModelContext = modelContext
+	app.ModelContext = dbJSON(modelContext)
 	return d.dbClient.ToolCall.UpdateOneID(id).SetApp(&app).Exec(ctx)
 }

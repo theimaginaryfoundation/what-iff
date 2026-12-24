@@ -40,7 +40,11 @@ func UploadImageToGalleryPath(
 		return
 	}
 
-	imageutil.UploadBytesToGalleryPath(ctx, fileStore, logger, userID, attachmentID, filename, contentType, data, nil)
+	if err := imageutil.UploadBytesToGalleryPath(ctx, fileStore, logger, userID, attachmentID, filename, contentType, data, nil); err != nil {
+		logger.Warn("image gallery upload: failed to upload image",
+			zap.String("attachment_id", attachmentID.String()),
+			zap.Error(err))
+	}
 }
 
 // UploadThumbnailFromPath reads the file at tempFilePath, generates a JPEG thumbnail,
@@ -90,5 +94,9 @@ func UploadImageBytesToGalleryPath(
 	filename, contentType string,
 	data []byte,
 ) {
-	imageutil.UploadBytesToGalleryPath(ctx, fileStore, logger, userID, attachmentID, filename, contentType, data, nil)
+	if err := imageutil.UploadBytesToGalleryPath(ctx, fileStore, logger, userID, attachmentID, filename, contentType, data, nil); err != nil {
+		logger.Warn("image gallery upload: failed to upload image",
+			zap.String("attachment_id", attachmentID.String()),
+			zap.Error(err))
+	}
 }

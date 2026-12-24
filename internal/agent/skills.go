@@ -614,13 +614,16 @@ func (a *Agent) refreshMCPScope(ctx context.Context, chatCtx *chatContext) {
 		a.logger.Warn("failed to refresh the turn's connector scope", zap.Error(err))
 		return
 	}
+	servers = chatCtx.filterConnectorSetupScope(servers)
+	chatCtx.mcpRitualIDs = ritualIDs
 	loadedByServer, err := a.ds.ListChatMCPLoadedTools(ctx, chatCtx.userID, chatCtx.chat.ID)
 	if err != nil {
+		// Not known is not "none loaded": the turn keeps the tools it has.
 		a.logger.Warn("failed to read loaded connector tools after a scope change", zap.Error(err))
-		loadedByServer = map[uuid.UUID][]string{}
+		chatCtx.mcpServers = servers
+		return
 	}
-	chatCtx.mcpRitualIDs = ritualIDs
-	chatCtx.setMCPServerCache(chatCtx.filterConnectorSetupScope(servers), loadedByServer)
+	chatCtx.setMCPServerCache(servers, loadedByServer)
 }
 
 // skillConnectorInventories lists each of the skill's connectors with its discoverable tools and

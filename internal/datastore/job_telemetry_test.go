@@ -73,6 +73,17 @@ func TestJobTelemetry_MarkChatJobCancelledRecordsAge(t *testing.T) {
 	require.True(t, changed)
 	require.Equal(t, uint64(1), tm.HistogramCount(t, telemetry.JobAgeAtStatus.Name,
 		telemetry.AttrJobType.String("chat_message"), telemetry.AttrStatus.String("cancelled")))
+
+	// A scheduled or webhook run counts under its own type.
+	run := baseJobModel()
+	run.JobType = "agent_job_run"
+	created, err = ds.CreateJob(ctx, userID, run)
+	require.NoError(t, err)
+	changed, err = ds.MarkChatJobCancelled(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, uint64(1), tm.HistogramCount(t, telemetry.JobAgeAtStatus.Name,
+		telemetry.AttrJobType.String("agent_job_run"), telemetry.AttrStatus.String("cancelled")))
 }
 
 func TestJobBacklog_GroupsUnfinishedJobsAndFeedsGauges(t *testing.T) {

@@ -661,9 +661,8 @@ func (d *Datastore) finalizeChatJobWithPartial(
 		return nil, nil, err
 	}
 
-	// Phase 1: idempotency fast-path for already-terminal jobs. An Advanced run's draft that no
-	// message took yet (Stop handled by another instance, MarkChatJobCancelled) still becomes the
-	// partial here.
+	// Phase 1: idempotency fast-path for already-terminal jobs. A draft that no message took yet
+	// (Stop handled by another instance, MarkChatJobCancelled) still becomes the partial here.
 	if entJob.Status == terminalStatus {
 		resultID, iErr := d.finalizeTerminalPartialIdempotentTx(ctx, tx, entJob, chatID, generationModel, generationPersonality, generationMoodID)
 		if iErr == nil {
@@ -685,19 +684,9 @@ func (d *Datastore) finalizeChatJobWithPartial(
 		return toJobModel(updatedJob), resultID, nil
 	}
 
-	// Phase 2: consume current draft deltas into a partial assistant message (if any).
-	partialText := strings.Join(entJob.DraftDeltas, "")
-	partialReasoning := strings.Join(entJob.DraftReasoning, "")
-	var resultID *uuid.UUID
-	if entJob.DraftAgentRun != nil {
-		// An Advanced run (ADR 0x026) keeps everything it wrote in its structured draft.
-		resultID, err = d.consumeDraftAgentRunToMessageTx(ctx, tx, chatID, jobID, entJob.DraftAgentRun, terminalStatus,
-			generationModel, generationPersonality, generationMoodID, entJob.JobRun)
-	} else {
-		resultID, err = d.consumeDraftDeltasToMessageTx(
-			ctx, tx, chatID, partialText, partialReasoning, generationModel, generationPersonality, generationMoodID,
-		)
-	}
+	// Phase 2: turn the job's current draft into a partial assistant message (if any).
+	resultID, err := d.consumeJobDraftToMessageTx(ctx, tx, entJob, chatID, terminalStatus,
+		generationModel, generationPersonality, generationMoodID)
 	if err == nil {
 		err = settlePartialReplyTx(ctx, tx, userID, chatID, entJob, resultID)
 	}
@@ -791,9 +780,9 @@ func (d *Datastore) loadOwnedJobTx(ctx context.Context, tx *ent.Tx, userID, jobI
 
 func (d *Datastore) finalizeTerminalPartialIdempotentTx(ctx context.Context, tx *ent.Tx, entJob *ent.Job, chatID uuid.UUID, generationModel, generationPersonality string, generationMoodID *uuid.UUID) (*uuid.UUID, error) {
 	resultID := entJob.ResultID
-	if resultID == nil && entJob.DraftAgentRun != nil {
-		id, err := d.consumeDraftAgentRunToMessageTx(ctx, tx, chatID, entJob.ID, entJob.DraftAgentRun, entJob.Status,
-			generationModel, generationPersonality, generationMoodID, entJob.JobRun)
+	if resultID == nil {
+		id, err := d.consumeJobDraftToMessageTx(ctx, tx, entJob, chatID, entJob.Status,
+			generationModel, generationPersonality, generationMoodID)
 		if err != nil {
 			return nil, err
 		}
@@ -816,6 +805,27 @@ func (d *Datastore) finalizeTerminalPartialIdempotentTx(ctx context.Context, tx 
 	}
 	id := *resultID
 	return &id, nil
+}
+
+// consumeJobDraftToMessageTx turns the draft on a job into a partial assistant message and returns
+// its id, or nil when the draft holds nothing to keep. An Advanced run (ADR 0x026) keeps everything
+// it wrote in its structured draft; any other turn has the text and reasoning it streamed.
+func (d *Datastore) consumeJobDraftToMessageTx(
+	ctx context.Context,
+	tx *ent.Tx,
+	entJob *ent.Job,
+	chatID uuid.UUID,
+	terminalStatus job.Status,
+	generationModel, generationPersonality string,
+	generationMoodID *uuid.UUID,
+) (*uuid.UUID, error) {
+	if entJob.DraftAgentRun != nil {
+		return d.consumeDraftAgentRunToMessageTx(ctx, tx, chatID, entJob.ID, entJob.DraftAgentRun, terminalStatus,
+			generationModel, generationPersonality, generationMoodID, entJob.JobRun)
+	}
+	return d.consumeDraftDeltasToMessageTx(ctx, tx, chatID,
+		strings.Join(entJob.DraftDeltas, ""), strings.Join(entJob.DraftReasoning, ""),
+		generationModel, generationPersonality, generationMoodID)
 }
 
 func (d *Datastore) consumeDraftDeltasToMessageTx(
@@ -1327,35 +1337,42 @@ func (d *Datastore) ChatIDForChatJob(ctx context.Context, userID, jobID uuid.UUI
 	return chatID, err
 }
 
-// MarkChatJobCancelled moves a non-terminal chat_message job straight to cancelled and clears its
-// drafts, for a job with no worker in this process to cancel it: either its worker died (a
-// restart left it orphaned) or it runs on another API instance, whose worker sees the status via
-// JobStatus and stops. Streamed draft text is dropped rather than saved as a partial reply — the
-// live worker (when there is one) saves its own partial as it winds down. Reports whether the job
-// was changed; an already-terminal job is left alone.
+// MarkChatJobCancelled moves a non-terminal turn job straight to cancelled, for a job with no
+// worker in this process to cancel it: either it runs on another API instance, whose worker sees
+// the status via JobStatus and stops, or its worker died (a restart left it orphaned).
+//
+// The draft stays on the job, so the worker can save what it streamed as a partial reply as it
+// winds down (the idempotent path of finalizeChatJobWithPartial). Nobody will do that for a job not
+// written for TurnJobStaleAfter, so its streamed text is dropped with the status change. Reports
+// whether the job was changed; an already-terminal job is left alone.
 func (d *Datastore) MarkChatJobCancelled(ctx context.Context, userID, jobID uuid.UUID) (bool, error) {
-	n, err := d.dbClient.Job.Update().
-		Where(
-			job.ID(jobID),
-			job.HasOwnerWith(user.ID(userID)),
-			job.JobTypeIn(turnJobTypes...),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
-		).
-		SetStatus(job.StatusCancelled).
+	cancelWhere := func(where ...predicate.Job) *ent.JobUpdate {
+		return d.dbClient.Job.Update().
+			Where(
+				job.ID(jobID),
+				job.HasOwnerWith(user.ID(userID)),
+				job.JobTypeIn(turnJobTypes...),
+				job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			).
+			Where(where...).
+			SetStatus(job.StatusCancelled)
+	}
+	n, err := cancelWhere(job.UpdatedAtLT(time.Now().Add(-TurnJobStaleAfter))).
 		SetDraftDeltas([]string{}).
 		SetDraftReasoning([]string{}).
-		// draft_agent_run is kept: the worker that is still running the turn (on another
-		// instance) finalizes it into the partial through the idempotent terminal path.
 		Save(ctx)
+	if err == nil && n == 0 {
+		n, err = cancelWhere().Save(ctx)
+	}
 	if err != nil {
 		d.logger.Error(i18n.T1("update.failed", "Entity", "job status"), zap.Error(err))
 		return false, err
 	}
 	if n > 0 && d.metrics != nil {
 		// The bulk update doesn't return the row; this rare path (a cancel with no local
-		// worker) can afford one extra read for the job's age.
-		if createdAt, qerr := d.dbClient.Job.Query().Where(job.ID(jobID)).Select(job.FieldCreatedAt).Only(ctx); qerr == nil {
-			d.recordJobStatusChange(ctx, "chat_message", createdAt.CreatedAt, "", job.StatusCancelled)
+		// worker) can afford one extra read for the job's type and age.
+		if row, qerr := d.dbClient.Job.Query().Where(job.ID(jobID)).Select(job.FieldJobType, job.FieldCreatedAt).Only(ctx); qerr == nil {
+			d.recordJobStatusChange(ctx, row.JobType, row.CreatedAt, "", job.StatusCancelled)
 		}
 	}
 	return n > 0, nil
