@@ -39,6 +39,15 @@ var (
 	ErrNotAReply = errors.New("only replies are read aloud")
 	// ErrPreviewTooLong is preview text past models.MaxPreviewChars.
 	ErrPreviewTooLong = fmt.Errorf("a preview is at most %d characters", models.MaxPreviewChars)
+	// ErrPreviewEmpty is preview text with nothing to read once its markup is taken out.
+	ErrPreviewEmpty = errors.New("there is nothing to read aloud in that text")
+)
+
+// speechSweepBatch is how many tracks a sweep lists at a time, and speechSweepBatches how many
+// batches one sweep works through at most, so a large backlog can't keep it running without end.
+const (
+	speechSweepBatch   = 200
+	speechSweepBatches = 50
 )
 
 // speechWorkerLease is how long a worker holds a track between segments; a track still
@@ -548,7 +557,7 @@ func (a *Agent) PreviewVoice(ctx context.Context, userID uuid.UUID, pv models.Pe
 	}
 	text = speechtext.Prepare(text)
 	if text == "" {
-		return provider.SpeechAudio{}, fmt.Errorf("%w: nothing to read", ErrPreviewTooLong)
+		return provider.SpeechAudio{}, ErrPreviewEmpty
 	}
 	v, err := a.resolveVoice(ctx, userID, pv)
 	if err != nil {
@@ -592,6 +601,8 @@ func (a *Agent) SweepSpeech(ctx context.Context, every time.Duration) {
 	}
 }
 
+// sweepSpeechOnce deletes the sweepable tracks batch by batch. It stops at a batch that deleted
+// nothing, so tracks that can't be deleted are not tried over and over.
 func (a *Agent) sweepSpeechOnce(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -599,10 +610,20 @@ func (a *Agent) sweepSpeechOnce(ctx context.Context) {
 		}
 	}()
 	cutoff := time.Now().Add(-speechRetention)
-	tracks, err := a.ds.SweepableSpeechTracks(ctx, cutoff, 200)
+	for range speechSweepBatches {
+		listed, deleted := a.sweepSpeechBatch(ctx, cutoff)
+		if listed < speechSweepBatch || deleted == 0 || ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// sweepSpeechBatch deletes one batch of tracks, answering how many it listed and deleted.
+func (a *Agent) sweepSpeechBatch(ctx context.Context, cutoff time.Time) (listed, removed int) {
+	tracks, err := a.ds.SweepableSpeechTracks(ctx, cutoff, speechSweepBatch)
 	if err != nil {
 		a.logger.Warn("couldn't list speech to sweep", zap.Error(err))
-		return
+		return 0, 0
 	}
 	for _, t := range tracks {
 		// The row goes first, and only if it is still sweepable, so a track played since it
@@ -613,7 +634,9 @@ func (a *Agent) sweepSpeechOnce(ctx context.Context) {
 			continue
 		}
 		if deleted {
+			removed++
 			a.deleteSpeechFiles(ctx, keys)
 		}
 	}
+	return len(tracks), removed
 }

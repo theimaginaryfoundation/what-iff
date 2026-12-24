@@ -322,7 +322,7 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 		writeAudio(w, audio.Data, audio.Format, "no-store")
 	case errors.Is(err, agent.ErrQuotaExceeded):
 		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, models.ErrCodeQuotaExceeded, "You're out of credits for voice", nil)
-	case errors.Is(err, agent.ErrPreviewTooLong), errors.Is(err, models.ErrInvalidPersonalityVoice):
+	case errors.Is(err, agent.ErrPreviewTooLong), errors.Is(err, agent.ErrPreviewEmpty), errors.Is(err, models.ErrInvalidPersonalityVoice):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
 	case errors.Is(err, agent.ErrVoiceUnavailable):
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, models.ErrCodeVoiceUnavailable, err.Error(), nil)
