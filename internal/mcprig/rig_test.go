@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -318,6 +319,18 @@ func (c connector) saved() models.MCPServer {
 	var out models.MCPServer
 	c.r.must("GET", c.path(), nil, &out)
 	return out
+}
+
+// test runs the form's connection test with some of its fields changed, and reports whether it passed.
+func (c connector) test(form map[string]any) bool {
+	c.r.t.Helper()
+	body := map[string]any{"connector_id": c.id, "server_url": c.saved().ServerURL}
+	maps.Copy(body, form)
+	var result struct {
+		Pass bool `json:"pass"`
+	}
+	c.r.must("POST", "/mcp-servers/test-connection", body, &result)
+	return result.Pass
 }
 
 // tool is the name the model knows one of the connector's tools by.

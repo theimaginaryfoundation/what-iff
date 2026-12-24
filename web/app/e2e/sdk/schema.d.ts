@@ -14753,7 +14753,8 @@ export interface paths {
         /**
          * Test MCP server connection
          * @description Tests a connector configuration by calling MCP `tools/list` using the provided unsaved form values.
-         *     This does not persist or modify connector records.
+         *     The form values are never saved. When `connector_id` is set and they equal the saved connector's,
+         *     a passing test also marks that connector active and stores its tool count.
          */
         post: {
             parameters: {

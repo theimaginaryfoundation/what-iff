@@ -137,7 +137,7 @@ For a token connector, select **Test** before or after saving. WhatIff reaches o
 - **Connection successful. Tools discovered: 12.** You're all set, and that's how many tools the server offers.
 - **Connection failed.** followed by the reason. The table below covers the usual suspects.
 
-Because Test uses whatever's in the form, it's a handy way to try a URL or token before you commit to it. When you're editing a saved connector, an empty token field tests with the saved token. A successful test also resets a connector's status to **active**, so after fixing a broken token, run Test once more to clear the warning.
+Because Test uses whatever's in the form, it's a handy way to try a URL or token before you commit to it. When you're editing a saved connector, an empty token field tests with the saved token. A successful test of the saved settings also resets the connector's status to **active**. A test of changes you haven't saved yet leaves the status alone.
 
 For OAuth connectors, first save and select **Authenticate**. WhatIff automatically lists the available tools after sign-in. Once authenticated, you can also edit the saved connector and select **Test** to check it again. If you haven't signed in yet, the button reads **Authenticate to test**. A saved OAuth token can only be tested against the saved server address; save URL changes and authenticate as needed before testing.
 
@@ -203,7 +203,7 @@ Each connector in your list shows a status. When something needs your attention,
 | `expiring` | OAuth access is nearly up. WhatIff will renew it for you; nothing to do yet. |
 | `needs_more_access` | The server wants permissions you haven't granted yet. Select **Reconnect for more access** and approve them. |
 | `refresh_failed` | Something didn't answer just now: the server, or the service's sign-in when access was due for renewal. WhatIff keeps trying by itself, and your sign-in is kept. |
-| `invalid` | The server turned WhatIff away, or the service no longer accepts your sign-in. For OAuth, select **Reauthenticate**. For a token, edit the connector, enter a working token, and select **Test**. |
+| `invalid` | The server turned WhatIff away, or the service no longer accepts your sign-in. For OAuth, select **Reauthenticate**. For a token, edit the connector, enter a working token, and save. |
 
 If you see an amber warning badge under a connector's description, WhatIff can no longer read its saved token, and threads will skip it until it's fixed. Edit the connector, enter the token again, and save.
 

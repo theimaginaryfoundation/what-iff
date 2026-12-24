@@ -410,7 +410,7 @@ func TestTestMCPServerConnection_SuccessWithConnectorIDUpdatesRuntimeStatus(t *t
 			return &models.MCPServer{
 				ID:        connectorID,
 				ServerURL: "https://example.com/mcp",
-				AuthToken: "stored-token",
+				AuthToken: "Bearer abc123",
 			}, nil
 		},
 	}

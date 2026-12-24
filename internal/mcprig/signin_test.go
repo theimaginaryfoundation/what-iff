@@ -294,6 +294,11 @@ func TestToolThatNeedsMoreAccess(t *testing.T) {
 	assert.Equal(t, models.MCPServerStatusNeedsMoreAccess, tracker.saved().Status)
 	assert.Empty(t, srv.Calls("create"))
 
+	asked := tracker.saved().StatusReason
+	assert.True(t, tracker.test(nil), "listing tools needs no more access")
+	assert.Equal(t, models.MCPServerStatusNeedsMoreAccess, tracker.saved().Status, "it is still missing for the tool")
+	assert.Equal(t, asked, tracker.saved().StatusReason)
+
 	tracker.signIn()
 	tn = r.say("now", calls(create, nil), says("Filed."))
 	assert.Len(t, srv.Calls("create"), 1)
@@ -347,6 +352,29 @@ func TestToolsAreListedAgainForAnotherLogin(t *testing.T) {
 			assert.False(t, tn.rounds[0].offers(tracker.tool("search")))
 		})
 	}
+}
+
+// The connection test tries what is in the form. Only a test of the saved settings says something
+// about the saved connector.
+func TestConnectionTestOfUnsavedSettings(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	srv := r.server(mcptest.Options{Headers: map[string]string{"Authorization": "Bearer right"}}, searchTool())
+	tracker := r.connect(srv, settings{"authentication": "Bearer wrong"})
+	r.say("are you there?", says("Yes."))
+	broken := tracker.saved()
+	assert.Equal(t, models.MCPServerStatusInvalid, broken.Status)
+
+	assert.True(t, tracker.test(map[string]any{"authentication": "Bearer right"}))
+	assert.Equal(t, broken.Status, tracker.saved().Status)
+	assert.Equal(t, broken.StatusReason, tracker.saved().StatusReason)
+	assert.Zero(t, tracker.saved().ToolCount)
+
+	// The server takes the saved key after all: testing it is a way out of invalid.
+	srv.Set(func(o *mcptest.Options) { o.Headers["Authorization"] = "Bearer wrong" })
+	assert.True(t, tracker.test(nil))
+	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+	assert.Equal(t, 1, tracker.saved().ToolCount)
 }
 
 // Moving a connector to another address must not send the old server's token there, nor go on
