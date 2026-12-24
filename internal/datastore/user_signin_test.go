@@ -2,7 +2,9 @@ package datastore
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/auth"
@@ -69,6 +71,23 @@ func TestSignInIsNotAffectedByOtherAccounts(t *testing.T) {
 				require.ErrorIs(t, err, ErrInvalidCredentials, identifier)
 			}
 		})
+	}
+}
+
+// A sign-in for a name nobody has, or for an account without a password, does the same hashing as a
+// wrong password, so the time it takes does not say which it was. Cost 10 takes tens of milliseconds;
+// the lookup alone takes well under one.
+func TestSignInHashesWhenThereIsNoPasswordToCheck(t *testing.T) {
+	ds := newSignInTestDatastore(t)
+	storeSignInTestUser(t, ds, "external", "external@example.com", "")
+	t.Setenv("BCRYPT_COST", "10")
+	for _, identifier := range []string{"nobody", "external"} {
+		for _, password := range []string{"a-password", strings.Repeat("long", 40)} {
+			start := time.Now()
+			_, _, err := ds.GetUserByCredentials(context.Background(), models.UserLoginRequest{Username: identifier, Password: password})
+			require.ErrorIs(t, err, ErrInvalidCredentials)
+			require.Greater(t, time.Since(start), 10*time.Millisecond, identifier)
+		}
 	}
 }
 

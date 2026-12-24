@@ -327,10 +327,18 @@ func (d *Datastore) userByPassword(ctx context.Context, identifier, password str
 
 	exact := func(u *ent.User) bool { return u.Username == identifier || u.Email == email }
 	sort.SliceStable(matches, func(i, j int) bool { return exact(matches[i]) && !exact(matches[j]) })
+	checked := false
 	for _, u := range matches {
+		if u.PasswordHash == auth.ExternalAuthPasswordPlaceholder {
+			continue
+		}
+		checked = true
 		if auth.CheckPassword(password, u.PasswordHash) {
 			return u, nil
 		}
+	}
+	if !checked {
+		auth.SpendPasswordCheck(password)
 	}
 	return nil, ErrInvalidCredentials
 }
