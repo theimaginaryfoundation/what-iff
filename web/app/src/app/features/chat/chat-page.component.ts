@@ -485,8 +485,11 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     if (token === 0) return;
     const threadId = this.session.threadId();
     if (!threadId) return;
-    this.loadThreadSummary(threadId, false);
-    void this.scratchpad.refresh();
+    // Untracked: the refresh reads the scratchpad's save status, and each save must not set off another.
+    untracked(() => {
+      this.loadThreadSummary(threadId, false);
+      void this.scratchpad.refresh();
+    });
   });
   private readonly syncContextPanelToolCalls = effect(() => {
     this.contextPanel.setToolCalls(this.loadedToolCalls());

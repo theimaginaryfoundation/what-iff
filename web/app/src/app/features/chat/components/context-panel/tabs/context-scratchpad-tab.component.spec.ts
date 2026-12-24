@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { ChatService } from '../../../../../core/services/chat.service';
 import { RightPanelService } from '../../../../../core/services/right-panel.service';
@@ -10,9 +10,10 @@ import { ContextScratchpadTabComponent } from './context-scratchpad-tab.componen
 
 describe('ContextScratchpadTabComponent', () => {
   let fixture: ComponentFixture<ContextScratchpadTabComponent>;
+  let chatService: { getChatContext: ReturnType<typeof vi.fn>; patchChatContext: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
-    const chatService = {
+    chatService = {
       getChatContext: vi.fn().mockName('ChatService.getChatContext'),
       patchChatContext: vi.fn().mockName('ChatService.patchChatContext'),
     };
@@ -82,5 +83,49 @@ describe('ContextScratchpadTabComponent', () => {
 
     const label = fixture.nativeElement.querySelector('label.label') as HTMLLabelElement | null;
     expect(label?.textContent?.trim()).toBe(`Aurex's Scratchpad`);
+  });
+
+  describe('opening another thread right after typing', () => {
+    const textarea = () => fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    const openNextThread = async () => {
+      fixture.componentRef.setInput('chatId', 'chat-2');
+      fixture.detectChanges();
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(textarea()).not.toBeNull();
+      });
+    };
+    const type = (text: string) => {
+      textarea().value = text;
+      textarea().dispatchEvent(new Event('input'));
+    };
+
+    afterEach(() => TestBed.inject(ScratchpadService).dispose());
+
+    it('keeps the box in place while typing goes on there', async () => {
+      type('last words');
+      // Both threads show the same personality's scratchpad, so the text is the same in the next one.
+      chatService.getChatContext.mockReturnValue(of({ chat_id: 'chat-2', active_scratchpad: 'last words', summary: '' }));
+      await openNextThread();
+      const box = textarea();
+      chatService.getChatContext.mockClear();
+      chatService.patchChatContext.mockClear();
+
+      type('last words, and more');
+      fixture.detectChanges();
+
+      expect(textarea()).toBe(box);
+      expect(chatService.getChatContext).not.toHaveBeenCalled();
+      expect(chatService.patchChatContext).not.toHaveBeenCalled();
+    });
+
+    it('says so when that text could not be saved', async () => {
+      chatService.patchChatContext.mockReturnValue(throwError(() => new Error('offline')));
+      type('last words');
+      await openNextThread();
+
+      expect(textarea().value).toBe('note');
+      expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('previous thread');
+    });
   });
 });

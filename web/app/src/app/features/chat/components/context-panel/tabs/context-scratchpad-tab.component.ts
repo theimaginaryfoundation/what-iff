@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, untracked } from '@angular/core';
 
 import { ContextPanelService } from '../../../services/context-panel.service';
 import { ScratchpadService } from '../../../services/scratchpad.service';
@@ -142,7 +142,9 @@ export class ContextScratchpadTabComponent {
     effect(() => {
       const state = this.loadTrigger();
       // GET /chat/{id}/context answers with the thread's own scratchpad when it is sandboxed.
-      void this.scratchpad.load(state.chatId, state.canSave);
+      // Untracked: loading can first save the text typed so far, and reading that text here would
+      // load the scratchpad again on every key.
+      untracked(() => void this.scratchpad.load(state.chatId, state.canSave));
     });
   }
 

@@ -28,6 +28,7 @@ import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { ContextPanelService, DESKTOP_OPEN_STORAGE_KEY } from './services/context-panel.service';
+import { ScratchpadService } from './services/scratchpad.service';
 import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { ChatSendGate, NoopChatSendGate } from './services/chat-send-gate';
 import { IntroChatService } from './intro/intro-chat.service';
@@ -66,6 +67,7 @@ describe('ChatPageComponent', () => {
   let imageGallery: ImageGalleryServiceMock;
   let fileAttachmentService: FileAttachmentServiceMock;
   let messageService: MessageServiceMock;
+  let messages$: BehaviorSubject<ChatMessage[]>;
   let router: RouterMock;
   let introChat: {
     openIntroChat: ReturnType<typeof vi.fn>;
@@ -104,6 +106,7 @@ describe('ChatPageComponent', () => {
       markChatRead: vi.fn().mockName('ChatService.markChatRead'),
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
     } as unknown as ChatServiceMock;
+    messages$ = new BehaviorSubject<ChatMessage[]>([]);
     messageService = {
       reconcileLatestPage: vi.fn().mockName('MessageService.reconcileLatestPage').mockReturnValue(EMPTY),
       clearMessages: vi.fn().mockName('MessageService.clearMessages'),
@@ -112,7 +115,7 @@ describe('ChatPageComponent', () => {
       sendMessage: vi.fn().mockName('MessageService.sendMessage'),
       setCurrentChatId: vi.fn().mockName('MessageService.setCurrentChatId'),
       markAssistantMessagesRead: vi.fn().mockName('MessageService.markAssistantMessagesRead'),
-      messages$: new BehaviorSubject([]).asObservable(),
+      messages$: messages$.asObservable(),
     } as unknown as MessageServiceMock;
     const streamingService = {
       appendServerChunks: vi.fn().mockName('ChatStreamingService.appendServerChunks'),
@@ -799,6 +802,23 @@ describe('ChatPageComponent', () => {
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('.chat-page__jump-toast')?.textContent).toContain('Could not find that message');
     });
+  });
+
+  it('does not reload the scratchpad after each of its own saves once a checkpoint has run', async () => {
+    fixture.detectChanges();
+    const scratchpad = TestBed.inject(ScratchpadService);
+    await scratchpad.load('chat-1', true);
+    messages$.next([{ id: 'reply-1', origin: 'Assistant', message: 'hi', checkpoint_completed_at: '2026-01-01T00:00:00Z' } as ChatMessage]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    chatService.getChatContext.mockClear();
+
+    scratchpad.status.set('saving');
+    fixture.detectChanges();
+    scratchpad.status.set('saved');
+    fixture.detectChanges();
+
+    expect(chatService.getChatContext).not.toHaveBeenCalled();
   });
 
   describe('what the page loads for a thread', () => {

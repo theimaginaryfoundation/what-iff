@@ -121,7 +121,10 @@ export class ScratchpadService {
       if (this.opened !== opened || opened.dirty) return;
       this.status.set('saved');
     } catch (error) {
-      if (this.opened !== opened) return;
+      if (this.opened !== opened) {
+        this.error.set('Your last change to the scratchpad in the previous thread could not be saved.');
+        return;
+      }
       opened.dirty = true;
       this.status.set('error');
       this.error.set(apiErrorMessage(error, 'Failed to save scratchpad'));
