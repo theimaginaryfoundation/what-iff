@@ -39,6 +39,7 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
   Anything else (no connection, a timeout, 5xx, 429, a page that is not JSON) leaves the connector `refresh_failed` and is tried again after a pause that doubles up to half an hour (`refreshRetryDelay`), however long the outage lasts.
 - A saved token that cannot be decrypted ends no sign-in either: the refresh is put off like in an outage, and a turn keeps the connector's status, so the connector recovers when the app has the right encryption secret again.
 - A first sign-in whose code exchange fails leaves the connector `invalid`, since no sweep can finish it; a failed repeat sign-in changes nothing, as the earlier tokens may still work.
+- A refresh that is under way when the app stops is finished, as its answer may hold the only working refresh token, and no other one is started; the server waits a few seconds for it.
 - A refresh is saved, or recorded as failed, only while the connector still has the sign-in it was made for (its refresh token and the time of the sign-in), so a sign-in that happens meanwhile is kept.
 
 ## Testing

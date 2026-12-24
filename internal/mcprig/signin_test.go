@@ -308,6 +308,29 @@ func TestTwoAppInstancesRefreshAtOnce(t *testing.T) {
 	assert.Equal(t, "found bugs", tn.shown(1).Text)
 }
 
+// The app stops while the provider is already replacing the refresh token. The new one must be saved,
+// or the next start finds a spent token and the person has to sign in again.
+func TestAppStopsDuringARefresh(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	ctx, stop := context.WithCancel(context.Background())
+	auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute, ReuseRevokes: true, OnRefresh: stop})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	waiting := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), settings{"name": "Waiting", "auth_mode": "oauth", "oauth_auto": true})
+	tracker.signIn()
+	waiting.signIn()
+
+	mcpoauth.NewSweeper(r.oauth, r.locks, 0, refreshAhead, maxFailures).Sweep(ctx)
+	assert.Equal(t, 1, auth.Refreshes(), "no other refresh is started")
+
+	auth.Set(func(o *mcptest.AuthOptions) { o.TokenLifetime, o.OnRefresh = time.Hour, nil })
+	r.sweep()
+	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+	assert.Equal(t, models.MCPServerStatusActive, waiting.saved().Status)
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+}
+
 // The person signs in again while a refresh of the old tokens is under way. The new sign-in counts,
 // whether the refresh brings tokens or is refused.
 func TestSignInDuringARefresh(t *testing.T) {

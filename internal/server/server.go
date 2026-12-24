@@ -94,6 +94,8 @@ type Server struct {
 
 	lifecycleCtx    context.Context
 	lifecycleCancel context.CancelFunc
+	// oauthSweeperDone closes when the connector token refresh has stopped, after lifecycleCtx ends.
+	oauthSweeperDone chan struct{}
 }
 
 func NewServer(config *Config, logger *zap.Logger, tel *telemetry.Telemetry, db *ent.Client, sqlDB *sql.DB) *Server {
@@ -435,7 +437,12 @@ func (s *Server) setupRoutes() {
 		ClientMetadataURL:   s.config.MCPOAuthClientMetadataURL,
 		AllowLocalhost:      s.config.MCPAllowLocalhostConnections,
 	})
-	go mcpoauth.NewSweeper(oauthService, dataStore, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures).Run(s.lifecycleCtx)
+	oauthSweeper := mcpoauth.NewSweeper(oauthService, dataStore, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures)
+	s.oauthSweeperDone = make(chan struct{})
+	go func() {
+		defer close(s.oauthSweeperDone)
+		oauthSweeper.Run(s.lifecycleCtx)
+	}()
 	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(mcpHTTPClient, s.logger), oauthService, s.logger, mcpserver.Config{
 		AllowLocalhostConnections: s.config.MCPAllowLocalhostConnections,
 	})
@@ -702,8 +709,19 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.chatAgent.FailInFlightTurns(turnsCtx)
 		cancel()
 	}
+	if s.oauthSweeperDone != nil {
+		// A token refresh under way holds the only copy of a connector's new tokens until it is saved.
+		select {
+		case <-s.oauthSweeperDone:
+		case <-time.After(shutdownTokenRefreshTimeout):
+			s.logger.Warn("stopped during a connector token refresh; its owner may have to sign in again")
+		}
+	}
 	return err
 }
+
+// shutdownTokenRefreshTimeout bounds waiting for a connector token refresh at shutdown.
+const shutdownTokenRefreshTimeout = 5 * time.Second
 
 // shutdownTurnFinishTimeout bounds marking in-flight turn jobs finished at shutdown.
 const shutdownTurnFinishTimeout = 5 * time.Second

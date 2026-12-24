@@ -360,8 +360,11 @@ func refreshFailure(server *models.MCPServer, err error, maxFailures int) models
 	return failure
 }
 
-// refreshConnector gets a new access token for a connector from the sweep's list.
+// refreshConnector gets a new access token for a connector from the sweep's list. Once started it does
+// not stop with ctx: the provider may already have ended the old refresh token, and then the answer
+// is all that is left of the sign-in. The HTTP client's timeout limits how long that takes.
 func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer, maxFailures int) {
+	ctx = context.WithoutCancel(ctx)
 	log := s.logger.With(zap.String("server_id", listed.ID.String()), zap.String("user_id", listed.UserID.String()))
 	// The connectors before this one may have taken minutes, enough for the person to sign in again.
 	server, err := s.store.GetMCPServer(ctx, listed.UserID, listed.ID)
@@ -379,9 +382,6 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 	}
 	tokenRes, err := s.refreshToken(ctx, server)
 	if err != nil {
-		if ctx.Err() != nil {
-			return // The app is stopping.
-		}
 		failure := refreshFailure(server, err, maxFailures)
 		log.Warn("mcp oauth refresh failed", zap.Bool("refused", failure.Refused), zap.Bool("sign_in_ended", failure.Terminal), zap.Error(err))
 		markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, server.UserID, server.ID, failure)
@@ -410,10 +410,7 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 		expiresAt := now.Add(lifetime)
 		set.AccessTokenExpiresAt = &expiresAt
 	}
-	// The old refresh token may be spent, so the new tokens are saved even when the app is stopping.
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	err = s.store.SaveMCPServerOAuthTokens(saveCtx, server.UserID, server.ID, set)
+	err = s.store.SaveMCPServerOAuthTokens(ctx, server.UserID, server.ID, set)
 	if err != nil && !errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
 		log.Error("failed to save refreshed mcp oauth tokens", zap.Error(err))
 	}
