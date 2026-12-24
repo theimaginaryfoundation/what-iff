@@ -51,9 +51,9 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - A tool with a `ui://` view called on a turn that shows no views (a server that ignored the claim) gets no `UIResourceURI`, and its output ends with `ViewNotShownNote`, so the model does not read a deferral as done.
   A read-only tool's view on an unattended turn is the exception (`keepsViewUnattended`): it displays a result, and a job's or relay's thread is read later in the web app, so it keeps its `UIResourceURI` and gets no note, unless the connector has `ViewsDisabled`.
 - A tool with a view also gets its `structuredContent` in the output (`withViewData`), since a view draws from it and its text is often only a title.
-- Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so `rpcCallTool` runs `initialize` itself when this turn's state has no session for the server (`ensureSession`).
+- Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so every request to list tools, call one or read a view goes through `inSession`, which runs `initialize` only when this turn's state has no session for the server (`ensureSession`).
   Stateful servers refuse calls without a session ("Session ID is required").
-  A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
+  A 404 to a request that carried a session ID means the server ended it: the client starts a new session and sends the request once more.
   A 403 whose Bearer challenge says `insufficient_scope` becomes an `InsufficientScopeError` (`step_up.go`) carrying the connector and the scopes the server named; discovery reports them in `DiscoveryResult.NeedScopes`.
   A connector with status `needs_more_access` stays eligible: it still works for what its token reaches.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.

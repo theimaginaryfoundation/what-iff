@@ -95,10 +95,11 @@ func (c *Client) ReadAppResource(ctx context.Context, server *models.MCPServer, 
 	if sessions == nil {
 		sessions = make(SessionState)
 	}
-	if err := c.initializeRPC(ctx, server, sessions); err != nil {
-		return AppResource{}, err
-	}
-	raw, err := c.rpcCall(ctx, server, "resources/read", map[string]any{"uri": uri}, sessions)
+	var raw json.RawMessage
+	err := c.inSession(ctx, server, sessions, func() (err error) {
+		raw, err = c.rpcCall(ctx, server, "resources/read", map[string]any{"uri": uri}, sessions)
+		return err
+	})
 	if err != nil {
 		return AppResource{}, err
 	}

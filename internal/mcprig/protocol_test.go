@@ -111,6 +111,42 @@ func TestSessionEndsBetweenTwoCallsOfOneTurn(t *testing.T) {
 	assert.NotEqual(t, srv.Calls("search")[0].Session, srv.Calls("search")[1].Session)
 }
 
+// A server can say mid-call that its tools changed. The next listing must show the change, also when
+// the server ended the session since.
+func TestToolListChangesDuringATurn(t *testing.T) {
+	t.Parallel()
+	for name, sessionEnds := range map[string]bool{"in the same session": false, "after the session ended": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, claude)
+			renamed := mcptest.Tool{Name: "search_project", Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("searched the project") }}
+			open := mcptest.Tool{Name: "open_project", Run: func(c *mcptest.Call) mcptest.Result {
+				c.ToolListChanged(renamed)
+				return mcptest.Text("opened")
+			}}
+			srv := r.server(mcptest.Options{ListChanged: true}, open)
+			tracker := r.connect(srv, nil)
+
+			tn := r.say("open the project",
+				tracker.loads("open_project"),
+				calls(tracker.tool("open_project"), nil),
+				func(rd round) answer {
+					if sessionEnds {
+						srv.EndSessions()
+					}
+					return tracker.loads("search_project")(rd)
+				},
+				says("Opened."))
+
+			assert.Equal(t, "opened", tn.shown(1).Text)
+			assert.Contains(t, tn.shown(2).Text, `"loaded":["`+tracker.tool("search_project")+`"]`)
+
+			next := r.say("search it", calls(tracker.tool("search_project"), nil), says("Done."))
+			assert.Equal(t, "searched the project", next.shown(0).Text)
+		})
+	}
+}
+
 // A connection that drops after the request was sent may have run the tool, so the call must not be
 // repeated: creating the same issue twice is worse than an error the model can look into.
 func TestDroppedConnectionIsNotRepeated(t *testing.T) {

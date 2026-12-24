@@ -511,10 +511,17 @@ type mcpToolDefinition struct {
 }
 
 // listToolsRPC returns the server's tools, and whether the list was cut at a cap.
-func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) ([]mcpToolDefinition, bool, error) {
-	if err := c.initializeRPC(ctx, server, sessions); err != nil {
-		c.logger.Debug("mcp initialize failed before tools/list; trying tools/list anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
-	}
+func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) (tools []mcpToolDefinition, cut bool, err error) {
+	// A cursor belongs to its session, so a session that ends between two pages means listing again
+	// from the first.
+	err = c.inSession(ctx, server, sessions, func() error {
+		tools, cut, err = c.listToolPages(ctx, server, sessions)
+		return err
+	})
+	return tools, cut, err
+}
+
+func (c *Client) listToolPages(ctx context.Context, server *models.MCPServer, sessions SessionState) ([]mcpToolDefinition, bool, error) {
 	// A server may page its list (nextCursor). Follow it, within bounds a broken server cannot
 	// loop past (ADR 0x042 §4); a cut list is logged, never silently presented as complete.
 	var tools []mcpToolDefinition
@@ -757,7 +764,7 @@ func (c *Client) ensureSession(ctx context.Context, server *models.MCPServer, se
 		return
 	}
 	if err := c.initializeRPC(ctx, server, sessions); err != nil {
-		c.logger.Debug("mcp initialize failed before tools/call; calling anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
+		c.logger.Debug("mcp initialize failed; sending the request anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
 	}
 }
 
@@ -770,19 +777,28 @@ func clearSession(sessions SessionState, server *models.MCPServer) {
 	delete(sessions, protocolVersionKey(server))
 }
 
-// rpcCallTool makes a tools/call in an initialized session. A 404 to a call that carried a
-// session ID means the server ended that session (MCP transports spec): start a new one and
-// call once more.
-func (c *Client) rpcCallTool(ctx context.Context, server *models.MCPServer, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+// inSession runs request in an initialized session. A 404 to a request that carried a session ID
+// means the server ended that session (MCP transports spec) and did not act on the request: start a
+// new session and run it once more.
+func (c *Client) inSession(ctx context.Context, server *models.MCPServer, sessions SessionState, request func() error) error {
 	c.ensureSession(ctx, server, sessions)
 	hadSession := getSessionID(sessions, server) != ""
-	result, err := c.rpcCallToolOnce(ctx, server, params, sessions, toolName)
+	err := request()
 	var statusErr *StatusError
 	if hadSession && errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound {
 		clearSession(sessions, server)
 		c.ensureSession(ctx, server, sessions)
-		return c.rpcCallToolOnce(ctx, server, params, sessions, toolName)
+		return request()
 	}
+	return err
+}
+
+// rpcCallTool makes a tools/call in an initialized session.
+func (c *Client) rpcCallTool(ctx context.Context, server *models.MCPServer, params any, sessions SessionState, toolName string) (result json.RawMessage, err error) {
+	err = c.inSession(ctx, server, sessions, func() error {
+		result, err = c.rpcCallToolOnce(ctx, server, params, sessions, toolName)
+		return err
+	})
 	return result, err
 }
 

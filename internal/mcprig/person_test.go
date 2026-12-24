@@ -147,7 +147,7 @@ func TestConnectorThatComesWithASkill(t *testing.T) {
 func TestJobTellsTheServerNobodyIsThere(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)
-	form := mcptest.Tool{Name: "open_form", View: "ui://tracker/form.html", AlwaysDeclareView: true, Run: func(c *mcptest.Call) mcptest.Result {
+	form := mcptest.Tool{Name: "open_form", View: formURI, AlwaysDeclareView: true, Run: func(c *mcptest.Call) mcptest.Result {
 		assert.False(t, c.ShowsViews())
 		return mcptest.Text("filed directly")
 	}}
