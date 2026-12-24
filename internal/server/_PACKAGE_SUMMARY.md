@@ -9,7 +9,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - **`Server`:** Holds config, logger, telemetry, Ent client, `sql.DB`, HTTP server, and optional **agent job scheduler** lifecycle.
 - **`NewServer`:** Builds router, middleware (`setupMiddleware`), routes (`setupRoutes`), timeouts from `Config`.
 - **`setupRoutes`:** Creates `datastore.Datastore`, `storage.FileStore`, a `metering.Meter` (production implementation when linked, otherwise no-op), `agent.Agent`, scheduler (`internal/agentjobs/scheduler` when enabled), then mounts handlers: health, share links (public `/api/shared/…` and the owner's `/api/share-links/…`), chat, memory, account export/import, personality, ritual, job, file attachment, user, model, agent job, MCP, role, etc. — a linked plugin may register additional routes (see `internal/plugins`).
-  Plugins also get the server's lifecycle context (cancelled on `Shutdown`) and a `plugins.TurnStarter` (`plugin_turns.go`), which starts a turn as a user through `agent.HandleUserMessage`, the same path as the app and the webhook user mode.
+  Plugins also get the server's lifecycle context (cancelled on `Shutdown`, once they have drained) and a `plugins.TurnStarter` (`plugin_turns.go`), which starts a turn as a user through `agent.HandleUserMessage`, the same path as the app and the webhook user mode.
   The same `agentTurnStarter` is the `plugins.TurnReviser`, which takes a turn back or regenerates it through `agent.SupersedeTurn` / `agent.RegenerateTurn`.
   It is also the `plugins.Completer`, which makes one stateless model call as a user through `agent.Complete` (no chat, memory or tools; metered with the plugin's source).
   And it is the `plugins.BackgroundCaller` (`CallSimple`), which makes one call as a user on the model chosen for the simple background role (the account's, else the deployment's) through `agent.CallSimple`, which refuses an account scheduled for deletion and meters the call as a plugin completion (quota check, usage recorded with the plugin's source); the plugin never picks the model.
@@ -28,6 +28,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 | `Server` | `Start` (nil on a clean stop, before running requests have finished) and `Shutdown` (waits for them, then marks interrupted turns failed). |
 | `NewServer` | Single composition root for the API process. |
 | `Config` / `NewConfig` | Environment wiring for containerized/local deployment. |
+| `Server.Handler` | The routes without a listener, for test servers. |
 
 ## Dependencies
 
@@ -65,6 +66,13 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
   `ReleaseDeadRehydrations` ends those together with their chat's state, once at startup; after that, a message in the thread does it for that thread.
   A pass at startup alone would miss the jobs that restart cut off, which were written moments before.
 - **Scheduler:** `EnableAgentJobsScheduler`, `AgentJobsSchedulerDistributed`, advisory lock key and retry tuning — only one leader should run scheduled jobs in multi-instance deployments.
+- **Shutdown order:** `Shutdown` first ends the background context (sweeps, account exports and imports, token refresh, backfill) and, side by side, lets running requests finish, stops the scheduler and drains the plugins.
+  Each drain (`plugins.Deps.OnShutdown`) gets at most `shutdownDrainTimeout`, and the lifecycle context ends only after the last one.
+  The lifecycle context is what the reply hook and the chat relays' turns and posts run on, so cancelling it first would lose the replies of turns that finish meanwhile.
+  Then, side by side for at most `shutdownRecordTimeout`, interrupted turns, exports and imports are recorded and a token refresh under way is saved.
+  In-flight turns must not be marked failed before the drains are over, because a relay may still be waiting for one.
+- **Shutdown time budget:** 15 s for requests and drains, 5 s for recording and 5 s for telemetry (`cmd/api-server`), so 25 s at most.
+  It stays under the 30 s that `docker-compose.yml` (`stop_grace_period`) and most platforms give a process; change them together.
 - **Route ordering:** Comments in `server.go` document mux precedence (specific paths before `/{id}` patterns).
 - **Request timeouts:** `ReadTimeout` and `WriteTimeout` (15 s each) run from the request's headers and cover the whole body and the handler's work.
   Routes with large bodies or slow calls extend them through `handlerutils` (`AllowSlowUpload`, `AllowSlowDownload`, `RefreshResponseWriteDeadline`).
@@ -88,6 +96,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
 - `plugin_attachments_test.go` — the ingester end to end over fakes: size limit, chat lookup, save, unsupported type, provider and object-store failures.
 - `account_key_routes_test.go` — the key routes follow the resolver's `AccountsSupplyKeys()`, including through a wrapping resolver.
+- `shutdown_test.go` — plugins' drains run on a live lifecycle, beside the HTTP shutdown, and `Shutdown` waits for them; background work ends at once, and interrupted work is recorded after the drains.
 
 ## Related documentation
 

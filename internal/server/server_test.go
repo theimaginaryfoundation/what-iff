@@ -32,18 +32,18 @@ func TestMetricsMiddlewareRecordsRouteTemplateAndStatusClass(t *testing.T) {
 	))
 }
 
-// Exports and imports stop when the lifecycle context is cancelled and then write how they ended,
+// Exports and imports stop when the background context is cancelled and then write how they ended,
 // so Shutdown cancels it first and does not return, letting the process exit, before they have.
 func TestShutdownWaitsForInterruptedTransfers(t *testing.T) {
 	t.Parallel()
-	lifecycle, cancel := context.WithCancel(context.Background())
+	background, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ended := false
-	s := &Server{server: &http.Server{}, lifecycleCancel: cancel, waitForTransfers: func(ctx context.Context) error {
+	s := &Server{server: &http.Server{}, backgroundCancel: cancel, waitForTransfers: func(ctx context.Context) error {
 		require.NoError(t, ctx.Err())
 		_, bounded := ctx.Deadline()
 		require.True(t, bounded, "a stuck transfer must not hold the process")
-		require.Error(t, lifecycle.Err())
+		require.Error(t, background.Err())
 		ended = true
 		return nil
 	}}

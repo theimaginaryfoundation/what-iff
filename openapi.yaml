@@ -1017,13 +1017,17 @@ paths:
           format: uuid
     put:
       summary: Post the next reply to a channel
-      description: Arms the composer toggle. The next reply in the thread is posted to the binding's channel; the request expires after 30 minutes.
+      description: >-
+        Arms the composer toggle. The next reply in the thread is posted to the binding's channel;
+        the request expires after 30 minutes. A binding that is broken, or whose bot is paused,
+        cannot be armed (409); a pause also stops a post already armed.
       tags: [Discord]
       responses:
         '204':
           description: Armed
         '401': { $ref: '#/components/responses/DiscordUnauthorized' }
         '404': { $ref: '#/components/responses/DiscordNotFound' }
+        '409': { $ref: '#/components/responses/DiscordConflict' }
         '500': { $ref: '#/components/responses/DiscordServerError' }
     delete:
       summary: Do not post the next reply

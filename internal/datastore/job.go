@@ -1127,6 +1127,23 @@ func (d *Datastore) FindLatestActiveChatMessageJob(ctx context.Context, userID, 
 	return toJobModel(j), nil
 }
 
+// LatestTurnJob returns the newest chat_message job of a saved user message whatever its status, or
+// nil when it never had one. It checks no owner: it is for a relay's own turns.
+func (d *Datastore) LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error) {
+	row, err := d.dbClient.Job.Query().
+		Where(job.JobType("chat_message"), job.Reference(userMessageID.String())).
+		Order(ent.Desc(job.FieldCreatedAt)).
+		WithOwner().
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the newest turn job: %w", err)
+	}
+	return toJobModel(row), nil
+}
+
 // FindActiveTurnJobForChat returns the turn job (chat_message or agent_job_run, see turnJobTypes)
 // a client showing chatID should follow, or nil when none is in flight. That is the oldest live
 // turn still before its reply (pending or processing): the one generating now, since the turn gate

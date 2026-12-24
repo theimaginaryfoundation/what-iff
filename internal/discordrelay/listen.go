@@ -79,9 +79,12 @@ const listenNote = "(Relay note: nobody tagged you. These are the channel's late
 
 // listenTagNote opens a turn where someone addressed the persona after a conversation it
 // overheard; %d is the number of messages.
-const listenTagNote = "(Relay note: %d messages. The last one addressed you, and so may others that tag or name you; the rest are the channel's " +
+const listenTagNote = "(Relay note: %d messages. " + listenTagMark + "the channel's " +
 	"conversation since you last spoke, which nobody addressed to you. Write one reply, mainly to the last message, using the conversation for context. " +
 	"It is posted as a reply to the last message, so address anyone else by name.)"
+
+// listenTagMark is how a saved turn shows that it opened with listenTagNote (askersOfTurn).
+const listenTagMark = "The last one addressed you, and so may others that tag or name you; the rest are "
 
 // listenPlace is one place's conversation: a bound channel, or a Discord thread inside it.
 type listenPlace struct {
@@ -129,7 +132,7 @@ func (s *Service) hear(ctx context.Context, botID uuid.UUID, botUserID string, m
 // author, and arms the place's check.
 func (s *Service) hearIn(ctx context.Context, target models.DiscordBindingTarget, msg InboundMessage) {
 	b := target.Binding
-	if s.Background == nil || !b.Listen || !b.InboundEnabled || b.Status != models.DiscordBindingActive ||
+	if s.Background == nil || !b.Listen || !b.InboundEnabled || !target.Live() ||
 		(msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 		return
 	}
@@ -362,7 +365,7 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()))
 	fresh, err := s.Store.GetDiscordBindingTarget(ctx, newest.target.Binding.ID)
 	if err != nil || fresh == nil || !fresh.Binding.Listen || !fresh.Binding.InboundEnabled ||
-		fresh.Binding.Status != models.DiscordBindingActive || !s.threadOpen(ctx, *fresh) {
+		!fresh.Live() || !s.threadOpen(ctx, *fresh) {
 		return nil
 	}
 	b, bot := fresh.Binding, fresh.Bot

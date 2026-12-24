@@ -25,6 +25,13 @@ type Replies struct {
 	waiting map[uuid.UUID]chan struct{}
 	early   map[uuid.UUID]time.Time
 	orphans map[uuid.UUID]orphan
+	settled map[uuid.UUID]settled
+}
+
+// settled is how a turn ended for whoever asked: with its reply, or with the restart notice.
+type settled struct {
+	reply bool
+	at    time.Time
 }
 
 type orphan struct {
@@ -76,6 +83,32 @@ func (r *Replies) Release(id uuid.UUID) {
 	if ok {
 		close(ch)
 	}
+}
+
+// Answer reports whether the reply to user message id may be posted: it may not once Leave has
+// taken the message. A call for each attempt is fine.
+func (r *Replies) Answer(id uuid.UUID) bool { return r.settle(id, true) }
+
+// Leave takes user message id for the restart notice instead of a reply, unless the reply is
+// already on its way: a person gets one or the other.
+func (r *Replies) Leave(id uuid.UUID) bool { return r.settle(id, false) }
+
+func (r *Replies) settle(id uuid.UUID, reply bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if how, ok := r.settled[id]; ok {
+		return how.reply == reply
+	}
+	if r.settled == nil {
+		r.settled = map[uuid.UUID]settled{}
+	}
+	for k, how := range r.settled {
+		if time.Since(how.at) > r.TTL {
+			delete(r.settled, k)
+		}
+	}
+	r.settled[id] = settled{reply: reply, at: time.Now()}
+	return true
 }
 
 // KeepOrphan remembers a reply whose trigger has no inbound link yet. The caller decides
