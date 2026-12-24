@@ -104,6 +104,7 @@ import { personalityAccent, personalityAccentSurface } from '../personality/help
 import { JOB_RUN_COMPOSER_NOTICE, JOB_RUN_PENDING_LABEL, chatTurnWaitingLabel } from './assistant-turn';
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
 import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/constants/app.constants';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
 import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { messageCopyText } from './helpers/narration.helpers';
@@ -936,7 +937,7 @@ ${text}`
             );
           },
           error: error => {
-            const message = error?.message ?? 'Upload failed';
+            const message = apiErrorMessage(error, 'Upload failed');
             this.pendingAttachments.update(current =>
               current.map(existing => (existing === item ? { ...existing, isUploading: false, uploadError: message } : existing)),
             );
@@ -1232,8 +1233,8 @@ ${text}`
 
   private reloadPersonalities(): void {
     this.subscriptions.add(
-      this.personalityService.listPersonalities(1, 100).subscribe(response => {
-        this.personalities.set(response.results ?? []);
+      this.personalityService.listAllPersonalities().subscribe(personalities => {
+        this.personalities.set(personalities);
       }),
     );
   }

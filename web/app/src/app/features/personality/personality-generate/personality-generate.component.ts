@@ -686,7 +686,7 @@ export class PersonalityGenerateComponent implements OnInit {
         next: job => {
           if (job.status === 'complete') {
             this.refreshFlowAfterGeneration(flowId);
-          } else if (job.status === 'failed') {
+          } else if (job.status === 'failed' || job.status === 'cancelled') {
             this.isGenerating.set(false);
             const accountsChoose = this.providerKeys.accountsSupplyKeys();
             this.errorMessage.set(
@@ -736,7 +736,7 @@ export class PersonalityGenerateComponent implements OnInit {
           if (job.status === 'complete' && job.result_id) {
             this.coverImageId.set(job.result_id);
             this.portraitGenerating.set(false);
-          } else if (job.status === 'failed') {
+          } else if (job.status === 'failed' || job.status === 'cancelled') {
             this.portraitGenerating.set(false);
           }
         },

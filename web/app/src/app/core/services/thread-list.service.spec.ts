@@ -23,10 +23,7 @@ function makeChat(overrides: Partial<Chat> = {}): Chat {
 
 describe('ThreadListService', () => {
   let service: ThreadListService;
-  let chatService: Pick<
-    MockedObject<ChatService>,
-    'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead' | 'getChat'
-  >;
+  let chatService: Pick<MockedObject<ChatService>, 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead' | 'getChat'>;
 
   let agentJobService: { listAgentJobs: ReturnType<typeof vi.fn> };
 
@@ -34,16 +31,12 @@ describe('ThreadListService', () => {
     clearRecentOpenedThreadIds();
     agentJobService = { listAgentJobs: vi.fn().mockReturnValue(of({ results: [], total_count: 0, page: 1 })) };
     chatService = {
-      listChats: vi.fn().mockName('ChatService.listChats'),
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
       patchChat: vi.fn().mockName('ChatService.patchChat'),
       deleteChat: vi.fn().mockName('ChatService.deleteChat'),
       markAllChatsRead: vi.fn().mockName('ChatService.markAllChatsRead'),
       getChat: vi.fn().mockName('ChatService.getChat'),
-    } as unknown as Pick<
-      MockedObject<ChatService>,
-      'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead' | 'getChat'
-    >;
+    } as unknown as Pick<MockedObject<ChatService>, 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead' | 'getChat'>;
     chatService.listAllChats.mockReturnValue(
       of({
         chats: [makeChat({ id: 'a', name: 'Alpha' }), makeChat({ id: 'b', name: 'Bravo' })],

@@ -400,7 +400,7 @@ export class PersonalitiesPageComponent implements OnInit {
       },
       error: err => {
         this.isCreating.set(false);
-        this.createErrorMessage.set(err?.message ?? 'Failed to create personality. Please try again.');
+        this.createErrorMessage.set(apiErrorMessage(err, 'Failed to create personality. Please try again.'));
         console.error('Failed to create personality', err);
       },
     });

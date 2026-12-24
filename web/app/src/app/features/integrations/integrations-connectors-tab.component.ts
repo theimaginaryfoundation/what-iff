@@ -1,4 +1,15 @@
-import { Component, ElementRef, OnInit, computed, effect, inject, signal, viewChild, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  DOCUMENT,
+  ElementRef,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
@@ -17,6 +28,7 @@ import {
   MCPUnattendedWrites,
 } from '../../core/models/mcp-server.model';
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
+import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
@@ -56,6 +68,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   private mcpServerService = inject(MCPServerService);
   private ritualService = inject(RitualService);
   private route = inject(ActivatedRoute);
+  private document = inject(DOCUMENT);
   private readonly formHeading = viewChild<ElementRef<HTMLElement>>('formHeading');
 
   isLoading = signal(false);
@@ -110,6 +123,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   oauthRedirectUri = signal<string | null>(null);
   oauthRedirectUriState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   redirectUriCopied = signal(false);
+  private redirectUriCopiedTimer?: ReturnType<typeof setTimeout>;
 
   /** Why the fixed-arguments text can't be saved, or empty when it can. */
   fixedArgumentsError = computed(() => {
@@ -380,16 +394,16 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   async copyRedirectUri(): Promise<void> {
     const uri = this.oauthRedirectUri();
     if (!uri) return;
-    try {
-      await navigator.clipboard.writeText(uri);
-      this.redirectUriCopied.set(true);
-      setTimeout(() => this.redirectUriCopied.set(false), 2000);
-    } catch {
+    if (!(await writeTextToClipboard(this.document, uri))) {
       await this.confirmationService.alert({
         message: 'Unable to copy automatically. Please select the redirect URI and copy it manually.',
         type: 'warning',
       });
+      return;
     }
+    this.redirectUriCopied.set(true);
+    clearTimeout(this.redirectUriCopiedTimer);
+    this.redirectUriCopiedTimer = setTimeout(() => this.redirectUriCopied.set(false), 2000);
   }
 
   onFormValueChange(): void {

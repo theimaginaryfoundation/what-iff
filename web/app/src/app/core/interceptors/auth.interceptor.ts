@@ -1,8 +1,8 @@
 import { HttpInterceptorFn, HttpErrorResponse, HttpRequest } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { catchError, switchMap } from 'rxjs/operators';
+import { catchError, map, switchMap } from 'rxjs/operators';
 import { throwError, from } from 'rxjs';
-import { AuthService } from '../services/auth.service';
+import { AuthService, isRejectedRefresh } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
@@ -46,55 +46,58 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       return authReq;
     })(),
   ).pipe(
-    switchMap((authReq: HttpRequest<unknown>) => next(authReq)),
-    catchError((error: HttpErrorResponse) => {
-      // If we get a 401 error and it's not a login/register request, try to refresh the token
-      if (
-        error.status === 401 &&
-        !req.url.includes('/user/login') &&
-        !req.url.includes('/user/register') &&
-        !req.url.includes('/user/refresh')
-      ) {
-        if (authService.hasExternalSession()) {
-          return from(externalAuth.fetchSession(true)).pipe(
-            switchMap(tokens => {
-              authService.syncExternalTokens(tokens, 'after 401 refresh');
-              const newToken = authService.getAccessToken();
-
-              if (!newToken) {
-                throw new Error('Missing external session token after refresh');
-              }
-
-              const retryReq = req.clone({
-                headers: req.headers.set('Authorization', `Bearer ${newToken}`),
-              });
-              return next(retryReq);
-            }),
-            catchError(() => {
-              void authService.logoutExternal();
-              return throwError(() => error);
-            }),
-          );
-        }
-
-        return authService.refreshToken().pipe(
-          switchMap(() => {
-            // Retry the original request with the new token
-            const newToken = authService.getAccessToken();
-            const retryReq = req.clone({
-              headers: req.headers.set('Authorization', `Bearer ${newToken}`),
-            });
-            return next(retryReq);
-          }),
-          catchError(() => {
-            // If refresh fails, logout and return the error
-            authService.logout();
+    switchMap((authReq: HttpRequest<unknown>) =>
+      next(authReq).pipe(
+        catchError((error: HttpErrorResponse) => {
+          // If we get a 401 error and it's not a login/register request, try to refresh the token
+          if (
+            error.status !== 401 ||
+            req.url.includes('/user/login') ||
+            req.url.includes('/user/register') ||
+            req.url.includes('/user/refresh')
+          ) {
             return throwError(() => error);
-          }),
-        );
-      }
+          }
 
-      return throwError(() => error);
-    }),
+          // An error of the retried request reaches the caller as it is: the session was just
+          // renewed, so even a 401 (a wrong current password, say) is about that request alone.
+          const retryWith = (token: string | null) => next(req.clone({ headers: req.headers.set('Authorization', `Bearer ${token}`) }));
+
+          if (authService.hasExternalSession()) {
+            return from(externalAuth.fetchSession(true)).pipe(
+              map(tokens => {
+                authService.syncExternalTokens(tokens, 'after 401 refresh');
+                const newToken = authService.getAccessToken();
+                if (!newToken) {
+                  throw new Error('Missing external session token after refresh');
+                }
+                return newToken;
+              }),
+              catchError(() => {
+                void authService.logoutExternal();
+                return throwError(() => error);
+              }),
+              switchMap(retryWith),
+            );
+          }
+
+          // Another request may have renewed the session while this one was on its way.
+          const storedToken = authService.getAccessToken();
+          if (storedToken && authReq.headers.get('Authorization') !== `Bearer ${storedToken}`) {
+            return retryWith(storedToken);
+          }
+
+          // AuthService signs out when the server rejects the refresh token.
+          return authService.refreshToken().pipe(
+            // A refresh that never got an answer says nothing about the session, so callers must
+            // see that failure and not the 401, which they would take for a rejected session.
+            catchError((refreshError: unknown) =>
+              throwError(() => (refreshError instanceof HttpErrorResponse && !isRejectedRefresh(refreshError) ? refreshError : error)),
+            ),
+            switchMap(() => retryWith(authService.getAccessToken())),
+          );
+        }),
+      ),
+    ),
   );
 };

@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
+  DOCUMENT,
   DestroyRef,
   ElementRef,
   Injector,
@@ -21,6 +22,7 @@ import { FileAttachment } from '../../core/models/file-attachment.model';
 import { ShareLink, ShareScope } from '../../core/models/share-link.model';
 import { ShareLinkService } from '../../core/services/share-link.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
+import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { ButtonComponent, CheckboxComponent, ModalComponent } from '../../shared/ui';
 import { previewKindFor } from '../gallery/helpers/file-preview.helpers';
 import { folderLabel } from '../gallery/helpers/gallery-folder.helpers';
@@ -165,6 +167,7 @@ import { folderLabel } from '../gallery/helpers/gallery-folder.helpers';
 export class ShareDialogComponent {
   private readonly links = inject(ShareLinkService);
   private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly file = input.required<FileAttachment>();
@@ -284,14 +287,13 @@ export class ShareDialogComponent {
   async copy(text: string, what: 'link' | 'passcode'): Promise<void> {
     this.error.set(null);
     if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      this.copied.set(what);
-      if (this.copiedTimer) clearTimeout(this.copiedTimer);
-      this.copiedTimer = setTimeout(() => this.copied.set(null), 2000);
-    } catch {
+    if (!(await writeTextToClipboard(this.document, text))) {
       this.error.set('Could not copy. Select the text and copy it yourself.');
+      return;
     }
+    this.copied.set(what);
+    if (this.copiedTimer) clearTimeout(this.copiedTimer);
+    this.copiedTimer = setTimeout(() => this.copied.set(null), 2000);
   }
 
   select(event: Event): void {

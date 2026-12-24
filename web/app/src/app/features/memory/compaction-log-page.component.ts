@@ -91,7 +91,7 @@ export class CompactionLogPageComponent implements OnInit {
       this.selectedChatID.set(chatID);
       this.expandNewestOnLoad = true;
     }
-    this.chatService.listChats(1, 100).subscribe({ next: response => this.chats.set(response.results ?? []) });
+    this.chatService.listAllChats(200).subscribe({ next: ({ chats }) => this.chats.set(chats) });
     this.personalityService.listPersonalities(1, 100).subscribe({
       next: response => {
         this.personalities.set(response.results ?? []);

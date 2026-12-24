@@ -24,7 +24,7 @@ function makeChat(overrides: Partial<Chat> = {}): Chat {
   };
 }
 
-type ChatServiceMock = Pick<MockedObject<ChatService>, 'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead'>;
+type ChatServiceMock = Pick<MockedObject<ChatService>, 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead'>;
 type ConfirmationServiceMock = Pick<MockedObject<ConfirmationService>, 'confirm'>;
 
 describe('ThreadListPanelComponent', () => {
@@ -41,7 +41,6 @@ describe('ThreadListPanelComponent', () => {
       listAgentJobs: vi.fn().mockReturnValue(of({ results: [], total_count: 0, page: 1 })),
     };
     chatService = {
-      listChats: vi.fn().mockName('ChatService.listChats'),
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
       patchChat: vi.fn().mockName('ChatService.patchChat'),
       deleteChat: vi.fn().mockName('ChatService.deleteChat'),
@@ -68,7 +67,6 @@ describe('ThreadListPanelComponent', () => {
         tags: ['finance'],
       }),
     ];
-    chatService.listChats.mockReturnValue(of({ results: seedChats, page: 1, total_count: 2 }));
     chatService.listAllChats.mockReturnValue(of({ chats: seedChats, truncated: false }));
     chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => of(makeChat({ id, ...(patch as Partial<Chat>) })));
     chatService.deleteChat.mockReturnValue(of(void 0));

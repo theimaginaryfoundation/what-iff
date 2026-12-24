@@ -143,6 +143,20 @@ describe('JobsPageComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="run-now-error"]')).toBeNull();
   });
 
+  it.each([
+    ['paused', (page: JobsPageComponent) => page.onTogglePauseResume({ id: 'job-1', nextStatus: 'paused' })],
+    ['deleted', (page: JobsPageComponent) => page.onDelete('job-1')],
+  ])('shows why a job could not be %s', async (_what, act) => {
+    vi.mocked(TestBed.inject(ConfirmationService).confirm).mockResolvedValue(true);
+    view.updateStatus.mockReturnValue(throwError(() => new Error('Job not found')));
+    view.deleteOne.mockReturnValue(throwError(() => new Error('Job not found')));
+
+    await act(fixture.componentInstance);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('Job not found');
+  });
+
   it('clears an earlier Run now error when a run is triggered', () => {
     fixture.componentInstance.runNowError.set('earlier failure');
     view.runNow.mockReturnValue(of(void 0));

@@ -99,4 +99,20 @@ describe('AccountExportService', () => {
     expect(service.activeImportJobId()).toBeNull();
     expect(sessionStorage.getItem(ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY)).toBeNull();
   });
+
+  it("shows the server's own message, and never the request URL", () => {
+    const messages: string[] = [];
+    const record = { error: (e: Error) => messages.push(e.message) };
+    service.enqueue().subscribe(record);
+    http.expectOne(`${environment.apiUrl}/account/export`).flush({ message: 'Requested recently.' }, { status: 429, statusText: 'Busy' });
+    service.getStatus('job-1').subscribe(record);
+    http.expectOne(`${environment.apiUrl}/account/export/job-1`).error(new ProgressEvent('error'));
+    service.getStatus('job-1').subscribe(record);
+    http.expectOne(`${environment.apiUrl}/account/export/job-1`).flush('<html>', { status: 502, statusText: 'Bad Gateway' });
+    expect(messages).toEqual([
+      'Requested recently.',
+      'Unable to reach the server. Please try again.',
+      'Unable to reach the server. Please try again.',
+    ]);
+  });
 });

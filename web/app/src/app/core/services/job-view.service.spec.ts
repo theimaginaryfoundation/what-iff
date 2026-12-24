@@ -136,6 +136,41 @@ describe('JobViewService', () => {
     expect(service.runningNowIds()['job-1']).toBeUndefined();
   });
 
+  it('keeps polling past a job that cannot be read, and picks up jobs listed later', () => {
+    vi.useFakeTimers();
+    try {
+      service.startPollingActiveJobs(20);
+      vi.advanceTimersByTime(50);
+      expect(agentJobService.getAgentJob).not.toHaveBeenCalled();
+
+      agentJobService.listAgentJobs.mockReturnValue(of({ results: [job, { ...job, id: 'job-2' }], total_count: 2, page: 1 }));
+      agentJobService.getAgentJob.mockImplementation(id =>
+        id === 'job-1' ? throwError(() => new Error('not found')) : of({ ...job, id, run_count: 3 }),
+      );
+      service.load();
+      vi.advanceTimersByTime(40);
+      expect(service.jobs().map(j => j.run_count)).toEqual([2, 3]);
+      expect(agentJobService.getAgentJob).toHaveBeenCalledTimes(4);
+    } finally {
+      service.stopPolling();
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for slow answers instead of asking again', () => {
+    vi.useFakeTimers();
+    try {
+      agentJobService.getAgentJob.mockReturnValue(new Subject());
+      service.load();
+      service.startPollingActiveJobs(20);
+      vi.advanceTimersByTime(100);
+      expect(agentJobService.getAgentJob).toHaveBeenCalledTimes(1);
+    } finally {
+      service.stopPolling();
+      vi.useRealTimers();
+    }
+  });
+
   it('polls active jobs and can stop polling', () => {
     vi.useFakeTimers();
     service.load();

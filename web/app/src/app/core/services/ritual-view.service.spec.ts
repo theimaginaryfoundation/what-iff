@@ -1,11 +1,12 @@
 import type { MockedObject } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { RitualService } from './ritual.service';
 import { RitualViewService } from './ritual-view.service';
 import { Ritual, RITUAL_SKILL_FIELD_DEFAULTS } from '../models/ritual.model';
+import { PaginatedResponse } from '../models/common.model';
 
 describe('RitualViewService', () => {
   let service: RitualViewService;
@@ -45,6 +46,20 @@ describe('RitualViewService', () => {
     expect(service.currentPage()).toBe(2);
     expect(service.rituals()).toEqual([ritual]);
     expect(service.selectedIds()).toEqual([]);
+  });
+
+  it('drops the answer of a load that a newer one replaced', () => {
+    const [slow, fast] = [new Subject<PaginatedResponse<Ritual>>(), new Subject<PaginatedResponse<Ritual>>()];
+    ritualService.listRituals.mockReturnValueOnce(slow).mockReturnValueOnce(fast);
+    service.setFilters({ query: 'm' });
+    service.setFilters({ query: 'me' });
+    slow.next({ results: [], total_count: 0, page: 1 });
+    slow.complete();
+    expect(service.loading()).toBe(true);
+    fast.next({ results: [ritual], total_count: 1, page: 1 });
+    fast.complete();
+    expect(service.rituals()).toEqual([ritual]);
+    expect(service.loading()).toBe(false);
   });
 
   it('sets error when loading fails', () => {

@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { switchMap, takeWhile, timer } from 'rxjs';
 
-import { AccountExportService, TERMINAL_JOB_STATES } from '../../core/services/account-export.service';
+import { AccountExportService } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { pollJobUntilTerminal } from '../../core/utils/poll-job';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
 import { readableSize } from '../chat/components/chat-import-modal/chat-import-modal.utils';
 
@@ -78,18 +79,14 @@ export class FilesExportCardComponent {
         error: error => {
           this.running.set(false);
           this.phase.set('failed');
-          this.message.set(errorMessage(error, 'Unable to request a files export.'));
+          this.message.set(apiErrorMessage(error, 'Unable to request a files export.'));
         },
       });
   }
 
   private poll(jobID: string): void {
-    timer(0, 2000)
-      .pipe(
-        switchMap(() => this.accountExportService.getFilesExportStatus(jobID)),
-        takeWhile(job => !TERMINAL_JOB_STATES.includes(job.status), true),
-        takeUntilDestroyed(this.destroyRef),
-      )
+    pollJobUntilTerminal(() => this.accountExportService.getFilesExportStatus(jobID), 2000)
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
           const progress = parseFilesExportProgress(job.progress);
@@ -112,7 +109,7 @@ export class FilesExportCardComponent {
         error: error => {
           this.running.set(false);
           this.phase.set('failed');
-          this.message.set(errorMessage(error, 'Unable to check files export status.'));
+          this.message.set(apiErrorMessage(error, 'Unable to check files export status.'));
         },
       });
   }
@@ -163,9 +160,4 @@ export function parseFilesExportProgress(raw?: string): FilesExportProgress | nu
   } catch {
     return null;
   }
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-  const err = error as { error?: { error?: string; message?: string }; message?: string };
-  return err?.error?.error || err?.error?.message || err?.message || fallback;
 }

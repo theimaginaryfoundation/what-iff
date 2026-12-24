@@ -425,8 +425,7 @@ export class GalleryPageComponent implements OnInit {
     if (!confirmed) {
       return;
     }
-    this.galleryService.deleteImage(imageId).subscribe({
-      next: () => this.view.removeImage(imageId),
+    this.view.removeAfter(imageId, this.galleryService.deleteImage(imageId)).subscribe({
       error: async () => {
         await this.confirmationService.alert({
           title: 'Delete failed',
@@ -467,9 +466,8 @@ export class GalleryPageComponent implements OnInit {
     if (!confirmed) {
       return;
     }
-    this.fileAttachmentService.deleteFileAttachment(file.id).subscribe({
+    this.view.removeAfter(file.id, this.fileAttachmentService.deleteFileAttachment(file.id)).subscribe({
       next: () => {
-        this.view.removeImage(file.id);
         this.view.loadFolders();
         if (this.openFileId() === file.id) {
           this.closeFile();

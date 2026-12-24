@@ -185,7 +185,7 @@ export class ImageDetailModalComponent {
     this.threadsLoadError.set(false);
     // Fetch a single recent page for the inline thread picker.
     this.chatService
-      .listChats(1, 12)
+      .listChatsPage(1, 12)
       .pipe(
         take(1),
         finalize(() => this.threadsLoading.set(false)),

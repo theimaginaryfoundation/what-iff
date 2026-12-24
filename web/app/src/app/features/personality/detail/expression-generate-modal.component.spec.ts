@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
@@ -178,7 +179,7 @@ describe('ExpressionGenerateModalComponent', () => {
   });
 
   it('keeps candidates when save fails', () => {
-    personalityApi.upsertExpression.mockReturnValue(throwError(() => ({ error: { message: 'nope' } })));
+    personalityApi.upsertExpression.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500, error: { message: 'nope' } })));
     component.generate();
     poll$.next(completedJob(ids('a')));
     component.save();
@@ -363,30 +364,34 @@ describe('ExpressionGenerateModalComponent', () => {
 
   describe('generate errors', () => {
     it('uses the server message on 409', () => {
-      mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => ({ status: 409, error: { message: 'job running' } })));
+      mediaJobs.startExpressionCandidates.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 409, error: { message: 'job running' } })),
+      );
       component.generate();
       expect(component.error()).toBe('job running');
       expect(component.generating()).toBe(false);
     });
 
     it('uses a default message on 409 without body', () => {
-      mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => ({ status: 409 })));
+      mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
       component.generate();
       expect(component.error()).toBe('Another image job is already running.');
     });
 
     it('uses the server message on 404 (missing reference)', () => {
       mediaJobs.startExpressionCandidates.mockReturnValue(
-        throwError(() => ({ status: 404, error: { message: 'reference image not found' } })),
+        throwError(() => new HttpErrorResponse({ status: 404, error: { message: 'reference image not found' } })),
       );
       component.generate();
       expect(component.error()).toBe('reference image not found');
     });
 
-    it('falls back to err.message then a generic message', () => {
-      mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => ({ status: 500, message: 'Http failure' })));
+    it('uses a generic message when the server gave none, never the transport text', () => {
+      mediaJobs.startExpressionCandidates.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 500, url: '/api/personality' })),
+      );
       component.generate();
-      expect(component.error()).toBe('Http failure');
+      expect(component.error()).toBe('Generation failed.');
       mediaJobs.startExpressionCandidates.mockReturnValue(throwError(() => ({})));
       component.generate();
       expect(component.error()).toBe('Generation failed.');
@@ -533,7 +538,7 @@ describe('ExpressionGenerateModalComponent', () => {
     });
 
     it('reports upload errors with server or fallback message', () => {
-      gallery.importImage.mockReturnValue(throwError(() => ({ error: { message: 'too big' } })));
+      gallery.importImage.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 413, error: { message: 'too big' } })));
       component.onUpload(uploadEvent(new File(['x'], 'a.png', { type: 'image/png' })));
       expect(component.error()).toBe('too big');
       expect(component.uploading()).toBe(false);
