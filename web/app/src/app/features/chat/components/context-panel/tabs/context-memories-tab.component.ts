@@ -72,7 +72,7 @@ const NO_MEMORIES: { results: Memory[]; total_count: number } = { results: [], t
         } @else {
           <ng-container *ngTemplateOutlet="memoryList; context: { $implicit: visibleMemories() }" />
           @if (visibleTotal() > visibleMemories().length) {
-            <p class="state">Showing {{ visibleMemories().length }} of {{ visibleTotal() }}. Manage all memories lists the rest.</p>
+            <p class="state">Showing {{ visibleMemories().length }} of {{ visibleTotal() }}. Use Manage all memories to see more.</p>
           }
         }
       </div>
@@ -370,6 +370,8 @@ export class ContextMemoriesTabComponent implements OnChanges {
   readonly editorError = signal<string | null>(null);
   /** The thread the open editor writes a new memory to, which stays the same if the person switches threads. */
   private editorChatId: string | null = null;
+  /** Bumped by each opened editor, so a save that finishes later leaves an editor opened since alone. */
+  private editorToken = 0;
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['chatId'] || changes['personalityId'] || changes['sandboxed']) {
@@ -416,6 +418,7 @@ export class ContextMemoriesTabComponent implements OnChanges {
   }
 
   private openEditor(memoryId: string | null, content: string): void {
+    this.editorToken++;
     this.editingId.set(memoryId);
     this.draft.set(content);
     this.editorChatId = this.chatId();
@@ -432,6 +435,7 @@ export class ContextMemoriesTabComponent implements OnChanges {
     const content = this.draft().trim();
     if (!chatId || !content || this.saving()) return;
 
+    const token = this.editorToken;
     this.saving.set(true);
     this.editorError.set(null);
     try {
@@ -448,12 +452,12 @@ export class ContextMemoriesTabComponent implements OnChanges {
         );
       }
     } catch (error) {
-      this.editorError.set(apiErrorMessage(error, 'Failed to save memory'));
+      if (token === this.editorToken) this.editorError.set(apiErrorMessage(error, 'Failed to save memory'));
       return;
     } finally {
       this.saving.set(false);
     }
-    this.closeEditor();
+    if (token === this.editorToken) this.closeEditor();
     await this.refresh();
   }
 
@@ -474,17 +478,14 @@ export class ContextMemoriesTabComponent implements OnChanges {
     }
   }
 
+  /**
+   * Opens the Memory Manager on the list shown here. The scope is always given: without one it shows
+   * User memories, which leaves a thread's own out.
+   */
   goToMemoryList(): void {
-    const queryParams: Record<string, string> = {};
-    if (this.chatId()) {
-      queryParams['chat_id'] = this.chatId()!;
-      queryParams['level'] = 'thread';
-    }
-    if (this.personalityId()) {
-      queryParams['personality_id'] = this.personalityId()!;
-    }
-    void this.router.navigate(['/memories'], {
-      queryParams: Object.keys(queryParams).length > 0 ? queryParams : undefined,
-    });
+    const chatId = this.chatId();
+    const threadShown = this.sandboxed() || this.activeMemoryTab() === 'thread';
+    const queryParams = chatId && threadShown ? { scope: 'chat', chat: chatId } : { scope: 'user' };
+    void this.router.navigate(['/memories'], { queryParams });
   }
 }

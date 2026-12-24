@@ -8,6 +8,7 @@ import { PaginatedResponse } from '../../../../../core/models/common.model';
 import { Memory, MemoryFilters } from '../../../../../core/models/memory.model';
 import { ConfirmationService } from '../../../../../core/services/confirmation.service';
 import { MemoryService } from '../../../../../core/services/memory.service';
+import { parseQueryParams, toApiFilters } from '../../../../memory/helpers/memory-filter.helpers';
 import { ContextMemoriesTabComponent } from './context-memories-tab.component';
 
 describe('ContextMemoriesTabComponent', () => {
@@ -200,6 +201,68 @@ describe('ContextMemoriesTabComponent', () => {
     expect(tab.editorError()).toBe('offline');
     expect(tab.error()).toBeNull();
     expect(tab.saving()).toBe(false);
+  });
+
+  it('leaves an editor opened during a save alone when that save finishes or fails', async () => {
+    const tab = fixture.componentInstance;
+    const finish: ((answer: Subject<Memory>) => void)[] = [
+      answer => {
+        answer.next(memory({}));
+        answer.complete();
+      },
+      answer => answer.error(new Error('offline')),
+    ];
+    for (const settleSave of finish) {
+      const answer = new Subject<Memory>();
+      memoryService.createMemory.mockReturnValue(answer);
+      tab.openCreateModal();
+      tab.draft.set('first');
+      const save = tab.saveEditor();
+      tab.closeEditor();
+      tab.openCreateModal();
+      tab.draft.set('second');
+      settleSave(answer);
+      await save;
+
+      expect(tab.editorOpen()).toBe(true);
+      expect(tab.draft()).toBe('second');
+      expect(tab.editorError()).toBeNull();
+    }
+  });
+
+  describe('Manage all memories', () => {
+    /** What the Memory Manager asks the server for after the link. */
+    const listedByManager = () => {
+      const buttons = [...fixture.nativeElement.querySelectorAll('.memory-actions button')] as HTMLButtonElement[];
+      buttons.find(button => button.textContent?.trim() === 'Manage all memories')!.click();
+      const navigate = TestBed.inject(Router).navigate as ReturnType<typeof vi.fn>;
+      const [path, extras] = navigate.mock.calls.at(-1)!;
+      expect(path).toEqual(['/memories']);
+      return toApiFilters(parseQueryParams(extras.queryParams));
+    };
+
+    it("opens this thread's memories from the This thread list", () => {
+      const filters = listedByManager();
+      expect(filters).toMatchObject({ chat_id: 'chat-1', level: 'thread' });
+      // Thread memories are neither User memories nor pinned to a personality.
+      expect(filters.scope).toBeUndefined();
+      expect(filters.pinned_personality_ids).toBeUndefined();
+    });
+
+    it('opens User memories, whatever the thread, from the User list', () => {
+      fixture.componentInstance.activeMemoryTab.set('global');
+      const filters = listedByManager();
+      expect(filters.scope).toBe('User');
+      expect(filters.chat_id).toBeUndefined();
+      expect(filters.level).toBeUndefined();
+      expect(filters.pinned_personality_ids).toBeUndefined();
+    });
+
+    it("opens a sandboxed thread's own memories even when the User list was chosen before", () => {
+      fixture.componentInstance.activeMemoryTab.set('global');
+      fixture.componentRef.setInput('sandboxed', true);
+      expect(listedByManager()).toMatchObject({ chat_id: 'chat-1', level: 'thread' });
+    });
   });
 
   it('says when there are more memories than it lists', async () => {
