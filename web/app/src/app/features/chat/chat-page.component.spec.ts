@@ -1,7 +1,7 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
@@ -611,6 +611,16 @@ describe('ChatPageComponent', () => {
       }),
     );
     expect(fixture.componentInstance.pendingAttachments()).toEqual([]);
+  });
+
+  it('says an upload failed without naming the request URL', () => {
+    fixture.detectChanges();
+    const offline = new HttpErrorResponse({ status: 0, url: 'http://api.example/chat', error: new ProgressEvent('error') });
+    fileAttachmentService.uploadChatFileAttachment.mockReturnValue(throwError(() => offline));
+
+    fixture.componentInstance.onFilesSelected([new File(['a'], 'notes.txt', { type: 'text/plain' })]);
+
+    expect(fixture.componentInstance.pendingAttachments()[0].uploadError).toBe('Upload failed');
   });
 
   it('keeps files attached while a send was in flight for the next message', async () => {
