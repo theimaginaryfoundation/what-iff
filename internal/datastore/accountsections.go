@@ -207,17 +207,14 @@ func (d *Datastore) ExportSkills(ctx context.Context, userID uuid.UUID) ([]expor
 // created or already there. A slug is unique in an account, so a skill whose slug is taken is the
 // one the account has, unless that one belongs to another personality: then the archive's is skipped
 // and links to nothing. So is a skill scoped to a personality that wasn't imported, rather than
-// offered to every personality or taken for an unrelated one with its slug.
+// offered to every personality or taken for an unrelated one with its slug. The same goes for a
+// skill that an earlier import restored.
 func (d *Datastore) ImportSkills(ctx context.Context, userID uuid.UUID, rows []exporter.Skill, refs AccountImportRefs) (models.SectionImportCounts, map[uuid.UUID]uuid.UUID, error) {
 	ids := make(map[uuid.UUID]uuid.UUID, len(rows))
 	counts, err := importRows(ctx, d, exporter.SkillsFile, rows, func(s exporter.Skill) (bool, error) {
 		id, exists, err := d.importedRowID(ctx, accountBackupEntityRitual, s.ID, userID)
 		if err != nil {
 			return false, err
-		}
-		if exists {
-			ids[s.ID] = id
-			return false, nil
 		}
 		var scope *uuid.UUID
 		if s.PersonalityID != nil {
@@ -227,6 +224,24 @@ func (d *Datastore) ImportSkills(ctx context.Context, userID uuid.UUID, rows []e
 			}
 			scope = &dest
 		}
+		// linkIfOffered links to a skill the account has, if that one is offered to everyone or to
+		// the personality the archive's belongs to.
+		linkIfOffered := func(skill *ent.Ritual) {
+			if p := skill.Edges.Personality; p == nil || (scope != nil && p.ID == *scope) {
+				ids[s.ID] = skill.ID
+			}
+		}
+		owned := d.dbClient.Ritual.Query().
+			Where(entritual.HasOwnerWith(user.ID(userID))).
+			WithPersonality(func(q *ent.PersonalityQuery) { q.Select(personality.FieldID) })
+		if exists {
+			have, err := owned.Where(entritual.ID(id)).Only(ctx)
+			if err != nil {
+				return false, err
+			}
+			linkIfOffered(have)
+			return false, nil
+		}
 		r := models.Ritual{
 			Name: s.Name, Slug: s.Slug, Description: s.Description, Content: s.Content, Hotkeys: s.Hotkeys,
 			License: &s.License, Compatibility: &s.Compatibility, Metadata: &s.Metadata, AllowedTools: &s.AllowedTools,
@@ -234,14 +249,9 @@ func (d *Datastore) ImportSkills(ctx context.Context, userID uuid.UUID, rows []e
 		if err := skills.Normalize(&r, true); err != nil {
 			return false, err
 		}
-		existing, err := d.dbClient.Ritual.Query().
-			Where(entritual.HasOwnerWith(user.ID(userID)), entritual.Slug(r.Slug)).
-			WithPersonality(func(q *ent.PersonalityQuery) { q.Select(personality.FieldID) }).
-			First(ctx)
+		existing, err := owned.Where(entritual.Slug(r.Slug)).First(ctx)
 		if err == nil {
-			if p := existing.Edges.Personality; p == nil || (scope != nil && p.ID == *scope) {
-				ids[s.ID] = existing.ID
-			}
+			linkIfOffered(existing)
 			return false, nil
 		}
 		if !ent.IsNotFound(err) {

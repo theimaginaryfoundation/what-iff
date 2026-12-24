@@ -550,6 +550,42 @@ func TestImportLinksATakenSlugOnlyInTheSameScope(t *testing.T) {
 	}
 }
 
+// A skill an earlier import restored is held to the same rule when a later archive adds a mode using it.
+func TestImportLinksAnEarlierImportsSkillOnlyInItsScope(t *testing.T) {
+	ctx := context.Background()
+	ada, bea, skill := uuid.New(), uuid.New(), uuid.New()
+	for name, tc := range map[string]struct {
+		chosen []uuid.UUID
+		moved  bool // the person has since given the skill to another personality
+		linked bool
+	}{
+		"its personality left behind": {chosen: []uuid.UUID{bea}},
+		"moved since":                 {chosen: []uuid.UUID{ada, bea}, moved: true},
+		"its personality chosen":      {chosen: []uuid.UUID{ada, bea}, linked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t)
+			bob := s.user("bob")
+			archive := map[string]any{
+				"personalities/" + ada.String() + "/personality.json": map[string]any{"whatiff_personality_id": ada, "name": "Ada", "system_prompt": "You are Ada."},
+				"personalities/" + bea.String() + "/personality.json": map[string]any{"whatiff_personality_id": bea, "name": "Bea", "system_prompt": "You are Bea."},
+				"conversations.json": []any{},
+				exporter.SkillsFile:  []exporter.Skill{{ID: skill, Name: "Forms", Slug: "forms", Description: "d", Content: "c", PersonalityID: &ada}},
+			}
+			result := s.importZip(bob, zipOf(t, archive), nil)
+			require.Equal(t, models.SectionImportCounts{Created: 1}, result.Skills)
+			if tc.moved {
+				s.client.Ritual.Update().SetPersonalityID(s.client.Personality.Query().Where(personality.Name("Bea")).OnlyIDX(ctx)).ExecX(ctx)
+			}
+
+			archive[exporter.ModesFile] = []exporter.Mode{{ID: uuid.New(), Name: "Focus", PersonalityIDs: []uuid.UUID{bea}, SkillIDs: []uuid.UUID{skill}}}
+			result = s.importZip(bob, zipOf(t, archive), &models.AccountImportSelection{PersonalityIDs: tc.chosen, IncludeSetup: true})
+			require.Equal(t, models.SectionImportCounts{Skipped: 1}, result.Skills)
+			require.Equal(t, tc.linked, s.client.Mood.Query().OnlyX(ctx).QueryRituals().ExistX(ctx))
+		})
+	}
+}
+
 // A mode with the same name and prompt as one the account has is that one only if it has the links
 // too: else the imported mode, and the threads in it, would lose their personality or skills.
 func TestImportReusesAModeOnlyWithItsLinks(t *testing.T) {
