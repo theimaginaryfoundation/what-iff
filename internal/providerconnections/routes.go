@@ -181,8 +181,8 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req createRequest
-	if err := handlerutils.DecodeJSON(r, &req); err != nil {
-		badRequest(w, h.logger, "Invalid request body")
+	if err := handlerutils.DecodeJSON(w, r, &req); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
 	preset, ok := findPreset(h.presets, req.Preset)
@@ -361,8 +361,8 @@ func (h *Handler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req updateRequest
-	if err := handlerutils.DecodeJSON(r, &req); err != nil {
-		badRequest(w, h.logger, "Invalid request body")
+	if err := handlerutils.DecodeJSON(w, r, &req); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
 
@@ -552,8 +552,8 @@ func (h *Handler) handleSetModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req setModelsRequest
-	if err := handlerutils.DecodeJSON(r, &req); err != nil || len(req.Models) == 0 || len(req.Models) > maxListModels {
-		badRequest(w, h.logger, "Send the models to enable or disable")
+	if err := handlerutils.DecodeJSON(w, r, &req); err != nil || len(req.Models) == 0 || len(req.Models) > maxListModels {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Send the models to enable or disable", err)
 		return
 	}
 	fresh, err := h.store.NewModelIDs(r.Context(), row.ID, listedChoices(preset, req.Models))

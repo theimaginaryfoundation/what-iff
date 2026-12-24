@@ -27,6 +27,7 @@ type fakeProvider struct {
 	created        *models.MCPServer
 	updated        *models.MCPServer
 	secretUpdate   models.MCPOAuthSecretUpdate
+	page, pageSize int
 }
 
 type runtimeUpdateCall struct {
@@ -49,8 +50,9 @@ func (f *fakeProvider) GetMCPServer(ctx context.Context, userID, id uuid.UUID) (
 	}
 	return nil, datastore.ErrMCPServerNotFound
 }
-func (f *fakeProvider) ListMCPServers(context.Context, uuid.UUID, int, int, models.MCPServerFilters) (*models.PaginatedResponse, error) {
-	return nil, nil
+func (f *fakeProvider) ListMCPServers(_ context.Context, _ uuid.UUID, page, pageSize int, _ models.MCPServerFilters) (*models.PaginatedResponse, error) {
+	f.page, f.pageSize = page, pageSize
+	return &models.PaginatedResponse{Results: []any{}}, nil
 }
 func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, _ models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
 	f.updated, f.secretUpdate = &server, secret

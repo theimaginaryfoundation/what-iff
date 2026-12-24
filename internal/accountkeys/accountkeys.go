@@ -168,8 +168,8 @@ func (k *Keys) handleSet(w http.ResponseWriter, r *http.Request) {
 		// redirect where the account's conversations are sent.
 		CurrentPassword string `json:"current_password"`
 	}
-	if err := handlerutils.DecodeJSON(r, &req); err != nil {
-		handlerutils.RespondWithError(w, k.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", nil)
+	if err := handlerutils.DecodeJSON(w, r, &req); err != nil {
+		handlerutils.RespondWithError(w, k.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
 	if err := k.confirm.Confirm(r.Context(), userID, req.CurrentPassword); err != nil {

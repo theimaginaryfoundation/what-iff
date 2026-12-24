@@ -112,7 +112,10 @@ func UploadFileAttachment(w http.ResponseWriter, r *http.Request, logger *zap.Lo
 	r.Body = http.MaxBytesReader(w, r.Body, MaxUploadBytes)
 	if err := r.ParseMultipartForm(MaxUploadBytes); err != nil {
 		telemetry.Global().RecordFileUpload(r.Context(), "", telemetry.FileUploadFailure)
-		RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, fmt.Sprintf("File too large (max %dMB)", maxUploadMb), err)
+		// %v, not %w: uploads answer a file over the limit with a 400 that names the limit (as
+		// ProcessUpload does), so RespondWithError must not turn it into its general 413.
+		RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, fmt.Sprintf("File too large (max %dMB)", maxUploadMb),
+			fmt.Errorf("parse upload: %v", err))
 		return models.FileAttachment{}, "", err
 	}
 

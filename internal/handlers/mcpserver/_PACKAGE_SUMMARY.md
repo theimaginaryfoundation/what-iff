@@ -25,6 +25,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
   The IP rule is `netguard.IsPublicIP`, the same predicate the client enforces at connect time, so a URL that saves is one the client will dial.
   A hostname is refused if any address it resolves to is non-public, even when others are public: the name points into an internal network, and whether it worked would depend on which answer the dialer tried first.
   This is the early, friendly error; the enforcement is the connect-time guard, which also covers DNS rebinding and connectors saved before the check existed (discovery marks those `invalid`).
+- JSON bodies are read through `handlerutils.JSONBody` and the list through `PageSizeParam`, so one request can neither fill the server's memory nor load every connector.
 - Runtime health fields (`status`, `status_reason`, `last_checked_at`, `last_healthy_at`, `tool_count`) are read-only from this handler and updated by runtime discovery/execution paths in `internal/agent`.
 - **Connector settings (ADR 0x061, `connector_settings.go`):** `unattended_writes`, `views_disabled` and `custom_headers` on create and update; responses carry `custom_header_names` only.
   On update a header sent without a value keeps its saved value (matched case-insensitively), one left out is removed, and `null` or `[]` removes them all; validation is `models.ResolveMCPCustomHeaders`.
