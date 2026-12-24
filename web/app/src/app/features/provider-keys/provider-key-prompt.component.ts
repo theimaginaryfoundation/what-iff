@@ -45,10 +45,10 @@ export class ProviderKeyPromptComponent {
   /** Whether the account is past onboarding: it has a personality. */
   readonly pastOnboarding = signal(false);
   private readonly backgroundStep = viewChild(BackgroundModelsStepComponent);
-  /** Whether the background step can't save yet (saving, or its models failed to load), so its button waits. */
+  /** Whether the background step can't save yet (saving, or its models are loading or failed to load), so its button waits. */
   readonly backgroundSaving = computed(() => {
     const step = this.backgroundStep();
-    return !step || step.saving() || step.loadFailed();
+    return !step || step.saving() || step.loading() || step.loadFailed();
   });
 
   /** A provider, but no model: the account brings its own keys, has a key or connection, and has no default model yet. */
