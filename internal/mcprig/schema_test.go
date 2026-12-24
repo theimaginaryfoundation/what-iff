@@ -92,6 +92,28 @@ func TestSchemaWithSharedDefinitions(t *testing.T) {
 	}
 }
 
+// JSON Schema lets a list leave out what it holds; some model APIs refuse the whole request over it.
+func TestListsThatDoNotSayWhatTheyHold(t *testing.T) {
+	t.Parallel()
+	for _, v := range vendors {
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, v)
+			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "label", InputSchema: args(map[string]any{
+				"labels": map[string]any{"type": "array"},
+				"rows":   map[string]any{"type": "array", "items": map[string]any{"type": "array"}},
+			}, "labels")})
+			tracker := r.connect(srv, nil)
+			sent := map[string]any{"labels": []any{"a", 1.0}, "rows": []any{[]any{"b"}}}
+
+			r.say("label it", tracker.loads("label"), calls(tracker.tool("label"), sent), says("Labelled."))
+
+			require.Len(t, srv.Calls("label"), 1)
+			assert.Equal(t, sent, srv.Calls("label")[0].Arguments)
+		})
+	}
+}
+
 // A parameter may be called what a schema keyword is called.
 func TestParametersNamedLikeSchemaKeywords(t *testing.T) {
 	t.Parallel()

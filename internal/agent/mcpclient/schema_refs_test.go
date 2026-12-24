@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestInlineSchemaRefs(t *testing.T) {
+func TestSchemaForModel(t *testing.T) {
 	for _, tc := range []struct{ name, schema, want string }{
 		{"no references", `{"type":"object","properties":{"a":{"type":"string"}}}`, `{"type":"object","properties":{"a":{"type":"string"}}}`},
 		{"beside other keywords",
@@ -26,6 +26,9 @@ func TestInlineSchemaRefs(t *testing.T) {
 		{"a list inside itself",
 			`{"properties":{"l":{"$ref":"#/$defs/L"}},"$defs":{"L":{"type":"array","items":{"$ref":"#/$defs/L"}}}}`,
 			`{"properties":{"l":{"type":"array","items":{"type":"array","items":{}}}}}`},
+		{"lists that do not say what they hold",
+			`{"properties":{"a":{"type":"array"},"b":{"type":["array","null"]},"c":{"type":"array","items":{"type":"array"}},"items":{"type":"string"}}}`,
+			`{"properties":{"a":{"type":"array","items":{}},"b":{"type":["array","null"],"items":{}},"c":{"type":"array","items":{"type":"array","items":{}}},"items":{"type":"string"}}}`},
 		{"nothing there, or another document", `{"properties":{"a":{"$ref":"#/$defs/Gone"},"b":{"$ref":"https://example.com/s.json"}}}`, `{"properties":{"a":{},"b":{}}}`},
 		{"names and data that look like references",
 			`{"properties":{"$ref":{"type":"string"},"$defs":{"type":"string"},"d":{"type":"object","default":{"$ref":"#/x"}}}}`,
@@ -34,7 +37,7 @@ func TestInlineSchemaRefs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var schema map[string]any
 			require.NoError(t, json.Unmarshal([]byte(tc.schema), &schema))
-			got, err := json.Marshal(inlineSchemaRefs(schema))
+			got, err := json.Marshal(schemaForModel(schema))
 			require.NoError(t, err)
 			assert.JSONEq(t, tc.want, string(got))
 			after, _ := json.Marshal(schema)
@@ -44,13 +47,13 @@ func TestInlineSchemaRefs(t *testing.T) {
 }
 
 // Thirty definitions that each use the next one twice would write out a billion schemas.
-func TestInlineSchemaRefs_IsBounded(t *testing.T) {
+func TestSchemaForModel_IsBounded(t *testing.T) {
 	defs := map[string]any{"D30": map[string]any{"type": "string"}}
 	for i := range 30 {
 		next := map[string]any{"$ref": fmt.Sprintf("#/$defs/D%d", i+1)}
 		defs[fmt.Sprintf("D%d", i)] = map[string]any{"type": "object", "properties": map[string]any{"a": next, "b": next}}
 	}
-	got, err := json.Marshal(inlineSchemaRefs(map[string]any{"$ref": "#/$defs/D0", "$defs": defs}))
+	got, err := json.Marshal(schemaForModel(map[string]any{"$ref": "#/$defs/D0", "$defs": defs}))
 	require.NoError(t, err)
 	assert.Less(t, len(got), 1<<20)
 	assert.NotContains(t, string(got), "$ref")

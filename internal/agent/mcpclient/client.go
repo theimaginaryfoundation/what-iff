@@ -240,7 +240,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 			// An MCP App's helper tool, for its view to call: never offered to the model.
 			continue
 		}
-		props, req := parseInputSchema(inlineSchemaRefs(t.InputSchema))
+		props, req := parseInputSchema(schemaForModel(t.InputSchema))
 		out = append(out, ConnectorTool{
 			ConnectorID:     server.ID,
 			ConnectorName:   server.Name,

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,14 +25,16 @@ type vendor struct {
 	host     string // where the real API is
 	// maxToolName is the longest tool name the API takes.
 	maxToolName int
+	// needsItems is whether the API refuses a list parameter that does not say what it holds.
+	needsItems bool
 }
 
 var (
-	openAI = vendor{"OpenAI Responses", "openai", "gpt-5.1", "api.openai.com", 64}
-	claude = vendor{"Claude", "anthropic", "claude-sonnet-4-5", "api.anthropic.com", 128}
-	gemini = vendor{"Gemini", "google", "gemini-2.5-pro", "generativelanguage.googleapis.com", 64}
+	openAI = vendor{"OpenAI Responses", "openai", "gpt-5.1", "api.openai.com", 64, true}
+	claude = vendor{"Claude", "anthropic", "claude-sonnet-4-5", "api.anthropic.com", 128, false}
+	gemini = vendor{"Gemini", "google", "gemini-2.5-pro", "generativelanguage.googleapis.com", 64, true}
 	// Mistral stands for every provider reached through plain Chat Completions.
-	mistral = vendor{"Chat Completions", "mistral", "mistral-large-latest", "api.mistral.ai", 64}
+	mistral = vendor{"Chat Completions", "mistral", "mistral-large-latest", "api.mistral.ai", 64, false}
 
 	vendors = []vendor{openAI, claude, gemini, mistral}
 )
@@ -216,6 +219,9 @@ func checkTools(v vendor, tools []offeredTool) string {
 		if ref := danglingRef(t.Schema, t.Schema); ref != "" {
 			return fmt.Sprintf("invalid schema for %q: reference %s not found", t.Name, ref)
 		}
+		if v.needsItems && hasListWithoutItems(t.Schema) {
+			return fmt.Sprintf("invalid schema for %q: array schema missing items", t.Name)
+		}
 	}
 	return ""
 }
@@ -249,6 +255,25 @@ func danglingRef(root map[string]any, v any) string {
 		}
 	}
 	return ""
+}
+
+// hasListWithoutItems reports whether v, or a schema inside it, is a list with no "items".
+func hasListWithoutItems(v any) bool {
+	switch val := v.(type) {
+	case map[string]any:
+		types, _ := val["type"].([]any)
+		if (val["type"] == "array" || slices.Contains(types, any("array"))) && val["items"] == nil {
+			return true
+		}
+		for _, inner := range val {
+			if hasListWithoutItems(inner) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(val, hasListWithoutItems)
+	}
+	return false
 }
 
 func embeddings(w http.ResponseWriter, raw []byte) {

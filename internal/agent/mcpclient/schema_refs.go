@@ -10,13 +10,19 @@ import (
 // definitions refer to each other can stand for a huge one.
 const maxInlinedSchemaNodes = 5000
 
-// inlineSchemaRefs returns schema with each reference to one of its own definitions
-// ({"$ref": "#/$defs/Person"}) replaced by that definition. The model APIs are sent a tool's
-// properties without the definitions next to them, and refuse a request with a reference to
-// something that is not there. A definition that contains itself is written out once; inside itself
-// only its type and description are kept, which leaves that part of the value open. The same goes
-// for a reference to another document and for one past maxInlinedSchemaNodes.
-func inlineSchemaRefs(schema map[string]any) map[string]any {
+// schemaForModel returns schema in the form the model APIs take: without references, and with every
+// list saying what it holds.
+//
+// Each reference to one of the schema's own definitions ({"$ref": "#/$defs/Person"}) is replaced by
+// that definition. The model APIs are sent a tool's properties without the definitions next to them,
+// and refuse a request with a reference to something that is not there. A definition that contains
+// itself is written out once; inside itself only its type and description are kept, which leaves
+// that part of the value open. The same goes for a reference to another document and for one past
+// maxInlinedSchemaNodes.
+//
+// A list without "items" may hold anything. JSON Schema allows leaving that out, but some model APIs
+// refuse the whole request over it, so it is written as "items": {}, which means the same.
+func schemaForModel(schema map[string]any) map[string]any {
 	if schema == nil {
 		return nil
 	}
@@ -85,7 +91,19 @@ func (in *refInliner) keywords(schema map[string]any, open []string) map[string]
 		}
 		out[key] = v
 	}
+	sayWhatListHolds(out)
 	return out
+}
+
+// sayWhatListHolds adds the "items" a list's schema leaves out.
+func sayWhatListHolds(schema map[string]any) {
+	types, _ := schema["type"].([]any)
+	if schema["type"] != "array" && !slices.Contains(types, any("array")) {
+		return
+	}
+	if schema["items"] == nil {
+		schema["items"] = map[string]any{}
+	}
 }
 
 // lookup finds what a reference within the schema's own document points at, or nil.
@@ -116,9 +134,6 @@ func outline(schema map[string]any) map[string]any {
 			out[key] = v
 		}
 	}
-	if out["type"] == "array" {
-		// A model API refuses a list that does not say what it holds, even if that is anything.
-		out["items"] = map[string]any{}
-	}
+	sayWhatListHolds(out)
 	return out
 }

@@ -39,8 +39,9 @@ In-process MCP runtime client for connector tool discovery and invocation.
   Redirects are followed only within the same origin, so a bearer token or request body is never replayed to another host or downgraded to http.
 - Discovery and execution use JSON-RPC method calls (`initialize`, `tools/list`, `tools/call`) with best-effort `notifications/initialized`.
 - `tools/list` follows `nextCursor` until there is none or it repeats, at most `maxToolListPages` pages and `maxListedTools` tools; hitting a cap is logged.
-- References inside a tool's schema (`$ref` to `$defs`) are written out when tools are listed (`inlineSchemaRefs`), because the model is sent the properties without the definitions.
+- References inside a tool's schema (`$ref` to `$defs`) are written out when tools are listed (`schemaForModel`), because the model is sent the properties without the definitions.
   A definition that contains itself is written out once, and the total is bounded.
+  A list that does not say what it holds gets an empty `items`, which means the same and which some model APIs insist on.
 - A tool's full name is at most 64 characters, the shortest limit among the model APIs (`toolFullNames`).
   A longer name, and every name that another tool's also turns into (`issue.get` and `issue_get`), ends in a hash of the tool's own name.
   A repeated name is offered once: the model APIs refuse a request with two tools of one name.
@@ -101,7 +102,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `fixed_arguments_test.go` covers the merge (unset passthrough, fixed wins, nested merge, non-object arguments), the schema strip, and an end-to-end connector through a model call, an app view's call, and an edit through the cache.
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
 - `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text, blob and `ui://`), resource links, structured content beside links and attachments, the note for blocks not shown, and a view's data added once (`withViewData`).
-- `schema_refs_test.go` covers written-out schema references.
+- `schema_refs_test.go` covers written-out schema references and lists without `items`.
 - `tool_names_test.go` covers the names tools get when their own are too long or clash.
 - `tools_list_test.go` covers paged `tools/list`, a repeated cursor and both caps.
 - `connector_roundtrip_test.go` exercises discovery, session headers, create/read/update/read, rejection, and verified cleanup over JSON and SSE, including legacy JSON-in-text results.
