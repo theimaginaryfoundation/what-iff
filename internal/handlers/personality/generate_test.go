@@ -705,6 +705,90 @@ func TestAcceptFlow_AlreadyAccepted(t *testing.T) {
 	}
 }
 
+// The link step can report an error although it was saved, for instance when the database connection
+// drops during the commit. The flow then says so, and deleting the personality would lose the draft.
+func TestAcceptFlow_LinkErrorWithoutAKnownFailureKeepsThePersonality(t *testing.T) {
+	t.Parallel()
+
+	personalityID := uuid.New()
+	for name, tc := range map[string]struct {
+		reread    *models.PersonalityGenFlow
+		rereadErr error
+		wantCode  int
+	}{
+		"the link was saved":       {reread: &models.PersonalityGenFlow{Status: "accepted", PersonalityID: &personalityID}, wantCode: http.StatusCreated},
+		"the flow can't be reread": {rereadErr: errors.New("db down"), wantCode: http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			linked := false
+			w := postAcceptFlow(&fakeStore{
+				getFlowFn: func(_ context.Context, _, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
+					if linked {
+						return tc.reread, tc.rereadErr
+					}
+					return &models.PersonalityGenFlow{ID: fid, Status: "generated", GeneratedPrompt: "You are kind."}, nil
+				},
+				createPersonalityFn: func(_ context.Context, _ uuid.UUID, p models.Personality) (*models.Personality, error) {
+					return &models.Personality{ID: personalityID, Name: p.Name}, nil
+				},
+				acceptFlowFn: func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*models.PersonalityGenFlow, error) {
+					linked = true
+					return nil, errors.New("connection lost")
+				},
+				deletePersonalityFn: func(context.Context, uuid.UUID, uuid.UUID) error {
+					t.Error("the personality may be the flow's, so it must stay")
+					return nil
+				},
+			})
+			if w.Code != tc.wantCode {
+				t.Fatalf("expected %d, got %d: %s", tc.wantCode, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+// Someone closing the page right after pressing accept still gets the personality, as the default
+// when it is their first: a repeated accept doesn't run these steps again.
+func TestAcceptFlow_FinishesWhenTheClientLeaves(t *testing.T) {
+	t.Parallel()
+
+	ctx, leave := context.WithCancel(context.WithValue(context.Background(), middleware.UserIDKey, uuid.New()))
+	defer leave()
+	madeDefault := false
+	store := &fakeStore{
+		getFlowFn: func(_ context.Context, _, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
+			return &models.PersonalityGenFlow{ID: fid, Status: "generated", GeneratedPrompt: "You are kind."}, nil
+		},
+		listPersonalitiesFn: func(context.Context, uuid.UUID, int, int, models.PersonalityFilters) (*models.PaginatedResponse, error) {
+			return &models.PaginatedResponse{Results: []any{}, Page: 1}, nil
+		},
+		createPersonalityFn: func(_ context.Context, _ uuid.UUID, p models.Personality) (*models.Personality, error) {
+			leave()
+			return &models.Personality{ID: uuid.New(), Name: p.Name}, nil
+		},
+		acceptFlowFn: func(ctx context.Context, _, fid, _ uuid.UUID) (*models.PersonalityGenFlow, error) {
+			return &models.PersonalityGenFlow{ID: fid, Status: "accepted"}, ctx.Err()
+		},
+		setDefaultPersonalityFn: func(ctx context.Context, _, _ uuid.UUID) error {
+			madeDefault = ctx.Err() == nil
+			return ctx.Err()
+		},
+		deletePersonalityFn: func(context.Context, uuid.UUID, uuid.UUID) error {
+			t.Error("the personality was accepted, so it must stay")
+			return nil
+		},
+	}
+	router := mux.NewRouter()
+	NewHandler(store, zap.NewNop(), nil).RegisterRoutes(router)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/personality/generate/"+uuid.NewString()+"/accept", nil).WithContext(ctx))
+
+	if w.Code != http.StatusCreated || !madeDefault {
+		t.Fatalf("got %d, made default %v: %s", w.Code, madeDefault, w.Body.String())
+	}
+}
+
 func TestAcceptFlow_NoNameAnywhereUsesTheFallback(t *testing.T) {
 	t.Parallel()
 

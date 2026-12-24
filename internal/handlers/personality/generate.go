@@ -302,6 +302,37 @@ func (h *Handler) respondAcceptedFlow(w http.ResponseWriter, r *http.Request, us
 	handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "This draft was already accepted, and its personality has been deleted", nil)
 }
 
+// linkAcceptedFlow marks the flow as accepted with the personality just made from it. When that
+// fails it deletes the personality: the flow can be accepted again, which would end in two of them.
+func (h *Handler) linkAcceptedFlow(ctx context.Context, userID, flowID, personalityID uuid.UUID) error {
+	_, linkErr := h.ds.AcceptFlow(ctx, userID, flowID, personalityID)
+	if linkErr == nil {
+		return nil
+	}
+	log := h.logger.With(
+		zap.String("user_id", userID.String()),
+		zap.String("flow_id", flowID.String()),
+		zap.String("personality_id", personalityID.String()))
+	log.Error("failed to mark flow as accepted after creating personality", zap.Error(linkErr))
+
+	// ctx may have run out during the link step.
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	// A commit can be saved and still report an error, when the connection drops before the answer.
+	flow, err := h.ds.GetFlow(checkCtx, userID, flowID)
+	if err != nil {
+		log.Warn("kept the personality of a failed accept: couldn't check whether the flow has it", zap.Error(err))
+		return linkErr
+	}
+	if flow.PersonalityID != nil && *flow.PersonalityID == personalityID {
+		return nil
+	}
+	if err := h.ds.DeletePersonality(checkCtx, userID, personalityID); err != nil {
+		log.Warn("couldn't delete the personality of a failed accept", zap.Error(err))
+	}
+	return linkErr
+}
+
 // AcceptFlow creates a real Personality from the generated flow and links them. A client that got no
 // answer can send it again: an accepted flow returns its personality instead of making another.
 func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
@@ -396,31 +427,21 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Link the flow to the personality.
-	_, err = h.ds.AcceptFlow(r.Context(), userID, flowID, personality.ID)
-	if err != nil {
-		h.logger.Error("failed to mark flow as accepted after creating personality",
-			zap.String("user_id", userID.String()),
-			zap.String("flow_id", flowID.String()),
-			zap.String("personality_id", personality.ID.String()),
-			zap.Error(err))
-		// The flow can be accepted again, so leaving this personality behind would end in two of them.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-		defer cancel()
-		if delErr := h.ds.DeletePersonality(cleanupCtx, userID, personality.ID); delErr != nil {
-			h.logger.Warn("couldn't delete the personality of a failed accept", zap.String("personality_id", personality.ID.String()), zap.Error(delErr))
-		}
+	// The rest finishes even if the client leaves: a repeated accept only returns the personality.
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+	defer cancel()
+	if err := h.linkAcceptedFlow(finishCtx, userID, flowID, personality.ID); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to finalize personality creation", err)
 		return
 	}
 
 	// Auto-set as default if first personality.
 	if isFirstPersonality {
-		h.makeDefault(r.Context(), userID, personality)
+		h.makeDefault(finishCtx, userID, personality)
 	}
 
 	if h.personalityAgent != nil && flow.ImageStyle != models.ImageStyleNone {
-		if _, err := h.personalityAgent.EnqueueExpressionGridJob(r.Context(), userID, personality.ID); err != nil {
+		if _, err := h.personalityAgent.EnqueueExpressionGridJob(finishCtx, userID, personality.ID); err != nil {
 			var busy *agent.ErrPersonalityMediaJobActive
 			if !errors.As(err, &busy) {
 				h.logger.Warn("accept flow: failed to enqueue default expression grid",
