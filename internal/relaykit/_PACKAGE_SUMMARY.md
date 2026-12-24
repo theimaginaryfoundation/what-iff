@@ -26,6 +26,8 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   It remembers a release that came before its waiter, and keeps a reply whose inbound link is not attached yet (an orphan) until the relay can post it.
   `Answer` and `Leave` settle whether a turn's message gets its reply or the restart notice, never both.
 - **`LogUnreadBinding`:** logs a reply that was not posted because its channel's connection could not be read; one the owner removed is not logged.
+- **`Recover`, `Go` (`goroutines.go`):** a panic while handling what someone posted is logged and ends that piece of work only, not the server.
+  Every goroutine that handles events uses them, and `TurnQueue` does for each turn.
 - **`Throttle`:** at most one action per key per interval (the "busy" notice).
 - **`Stopping` (`stopping.go`):** a relay's orderly end when its server stops (ADR 0x025 §2).
   `Begin` counts a turn or post, and `Drain` waits for them: `Cut` tells running turns to end after `Grace`, and what still runs near the deadline has its context cancelled in time to record how it ended (`RecordContext`).

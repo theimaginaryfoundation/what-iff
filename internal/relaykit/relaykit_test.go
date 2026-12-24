@@ -52,6 +52,41 @@ func TestTurnQueueRunsOneAtATimePerThreadAndBoundsTheQueue(t *testing.T) {
 	require.Eventually(t, func() bool { return !q.Active(chat) }, time.Second, 5*time.Millisecond, "an idle worker retires")
 }
 
+// What strangers post must not be able to stop a thread, let alone the server.
+func TestTurnQueueGoesOnAfterATurnThatPanics(t *testing.T) {
+	core, logs := observer.New(zap.ErrorLevel)
+	ran := make(chan string, 1)
+	q := &TurnQueue[string]{Gather: -1, Logger: zap.New(core), Run: func(_ context.Context, batch []string) {
+		if batch[0] == "bad" {
+			panic("cannot read this")
+		}
+		ran <- batch[0]
+	}}
+	chat := uuid.New()
+	require.True(t, q.Enqueue(t.Context(), chat, "bad"))
+	require.Eventually(t, func() bool { return logs.Len() == 1 && !q.Busy(chat, "") }, time.Second, time.Millisecond)
+	assert.Contains(t, logs.All()[0].ContextMap()["stack"], "TestTurnQueueGoesOnAfterATurnThatPanics")
+
+	require.True(t, q.Enqueue(t.Context(), chat, "good"))
+	select {
+	case got := <-ran:
+		assert.Equal(t, "good", got)
+	case <-time.After(time.Second):
+		t.Fatal("the thread stopped taking turns")
+	}
+}
+
+func TestGoLogsAPanic(t *testing.T) {
+	core, logs := observer.New(zap.ErrorLevel)
+	Go(zap.New(core), "a test", func() { panic("oh") })
+	require.Eventually(t, func() bool { return logs.Len() == 1 }, time.Second, time.Millisecond)
+	assert.Equal(t, "relay: panic in a test", logs.All()[0].Message)
+
+	done := make(chan struct{})
+	Go(nil, "a test", func() { defer close(done); panic("without a logger") })
+	<-done
+}
+
 // fakeClock is a Clock that moves only when told to.
 type fakeClock struct {
 	mu      sync.Mutex

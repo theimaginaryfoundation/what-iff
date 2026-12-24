@@ -376,24 +376,25 @@ func (g *gateway) dial(ctx context.Context, c models.BuzzConnection) (relaykit.C
 		Timing:   g.timing,
 		Logger:   log,
 		OnEvent: func(subID string, ev nostr.Event) {
+			defer relaykit.Recover(log, "a Buzz event") // this is the connection's read loop
 			id, err := uuid.Parse(strings.TrimPrefix(subID, subPrefix))
 			if err != nil {
 				return
 			}
 			if g.marks.note(id, ev.CreatedAt, time.Now()) {
 				at := time.Unix(ev.CreatedAt, 0)
-				go func() {
+				relaykit.Go(log, "a Buzz resume point", func() {
 					if err := g.store.MarkBuzzBindingEvent(context.WithoutCancel(ctx), id, at); err != nil {
 						log.Warn("buzz gateway: record resume point", zap.Error(err))
 					}
-				}()
+				})
 			}
 			// Most of a channel's traffic is not for the persona: drop it here, before a
 			// goroutine and a binding lookup (with key decryption) are spent on it.
 			if !buzzrelay.MayConcern(ev, personaPub) {
 				return
 			}
-			go g.events.HandleEvent(ctx, id, ev)
+			relaykit.Go(log, "a Buzz event", func() { g.events.HandleEvent(ctx, id, ev) })
 		},
 		OnState: func(st buzzrelay.SessionState, detail string) {
 			status := models.BuzzCommunityError

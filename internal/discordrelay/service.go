@@ -231,6 +231,7 @@ func (s *Service) setDefaults() {
 	// Overheard messages ride along with what they belong to and never take a real tag's place.
 	s.turns.Counts = func(w inboundWork) bool { return addressed(w.reason) }
 	s.turns.Run = s.runInbound
+	s.turns.Logger = s.Logger
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
 	s.busy.Every = busyNoticeEvery
@@ -316,7 +317,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
 	// bot's name: they may have been talking about it, not to it.
 	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
-		go s.channelNotice(ctx, b.ID, msg, NoticeBusy)
+		relaykit.Go(s.Logger, "a Discord notice", func() { s.channelNotice(ctx, b.ID, msg, NoticeBusy) })
 	}
 }
 

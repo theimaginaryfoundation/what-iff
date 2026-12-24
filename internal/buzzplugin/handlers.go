@@ -515,14 +515,14 @@ func (h *Handler) recheck(ctx context.Context, userID uuid.UUID, community *mode
 	status, detail := h.probe(ctx, conn)
 	if withProfile && status == models.BuzzCommunityActive {
 		published := make(chan struct{})
-		go func() {
+		relaykit.Go(h.Logger, "a Buzz profile", func() {
 			defer close(published)
 			ctx, cancel := context.WithTimeout(detached, profileTimeout)
 			defer cancel()
 			if err := h.publishProfile(ctx, userID, conn); err != nil {
 				h.Logger.Warn("buzz profile publish failed", zap.Error(err))
 			}
-		}()
+		})
 		select {
 		case <-published:
 		case <-ctx.Done(): // a portrait can take long to upload; the owner does not wait for it
