@@ -510,7 +510,10 @@ export class SlidesEditorComponent implements FileEditor {
   }
 
   setBackground(color: string): void {
-    this.commit(updateSlide(this.deck(), this.slide().id, { background: { type: 'color', color: color.toUpperCase() } }));
+    this.commitColor(
+      'background',
+      updateSlide(this.deck(), this.slide().id, { background: { type: 'color', color: color.toUpperCase() } }),
+    );
   }
 
   setNotes(notes: string): void {
@@ -653,7 +656,7 @@ export class SlidesEditorComponent implements FileEditor {
   setTextColor(color: string): void {
     const el = this.selected();
     if (!el) return;
-    this.commit(updateElement(this.deck(), this.slide().id, el.id, styleRuns(el, { color: color.toUpperCase() })));
+    this.commitColor('text', updateElement(this.deck(), this.slide().id, el.id, styleRuns(el, { color: color.toUpperCase() })));
   }
 
   setAlign(align: Paragraph['align']): void {
@@ -671,7 +674,7 @@ export class SlidesEditorComponent implements FileEditor {
   setFill(color: string): void {
     const el = this.selected();
     if (!el || el.kind !== 'shape') return;
-    this.commit(updateElement(this.deck(), this.slide().id, el.id, { fill: { type: 'color', color: color.toUpperCase() } }));
+    this.commitColor('fill', updateElement(this.deck(), this.slide().id, el.id, { fill: { type: 'color', color: color.toUpperCase() } }));
   }
 
   clearFill(): void {
@@ -684,7 +687,7 @@ export class SlidesEditorComponent implements FileEditor {
     const el = this.selected();
     if (!el || (el.kind !== 'shape' && el.kind !== 'line' && el.kind !== 'image')) return;
     const border = { color: color.toUpperCase(), width: el.border?.width ?? 1, style: el.border?.style ?? ('solid' as const) };
-    this.commit(updateElement(this.deck(), this.slide().id, el.id, { border } as Partial<SlideElement>));
+    this.commitColor('border', updateElement(this.deck(), this.slide().id, el.id, { border } as Partial<SlideElement>));
   }
 
   // --- history -----------------------------------------------------------------------------------
@@ -705,6 +708,7 @@ export class SlidesEditorComponent implements FileEditor {
 
   /** After undo or redo: stay on the slide and keep the selection when they still exist. */
   private afterRestore(): void {
+    this.openPick = null;
     this.slideIndex.set(Math.max(0, Math.min(this.slideIndex(), this.deck().slides.length - 1)));
     if (!this.slide().elements.some(el => el.id === this.selectedId())) this.selectedId.set(null);
     this.editingId.set(null);
@@ -712,10 +716,30 @@ export class SlidesEditorComponent implements FileEditor {
     this.setDirty(true);
   }
 
+  /** The colour being chosen in a picker still open: what it colours, and where. */
+  private openPick: string | null = null;
+
+  /**
+   * Applies a colour. A picker reports every colour passed over while dragging, so only the first
+   * goes on the undo stack, until the picker closes or something else changes.
+   */
+  private commitColor(target: 'background' | 'text' | 'fill' | 'border', deck: Deck): void {
+    const pick = [target, this.slide().id, this.selectedId()].join(' ');
+    this.commit(deck, { history: pick !== this.openPick });
+    this.openPick = pick;
+  }
+
+  endColorPick(): void {
+    this.openPick = null;
+  }
+
   /** Applies a new deck; by default the previous one goes on the undo stack. */
   private commit(deck: Deck, opts: { history?: boolean } = {}): void {
     if (deck === this.deck()) return;
-    if (opts.history !== false) this.history.push(this.deck());
+    if (opts.history !== false) {
+      this.history.push(this.deck());
+      this.openPick = null;
+    }
     this.deck.set(deck);
     this.updateHistoryFlags();
     this.setDirty(true);

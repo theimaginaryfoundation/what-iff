@@ -198,10 +198,15 @@ export function setParagraphs(element: SlideElement, paragraphs: Paragraph[]): S
   return { ...element, text: { ...text, paragraphs } };
 }
 
+/** The paragraphs formatting applies to: a new shape has none, and formatting it before typing gives it one. */
+function paragraphsToStyle(text: TextBody): Paragraph[] {
+  return text.paragraphs.length ? text.paragraphs : [{ align: 'left', runs: [] }];
+}
+
 /** Applies a run property to every run of the element's text (and to empty text as a default run). */
 export function styleRuns(element: SlideElement, patch: Partial<Omit<Paragraph['runs'][number], 'text'>>): SlideElement {
   if (element.kind !== 'shape' || !element.text) return element;
-  const paragraphs = element.text.paragraphs.map(p => ({
+  const paragraphs = paragraphsToStyle(element.text).map(p => ({
     ...p,
     runs: p.runs.length ? p.runs.map(r => ({ ...r, ...patch })) : [{ text: '', ...patch }],
   }));
@@ -210,8 +215,7 @@ export function styleRuns(element: SlideElement, patch: Partial<Omit<Paragraph['
 
 export function styleParagraphs(element: SlideElement, patch: Partial<Omit<Paragraph, 'runs'>>): SlideElement {
   if (element.kind !== 'shape' || !element.text) return element;
-  const paragraphs = element.text.paragraphs.length ? element.text.paragraphs : [{ align: 'left' as const, runs: [] }];
-  return { ...element, text: { ...element.text, paragraphs: paragraphs.map(p => ({ ...p, ...patch })) } };
+  return { ...element, text: { ...element.text, paragraphs: paragraphsToStyle(element.text).map(p => ({ ...p, ...patch })) } };
 }
 
 /** Turns bullets on for every paragraph, or off when the first one has them. */
@@ -219,7 +223,7 @@ export function toggleBullets(element: SlideElement): SlideElement {
   if (element.kind !== 'shape') return element;
   const text = element.text ?? emptyTextBody([]);
   const on = !text.paragraphs[0]?.bullet;
-  const paragraphs = text.paragraphs.map(({ bullet: _drop, ...p }): Paragraph => {
+  const paragraphs = paragraphsToStyle(text).map(({ bullet: _drop, ...p }): Paragraph => {
     void _drop;
     return on ? { ...p, bullet: { type: 'bullet', level: 0 } } : p;
   });

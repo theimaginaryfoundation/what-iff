@@ -14,6 +14,7 @@ import {
   reorderElement,
   styleParagraphs,
   styleRuns,
+  toggleBullets,
   updateElement,
 } from './deck-commands';
 import { shapePath } from './shape-paths';
@@ -77,6 +78,18 @@ describe('deck commands', () => {
       align: 'center',
       runs: [{ text: 'Text', bold: true, fontSize: 24 }],
     });
+  });
+
+  it('formats a new shape before anything is typed in it', () => {
+    const shape = newShape('rect', 0, 0, 50, 50, '#FF0000');
+    const bold = styleRuns(shape, { bold: true });
+    expect(bold.kind === 'shape' && bold.text?.paragraphs).toEqual([{ align: 'left', runs: [{ text: '', bold: true }] }]);
+    const bulleted = toggleBullets(bold);
+    expect(bulleted.kind === 'shape' && bulleted.text?.paragraphs).toEqual([
+      { align: 'left', runs: [{ text: '', bold: true }], bullet: { type: 'bullet', level: 0 } },
+    ]);
+    const plain = toggleBullets(toggleBullets(shape));
+    expect(plain.kind === 'shape' && plain.text?.paragraphs).toEqual([{ align: 'left', runs: [] }]);
   });
 
   it('undoes and redoes whole decks', () => {
