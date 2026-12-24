@@ -500,6 +500,10 @@ test-postgres: $(ENT_SENTINEL) ## Run the Go tests that need a real Postgres (is
 upgrade-e2e: $(ENT_SENTINEL) ## Start this build on a database an earlier build filled (UPGRADE_BASE=<commit>)
 	@./scripts/upgrade-e2e.sh
 
+.PHONY: compose-smoke
+compose-smoke: ## Build the Docker images, start the whole stack and register on it (own project and ports)
+	@./scripts/compose-smoke.sh
+
 MCPJAM_CLI_VERSION ?= 7.0.0
 
 .PHONY: mcp-apps-conformance
