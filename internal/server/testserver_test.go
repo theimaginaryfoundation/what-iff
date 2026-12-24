@@ -29,6 +29,9 @@ import (
 	_ "github.com/theimaginaryfoundation/what-iff/internal/slackplugin"
 )
 
+// appOrigin is the one origin the test server lets a browser call it from.
+const appOrigin = "https://app.example.com"
+
 // newTestServer builds the whole server with every route it can serve, on an in-memory database
 // holding the real schema. The mock LLM backend keeps every provider client off the network.
 func newTestServer(t *testing.T) (*Server, *ent.Client) {
@@ -53,6 +56,7 @@ func newTestServer(t *testing.T) (*Server, *ent.Client) {
 		LLMBackend:            "mock",
 		TokenEncryptionSecret: "12345678901234567890123456789012",
 		Environment:           "test",
+		AllowedOrigins:        []string{appOrigin},
 	}, zap.NewNop(), &telemetry.Telemetry{}, client, db)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

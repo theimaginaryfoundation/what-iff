@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -98,6 +99,32 @@ func TestStaffRoutesRefuseOtherUsers(t *testing.T) {
 		assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code, "%s refused an admin", r)
 	}
 	require.Positive(t, checked)
+}
+
+// A browser sends the preflight without credentials, so every route must answer it before sign-in is
+// checked, and only the app's own origin may be allowed in.
+func TestPreflightOnEveryRoute(t *testing.T) {
+	s, _ := newTestServer(t)
+	for _, r := range apiRoutes(t, s) {
+		for _, origin := range []string{appOrigin, "https://other.example.com"} {
+			req := httptest.NewRequest(http.MethodOptions, "/api"+fillPath(r.path, placeholder), nil)
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Access-Control-Request-Method", r.method)
+			rec := httptest.NewRecorder()
+			s.router.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusOK, rec.Code, "%s", r)
+			if origin != appOrigin {
+				assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"), "%s lets %s in", r, origin)
+				continue
+			}
+			assert.Equal(t, appOrigin, rec.Header().Get("Access-Control-Allow-Origin"), "%s", r)
+			assert.Contains(t, rec.Header().Get("Access-Control-Allow-Headers"), "Authorization", "%s", r)
+			if r.method != http.MethodHead { // browsers never ask about HEAD
+				assert.Contains(t, rec.Header().Get("Access-Control-Allow-Methods"), r.method, "%s", r)
+			}
+		}
+	}
 }
 
 // placeholder fills a path parameter with a value its route accepts and no record has.
