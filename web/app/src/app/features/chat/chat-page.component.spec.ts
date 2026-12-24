@@ -3,11 +3,13 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
 import { provideMarkdown } from 'ngx-markdown';
 
 import { ChatPageComponent } from './chat-page.component';
+import { ChatComposerComponent } from './components/chat-composer/chat-composer.component';
 import { MessageListComponent } from './components/message-list/message-list.component';
 import { ChatService } from '../../core/services/chat.service';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
@@ -774,6 +776,37 @@ describe('ChatPageComponent', () => {
 
       expect(fileAttachmentService.uploadChatFileAttachment).toHaveBeenCalledWith('chat-2', file);
       expect(attachedNames()).toEqual(['a.txt']);
+    });
+
+    it('attaches a gallery file to the thread it was picked in, whichever is open when the server answers', () => {
+      const composer: ChatComposerComponent = fixture.debugElement.query(By.directive(ChatComposerComponent)).componentInstance;
+      const pick = (id: string) => {
+        const answer = new Subject<FileAttachment>();
+        imageGallery.referenceImage.mockReturnValueOnce(answer);
+        composer.selectGalleryImage(fileAttachment({ id }));
+        return () => {
+          answer.next(fileAttachment({ id, name: id }));
+          answer.complete();
+        };
+      };
+
+      const answerFirst = pick('for-chat-1');
+      open('chat-2');
+      fixture.detectChanges();
+      answerFirst();
+      expect(attachedNames()).toEqual([]);
+
+      // chat-3 is in the address but has not loaded yet: the file is for chat-3, not for chat-2.
+      chatService.getChat.mockReturnValue(new Subject<Chat>());
+      open('chat-3');
+      fixture.detectChanges();
+      pick('for-chat-3')();
+      expect(attachedNames()).toEqual(['for-chat-3']);
+
+      open('chat-2');
+      expect(attachedNames()).toEqual([]);
+      open('chat-1');
+      expect(attachedNames()).toEqual(['for-chat-1']);
     });
 
     it('drops the export status, which is about the last thread', () => {

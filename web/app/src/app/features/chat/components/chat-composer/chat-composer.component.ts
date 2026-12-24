@@ -104,6 +104,12 @@ const COMPOSER_MOBILE_BREAKPOINT = 767;
 const COMPOSER_EXPANDED_VIEWPORT_RATIO = 0.75;
 const CHAT_LENGTH_HINT_THRESHOLD = 10_000;
 
+/** A file picked from the gallery, and the thread that was open when it was picked. */
+export interface GalleryPick {
+  readonly chatId: string | null;
+  readonly attachment: FileAttachment;
+}
+
 let nextPreviewId = 0;
 
 @Component({
@@ -1559,6 +1565,8 @@ export class ChatComposerComponent {
   readonly draft = input('');
   readonly attachments = input<readonly PendingFileAttachment[]>([]);
   readonly chatId = input<string | null>(null);
+  /** The thread in the address. {@link chatId} follows it once that thread has loaded. */
+  readonly routeChatId = input<string | null>(null);
   readonly pendingRituals = input<readonly Ritual[]>([]);
   /** Threads attached to the message being composed (chips above the input). */
   readonly threadReferences = input<readonly Chat[]>([]);
@@ -1617,7 +1625,7 @@ export class ChatComposerComponent {
   readonly personaButtonClicked = output<void>();
   readonly retryGeneration = output<void>();
   readonly stop = output<void>();
-  readonly galleryAttachment = output<FileAttachment>();
+  readonly galleryAttachment = output<GalleryPick>();
   /** The + menu's Sketch: the host opens a blank page to draw on (ADR 0x047 §7). */
   readonly sketchRequested = output<void>();
   readonly attachmentRemoved = output<string>();
@@ -2070,6 +2078,8 @@ export class ChatComposerComponent {
     if (this.galleryBusy()) return;
     this.galleryBusy.set(true);
     this.galleryError.set(null);
+    // Another thread may be open by the time the server answers.
+    const chatId = this.routeChatId();
     this.imageGallery
       .referenceImage(image.id)
       .pipe(
@@ -2079,7 +2089,7 @@ export class ChatComposerComponent {
       .subscribe({
         next: attachment => {
           this.galleryOpen.set(false);
-          this.galleryAttachment.emit(attachment);
+          this.galleryAttachment.emit({ chatId, attachment });
         },
         error: err => this.galleryError.set(apiErrorMessage(err, `Could not add ${image.name || 'this image'}.`)),
       });

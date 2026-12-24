@@ -37,7 +37,7 @@ import {
 import { Personality, PersonalityExpression } from '../../core/models/personality.model';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { ToolCall } from '../../core/models/toolcall.model';
-import { ChatComposerComponent } from './components/chat-composer/chat-composer.component';
+import { ChatComposerComponent, GalleryPick } from './components/chat-composer/chat-composer.component';
 import { MessageListComponent } from './components/message-list/message-list.component';
 import { AgentPromptCardComponent } from './components/agent-prompt-card/agent-prompt-card.component';
 import { THREAD_ACTIONS } from './thread-actions';
@@ -519,7 +519,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly accountPreferences = toSignal(inject(UserPreferencesService).preferences$, { initialValue: null });
   private readonly introChat = inject(IntroChatService);
   /** The thread id in the current route, or null on bare /chat. */
-  private readonly routeThreadId = signal<string | null>(null);
+  readonly routeThreadId = signal<string | null>(null);
   /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
   private pageDestroyed = false;
   private readonly providerKeys = inject(ProviderKeysService);
@@ -986,9 +986,8 @@ ${text}`
     }
   }
 
-  onGalleryAttachment(attachment: FileAttachment): void {
-    const threadId = this.routeThreadId();
-    if (threadId) this.attachToThread(threadId, attachment);
+  onGalleryAttachment({ chatId, attachment }: GalleryPick): void {
+    if (chatId) this.attachToThread(chatId, attachment);
   }
 
   /** Puts a file on the next message of `threadId`, which may not be the thread on screen any more. */

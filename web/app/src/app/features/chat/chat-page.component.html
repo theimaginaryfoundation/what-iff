@@ -284,6 +284,7 @@
             [draft]="session.draft()"
             [attachments]="pendingAttachments()"
             [chatId]="session.thread()?.id ?? null"
+            [routeChatId]="routeThreadId()"
             [pendingRituals]="pendingRituals()"
             [threadReferences]="contextPanel.composerThreadReferences()"
             [threadOptions]="threadList.loadedThreads()"
