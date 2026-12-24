@@ -912,6 +912,30 @@ func TestListAgentJobsForScheduler_ReturnsAllUsersJobs(t *testing.T) {
 	require.Contains(t, ids, created2.ID)
 }
 
+// Only active jobs have a trigger, and finished ones pile up, so the scheduler is not sent the rest.
+func TestListAgentJobsForScheduler_OnlyActiveJobs(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createAgentJobTestUser(t, ds)
+
+	var activeID uuid.UUID
+	for _, status := range []models.AgentJobStatus{models.AgentJobStatusActive, models.AgentJobStatusPaused, models.AgentJobStatusComplete, models.AgentJobStatusFailed} {
+		job, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
+		require.NoError(t, err)
+		_, err = ds.UpdateAgentJobStatus(ctx, userID, job.ID, status, "")
+		require.NoError(t, err)
+		if status == models.AgentJobStatusActive {
+			activeID = job.ID
+		}
+	}
+
+	jobs, err := ds.ListAgentJobsForScheduler(ctx)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.Equal(t, activeID, jobs[0].ID)
+}
+
 func TestListAgentJobsForScheduler_Empty(t *testing.T) {
 	ds, cleanup := newAgentJobTestDatastore(t)
 	defer cleanup()

@@ -972,7 +972,7 @@ func (d *Datastore) DeleteAgentJob(ctx context.Context, userID, id uuid.UUID) er
 	return nil
 }
 
-// ListAgentJobsForScheduler returns all agent jobs (all users) for in-process scheduling.
+// ListAgentJobsForScheduler returns every user's active jobs, the ones the scheduler keeps a trigger for.
 // This is intended for internal scheduler reconciliation only (no user scoping).
 func (d *Datastore) ListAgentJobsForScheduler(ctx context.Context) ([]*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
@@ -988,6 +988,7 @@ func (d *Datastore) ListAgentJobsForScheduler(ctx context.Context) ([]*models.Ag
 	}()
 
 	entJobs, err := tx.AgentJob.Query().
+		Where(agentjob.StatusEQ(agentjob.StatusActive)).
 		WithOwner().
 		WithChat().
 		All(ctx)
