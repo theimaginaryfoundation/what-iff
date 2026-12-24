@@ -11,6 +11,7 @@ import { JobsPageComponent } from './jobs-page.component';
 describe('JobsPageComponent', () => {
   let fixture: ComponentFixture<JobsPageComponent>;
   let view: any;
+  let confirmation: { confirm: ReturnType<typeof vi.fn>; alert: ReturnType<typeof vi.fn> };
 
   const filters: JobViewFilters = { search: '', statuses: JOB_STATUSES, scheduleType: '' };
 
@@ -34,8 +35,9 @@ describe('JobsPageComponent', () => {
       runNow: vi.fn().mockName('runNow'),
       deleteOne: vi.fn().mockName('deleteOne'),
     };
-    const confirmation = {
-      confirm: vi.fn().mockName('ConfirmationService.confirm'),
+    confirmation = {
+      confirm: vi.fn().mockName('ConfirmationService.confirm').mockResolvedValue(true),
+      alert: vi.fn().mockName('ConfirmationService.alert').mockResolvedValue(undefined),
     };
     const router = {
       navigate: vi.fn().mockName('Router.navigate'),
@@ -124,6 +126,21 @@ describe('JobsPageComponent', () => {
     view.totalPages.set(1);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('footer')).toBeNull();
+  });
+
+  it('says why a pause or a delete failed', async () => {
+    const page = fixture.componentInstance;
+    view.updateStatus.mockReturnValue(throwError(() => new Error('The scheduler is busy')));
+    await page.onTogglePauseResume({ id: 'job-1', nextStatus: 'paused' });
+    expect(confirmation.alert).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'Could not pause this job', message: 'The scheduler is busy' }),
+    );
+
+    view.deleteOne.mockReturnValue(throwError(() => new Error('')));
+    await page.onDelete('job-1');
+    expect(confirmation.alert).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'Could not delete this job', message: 'Please try again.' }),
+    );
   });
 
   it('shows why Run now failed and lets it be dismissed', () => {

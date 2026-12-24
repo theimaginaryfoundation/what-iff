@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { JOB_STATUSES, JobViewService, JobViewFilters } from '../../core/services/job-view.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { statusLabel } from './helpers/job-status.helpers';
 import { toJobCardVm } from './helpers/job-vm.helpers';
 import { JobFilterBarComponent } from './components/job-filter-bar.component';
@@ -85,6 +86,7 @@ export class JobsPageComponent implements OnInit, OnDestroy {
 
     this.view.updateStatus(event.id, event.nextStatus).subscribe({
       next: updated => this.view.replaceJobs([updated]),
+      error: error => this.alertFailure(`Could not ${action.toLowerCase()} this job`, error),
     });
   }
 
@@ -116,7 +118,12 @@ export class JobsPageComponent implements OnInit, OnDestroy {
     if (!confirmed) return;
     this.view.deleteOne(jobId).subscribe({
       next: () => this.view.load(this.currentPage()),
+      error: error => this.alertFailure('Could not delete this job', error),
     });
+  }
+
+  private alertFailure(title: string, error: unknown): void {
+    void this.confirmation.alert({ title, message: apiErrorMessage(error, 'Please try again.'), type: 'danger' });
   }
 
   onPageChange(page: number): void {
