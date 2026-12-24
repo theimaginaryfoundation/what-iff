@@ -520,6 +520,8 @@ export class SlidesEditorComponent implements FileEditor {
   }
 
   setNotes(notes: string): void {
+    // The field reports its change on losing focus, also when Ctrl+S has already taken it.
+    if (notes === this.slide().notes) return;
     this.commit(updateSlide(this.deck(), this.slide().id, { notes }));
   }
 
@@ -818,7 +820,7 @@ export class SlidesEditorComponent implements FileEditor {
   private commitTyping(): void {
     this.canvas()?.commitText();
     const notes = this.notesInput()?.nativeElement;
-    if (notes && notes === this.document.activeElement && notes.value !== this.slide().notes) this.setNotes(notes.value);
+    if (notes && notes === this.document.activeElement) this.setNotes(notes.value);
   }
 
   openLink(url: string): void {

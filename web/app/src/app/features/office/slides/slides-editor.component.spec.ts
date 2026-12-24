@@ -256,6 +256,13 @@ describe('SlidesEditorComponent', () => {
     notes.value = 'Notes being typed';
     press(notes);
     expect(document.activeElement).toBe(notes);
+    // Leaving the field after the save is no edit of its own.
+    c.markSaved(await saved[1]);
+    notes.dispatchEvent(new Event('change'));
+    expect(c.dirty()).toBe(false);
+    c.undo();
+    expect(c.slide().notes).not.toBe('Notes being typed');
+    c.redo();
 
     c.goTo(1);
     const table = c.slide().elements.find((e): e is TableElement => e.kind === 'table')!;
