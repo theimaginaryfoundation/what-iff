@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -329,6 +330,13 @@ func TestBindingListsRefuseWhatIsNoUserID(t *testing.T) {
 			assert.Empty(t, store.patched)
 		}
 	}
+}
+
+func TestABodyOverTheLimitIsTooLarge(t *testing.T) {
+	store := &stubStore{}
+	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bots", map[string]any{"token": strings.Repeat("a", 1<<16)})
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	assert.Empty(t, store.created)
 }
 
 func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {

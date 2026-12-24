@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -318,6 +319,12 @@ func TestUpdateAppTokens(t *testing.T) {
 	code, out = r.do(http.MethodPatch, "/slack/apps/"+id, map[string]any{"enabled": true})
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "invalid_token", out["status"])
+}
+
+func TestABodyOverTheLimitIsTooLarge(t *testing.T) {
+	r := newRig(t)
+	code, _ := r.do(http.MethodPost, "/slack/apps", map[string]any{"personality_id": strings.Repeat("a", 1<<16)})
+	assert.Equal(t, http.StatusRequestEntityTooLarge, code)
 }
 
 func TestBindingListsRefuseWhatIsNoMemberID(t *testing.T) {

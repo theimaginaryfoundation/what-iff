@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -295,6 +296,12 @@ func (r *rig) createAgent() {
 	assert.Equal(r.t, r.agent.PublicKey(), out["pubkey"])
 	assert.NotContains(r.t, out, "secret_key")
 	assert.Equal(r.t, "Vix", out["persona_name"])
+}
+
+func TestABodyOverTheLimitIsTooLarge(t *testing.T) {
+	r := newRig(t)
+	code, _ := r.do(http.MethodPost, "/buzz/agents", map[string]any{"personality_id": strings.Repeat("a", 1<<16)})
+	assert.Equal(t, http.StatusRequestEntityTooLarge, code)
 }
 
 func TestCreateAgentGeneratesAKeyOncePerPersona(t *testing.T) {
