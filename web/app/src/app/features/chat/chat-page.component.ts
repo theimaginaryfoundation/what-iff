@@ -105,6 +105,7 @@ import { JOB_RUN_COMPOSER_NOTICE, JOB_RUN_PENDING_LABEL, chatTurnWaitingLabel } 
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
 import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/constants/app.constants';
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { messageCopyText } from './helpers/narration.helpers';
 import { Ritual } from '../../core/models/ritual.model';
@@ -854,7 +855,7 @@ ${text}`
       return;
     }
     const attachments = this.pendingAttachments();
-    if (attachments.some(attachment => attachment.isUploading)) {
+    if (attachments.some(attachment => attachment.isUploading || attachment.uploadError)) {
       this.session.draft.set(text);
       return;
     }
@@ -936,7 +937,7 @@ ${text}`
             );
           },
           error: error => {
-            const message = error?.message ?? 'Upload failed';
+            const message = apiErrorMessage(error, 'Upload failed');
             this.pendingAttachments.update(current =>
               current.map(existing => (existing === item ? { ...existing, isUploading: false, uploadError: message } : existing)),
             );

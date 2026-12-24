@@ -1,7 +1,7 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
@@ -614,6 +614,21 @@ describe('ChatPageComponent', () => {
       }),
     );
     expect(fixture.componentInstance.pendingAttachments()).toEqual([]);
+  });
+
+  it('keeps the text and the file when an upload failed, instead of sending without the file', async () => {
+    fixture.detectChanges();
+    fileAttachmentService.uploadChatFileAttachment.mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 502, url: 'https://api.example/files', error: '<html>' })),
+    );
+    fixture.componentInstance.onFilesSelected([new File(['hello'], 'notes.txt', { type: 'text/plain' })]);
+    expect(fixture.componentInstance.pendingAttachments()[0].uploadError).toBe('Upload failed');
+
+    await fixture.componentInstance.send('Use this file');
+
+    expect(messageService.sendMessage).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.session.draft()).toBe('Use this file');
+    expect(fixture.componentInstance.pendingAttachments().length).toBe(1);
   });
 
   it('keeps files attached while a send was in flight for the next message', async () => {

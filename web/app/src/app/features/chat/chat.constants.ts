@@ -133,3 +133,10 @@ export function isMimeOrExtensionAllowedForChatUpload(file: File): boolean {
   }
   return isExtensionAllowedForChatUpload(file.name);
 }
+
+/** Why a file cannot be attached to a chat, in words for the user; null when it can. */
+export function chatUploadRejection(file: File): string | null {
+  if (!isMimeOrExtensionAllowedForChatUpload(file)) return `"${file.name}" is not a supported file type.`;
+  if (file.size > MAX_FILE_SIZE_BYTES) return `"${file.name}" is over the ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit.`;
+  return null;
+}

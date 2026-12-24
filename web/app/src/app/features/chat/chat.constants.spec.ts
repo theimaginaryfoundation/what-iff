@@ -1,4 +1,9 @@
-import { isExtensionAllowedForChatUpload, isMimeOrExtensionAllowedForChatUpload } from './chat.constants';
+import {
+  MAX_FILE_SIZE_BYTES,
+  chatUploadRejection,
+  isExtensionAllowedForChatUpload,
+  isMimeOrExtensionAllowedForChatUpload,
+} from './chat.constants';
 
 describe('chat upload allowlist', () => {
   it('accepts WebP by extension, matching the API', () => {
@@ -20,5 +25,12 @@ describe('chat upload allowlist', () => {
   it('still refuses types the API does not take', () => {
     expect(isMimeOrExtensionAllowedForChatUpload(new File(['x'], 'drawing.svg', { type: 'image/svg+xml' }))).toBe(false);
     expect(isExtensionAllowedForChatUpload('photo.heic')).toBe(false);
+  });
+
+  it('says why a file is refused', () => {
+    const large = new File([new Uint8Array(MAX_FILE_SIZE_BYTES + 1)], 'scan.pdf', { type: 'application/pdf' });
+    expect(chatUploadRejection(large)).toBe('"scan.pdf" is over the 10 MB limit.');
+    expect(chatUploadRejection(new File(['x'], 'setup.exe'))).toBe('"setup.exe" is not a supported file type.');
+    expect(chatUploadRejection(new File(['x'], 'notes.txt'))).toBeNull();
   });
 });

@@ -42,7 +42,7 @@ import { AgentLoop, InheritedTurnSettings, ReasoningEffort } from '../../../../c
 import { ContextDepth } from '../../../../core/models/context-depth.model';
 import { MODE_PLURAL, MODE_SINGULAR } from '../../../mood/mode-ui.labels';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
-import { MAX_FILE_SIZE_BYTES, isMimeOrExtensionAllowedForChatUpload } from '../../chat.constants';
+import { chatUploadRejection } from '../../chat.constants';
 import { matchCommands, parseSlash, resolveSlashCommand, SlashCommand } from '../../helpers/slash-command.helpers';
 import {
   ActiveEmojiShortcode,
@@ -92,6 +92,8 @@ const SLASH_COMMANDS: readonly SlashCommand[] = [
 ];
 /** How long the "Thread already added." notice stays visible. */
 const THREAD_NOTICE_MS = 2000;
+/** Longer than the thread notice: a file that was not attached needs reading, and maybe acting on. */
+const FILE_NOTICE_MS = 8000;
 const COMPOSER_DESKTOP_MAX_ROWS = 10;
 const COMPOSER_MOBILE_MAX_ROWS = 8;
 const COMPOSER_MOBILE_BREAKPOINT = 767;
@@ -1644,7 +1646,7 @@ export class ChatComposerComponent {
   private readonly emojiMenu = viewChild<EmojiAutocompleteMenuComponent>('emojiMenu');
   readonly isDragOver = signal(false);
   readonly isThreadDragOver = signal(false);
-  /** Transient message about a thread action (e.g. dropping a thread that is already attached). */
+  /** Transient message about an attempt to add something (a thread already attached, a file refused). */
   readonly threadNotice = signal<string | null>(null);
   private threadNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   readonly plusOpen = signal(false);
@@ -2298,9 +2300,9 @@ export class ChatComposerComponent {
 
   onFileInput(event: Event): void {
     const input = event.target as HTMLInputElement;
-    const files = Array.from(input.files ?? []).filter(isAllowedFile);
+    const files = Array.from(input.files ?? []);
     input.value = '';
-    this.filesSelected.emit(files);
+    this.attachFiles(files);
   }
 
   onDragOver(event: DragEvent): void {
@@ -2313,7 +2315,18 @@ export class ChatComposerComponent {
     this.isDragOver.set(true);
   }
 
-  private showThreadNotice(message: string): void {
+  /** Hands on the files that can be attached and says why any other was not. */
+  private attachFiles(files: File[]): void {
+    const rejections = files.map(chatUploadRejection).filter(rejection => rejection !== null);
+    if (rejections.length > 0) {
+      const more = rejections.length > 1 ? ` ${rejections.length - 1} more could not be attached either.` : '';
+      this.showThreadNotice(`${rejections[0]}${more}`, FILE_NOTICE_MS);
+    }
+    const allowed = files.filter(file => chatUploadRejection(file) === null);
+    if (allowed.length > 0) this.filesSelected.emit(allowed);
+  }
+
+  private showThreadNotice(message: string, durationMs = THREAD_NOTICE_MS): void {
     if (this.threadNoticeTimer) {
       clearTimeout(this.threadNoticeTimer);
     }
@@ -2321,7 +2334,7 @@ export class ChatComposerComponent {
     this.threadNoticeTimer = setTimeout(() => {
       this.threadNotice.set(null);
       this.threadNoticeTimer = null;
-    }, THREAD_NOTICE_MS);
+    }, durationMs);
   }
 
   onDragLeave(event: DragEvent): void {
@@ -2353,8 +2366,7 @@ export class ChatComposerComponent {
       }
       return;
     }
-    const files = Array.from(event.dataTransfer?.files ?? []).filter(isAllowedFile);
-    this.filesSelected.emit(files);
+    this.attachFiles(Array.from(event.dataTransfer?.files ?? []));
   }
 
   onPaste(event: ClipboardEvent): void {
@@ -2372,10 +2384,7 @@ export class ChatComposerComponent {
     }
     if (files.length > 0) {
       event.preventDefault();
-      const allowed = files.filter(isAllowedFile);
-      if (allowed.length > 0) {
-        this.filesSelected.emit(allowed);
-      }
+      this.attachFiles(files);
     }
   }
 
@@ -2546,6 +2555,11 @@ export class ChatComposerComponent {
     const text = this.draft().trim();
     const held = (this.busy() || this.isGenerating()) && !this.steering();
     if (!text || held || this.composerDisabled() || this.hasUploadingAttachments()) return;
+    const failed = this.attachments().find(attachment => attachment.uploadError);
+    if (failed) {
+      this.showThreadNotice(`"${failed.file?.name ?? 'A file'}" did not upload. Remove it or add it again, then send.`, FILE_NOTICE_MS);
+      return;
+    }
     // Slash commands need the composer's controls, which stay locked mid-turn: a follow-up is text.
     if (this.isGenerating() && text.startsWith('/')) return;
     if (this.isOverLimit()) {
@@ -2725,10 +2739,6 @@ export class ChatComposerComponent {
 
 function sortRitualOptions(rituals: Ritual[]): Ritual[] {
   return [...rituals].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function isAllowedFile(file: File): boolean {
-  return file.size <= MAX_FILE_SIZE_BYTES && isMimeOrExtensionAllowedForChatUpload(file);
 }
 
 function detectSoftKeyboard(): boolean {
