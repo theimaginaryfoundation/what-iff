@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"entgo.io/ent/dialect"
 	"entgo.io/ent/dialect/sql"
@@ -189,7 +190,7 @@ func (s *Store) SetModels(ctx context.Context, userID uuid.UUID, conn *ent.Provi
 		if c.ID == "" || len(c.ID) > maxModelIDLen {
 			return ErrInvalidModelID
 		}
-		if len(strings.TrimSpace(c.DisplayName)) > maxModelNameLen {
+		if utf8.RuneCountInString(strings.TrimSpace(c.DisplayName)) > maxModelNameLen {
 			return ErrInvalidModelName
 		}
 		choices[i] = c
@@ -204,15 +205,7 @@ func (s *Store) SetModels(ctx context.Context, userID uuid.UUID, conn *ent.Provi
 	}
 	defer func() { _ = tx.Rollback() }()
 	if len(disable) > 0 {
-		// Under a lock on the account's preferences, so a default set at the same
-		// time can't land on a model being turned off.
-		inUse, err := tx.UserPreference.Query().
-			Where(
-				userpreference.HasUserWith(user.ID(userID)),
-				userpreference.HasModelWith(entmodel.ConnectionID(conn.ID), entmodel.NameIn(disable...)),
-			).
-			Modify(lockRowsForUpdate).
-			Exist(ctx)
+		inUse, err := lockedDefaultIsOneOf(ctx, tx, userID, conn.ID, disable)
 		if err != nil {
 			return fmt.Errorf("check the default model: %w", err)
 		}
@@ -259,6 +252,27 @@ func (s *Store) SetModels(ctx context.Context, userID uuid.UUID, conn *ent.Provi
 		return fmt.Errorf("commit a connection's models: %w", err)
 	}
 	return nil
+}
+
+// lockedDefaultIsOneOf reports whether the account's default model is one of names on the connection.
+// It locks the account's preferences for the rest of tx, whatever the default is, so a default being
+// set at the same time (Datastore.UpdateUserPreferences takes the same lock) can't land on a model
+// tx turns off: one of the two waits, then sees what the other did.
+func lockedDefaultIsOneOf(ctx context.Context, tx *ent.Tx, userID, connectionID uuid.UUID, names []string) (bool, error) {
+	prefs, err := tx.UserPreference.Query().
+		Where(userpreference.HasUserWith(user.ID(userID))).
+		Select(userpreference.FieldID, userpreference.FieldDefaultModel).
+		Modify(lockRowsForUpdate).
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil || prefs.DefaultModel == nil {
+		return false, err
+	}
+	return tx.Model.Query().
+		Where(entmodel.ID(*prefs.DefaultModel), entmodel.ConnectionID(connectionID), entmodel.NameIn(names...)).
+		Exist(ctx)
 }
 
 // distinctModelNames checks that no two of the connection's enabled models share

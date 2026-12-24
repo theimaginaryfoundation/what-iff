@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	_ "github.com/mattn/go-sqlite3"
@@ -790,4 +792,45 @@ func TestSpeech_AddedByIDOnAnOpenEndedConnection(t *testing.T) {
 	rec = f.enableModels(t, f.alice, conn.ID, ModelChoice{ID: "alpha", Enabled: true, Kind: "image"})
 	require.Equal(t, http.StatusBadRequest, rec.Code, "an unknown kind, on a listed model")
 	require.Contains(t, rec.Body.String(), "kind")
+}
+
+// Name limits are in characters, so a name in a script of several bytes a
+// character gets as many as any other.
+func TestNames_AreCountedInCharacters(t *testing.T) {
+	f := newFixture(t)
+	url, _ := localServer(t)
+	create := func(name string) *httptest.ResponseRecorder {
+		return f.call(t, f.alice, http.MethodPost, "/provider-connections",
+			map[string]string{"preset": PresetCustom, "name": name, "flavor": "openai", "base_url": url, "current_password": "right"})
+	}
+	require.Equal(t, http.StatusBadRequest, create(strings.Repeat("名", maxNameLen+1)).Code)
+	rec := create(strings.Repeat("名", maxNameLen))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	conn := addLocal(t, f)
+	rec = f.call(t, f.alice, http.MethodPatch, "/provider-connections/"+conn.ID.String(), map[string]string{"name": strings.Repeat("箱", maxNameLen)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.enableModels(t, f.alice, conn.ID, ModelChoice{ID: "alpha", Enabled: true, DisplayName: strings.Repeat("声", maxModelNameLen)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// Turning a model off locks the account's preferences whatever its default is:
+// a lock taken only when the default is already that model would miss one being
+// set at the same time. SQLite has no row locks, so this reads the SQL.
+func TestSetModels_LocksThePreferencesBeforeTurningAModelOff(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	store := NewStore(ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), prefixSealer{})
+
+	stop := errors.New("stop here")
+	mock.ExpectBegin()
+	mock.ExpectQuery(`FROM "user_preferences" WHERE [^"]*\(SELECT[^)]*\)[^m]*FOR UPDATE`).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "default_model"}).AddRow(uuid.New(), uuid.New()))
+	mock.ExpectQuery(`FROM "models"`).WillReturnError(stop)
+	mock.ExpectRollback()
+
+	err = store.SetModels(context.Background(), uuid.New(), &ent.ProviderConnection{ID: uuid.New()}, []ModelChoice{{ID: "alpha"}})
+	require.ErrorIs(t, err, stop)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

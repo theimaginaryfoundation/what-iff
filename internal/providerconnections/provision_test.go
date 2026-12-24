@@ -126,6 +126,37 @@ func TestEnsure_CapabilitiesAskedForAreKept(t *testing.T) {
 	require.False(t, *got.Models[0].ToolSupport)
 }
 
+// A speech model in the spec is compared with what enabling it again would store,
+// so asking for the same voices is no change however they are written.
+func TestEnsure_UnchangedSpeechModelWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	p := f.provisioner(t, false)
+	url, _ := localServer(t)
+	yes := true
+	spec := customSpec(url, "sk-nano-key-1111")
+	spec.Models = []ModelChoice{{
+		ID: "phonon", Enabled: true, Kind: models.ModelKindSpeech, ToolSupport: &yes,
+		Voices: []models.SpeechVoice{{ID: " af_bella ", Name: ""}, {ID: "am_adam", Name: "Adam"}},
+	}}
+	got, err := p.Ensure(context.Background(), f.alice, spec)
+	require.NoError(t, err)
+	require.True(t, got.Changed)
+
+	got, err = p.Ensure(context.Background(), f.alice, spec)
+	require.NoError(t, err)
+	require.False(t, got.Changed)
+
+	spec.Models[0].Voices = spec.Models[0].Voices[1:]
+	got, err = p.Ensure(context.Background(), f.alice, spec)
+	require.NoError(t, err)
+	require.True(t, got.Changed, "narrowing the voices is a change")
+	require.Equal(t, []models.SpeechVoice{{ID: "am_adam", Name: "Adam"}}, got.Models[0].Voices)
+
+	spec.Models[0].Voices = []models.SpeechVoice{}
+	_, err = p.Ensure(context.Background(), f.alice, spec)
+	require.ErrorIs(t, err, ErrInvalidVoices)
+}
+
 func TestEnsure_BuiltinOnlyWhereAccountsSupplyKeys(t *testing.T) {
 	f := newFixture(t)
 	spec := Spec{Name: "OpenAI", Preset: "openai", Key: aliceOpenAI}

@@ -106,26 +106,26 @@ func (d *Datastore) GetUserPreferences(ctx context.Context, userID uuid.UUID) (*
 }
 
 func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID, prefs models.UserPreferences) (*models.UserPreferences, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
+	var updated *models.UserPreferences
+	err := d.inTx(ctx, func(tx *ent.Tx) error {
+		var err error
+		updated, err = d.updateUserPreferencesTx(ctx, tx, userID, prefs)
+		return err
+	})
 	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
 		return nil, err
 	}
+	return updated, nil
+}
 
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
+func (d *Datastore) updateUserPreferencesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, prefs models.UserPreferences) (*models.UserPreferences, error) {
 	update := tx.UserPreference.Update().
 		Where(userpreference.HasUserWith(user.ID(userID)))
 
 	// The stored row, read at most once and only when a rule below needs it, so a plain
-	// theme or favorites save stays a single UPDATE.
+	// theme or favorites save stays a single UPDATE. It is locked, so a model checked below can't be
+	// turned off between the check and the write (providerconnections.Store.SetModels takes the
+	// same lock before it turns one off).
 	var stored *ent.UserPreference
 	loadStored := func() (*ent.UserPreference, error) {
 		if stored != nil {
@@ -133,11 +133,9 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 		}
 		row, err := tx.UserPreference.Query().
 			Where(userpreference.HasUserWith(user.ID(userID))).
+			Modify(lockRowsForUpdate).
 			Only(ctx)
 		if err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
 			return nil, err
 		}
@@ -163,9 +161,6 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 		}
 		if stored.DefaultModel == nil || prefs.DefaultModelID != *stored.DefaultModel {
 			if err := d.assertUserCanUseModel(ctx, tx, userID, prefs.DefaultModelID); err != nil {
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
 				return nil, err
 			}
 			update.SetModelID(prefs.DefaultModelID).SetDefaultModel(prefs.DefaultModelID)
@@ -185,9 +180,6 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 		}
 		if stored.DefaultPersonality == nil || prefs.DefaultPersonalityID != *stored.DefaultPersonality {
 			if err := ensureUserOwnsPersonality(ctx, tx, userID, prefs.DefaultPersonalityID); err != nil {
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
 				return nil, err
 			}
 			update.SetPersonalityID(prefs.DefaultPersonalityID)
@@ -217,9 +209,6 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 	if prefs.ImageGenerationProvider != "" {
 		p := userpreference.ImageGenerationProvider(prefs.ImageGenerationProvider)
 		if err := userpreference.ImageGenerationProviderValidator(p); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return nil, fmt.Errorf("%w: unknown image_generation_provider %q", ErrInvalidRequestBody, prefs.ImageGenerationProvider)
 		}
 		keepUnset := false
@@ -242,9 +231,6 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 
 	// Turn settings (ADR 0x026): an omitted field is left alone, "" clears it.
 	if err := prefs.TurnSettingValues.Validate(); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRequestBody, err)
 	}
 	if prefs.ReasoningEffort != nil {
@@ -254,8 +240,7 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 		setAgentLoop[userpreference.ReasoningEffort, userpreference.AgentLoop](update, prefs.AgentLoop)
 	}
 
-	_, err = update.Save(ctx)
-	if err != nil {
+	if _, err := update.Save(ctx); err != nil {
 		d.logger.Error(i18n.T1("update.failed", "Entity", "user preferences"), zap.Error(err))
 		return nil, err
 	}
@@ -268,12 +253,6 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 		Only(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("user_prefs.get_updated_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	err = tx.Commit()
-	if err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, err
 	}
 
