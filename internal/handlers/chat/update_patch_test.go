@@ -953,6 +953,33 @@ func TestUpdateChat_PersonalityChangeResetsPinnedMood(t *testing.T) {
 	}
 }
 
+// A turn running meanwhile may have stored a newer time than the one loaded here.
+func TestChatUpdate_OmittedLastMessageTimeIsNotWrittenBack(t *testing.T) {
+	t.Parallel()
+
+	loaded := time.Now()
+	var saved models.Chat
+	h := NewHandler(&fakeStore{
+		getChatFn: func(_ context.Context, _, id uuid.UUID) (*models.Chat, error) {
+			return &models.Chat{ID: id, Name: "before", LastMessageTime: &loaded}, nil
+		},
+		updateChatFn: func(_ context.Context, _ uuid.UUID, chat models.Chat) (*models.Chat, error) {
+			saved = chat
+			return &chat, nil
+		},
+	}, zap.NewNop(), nil, HandlerConfig{})
+
+	for _, method := range []string{http.MethodPut, http.MethodPatch} {
+		rr := serveChatUpdate(h, method, uuid.New(), `{"name":"after"}`)
+		if rr.Code != http.StatusOK || saved.Name != "after" {
+			t.Fatalf("%s: expected the rename to be saved, got %d body=%s", method, rr.Code, rr.Body.String())
+		}
+		if saved.LastMessageTime != nil {
+			t.Fatalf("%s: expected the omitted time to be left alone, got %v", method, saved.LastMessageTime)
+		}
+	}
+}
+
 func TestChatUpdate_UnavailableModelIsBadRequest(t *testing.T) {
 	t.Parallel()
 
