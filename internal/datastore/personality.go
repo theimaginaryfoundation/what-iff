@@ -470,6 +470,8 @@ func (d *Datastore) personalityUsageStats(ctx context.Context, chats *ent.ChatCl
 		WithPersonality(func(q *ent.PersonalityQuery) {
 			q.Select(personality.FieldID)
 		}).
+		// Only what personalityLastUsedAt reads: a chat row carries its whole summary.
+		Select(entchat.FieldID, entchat.FieldLastMessageTime, entchat.FieldUpdatedAt).
 		All(ctx)
 	if err != nil {
 		return nil, err
