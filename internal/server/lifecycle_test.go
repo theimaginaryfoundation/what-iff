@@ -79,8 +79,14 @@ func freeAddress(t *testing.T) string {
 }
 
 // getBody returns the response body, or the error's text when the request or the read fails.
-func getBody(url string) string {
-	resp, err := http.Get(url) //nolint:gosec // a test server's own address
+func getBody(url string) string { return bodyOf(http.Get(url)) } //nolint:gosec // a test server's own address
+
+// postBody is getBody for a POST of body.
+func postBody(url string, body io.Reader) string {
+	return bodyOf(http.Post(url, "text/plain", body)) //nolint:gosec // a test server's own address
+}
+
+func bodyOf(resp *http.Response, err error) string {
 	if err != nil {
 		return err.Error()
 	}

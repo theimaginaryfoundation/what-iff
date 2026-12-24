@@ -4,21 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"go.uber.org/zap"
 )
-
-// RefreshResponseWriteDeadline resets the HTTP response write deadline. Handlers that call
-// SetWriteDeadline at the start of the request must refresh before writing the JSON body after
-// long-running work; otherwise the deadline expires during the slow phase and RespondWithJSON fails.
-func RefreshResponseWriteDeadline(w http.ResponseWriter, d time.Duration) {
-	if rc := http.NewResponseController(w); rc != nil {
-		_ = rc.SetWriteDeadline(time.Now().Add(d))
-	}
-}
 
 // RespondWithHTML responds with an HTML payload
 func RespondWithHTML(w http.ResponseWriter, logger *zap.Logger, code int, payload string) {

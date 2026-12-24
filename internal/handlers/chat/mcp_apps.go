@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -82,6 +83,10 @@ func (h *Handler) GetMCPAppView(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, view)
 }
 
+// appToolCallWait is how long the response may wait for a view's tool call. The call itself has no
+// overall limit while the server keeps sending (ADR 0x042).
+const appToolCallWait = 5 * time.Minute
+
 type mcpAppToolCallRequest struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
@@ -104,6 +109,7 @@ func (h *Handler) CallMCPAppTool(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Tool name is required", nil)
 		return
 	}
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, appToolCallWait)
 	result, err := h.appAgent.CallMCPAppTool(r.Context(), userID, chatID, toolCallID, strings.TrimSpace(body.Name), body.Arguments)
 	if err != nil {
 		h.respondMCPAppError(w, err)

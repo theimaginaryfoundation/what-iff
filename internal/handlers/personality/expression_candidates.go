@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
@@ -75,7 +74,6 @@ func (h *Handler) GenerateExpressionCandidates(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	handlerutils.RefreshResponseWriteDeadline(w, 5*time.Second)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, models.PersonalityMediaJobResponse{
 		JobID:   job.ID.String(),
 		JobType: agent.JobTypeExpressionGrid,

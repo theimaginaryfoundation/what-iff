@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -271,6 +272,40 @@ func TestCreate_FailedListingStoresNothing(t *testing.T) {
 	require.Equal(t, models.ErrCodeProviderUnreachable, errorCode(t, rec))
 	require.Contains(t, rec.Body.String(), `"preset":"ollama"`)
 	require.Empty(t, decode[[]Connection](t, f.call(t, f.alice, http.MethodGet, "/provider-connections", nil)))
+}
+
+// deadlineRecorder records the write deadline a handler asks for.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error {
+	d.deadline = t
+	return nil
+}
+
+// A provider that never answers is reported only when the listing gives up, so the response must be
+// allowed to wait at least that long before the provider is asked.
+func TestListing_GivesTheResponseTimeToOutlastIt(t *testing.T) {
+	f := newFixture(t)
+	conn := addLocal(t, f)
+	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	var atRequest time.Time
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atRequest = rec.deadline
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(slow.Close)
+	_, err := f.db.Exec(`UPDATE provider_connections SET base_url = ?`, slow.URL+"/v1")
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/provider-connections/"+conn.ID.String()+"/models", nil)
+	started := time.Now()
+	f.router.ServeHTTP(rec, req.WithContext(middleware.ContextWithUser(req.Context(), f.alice, "")))
+
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.Greater(t, atRequest.Sub(started), listTimeout)
 }
 
 func TestCustomAddressesOff(t *testing.T) {

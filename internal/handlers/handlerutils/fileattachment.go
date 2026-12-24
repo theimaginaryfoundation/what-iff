@@ -109,10 +109,16 @@ func RespondWithUploadError(w http.ResponseWriter, logger *zap.Logger, err error
 // AbandonFileAttachmentUpload instead, which counts the failure and removes the temp file.
 func UploadFileAttachment(w http.ResponseWriter, r *http.Request, logger *zap.Logger, userID uuid.UUID) (models.FileAttachment, string, error) {
 	// Validate file size
+	AllowSlowUpload(w, logger, MaxUploadBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, MaxUploadBytes)
 	if err := r.ParseMultipartForm(MaxUploadBytes); err != nil {
 		telemetry.Global().RecordFileUpload(r.Context(), "", telemetry.FileUploadFailure)
-		RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, fmt.Sprintf("File too large (max %dMB)", maxUploadMb), err)
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, fmt.Sprintf("File too large (max %dMB)", maxUploadMb), nil)
+		} else {
+			RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, "The upload could not be read. Please try again", err)
+		}
 		return models.FileAttachment{}, "", err
 	}
 

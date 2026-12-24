@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -104,6 +105,13 @@ func (h *Handler) addressAllowed(w http.ResponseWriter, preset Preset) bool {
 	handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, models.ErrCodeCustomAddressNotAllowed,
 		"This server does not allow choosing a provider's address", nil)
 	return false
+}
+
+// list lists the target's models. It gives the response time to outlast the listing, so a provider
+// that never answers is reported as such.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request, t Target) ([]ListedModel, error) {
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, listTimeout+10*time.Second)
+	return h.lister.List(r.Context(), t)
 }
 
 // respondConnectError answers a failed listing with its stable code.
@@ -224,7 +232,7 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	listed, err := h.lister.List(r.Context(), preset.target(flavor, listURL, nc.Key))
+	listed, err := h.list(w, r, preset.target(flavor, listURL, nc.Key))
 	if err != nil {
 		h.respondConnectError(w, preset.ID, err)
 		return
@@ -425,7 +433,7 @@ func (h *Handler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to read the provider connection", err)
 			return
 		}
-		listed, err = h.lister.List(r.Context(), preset.target(flavorOf(row, preset), address, key))
+		listed, err = h.list(w, r, preset.target(flavorOf(row, preset), address, key))
 		if err != nil {
 			h.respondConnectError(w, preset.ID, err)
 			return
@@ -493,7 +501,7 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flavor := flavorOf(row, preset)
-	listed, err := h.lister.List(r.Context(), preset.target(flavor, addressOf(row, preset), key))
+	listed, err := h.list(w, r, preset.target(flavor, addressOf(row, preset), key))
 	if err != nil {
 		h.respondConnectError(w, preset.ID, err)
 		return
@@ -604,7 +612,7 @@ func (h *Handler) inListing(w http.ResponseWriter, r *http.Request, row *ent.Pro
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to read the provider connection", err)
 		return false
 	}
-	listed, err := h.lister.List(r.Context(), preset.target(flavorOf(row, preset), addressOf(row, preset), key))
+	listed, err := h.list(w, r, preset.target(flavorOf(row, preset), addressOf(row, preset), key))
 	if err != nil {
 		h.respondConnectError(w, preset.ID, err)
 		return false

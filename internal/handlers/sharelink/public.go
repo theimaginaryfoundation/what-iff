@@ -297,6 +297,7 @@ func (h *Handler) writeFile(w http.ResponseWriter, r *http.Request, item *models
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("X-Content-Version", strconv.Itoa(f.ContentVersion))
 	// Ranges (a video seeking) and HEAD, from the bytes read; Content-Type is set already.
+	handlerutils.AllowSlowDownload(w, h.logger, int64(len(data)))
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
