@@ -11311,6 +11311,11 @@ export interface paths {
          *     **Chunking:** Each upload is capped at ~60 MB. The web client splits larger `conversations.json`
          *     exports at conversation boundaries and uploads them sequentially.
          *
+         *     **One at a time:** Send one import at a time: wait for its job to finish before sending the next
+         *     part. A request while the account has another uploading, waiting or running may be answered with
+         *     409 (each API instance checks only its own imports). A new import may wait for other accounts'
+         *     imports before it starts.
+         *
          *     **Dedup:** Conversations are fingerprinted with `sha256(conversation_id|uuid)` using the export's
          *     own stable conversation ID. Re-importing the same file skips already-imported conversations.
          *
@@ -11366,6 +11371,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The account already has an import uploading, waiting or running */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };

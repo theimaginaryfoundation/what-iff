@@ -29,6 +29,8 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
 - Chat create/update/patch accepts `tags` (max 10 items, max 10 chars each, no empty tags), `is_favorite`, and **`archived`** on PATCH to archive or restore.
 - **Conversation import (`POST /chat/import`, `import.go`/`anthropic_import.go`):** Accepts a multipart `conversations.json` from an **OpenAI** or **Anthropic** export (format auto-detected by `detectImportFormat`).
   The upload is spooled to a temp file (capped ~60MB; larger exports are split client-side) and parsed + persisted as **archived** threads in a detached background job (`JobTypeChatImport`); the handler returns `202` with the Job and writes `models.ImportProgress` JSON to `Job.progress` (phase/source/total/imported/skipped) for the client to poll.
+  `importGate` (`import_gate.go`) bounds the imports of one API process: one at a time per account (409 while another is uploading, waiting or running) and `maxConcurrentChatImports` parsed at once; the others wait, recorded on `whatiff.job.queue.wait`.
+  The account is freed before the job's last status is written, because the client sends the next part of a split export as soon as it reads that status.
   The background run is bounded by `chatImportJobTimeout` (30 minutes, like account import); a run that times out is failed with a timeout message written on a fresh context, so the job never stays `processing`.
   OpenAI parsing uses `internal/chatimport`; Anthropic parsing is in-package.
   Per-conversation dedup via `sha256(conversationID)`.
@@ -59,7 +61,7 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
 - **`WelcomeMessageAgent` interface:** Decouples welcome-message async prompt enqueueing from concrete `*agent.Agent`.
 - **`HandlerConfig`:** Billing requirement and free-tier message limit passed from server config.
 - **Chat MCP routes:** `/mcp-servers` CRUD association routes (plus singular aliases for backward compatibility) are available to authenticated users.
-- Supporting files: `chatmessage.go`, `fileattachment.go`, `provider.go` (store interface — includes `ImportChats` + job helpers), `mcpserver.go`, `export`, `import.go`, `anthropic_import.go`, quota tests.
+- Supporting files: `chatmessage.go`, `fileattachment.go`, `provider.go` (store interface — includes `ImportChats` + job helpers), `mcpserver.go`, `export`, `import.go`, `import_gate.go`, `anthropic_import.go`, quota tests.
 
 ## Dependencies
 

@@ -40,10 +40,17 @@ const (
 	// importTerminalWriteTimeout bounds recording a failed import's status once its own context
 	// has ended (it timed out), so the job still reaches a terminal state.
 	importTerminalWriteTimeout = 15 * time.Second
+	// maxConcurrentChatImports bounds the imports parsed at once per API process: a parsed archive is
+	// held in memory whole.
+	maxConcurrentChatImports = 2
 )
 
 // ImportChats handles POST /chat/import — accepts an OpenAI (ChatGPT) or Anthropic (Claude)
 // conversations.json export and imports it as archived threads for the current user.
+//
+// An account has one import at a time in this process (409 while another is uploading, waiting or
+// running): each keeps its upload on disk until it ends. The client sends the parts of a large
+// export in turn.
 //
 // The request body is spooled to a temp file (capped via MaxBytesReader + LimitedReader), the export
 // format is sniffed, and the actual parse + persistence run in a detached background job. The handler
@@ -54,6 +61,18 @@ func (h *Handler) ImportChats(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
 		return
 	}
+
+	release, ok := h.imports.claim(userID)
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "An import is already running. Wait for it to finish, then try again.", nil)
+		return
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxChatImportBytes)
 	if err := r.ParseMultipartForm(multipartMemory); err != nil {
@@ -82,7 +101,6 @@ func (h *Handler) ImportChats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tmpPath := tmp.Name()
-	handedOff := false
 	defer func() {
 		if !handedOff {
 			_ = tmp.Close()
@@ -149,7 +167,7 @@ func (h *Handler) ImportChats(w http.ResponseWriter, r *http.Request) {
 		zap.Int64("payload_bytes", written))
 
 	handedOff = true
-	go h.runChatImport(bgCtx, userID, job.ID, tmpPath, format)
+	go h.runChatImport(bgCtx, userID, job.ID, tmpPath, format, release)
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
 }
@@ -157,8 +175,15 @@ func (h *Handler) ImportChats(w http.ResponseWriter, r *http.Request) {
 // runChatImport parses the staged export and persists it, updating the job's progress and status.
 // It always removes the temp file and never leaves the job in a non-terminal state on panic.
 // The run is tracked as a chat_import job, with parse/insert stage timings and per-run
-// conversation counts on the file metrics.
-func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tmpPath, format string) {
+// conversation counts on the file metrics; its wait for a slot is recorded on JobQueueWait.
+// release ends the account's claim on the import gate. It runs before the job's last status is
+// written, because a client may send its next part as soon as it reads that status.
+func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tmpPath, format string, release func()) {
+	defer release()
+	fail := func(ctx context.Context, msg string) {
+		release()
+		h.failImportJob(ctx, userID, jobID, msg)
+	}
 	defer func() {
 		if err := os.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
 			h.logger.Warn("chat import: failed to remove temp file", zap.String("path", tmpPath), zap.Error(err))
@@ -171,6 +196,10 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	metrics := telemetry.Global()
+	waitStart := time.Now()
+	freeSlot, slotErr := h.imports.acquire(ctx)
+	metrics.RecordDuration(ctx, telemetry.JobQueueWait, time.Since(waitStart), telemetry.AttrJobType.String(JobTypeChatImport))
+	// Also tracked when the wait timed out, so the give-up is counted.
 	finishJob := metrics.TrackJob(ctx, JobTypeChatImport)
 	// Every early return below is a failure. finishJob is deferred before the recover below so it
 	// runs after it and sees a panic outcome.
@@ -183,9 +212,16 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 				zap.String("job_id", jobID.String()),
 				zap.Any("panic", v),
 				zap.ByteString("stack", debug.Stack()))
-			h.failImportJob(ctx, userID, jobID, "Import failed unexpectedly")
+			fail(ctx, "Import failed unexpectedly")
 		}
 	}()
+	if slotErr != nil {
+		outcome = telemetry.JobOutcomeFromError(slotErr)
+		h.logger.Warn("chat import: gave up waiting for an import slot", zap.String("job_id", jobID.String()), zap.Error(slotErr))
+		fail(ctx, "Import timed out waiting for other imports to finish; please try again")
+		return
+	}
+	defer freeSlot()
 
 	if _, err := h.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusProcessing, ""); err != nil {
 		h.logger.Error("chat import: failed to mark job processing", zap.String("job_id", jobID.String()), zap.Error(err))
@@ -193,7 +229,7 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 
 	f, err := os.Open(tmpPath)
 	if err != nil {
-		h.failImportJob(ctx, userID, jobID, "Failed to read staged import")
+		fail(ctx, "Failed to read staged import")
 		return
 	}
 	defer f.Close()
@@ -219,7 +255,7 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 		outcome = telemetry.JobOutcomeFromError(err)
 		h.logger.Error("chat import: parse failed",
 			zap.String("job_id", jobID.String()), zap.String("format", format), zap.Error(err))
-		h.failImportJob(ctx, userID, jobID, importFailureMessage(err, "Failed to parse conversations.json"))
+		fail(ctx, importFailureMessage(err, "Failed to parse conversations.json"))
 		return
 	}
 
@@ -247,7 +283,7 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 		// result may be partial (e.g. context cancellation); record what we have, then fail.
 		h.logger.Error("chat import: datastore error",
 			zap.String("job_id", jobID.String()), zap.Error(err))
-		h.failImportJob(ctx, userID, jobID, importFailureMessage(err, "Failed to import some conversations"))
+		fail(ctx, importFailureMessage(err, "Failed to import some conversations"))
 		return
 	}
 
@@ -276,7 +312,7 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 			zap.String("job_id", jobID.String()),
 			zap.Int("total", total),
 			zap.Int("total_errors", totalErrors))
-		h.failImportJob(ctx, userID, jobID, "Failed to import any conversations")
+		fail(ctx, "Failed to import any conversations")
 		return
 	}
 
@@ -285,6 +321,7 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 		Phase: "complete", Source: format, Total: total,
 		Imported: result.Imported, Skipped: result.Skipped, ImportedIDs: result.ImportedIDs,
 	})
+	release()
 	if _, err := h.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
 		h.logger.Error("chat import: failed to mark job complete", zap.String("job_id", jobID.String()), zap.Error(err))
 	}

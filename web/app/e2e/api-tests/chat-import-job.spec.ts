@@ -76,20 +76,23 @@ test.describe('chat import job', () => {
   test('two uploads of the same export race without duplicating threads', async ({ apiClient }) => {
     const archive = buildChatgptExport(5, 'e2e-race');
 
-    // Deliberately not awaited in sequence: the second upload is issued while
-    // the first is still running, so the dedup `Exist` check can miss and the
-    // unique index becomes the only thing standing between the user and ten
-    // copies of five threads.
-    const [jobA, jobB] = await Promise.all([importChats(apiClient, archive.file), importChats(apiClient, archive.file)]);
+    // Deliberately not awaited in sequence. An account runs one import at a
+    // time, so the later upload is refused while the earlier one is uploading
+    // or running. It is accepted only if the earlier one has already finished,
+    // and then it must skip every conversation.
+    const uploads = await Promise.all([importChatsRaw(apiClient, archive.file), importChatsRaw(apiClient, archive.file)]);
+    const statuses = uploads.map(upload => upload.status).sort();
+    expect([
+      [202, 409],
+      [202, 202],
+    ]).toContainEqual(statuses);
 
-    const terminal = await Promise.all([
-      waitForJobTerminal(apiClient, jobA.id!, IMPORT_TERMINAL_TIMEOUT_MS),
-      waitForJobTerminal(apiClient, jobB.id!, IMPORT_TERMINAL_TIMEOUT_MS),
-    ]);
+    const accepted = uploads.filter(upload => upload.status === 202);
+    const terminal = await Promise.all(accepted.map(upload => waitForJobTerminal(apiClient, upload.job!.id!, IMPORT_TERMINAL_TIMEOUT_MS)));
 
-    // Which job wins is a genuine race, so the status assertion is on the
-    // pair rather than on either one: at least one run must have imported the
-    // conversations, and neither may sit unfinished.
+    // Which upload wins is a genuine race, so this is asserted over whichever
+    // ran: the conversations were imported once between them, and none may sit
+    // unfinished.
     const progress = terminal.map(job => importProgress(job));
     expect(progress.reduce((sum, p) => sum + (p?.imported ?? 0), 0)).toBe(5);
 
