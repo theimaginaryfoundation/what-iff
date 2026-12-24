@@ -119,6 +119,8 @@ The gallery's rename, move, delete, previous and next actions live in the worksp
 **Each format keeps the original package and changes only what the edit touched.**
 A file nobody edited stays byte-identical part by part, or equivalent where a library must rewrite it, and anything kept but not editable is named in a notice.
 Every converter returns its data and a fidelity report: `dropped` for real losses, which make the host confirm before saving, and `warnings` for what is kept or approximated.
+The notice above an office editor lists both, from opening the file and from the last save.
+`docx-lossless.spec.ts` saves small Word files with no edit and requires every element and attribute to come back, so a new kind of content gets a fixture there.
 
 The editor is the viewer: one component per office format, opened read-only in view mode and always on a phone.
 Read-only is enforced twice, because Univer's workbook lock does not hold on a freshly created unit: the editor layer stops keys and double-clicks that would change content, and sets the lock again once the unit is up.
@@ -188,6 +190,11 @@ A read-only document is a disabled snapshot rather than a permission lock, which
 | Table borders | Resolved as Word does: the table style and its `basedOn`, the table's `tblBorders`, first and last row and column formatting where `tblLook` turns it on, then the cell's `tcBorders`. A side with no line is stated as invisible, because Univer draws a default gray line where a cell has no border data, and saves as `nil`. |
 | Soft line breaks | Stay inside their paragraph as an unmarked `\v`, which Univer draws as a line break in a paginated document; column breaks are marked as such. |
 | Content controls | `CustomRangeType.SDT` ranges at run, block, row and cell level, with `w:sdtPr` kept. Typing over a placeholder clears `w:showingPlcHdr`. Univer enforces `w:lock`. |
+| Run formatting | A run keeps its own `w:rPr` (`docxRPr`) when that says more than Univer's text style, such as an East Asian font, right-to-left text or a theme colour. A save replaces only the properties edited since. |
+| Pictures | A picture keeps its own `w:drawing` (`docxDrawing`), with its crop, rotation, shape, outline and click link. A save changes only its size, position and description, and writes a plain picture when the image itself was replaced. |
+| Sections | Each section break keeps its headers, footers, page setup and columns, and the elements of `w:sectPr` go back as they were unless the setup they describe was edited. |
+| Fields | A field within one paragraph is a range over its result. One that spans paragraphs, holds a field in its instruction or has form settings keeps its markup as opaque runs around the result. If an edit removes one end, the save leaves out the other. |
+| Symbols, alignment tabs | One character on screen, with the element it stands for kept on it. |
 | Tracked changes | Insertions stay wrapped and show coloured on screen, with nothing added to the saved formatting. Deletions, moves and property changes ride through as they were. |
 | Footnotes, endnotes | Native Univer notes, in `snapshot.notes`. |
 | Bookmarks, comments | Ranges that move with edits; `comments.xml` is untouched. |
@@ -201,11 +208,13 @@ Selection, drag, resize and rotate use pointer events, and pure deck commands ba
 Saving patches the original package.
 Slides and shapes carry their source identity (the part path and `p:cNvPr@id`), so untouched parts are copied byte for byte, keeping masters, layouts, theme, media, charts, animations, comments, sections and fonts.
 A changed slide has only its changed shapes patched, using the original paragraph and run properties as templates.
+Formatting that is off is written as off where the text would otherwise inherit it, and a link that did not change keeps its element, so jumps between slides survive an edit to their text.
+Tables, charts and groups cannot be duplicated on their own, because the writer has no way to make new ones; duplicating the slide copies them.
 Slides added, copied, removed or reordered update the slide list, relationships, content types and sections.
 `pptxgenjs` writes a deck only when it has no original.
 
 `pptxtojson` lists slides by part number, so the importer orders them by `p:sldIdLst` itself.
-The canvas caches trusted HTML per text body, because a new `SafeHtml` on each check makes Angular set `innerHTML` again, wiping what is being typed.
+The canvas caches trusted HTML per text, because a new `SafeHtml` on each check makes Angular set `innerHTML` again, wiping what is being typed.
 
 ### 11. Notebooks
 
@@ -280,6 +289,8 @@ Python loads from jsDelivr at run time, the kernel's default, rather than self-h
   - Shading and text formatting from table styles are not applied, including banded rows and header-row colours; only their borders are.
   - Tracked changes cannot be accepted or rejected here, new typing is not tracked, and deleted text does not show.
   - Content-control pickers open only in Word, and data-bound controls refresh from the document's data there.
+  - Pictures are shown without their crop, rotation or shape.
+  - Fields and tables of contents show their last result, and update in Word.
   - Backspace directly after an opaque run or a deletion appears to do nothing; ArrowLeft steps past it.
 - **Slides.** Gradient and picture fills, group contents, table geometry, and video and audio are kept but not editable.
 - **Notebooks.** Formats before 4 are refused with a reason.
