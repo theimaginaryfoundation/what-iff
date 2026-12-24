@@ -291,7 +291,7 @@
 
   <!-- ============= Import from ChatGPT / Claude ============= -->
   <section class="rounded-xl border border-(--color-border-default) bg-(--color-surface-card) p-6">
-    <app-chat-import-modal [inline]="true" (imported)="loadActivity()" />
+    <app-chat-import-modal [inline]="true" (imported)="onChatsImported()" />
   </section>
 
   <!-- ============= Recent activity ============= -->

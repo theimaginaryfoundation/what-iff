@@ -1,6 +1,7 @@
+import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { ChatService } from '../../../../../core/services/chat.service';
 import { RightPanelService } from '../../../../../core/services/right-panel.service';
@@ -10,9 +11,10 @@ import { ContextScratchpadTabComponent } from './context-scratchpad-tab.componen
 
 describe('ContextScratchpadTabComponent', () => {
   let fixture: ComponentFixture<ContextScratchpadTabComponent>;
+  let chatService: { getChatContext: Mock; patchChatContext: Mock };
 
   beforeEach(async () => {
-    const chatService = {
+    chatService = {
       getChatContext: vi.fn().mockName('ChatService.getChatContext'),
       patchChatContext: vi.fn().mockName('ChatService.patchChatContext'),
     };
@@ -50,6 +52,7 @@ describe('ContextScratchpadTabComponent', () => {
     fixture = TestBed.createComponent(ContextScratchpadTabComponent);
     fixture.componentRef.setInput('chatId', 'chat-1');
     fixture.componentRef.setInput('canSave', true);
+    fixture.componentRef.setInput('personalityId', 'x');
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -82,5 +85,48 @@ describe('ContextScratchpadTabComponent', () => {
 
     const label = fixture.nativeElement.querySelector('label.label') as HTMLLabelElement | null;
     expect(label?.textContent?.trim()).toBe(`Aurex's Scratchpad`);
+  });
+
+  async function settle(): Promise<void> {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  const textarea = () => fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+  it("shows the other personality's scratchpad when the thread changes personality", async () => {
+    chatService.getChatContext.mockReturnValue(of({ chat_id: 'chat-1', active_scratchpad: 'notes of y', summary: '' }));
+    fixture.componentRef.setInput('personalityId', 'y');
+    await settle();
+
+    expect(textarea().value).toBe('notes of y');
+  });
+
+  it("shows the personality's scratchpad when the thread leaves its sandbox", async () => {
+    fixture.componentRef.setInput('sandboxed', true);
+    await settle();
+    chatService.getChatContext.mockReturnValue(of({ chat_id: 'chat-1', active_scratchpad: 'shared notes', summary: '' }));
+    fixture.componentRef.setInput('sandboxed', false);
+    await settle();
+
+    expect(textarea().value).toBe('shared notes');
+  });
+
+  it('cannot be edited after a failed load, and offers to try again', async () => {
+    chatService.getChatContext.mockReturnValue(throwError(() => new Error('offline')));
+    fixture.componentRef.setInput('chatId', 'chat-2');
+    await settle();
+
+    expect(textarea().disabled).toBe(true);
+    expect(textarea().value).toBe('');
+    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
+    expect(buttons.some(button => button.textContent?.includes('Save now'))).toBe(false);
+
+    chatService.getChatContext.mockReturnValue(of({ chat_id: 'chat-2', active_scratchpad: 'note 2', summary: '' }));
+    buttons.find(button => button.textContent?.includes('Try again'))!.click();
+    await settle();
+    expect(textarea().disabled).toBe(false);
+    expect(textarea().value).toBe('note 2');
   });
 });

@@ -12185,6 +12185,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The chat no longer uses the scratchpad the text was edited from (it changed personality or left its sandbox). Nothing was saved; read the context again. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         trace?: never;
@@ -19150,12 +19159,32 @@ export interface components {
         ChatContext: {
             /** Format: uuid */
             chat_id: string;
+            /**
+             * Format: uuid
+             * @description The personality whose scratchpad this is. Absent when the chat has no personality.
+             */
+            personality_id?: string;
+            /**
+             * @description `sandbox` when `active_scratchpad` is the sandboxed thread's own; `account` when it is the personality's.
+             * @enum {string}
+             */
+            context_scope: "account" | "sandbox";
             /** @description Latest scratchpad tied to the active personality. */
             active_scratchpad: string;
             /** @description Latest checkpoint summary for the chat. */
             summary: string;
         };
         PatchChatContextRequest: {
+            /**
+             * Format: uuid
+             * @description The `personality_id` the edited text was read with. When sent, the save is refused (409) if the chat has since moved to another personality.
+             */
+            personality_id?: string;
+            /**
+             * @description The `context_scope` the edited text was read with. When sent, the save is refused (409) if the chat has since left its sandbox.
+             * @enum {string}
+             */
+            context_scope?: "account" | "sandbox";
             /** @description Scratchpad text to persist for the active personality. */
             active_scratchpad: string;
         };

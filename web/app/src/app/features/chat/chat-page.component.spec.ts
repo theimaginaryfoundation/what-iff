@@ -19,6 +19,7 @@ import { PersonalityChange, PersonalityService } from '../../core/services/perso
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { makeTestPersonality } from '../../core/models/personality.test-fixtures';
 import { Chat } from '../../core/models/chat.model';
+import { Ritual } from '../../core/models/ritual.model';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
@@ -614,6 +615,31 @@ describe('ChatPageComponent', () => {
       }),
     );
     expect(fixture.componentInstance.pendingAttachments()).toEqual([]);
+  });
+
+  it('keeps attached files and skills with the thread they were added in', async () => {
+    chatService.getChat.mockImplementation((id: string) => of({ ...chat, id }));
+    fixture.detectChanges();
+    const page = fixture.componentInstance;
+    const slow = new Subject<FileAttachment>();
+    fileAttachmentService.uploadChatFileAttachment.mockReturnValueOnce(slow);
+    page.onFilesSelected([new File(['a'], 'a.txt', { type: 'text/plain' })]);
+    page.onPendingRitualsChange([{ id: 'skill-1', name: 'Recap' } as Ritual]);
+
+    params$.next(convertToParamMap({ id: 'chat-2' }));
+    fixture.detectChanges();
+    expect(page.pendingAttachments()).toEqual([]);
+    expect(page.pendingRituals()).toEqual([]);
+    // Uploads for the first thread that finish while the second is open: from the composer and the Files tab.
+    slow.next(fileAttachment({ id: 'from-composer' }));
+    TestBed.inject(ContextPanelService).requestComposerAttachment(fileAttachment({ id: 'from-files-tab' }), 'chat-1');
+    fixture.detectChanges();
+    expect(page.pendingAttachments()).toEqual([]);
+
+    params$.next(convertToParamMap({ id: 'chat-1' }));
+    fixture.detectChanges();
+    expect(page.pendingAttachments().map(item => item.attachment?.id)).toEqual(['from-composer', 'from-files-tab']);
+    expect(page.pendingRituals().map(ritual => ritual.id)).toEqual(['skill-1']);
   });
 
   it('keeps files attached while a send was in flight for the next message', async () => {

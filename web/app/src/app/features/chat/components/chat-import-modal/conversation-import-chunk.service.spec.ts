@@ -89,6 +89,37 @@ describe('ConversationImportChunkService', () => {
     }
   });
 
+  it.each([
+    ['array', (conversations: unknown[]) => conversations],
+    ['object-wrapped', (conversations: unknown[]) => ({ conversations })],
+  ])('fills a chunk to exactly the cap in the %s shape, counting bytes rather than characters', async (_name, wrap) => {
+    const conversations = [
+      { id: 'a', text: 'é"\n' },
+      { id: 'b', text: '日本' },
+      { id: 'c', text: '🙂' },
+    ];
+    const firstTwo = JSON.stringify(wrap(conversations.slice(0, 2)));
+    const cap = new TextEncoder().encode(firstTwo).length;
+    const blob = new Blob([JSON.stringify(wrap(conversations))]);
+    const texts = async (maxChunkBytes: number) =>
+      Promise.all((await service.splitExport(blob, { maxChunkBytes })).chunks.map(chunk => chunk.text()));
+
+    expect(await texts(cap)).toEqual([firstTwo, JSON.stringify(wrap([conversations[2]]))]);
+    expect(await texts(cap - 1)).toEqual([JSON.stringify(wrap([conversations[0]])), JSON.stringify(wrap(conversations.slice(1)))]);
+  });
+
+  it('serializes each conversation once, however many share a chunk', async () => {
+    const conversations = Array.from({ length: 50 }, (_, i) => ({ id: `c${i}` }));
+    const blob = new Blob([JSON.stringify(conversations)]);
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      await service.splitExport(blob, { maxChunkBytes: blob.size - 1 });
+      expect(stringify).toHaveBeenCalledTimes(50);
+    } finally {
+      stringify.mockRestore();
+    }
+  });
+
   it('rejects a single conversation larger than the chunk cap', async () => {
     const huge = 'z'.repeat(TEST_CHUNK_BYTES + 64);
     const blob = new Blob([JSON.stringify([{ id: 'only', body: huge }])], { type: 'application/json' });

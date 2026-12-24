@@ -64,7 +64,7 @@ While loading, when empty, or after an error, it shows a message instead of the 
 
 - Header cells: an `<ng-container ngProjectAs="[uiTableHead]">` of `<th scope="col">`.
 - Rows: the default slot. Each row is a row component with `:host { display: contents }` that renders its own `<tr>`, and whose **first cell is its selection `ui-checkbox`** (see `thread-row.component.ts` and `gallery-list-row.component.html`). Rows that cannot be selected, such as gallery folders, leave that cell empty.
-- Inputs: `selectAllState` (`'none' | 'some' | 'all'`), `selectAllLabel` (required; the checkbox's accessible name, e.g. "Select all threads"), `selectAllTooltip`, `message` and `messageTone` (`'muted' | 'error'`; `error` makes the message an alert), `bodyLabel`, and `bodyRole` (`listbox` when rows are options, as in the Thread Manager).
+- Inputs: `selectAllState` (`'none' | 'some' | 'all'`), `selectAllLabel` (required; the checkbox's accessible name, e.g. "Select all threads"), `selectAllTooltip`, `message` and `messageTone` (`'muted' | 'error'`; `error` makes the message an alert), `keepHeader` (keeps the header row above the message; set it when a filter in the header would otherwise disappear with the rows it filtered out), `bodyLabel`, and `bodyRole` (`listbox` when rows are options, as in the Thread Manager).
 - Output: `(selectAllChange)`, with no payload. You decide what select-all means.
 - A wide table can set `--ui-data-table-min-width` on the host (the Thread Manager uses `52rem`) so columns do not get squeezed on desktop.
 
