@@ -20114,7 +20114,9 @@ export interface components {
             response_id?: string;
             /** @description IANA timezone name from the caller. */
             client_timezone?: string;
+            /** @description Ignored in background mode, which saves no message to attach them to. */
             attachments?: components["schemas"]["FileAttachment"][];
+            /** @description Skills for the reply, in user and background modes. Only their ids are read. */
             rituals?: components["schemas"]["Ritual"][];
         };
         WebhookChatMessageResponse: {

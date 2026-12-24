@@ -29,20 +29,22 @@ type ephemeralPromptOptions struct {
 // HandleAgentJobPromptAsync creates a background job and processes the prompt asynchronously.
 // It returns once the handoff to background processing succeeds. This is a webhook's background
 // message: it counts towards the user's agent-job run limit but is never held back by it (ADR 0x064).
-func (a *Agent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error) {
-	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ephemeralPromptOptions{countsAsJobRun: true})
+// ritualIDs are the skills sent with the message, applied as in HandleAgentJobPrompt. A chat the
+// user doesn't have is datastore.ErrChatNotFound.
+func (a *Agent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, ritualIDs []uuid.UUID) (*models.ChatMessageResponse, error) {
+	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ritualIDs, ephemeralPromptOptions{countsAsJobRun: true})
 }
 
 // HandleWelcomeMessagePromptAsync enqueues onboarding welcome generation without
 // charging quota or recording usage events for the auto-generated turn.
 func (a *Agent) HandleWelcomeMessagePromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error) {
-	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ephemeralPromptOptions{
+	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, nil, ephemeralPromptOptions{
 		skipQuotaCheck:     true,
 		skipUsageRecording: true,
 	})
 }
 
-func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, opts ephemeralPromptOptions) (*models.ChatMessageResponse, error) {
+func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, ritualIDs []uuid.UUID, opts ephemeralPromptOptions) (*models.ChatMessageResponse, error) {
 	// IMPORTANT: detach from request cancellation before enqueue + background execution.
 	// We only copy required values (user ID, timezone, plan) into a fresh Background context.
 	detachedCtx, ok := middleware.CopyUserToIDContext(ctx, context.Background())
@@ -60,6 +62,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 
 	if prompt == "" {
 		return nil, fmt.Errorf("prompt is required")
+	}
+
+	// The caller only hears about the job, so a chat that isn't there is refused before there is one.
+	if _, err := a.ds.GetChat(detachedCtx, userID, chatID); err != nil {
+		return nil, fmt.Errorf("failed to get chat: %w", err)
 	}
 
 	backgroundJob, err := a.ds.CreateJob(detachedCtx, userID, models.Job{
@@ -131,7 +138,7 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			prompt,
 			modelOverrideID,
 			personalityOverrideID,
-			nil,
+			ritualIDs,
 			backgroundJob,
 			models.ActionTypeJobRun,
 			telemetry.CallPathAgentJob,

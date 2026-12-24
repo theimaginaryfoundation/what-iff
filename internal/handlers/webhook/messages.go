@@ -126,7 +126,13 @@ func (h *Handler) handleWebhookAssistantMode(w http.ResponseWriter, ctx context.
 }
 
 func (h *Handler) handleWebhookBackgroundMode(w http.ResponseWriter, ctx context.Context, req models.WebhookChatMessageRequest, chatID uuid.UUID) {
-	response, err := h.agent.HandleAgentJobPromptAsync(ctx, chatID, req.Message, req.ModelID, nil)
+	var ritualIDs []uuid.UUID
+	for _, ritual := range req.Rituals {
+		if ritual != nil {
+			ritualIDs = append(ritualIDs, ritual.ID)
+		}
+	}
+	response, err := h.agent.HandleAgentJobPromptAsync(ctx, chatID, req.Message, req.ModelID, nil, ritualIDs)
 	if err != nil {
 		if errors.Is(err, datastore.ErrChatNotFound) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)

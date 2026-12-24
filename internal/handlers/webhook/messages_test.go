@@ -58,6 +58,7 @@ func (m *mockProvider) CreateChatMessage(ctx context.Context, userID uuid.UUID, 
 type mockAgent struct {
 	handleUserMessageFn     func(ctx context.Context, request models.ChatMessage) (*models.ChatMessageResponse, error)
 	handleBackgroundAsyncFn func(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error)
+	lastBackgroundSkills    []uuid.UUID
 	lastUserMessageInput    *models.ChatMessage
 	lastBackgroundPrompt    string
 	lastBackgroundChatID    uuid.UUID
@@ -76,7 +77,8 @@ func (m *mockAgent) HandleAgentJobPrompt(ctx context.Context, chatID uuid.UUID, 
 	return nil, errors.New("not implemented")
 }
 
-func (m *mockAgent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error) {
+func (m *mockAgent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, ritualIDs []uuid.UUID) (*models.ChatMessageResponse, error) {
+	m.lastBackgroundSkills = ritualIDs
 	m.lastBackgroundPrompt = prompt
 	m.lastBackgroundChatID = chatID
 	if m.handleBackgroundAsyncFn != nil {
@@ -200,9 +202,11 @@ func TestSendChatMessage_BackgroundMode(t *testing.T) {
 			}
 			h := NewHandler(&mockProvider{}, agent, zap.NewNop())
 
+			skillID := uuid.New()
 			body := map[string]any{
 				"mode":    "background",
 				"message": "run now",
+				"rituals": []map[string]any{{"id": skillID}},
 			}
 			if tt.modelID != nil {
 				body["model_id"] = tt.modelID
@@ -213,6 +217,7 @@ func TestSendChatMessage_BackgroundMode(t *testing.T) {
 
 			h.SendChatMessage(rec, req)
 			require.Equal(t, http.StatusAccepted, rec.Code)
+			require.Equal(t, []uuid.UUID{skillID}, agent.lastBackgroundSkills)
 		})
 	}
 }

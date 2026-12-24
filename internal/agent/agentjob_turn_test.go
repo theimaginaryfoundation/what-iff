@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	entgo "entgo.io/ent"
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/hook"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -186,4 +188,35 @@ func TestAgentJobRunFinishesWhenCancelledAfterItsReply(t *testing.T) {
 	chat, err := f.ds.GetChat(f.ctx, f.userID, f.chatID)
 	require.NoError(t, err)
 	require.NotNil(t, chat.ResponseID)
+}
+
+// A background message to a chat the user doesn't have is refused before a job is made for it.
+func TestHandleAgentJobPromptAsync_ChatNotFound(t *testing.T) {
+	f := newJobTurnFixture(t)
+	someoneElse := f.client.User.Create().SetUsername("other").SetEmail("other@example.com").SetPasswordHash("hash").SaveX(f.ctx)
+	theirs := f.client.Chat.Create().SetName("theirs").SetOwnerID(someoneElse.ID).SaveX(f.ctx)
+	for name, chatID := range map[string]uuid.UUID{"missing": uuid.New(), "someone else's": theirs.ID} {
+		_, err := f.a.HandleAgentJobPromptAsync(f.ctx, chatID, "summarise the alerts", nil, nil, nil)
+		require.ErrorIs(t, err, datastore.ErrChatNotFound, name)
+	}
+	require.Zero(t, f.client.Job.Query().CountX(f.ctx))
+}
+
+// The skills sent with a background message are applied to its reply.
+func TestHandleAgentJobPromptAsync_AppliesItsSkills(t *testing.T) {
+	f := newJobTurnFixture(t)
+	skill := createTestSkill(t, f.ds, f.userID, models.Ritual{Name: "Alert digest", Content: "Group the alerts by service."})
+
+	resp, err := f.a.HandleAgentJobPromptAsync(f.ctx, f.chatID, "summarise the alerts", nil, nil, []uuid.UUID{skill.ID})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		job, err := f.ds.GetJob(f.ctx, f.userID, resp.ID)
+		return err == nil && job.Status == models.JobStatusComplete
+	}, 10*time.Second, 20*time.Millisecond)
+
+	var kinds []string
+	for _, segment := range f.client.ChatMessage.Query().OnlyX(f.ctx).ContextBreakdown.Segments {
+		kinds = append(kinds, segment.Kind)
+	}
+	require.Contains(t, kinds, string(provider.SegmentKindSkills))
 }

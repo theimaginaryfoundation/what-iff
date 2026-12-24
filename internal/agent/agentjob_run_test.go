@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
@@ -18,7 +19,7 @@ import (
 func TestHandleAgentJobPromptAsync_NoUserIDInContextReturnsError(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop()}
-	resp, err := a.HandleAgentJobPromptAsync(context.Background(), uuid.New(), "hi", nil, nil)
+	resp, err := a.HandleAgentJobPromptAsync(context.Background(), uuid.New(), "hi", nil, nil, nil)
 	require.Nil(t, resp)
 	require.ErrorContains(t, err, "user ID not found in context")
 }
@@ -35,35 +36,21 @@ func TestHandleAgentJobPromptAsync_EmptyPromptReturnsError(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop()}
 	ctx := context.WithValue(context.Background(), middleware.UserIDKey, uuid.New())
-	resp, err := a.HandleAgentJobPromptAsync(ctx, uuid.New(), "", nil, nil)
+	resp, err := a.HandleAgentJobPromptAsync(ctx, uuid.New(), "", nil, nil, nil)
 	require.Nil(t, resp)
 	require.ErrorContains(t, err, "prompt is required")
 }
 
 func TestHandleAgentJobPromptAsync_CreateJobErrorIsWrapped(t *testing.T) {
-	t.Parallel()
-	ds, mock, cleanup := newTestDatastore(t)
-	defer cleanup()
-
-	mock.ExpectBegin()
-	mock.ExpectExec("INSERT INTO .*jobs.*").WillReturnError(errCoverageTestSentinel)
-	mock.ExpectRollback()
-
-	a := newTestAgent(ds)
-	ctx := context.WithValue(context.Background(), middleware.UserIDKey, uuid.New())
-	resp, err := a.HandleAgentJobPromptAsync(ctx, uuid.New(), "hi", nil, nil)
+	a, _, client, userID, chat := newSkillsAgentFixture(t)
+	client.Job.Use(func(ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(context.Context, ent.Mutation) (ent.Value, error) { return nil, errCoverageTestSentinel })
+	})
+	ctx := context.WithValue(context.Background(), middleware.UserIDKey, userID)
+	resp, err := a.HandleAgentJobPromptAsync(ctx, chat.ID, "hi", nil, nil, nil)
 	require.Nil(t, resp)
 	require.ErrorContains(t, err, "failed to create background job")
-	require.NoError(t, mock.ExpectationsWereMet())
 }
-
-// Note: the success path (CreateJob succeeding, background goroutine running) is not
-// covered here. datastore.CreateJob's post-insert re-query loads the owner edge via
-// WithOwner(), and toJobModel dereferences it unconditionally — reproducing that with
-// go-sqlmock means faking a join across jobs and users tables, which is exactly the kind
-// of fragile, schema-shaped mock the coverage-push guidance says to skip. The datastore
-// package's own job_test.go covers CreateJob's happy path against a real in-memory
-// schema; that's the right place for it, not here via a second mock stack.
 
 // --- HandleAgentJobPrompt / HandleEphemeralPromptSync / handleEphemeralPrompt ---
 

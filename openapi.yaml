@@ -15625,10 +15625,12 @@ components:
           description: IANA timezone name from the caller.
         attachments:
           type: array
+          description: Ignored in background mode, which saves no message to attach them to.
           items:
             $ref: '#/components/schemas/FileAttachment'
         rituals:
           type: array
+          description: Skills for the reply, in user and background modes. Only their ids are read.
           items:
             $ref: '#/components/schemas/Ritual'
       required:
