@@ -22,6 +22,12 @@ describe('chat upload allowlist', () => {
     expect(isMimeOrExtensionAllowedForChatUpload(new File(['x'], 'flow', { type: 'text/vnd.mermaid' }))).toBe(true);
   });
 
+  it('accepts data files and web project sources, as the API does', () => {
+    for (const name of ['rows.jsonl', 'rows.tsv', 'app.yaml', 'app.yml', 'App.jsx', 'App.tsx', 'a.mjs', 'a.mts', 'a.scss', 'a.sass']) {
+      expect(isMimeOrExtensionAllowedForChatUpload(new File(['x'], name, { type: '' })), name).toBe(true);
+    }
+  });
+
   it('still refuses types the API does not take', () => {
     expect(isMimeOrExtensionAllowedForChatUpload(new File(['x'], 'drawing.svg', { type: 'image/svg+xml' }))).toBe(false);
     expect(isExtensionAllowedForChatUpload('photo.heic')).toBe(false);
