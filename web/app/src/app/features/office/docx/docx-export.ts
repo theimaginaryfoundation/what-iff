@@ -929,10 +929,10 @@ class DocxWriter {
         const covered = cell && (cell.rowSpan === 0 || cell.columnSpan === 0);
         const owner = continues.get(`${rowIndex}:${cellIndex}`);
         if (!covered || owner) {
-          const shown = owner ?? cell;
+          const merged = !!cell?.rowSpan && cell.rowSpan > 1;
+          const shown = owner || merged ? { ...(owner ?? cell), ...cell?.docxMergedBorders } : cell;
           const span = shown?.columnSpan ?? 1;
           const width = widths.slice(cellIndex, cellIndex + span).reduce((a, b) => a + b, 0);
-          const merged = !!cell?.rowSpan && cell.rowSpan > 1;
           if (cell && merged) for (let r = 1; r < cell.rowSpan!; r++) continues.set(`${rowIndex + r}:${cellIndex}`, cell);
           cells.push({
             start: cellStart - 1,
@@ -1235,7 +1235,7 @@ function cellBorderXml(name: string, b: DocTableCellBorder | undefined): string 
   // saved file looks the same in Word, where an unset side has none.
   if (!b) return `<w:${name} w:val="single" w:sz="4" w:space="0" w:color="C7C9CC"/>`;
   if (isNoBorder(b)) return `<w:${name} w:val="nil"/>`;
-  const val = b.dashStyle === 2 ? 'dotted' : b.dashStyle === 3 ? 'dashed' : 'single';
+  const val = escapeXml(b.docxVal ?? '') || (b.dashStyle === 2 ? 'dotted' : b.dashStyle === 3 ? 'dashed' : 'single');
   return `<w:${name} w:val="${val}" w:sz="${pxToEighths(b.width?.v ?? 0.5)}" w:space="0" w:color="${colorHex(b.color.rgb) ?? 'auto'}"/>`;
 }
 

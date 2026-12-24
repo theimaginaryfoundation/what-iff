@@ -373,6 +373,46 @@ describe('tables in a saved Word file', () => {
   });
 });
 
+describe('lines around merged cells in a saved Word file', () => {
+  const line = (side: string, val = 'single') => `<w:${side} w:val="${val}" w:sz="12" w:space="0" w:color="FF0000"/>`;
+  const RULED = (rows: string[]) =>
+    TABLE(rows).replace('</w:tblPr>', `<w:tblBorders>${line('top')}${line('bottom')}</w:tblBorders></w:tblPr>`);
+  const column = (own: string[]) =>
+    own.map(
+      (tcPr, i) => TC(i ? '' : 'A', `<w:vMerge${i ? '' : ' w:val="restart"'}/>${tcPr}`) + TC(`B${i}`, '', 2000) + TC(`C${i}`, '', 3000),
+    );
+  const linesOf = (root: Element, side: string) =>
+    within(root, 'w:tr').map(tr => within(tr, 'w:tc').map(tc => within(tc, `w:${side}`)[0].getAttribute('w:val')));
+
+  it('keep the bottom rule of the table under a cell merged down to it', async () => {
+    const { after, document } = await save(RULED(column(['', '', ''])));
+    expect(linesOf(await after, 'bottom')).toEqual([
+      ['nil', 'nil', 'nil'],
+      ['nil', 'nil', 'nil'],
+      ['single', 'single', 'single'],
+    ]);
+    // Univer draws the line of the first cell of the merge.
+    expect(Object.values(document.tableSource!)[0].tableRows[0].tableCells[0].borderBottom?.color.rgb).toBe('#FF0000');
+  });
+
+  it('keep the lines each merged cell has of its own', async () => {
+    const own = (inner: string) => `<w:tcBorders>${inner}</w:tcBorders>`;
+    const { after } = await save(
+      RULED(column([own(line('bottom', 'dotted')), own(line('right', 'dashed')), own(line('bottom', 'double'))])),
+    );
+    const first = (rows: (string | null)[][]) => rows.map(row => row[0]);
+    expect(first(linesOf(await after, 'bottom'))).toEqual(['dotted', 'nil', 'double']);
+    expect(first(linesOf(await after, 'right'))).toEqual(['nil', 'dashed', 'nil']);
+  });
+
+  it('keep the line shown when only the first row of the merge is left', async () => {
+    const { after } = await save(RULED(column(['', ''])), {
+      edit: doc => (Object.values(doc.tableSource!)[0].tableRows[0].tableCells[0].rowSpan = 1),
+    });
+    expect(linesOf(await after, 'bottom')[0]).toEqual(['single', 'nil', 'nil']);
+  });
+});
+
 describe('sections in a saved Word file', () => {
   const section = (refs: string, text: string) => P(`<w:pPr><w:sectPr>${refs}${PAGE}${MARGINS}</w:sectPr></w:pPr>${T(text)}`);
   const header = (id: string) => `<w:headerReference w:type="default" r:id="${id}"/>`;

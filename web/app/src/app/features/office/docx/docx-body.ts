@@ -19,6 +19,7 @@ import {
 import {
   CUSTOM_RANGE,
   DocBody,
+  DocCellBorders,
   DocCustomBlock,
   DocCustomRange,
   DocDrawing,
@@ -37,7 +38,7 @@ import {
   NO_BORDER,
 } from './univer-doc-types';
 import { drawingGeometry, hasHiddenFormatting, keepDrawing } from './docx-drawings';
-import { TableStyles, tableBordersFor } from './docx-table-styles';
+import { CellBorders, TableStyles, tableBordersFor } from './docx-table-styles';
 import {
   BOUND_CONTROLS_NOTICE,
   CONTROLS_NOTICE,
@@ -915,18 +916,25 @@ export class BodyBuilder {
         const span = Math.max(1, num(wval(child(tcPr, NS.w, 'gridSpan'))) ?? 1);
         const vMerge = child(tcPr, NS.w, 'vMerge');
         const vMergeVal = vMerge ? (wval(vMerge) ?? 'continue') : null;
-        if (vMergeVal === 'continue') {
-          const owner = pendingVMerge.get(col);
-          if (owner) owner.rowSpan = (owner.rowSpan ?? 1) + 1;
-          for (let i = 0; i < span && col < columnCount; i++, col++) this.coveredCell(row);
-          continue;
-        }
         const isLastRow = rowIndex === rowsEl.length - 1;
         const isFirstRow = rowIndex === 0;
         const isFirstCol = col === 0;
         const isLastCol = col + span >= columnCount;
+        const lines = cellBorders(tcPr, borders.forCell({ isFirstRow, isLastRow, isFirstCol, isLastCol }));
+        if (vMergeVal === 'continue') {
+          const owner = pendingVMerge.get(col);
+          const first = row.tableCells.length;
+          for (let i = 0; i < span && col < columnCount; i++, col++) this.coveredCell(row);
+          if (owner) {
+            owner.rowSpan = (owner.rowSpan ?? 1) + 1;
+            owner.docxMergedBorders ??= { borderBottom: owner.borderBottom };
+            owner.borderBottom = lines.borderBottom;
+            row.tableCells[first].docxMergedBorders = lines;
+          }
+          continue;
+        }
         const cellStart = this.length;
-        const cell = this.cell(tc, tcPr, span, borders.forCell({ isFirstRow, isLastRow, isFirstCol, isLastCol }), table.cellMargin!);
+        const cell = this.cell(tc, tcPr, span, lines, table.cellMargin!);
         cellSdts.note(tc, tr, cellStart, this.length - 1);
         if (vMergeVal === 'restart') pendingVMerge.set(col, cell);
         else pendingVMerge.delete(col);
@@ -966,28 +974,16 @@ export class BodyBuilder {
     tc: Element,
     tcPr: Element | null,
     span: number,
-    borders: Record<'top' | 'bottom' | 'left' | 'right', DocTableCellBorder | undefined>,
+    borders: DocCellBorders,
     margin: NonNullable<DocTable['cellMargin']>,
   ): DocTableCell {
-    const cell: DocTableCell = { margin: { ...margin } };
+    const cell: DocTableCell = { margin: { ...margin }, ...borders };
     if (span > 1) cell.columnSpan = span;
     const tcW = child(tcPr, NS.w, 'tcW');
     const w = num(attr(tcW, NS.w, 'w'));
     if (attr(tcW, NS.w, 'type') === 'dxa' && w) cell.size = { type: 1, width: { v: twipsToPx(w) } };
     const shd = hexColor(attr(child(tcPr, NS.w, 'shd'), NS.w, 'fill'));
     if (shd) cell.backgroundColor = { rgb: shd };
-    const tcBorders = child(tcPr, NS.w, 'tcBorders');
-    const own = (name: 'top' | 'bottom' | 'left' | 'right') =>
-      tcBorders && child(tcBorders, NS.w, name) ? cellBorder(child(tcBorders, NS.w, name)) : borders[name];
-    const bt = own('top'),
-      bb = own('bottom'),
-      bl = own('left'),
-      br = own('right');
-    // Every side is stated: a side with no border data would draw Univer's default gray line.
-    cell.borderTop = bt ?? NO_BORDER;
-    cell.borderBottom = bb ?? NO_BORDER;
-    cell.borderLeft = bl ?? NO_BORDER;
-    cell.borderRight = br ?? NO_BORDER;
     const tcMar = child(tcPr, NS.w, 'tcMar');
     if (tcMar) {
       const m = (name: string, fallback: { v: number }) => {
@@ -1176,6 +1172,14 @@ function coveredCellOf(margin: DocTable['cellMargin'] | undefined): DocTableCell
   return { margin: margin ? { ...margin } : { start: { v: 7.2 }, end: { v: 7.2 }, top: { v: 0 }, bottom: { v: 0 } } };
 }
 
+/** A cell's lines: its own, else those its place in the table gives it. */
+function cellBorders(tcPr: Element | null, inherited: CellBorders): DocCellBorders {
+  const tcBorders = child(tcPr, NS.w, 'tcBorders');
+  // Every side is stated: a side with no border data would draw Univer's default gray line.
+  const side = (name: keyof CellBorders) => cellBorder(child(tcBorders, NS.w, name)) ?? inherited[name] ?? NO_BORDER;
+  return { borderTop: side('top'), borderBottom: side('bottom'), borderLeft: side('left'), borderRight: side('right') };
+}
+
 const BORDER_DASH: Record<string, number> = { dotted: 2, dashed: 3, dashSmallGap: 3, dotDash: 3, dotDotDash: 3 };
 
 export function cellBorder(el: Element | null): DocTableCellBorder | undefined {
@@ -1186,6 +1190,7 @@ export function cellBorder(el: Element | null): DocTableCellBorder | undefined {
     color: { rgb: hexColor(attr(el, NS.w, 'color')) ?? '#000000' },
     width: { v: eighthsToPx(num(attr(el, NS.w, 'sz')) ?? 4) },
     dashStyle: BORDER_DASH[val] ?? 1,
+    ...(['single', 'dotted', 'dashed'].includes(val) ? {} : { docxVal: val }),
   };
 }
 

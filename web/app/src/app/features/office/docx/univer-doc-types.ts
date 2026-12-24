@@ -250,6 +250,8 @@ export interface DocTableCellBorder {
   width?: NumberUnit;
   /** DashStyleType: 1 solid, 2 dot, 3 dash. */
   dashStyle?: number;
+  /** Word's own kind of line where Univer draws a simpler one, such as `double`. */
+  docxVal?: string;
 }
 
 export interface DocTableCellMargin {
@@ -258,6 +260,8 @@ export interface DocTableCellMargin {
   top: NumberUnit;
   bottom: NumberUnit;
 }
+
+export type DocCellBorders = Pick<DocTableCell, 'borderTop' | 'borderBottom' | 'borderLeft' | 'borderRight'>;
 
 export interface DocTableCell {
   margin?: DocTableCellMargin;
@@ -273,6 +277,11 @@ export interface DocTableCell {
   vAlign?: number;
   /** Cell properties the model does not carry, as XML. */
   docxTcPr?: string;
+  /**
+   * The lines Word has on each cell of a vertical merge, which it draws row by row: the bottom line
+   * is the last cell's. Univer draws the first cell's, so that one shows the last one's bottom line.
+   */
+  docxMergedBorders?: DocCellBorders;
 }
 
 export interface DocTableRow {
