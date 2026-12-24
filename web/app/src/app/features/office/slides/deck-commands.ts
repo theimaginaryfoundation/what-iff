@@ -82,6 +82,11 @@ export function removeElement(deck: Deck, slideId: string, elementId: string): D
   return updateSlide(deck, slideId, s => ({ ...s, elements: s.elements.filter(el => el.id !== elementId) }));
 }
 
+/** Whether a copy can be saved: the writer makes new shapes, lines and pictures, not tables, charts or groups. */
+export function canDuplicate(element: SlideElement | null): boolean {
+  return element?.kind === 'shape' || element?.kind === 'line' || element?.kind === 'image';
+}
+
 export function duplicateElement(deck: Deck, slideId: string, elementId: string): { deck: Deck; element: SlideElement | null } {
   const slide = deck.slides.find(s => s.id === slideId);
   const source = slide?.elements.find(el => el.id === elementId);

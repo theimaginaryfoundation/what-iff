@@ -6,6 +6,7 @@ import {
   addElement,
   addSlide,
   deleteSlide,
+  duplicateElement,
   duplicateSlide,
   moveSlide,
   newImage,
@@ -358,6 +359,13 @@ describe('pptx patch export', () => {
     const pictures = s1.elements.filter((e): e is ImageElement => e.kind === 'image');
     expect(pictures).toHaveLength(2);
     expect(pictures[1].src).toBe(`data:image/png;base64,${PNG_BASE64}`);
+  });
+
+  it('reports a copied table as lost, so the editor asks before saving', async () => {
+    const { original, deck } = await imported();
+    const table = deck.slides[0].elements.find(e => e.kind === 'table')!;
+    const { report } = await deckToPptx(duplicateElement(deck, deck.slides[0].id, table.id).deck, { original, imported: deck });
+    expect(report.dropped.map(d => d.feature)).toEqual(['Tables made by copying']);
   });
 
   it('deletes, duplicates, adds and reorders slides', async () => {

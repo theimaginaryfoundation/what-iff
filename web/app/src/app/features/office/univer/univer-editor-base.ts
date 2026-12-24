@@ -92,7 +92,10 @@ export abstract class UniverEditorBase<TData, TUnit extends UniverUnit<TData>> i
     const all = [this.report(), this.exportReport()].flatMap(report => (report ? describeLosses(report) : []));
     return [...new Set(all)];
   });
-  readonly warnings = computed<readonly string[]>(() => this.report()?.warnings.map(w => w.feature) ?? []);
+  readonly warnings = computed<readonly string[]>(() => {
+    const all = [this.report(), this.exportReport()].flatMap(report => report?.warnings.map(w => w.feature) ?? []);
+    return [...new Set(all)];
+  });
   readonly noticeDismissed = signal(false);
 
   protected univer: Univer | null = null;

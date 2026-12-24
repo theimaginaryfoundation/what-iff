@@ -7,10 +7,12 @@ import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { CommentPeopleService } from '../comments/comment-people.service';
 import { COMMENT_SAVER, CommentSaver } from '../../file-workspace/editors/file-editor';
 import { CommentsPanelState } from '../comments/comments-panel-state.service';
+import { TableElement } from '../pptx/deck-model';
 import { normalizePackage } from '../pptx/pptx-export';
 import { OoxmlPackage } from '../shared/ooxml';
 import { pptxToDeck } from '../pptx/pptx-import';
 import { PPTX_PARSER, PPTX_WRITER } from '../pptx/pptx-loader';
+import { updateElement } from './deck-commands';
 import { PPTX_MIME, SlidesEditorComponent } from './slides-editor.component';
 
 async function samplePptx(): Promise<Blob> {
@@ -21,6 +23,7 @@ async function samplePptx(): Promise<Blob> {
   s1.addNotes('Notes for one');
   const s2 = pptx.addSlide();
   s2.addText('Title two', { x: 0.5, y: 0.5, w: 9, h: 1, fontSize: 32 });
+  s2.addTable([[{ text: 'Cell' }]], { x: 0.5, y: 2, w: 5, fontSize: 14 });
   const bytes = await normalizePackage(new Uint8Array((await pptx.write({ outputType: 'arraybuffer' })) as ArrayBuffer));
   return new Blob([bytes as BlobPart], { type: PPTX_MIME });
 }
@@ -166,6 +169,33 @@ describe('SlidesEditorComponent', () => {
     const typed = again.deck.slides[0].elements.filter(e => e.kind === 'shape' && e.text?.paragraphs[0]?.runs[0]?.text === 'Typed');
     expect(typed).toHaveLength(1);
     expect(again.deck.slides[0].elements).toHaveLength(back.deck.slides[0].elements.length - 1);
+  });
+
+  it('does not offer to duplicate a table, which a save could not write', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    const duplicates = () => [...el.querySelectorAll('.slides__toolbar button')].filter(b => b.textContent?.trim() === 'Duplicate').length;
+    c.goTo(1);
+    const [title, table] = c.slide().elements;
+    c.onSelect(title.id);
+    fixture.detectChanges();
+    expect(duplicates()).toBe(1);
+    c.onSelect(table.id);
+    fixture.detectChanges();
+    expect(duplicates()).toBe(0);
+    key(el, 'd', { ctrlKey: true });
+    expect(c.slide().elements).toHaveLength(2);
+  });
+
+  it('shows what a save approximated', async () => {
+    await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    c.goTo(1);
+    const table = c.slide().elements.find((e): e is TableElement => e.kind === 'table')!;
+    c.deck.update(deck => updateElement(deck, c.slide().id, table.id, { colWidths: table.colWidths.map(w => w / 2) }));
+    expect(c.warnings()).toEqual([]);
+    await c.content();
+    expect(c.warnings()).toEqual(['Table column widths and row heights are kept as in the original']);
   });
 
   it('asks to save on Ctrl+S only while editable, and keeps shortcuts out of text being typed', async () => {

@@ -709,7 +709,7 @@ function newNode(el: SlideElement, ctx: SlideWriteContext): Element | null {
     case 'table':
     case 'chart':
     case 'group':
-      ctx.warn(`${el.kind === 'table' ? 'Tables' : el.kind === 'chart' ? 'Charts' : 'Groups'} made by copying are not written`);
+      ctx.drop(`${el.kind === 'table' ? 'Tables' : el.kind === 'chart' ? 'Charts' : 'Groups'} made by copying`);
       return null;
   }
 }

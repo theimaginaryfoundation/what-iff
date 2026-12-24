@@ -30,6 +30,7 @@ import {
   Order,
   addElement,
   addSlide,
+  canDuplicate,
   deleteSlide,
   duplicateElement,
   duplicateSlide,
@@ -115,7 +116,10 @@ export class SlidesEditorComponent implements FileEditor {
     const all = [this.report(), this.exportReport()].flatMap(report => (report ? describeLosses(report) : []));
     return [...new Set(all)];
   });
-  readonly warnings = computed<readonly string[]>(() => this.report()?.warnings.map(w => w.feature) ?? []);
+  readonly warnings = computed<readonly string[]>(() => {
+    const all = [this.report(), this.exportReport()].flatMap(report => report?.warnings.map(w => w.feature) ?? []);
+    return [...new Set(all)];
+  });
   readonly noticeDismissed = signal(false);
 
   readonly deck = signal<Deck>(blankDeck('empty', 'Untitled'));
@@ -135,6 +139,7 @@ export class SlidesEditorComponent implements FileEditor {
   readonly fontSizes = FONT_SIZES;
   readonly shapeMenuOpen = signal(false);
 
+  readonly canDuplicate = computed(() => canDuplicate(this.selected()));
   readonly selectedIsText = computed(() => this.selected()?.kind === 'shape');
   readonly selectedBold = computed(() => !!firstRunValue(this.selected(), 'bold'));
   readonly selectedItalic = computed(() => !!firstRunValue(this.selected(), 'italic'));
@@ -565,7 +570,7 @@ export class SlidesEditorComponent implements FileEditor {
 
   duplicateSelected(): void {
     const id = this.selectedId();
-    if (!id) return;
+    if (!id || !this.canDuplicate()) return;
     const { deck, element } = duplicateElement(this.deck(), this.slide().id, id);
     this.commit(deck);
     if (element) this.selectedId.set(element.id);
