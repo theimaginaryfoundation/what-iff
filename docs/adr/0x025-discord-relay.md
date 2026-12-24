@@ -44,18 +44,21 @@ The three relays share what happens then (`relaykit.Stopping`, `relaykit.Recover
 
 - **A stopping server drains** (`plugins.Deps.OnShutdown`), for at most 10 s and beside the HTTP server's own shutdown, before the context its work runs on is cancelled.
   - It takes no new messages, closes its connections and hands the lock over at once.
-  - Posts in progress finish. A post that is given up on (Discord's rate limit outlasts the drain, say) is recorded as failed when Discord certainly has nothing, so that it can be claimed again (§4).
+  - Posts in progress finish. A post that is given up on (Discord's rate limit outlasts the drain, say) is recorded as failed when Discord certainly has nothing, so that it can be claimed again (§4). The relay waits out Discord's rate limits itself for this: discordgo's own wait does not end when the drain does.
   - A running turn has 5 s to end. After that, the person who asked gets a notice under their message asking them to ask again. Whoever's tag was waiting behind it gets the same notice at once.
-- **A new leader looks back 30 minutes** when it starts, for inbound links whose reply has no finished outbound link.
+- **A new leader looks back 30 minutes** when it starts, for inbound links whose reply is neither posted nor claimed for posting, and whose author was not told.
   - If the turn's job saved a reply, it posts it, through the usual claim.
   - If the turn failed, or its job has shown no life for the time after which a turn counts as dead (`datastore.TurnJobStaleAfter`), it gives the notice.
     It looks again until that time has passed once, since a killed server's turn still looks alive at first.
+  - A turn that answers several tags is looked at whole. When some of its authors got the notice and others did not (it was refused, say), the others get it too, even if a reply was saved since: nobody gets both.
   - This covers a server that was killed as well as one that ran out of time.
 - **One notice per person per thread**, however many of their messages went unanswered; a channel's own messages count as one thread.
   None goes to a bot, or to someone whose message was only overheard (§5).
   Taking the inbound link from `received` to `failed` is the claim to give it, so two servers never both do.
+  The notice for a turn that failed by itself (§5) takes all of the turn's links, so a restart soon after is not blamed for it.
 - **A turn is never run again.** Its tools may already have acted, and it would cost the owner twice. Asking again is the person's choice.
 - What is still lost: after a hard kill, tags that were waiting were only in memory, so nobody is told; and a post the kill interrupted stays claimed, because Discord may have it (§4).
+  A post the owner asked for (the composer toggle or the post tool) is lost when its reply finishes after the drain is over, while the HTTP server still shuts down. Its request is dropped, so that no later reply goes out in its place.
   Discord also sends nothing that was written while no server was connected. Reading the channels' history for it would need a stored mark per channel, and would find messages the relay chose to leave alone.
 
 ### 3. Data
