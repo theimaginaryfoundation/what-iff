@@ -2641,8 +2641,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  # Billing & Subscription Endpoints
+  # Billing & Subscription Endpoints. x-hosted-only marks a path the open-source server does not
+  # serve: a deployment that sells plans adds it.
   /billing/config:
+    x-hosted-only: true
     get:
       summary: Get billing configuration
       description: Returns Stripe publishable key and plan configuration for the frontend (public endpoint)
@@ -2662,6 +2664,7 @@ paths:
                 $ref: '#/components/schemas/Error'
 
   /billing/max-spend:
+    x-hosted-only: true
     put:
       summary: Update monthly max spend cap
       description: Sets the user's whole-dollar monthly maximum for automatic credit top-ups (Phase 1 stores only; charging not yet implemented).
@@ -2701,6 +2704,7 @@ paths:
                 $ref: '#/components/schemas/Error'
 
   /billing/quota-status:
+    x-hosted-only: true
     get:
       summary: Get free-trial credit status
       description: >-
@@ -2731,6 +2735,7 @@ paths:
                 $ref: '#/components/schemas/Error'
 
   /billing/usage:
+    x-hosted-only: true
     get:
       summary: Get usage summary for current billing period
       description: Returns credit usage summary, breakdown by action type, and recent usage events for the authenticated user's current billing period.
@@ -2758,6 +2763,7 @@ paths:
                 $ref: '#/components/schemas/Error'
 
   /billing/coupon/validate:
+    x-hosted-only: true
     post:
       summary: Validate a coupon code
       description: Validates a Stripe coupon code and returns coupon details if valid
@@ -4527,6 +4533,101 @@ paths:
               schema:
                 $ref: '#/components/schemas/PersonalityMediaJobConflict'
 
+  /personality/generate/{id}/accept:
+    post:
+      summary: Create a personality from a generated draft
+      description: |
+        Creates the personality the flow generated and marks the flow accepted. The user's first
+        personality becomes their default. Unless the flow's image style is `none`, a job starts
+        that draws the default expressions.
+      tags: [Personality Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Flow ID
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptFlowRequest'
+      responses:
+        '201':
+          description: Personality created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Personality'
+        '400':
+          description: Invalid flow ID or body, or the flow has not been generated yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Flow not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /personality/generate/{id}/portrait:
+    post:
+      summary: Generate a portrait for a generated draft
+      description: Starts a background job that draws a portrait in the flow's image style.
+      tags: [Personality Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Flow ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Portrait job enqueued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalityMediaJobResponse'
+        '400':
+          description: >-
+            Invalid flow ID, the flow has not been generated yet, its image style is `none`, or it
+            already has a reference image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Flow not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Another personality media job is already running
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalityMediaJobConflict'
+
   /personality/generate/{id}/active-job:
     get:
       summary: Get active generation job for flow
@@ -4557,6 +4658,135 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /personality/prompt-defaults:
+    get:
+      summary: Get the default agent prompts
+      description: Returns the built-in prompts a personality uses when it does not set its own.
+      tags: [Personality Management]
+      responses:
+        '200':
+          description: The default prompts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptDefaults'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /personality/active-media-job:
+    get:
+      summary: Get the running personality media job
+      description: Returns the user's running expression, portrait or personality generation job, if there is one.
+      tags: [Personality Management]
+      responses:
+        '200':
+          description: The running job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivePersonalityMediaJob'
+        '204':
+          description: No job is running
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /personality/{id}/prompt-changes:
+    get:
+      summary: List a personality's system prompt changes
+      description: Lists every change to the personality's system prompt, newest first.
+      tags: [Personality Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Personality ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The changes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PersonalityPromptChange'
+        '400':
+          description: Invalid personality ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Personality not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /personality/{id}/prompt-changes/{change_id}/revert:
+    post:
+      summary: Undo a system prompt change
+      description: |
+        Sets the personality's system prompt back to the one the change replaced. This is recorded
+        as a change of its own, so it can be undone too.
+      tags: [Personality Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Personality ID
+          schema:
+            type: string
+            format: uuid
+        - name: change_id
+          in: path
+          required: true
+          description: Prompt change ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The change that restored the prompt, or the given change when the prompt was already the old one
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalityPromptChange'
+        '400':
+          description: Invalid personality or prompt change ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Personality or prompt change not found
           content:
             application/json:
               schema:
@@ -5095,6 +5325,253 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Personality not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Mood Management Endpoints (the app calls a mood a mode)
+  /mood:
+    get:
+      summary: List moods
+      description: Lists the user's moods, newest first.
+      tags: [Mood Management]
+      parameters:
+        - name: page
+          in: query
+          description: Page number (default 1)
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: Number of items per page (default 20)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: name
+          in: query
+          description: Only moods whose name contains this text (case-insensitive)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The moods
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Mood'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      summary: Create a mood
+      tags: [Mood Management]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoodRequest'
+      responses:
+        '201':
+          description: Mood created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mood'
+        '400':
+          description: Invalid body, no name, or more than one image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: An image or ritual does not exist, or the image is not an image file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /mood/{id}:
+    get:
+      summary: Get a mood
+      tags: [Mood Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Mood ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The mood
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mood'
+        '400':
+          description: Invalid mood ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mood not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    put:
+      summary: Replace a mood
+      description: |
+        Replaces the mood's name, texts and recommended model. `image_ids`, `ritual_ids`,
+        `reasoning_effort` and `agent_loop` keep their stored value when left out.
+      tags: [Mood Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Mood ID
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoodRequest'
+      responses:
+        '200':
+          description: The updated mood
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mood'
+        '400':
+          description: Invalid mood ID or body, no name, or more than one image
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mood not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: An image or ritual does not exist, or the image is not an image file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      summary: Delete a mood
+      tags: [Mood Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Mood ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Mood deleted
+        '400':
+          description: Invalid mood ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mood not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /mood/{id}/personalities:
+    post:
+      summary: Set which personalities have a mood
+      description: Replaces the whole list. An empty list takes the mood away from every personality.
+      tags: [Mood Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Mood ID
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachMoodToPersonalitiesRequest'
+      responses:
+        '204':
+          description: List replaced
+        '400':
+          description: Invalid mood ID or body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Mood or personality not found
           content:
             application/json:
               schema:
@@ -5974,6 +6451,53 @@ paths:
           description: >
             The move is not allowed: a summary, a sandboxed thread the memory was not made in,
             a missing destination thread, or a personality move with no personality to use
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /memory/{id}/pin:
+    put:
+      summary: Pin a memory to a personality
+      description: |
+        Pins a memory at the global or personality level to one personality, or unpins it, which
+        makes it global. A thread's memory cannot be pinned; move it with `POST /memory/{id}/scope`.
+      tags: [Memory Management]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Memory ID
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemoryPinRequest'
+      responses:
+        '200':
+          description: The updated memory
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Memory'
+        '400':
+          description: Invalid memory ID, personality ID or body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Memory not found
           content:
             application/json:
               schema:
@@ -9589,6 +10113,48 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /tools:
+    get:
+      summary: List agent tools
+      description: |
+        Lists the tools an agent can use and a chat can switch off. With `chat_id` it also lists the
+        tools only some chats have, such as posting to a connected channel.
+      tags: [Chat Management]
+      parameters:
+        - name: chat_id
+          in: query
+          description: List the tools of this chat
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The tools
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ToolMeta'
+        '400':
+          description: Invalid chat ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Chat not found
           content:
             application/json:
               schema:
@@ -16786,6 +17352,70 @@ components:
         - mode
         - expressions
 
+    AcceptFlowRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          description: The personality's name. Left out, it is the name from the answers, else the first generated one.
+        cover_image_id:
+          type: string
+          format: uuid
+          description: The cover image. Left out, it is the flow's reference image, if it has one.
+
+    PromptDefaults:
+      type: object
+      properties:
+        scratchpad_update_prompt:
+          type: string
+          description: Used when a personality has no `scratchpad_update_prompt` of its own.
+        memory_query_prompt:
+          type: string
+          description: For reference; a personality cannot override it.
+        memory_extraction_prompt:
+          type: string
+          description: For reference; a personality cannot override it.
+      required:
+        - scratchpad_update_prompt
+        - memory_query_prompt
+        - memory_extraction_prompt
+
+    PersonalityPromptChange:
+      type: object
+      description: One change to a personality's system prompt.
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        personality_id:
+          type: string
+          format: uuid
+        old_prompt:
+          type: string
+        new_prompt:
+          type: string
+        action:
+          type: string
+          enum: [edit, revert]
+        reverted_change_id:
+          type: string
+          format: uuid
+          description: For a `revert`, the change that was undone.
+        created_at:
+          type: string
+          format: date-time
+      required:
+        - id
+        - user_id
+        - personality_id
+        - old_prompt
+        - new_prompt
+        - action
+        - created_at
+
     PersonalityMediaJobResponse:
       type: object
       properties:
@@ -16859,6 +17489,142 @@ components:
       required:
         - message
         - active
+
+    # Mood Management Schemas
+    Mood:
+      type: object
+      description: A named set of prompt text, an image, rituals and turn settings a personality can switch to.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        prompt_snippet:
+          type: string
+          description: Text added to the system prompt while the mood is active.
+        recommended_model:
+          type: string
+          description: The name of the model used while the mood is active. Absent when the mood leaves the thread's model alone.
+        image_ids:
+          type: array
+          maxItems: 1
+          items:
+            type: string
+            format: uuid
+        ritual_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        personality_ids:
+          type: array
+          description: The personalities that have the mood.
+          items:
+            type: string
+            format: uuid
+        thumbnail_data:
+          type: string
+          description: A JPEG thumbnail of the image, base64-encoded.
+        reasoning_effort:
+          allOf:
+            - $ref: '#/components/schemas/ReasoningEffort'
+          nullable: true
+          description: Overrides the thread's reasoning effort while the mood is active. Null leaves it alone.
+        agent_loop:
+          allOf:
+            - $ref: '#/components/schemas/AgentLoop'
+          nullable: true
+          description: Overrides the thread's agent loop while the mood is active. Null leaves it alone.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - description
+        - prompt_snippet
+        - reasoning_effort
+        - agent_loop
+        - created_at
+        - updated_at
+
+    MoodRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        prompt_snippet:
+          type: string
+        recommended_model:
+          type: string
+          description: A model's name. Empty uses the thread's model.
+        image_ids:
+          type: array
+          maxItems: 1
+          items:
+            type: string
+            format: uuid
+        ritual_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        reasoning_effort:
+          type: string
+          enum: ['', 'off', 'low', 'medium', 'high']
+          description: An empty string sets none.
+        agent_loop:
+          type: string
+          enum: ['', 'standard', 'advanced']
+          description: An empty string sets none.
+      required:
+        - name
+
+    AttachMoodToPersonalitiesRequest:
+      type: object
+      properties:
+        personality_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+        - personality_ids
+
+    ToolMeta:
+      type: object
+      properties:
+        name:
+          type: string
+          description: The name to use in a chat's `disabled_tools`.
+        description:
+          type: string
+        guide:
+          type: string
+          description: A short overview of what the tool can do. Absent when there is none.
+        group:
+          type: string
+          description: The section the app lists the tool under. Absent when it has none.
+      required:
+        - name
+        - description
+
+    UpdateMemoryPinRequest:
+      type: object
+      properties:
+        pinned_personality_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The personality to pin to. Null or left out unpins.
 
     # Ritual Management Schemas
     SkillFile:
@@ -19256,7 +20022,7 @@ tags:
   - name: Admin
     description: Administrative operations for user management (requires admin or super_admin role)
   - name: Billing
-    description: Stripe billing and coupon management
+    description: Stripe billing and coupon management. Not served by the open-source server.
   - name: Model Management
     description: AI model information and configuration
   - name: Speech
@@ -19287,6 +20053,8 @@ tags:
     description: The Slack relay - personalities as members of Slack workspaces as their own Slack apps
   - name: Personality Management
     description: Custom AI personality creation and management
+  - name: Mood Management
+    description: Moods, called modes in the app - prompt text, an image, rituals and turn settings a personality can switch to
   - name: Ritual Management
     description: Reusable prompt snippet creation and management
   - name: Search

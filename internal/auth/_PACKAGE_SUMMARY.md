@@ -27,6 +27,7 @@
 
 ## Testing
 
+- `jwt_validation_test.go` — tokens round-trip, and both validators refuse an expired, unsigned or tampered token, another key, another algorithm, and the other kind of token.
 - `secret_test.go` covers `ValidateSecret`'s length and placeholder-rejection cases.
 
 ## Related documentation
