@@ -8,6 +8,7 @@ The package has no code besides its tests.
 ## How it works
 
 - `newRig(t, vendor)` starts the real HTTP handlers, agent, MCP client, sign-in service and datastore (SQLite) for one person with one chat.
+- `rig.anotherInstance` starts a second copy of the app on the same database, for what two instances could do to each other.
 - The MCP server is `mcpclient/mcptest`.
 - `model_test.go` and `model_apis_test.go` play the model: one script drives the OpenAI Responses, Claude, Gemini and Chat Completions APIs, each in its own wire format.
   They refuse requests the vendors are known to refuse, such as one with an unanswered tool call, a repeated or too long tool name, or a schema reference that points nowhere.
@@ -20,6 +21,7 @@ The package has no code besides its tests.
 - `schema_test.go`: arguments, schemas and tool names.
 - `result_test.go`: kinds of results, images and views.
 - `signin_test.go`: OAuth, refresh, scopes, keys and headers.
+- `renewal_test.go`: access tokens that stop working while a connector is in use.
 - `person_test.go`: questions to the person, stopping, skills, jobs and sub-agents.
 - `connector_test.go`: turning connectors on, off and over to another model.
 
@@ -30,7 +32,7 @@ The package has no code besides its tests.
 - Only Claude's and plain Chat Completions' tool arguments arrive in pieces; other answers come as one event.
 - Turns that start in Slack, Discord or a webhook are not covered; turns nobody watches are covered through jobs and sub-agents.
 - An event stream that closes before its reply and is resumed is not covered, as the client does not resume one.
-- The lock that lets one app instance refresh tokens at a time is a stand-in, since SQLite has none; Postgres' own is not run here.
+- The locks that let one app instance refresh tokens at a time are a stand-in, since SQLite has none; Postgres' own is not run here.
 
 ## Non-obvious decisions
 

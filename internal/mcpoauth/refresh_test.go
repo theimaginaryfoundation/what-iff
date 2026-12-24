@@ -243,7 +243,7 @@ func TestRefreshDueConnectors_LeavesTheRestToTheNextSweepAfterAWhile(t *testing.
 type brokenLocker struct{}
 
 func (brokenLocker) TryAcquireSchedulerLeaderLock(context.Context, int64) (datastore.SchedulerLeaderLock, bool, error) {
-	return nil, false, errors.New("this database has no advisory locks")
+	return nil, false, datastore.ErrNoAdvisoryLocks
 }
 
 func TestSweep_RefreshesWithoutALockWhereThereIsNone(t *testing.T) {

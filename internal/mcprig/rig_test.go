@@ -64,6 +64,7 @@ type rig struct {
 	agent  *agent.Agent
 	oauth  *mcpoauth.Service
 	locks  *advisoryLocks
+	files  *memoryFiles
 	models map[string]uuid.UUID
 	model  *fakeModel
 	userID uuid.UUID
@@ -79,28 +80,9 @@ func newRig(t *testing.T, v vendor) *rig {
 // newRigWithTimeout is newRig with another request timeout for the MCP client.
 func newRigWithTimeout(t *testing.T, v vendor, mcpTimeout time.Duration) *rig {
 	t.Helper()
-	ctx, stop := context.WithCancel(context.Background())
+	ctx := context.Background()
 	client, ds := openDB(t)
-	t.Cleanup(stop)
-	logger := appLogger()
-	files := &memoryFiles{objects: map[string][]byte{}}
-
-	r := &rig{t: t, db: client, ds: ds, model: newFakeModel(t), locks: &advisoryLocks{}, models: map[string]uuid.UUID{}}
-	keys := map[models.ModelProvider]string{}
-	for _, v := range vendors {
-		keys[models.ModelProvider(v.provider)] = "test"
-	}
-	// The connector client's guard refuses loopback, where the fakes listen. This is the opt-in the
-	// server uses for MCP_ALLOW_LOCALHOST_CONNECTIONS; private addresses stay refused.
-	mcpHTTP := netguard.NewHTTPClient(netguard.Control(true), mcpTimeout)
-	r.agent = agent.NewAgent(ds, logger, &telemetry.Telemetry{Logger: logger}, files, agent.AgentConfig{
-		LifecycleContext: ctx,
-		HTTPClient:       r.model.client(),
-		KeyResolver:      providerkeys.NewDeploymentResolver(keys),
-		LLMBackend:       "vendor",
-		MCPHTTPClient:    mcpHTTP,
-	})
-	r.oauth = mcpoauth.New(ds, mcpHTTP, logger, mcpoauth.Config{AllowLocalhost: true})
+	r := &rig{t: t, db: client, ds: ds, locks: &advisoryLocks{}, files: &memoryFiles{objects: map[string][]byte{}}, models: map[string]uuid.UUID{}}
 
 	person := client.User.Create().SetUsername("person").SetEmail("person@example.com").SetPasswordHash("x").SaveX(ctx)
 	r.userID = person.ID
@@ -110,25 +92,64 @@ func newRigWithTimeout(t *testing.T, v vendor, mcpTimeout time.Duration) *rig {
 	}
 	client.UserPreference.Create().SetUserID(person.ID).SetDefaultModel(r.models[v.name]).SaveX(ctx)
 
-	connectors := mcpserver.NewHandler(ds, mcpclient.New(mcpHTTP, logger), r.oauth, logger, mcpserver.Config{AllowLocalhostConnections: true})
+	r.startApp(mcpTimeout)
+	r.chatID = r.newChat()
+	return r
+}
+
+// anotherInstance starts a second copy of the app on the same database, with a chat and a model
+// script of its own.
+func (r *rig) anotherInstance() *rig {
+	r.t.Helper()
+	other := *r
+	other.startApp(requestTimeout)
+	other.chatID = other.newChat()
+	return &other
+}
+
+// startApp starts the app on the rig's database.
+func (r *rig) startApp(mcpTimeout time.Duration) {
+	t, ds := r.t, r.ds
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	logger := appLogger()
+	r.model = newFakeModel(t)
+	keys := map[models.ModelProvider]string{}
+	for _, v := range vendors {
+		keys[models.ModelProvider(v.provider)] = "test"
+	}
+	// The connector client's guard refuses loopback, where the fakes listen. This is the opt-in the
+	// server uses for MCP_ALLOW_LOCALHOST_CONNECTIONS; private addresses stay refused.
+	mcpHTTP := netguard.NewHTTPClient(netguard.Control(true), mcpTimeout)
+	r.oauth = mcpoauth.New(ds, mcpHTTP, logger, mcpoauth.Config{AllowLocalhost: true, Locks: r.locks, MaxRefreshFailures: maxFailures})
+	r.agent = agent.NewAgent(ds, logger, &telemetry.Telemetry{Logger: logger}, r.files, agent.AgentConfig{
+		LifecycleContext: ctx,
+		HTTPClient:       r.model.client(),
+		KeyResolver:      providerkeys.NewDeploymentResolver(keys),
+		LLMBackend:       "vendor",
+		MCPHTTPClient:    mcpHTTP,
+		MCPTokenRenewer:  r.oauth.RenewAccessToken,
+	})
+
+	connectors := mcpserver.NewHandler(ds, mcpclient.New(mcpHTTP, logger).WithTokenRenewer(r.oauth.RenewAccessToken), r.oauth, logger, mcpserver.Config{AllowLocalhostConnections: true})
 	public := mux.NewRouter()
 	connectors.RegisterPublicRoutes(public)
 	router := mux.NewRouter()
 	connectors.RegisterRoutes(router)
 	chat.NewHandler(ds, logger, r.agent, chat.HandlerConfig{}).RegisterRoutes(router)
 	job.NewHandlerWithCanceller(ds, r.agent, logger).RegisterRoutes(router)
-	ritual.NewHandler(ds, files, logger).RegisterRoutes(router)
+	ritual.NewHandler(ds, r.files, logger).RegisterRoutes(router)
 	r.public = public
 	r.api = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		router.ServeHTTP(w, req.WithContext(middleware.ContextWithUser(req.Context(), r.userID, "UTC")))
 	})
-	r.chatID = r.newChat()
+	model := r.model
 	t.Cleanup(func() {
-		for _, refusal := range r.model.refused() {
+		for _, refusal := range model.refused() {
 			t.Errorf("the model's API refused a request: %s", refusal)
 		}
 	})
-	return r
 }
 
 // appLogger drops the app's log, unless MCPRIG_LOG is set to follow a failing scenario.
@@ -324,13 +345,21 @@ func (c connector) saved() models.MCPServer {
 // test runs the form's connection test with some of its fields changed, and reports whether it passed.
 func (c connector) test(form map[string]any) bool {
 	c.r.t.Helper()
+	pass, _ := c.testSays(form)
+	return pass
+}
+
+// testSays is test that also returns what the person is told.
+func (c connector) testSays(form map[string]any) (pass bool, message string) {
+	c.r.t.Helper()
 	body := map[string]any{"connector_id": c.id, "server_url": c.saved().ServerURL}
 	maps.Copy(body, form)
 	var result struct {
-		Pass bool `json:"pass"`
+		Pass    bool   `json:"pass"`
+		Message string `json:"message"`
 	}
 	c.r.must("POST", "/mcp-servers/test-connection", body, &result)
-	return result.Pass
+	return result.Pass, result.Message
 }
 
 // tool is the name the model knows one of the connector's tools by.
@@ -413,6 +442,12 @@ func (r *rig) send(text string, script ...step) string {
 func (r *rig) sendMessage(body map[string]any, script ...step) string {
 	r.t.Helper()
 	r.model.play(script)
+	return r.post(body)
+}
+
+// post starts a turn that goes on with the model's current script.
+func (r *rig) post(body map[string]any) string {
+	r.t.Helper()
 	var started models.ChatMessageResponse
 	r.must("POST", fmt.Sprintf("/chat/%s/chat-message", r.chatID), body, &started)
 	require.NotEmpty(r.t, started.JobID)
@@ -426,18 +461,21 @@ func (r *rig) job(id string) models.Job {
 	return j
 }
 
+// ended reports whether a turn is over, however it ended.
+func (r *rig) ended(jobID string) bool {
+	r.t.Helper()
+	switch r.job(jobID).Status {
+	case models.JobStatusComplete, models.JobStatusFailed, models.JobStatusCancelled:
+		return true
+	}
+	return false
+}
+
 // finish waits for a turn to end, however it ends.
 func (r *rig) finish(jobID string) turn {
 	r.t.Helper()
-	var j models.Job
-	r.eventually("the turn to end", func() bool {
-		j = r.job(jobID)
-		switch j.Status {
-		case models.JobStatusComplete, models.JobStatusFailed, models.JobStatusCancelled:
-			return true
-		}
-		return false
-	})
+	r.eventually("the turn to end", func() bool { return r.ended(jobID) })
+	j := r.job(jobID)
 	rounds, left := r.model.received()
 	tn := turn{t: r.t, job: j, rounds: rounds}
 	if j.Status == models.JobStatusComplete {

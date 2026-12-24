@@ -71,18 +71,29 @@ func TestShutdownRecordsWhatWasCutOffAfterTheDrains(t *testing.T) {
 // The process must not end while a connector's new tokens are only in its memory.
 func TestShutdownWaitsForATokenRefreshUnderWay(t *testing.T) {
 	t.Parallel()
-	saved := make(chan struct{})
-	s := &Server{logger: zap.NewNop(), server: &http.Server{}, oauthSweeperDone: saved}
+	for name, refreshing := range map[string]func(s *Server, saved chan struct{}){
+		"by the sweep": func(s *Server, saved chan struct{}) { s.oauthSweeperDone = saved },
+		"by a turn": func(s *Server, saved chan struct{}) {
+			s.stopTokenRefreshes = func(context.Context) error { <-saved; return nil }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			saved := make(chan struct{})
+			s := &Server{logger: zap.NewNop(), server: &http.Server{}}
+			refreshing(s, saved)
 
-	done := make(chan error, 1)
-	go func() { done <- s.Shutdown(context.Background()) }()
-	select {
-	case <-done:
-		t.Fatal("Shutdown returned with a token refresh still running")
-	case <-time.After(100 * time.Millisecond):
+			done := make(chan error, 1)
+			go func() { done <- s.Shutdown(context.Background()) }()
+			select {
+			case <-done:
+				t.Fatal("Shutdown returned with a token refresh still running")
+			case <-time.After(100 * time.Millisecond):
+			}
+			close(saved)
+			require.NoError(t, <-done)
+		})
 	}
-	close(saved)
-	require.NoError(t, <-done)
 }
 
 // A scheduled run that does not heed its cancelled context costs the shutdown its time for requests

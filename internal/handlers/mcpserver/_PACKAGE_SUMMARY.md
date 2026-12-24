@@ -36,6 +36,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
 - The **callback** passes `iss` on to `mcpoauth` and, on success, lists the connector's tools (`listToolsAfterSignIn`), so its tool count and status are current without a manual test.
   It waits for the listing at most 3 seconds (`signInListingWait`); a slower one finishes in the background.
   `test-connection` tests a signed-in OAuth connector with its token, but only against its saved server URL (compared canonically): the token's audience is that server, so an edited, unsaved URL is answered "Authenticate first".
+  Only a test of the saved connection (`sameConnection`) may renew an access token that stopped working, and not for an invalid or disabled connector, which needs the person.
 - **`GET /mcp-servers/oauth/client-metadata.json`** is public (beside the callback): the Client ID Metadata Document authorization servers fetch.
 
 ## Testing

@@ -69,7 +69,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - **Shutdown order:** `Shutdown` first ends the background context (sweeps, account exports and imports, token refresh, backfill) and, side by side, lets running requests finish, stops the scheduler and drains the plugins.
   Each drain (`plugins.Deps.OnShutdown`) gets at most `shutdownDrainTimeout`, and the lifecycle context ends only after the last one.
   The lifecycle context is what the reply hook and the chat relays' turns and posts run on, so cancelling it first would lose the replies of turns that finish meanwhile.
-  Then, side by side for at most `shutdownRecordTimeout`, interrupted turns, exports and imports are recorded and a token refresh under way is saved.
+  Then, side by side for at most `shutdownRecordTimeout`, interrupted turns, exports and imports are recorded and a token refresh under way, the sweep's or a turn's, is saved; no other one starts.
   In-flight turns must not be marked failed before the drains are over, because a relay may still be waiting for one.
 - **Shutdown time budget:** 15 s for requests and drains, 5 s for recording and 5 s for telemetry (`cmd/api-server`), so 25 s at most.
   It stays under the 30 s that `docker-compose.yml` (`stop_grace_period`) and most platforms give a process; change them together.

@@ -24,6 +24,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `ElicitationHandler` / `WithElicitationHandler`: how a caller lets a server ask the person mid-call; without one, an elicitation is cancelled.
 - `New(httpClient, logger)`: a nil client means public addresses only (`netguard.NewHTTPClient(netguard.PublicOnlyControl, …)`), so a caller that forgets to pass one fails closed.
   The server passes one that also allows loopback when `MCP_ALLOW_LOCALHOST_CONNECTIONS` is set; tests pass a loopback client for their httptest servers.
+- `TokenRenewer` / `WithTokenRenewer` (`renewal.go`): where the client gets another access token for an OAuth connector; the server passes `mcpoauth.Service.RenewAccessToken`.
 - `RPCError`: a JSON-RPC error answer, with its code (a `-32042` URLElicitationRequiredError makes `tools/call` ask and retry once).
 - `ToolReportedError`: the typed error `Err()` returns for a failure the server reported (`isError`).
   Callers distinguish it with `errors.As` from transport and protocol errors (the agent logs it at Warn, without its text).
@@ -60,7 +61,12 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so every request to list tools, call one or read a view goes through `inSession`, which runs `initialize` only when this turn's state has no session for the server (`ensureSession`).
   Stateful servers refuse calls without a session ("Session ID is required").
   A 404 to a request that carried a session ID means the server ended it: the client starts a new session and sends the request once more.
-  A 403 whose Bearer challenge says `insufficient_scope` becomes an `InsufficientScopeError` (`step_up.go`) carrying the connector and the scopes the server named; discovery reports them in `DiscoveryResult.NeedScopes`.
+  A 401, or an access token that ran out by our own clock, means the server did not act either: for a connector with a refresh token, `inSession` asks the `TokenRenewer` once and sends the request again in the same session, or makes the refused handshake again.
+  When there is no other token, the caller gets the server's own refusal, and the connector's discovery cache is dropped, so the next turn finds out whether the sign-in ended or only this request was refused.
+  An answer to an elicitation is renewed for and sent again the same way, but its refusal never repeats the call, which has started a tool.
+- A renewed token is kept in the turn's `SessionState` and applied to a copy of the connector (`withTurnToken`), because other goroutines may be reading the connector itself.
+  So `SessionState` holds secrets: never log or store it.
+- A 403 whose Bearer challenge says `insufficient_scope` becomes an `InsufficientScopeError` (`step_up.go`) carrying the connector and the scopes the server named; discovery reports them in `DiscoveryResult.NeedScopes`.
   A connector with status `needs_more_access` stays eligible: it still works for what its token reaches.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.
   `tools/call` runs on a client with no overall timeout, bounded instead by `streamIdleTimeout` (60s) of silence, which is paused while the person answers, and by the caller's context.
@@ -78,6 +84,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
   `newRPCRequest` sends a connector's custom headers on every request, after the ones the client sets (reserved names are refused when saved).
   `serverFeatures` drops views from what a turn claims to a connector with `ViewsDisabled`, so it is never offered MCP Apps and its discovery is cached apart.
   Discovery keeps `readOnlyHint` and `destructiveHint` as `ConnectorTool.ReadOnly` and `NonDestructive` (`annotations.go`), and reports a list cut at a cap in `DiscoveryResult.Cut`.
+  `DiscoveryResult.Cached` names the connectors whose server was not asked, since a list from the cache says nothing about their health.
   A turn that claims neither elicitation nor views is unattended (`SessionState.Unattended`); on one, a call to a tool the connector's `UnattendedWrites` excludes is refused with an error naming the setting in the form's words (`UnattendedRefusal`, `UnattendedRule` in `unattended.go`), and a tool the server says nothing about counts as destructive.
 - A tool whose visibility leaves out `model` (an MCP App's helper) is never in the discovered list and is refused by name; only `CallAppTool` reaches it.
 - Tool invocation resolves sanitized display names back to original MCP tool names via cached discovery records.
@@ -100,6 +107,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `apps_test.go` covers app-only tools hidden from the model, which tools a view may call, reading a view, `_meta.ui` parsing, the CSP (sanitised domains, no smuggled directives), a view's data reaching the model, and a read-only tool's view kept on an unattended turn (and dropped with views off).
 - `connector_settings_test.go` covers headers on every request, views off on an attended turn, and annotations through the cache; `tools_list_test.go` also checks the cut report.
 - `signals_test.go` covers the progress token, `notifications/cancelled` on a stopped call (and none on a completed one), and `list_changed` dropping the cache.
+- `renewal_test.go` covers which refusals ask for a new access token and how often, that the shared connector is not written to, a refused answer that does not repeat the call, and that an ended session repeats a call only once.
 - `fixed_arguments_test.go` covers the merge (unset passthrough, fixed wins, nested merge, non-object arguments), the schema strip, and an end-to-end connector through a model call, an app view's call, and an edit through the cache.
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
 - `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text, blob and `ui://`), resource links, structured content beside links and attachments, the note for blocks not shown, and a view's data added once (`withViewData`).

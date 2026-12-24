@@ -66,6 +66,8 @@ type MCPServer struct {
 
 	// OAuthRefreshRetries counts the token refreshes in a row that got no usable answer.
 	OAuthRefreshRetries int `json:"-"`
+	// OAuthRefreshRetryAt is when to ask again after a refresh that got no usable answer.
+	OAuthRefreshRetryAt *time.Time `json:"-"`
 
 	// UnattendedWrites is which tools turns nobody is watching may run (ADR 0x061 §2): one of
 	// the MCPUnattendedWrites values, allow when empty.
