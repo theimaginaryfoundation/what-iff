@@ -7,6 +7,7 @@ import { catchError, map } from 'rxjs/operators';
 
 import { Ritual } from '../../core/models/ritual.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../core/utils/load-all-pages';
 import { ChatService } from '../../core/services/chat.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { MCPServerService } from '../../core/services/mcp-server.service';
@@ -51,18 +52,16 @@ export class RitualDetailPageComponent implements OnInit {
 
   private loadSelectOptions(): void {
     forkJoin({
-      personalities: this.personalityService.listPersonalities(1, 200).pipe(catchError(() => of({ results: [] } as any))),
-      mcpServers: this.mcpServerService.listMCPServers(1, 200).pipe(catchError(() => of({ results: [] } as any))),
+      personalities: loadAllPages((page, limit) => this.personalityService.listPersonalities(page, limit)).pipe(catchError(() => of([]))),
+      mcpServers: loadAllPages((page, limit) => this.mcpServerService.listMCPServers(page, limit)).pipe(catchError(() => of([]))),
       chats: this.chatService.listAllChats(200).pipe(
-        catchError(() => of({ chats: [], truncated: false })),
-        map(result => ({ results: result.chats })),
+        map(result => result.chats),
+        catchError(() => of([])),
       ),
     }).subscribe(result => {
-      this.personalities.set(
-        (result.personalities.results ?? []).map((personality: any) => ({ id: personality.id, label: personality.name })),
-      );
-      this.mcpServers.set((result.mcpServers.results ?? []).map((server: any) => ({ id: server.id, label: server.name })));
-      this.chats.set((result.chats.results ?? []).map((chat: any) => ({ id: chat.id, label: chat.name || 'Untitled chat' })));
+      this.personalities.set(result.personalities.map(personality => ({ id: personality.id, label: personality.name })));
+      this.mcpServers.set(result.mcpServers.map(server => ({ id: server.id, label: server.name })));
+      this.chats.set(result.chats.map(chat => ({ id: chat.id, label: chat.name || 'Untitled chat' })));
       if (!this.selectedChatId() && this.chats().length > 0) {
         this.selectedChatId.set(this.chats()[0].id);
       }

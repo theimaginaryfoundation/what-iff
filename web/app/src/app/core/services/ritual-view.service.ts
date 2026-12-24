@@ -8,6 +8,7 @@ import { DEFAULT_RITUAL_VIEW_FILTERS, RitualViewFilters, toApiFilters } from '..
 @Injectable({ providedIn: 'root' })
 export class RitualViewService {
   private readonly ritualService = inject(RitualService);
+  private loadRequestID = 0;
 
   readonly pageSize = 24;
   readonly rituals = signal<Ritual[]>([]);
@@ -23,20 +24,28 @@ export class RitualViewService {
   readonly totalPages = computed(() => Math.max(1, Math.ceil(this.totalCount() / this.pageSize)));
   readonly allSelected = computed(() => this.rituals().length > 0 && this.selectedIds().length === this.rituals().length);
 
+  /** The newest load wins: an answer that arrives after a later request started is dropped. */
   load(page: number = 1): void {
+    const requestID = ++this.loadRequestID;
     this.loading.set(true);
     this.error.set(null);
     this.currentPage.set(page);
     this.ritualService
       .listRituals(page, this.pageSize, toApiFilters(this.filters()))
-      .pipe(finalize(() => this.loading.set(false)))
+      .pipe(
+        finalize(() => {
+          if (requestID === this.loadRequestID) this.loading.set(false);
+        }),
+      )
       .subscribe({
         next: response => {
+          if (requestID !== this.loadRequestID) return;
           this.rituals.set(response.results ?? []);
           this.totalCount.set(response.total_count ?? 0);
           this.selectedIds.set([]);
         },
         error: error => {
+          if (requestID !== this.loadRequestID) return;
           this.rituals.set([]);
           this.totalCount.set(0);
           this.error.set(error instanceof Error ? error.message : 'Failed to load skills');
