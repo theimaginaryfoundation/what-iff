@@ -127,9 +127,9 @@ var requestBodies = map[string]string{
 	"PUT /ritual/{id}":                                           `{"name":"new","description":"new","content":"new"}`,
 }
 
-// answersWithoutTheRecord are the routes that answer another account with a success, because they
-// look only among the caller's own records. The test still checks the answer holds nothing of the
-// owner's and changes nothing of theirs.
+// answersWithoutTheRecord are the routes that answer another account with a success without reading
+// or changing the owner's record. The test still checks that the answer holds nothing of the owner's
+// and that the owner's rows stay the same.
 var answersWithoutTheRecord = map[string]string{
 	"GET /buzz/chats/{chatId}":                               "an empty list",
 	"GET /discord/chats/{chatId}":                            "an empty list",
@@ -148,7 +148,7 @@ var answersWithoutTheRecord = map[string]string{
 	"DELETE /buzz/chats/{chatId}/pending/{bindingId}":        "nothing to delete",
 	"DELETE /discord/chats/{chatId}/pending/{bindingId}":     "nothing to delete",
 	"DELETE /slack/chats/{chatId}/pending/{bindingId}":       "nothing to delete",
-	"POST /chat/{chatId}/file-attachment":                    "keeps the file among the caller's own",
+	"POST /chat/{chatId}/file-attachment":                    "stores the caller's own file",
 	"POST /speech/tracks/{id}/skip":                          "nothing to skip",
 }
 
