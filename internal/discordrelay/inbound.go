@@ -53,7 +53,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	// repointed to another thread meanwhile drops them: they were accepted for this one.
 	fresh, err := s.Store.GetDiscordBindingTarget(ctx, newest.target.Binding.ID)
 	if err != nil || fresh == nil || fresh.Binding.ChatID != newest.target.Binding.ChatID ||
-		!fresh.Binding.InboundEnabled || fresh.Binding.Status != models.DiscordBindingActive ||
+		!fresh.Binding.InboundEnabled || !fresh.Live() ||
 		!s.threadOpen(ctx, *fresh) {
 		log.Info("discord relay: binding or thread no longer open; dropping queued tags")
 		return
@@ -131,9 +131,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			if addressed(tags[i].reason) != toPersona || s.edits.dropped(bot.ID, tags[i].msg.ID) {
 				continue // the other pass's, or deleted or untagged meanwhile: its files are not saved (seal drops it)
 			}
-			atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
+			atts, tried, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
 			files[i] = ingested{attachments: atts, notes: notes}
-			room -= len(atts)
+			room -= tried
 		}
 	}
 	// Then the tags as they now read and the chat's waiting notes, in one step (edits.go): from
@@ -238,7 +238,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		s.edits.putBackNotes(b.ChatID, notes)
 		s.edits.unseal(bot.ID, b.ChatID, ids)
 		if asker != nil {
-			s.notice(ctx, bot.Token, asker.msg.ChannelID, asker.msg.ID, NoticeFailed)
+			s.channelNotice(ctx, b.ID, asker.msg, NoticeFailed)
 		}
 		return
 	}
@@ -260,7 +260,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	jobID, _ := uuid.Parse(resp.JobID)
 	s.waitForReply(ctx, *fresh, last, jobID, done, func() {
 		if s.failureIsNews(ctx, tags, asker) {
-			s.notice(ctx, bot.Token, asker.msg.ChannelID, asker.msg.ID, NoticeFailed)
+			s.channelNotice(ctx, b.ID, asker.msg, NoticeFailed)
 		}
 	}, func() { s.cutOff(ctx, *fresh, tags, resp.ID, jobID) })
 }
@@ -335,7 +335,9 @@ func (s *Service) waitForReply(ctx context.Context, t models.DiscordBindingTarge
 			cutOff()
 			return
 		case <-typing.C:
-			_ = s.Discord.Typing(ctx, bot.Token, msg.ChannelID)
+			if fresh := s.liveTarget(ctx, t.Binding.ID); fresh != nil { // paused meanwhile: no reply will come
+				_ = s.Discord.Typing(ctx, fresh.Bot.Token, msg.ChannelID)
+			}
 		case <-poll.C:
 			if jobID == uuid.Nil {
 				continue

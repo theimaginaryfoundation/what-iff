@@ -2,6 +2,7 @@ package connectorrig
 
 import (
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -20,8 +21,9 @@ type Relay struct {
 	*World
 	// Thread is the relay thread bound to the channel, and Persona who answers in it.
 	Thread, Persona uuid.UUID
-	// Binding is the API path of the channel's connection.
-	Binding string
+	// Binding is the API path of the channel's connection, and Account that of the persona's bot,
+	// app or identity, which the owner can pause.
+	Binding, Account string
 
 	// Tag has Alice post text tagging the persona in the channel, and returns the message's id
 	// once the server, when one is connected, has taken it in: answered it, queued it or dropped it.
@@ -278,6 +280,43 @@ var relayScenarios = []struct {
 
 		Eventually(t, "the problem on the connection", func() bool { return r.Problem() != "" })
 		assert.Empty(t, r.Posts())
+	}},
+	{"a persona paused during a turn posts nothing", func(t *testing.T, r *Relay) {
+		turn := r.Model.On("long thought").Wait("Too late.")
+		r.Tag("a long thought, please")
+		turn.WaitReached(t)
+
+		r.Call("PATCH", r.Account, map[string]any{"enabled": false}, nil)
+		turn.Release()
+
+		r.WaitForTurns()
+		assert.Contains(t, r.Replies(r.Thread), "Too late.")
+		assert.Empty(t, r.Posts())
+		Eventually(t, "the connection to close", func() bool { return !r.Connected() })
+		r.Call("PATCH", r.Account, map[string]any{"enabled": true}, nil)
+		Eventually(t, "a new connection", r.Connected)
+		assert.Empty(t, r.Settle(), "what it wrote while paused stays in the app")
+	}},
+	{"a deleted persona does not answer", func(t *testing.T, r *Relay) {
+		r.Call("DELETE", "/personality/"+r.Persona.String(), nil, nil)
+
+		r.Tag("are you still there?")
+
+		assert.Contains(t, r.Problem(), "persona was deleted")
+
+		r.Call("PATCH", r.Account, map[string]any{"enabled": true}, nil)
+		r.Call("PATCH", r.Binding, map[string]any{"reactivate": true}, nil)
+		Eventually(t, "the resumed connection", r.Connected)
+		r.Tag("and now?")
+
+		Eventually(t, "the channel to be marked broken again", func() bool {
+			var bindings []struct{ Status string }
+			r.Call("GET", path.Dir(r.Binding), nil, &bindings)
+			return bindings[0].Status == "broken"
+		})
+		assert.Contains(t, r.Problem(), "persona was deleted")
+		assert.Empty(t, r.Posts())
+		assert.Empty(t, r.Model.Asked(), "no other persona answers in its name")
 	}},
 	{"a thread that is no longer sandboxed is not answered from", func(t *testing.T, r *Relay) {
 		r.Call("PATCH", "/chat/"+r.Thread.String(), map[string]any{"context_scope": "account"}, nil)

@@ -65,9 +65,8 @@ type outside struct {
 	files discordrelay.Fetcher
 	dial  gateway.Dialer
 	// locker elects the instance that holds the connections.
-	locker gateway.Locker
-	// reconcileEvery and retryLockEvery pace the supervisor (0: the defaults).
-	reconcileEvery, retryLockEvery time.Duration
+	locker         gateway.Locker
+	retryLockEvery time.Duration // 0: the supervisor's default
 	// tune adjusts the service's own waits; nil leaves the defaults.
 	tune func(*discordrelay.Service)
 	// events wraps what the connections deliver to; nil is the service itself.
@@ -129,15 +128,16 @@ func apply(d plugins.Deps) {
 		Logger: logger,
 		Status: d.DataStore,
 
-		ReconcileEvery: out.reconcileEvery,
-		RetryEvery:     out.retryLockEvery,
-		OnLead:         svc.Recover,
+		RetryEvery: out.retryLockEvery,
+		OnLead:     svc.Recover,
 	}
 	svc.Connected = func(botID uuid.UUID) bool { return slices.Contains(sup.Connected(), botID) }
 	active.Store(svc)
 	if d.OnShutdown != nil {
 		d.OnShutdown(func(ctx context.Context) { svc.Drain(ctx, sup.Stop) })
 	}
+	// Applied during setup, before the server serves, so the handler sees it from the first request.
+	h.Changed = sup.Kick
 	go sup.Run(d.Lifecycle)
 	logger.Info("discord relay: routes registered, gateway supervisor started")
 }

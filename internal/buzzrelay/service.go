@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/buzzrelay/nostr"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -45,6 +46,8 @@ type Store interface {
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 	GetPersonality(ctx context.Context, userID, id uuid.UUID) (*models.Personality, error)
 }
 
@@ -299,6 +302,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.BuzzBindingTarget) bo
 	chat, err := s.Store.GetChat(ctx, t.Agent.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.Agent.OwnerID, t.Agent.PersonalityID),
 		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.BuzzBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
@@ -367,7 +371,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetBuzzBindingTarget(ctx, id)
-		if err != nil || target.Agent.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrBuzzBindingNotFound, id, ev.MessageID)
+			continue
+		}
+		if target.Agent.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev.MessageID, nil, "", nil)
@@ -381,7 +389,9 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.BuzzMess
 		postedTo[inbound.BindingID] = true // whoever asked was told to ask again (cutOff)
 		return
 	}
-	if target, err := s.Store.GetBuzzBindingTarget(ctx, inbound.BindingID); err == nil {
+	if target, err := s.Store.GetBuzzBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrBuzzBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
 		thread := linkThread(*inbound)
 		linkID := inbound.ID
 		s.post(ctx, *target, ev.MessageID, thread, inbound.AuthorPubKey, &linkID)
@@ -553,6 +563,16 @@ func (s *Service) recordPublishError(ctx context.Context, t models.BuzzBindingTa
 	}
 }
 
+// liveTarget is the binding as it is now, or nil when nothing may be posted through it or it cannot
+// be read.
+func (s *Service) liveTarget(ctx context.Context, bindingID uuid.UUID) *models.BuzzBindingTarget {
+	fresh, err := s.Store.GetBuzzBindingTarget(ctx, bindingID)
+	if err != nil || fresh == nil || !fresh.Live() {
+		return nil
+	}
+	return fresh
+}
+
 // notice publishes a short reply to the triggering message.
 func (s *Service) notice(ctx context.Context, t models.BuzzBindingTarget, ev nostr.Event, text string) {
 	s.noticeIn(ctx, t.Binding.ID, ReplyThread(ev), text)
@@ -562,8 +582,8 @@ func (s *Service) notice(ctx context.Context, t models.BuzzBindingTarget, ev nos
 // notice is there, or may be. The binding is read again first: a notice can come long after the
 // turn started, and nothing is posted once the persona or community is paused or the binding broken.
 func (s *Service) noticeIn(ctx context.Context, bindingID uuid.UUID, thread ThreadRef, text string) bool {
-	t, err := s.Store.GetBuzzBindingTarget(ctx, bindingID)
-	if err != nil || t == nil || !t.Live() {
+	t := s.liveTarget(ctx, bindingID)
+	if t == nil {
 		return false
 	}
 	ep, err := EndpointFor(t.Community)

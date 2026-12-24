@@ -247,6 +247,15 @@ func TestSlackLinksDedupeAndThreadsContinue(t *testing.T) {
 	name, err := f.ds.ExternalSpeakerForTurn(ctx, f.owner, f.chat, uuid.New())
 	require.NoError(t, err)
 	assert.Equal(t, "Alice", name, "while the turn starts, the speaker comes from the link without a message")
+	// An old link that never got its message is not credited to later turns.
+	stale, _, err := f.ds.RecordInboundSlackMessage(ctx, models.SlackInbound{BindingID: b.ID, MessageTS: "99.1", ThreadTS: "99.1", AuthorUserID: "UMAL", AuthorName: "Mallory"})
+	require.NoError(t, err)
+	_, err = f.ds.sqlDB.ExecContext(ctx, `UPDATE slack_message_links SET created_at = ? WHERE id = ?`, time.Now().Add(-time.Hour), stale.ID)
+	require.NoError(t, err)
+	name, err = f.ds.ExternalSpeakerForTurn(ctx, f.owner, f.chat, uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, "Alice", name, "the stale link is left out")
+	require.NoError(t, f.ds.DeleteSlackLink(ctx, stale.ID))
 
 	ok, err := f.ds.SlackThreadContinues(ctx, b.ID, "100.1", "UALICE")
 	require.NoError(t, err)

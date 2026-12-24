@@ -88,15 +88,13 @@ func askersOf(tags []recorded) []models.DiscordMessageLink {
 func (s *Service) tellRestarted(ctx context.Context, links []models.DiscordMessageLink, told *relaykit.Told) {
 	for i := len(links) - 1; i >= 0; i-- {
 		l := links[i]
-		t, err := s.Store.GetDiscordBindingTarget(ctx, l.BindingID)
-		if err != nil || t == nil || t.Binding.Status != models.DiscordBindingActive || l.DiscordMessageID == nil {
+		if l.DiscordMessageID == nil {
 			continue
 		}
+		under := InboundMessage{ChannelID: l.DiscordChannelID, ID: *l.DiscordMessageID}
 		told.Tell(placeKey(l.BindingID, l.DiscordChannelID)+"/"+l.AuthorID,
 			func() bool { return s.claimNotice(ctx, l.ID) },
-			func() bool {
-				return s.notice(ctx, t.Bot.Token, l.DiscordChannelID, *l.DiscordMessageID, NoticeRestarted)
-			},
+			func() bool { return s.channelNotice(ctx, l.BindingID, under, NoticeRestarted) },
 			func() {
 				record, cancel := relaykit.RecordContext(ctx)
 				defer cancel()
@@ -134,11 +132,10 @@ func (s *Service) claimNotice(ctx context.Context, linkID uuid.UUID) bool {
 func (s *Service) Recover(ctx context.Context, until <-chan struct{}) {
 	s.defaults()
 	open := func(ctx context.Context, bindingID uuid.UUID) *models.DiscordBindingTarget {
-		t, err := s.Store.GetDiscordBindingTarget(ctx, bindingID)
-		if err != nil || t == nil || t.Binding.Status != models.DiscordBindingActive || !s.connected(t.Bot.ID) {
-			return nil
+		if t := s.liveTarget(ctx, bindingID); t != nil && s.connected(t.Bot.ID) {
+			return t
 		}
-		return t
+		return nil
 	}
 	relaykit.Recovery[models.DiscordMessageLink]{
 		Unanswered: s.Store.UnansweredDiscordLinks,

@@ -949,6 +949,9 @@ func (d *Datastore) slackSpeakerForTurn(ctx context.Context, userID, chatID, cha
 	rows, err := d.dbClient.SlackMessageLink.Query().
 		Where(
 			slackmessagelink.ChatMessageIDIsNil(),
+			// Only links of a turn that may still be starting: one that never got its message
+			// (a failed attach, a shutdown before the cleanup) must not be credited forever.
+			slackmessagelink.CreatedAtGT(time.Now().Add(-pendingSpeakerWindow)),
 			inbound,
 			slackmessagelink.HasBindingWith(slackbinding.ChatID(chatID)),
 			owned,

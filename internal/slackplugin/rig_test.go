@@ -131,7 +131,8 @@ func deref(s *string) string {
 func (r *slackRig) relay() *connectorrig.Relay {
 	return &connectorrig.Relay{
 		World: r.World, Thread: r.binding.ChatID, Persona: r.persona, Binding: "/slack/bindings/" + r.binding.ID.String(),
-		Tag: func(text string) string { return r.say(connectorrig.SlackPost{User: r.alice, Text: "{vix} " + text}) },
+		Account: "/slack/apps/" + r.appID.String(),
+		Tag:     func(text string) string { return r.say(connectorrig.SlackPost{User: r.alice, Text: "{vix} " + text}) },
 		BobTags: func(text string) string {
 			return r.say(connectorrig.SlackPost{User: r.bob, Text: "{vix} " + text})
 		},

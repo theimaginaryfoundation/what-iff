@@ -26,6 +26,8 @@ type fakeSocketMode struct {
 	acks  []string
 	// script is what each connection sends after hello, by connection number (from 1).
 	script map[int][]any
+	// drop hangs up right after hello; mute never says hello.
+	drop, mute bool
 }
 
 func newFakeSocketMode(t *testing.T) *fakeSocketMode {
@@ -42,7 +44,14 @@ func newFakeSocketMode(t *testing.T) *fakeSocketMode {
 		n := f.conns
 		script := f.script[n]
 		f.mu.Unlock()
+		if f.mute {
+			<-r.Context().Done()
+			return
+		}
 		_ = ws.WriteJSON(map[string]any{"type": "hello", "num_connections": 1, "connection_info": map[string]any{"app_id": f.appID}})
+		if f.drop {
+			return
+		}
 		go func() {
 			for {
 				var ack map[string]string
@@ -128,6 +137,56 @@ func TestSocketAcknowledgesDeliversAndReconnects(t *testing.T) {
 	mu.Unlock()
 }
 
+// A connection that says hello and then drops has not "worked for a while": the backoff keeps
+// growing instead of redialling every MinBackoff.
+func TestSocketDroppedAfterHelloBacksOff(t *testing.T) {
+	old := maxBackoff
+	maxBackoff = 80 * time.Millisecond
+	t.Cleanup(func() { maxBackoff = old })
+	f := newFakeSocketMode(t)
+	f.drop = true
+
+	sock := OpenSocket(context.Background(), SocketConfig{AppToken: "xapp-1", Opener: f, Dialer: websocket.DefaultDialer,
+		Timing: SocketTiming{MinBackoff: 10 * time.Millisecond}})
+	time.Sleep(500 * time.Millisecond)
+	require.NoError(t, sock.Close())
+
+	// 10+20+40+80+80+80+80 ms is about 8 connections. Starting over at 10 ms each time would be about 40.
+	assert.GreaterOrEqual(t, f.connections(), 3)
+	assert.Less(t, f.connections(), 15, "redialled without backing off")
+}
+
+// Slack asks for a new connection every few hours, and sometimes several times in a row. None of
+// them is a failure to back off from.
+func TestSocketDoesNotBackOffWhenSlackAsksForANewConnection(t *testing.T) {
+	f := newFakeSocketMode(t)
+	for n := 1; n <= 10; n++ {
+		f.script[n] = []any{map[string]any{"type": "disconnect", "reason": "refresh_requested"}}
+	}
+
+	sock := OpenSocket(context.Background(), SocketConfig{AppToken: "xapp-1", Opener: f, Dialer: websocket.DefaultDialer,
+		Timing: SocketTiming{MinBackoff: 10 * time.Millisecond}})
+	defer sock.Close()
+
+	// Doubling from 10 ms, the tenth would come after five seconds.
+	require.Eventually(t, func() bool { return f.connections() >= 10 }, 3*time.Second, 5*time.Millisecond)
+}
+
+func TestClosingASocketDoesNotWaitForAHello(t *testing.T) {
+	f := newFakeSocketMode(t)
+	f.mute = true
+	sock := OpenSocket(context.Background(), SocketConfig{AppToken: "xapp-1", Opener: f, Dialer: websocket.DefaultDialer})
+	require.Eventually(t, func() bool { return f.connections() == 1 }, time.Second, 5*time.Millisecond)
+
+	closed := make(chan struct{})
+	go func() { _ = sock.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for the hello")
+	}
+}
+
 // refusingOpener answers apps.connections.open the way Slack does for a revoked token.
 type refusingOpener struct{ calls int }
 
@@ -158,31 +217,4 @@ func TestSocketAppID(t *testing.T) {
 	id, err := SocketAppID(context.Background(), f, websocket.DefaultDialer, "xapp-1")
 	require.NoError(t, err)
 	assert.Equal(t, "AVIX", id)
-}
-
-// Closing must not wait for Slack: the server that closes holds the lock another one needs.
-func TestSocketClosesWhileItWaitsForSlacksHello(t *testing.T) {
-	dialled := make(chan struct{}, 1)
-	up := websocket.Upgrader{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := up.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer ws.Close()
-		dialled <- struct{}{}
-		_, _, _ = ws.ReadMessage() // no hello; ends when the client closes
-	}))
-	defer srv.Close()
-	sock := OpenSocket(context.Background(), SocketConfig{AppToken: "xapp-1", Opener: &fakeSocketMode{srv: srv}, Dialer: websocket.DefaultDialer,
-		OnEvent: func(EventCallback) {}})
-	<-dialled
-
-	closed := make(chan struct{})
-	go func() { _ = sock.Close(); close(closed) }()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		assert.Fail(t, "still waiting for the hello")
-	}
 }

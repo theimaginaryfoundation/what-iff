@@ -132,7 +132,7 @@ func (s *Service) hear(ctx context.Context, botID uuid.UUID, botUserID string, m
 // author, and arms the place's check.
 func (s *Service) hearIn(ctx context.Context, target models.DiscordBindingTarget, msg InboundMessage) {
 	b := target.Binding
-	if s.Background == nil || !b.Listen || !b.InboundEnabled || b.Status != models.DiscordBindingActive ||
+	if s.Background == nil || !b.Listen || !b.InboundEnabled || !target.Live() ||
 		(msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 		return
 	}
@@ -365,7 +365,7 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()))
 	fresh, err := s.Store.GetDiscordBindingTarget(ctx, newest.target.Binding.ID)
 	if err != nil || fresh == nil || !fresh.Binding.Listen || !fresh.Binding.InboundEnabled ||
-		fresh.Binding.Status != models.DiscordBindingActive || !s.threadOpen(ctx, *fresh) {
+		!fresh.Live() || !s.threadOpen(ctx, *fresh) {
 		return nil
 	}
 	b, bot := fresh.Binding, fresh.Bot

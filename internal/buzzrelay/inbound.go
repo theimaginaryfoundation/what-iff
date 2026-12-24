@@ -118,10 +118,12 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	var (
 		lines       []string
 		attachments []*models.FileAttachment
+		room        = MaxInboundAttachments
 	)
 	for _, m := range mentions {
 		quoteAuthor, quote := s.quoted(ctx, ep, signer, t.Agent.PubKey, b.ChannelID, m.w.ev, ThreadOf(m.w.ev))
-		atts, notes := s.ingestInbound(ctx, ep, signer, t.Agent.OwnerID, b.ChatID, m.w.ev, MaxInboundAttachments-len(attachments))
+		atts, tried, notes := s.ingestInbound(ctx, ep, signer, t.Agent.OwnerID, b.ChatID, m.w.ev, room)
+		room -= tried
 		attachments = append(attachments, atts...)
 		line := PromptText(m.w.ev.Content, m.author, b.ChannelName, personaName, npub, quoteAuthor, quote)
 		if len(notes) > 0 {
@@ -274,7 +276,9 @@ func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, 
 			cutOff()
 			return
 		case <-typing.C:
-			s.typing(ctx, ep, signer, t.Binding.ChannelID, &reply)
+			if s.liveTarget(ctx, t.Binding.ID) != nil { // paused meanwhile: no reply will come
+				s.typing(ctx, ep, signer, t.Binding.ChannelID, &reply)
+			}
 		case <-poll.C:
 			if jobID == uuid.Nil {
 				continue

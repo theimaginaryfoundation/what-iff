@@ -234,6 +234,8 @@ func (f *fakeStore) GetJob(context.Context, uuid.UUID, uuid.UUID) (*models.Job, 
 	return &models.Job{Status: models.JobStatusProcessing}, nil
 }
 
+func (f *fakeStore) CheckRelayPersona(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+
 func (f *fakeStore) GetChat(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -246,6 +248,7 @@ func (f *fakeStore) GetPersonality(context.Context, uuid.UUID, uuid.UUID) (*mode
 
 // fakeRelay records what is published and answers profile and id queries.
 type fakeRelay struct {
+	calls     int // of Publish
 	mu        sync.Mutex
 	published []nostr.Event
 	profiles  map[string]Profile
@@ -265,6 +268,7 @@ type fakeRelay struct {
 func (r *fakeRelay) Publish(_ context.Context, _ Endpoint, _ Signer, ev *nostr.Event) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.calls++
 	if len(r.errs) > 0 {
 		err := r.errs[0]
 		r.errs = r.errs[1:]
@@ -632,6 +636,27 @@ func TestAParentFromAnotherChannelIsNotQuoted(t *testing.T) {
 	assert.Equal(t, "alice (Buzz, #general): what does this say?", h.turns.turns[0].Message.Message)
 }
 
+func TestAPausedPersonaStopsTyping(t *testing.T) {
+	h := newHarness(t)
+	h.svc.TypingEvery, h.svc.TurnTimeout = 5*time.Millisecond, 5*time.Second
+	typed := func() int {
+		h.relay.mu.Lock()
+		defer h.relay.mu.Unlock()
+		return h.relay.calls
+	}
+	h.svc.HandleEvent(h.ctx, h.target.Binding.ID, h.say(t, h.alice, "hi", nil, h.agent.PublicKey()))
+	require.Eventually(t, func() bool { return typed() > 2 }, time.Second, time.Millisecond)
+
+	h.store.mu.Lock()
+	h.store.target.Agent.Status = models.BuzzAgentDisabled
+	h.store.mu.Unlock()
+
+	time.Sleep(30 * time.Millisecond) // one may be under way
+	before := typed()
+	time.Sleep(60 * time.Millisecond)
+	assert.Equal(t, before, typed())
+}
+
 func TestAnUnsandboxedThreadIsClosedUntilAcknowledged(t *testing.T) {
 	h := newHarness(t)
 	h.store.chat = &models.Chat{ID: h.target.Binding.ChatID, ContextScope: models.ContextScopeAccount}
@@ -743,6 +768,27 @@ func TestInboundFilesAreCappedOnAttempts(t *testing.T) {
 	prompt := h.turns.turns[0].Message.Message
 	assert.Equal(t, MaxInboundAttachments+1, strings.Count(prompt, "\n["), "one note per attempted file, one for the rest")
 	assert.Contains(t, prompt, fmt.Sprintf("[%d more file(s) were not added", 500-MaxInboundAttachments))
+}
+
+func TestFilesTriedForOneMentionCountForTheNext(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Ingest = unsupported{}
+	work := func(id string, n int) inboundWork {
+		ev := nostr.Event{Kind: KindStreamMessage, CreatedAt: time.Now().Unix(), Content: "@vix look " + id,
+			Tags: nostr.Tags{{"h", "chan-1"}, {"p", h.agent.PublicKey()}}}
+		for i := range n {
+			ev.Tags = append(ev.Tags, []string{"imeta", fmt.Sprintf("url https://acme.example/media/%s-%d.bin", id, i), "m application/octet-stream"})
+		}
+		require.NoError(t, ev.Sign(h.alice))
+		return inboundWork{target: h.store.target, ev: ev}
+	}
+	h.svc.defaults()
+
+	h.svc.runInbound(h.ctx, []inboundWork{work("one", 3), work("two", 3)})
+
+	h.relay.mu.Lock()
+	defer h.relay.mu.Unlock()
+	assert.Equal(t, MaxInboundAttachments, h.relay.fetches)
 }
 
 type fileReader map[string][]byte

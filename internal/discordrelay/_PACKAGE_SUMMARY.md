@@ -42,10 +42,12 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   A tag added by an edit goes without the copy overheard before it, which would be recorded in its place.
   Where the binding has `answer_name`, naming the bot counts as tagging it in both (`Service.trigger`, which `HandleInbound` uses too).
 - **Attachments in (`attachments_in.go`):** fetches files posted with a tag (a batched turn shares one per-message budget) from Discord's CDN only (`CDNFetcher`: HTTPS, an allow-listed host, public addresses checked after DNS on every connection) and saves them through `plugins.AttachmentIngester`.
+  The budget counts downloads tried, so failures cannot hold a thread's queue.
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
   Whoever creates the outbound link sends the reply (`StartOutboundDiscordLink` is the claim), and every part carries the same `nonce` on each attempt with `enforce_nonce` (`postNonce`), so a part whose answer was lost is not posted twice.
   A failed post that certainly left nothing in Discord (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed (`relaykit.Unconfirmed`).
   Narration the app folds away is left out (`relaykit.ReplyText`).
+  Nothing is answered or posted while the bot is paused or the binding broken: `HandleInbound`, `runInbound`, `post`, the failure notices and the typing indicator check `DiscordBindingTarget.Live`, so a pause also stops queued tags, a running turn's reply and an armed post.
 - **Restarts (`restart.go`, ADR 0x025 §2):** `Drain` ends the relay's work when the server stops: posts in progress finish, and whoever's turn was cut off or whose tag was waiting gets `NoticeRestarted` once per thread, never a bot.
   `Recover` runs when an instance starts leading: it posts the replies an ended server saved but did not post, and gives the notice for turns that ended without one.
   `sendMessage` waits out Discord's rate limits itself, since discordgo's wait does not end with its context and would outlast the drain.

@@ -312,6 +312,8 @@ func (f *fakeStore) SetDiscordBindingStatus(_ context.Context, id uuid.UUID, st 
 	return nil
 }
 
+func (f *fakeStore) CheckRelayPersona(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+
 func (f *fakeStore) GetChat(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.Chat, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -539,11 +541,17 @@ type fakeTurns struct {
 	turns []plugins.UserTurn
 	ids   []uuid.UUID // the saved user message of each started turn
 	err   error
+	// onStart runs as a turn starts; fails has every turn's job fail.
+	onStart func()
+	fails   bool
 }
 
 func (t *fakeTurns) StartUserTurn(_ context.Context, turn plugins.UserTurn) (*models.ChatMessageResponse, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.onStart != nil {
+		t.onStart()
+	}
 	if t.err != nil {
 		return nil, t.err
 	}
@@ -552,6 +560,9 @@ func (t *fakeTurns) StartUserTurn(_ context.Context, turn plugins.UserTurn) (*mo
 	t.ids = append(t.ids, msgID)
 	t.store.mu.Lock()
 	t.store.jobs[jobID] = &models.Job{ID: jobID, Status: models.JobStatusProcessing}
+	if t.fails {
+		t.store.jobs[jobID].Status = models.JobStatusFailed
+	}
 	// The saved user message, as the agent keeps it (a listening turn's reply reads it).
 	t.store.messages[msgID] = &models.ChatMessage{ID: msgID, ChatID: turn.Message.ChatID, Message: turn.Message.Message}
 	t.store.mu.Unlock()
@@ -901,6 +912,116 @@ func TestAPendingPostIsNotSentThroughABrokenBinding(t *testing.T) {
 	h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID})
 
 	assert.Empty(t, h.discord.allPosts())
+}
+
+// A pause stops what is queued, running or armed, not only new tags.
+func TestNothingIsPostedThroughAPausedBot(t *testing.T) {
+	pause := func(h *harness) {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		h.target.Bot.Status = models.DiscordBotDisabled
+	}
+	for name, run := range map[string]func(t *testing.T, h *harness){
+		"armed": func(t *testing.T, h *harness) {
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "armed before the pause"}
+			h.store.pending[h.target.Binding.ChatID] = []uuid.UUID{h.target.Binding.ID}
+			pause(h)
+			h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID})
+		},
+		"a new tag": func(t *testing.T, h *harness) {
+			pause(h)
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+			time.Sleep(30 * time.Millisecond)
+			assert.Empty(t, h.turns.started())
+		},
+		"a queued tag": func(t *testing.T, h *harness) {
+			before := *h.target
+			pause(h)
+			h.svc.runInbound(h.ctx, []inboundWork{{target: before, msg: h.tag("m1")}})
+			assert.Empty(t, h.turns.started())
+		},
+		"the notice of a failed turn": func(t *testing.T, h *harness) {
+			pause(h)
+			h.svc.channelNotice(h.ctx, h.target.Binding.ID, h.tag("m1"), NoticeFailed)
+		},
+		"a turn that cannot start": func(t *testing.T, h *harness) {
+			h.turns.onStart, h.turns.err = func() { pause(h) }, errors.New("down")
+			h.svc.runInbound(h.ctx, []inboundWork{{target: *h.target, msg: h.tag("m1")}})
+		},
+		"a turn that fails midway": func(t *testing.T, h *harness) {
+			h.turns.onStart, h.turns.fails = func() { pause(h) }, true
+			h.svc.runInbound(h.ctx, []inboundWork{{target: *h.target, msg: h.tag("m1")}})
+			assert.Len(t, h.turns.started(), 1)
+		},
+		"a conversation it overheard": func(t *testing.T, h *harness) {
+			bg := h.listening(t, "JOIN")
+			before := *h.target
+			pause(h)
+			assert.Empty(t, h.svc.decideListen(h.ctx, []inboundWork{{target: before, msg: h.chatter("m1", "222", "anyone around?")}}))
+			assert.Empty(t, bg.asked(), "no check is spent on it")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.defaults()
+			run(t, h)
+			assert.Empty(t, h.discord.allPosts())
+		})
+	}
+}
+
+func TestEditsWhilePausedAreNotNoted(t *testing.T) {
+	h := newHarness(t)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	h.replyToTurn(t, 0, "hi")
+	h.store.mu.Lock()
+	h.target.Bot.Status = models.DiscordBotDisabled
+	h.store.mu.Unlock()
+
+	edited := h.tag("m1")
+	edited.Content, edited.EditedAt = "<@111> hello there", time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, edited)
+
+	assert.Empty(t, h.svc.edits.takeNotes(h.target.Binding.ChatID))
+}
+
+func TestAPausedBotStopsTyping(t *testing.T) {
+	h := newHarness(t)
+	h.svc.TypingEvery = 5 * time.Millisecond
+	typed := func() int {
+		h.discord.mu.Lock()
+		defer h.discord.mu.Unlock()
+		return h.discord.typing
+	}
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return typed() > 2 }, time.Second, time.Millisecond)
+
+	h.store.mu.Lock()
+	h.target.Bot.Status = models.DiscordBotDisabled
+	h.store.mu.Unlock()
+
+	time.Sleep(30 * time.Millisecond) // one may be under way
+	before := typed()
+	time.Sleep(60 * time.Millisecond)
+	assert.Equal(t, before, typed())
+}
+
+// The person who asked gets nothing, and no outbound link says why.
+func TestAReplyWhoseConnectionCannotBeReadIsLogged(t *testing.T) {
+	h := newHarness(t)
+	core, logs := observer.New(zap.ErrorLevel)
+	h.svc.Logger = zap.New(core)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return h.inboundAttached(0) }, time.Second, 5*time.Millisecond)
+	h.store.mu.Lock()
+	delete(h.store.targets, h.target.Binding.ID)
+	h.store.mu.Unlock()
+
+	h.reply(t, 0, "hi")
+
+	assert.Empty(t, h.discord.allPosts())
+	assert.Equal(t, 1, logs.Len())
 }
 
 func TestAReplyWithNoDiscordConnectionPostsNothing(t *testing.T) {

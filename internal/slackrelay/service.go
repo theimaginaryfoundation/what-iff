@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -52,6 +53,8 @@ type Store interface {
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 }
 
 // Slack is how the service reaches Slack's Web API (*API satisfies it).
@@ -65,7 +68,9 @@ type Slack interface {
 	UserInfo(ctx context.Context, botToken, userID string) (*User, error)
 	ThreadParent(ctx context.Context, botToken, channel, threadTS string) (*Message, error)
 	Download(ctx context.Context, botToken, rawURL string, limit int64) ([]byte, error)
-	UploadFile(ctx context.Context, botToken, channel, threadTS, name string, data []byte) error
+	// UploadFile gives Slack a file and returns its id; ShareFile posts it in the channel.
+	UploadFile(ctx context.Context, botToken, name string, data []byte) (string, error)
+	ShareFile(ctx context.Context, botToken, channel, threadTS, fileID, name string) error
 }
 
 // Notices posted to Slack when a mention cannot be answered. They are neutral on purpose:
@@ -330,6 +335,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.SlackBindingTarget) b
 	chat, err := s.Store.GetChat(ctx, t.App.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.App.OwnerID, t.App.PersonalityID),
 		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.SlackBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
@@ -398,7 +404,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetSlackBindingTarget(ctx, id)
-		if err != nil || target.App.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrSlackBindingNotFound, id, ev.MessageID)
+			continue
+		}
+		if target.App.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev.MessageID, "", nil)
@@ -411,7 +421,9 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.SlackMes
 		postedTo[inbound.BindingID] = true // whoever asked was told to ask again (cutOff)
 		return
 	}
-	if target, err := s.Store.GetSlackBindingTarget(ctx, inbound.BindingID); err == nil {
+	if target, err := s.Store.GetSlackBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrSlackBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
 		linkID := inbound.ID
 		s.post(ctx, *target, ev.MessageID, inbound.ThreadTS, &linkID)
 		postedTo[target.Binding.ID] = true
@@ -490,13 +502,9 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 		}
 	}
 	if err == nil {
-		for _, f := range files {
-			_, ferr := s.withRetry(ctx, func() (string, error) {
-				return "", s.Slack.UploadFile(ctx, app.BotToken, b.ChannelID, thread, f.Name, f.Data)
-			})
-			if ferr != nil {
-				log.Warn("slack relay: upload reply file", zap.String("file", f.Name), zap.Error(ferr))
-			}
+		ferr := s.postFiles(ctx, app.BotToken, b.ChannelID, thread, files, link.ID, log)
+		if len(parts) == 0 {
+			err = ferr // the files were the whole reply
 		}
 	}
 	record, cancel := relaykit.RecordContext(ctx)
@@ -510,6 +518,50 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	} else {
 		log.Warn("slack relay: post failed", zap.Error(err))
 	}
+}
+
+// postFiles posts a reply's files into thread, and names those that failed in a note there. It
+// returns an error when none of them was posted.
+func (s *Service) postFiles(ctx context.Context, token, channel, thread string, files []relaykit.ReplyFile, linkID uuid.UUID, log *zap.Logger) error {
+	var failed []string
+	var errs []error
+	for _, f := range files {
+		if err := s.postFile(ctx, token, channel, thread, f); err != nil {
+			log.Warn("slack relay: post reply file", zap.String("file", f.Name), zap.Error(err))
+			failed, errs = append(failed, f.Name), append(errs, err)
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	note := "_" + escapeMrkdwn(skippedNote(failed)) + "_"
+	if _, err := s.postPart(ctx, token, channel, thread, note, linkID.String()+"/files", log); err != nil {
+		log.Warn("slack relay: say which files were not posted", zap.Error(err))
+	}
+	if len(failed) < len(files) {
+		return nil
+	}
+	return errors.Join(errs...)
+}
+
+// postFile uploads one file and shares it in thread, retrying transient failures. Slack cannot be
+// asked whether a share whose answer was lost went through, and a second one would show the file
+// twice, so only a share that was certainly not taken is tried again.
+func (s *Service) postFile(ctx context.Context, token, channel, thread string, f relaykit.ReplyFile) error {
+	id, err := s.withRetry(ctx, func() (string, error) { return s.Slack.UploadFile(ctx, token, f.Name, f.Data) })
+	if err != nil {
+		return err
+	}
+	var lost error
+	_, err = s.withRetry(ctx, func() (string, error) {
+		err := s.Slack.ShareFile(ctx, token, channel, thread, id, f.Name)
+		if err != nil && !notTaken(err) {
+			lost = relaykit.Unconfirmed(err, true)
+			return "", nil
+		}
+		return "", err
+	})
+	return errors.Join(err, lost)
 }
 
 // postPart posts one part of a reply under key, retrying transient failures. chat.postMessage

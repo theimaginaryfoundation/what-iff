@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -60,6 +61,8 @@ type Store interface {
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 	// DiscordBotNames are the stored names a bot answers to for the name trigger: its persona's
 	// name and its Discord username as last synced.
 	DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error)
@@ -84,9 +87,6 @@ const (
 	NoticeRestarted = "I was restarted before I could answer. Please ask me again."
 )
 
-// UnrestrictedWarning is recorded on a binding (its last_error, shown in the app,
-// never posted to Discord) when tags are being dropped because the bound thread
-// is no longer sandboxed and the binding carries no acknowledgement.
 // ThreadDeletedError is recorded on a binding (status broken) when its relay thread no longer
 // exists, so the app shows why tags go unanswered. Repointing the binding clears it.
 const ThreadDeletedError = "The relay thread was deleted. Connect this channel to another thread."
@@ -95,6 +95,9 @@ const ThreadDeletedError = "The relay thread was deleted. Connect this channel t
 // starts from Discord is not the owner's own chat traffic.
 const TurnSource = "discord"
 
+// UnrestrictedWarning is recorded on a binding (its last_error, shown in the app,
+// never posted to Discord) when tags are being dropped because the bound thread
+// is no longer sandboxed and the binding carries no acknowledgement.
 const UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Discord tags are not answered. " +
 	"Sandbox the thread again, or acknowledge that anyone allowed to tag the bot may use everything the thread can read."
 
@@ -260,7 +263,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 	b := target.Binding
 	s.refreshChannelName(ctx, *target, msg)
-	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
+	if !b.InboundEnabled || !target.Live() {
 		return
 	}
 	if reason == TriggerName && !b.AnswerName {
@@ -312,7 +315,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
 	// bot's name: they may have been talking about it, not to it.
 	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
-		go s.notice(ctx, target.Bot.Token, msg.ChannelID, msg.ID, NoticeBusy)
+		go s.channelNotice(ctx, b.ID, msg, NoticeBusy)
 	}
 }
 
@@ -374,6 +377,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget)
 	chat, err := s.Store.GetChat(ctx, t.Bot.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.Bot.OwnerID, t.Bot.PersonalityID),
 		Acknowledged: b.AllowUnrestricted || b.Kind == models.DiscordBindingDM, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
@@ -454,12 +458,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetDiscordBindingTarget(ctx, id)
-		if err != nil || target.Bot.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrDiscordBindingNotFound, id, ev.MessageID)
 			continue
 		}
-		if target.Binding.Status != models.DiscordBindingActive {
-			// Broken since the post was asked for (its thread was deleted, say).
-			s.Logger.Info("discord relay: binding not active; not posting", zap.String("binding_id", id.String()))
+		if target.Bot.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev, target.Binding.ChannelID, "", nil)
@@ -490,6 +493,12 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		replyToLink = &answered.ID
 	}
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()), zap.String("message_id", messageID.String()))
+	if !target.Live() {
+		// Paused, or broken since the post was asked for: a pause also stops replies already armed
+		// or in flight.
+		log.Info("discord relay: binding not live; not posting")
+		return
+	}
 
 	link, created, err := s.Store.StartOutboundDiscordLink(ctx, b.ID, messageID, channelID, replyToLink)
 	if err != nil {
@@ -545,6 +554,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		var posted []string
 		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], nonces, toFiles(files), mentions)
 		ids = append(ids, posted...)
+		if len(ids) > 0 {
+			replyTo = "" // the first part went out as the reply; another would notify the author again
+		}
 		unsure = (unsure && len(posted) == 0) || (err != nil && !notTaken(err))
 		if errors.Is(err, ErrNoAccess) && len(files) > 0 && len(ids) < len(parts) {
 			// Missing the Attach Files permission is common and does not stop
@@ -562,9 +574,6 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 			break
 		}
 		backoff *= 2
-		if len(ids) > 0 {
-			replyTo = "" // the first part already went out as the reply
-		}
 	}
 	record, cancel := relaykit.RecordContext(ctx)
 	defer cancel()
@@ -598,7 +607,9 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordM
 		postedTo[inbound.BindingID] = true // whoever asked was told to ask again (cutOff)
 		return
 	}
-	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err == nil {
+	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrDiscordBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
 		replyTo := ""
 		// A conversation the persona joined is answered with an ordinary message: a reply would
 		// ping someone who never addressed the bot. The saved turn says so (it opens with
@@ -632,6 +643,24 @@ func (s *Service) keepOrphan(ev replyhook.Event) {
 // takeOrphan returns and forgets the reply kept for a user message, if any.
 func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 	return s.replies.TakeOrphan(messageID)
+}
+
+// channelNotice posts a notice under msg in a binding's channel, and reports whether the notice is
+// there, or may be. The binding is read again first: a notice can come long after the turn started,
+// and nothing is posted once the bot is paused or the binding broken.
+func (s *Service) channelNotice(ctx context.Context, bindingID uuid.UUID, msg InboundMessage, text string) bool {
+	fresh := s.liveTarget(ctx, bindingID)
+	return fresh != nil && s.notice(ctx, fresh.Bot.Token, msg.ChannelID, msg.ID, text)
+}
+
+// liveTarget is the binding as it is now, or nil when nothing may be posted through it or it cannot
+// be read.
+func (s *Service) liveTarget(ctx context.Context, bindingID uuid.UUID) *models.DiscordBindingTarget {
+	fresh, err := s.Store.GetDiscordBindingTarget(ctx, bindingID)
+	if err != nil || fresh == nil || !fresh.Live() {
+		return nil
+	}
+	return fresh
 }
 
 // notice posts a short reply to the triggering message; a failure is not retried. It reports

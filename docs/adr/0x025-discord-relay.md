@@ -68,7 +68,11 @@ The three relays share what happens then (`relaykit.Stopping`, `relaykit.Recover
 - **`discord_message_link`**: one row per message that crossed the boundary: the What Iff message, the binding, `direction`, the Discord message ids, and for inbound messages the author id and display name. Unique on (binding, inbound Discord message id): the dedupe key for retries and leader handover. It is also the inbound message's provenance (who said it), and the outbound delivery record.
 - **`discord_pending_post`**: "post the next reply in this thread to this binding", set by the composer toggle or the `post_to_discord` tool and consumed by the reply hook. It expires after 30 minutes.
 
-Persona and thread are plain UUID columns, so the `Personality` and `Chat` schemas stay unaware of the relay; a deleted persona or thread shows up as a broken binding.
+Persona and thread are plain UUID columns, so the `Personality` and `Chat` schemas stay unaware of the relay.
+Deleting a persona pauses its bot and marks the bot's bindings broken, with the reason: its relay threads would otherwise be answered by the owner's default persona, under the deleted one's name.
+The owner can resume the bot, so the relay also checks before every turn that the persona exists, and marks the binding broken again if it does not.
+The Slack and Buzz relays do the same.
+A deleted thread shows up as a broken binding at the next tag.
 
 ### 4. Output mirroring
 
@@ -98,6 +102,8 @@ Nothing writes a separate "Discord version" of a reply.
 - Replies are split at 2000 characters on paragraph, then line boundaries, never inside a code block; Markdown tables become code blocks. Files saved with the reply are uploaded within Discord's limits, and anything left out is named in a note.
 - Only files the reply produced are posted with it. A file a tool merely fetched for the model to look at (`find_context`'s fetch mode) is marked context-only: the reply shows it in the app as a reference row sharing the original's stored object (`file_attachments.context_only`), but the relay skips those rows, so the owner's existing files are never re-published to a channel.
 - Delivery is asynchronous through the reply hook, never delays or fails the turn, retries transient errors, and posts a reply to a binding at most once. A rejected token marks the bot `invalid_token`; a channel the bot can no longer post to marks the binding `broken`.
+- Nothing is answered or posted while the persona's bot is paused or the binding is broken.
+  This is checked again just before each post, so a pause also stops a reply already armed (composer, `post_to_discord`) or a turn already running; arming a post on such a binding is refused (409).
 - At most once has two halves (what-iff#694). The outbound link's id is derived from the binding and the reply, so creating it is the claim: of two sends at once, only one posts. A process that is killed between the claim and the post loses that post; one that is stopped finishes or records it (§2).
   Every message carries a `nonce` with `enforce_nonce`, the same on each attempt, so when Discord took a message but its answer was lost (a timeout, a 502), sending it again returns the message already there. Discord remembers a nonce for a few minutes, longer than the retries last.
   A post that still fails gives its claim up only when Discord certainly has nothing: it answered no (a 4xx), or no connection could be opened. The link is then `failed`, and the next reply hook for that reply takes the claim in one conditional update and sends the parts not yet in `posted_message_ids`.

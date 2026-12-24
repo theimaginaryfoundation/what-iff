@@ -12,7 +12,8 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
   The supervisor runs the service's `Recover` when it starts leading, and the server's shutdown runs its `Drain` (`plugins.Deps.OnShutdown`), which stops the supervisor.
   The gateway sink forwards messages, channel renames (`ChannelRenamed`) and each server's channels at connect (`ChannelsSeen`) to the service, the last two run off the event goroutine.
   Listing a server's channels (`listChannels`) also records the current names of the bot's bound channels among them (`discordrelay.SyncChannelNames`, what-iff#353).
-- **`Handler` (`handlers.go`):** bots (add with token validation, update, pause, remove, sync profile, start an owner DM link with `/bots/{id}/dm-link` (409 while the DMs are linked), list servers and channels), bindings (create, update with `answer_agents`, `answer_name`, `listen` and `listen_daily_checks` (1 to 500), and `post_without_asking`, remove), a thread's Discord state, and the composer toggle (`/chats/{chatId}/pending/{bindingId}`).
+- **`Handler` (`handlers.go`):** bots (add with token validation, update, pause, remove, sync profile, start an owner DM link with `/bots/{id}/dm-link` (409 while the DMs are linked), list servers and channels), bindings (create, update with `answer_agents`, `answer_name`, `listen` and `listen_daily_checks` (1 to 500), and `post_without_asking`, remove), a thread's Discord state, and the composer toggle (`/chats/{chatId}/pending/{bindingId}`, 409 while the bot is paused or the binding broken).
+  After a bot changes it kicks the supervisor so the gateway reconciles at once.
 
 ## Key types and entry points
 
@@ -26,7 +27,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 ## Non-obvious decisions
 
 - **A relay thread the server creates for a channel is sandboxed and quiet:** `ContextScope` sandbox, so `CreateChat` gives it the sandbox's default-off tools (`models.SandboxDefaultDisabledTools`), and no MCP connectors (it uses `CreateChat`, which attaches none).
-  A refresh or a new token clears `invalid_token` and `intent_disabled` (the gateway's refusals, recorded through the datastore it is given as `Status`) but never resumes a bot the owner paused (`botStatus`).
+  A refresh or a new token clears `invalid_token` and `intent_disabled` (the gateway's refusals, recorded through the datastore it is given as `Status`) but never resumes a bot the owner paused.
   Binding an existing thread leaves its settings alone.
 - **Threads that are not sandboxed need an acknowledgement** (`allow_unrestricted`) to be bound or repointed to, and it is stored only while the thread is not sandboxed (`bindableChat`, `discordrelay.RelayThreadOpenWithoutAcknowledgement`).
   Bindings report whether their thread is sandboxed right now (`chat_sandboxed`, computed on read).
