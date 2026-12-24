@@ -191,6 +191,31 @@ const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
       `<w:trPr><w:gridBefore w:val="1"/><w:gridAfter w:val="1"/></w:trPr>${TC('D', '', 2000)}`,
     ]),
   },
+  { name: 'symbols', body: P(`<w:r><w:sym w:font="Wingdings" w:char="F0FE"/><w:t xml:space="preserve"> done</w:t></w:r>`) },
+  {
+    name: 'alignment tabs',
+    body: P(`${T('Left')}<w:r><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/></w:r>${T('Right')}`),
+  },
+  {
+    name: 'run properties the editor does not model',
+    body: P(
+      T(
+        'mixed',
+        '<w:rFonts w:ascii="Arial" w:eastAsia="MS Mincho" w:hAnsi="Arial" w:cs="Arial"/><w:position w:val="6"/><w:lang w:val="ja-JP"/>',
+      ) +
+        T(
+          'rtl',
+          '<w:bCs/><w:color w:val="4472C4" w:themeColor="accent1"/><w:sz w:val="24"/><w:szCs w:val="28"/><w:rtl/><w:lang w:bidi="ar-SA"/>',
+        ) +
+        T('theme', '<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/><w:dstrike/><w:u w:val="single" w:color="FF0000"/>'),
+    ),
+  },
+  {
+    name: 'an automatic colour in a coloured style',
+    body: P(
+      `<w:pPr><w:pStyle w:val="Unnumbered"/><w:rPr><w:rFonts w:eastAsia="MS Mincho"/></w:rPr></w:pPr>${T('Plain', '<w:color w:val="auto"/>')}`,
+    ),
+  },
 ];
 
 describe('saving a Word file with no edit', () => {
@@ -342,5 +367,33 @@ describe('sections in a saved Word file', () => {
     });
     expect(xml).toMatch(/<w:pgMar [^>]*w:left="720"[^>]*w:gutter="360"\/>/);
     expect(xml.match(/<w:pgMar/g)).toHaveLength(1);
+  });
+});
+
+describe('formatting in a saved Word file', () => {
+  const MIXED = T(
+    'mixed',
+    '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="MS Mincho" w:cs="Arial"/><w:color w:val="4472C4" w:themeColor="accent1"/><w:sz w:val="24"/><w:szCs w:val="28"/>',
+  );
+
+  it('changes only what was edited in a run', async () => {
+    const { after } = await save(P(MIXED), { edit: doc => styleRun(doc, 'mixed', { bl: 1, cl: { rgb: '#FF0000' } }) });
+    const rPr = runProperties(await after, 'mixed');
+    expect(Array.from(rPr.children).map(c => c.localName)).toEqual(['rFonts', 'b', 'bCs', 'color', 'sz', 'szCs']);
+    expect(within(rPr, 'w:color')[0].getAttribute('w:val')).toBe('FF0000');
+    expect(within(rPr, 'w:color')[0].hasAttribute('w:themeColor')).toBe(false);
+    expect(within(rPr, 'w:szCs')[0].getAttribute('w:val')).toBe('28');
+  });
+
+  it('keeps the East Asian font when another font is chosen', async () => {
+    const { after } = await save(P(MIXED), { edit: doc => styleRun(doc, 'mixed', { ff: 'Georgia' }) });
+    const fonts = within(runProperties(await after, 'mixed'), 'w:rFonts')[0];
+    expect(fonts.getAttribute('w:ascii')).toBe('Georgia');
+    expect(fonts.getAttribute('w:eastAsia')).toBe('MS Mincho');
+  });
+
+  it('shows a ticked box for its Wingdings symbol', async () => {
+    const { document } = await save(P('<w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r>'));
+    expect(document.body.dataStream).toBe('☑\r\n');
   });
 });

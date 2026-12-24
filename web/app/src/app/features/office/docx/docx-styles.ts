@@ -99,7 +99,130 @@ export function textStyleFromRPr(rPr: Element | null | undefined): DocTextStyle 
   return Object.keys(out).length ? out : undefined;
 }
 
-export function rPrXml(ts: DocTextStyle | undefined, styleId?: string): string {
+/** CT_RPr child order. */
+const RPR_ORDER = [
+  'rStyle',
+  'rFonts',
+  'b',
+  'bCs',
+  'i',
+  'iCs',
+  'caps',
+  'smallCaps',
+  'strike',
+  'dstrike',
+  'outline',
+  'shadow',
+  'emboss',
+  'imprint',
+  'noProof',
+  'snapToGrid',
+  'vanish',
+  'webHidden',
+  'color',
+  'spacing',
+  'w',
+  'kern',
+  'position',
+  'sz',
+  'szCs',
+  'highlight',
+  'u',
+  'effect',
+  'bdr',
+  'shd',
+  'fitText',
+  'vertAlign',
+  'rtl',
+  'cs',
+  'em',
+  'lang',
+  'eastAsianLayout',
+  'specVanish',
+  'oMath',
+];
+
+/** The text style field each run property is read into. */
+const RPR_FIELD: Record<string, keyof DocTextStyle> = {
+  rFonts: 'ff',
+  b: 'bl',
+  bCs: 'bl',
+  i: 'it',
+  iCs: 'it',
+  caps: 'caps',
+  smallCaps: 'smallCaps',
+  strike: 'st',
+  dstrike: 'st',
+  vanish: 'hidden',
+  color: 'cl',
+  spacing: 'sc',
+  sz: 'fs',
+  szCs: 'fs',
+  highlight: 'bg',
+  shd: 'bg',
+  u: 'ul',
+  vertAlign: 'va',
+};
+
+/** The parts of w:rFonts that name fonts for East Asian text, which a font chosen in the editor leaves alone. */
+const EAST_ASIAN_FONT = ['eastAsia', 'eastAsiaTheme', 'hint'];
+
+/**
+ * A run's properties as XML, when writing its text style again would lose some of them: an East
+ * Asian font, right-to-left text, a theme colour. Undefined when the style says it all. The style
+ * reference and revision marks have places of their own.
+ */
+export function keptRunProperties(rPr: Element | null | undefined): string | undefined {
+  const own = elementChildren(rPr).filter(
+    el => el.namespaceURI !== NS.w || (RPR_ORDER.includes(el.localName) && el.localName !== 'rStyle'),
+  );
+  if (!own.length) return undefined;
+  const written = parseFragment(rPrXml(textStyleFromRPr(rPr)))[0];
+  const isWritten = (el: Element) => {
+    const same = child(written, NS.w, el.localName);
+    return (
+      el.namespaceURI === NS.w &&
+      !!same &&
+      Array.from(el.attributes).every(a => a.name.startsWith('xmlns') || same.getAttribute(a.name) === a.value)
+    );
+  };
+  return own.every(isWritten) ? undefined : own.map(el => stripRootNamespaces(serializeXml(el))).join('');
+}
+
+/**
+ * The properties of a run that came from a file: what it had, except for the fields edited since,
+ * which are written from the style. `effective` is the run's whole style and `ts` the part of it
+ * that differs from its paragraph's.
+ */
+function mergeKeptRun(built: { name: string; xml: string }[], ts: DocTextStyle, effective: DocTextStyle): string {
+  const wrapper = parseFragment(`<w:rPr>${ts.docxRPr}</w:rPr>`)[0];
+  if (!wrapper) return built.map(p => p.xml).join('');
+  const original = textStyleFromRPr(wrapper) ?? {};
+  const edited = (field: keyof DocTextStyle) =>
+    original[field] === undefined ? ts[field] !== undefined : JSON.stringify(effective[field]) !== JSON.stringify(original[field]);
+  const kept = elementChildren(wrapper).filter(el => {
+    const field = el.namespaceURI === NS.w ? RPR_FIELD[el.localName] : undefined;
+    return !field || !edited(field);
+  });
+  const keptFields = new Set(kept.map(el => (el.namespaceURI === NS.w ? RPR_FIELD[el.localName] : undefined)));
+  const parts = built.filter(p => !RPR_FIELD[p.name] || !keptFields.has(RPR_FIELD[p.name]));
+  const fonts = child(wrapper, NS.w, 'rFonts');
+  if (fonts && !kept.includes(fonts)) {
+    const eastAsian = EAST_ASIAN_FONT.filter(name => attr(fonts, NS.w, name))
+      .map(name => ` w:${name}="${escapeXml(attr(fonts, NS.w, name)!)}"`)
+      .join('');
+    const font = parts.find(p => p.name === 'rFonts');
+    if (font) font.xml = font.xml.replace('/>', `${eastAsian}/>`);
+    else if (eastAsian) parts.push({ name: 'rFonts', xml: `<w:rFonts${eastAsian}/>` });
+  }
+  return orderedProperties(
+    [...parts, ...kept.map(el => ({ name: el.localName, xml: stripRootNamespaces(serializeXml(el)) }))],
+    undefined,
+    RPR_ORDER,
+  );
+}
+
+export function rPrXml(ts: DocTextStyle | undefined, styleId?: string, effective: DocTextStyle | undefined = ts): string {
   const parts: string[] = [];
   if (styleId) parts.push(`<w:rStyle w:val="${escapeXml(styleId)}"/>`);
   if (!ts && !styleId) return '';
@@ -124,6 +247,10 @@ export function rPrXml(ts: DocTextStyle | undefined, styleId?: string): string {
     if (ts.va === 3) parts.push('<w:vertAlign w:val="superscript"/>');
     else if (ts.va === 2) parts.push('<w:vertAlign w:val="subscript"/>');
     else if (ts.va === 1) parts.push('<w:vertAlign w:val="baseline"/>');
+  }
+  if (ts?.docxRPr) {
+    const built = parts.flatMap(xml => splitExtras(xml));
+    return `<w:rPr>${mergeKeptRun(built, ts, effective ?? ts)}</w:rPr>`;
   }
   return parts.length ? `<w:rPr>${parts.join('')}</w:rPr>` : '';
 }

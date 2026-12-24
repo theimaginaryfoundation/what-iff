@@ -399,7 +399,7 @@ class DocxWriter {
       after: new Map(),
       outerOpen: new Map(),
       outerClose: new Map(),
-      breakAt: new Map(),
+      characterAt: new Map(),
       rPrChanges: [],
       blockSdts: [],
       rowSdts: [],
@@ -566,7 +566,7 @@ class DocxWriter {
         const runEnd = Math.min(end, run ? run.ed : (runs.find(r => r.st > p)?.st ?? end), nextMark(p, end));
         const text = stream.slice(p, runEnd);
         const direct = this.directTs(run, baseTs, paragraphDirectTs);
-        const rPr = rPrXml(direct, run?.sId && this.styles[run.sId] ? run.sId : undefined);
+        const rPr = rPrXml(direct, run?.sId && this.styles[run.sId] ? run.sId : undefined, run?.ts);
         out.push(open(withRunExtras(rPr, '', rPrChangeAt(p)), text, p));
         flush(ctx.after, runEnd - 1);
         p = runEnd;
@@ -582,7 +582,11 @@ class DocxWriter {
       let pos = at - 1;
       for (const ch of text) {
         pos += ch.length;
-        if (ch === TOKEN.TAB) {
+        const special = ctx.characterAt.get(pos - ch.length + 1);
+        if (special?.shown === ch) {
+          flush();
+          pieces.push(special.xml);
+        } else if (ch === TOKEN.TAB) {
           flush();
           pieces.push('<w:tab/>');
         } else if (ch === TOKEN.PAGE_BREAK) {
@@ -591,7 +595,7 @@ class DocxWriter {
         } else if (ch === TOKEN.COLUMN_BREAK) {
           flush();
           // A bare \\v is a soft line break; see BodyBuilder.lineOrColumnBreak.
-          pieces.push(ctx.breakAt.get(pos) ?? '<w:br/>');
+          pieces.push('<w:br/>');
         } else if (
           ch === TOKEN.CUSTOM_RANGE_START ||
           ch === TOKEN.CUSTOM_RANGE_END ||
@@ -722,8 +726,10 @@ class DocxWriter {
             // A run is cut where the change's formatting starts and stops.
             push(ctx.before, range.startIndex, '');
             push(ctx.after, range.endIndex, '');
-          } else if (props['breakType'] === 'column') ctx.breakAt.set(range.startIndex, '<w:br w:type="column"/>');
-          else if (props['docxBreakXml']) ctx.breakAt.set(range.startIndex, String(props['docxBreakXml']));
+          } else if (props['breakType'] === 'column')
+            ctx.characterAt.set(range.startIndex, { shown: TOKEN.COLUMN_BREAK, xml: '<w:br w:type="column"/>' });
+          else if (props['docxCharacterXml'])
+            ctx.characterAt.set(range.startIndex, { shown: String(props['docxCharacter']), xml: String(props['docxCharacterXml']) });
           break;
         }
         case CUSTOM_RANGE.BOOKMARK: {
@@ -1087,8 +1093,8 @@ interface WriteContext {
   /** Tags that go around a hyperlink or field, by its range. */
   outerOpen: Map<DocCustomRange, string[]>;
   outerClose: Map<DocCustomRange, string[]>;
-  /** The XML of a line or column break that is not a plain `<w:br/>`. */
-  breakAt: Map<number, string>;
+  /** Characters that stand for an element of their own (a column break, a symbol, an alignment tab). */
+  characterAt: Map<number, { shown: string; xml: string }>;
   rPrChanges: DocCustomRange[];
   blockSdts: DocCustomRange[];
   rowSdts: DocCustomRange[];

@@ -51,6 +51,7 @@ import {
 } from './docx-revisions';
 import {
   ParagraphProps,
+  keptRunProperties,
   listTypeForNum,
   paragraphPropsFromPPr,
   resolveTextStyle,
@@ -141,6 +142,7 @@ export class BodyBuilder {
   private readonly openBookmarks = new Map<string, { name: string; start: number }>();
   private readonly openComments = new Map<string, number>();
   private readonly closedComments = new Set<string>();
+  private readonly keptRPr = new Map<string, string | undefined>();
 
   constructor(private readonly ctx: BodyContext) {}
 
@@ -232,6 +234,8 @@ export class BodyBuilder {
   private paragraph(p: Element): void {
     const pPr = child(p, NS.w, 'pPr');
     const props = paragraphPropsFromPPr(pPr);
+    const markRPr = this.keptRunProperties(child(pPr, NS.w, 'rPr'));
+    if (markRPr) props.markTextStyle = { ...props.markTextStyle, docxRPr: markRPr };
     const baseTs = this.paragraphBaseTextStyle(props);
     this.inlineContent(p, baseTs);
     this.endParagraph(props, extrasXml(pPr, MODELLED_PPR), markExtras(pPr));
@@ -337,8 +341,7 @@ export class BodyBuilder {
     const rPr = child(r, NS.w, 'rPr');
     const sId = wval(child(rPr, NS.w, 'rStyle')) ?? undefined;
     const charStyle = sId ? resolveTextStyle(this.ctx.styles, sId) : {};
-    const direct = textStyleFromRPr(rPr);
-    const ts = mergeTs(baseTs, charStyle, direct);
+    const ts = mergeTs(baseTs, charStyle, textStyleFromRPr(rPr), { docxRPr: this.keptRunProperties(rPr) });
     // An opaque child (a shape, an object, an equation) is kept as a run of its own, with this run's formatting.
     const runStart = this.length;
     const rawRun = (el: Element, what: string) => this.rawInline(`<w:r>${rPr ? serializeXml(rPr) : ''}${serializeXml(el)}</w:r>`, what);
@@ -373,6 +376,14 @@ export class BodyBuilder {
     }
   }
 
+  /** keptRunProperties, worked out once for each distinct w:rPr: most runs of a document share a few. */
+  private keptRunProperties(rPr: Element | null): string | undefined {
+    if (!rPr) return undefined;
+    const key = serializeXml(rPr);
+    if (!this.keptRPr.has(key)) this.keptRPr.set(key, keptRunProperties(rPr));
+    return this.keptRPr.get(key);
+  }
+
   private runChild(el: Element, ts: DocTextStyle | undefined, sId: string | undefined, rawRun: (el: Element, what: string) => void): void {
     switch (el.localName) {
       case 't':
@@ -380,8 +391,10 @@ export class BodyBuilder {
         this.text(el.textContent ?? '', ts, sId);
         break;
       case 'tab':
-      case 'ptab':
         this.text(TOKEN.TAB, ts, sId);
+        break;
+      case 'ptab':
+        this.character(TOKEN.TAB, el, ts, sId);
         break;
       case 'br':
       case 'cr':
@@ -390,7 +403,8 @@ export class BodyBuilder {
       case 'sym': {
         const code = attr(el, NS.w, 'char');
         const n = code ? parseInt(code, 16) : NaN;
-        if (!Number.isNaN(n)) this.text(String.fromCodePoint(n >= 0xf000 ? n - 0xf000 : n), ts, sId);
+        if (Number.isNaN(n)) break;
+        this.character(symbolText(attr(el, NS.w, 'font'), n >= 0xf000 ? n - 0xf000 : n), el, ts, sId);
         break;
       }
       case 'noBreakHyphen':
@@ -437,14 +451,22 @@ export class BodyBuilder {
       this.text(TOKEN.PAGE_BREAK, ts, sId);
       return;
     }
-    this.text(TOKEN.COLUMN_BREAK, ts, sId);
-    const at = this.length - 1;
-    if (type === 'column') this.breakRange(at, { breakType: 'column' });
     // w:cr and a clearing w:br draw the same line break, and go back as what they were.
-    else if (el.localName === 'cr' || attr(el, NS.w, 'clear')) this.breakRange(at, { docxBreakXml: fragment(el), textColorMode: 'text' });
+    if (type !== 'column' && (el.localName === 'cr' || attr(el, NS.w, 'clear'))) {
+      this.character(TOKEN.COLUMN_BREAK, el, ts, sId);
+      return;
+    }
+    this.text(TOKEN.COLUMN_BREAK, ts, sId);
+    if (type === 'column') this.characterRange(this.length - 1, { breakType: 'column' });
   }
 
-  private breakRange(at: number, properties: Record<string, unknown>): void {
+  /** One character that stands for an element saying more than it (a symbol's font, a tab's alignment), which goes back in its place. */
+  private character(shown: string, el: Element, ts: DocTextStyle | undefined, sId: string | undefined): void {
+    this.text(shown, ts, sId);
+    this.characterRange(this.length - 1, { docxCharacter: shown, docxCharacterXml: fragment(el), textColorMode: 'text' });
+  }
+
+  private characterRange(at: number, properties: Record<string, unknown>): void {
     this.range({
       startIndex: at,
       endIndex: at,
@@ -996,6 +1018,32 @@ export function mergeTs(...layers: (DocTextStyle | undefined)[]): DocTextStyle |
   for (const layer of layers) if (layer) Object.assign(out, layer);
   for (const k of Object.keys(out) as (keyof DocTextStyle)[]) if (out[k] === undefined) delete out[k];
   return Object.keys(out).length ? out : undefined;
+}
+
+/** Characters of the symbol fonts Word uses for tick boxes and arrows, which the page has no such font to draw. */
+const SYMBOLS: Record<string, Record<number, string>> = {
+  Wingdings: {
+    0x6c: '●',
+    0x6e: '■',
+    0x6f: '□',
+    0x71: '❑',
+    0x76: '❖',
+    0xa7: '▪',
+    0xa8: '◻',
+    0xd8: '➢',
+    0xdf: '←',
+    0xe0: '→',
+    0xfb: '✗',
+    0xfc: '✓',
+    0xfd: '☒',
+    0xfe: '☑',
+  },
+  'Wingdings 2': { 0x4f: '✗', 0x50: '✓', 0x51: '☒', 0x52: '☑', 0xa3: '□' },
+  Symbol: { 0xb7: '•', 0xae: '→', 0xb0: '°', 0xb1: '±', 0xb3: '≥', 0xa3: '≤', 0xb9: '≠' },
+};
+
+function symbolText(font: string | null, code: number): string {
+  return SYMBOLS[font ?? '']?.[code] ?? (code < 0x20 ? '□' : String.fromCodePoint(code));
 }
 
 function sameTs(a: DocTextStyle | undefined, b: DocTextStyle | undefined): boolean {

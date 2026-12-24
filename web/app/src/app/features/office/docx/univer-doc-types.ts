@@ -11,6 +11,8 @@ export interface DocTextStyle extends Pick<UniverStyle, 'ff' | 'fs' | 'it' | 'bl
   smallCaps?: boolean;
   /** Character spacing, in points. */
   sc?: number;
+  /** The run's own properties as the file had them, when they say more than the fields above (see keptRunProperties). */
+  docxRPr?: string;
 }
 
 export interface NumberUnit {
