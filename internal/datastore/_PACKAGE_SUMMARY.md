@@ -108,7 +108,8 @@ A write that links a row to an id from a request checks first that the id is the
   - Usage: `usagestats.go`.
     There are no quota or billing tables or types here; `internal/metering` is the seam a build with usage limits plugs into.
   - Users & access: `user.go`, `userpreferences.go`, `role.go`.
-  - MCP: `mcpserver.go`; custom header values are encrypted one by one like the auth token, and one that cannot be decrypted is dropped with an `ErrorMessage` (`mcpserver_headers.go`, ADR 0x061).
+  - MCP: `mcpserver.go`; changing an `invalid` connector's address, sign-in, key or headers makes it `active` again, so the next turn tries it (`connectionChanged`).
+    Custom header values are encrypted one by one like the auth token, and one that cannot be decrypted is dropped with an `ErrorMessage` (`mcpserver_headers.go`, ADR 0x061).
   - MCP step-up: `MarkMCPServerNeedsMoreAccess` saves the scopes to ask for with the `needs_more_access` status (and, the first time, the sign-in baseline); `SaveMCPServerOAuthTokens` clears it on a sign-in (`AuthenticatedAt` set), records the scopes that sign-in asked for (`oauth_signin_scopes`), and keeps the status through a token refresh, which carries the old scopes.
     `MarkMCPServerOAuthExpiring` and a transient `MarkMCPServerOAuthRefreshFailure` leave `needs_more_access` alone (a terminal failure still sets `invalid`), so the refresh sweep can't clear it.
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.

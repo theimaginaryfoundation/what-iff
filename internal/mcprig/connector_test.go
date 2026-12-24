@@ -146,6 +146,25 @@ func TestModelProposesAConnector(t *testing.T) {
 	assert.Equal(t, "found bugs", next.shown(1).Text)
 }
 
+// A refused key stops the connector until the person corrects it, and then it works again.
+func TestWrongKeyIsReportedAndCanBeCorrected(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	srv := r.server(mcptest.Options{Headers: map[string]string{"Authorization": "Bearer key"}}, searchTool())
+	tracker := r.connect(srv, settings{"auth_mode": "header", "authentication": "Bearer old key"})
+
+	r.say("look it up", says("The key does not work."))
+	saved := tracker.saved()
+	assert.Equal(t, models.MCPServerStatusInvalid, saved.Status)
+	assert.Contains(t, saved.StatusReason, "401")
+
+	r.must("PATCH", tracker.path(), map[string]any{"name": "Issues"}, nil)
+	assert.Equal(t, models.MCPServerStatusInvalid, tracker.saved().Status, "a new name does not make the key right")
+	r.must("PATCH", tracker.path(), map[string]any{"authentication": "Bearer key"}, nil)
+	tn := r.say("now", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Found."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+}
+
 // A job's view opens by itself whenever someone reads the chat, so it may read and never write,
 // also when a tool stopped being read-only since.
 func TestViewSavedByAJobCanOnlyRead(t *testing.T) {

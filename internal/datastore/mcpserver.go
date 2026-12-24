@@ -519,6 +519,12 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 			ClearOauthAccessTokenExpiresAt().ClearOauthRefreshTokenExpiresAt().
 			ClearOauthAuthenticatedAt().SetOauthRefreshFailCount(0)
 	}
+	if current.Status == models.MCPServerStatusInvalid && d.connectionChanged(current, server, authTokenUpdate, oauthSecretUpdate) {
+		// The old way to connect was refused for good, which says nothing about the new one. An
+		// invalid connector is never tried again by itself, so without this the correction has no
+		// effect.
+		update.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
+	}
 
 	if authTokenUpdate.Provided {
 		if authTokenUpdate.Clear {
@@ -1360,6 +1366,16 @@ func (d *Datastore) UpdateMCPServerRuntimeState(ctx context.Context, userID, mcp
 		return err
 	}
 	return nil
+}
+
+// connectionChanged reports whether an update changes where the connector connects or what it signs
+// in with.
+func (d *Datastore) connectionChanged(current *ent.MCPServer, next models.MCPServer, authToken models.MCPServerAuthTokenUpdate, oauthSecret models.MCPOAuthSecretUpdate) bool {
+	headers, _ := d.decryptCustomHeaders(current.ID.String(), current.CustomHeaders)
+	return authToken.Provided || oauthSecret.Provided ||
+		strings.TrimSpace(current.AuthMode) != strings.TrimSpace(next.AuthMode) ||
+		oauthClientChanged(current, next) ||
+		!slices.Equal(headers, next.CustomHeaders)
 }
 
 // oauthClientChanged reports whether an update moves the connector to another OAuth client,
