@@ -1,4 +1,4 @@
-import { APP_INITIALIZER, ApplicationConfig, SecurityContext, isDevMode, provideZonelessChangeDetection } from '@angular/core';
+import { APP_INITIALIZER, ApplicationConfig, isDevMode, provideZonelessChangeDetection } from '@angular/core';
 import { PreloadAllModules, provideRouter, withPreloading } from '@angular/router';
 import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
@@ -6,6 +6,7 @@ import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
 import { routes } from './app.routes';
 import { latexMathExtension } from './core/utils/latex-math.helpers';
 import { mermaidExtension } from './core/utils/mermaid.helpers';
+import { markdownSanitizer } from './core/utils/remote-media.helpers';
 import { previewInterceptor, previewProviders } from './features/dev-preview/preview-backend';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { accountLockInterceptor } from './core/interceptors/account-lock.interceptor';
@@ -31,7 +32,7 @@ export const appConfig: ApplicationConfig = {
       withInterceptors([authInterceptor, accountLockInterceptor, ...extraHttpInterceptors, ...(isDevMode() ? [previewInterceptor] : [])]),
     ),
     provideMarkdown({
-      sanitize: { provide: SANITIZE, useValue: SecurityContext.HTML },
+      sanitize: { provide: SANITIZE, useFactory: markdownSanitizer },
       markedExtensions: [
         { provide: MARKED_EXTENSIONS, useFactory: latexMathExtension, multi: true },
         { provide: MARKED_EXTENSIONS, useFactory: mermaidExtension, multi: true },

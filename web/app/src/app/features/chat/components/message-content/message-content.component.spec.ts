@@ -1,11 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { SecurityContext, provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { Router, provideRouter } from '@angular/router';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
 
 import { latexMathExtension } from '../../../../core/utils/latex-math.helpers';
+import { markdownSanitizer } from '../../../../core/utils/remote-media.helpers';
 import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { MessageContentComponent } from './message-content.component';
 import { of } from 'rxjs';
@@ -30,7 +31,7 @@ describe('MessageContentComponent', () => {
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         provideMarkdown({
-          sanitize: { provide: SANITIZE, useValue: SecurityContext.HTML },
+          sanitize: { provide: SANITIZE, useFactory: markdownSanitizer },
           markedExtensions: [{ provide: MARKED_EXTENSIONS, useFactory: latexMathExtension, multi: true }],
         }),
       ],
@@ -45,13 +46,39 @@ describe('MessageContentComponent', () => {
     httpMock.verify();
   });
 
-  it('draws a Markdown image once', async () => {
-    fixture.componentRef.setInput('content', '![Alt](https://example.com/a.png)');
+  it('draws a picture that is in the message, once', async () => {
+    fixture.componentRef.setInput('content', '![Dot](data:image/gif;base64,R0lGODlhAQABAAAAACw=)');
     fixture.detectChanges();
-    await vi.waitFor(() => expect(fixture.nativeElement.querySelector('markdown img')).not.toBeNull());
+    const host = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => expect(host.querySelector('img')).not.toBeNull());
 
-    const images = [...fixture.nativeElement.querySelectorAll('img')] as HTMLImageElement[];
-    expect(images.map(img => [img.alt, img.src])).toEqual([['Alt', 'https://example.com/a.png']]);
+    expect([...host.querySelectorAll('img')].map(img => img.alt)).toEqual(['Dot']);
+  });
+
+  it('shows a picture from another site only once the reader asks for it', async () => {
+    const url = 'https://pictures.example.com/chart.png?size=2';
+    fixture.componentRef.setInput('content', `![Sales chart](${url}) and https://pictures.example.com/bare.png`);
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => expect(host.querySelector('.remote-picture')).not.toBeNull());
+
+    const link = host.querySelector<HTMLAnchorElement>('.remote-picture')!;
+    expect(host.querySelector('img')).toBeNull();
+    expect(link.textContent).toBe('Show image from pictures.example.com: Sales chart');
+    expect(link.href).toBe(url);
+    // An address written out in the text stays a link.
+    expect(host.querySelector('a:not(.remote-picture)')?.getAttribute('href')).toBe('https://pictures.example.com/bare.png');
+
+    link.click();
+    const img = host.querySelector('img')!;
+    expect([img.alt, img.src, img.referrerPolicy]).toEqual(['Sales chart', url, 'no-referrer']);
+
+    // The next piece of a streaming reply renders the message again; the picture stays.
+    fixture.componentRef.setInput('content', `![Sales chart](${url}) more ![Other](https://pictures.example.com/other.png)`);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(host.textContent).toContain('Other'));
+    expect([...host.querySelectorAll('img')].map(i => i.src)).toEqual([url]);
+    expect(host.querySelectorAll('.remote-picture')).toHaveLength(1);
   });
 
   it('sanitizes hostile markdown html', async () => {

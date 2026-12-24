@@ -12,34 +12,34 @@ import { DIAGRAMS_URL } from '../../../diagrams/diagram-site.config';
 import { FileWorkspaceService } from '../../../file-workspace/file-workspace.service';
 import { previewKindFor } from '../../../gallery/helpers/file-preview.helpers';
 import { DownloadIconComponent } from '../../../../shared/ui/icons/icons';
+import { RemotePicturesDirective } from '../../../../shared/ui/remote-pictures/remote-pictures.directive';
 import { TableScrollDirective } from '../../../../shared/ui/table-scroll/table-scroll.directive';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { addBlockCopyButtons } from '../../helpers/block-copy.helpers';
 import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
-import { bareImageUrls } from '../../helpers/message-content.helpers';
 import { MessageImageAttachmentsComponent } from './message-image-attachments.component';
 
 @Component({
   selector: 'app-message-content',
   standalone: true,
-  imports: [MarkdownModule, MessageImageAttachmentsComponent, DownloadIconComponent, TableScrollDirective, TooltipDirective],
+  imports: [
+    MarkdownModule,
+    MessageImageAttachmentsComponent,
+    DownloadIconComponent,
+    RemotePicturesDirective,
+    TableScrollDirective,
+    TooltipDirective,
+  ],
   template: `
     <markdown
       uiTableScroll
+      uiRemotePictures
       class="message-content__markdown prose prose-sm max-w-none dark:prose-invert"
       [class.message-content__markdown--preserve-breaks]="preserveLineBreaks()"
       [data]="content()"
       (copy)="onCopy($event)"
       (ready)="onMarkdownReady()"
     ></markdown>
-
-    @if (images().length) {
-      <div class="mt-3 grid gap-2 sm:grid-cols-2">
-        @for (image of images(); track image) {
-          <img class="max-h-72 rounded-xl border border-border-base object-cover" [src]="image" alt="Message image" />
-        }
-      </div>
-    }
 
     @if (imageAttachments().length) {
       <app-message-image-attachments [attachments]="imageAttachments()" [size]="imageSize()" />
@@ -265,7 +265,6 @@ export class MessageContentComponent {
   readonly preserveLineBreaks = input(false);
   /** Variant used for image attachments; user turns pass 'full' so the picture isn't an upscaled thumbnail. */
   readonly imageSize = input<'thumbnail' | 'full'>('thumbnail');
-  readonly images = computed(() => bareImageUrls(this.content()));
   readonly imageAttachments = computed(() => this.attachments().filter(isImageAttachment));
   /** draw.io diagrams, shown by their picture as images are, where the app has a diagram editor (ADR 0x049 §8). */
   readonly diagramAttachments = computed(() => (this.diagramsSite ? this.attachments().filter(isDiagramAttachment) : []));

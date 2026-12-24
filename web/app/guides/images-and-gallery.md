@@ -6,7 +6,7 @@ intro: Ask for pictures, edit them by pointing at what to change, and keep every
 section: getting-started
 order: 40
 editions: [oss, hosted]
-covers: [web/app/src/app/features/gallery, web/app/src/app/features/diagrams, web/app/src/app/features/file-workspace/markup]
+covers: [web/app/src/app/features/gallery, web/app/src/app/features/diagrams, web/app/src/app/features/file-workspace/markup, web/app/src/app/shared/ui/remote-pictures]
 ---
 
 ## <a id="make"></a>Making Images
@@ -74,6 +74,10 @@ For a crop, a brightness tweak or a filter, open the image in the Gallery and ch
 - A folder with an `index.html` in it can be opened as a little website with **Open as site**.
 
 Your personality can organize files too. Ask "move the bakery logos into Bakery/Final" or "rename that one to crumb-logo-v2" and it will move or rename them. Moving and renaming never copies or deletes anything. Personalities in [sandboxed threads](sandboxed-threads.md) can't do this.
+
+## <a id="other-sites"></a>Pictures From Other Websites
+
+A reply or a Markdown file can include a picture that lives on another website. WhatIff doesn't load it by itself, because loading it tells that website you're looking. You see a link such as **Show image from example.com** instead: select it to show the picture. Images your personality makes, and files you attach, always show.
 
 ## <a id="cost"></a>What It Costs
 
