@@ -15,6 +15,10 @@ import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.direc
 
 type MemoryContextTab = 'thread' | 'global';
 
+/** How many memories of each kind the tab lists; the Memory Manager has them all. */
+const MEMORIES_SHOWN = 20;
+const NO_MEMORIES: { results: Memory[]; total_count: number } = { results: [], total_count: 0 };
+
 @Component({
   selector: 'app-context-memories-tab',
   standalone: true,
@@ -67,6 +71,9 @@ type MemoryContextTab = 'thread' | 'global';
           <p class="error" role="alert">{{ error }}</p>
         } @else {
           <ng-container *ngTemplateOutlet="memoryList; context: { $implicit: visibleMemories() }" />
+          @if (visibleTotal() > visibleMemories().length) {
+            <p class="state">Showing {{ visibleMemories().length }} of {{ visibleTotal() }}. Manage all memories lists the rest.</p>
+          }
         }
       </div>
 
@@ -103,9 +110,12 @@ type MemoryContextTab = 'thread' | 'global';
       <h4 modal-header id="memory-editor-title">{{ editingId() ? 'Edit memory' : 'Create memory' }}</h4>
       <label class="label" for="memory-content">Memory content</label>
       <textarea id="memory-content" [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea>
+      @if (editorError(); as error) {
+        <p class="error" role="alert">{{ error }}</p>
+      }
       <div modal-footer>
         <ui-button size="sm" variant="secondary" (activate)="closeEditor()">Cancel</ui-button>
-        <ui-button size="sm" variant="primary" (activate)="saveEditor()">Save</ui-button>
+        <ui-button size="sm" variant="primary" [loading]="saving()" (activate)="saveEditor()">Save</ui-button>
       </div>
     </ui-modal>
   `,
@@ -346,9 +356,20 @@ export class ContextMemoriesTabComponent implements OnChanges {
       : [...this.globalMemories(), ...this.personalityMemories()],
   );
 
+  private readonly threadTotal = signal(0);
+  private readonly userTotal = signal(0);
+  /** How many memories the shown list would hold in full. */
+  readonly visibleTotal = computed(() => (this.sandboxed() || this.activeMemoryTab() === 'thread' ? this.threadTotal() : this.userTotal()));
+  /** Bumped by each load, so an answer for a thread the person has left is dropped. */
+  private loadToken = 0;
+
   readonly editorOpen = signal(false);
   readonly draft = signal('');
   readonly editingId = signal<string | null>(null);
+  readonly saving = signal(false);
+  readonly editorError = signal<string | null>(null);
+  /** The thread the open editor writes a new memory to, which stays the same if the person switches threads. */
+  private editorChatId: string | null = null;
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['chatId'] || changes['personalityId'] || changes['sandboxed']) {
@@ -359,37 +380,46 @@ export class ContextMemoriesTabComponent implements OnChanges {
   async refresh(): Promise<void> {
     const chatId = this.chatId();
     const sandboxed = this.sandboxed();
+    const personalityId = this.personalityId();
+    const token = ++this.loadToken;
     this.error.set(null);
     this.loading.set(true);
     try {
       const [threadPage, globalPage, personalityPage] = await Promise.all([
         chatId
-          ? firstValueFrom(this.memoryService.getMemories(1, 20, { chat_id: chatId, level: 'thread' }))
-          : Promise.resolve({ results: [] }),
-        sandboxed ? Promise.resolve({ results: [] }) : firstValueFrom(this.memoryService.getMemories(1, 20, { level: 'global' })),
-        this.personalityId() && !sandboxed
-          ? firstValueFrom(this.memoryService.getMemories(1, 20, { pinned_personality_id: this.personalityId()! }))
-          : Promise.resolve({ results: [] }),
+          ? firstValueFrom(this.memoryService.getMemories(1, MEMORIES_SHOWN, { chat_id: chatId, level: 'thread' }))
+          : Promise.resolve(NO_MEMORIES),
+        sandboxed ? Promise.resolve(NO_MEMORIES) : firstValueFrom(this.memoryService.getMemories(1, MEMORIES_SHOWN, { level: 'global' })),
+        personalityId && !sandboxed
+          ? firstValueFrom(this.memoryService.getMemories(1, MEMORIES_SHOWN, { pinned_personality_id: personalityId }))
+          : Promise.resolve(NO_MEMORIES),
       ]);
+      if (token !== this.loadToken) return;
       this.threadMemories.set(threadPage.results ?? []);
       this.globalMemories.set(globalPage.results ?? []);
       this.personalityMemories.set(personalityPage.results ?? []);
+      this.threadTotal.set(threadPage.total_count ?? 0);
+      this.userTotal.set((globalPage.total_count ?? 0) + (personalityPage.total_count ?? 0));
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to load memories'));
+      if (token === this.loadToken) this.error.set(apiErrorMessage(error, 'Failed to load memories'));
     } finally {
-      this.loading.set(false);
+      if (token === this.loadToken) this.loading.set(false);
     }
   }
 
   openCreateModal(): void {
-    this.editingId.set(null);
-    this.draft.set('');
-    this.editorOpen.set(true);
+    this.openEditor(null, '');
   }
 
   openEditModal(memory: Memory): void {
-    this.editingId.set(memory.id);
-    this.draft.set(memory.content);
+    this.openEditor(memory.id, memory.content);
+  }
+
+  private openEditor(memoryId: string | null, content: string): void {
+    this.editingId.set(memoryId);
+    this.draft.set(content);
+    this.editorChatId = this.chatId();
+    this.editorError.set(null);
     this.editorOpen.set(true);
   }
 
@@ -398,10 +428,12 @@ export class ContextMemoriesTabComponent implements OnChanges {
   }
 
   async saveEditor(): Promise<void> {
-    const chatId = this.chatId();
+    const chatId = this.editorChatId;
     const content = this.draft().trim();
-    if (!chatId || !content) return;
+    if (!chatId || !content || this.saving()) return;
 
+    this.saving.set(true);
+    this.editorError.set(null);
     try {
       if (this.editingId()) {
         await firstValueFrom(this.memoryService.patchMemory(this.editingId()!, { content }));
@@ -415,11 +447,14 @@ export class ContextMemoriesTabComponent implements OnChanges {
           }),
         );
       }
-      this.closeEditor();
-      await this.refresh();
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to save memory'));
+      this.editorError.set(apiErrorMessage(error, 'Failed to save memory'));
+      return;
+    } finally {
+      this.saving.set(false);
     }
+    this.closeEditor();
+    await this.refresh();
   }
 
   async deleteMemory(memory: Memory): Promise<void> {

@@ -2,8 +2,9 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { Router } from '@angular/router';
-import { of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
+import { PaginatedResponse } from '../../../../../core/models/common.model';
 import { Memory, MemoryFilters } from '../../../../../core/models/memory.model';
 import { ConfirmationService } from '../../../../../core/services/confirmation.service';
 import { MemoryService } from '../../../../../core/services/memory.service';
@@ -133,6 +134,81 @@ describe('ContextMemoriesTabComponent', () => {
     await fixture.componentInstance.saveEditor();
 
     expect(memoryService.patchMemory).toHaveBeenCalledWith('thread-1', { content: 'edited' });
+  });
+
+  const settle = async () => {
+    fixture.detectChanges();
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+  };
+
+  it("does not show the last thread's memories when they arrive after switching threads", async () => {
+    const page = (id: string) => ({ results: [memory({ id, content: id })], total_count: 1, page: 1 });
+    const slow = new Subject<PaginatedResponse<Memory>>();
+    memoryService.getMemories.mockImplementation((_page?: number, _limit?: number, filters?: MemoryFilters) => {
+      if (filters?.chat_id === 'chat-2') return slow;
+      return of(page(filters?.chat_id ? `memory of ${filters.chat_id}` : 'user memory'));
+    });
+    fixture.componentRef.setInput('chatId', 'chat-2');
+    await settle();
+    fixture.componentRef.setInput('chatId', 'chat-3');
+    await settle();
+    slow.next(page('memory of chat-2'));
+    slow.complete();
+    await settle();
+
+    expect(fixture.nativeElement.textContent).toContain('memory of chat-3');
+    expect(fixture.nativeElement.textContent).not.toContain('memory of chat-2');
+  });
+
+  it('saves a memory once however often Save is clicked', async () => {
+    const answer = new Subject<Memory>();
+    memoryService.createMemory.mockReturnValue(answer);
+    const tab = fixture.componentInstance;
+    tab.openCreateModal();
+    tab.draft.set('new fact');
+    const first = tab.saveEditor();
+    const second = tab.saveEditor();
+    answer.next(memory({}));
+    answer.complete();
+    await Promise.all([first, second]);
+
+    expect(memoryService.createMemory).toHaveBeenCalledTimes(1);
+    expect(tab.editorOpen()).toBe(false);
+  });
+
+  it('saves a new memory to the thread it was written for', async () => {
+    fixture.componentInstance.openCreateModal();
+    fixture.componentInstance.draft.set('about chat 1');
+    fixture.componentRef.setInput('chatId', 'chat-2');
+    await settle();
+    await fixture.componentInstance.saveEditor();
+
+    expect(memoryService.createMemory).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 'chat-1', content: 'about chat 1' }));
+  });
+
+  it('shows a failed save in the editor, keeping the text and the list', async () => {
+    memoryService.createMemory.mockReturnValue(throwError(() => new Error('offline')));
+    const tab = fixture.componentInstance;
+    tab.openCreateModal();
+    tab.draft.set('new fact');
+    await tab.saveEditor();
+    fixture.detectChanges();
+
+    expect(tab.editorOpen()).toBe(true);
+    expect(tab.draft()).toBe('new fact');
+    expect(tab.editorError()).toBe('offline');
+    expect(tab.error()).toBeNull();
+    expect(tab.saving()).toBe(false);
+  });
+
+  it('says when there are more memories than it lists', async () => {
+    expect(fixture.nativeElement.textContent).not.toContain('Showing');
+    memoryService.getMemories.mockReturnValue(of({ results: [memory({})], total_count: 34, page: 1 }));
+    await fixture.componentInstance.refresh();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Showing 1 of 34');
   });
 
   describe('when the thread is sandboxed', () => {
