@@ -113,7 +113,7 @@ describe('ThreadListService', () => {
 
     expect(ok).toBe(false);
     expect(service.filteredThreads().length).toBe(2);
-    expect(service.error()).toContain('boom');
+    expect(service.actionError()).toContain('boom');
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/Failed to delete thread a/), expect.any(Error));
   });
 
@@ -132,7 +132,7 @@ describe('ThreadListService', () => {
     expect(chatService.deleteChat).toHaveBeenCalledWith('b');
     expect(service.filteredThreads().map(t => t.id)).toEqual(['a']);
     expect(service.selectedIds().size).toBe(0);
-    expect(service.error()).toContain('delete a failed');
+    expect(service.actionError()).toContain('delete a failed');
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/Failed to delete thread a/), expect.any(Error));
   });
 
@@ -151,7 +151,7 @@ describe('ThreadListService', () => {
     expect(chatService.patchChat).toHaveBeenCalledWith('b', { archived: true });
     expect(service.filteredThreads().map(t => t.id)).toEqual(['a']);
     expect(service.selectedIds().size).toBe(0);
-    expect(service.error()).toContain('archive a failed');
+    expect(service.actionError()).toContain('archive a failed');
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/Failed to update archive for thread a/), expect.any(Error));
   });
 
@@ -170,8 +170,59 @@ describe('ThreadListService', () => {
     expect(chatService.patchChat).toHaveBeenCalledWith('b', { personality_id: 'nova' });
     expect(service.filteredThreads().find(t => t.id === 'b')?.personality_id).toBe('nova');
     expect(service.selectedIds().size).toBe(0);
-    expect(service.error()).toContain('personality a failed');
+    expect(service.actionError()).toContain('personality a failed');
     expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/Failed to patch thread a/), expect.any(Error));
+  });
+
+  it('reports a failed change apart from a failed load, and clears it on the next change', async () => {
+    await service.refresh();
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+    chatService.patchChat.mockReturnValueOnce(throwError(() => new Error('offline')));
+    await service.togglePinned(service.filteredThreads()[0]);
+    expect(service.actionError()).toBe('offline');
+    expect(service.error()).toBeNull();
+
+    await service.togglePinned(service.filteredThreads()[0]);
+    expect(service.actionError()).toBeNull();
+  });
+
+  it('brings every thread back when a filter that was sent to the server is turned off', async () => {
+    const all = [
+      makeChat({ id: 'a', is_favorite: true, personality_id: 'x' }),
+      makeChat({ id: 'b', personality_id: 'x' }),
+      makeChat({ id: 'c', personality_id: 'y' }),
+    ];
+    chatService.listAllChats.mockImplementation((_limit?: number, filters?: { is_favorite?: boolean; personality_id?: string }) =>
+      of({
+        chats: all.filter(
+          chat =>
+            (!filters?.is_favorite || chat.is_favorite) && (!filters?.personality_id || chat.personality_id === filters.personality_id),
+        ),
+        truncated: false,
+      }),
+    );
+    const settle = () => new Promise(resolve => setTimeout(resolve));
+    const ids = () =>
+      service
+        .filteredThreads()
+        .map(thread => thread.id)
+        .sort();
+
+    service.setPinnedOnly(true);
+    await service.refresh();
+    expect(ids()).toEqual(['a']);
+    service.setPinnedOnly(false);
+    await settle();
+    expect(ids()).toEqual(['a', 'b', 'c']);
+
+    service.setPersonalityFilter('x');
+    await service.refresh();
+    service.setPersonalityFilter('y');
+    await settle();
+    expect(ids()).toEqual(['c']);
+    service.setPersonalityFilter(null);
+    await settle();
+    expect(ids()).toEqual(['a', 'b', 'c']);
   });
 
   it('returns false from setTags when patch fails', async () => {
@@ -183,7 +234,7 @@ describe('ThreadListService', () => {
     const ok = await service.setTags(thread, ['a', 'b']);
 
     expect(ok).toBe(false);
-    expect(service.error()).toContain('tag save failed');
+    expect(service.actionError()).toContain('tag save failed');
     expect(console.error).toHaveBeenCalled();
 
     chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => of(makeChat({ id, ...(patch as Partial<Chat>) })));

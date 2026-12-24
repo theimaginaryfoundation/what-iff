@@ -79,6 +79,8 @@ export class ContextFilesTabComponent {
   });
 
   private loadSubscription: Subscription | null = null;
+  /** The thread `response` is, or will be, for. */
+  private loadedChatId: string | null = null;
 
   constructor() {
     effect(() => {
@@ -161,7 +163,7 @@ export class ContextFilesTabComponent {
       .subscribe({
         next: attachment => {
           this.uploading.set(false);
-          this.contextPanel.requestComposerAttachment(attachment);
+          this.contextPanel.requestComposerAttachment(attachment, chatId);
         },
         error: error => {
           this.uploading.set(false);
@@ -174,8 +176,10 @@ export class ContextFilesTabComponent {
     // A newer load replaces whatever is in flight, including when there is no thread any more.
     this.loadSubscription?.unsubscribe();
     this.error.set(null);
+    // Another thread's files must not stay listed while this one's load; a plain reload keeps them.
+    if (chatId !== this.loadedChatId) this.response.set(null);
+    this.loadedChatId = chatId;
     if (!chatId) {
-      this.response.set(null);
       this.loading.set(false);
       return;
     }

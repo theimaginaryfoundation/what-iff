@@ -14,6 +14,7 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { pollJobUntilTerminal } from '../../core/utils/poll-job';
+import { ThreadListService } from '../../core/services/thread-list.service';
 import { AccountArchiveService, ArchiveContents } from './account-archive.service';
 import { ChatImportModalComponent } from '../chat/components/chat-import-modal/chat-import-modal.component';
 import { XIconComponent } from '../../shared/ui/icons/icons';
@@ -57,6 +58,7 @@ export class DataPortabilityPageComponent {
   readonly exportDelivery = inject(ExportDeliveryService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
+  private readonly threadList = inject(ThreadListService);
 
   @ViewChild('accountImportInput') accountImportInput?: ElementRef<HTMLInputElement>;
 
@@ -123,6 +125,12 @@ export class DataPortabilityPageComponent {
           this.memoryImportOpen.set(true);
         },
       });
+  }
+
+  /** A chat import ran, or its threads were brought back: the log and the sidebar's threads are out of date. */
+  onChatsImported(): void {
+    this.loadActivity();
+    void this.threadList.refresh();
   }
 
   /** (Re)loads the recent import/export activity log. Called on load and after each run completes. */

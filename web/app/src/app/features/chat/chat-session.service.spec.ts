@@ -978,6 +978,20 @@ describe('ChatSessionService', () => {
       expect(service.thread()?.context_scope).toBe('sandbox');
     });
 
+    it('can still undo a setting that was waiting to be saved when the update came', () => {
+      const saving = new Subject<Chat>();
+      chatService.patchChat.mockReturnValue(saving);
+      service.setActive('chat-1');
+      service.setContextDepth('extended');
+
+      service.adoptThreadUpdate({ ...service.thread()!, disabled_tools: ['web_search'] });
+      expect(service.thread()).toMatchObject({ context_depth: 'extended', disabled_tools: ['web_search'] });
+
+      saving.error(new Error('offline'));
+      expect(service.thread()?.context_depth ?? null).toBeNull();
+      expect(service.thread()?.disabled_tools).toEqual(['web_search']);
+    });
+
     it('ignores an update for a thread that is no longer active', () => {
       service.setActive('chat-1');
 

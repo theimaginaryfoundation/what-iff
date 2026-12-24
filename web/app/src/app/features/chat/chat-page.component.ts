@@ -70,6 +70,7 @@ import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSe
 import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
 import { ExpressionRunsService } from '../../core/services/expression-runs.service';
 import { ExpressionRunsTracker } from './expression-runs-tracker';
+import { PerChatList } from './helpers/per-chat-list';
 import { contextTurns } from './helpers/context-history.helpers';
 import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
 import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
@@ -121,15 +122,6 @@ const PORTRAIT_SOURCE_HEIGHT = 267;
 const HEADER_AVATAR_SIZE = 44;
 const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
 const EXPORT_FEEDBACK_MS = 6000;
-
-/** What is attached to a thread's next message. */
-interface ComposerItems {
-  attachments: PendingFileAttachment[];
-  /** Rituals (skills) to send with it. */
-  rituals: Ritual[];
-}
-
-const NO_COMPOSER_ITEMS: ComposerItems = { attachments: [], rituals: [] };
 
 @Component({
   selector: 'app-chat-page',
@@ -392,21 +384,18 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly threadNameDraft = signal('');
   readonly threadSummary = signal('');
   readonly summaryModalOpen = signal(false);
-  /**
-   * Files and skills waiting for each thread's next message. Kept per thread, since this page stays
-   * when the user moves between threads: they wait in their own thread and go out with no other.
-   */
-  private readonly composerItems = signal<Readonly<Record<string, ComposerItems>>>({});
-  private readonly openComposerItems = computed(() => this.composerItems()[this.routeThreadId() ?? ''] ?? NO_COMPOSER_ITEMS);
-  readonly pendingAttachments = computed(() => this.openComposerItems().attachments);
-  readonly pendingRituals = computed(() => this.openComposerItems().rituals);
+  private readonly attachmentsByThread = new PerChatList<PendingFileAttachment>();
+  private readonly ritualsByThread = new PerChatList<Ritual>();
+  /** Files waiting to go out with the next message in the thread the composer shows. */
+  readonly pendingAttachments = computed(() => this.attachmentsByThread.for(this.routeThreadId()));
+  /** Rituals (skills) waiting for the same message. */
+  readonly pendingRituals = computed(() => this.ritualsByThread.for(this.routeThreadId()));
   private readonly pendingGalleryImageId = signal<string | null>(null);
   private readonly pendingWelcomeChatId = signal<string | null>(null);
   private galleryAttachInFlight = false;
   private welcomeRequestInFlight = false;
   /** Prevents the gallery-attach effect from starting duplicate reference calls. */
   private galleryAttachScheduled = false;
-
   readonly hotkeyRituals = signal<Ritual[]>([]);
   private clearCopyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   private clearExportFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -438,7 +427,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly adoptContextPanelAttachment = effect(() => {
     if (this.contextPanel.composerAttachments().length === 0) return;
     untracked(() => {
-      for (const attachment of this.contextPanel.consumeComposerAttachments()) this.onGalleryAttachment(attachment);
+      for (const { chatId, attachment } of this.contextPanel.consumeComposerAttachments()) this.attachToThread(chatId, attachment);
     });
   });
   private readonly publishPendingAttachments = effect(() => {
@@ -914,25 +903,22 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.contextPanel.refreshFiles();
     if (!threadId) return;
     // Only drop what went out: anything added while the POST was in flight belongs to the next message.
-    this.updateComposerItems(threadId, items => ({
-      attachments: items.attachments.filter(attachment => !attachments.includes(attachment)),
-      rituals: items.rituals.filter(ritual => !rituals.includes(ritual)),
-    }));
+    this.attachmentsByThread.update(threadId, current => current.filter(attachment => !attachments.includes(attachment)));
+    this.ritualsByThread.update(threadId, current => current.filter(ritual => !rituals.includes(ritual)));
     // Attached threads are dropped when their chat is left, so the ones here now are another chat's.
     if (this.routeThreadId() === threadId) this.contextPanel.clearComposerThreadReferences();
-  }
-
-  private updateComposerItems(threadId: string, change: (items: ComposerItems) => Partial<ComposerItems>): void {
-    this.composerItems.update(all => {
-      const items = all[threadId] ?? NO_COMPOSER_ITEMS;
-      return { ...all, [threadId]: { ...items, ...change(items) } };
-    });
   }
 
   /** Adds text from elsewhere (the scratchpad, an MCP App) after whatever is already typed. */
   private appendToDraft(text: string): void {
     const current = this.session.draft().trim();
-    this.session.draft.set(current ? `${current}\n\n${text}` : text);
+    this.session.draft.set(
+      current
+        ? `${current}
+
+${text}`
+        : text,
+    );
   }
 
   /**
@@ -959,7 +945,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
   onPendingRitualsChange(next: readonly Ritual[]): void {
     const threadId = this.routeThreadId();
-    if (threadId) this.updateComposerItems(threadId, () => ({ rituals: [...next] }));
+    if (threadId) this.ritualsByThread.update(threadId, () => next);
   }
 
   onRetryGeneration(): void {
@@ -983,11 +969,11 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     if (!threadId || files.length === 0) return;
 
     const pending: PendingFileAttachment[] = files.map(file => createPendingFileAttachment({ file, isUploading: true }));
-    this.updateComposerItems(threadId, items => ({ attachments: [...items.attachments, ...pending] }));
+    this.attachmentsByThread.update(threadId, current => [...current, ...pending]);
     const finish = (item: PendingFileAttachment, result: Partial<PendingFileAttachment>) =>
-      this.updateComposerItems(threadId, items => ({
-        attachments: items.attachments.map(existing => (existing === item ? { ...existing, ...result, isUploading: false } : existing)),
-      }));
+      this.attachmentsByThread.update(threadId, current =>
+        current.map(existing => (existing === item ? { ...existing, ...result, isUploading: false } : existing)),
+      );
 
     for (const item of pending) {
       if (!item.file) continue;
@@ -1005,23 +991,21 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     if (threadId) this.attachToThread(threadId, attachment);
   }
 
+  /** Puts a file on the next message of `threadId`, which may not be the thread on screen any more. */
   private attachToThread(threadId: string, attachment: FileAttachment): void {
     // Already on the message (the same file added twice from the Files tab or gallery).
-    if (this.composerItems()[threadId]?.attachments.some(item => item.attachment?.id === attachment.id)) return;
+    if (this.attachmentsByThread.for(threadId).some(item => item.attachment?.id === attachment.id)) return;
     const pending = createPendingFileAttachment({
       clientKey: `attachment:${attachment.id}`,
       attachment,
       isUploading: false,
     });
-    this.updateComposerItems(threadId, items => ({ attachments: [...items.attachments, pending] }));
+    this.attachmentsByThread.update(threadId, current => [...current, pending]);
   }
 
   onAttachmentRemoved(key: string): void {
     const threadId = this.routeThreadId();
-    if (!threadId) return;
-    this.updateComposerItems(threadId, items => ({
-      attachments: items.attachments.filter(item => pendingAttachmentKey(item) !== key),
-    }));
+    if (threadId) this.attachmentsByThread.update(threadId, current => current.filter(item => pendingAttachmentKey(item) !== key));
   }
 
   async copyMessage(message: ChatMessage | Event): Promise<void> {

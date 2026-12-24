@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, untracked } from '@angular/core';
 
 import { ContextPanelService } from '../../../services/context-panel.service';
-import { ScratchpadService } from '../../../services/scratchpad.service';
+import { ScratchpadService, ScratchpadTarget } from '../../../services/scratchpad.service';
 import { ButtonComponent } from '../../../../../shared/ui/button/button.component';
 import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.component';
 
@@ -37,7 +37,7 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
         <textarea
           id="scratchpad-input"
           [value]="scratchpad.value()"
-          [disabled]="!canSave()"
+          [disabled]="!canSave() || !scratchpad.loaded()"
           (input)="scratchpad.updateDraft($any($event.target).value)"
           aria-describedby="scratchpad-help"
           [placeholder]="
@@ -55,7 +55,9 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
         </p>
         <div class="actions">
           <ui-button size="sm" variant="secondary" (activate)="copyToComposer()">Copy to composer</ui-button>
-          @if (canSave()) {
+          @if (!scratchpad.loaded()) {
+            <ui-button size="sm" variant="primary" (activate)="scratchpad.reload()">Try again</ui-button>
+          } @else if (canSave()) {
             <ui-button size="sm" variant="primary" [loading]="scratchpad.status() === 'saving'" (activate)="saveNow()">
               Save now
             </ui-button>
@@ -132,19 +134,23 @@ export class ContextScratchpadTabComponent {
   /** A sandboxed thread shows and saves its own scratchpad, never the personality's (the API decides which). */
   readonly sandboxed = input(false);
   readonly canSave = input(false);
+  /** Whose scratchpad the thread shows: a change means another scratchpad, so it is loaded again. */
+  readonly personalityId = input<string | null>(null);
   readonly personalityName = input<string | null>(null);
 
   readonly scratchpad = inject(ScratchpadService);
   private readonly contextPanel = inject(ContextPanelService);
-  private readonly loadTrigger = computed(() => ({ chatId: this.chatId(), canSave: this.canSave() }));
+  private readonly target = computed<ScratchpadTarget | null>(() => {
+    const chatId = this.chatId();
+    return chatId ? { chatId, personalityId: this.personalityId(), sandboxed: this.sandboxed() } : null;
+  });
 
   constructor() {
     effect(() => {
-      const state = this.loadTrigger();
+      const target = this.target();
+      const canSave = this.canSave();
       // GET /chat/{id}/context answers with the thread's own scratchpad when it is sandboxed.
-      // Untracked: loading can first save the text typed so far, and reading that text here would
-      // load the scratchpad again on every key.
-      untracked(() => void this.scratchpad.load(state.chatId, state.canSave));
+      untracked(() => void this.scratchpad.load(target, canSave));
     });
   }
 

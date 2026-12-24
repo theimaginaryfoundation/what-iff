@@ -785,11 +785,16 @@ export class ChatSessionService implements OnDestroy {
 
   /**
    * Adopts a newer server copy of the active thread that was saved outside this service (the
-   * context panel's sandbox setting), so later optimistic updates don't start from stale state.
+   * context panel's sandbox and tool settings), so later optimistic updates don't start from stale
+   * state. That copy can hold values this service shows but has not saved yet. They are not taken
+   * for the server's, or a failed save would have nothing to go back to.
    */
   adoptThreadUpdate(updated: Chat): void {
     if (!this.isActiveThread(updated.id)) return;
-    this.showThread(updated);
+    const saved = this.serverThread;
+    const waiting = this.threadChanges.filter(change => change.chatId === updated.id);
+    const unsaved = waiting.flatMap(change => Object.keys(change.optimistic ?? {}) as (keyof Chat)[]);
+    this.showThread({ ...updated, ...(saved && Object.fromEntries(unsaved.map(key => [key, saved[key]]))) });
   }
 
   /** Pins a generation mode on the thread, or clears to Auto when moodId is null. */

@@ -20,10 +20,10 @@ import { PersonalityChange, PersonalityService } from '../../core/services/perso
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { makeTestPersonality } from '../../core/models/personality.test-fixtures';
 import { Chat } from '../../core/models/chat.model';
+import { Ritual } from '../../core/models/ritual.model';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { PaginatedResponse } from '../../core/models/common.model';
 import { ChatMessage, ChatMessageResponse, MessageBookmark } from '../../core/models/message.model';
-import { Ritual } from '../../core/models/ritual.model';
 import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
@@ -661,6 +661,31 @@ describe('ChatPageComponent', () => {
     expect(fixture.componentInstance.pendingAttachments().length).toBe(1);
   });
 
+  it('keeps attached files and skills with the thread they were added in', async () => {
+    chatService.getChat.mockImplementation((id: string) => of({ ...chat, id }));
+    fixture.detectChanges();
+    const page = fixture.componentInstance;
+    const slow = new Subject<FileAttachment>();
+    fileAttachmentService.uploadChatFileAttachment.mockReturnValueOnce(slow);
+    page.onFilesSelected([new File(['a'], 'a.txt', { type: 'text/plain' })]);
+    page.onPendingRitualsChange([{ id: 'skill-1', name: 'Recap' } as Ritual]);
+
+    params$.next(convertToParamMap({ id: 'chat-2' }));
+    fixture.detectChanges();
+    expect(page.pendingAttachments()).toEqual([]);
+    expect(page.pendingRituals()).toEqual([]);
+    // Uploads for the first thread that finish while the second is open: from the composer and the Files tab.
+    slow.next(fileAttachment({ id: 'from-composer' }));
+    TestBed.inject(ContextPanelService).requestComposerAttachment(fileAttachment({ id: 'from-files-tab' }), 'chat-1');
+    fixture.detectChanges();
+    expect(page.pendingAttachments()).toEqual([]);
+
+    params$.next(convertToParamMap({ id: 'chat-1' }));
+    fixture.detectChanges();
+    expect(page.pendingAttachments().map(item => item.attachment?.id)).toEqual(['from-composer', 'from-files-tab']);
+    expect(page.pendingRituals().map(ritual => ritual.id)).toEqual(['skill-1']);
+  });
+
   it('keeps files attached while a send was in flight for the next message', async () => {
     fixture.detectChanges();
     const first = new File(['a'], 'first.txt', { type: 'text/plain' });
@@ -772,7 +797,7 @@ describe('ChatPageComponent', () => {
   });
 
   it('attaches a file that was handed over before the page opened', () => {
-    TestBed.inject(ContextPanelService).requestComposerAttachment(fileAttachment({ id: 'handed-over' }));
+    TestBed.inject(ContextPanelService).requestComposerAttachment(fileAttachment({ id: 'handed-over' }), 'chat-1');
     fixture.detectChanges();
     expect(fixture.componentInstance.pendingAttachments().map(item => item.attachment?.id)).toEqual(['handed-over']);
   });
@@ -880,7 +905,7 @@ describe('ChatPageComponent', () => {
   it('does not reload the scratchpad after each of its own saves once a checkpoint has run', async () => {
     fixture.detectChanges();
     const scratchpad = TestBed.inject(ScratchpadService);
-    await scratchpad.load('chat-1', true);
+    await scratchpad.load({ chatId: 'chat-1', personalityId: null, sandboxed: false }, true);
     messages$.next([{ id: 'reply-1', origin: 'Assistant', message: 'hi', checkpoint_completed_at: '2026-01-01T00:00:00Z' } as ChatMessage]);
     fixture.detectChanges();
     await fixture.whenStable();

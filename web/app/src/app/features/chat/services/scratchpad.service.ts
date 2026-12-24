@@ -1,71 +1,105 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
+import { ChatContext } from '../../../core/models/chat.model';
 import { ChatService } from '../../../core/services/chat.service';
 import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 
 const SAVE_DEBOUNCE_MS = 500;
+const LOST_EDIT_NOTICE = 'Your last scratchpad edit could not be saved before the scratchpad changed.';
+
+/**
+ * Which scratchpad a thread shows. The same thread shows another one when it changes personality or
+ * leaves its sandbox.
+ */
+export interface ScratchpadTarget {
+  chatId: string;
+  personalityId: string | null;
+  sandboxed: boolean;
+}
 
 @Injectable({ providedIn: 'root' })
 export class ScratchpadService {
   private readonly chatService = inject(ChatService);
 
   readonly loading = signal(false);
+  /** False until the text on screen is the thread's stored text: before that there is nothing safe to edit or save. */
+  readonly loaded = signal(false);
   readonly status = signal<'idle' | 'saving' | 'saved' | 'error'>('idle');
   readonly error = signal<string | null>(null);
   readonly value = signal('');
   readonly summary = signal('');
 
-  /**
-   * The chat being shown and whether its text has edits no save has picked up. Replaced when
-   * another chat is opened, so a save that finishes later can tell its chat is gone.
-   */
-  private opened: { readonly chatId: string | null; dirty: boolean } = { chatId: null, dirty: false };
+  private target: ScratchpadTarget | null = null;
+  /** The answer the text was loaded from; it says whose scratchpad a save belongs to. */
+  private source: ChatContext | null = null;
+  /** The text the server last gave or took, which the edit on screen was made from. */
+  private storedText = '';
   private canSave = false;
+  private dirty = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The last save still on its way to the server, or null. */
-  private inFlight: Promise<void> | null = null;
+  private saving: Promise<void> | null = null;
+  /** Bumped by each load, so only the newest one's answer is shown. */
+  private loadToken = 0;
+  /** An edit had to be dropped; said once the next scratchpad is on screen. */
+  private lostEdit = false;
 
-  async load(chatId: string | null, canSave: boolean): Promise<void> {
-    // Text typed inside the debounce belongs to the chat shown until now: save it before moving on.
-    this.cancelPending();
-    if (this.opened.dirty) void this.persist();
-    if (chatId !== this.opened.chatId) this.opened = { chatId, dirty: false };
-    const opened = this.opened;
+  /** Shows the scratchpad of `target`, saving an edit still waiting to be saved first. */
+  async load(target: ScratchpadTarget | null, canSave: boolean): Promise<void> {
+    const token = ++this.loadToken;
+    this.loading.set(true);
+    // Saved before reading: threads with the same personality share a scratchpad, so the answer
+    // would otherwise miss the edit.
+    if (this.dirty || this.saving) {
+      if (await this.isSafeToSend()) await this.saveNow();
+      if (token !== this.loadToken) return;
+    }
+    const previous = this.target;
+    this.target = target;
     this.canSave = canSave;
+    if (this.dirty && isSameTarget(previous, target)) {
+      // The save failed and the thread still shows this scratchpad: keep the edit and its error.
+      this.loading.set(false);
+      return;
+    }
+    if (this.dirty) this.lostEdit = true;
+    this.dirty = false;
+    this.source = null;
+    this.loaded.set(false);
+    this.value.set('');
+    this.summary.set('');
     this.status.set('idle');
     this.error.set(null);
-    if (!chatId) {
-      this.value.set('');
-      this.summary.set('');
+    if (!target) {
+      this.loading.set(false);
       return;
     }
 
-    this.loading.set(true);
     try {
-      // The next chat can share this scratchpad (same personality), so read it after the save.
-      if (this.inFlight) await this.inFlight;
-      if (this.opened !== opened) return;
-      // The save failed: its error is showing and the text is only here, so keep it.
-      if (opened.dirty) return;
-      const context = await firstValueFrom(this.chatService.getChatContext(chatId));
-      if (this.opened !== opened) return;
-      this.value.set(context.active_scratchpad ?? '');
+      const context = await firstValueFrom(this.chatService.getChatContext(target.chatId));
+      if (token !== this.loadToken) return;
+      this.source = context;
+      this.storedText = context.active_scratchpad ?? '';
+      this.value.set(this.storedText);
       this.summary.set(context.summary ?? '');
-      opened.dirty = false;
+      this.loaded.set(true);
+      if (this.lostEdit) this.error.set(LOST_EDIT_NOTICE);
+      this.lostEdit = false;
     } catch (error) {
-      if (this.opened !== opened) return;
+      if (token !== this.loadToken) return;
       this.error.set(apiErrorMessage(error, 'Failed to load scratchpad'));
-    } finally {
-      if (this.opened === opened) {
-        this.loading.set(false);
-      }
     }
+    this.loading.set(false);
+  }
+
+  /** Loads the current thread's scratchpad again, e.g. after a load that failed. */
+  async reload(): Promise<void> {
+    await this.load(this.target, this.canSave);
   }
 
   updateDraft(next: string): void {
     this.value.set(next);
-    this.opened.dirty = true;
+    this.dirty = true;
     this.status.set('idle');
     this.error.set(null);
     this.scheduleSave();
@@ -77,57 +111,68 @@ export class ScratchpadService {
    * clobber in-progress input.
    */
   async refresh(): Promise<void> {
-    if (!this.opened.chatId || this.opened.dirty || this.status() === 'saving') return;
-    await this.load(this.opened.chatId, this.canSave);
+    if (!this.target || this.dirty || this.saving) return;
+    await this.reload();
   }
 
   async saveNow(): Promise<void> {
     this.cancelPending();
-    await this.persist();
-  }
-
-  dispose(): void {
-    this.cancelPending();
+    // One save at a time, so an older text can never land after a newer one.
+    if (this.saving) {
+      while (this.saving) await this.saving;
+      if (!this.dirty) return;
+    }
+    const save = this.persist();
+    this.saving = save;
+    await save;
+    this.saving = null;
   }
 
   private scheduleSave(): void {
     this.cancelPending();
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      void this.persist();
+      void this.saveNow();
     }, SAVE_DEBOUNCE_MS);
   }
 
-  /** Saves the text as it is now. Saves go out one at a time, so an older one never lands last. */
   private async persist(): Promise<void> {
-    const opened = this.opened;
-    if (!opened.chatId || !this.canSave) return;
+    const source = this.source;
+    if (!source || !this.canSave) return;
 
     const text = this.value();
-    // Cleared as the save starts, so typing during it marks the text dirty again.
-    opened.dirty = false;
     this.status.set('saving');
     this.error.set(null);
-    const save = this.sendSave(opened, opened.chatId, text, this.inFlight);
-    this.inFlight = save;
-    await save;
-    if (this.inFlight === save) this.inFlight = null;
-  }
-
-  private async sendSave(opened: { dirty: boolean }, chatId: string, text: string, previous: Promise<void> | null): Promise<void> {
-    if (previous) await previous;
     try {
-      await firstValueFrom(this.chatService.patchChatContext(chatId, { active_scratchpad: text }));
-      if (this.opened !== opened || opened.dirty) return;
-      this.status.set('saved');
+      await firstValueFrom(
+        this.chatService.patchChatContext(source.chat_id, {
+          active_scratchpad: text,
+          personality_id: source.personality_id,
+          context_scope: source.context_scope,
+        }),
+      );
+      this.storedText = text;
+      // Text typed while the save was running still has to be saved; its own timer does that.
+      if (this.value() === text) this.dirty = false;
+      this.status.set(this.dirty ? 'idle' : 'saved');
     } catch (error) {
-      if (this.opened !== opened) {
-        this.error.set('Your last change to the scratchpad in the previous thread could not be saved.');
-        return;
-      }
-      opened.dirty = true;
       this.status.set('error');
       this.error.set(apiErrorMessage(error, 'Failed to save scratchpad'));
+    }
+  }
+
+  /**
+   * An edit whose save failed can be sent much later, after something else (a checkpoint, another
+   * device) wrote to the scratchpad. It is sent without being asked for only if that did not happen.
+   */
+  private async isSafeToSend(): Promise<boolean> {
+    if (this.status() !== 'error' || !this.source) return true;
+    try {
+      const { active_scratchpad: stored = '' } = await firstValueFrom(this.chatService.getChatContext(this.source.chat_id));
+      // The edit itself is there when the save arrived but its answer did not.
+      return stored === this.storedText || stored === this.value();
+    } catch {
+      return false;
     }
   }
 
@@ -137,4 +182,8 @@ export class ScratchpadService {
       this.saveTimer = null;
     }
   }
+}
+
+function isSameTarget(a: ScratchpadTarget | null, b: ScratchpadTarget | null): boolean {
+  return a?.chatId === b?.chatId && a?.personalityId === b?.personalityId && a?.sandboxed === b?.sandboxed;
 }

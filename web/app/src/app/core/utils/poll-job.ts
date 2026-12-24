@@ -41,7 +41,7 @@ export function pollJobUntilTerminal(check: () => Observable<Job>, intervalMs: n
 }
 
 /** A 4xx other than a timeout or a rate limit: asking again gets the same answer. */
-function isRefused(error: unknown): boolean {
+export function isRefused(error: unknown): boolean {
   const response = error instanceof Error && error.cause instanceof HttpErrorResponse ? error.cause : error;
   if (!(response instanceof HttpErrorResponse)) return false;
   return response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429;
