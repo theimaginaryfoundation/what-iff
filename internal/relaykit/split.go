@@ -5,9 +5,6 @@ import (
 	"unicode/utf8"
 )
 
-// closeFence is appended to a part that ends inside a code block.
-const closeFence = "\n```"
-
 // SplitText turns a reply into one or more messages of at most limit runes each,
 // for a platform with a message length limit (Discord, Slack). Markdown tables,
 // which neither renders, become code blocks first. Paragraphs (and whole code blocks) are packed together while
@@ -55,11 +52,9 @@ func SplitText(text string, limit int) []string {
 func splitBlocks(text string) []string {
 	var blocks []string
 	var cur []string
-	inCode := false
+	var code CodeBlock
 	for _, line := range strings.Split(text, "\n") {
-		if IsFenceLine(line) {
-			inCode = !inCode
-		} else if !inCode && strings.TrimSpace(line) == "" {
+		if !code.Fence(line) && !code.Open() && strings.TrimSpace(line) == "" {
 			if len(cur) > 0 {
 				blocks = append(blocks, strings.Join(cur, "\n"))
 				cur = nil
@@ -80,25 +75,16 @@ func splitBlocks(text string) []string {
 func splitLongBlock(block string, limit int) []string {
 	var parts []string
 	var cur strings.Builder
-	fence := ""    // the opening fence line of the block we are inside, or ""
+	var code CodeBlock
+	fence := ""    // what the block we are inside is reopened with, or ""
 	reopened := "" // what a part starts with after a flush (the fence, reopened)
 
-	reserve := func() int {
-		if fence != "" {
-			return runeLen(closeFence)
-		}
-		return 0
-	}
-	fits := func(s string) bool {
-		return runeLen(cur.String())+runeLen(s)+reserve() <= limit
-	}
+	// reserve is the room the closing fence of a split block takes.
+	reserve := func() int { return runeLen(code.closing()) }
 	flush := func() {
 		body := strings.TrimRight(cur.String(), "\n")
 		if body != "" && body != strings.TrimRight(reopened, "\n") {
-			if fence != "" {
-				body += closeFence
-			}
-			parts = append(parts, body)
+			parts = append(parts, body+code.closing())
 		}
 		cur.Reset()
 		reopened = ""
@@ -110,6 +96,15 @@ func splitLongBlock(block string, limit int) []string {
 
 	for _, line := range strings.Split(block, "\n") {
 		piece := line + "\n"
+		after := code
+		isFence := after.Fence(line)
+		fits := func(s string) bool {
+			room := limit - runeLen(cur.String())
+			if !isFence || after.Open() {
+				room -= reserve()
+			} // else the line closes the block itself, and nothing need be added after it
+			return runeLen(s) <= room
+		}
 		if !fits(piece) {
 			flush()
 		}
@@ -123,13 +118,13 @@ func splitLongBlock(block string, limit int) []string {
 			piece = tail
 		}
 		cur.WriteString(piece)
-		if IsFenceLine(line) {
-			if fence == "" {
+		if isFence {
+			fence = ""
+			if after.Open() {
 				fence = fenceOpening(line)
-			} else {
-				fence = ""
 			}
 		}
+		code = after
 	}
 	if body := strings.TrimRight(cur.String(), "\n"); body != "" {
 		parts = append(parts, body)
@@ -140,8 +135,41 @@ func splitLongBlock(block string, limit int) []string {
 	return parts
 }
 
-// IsFenceLine reports whether line opens or closes a code block.
-func IsFenceLine(line string) bool { return strings.HasPrefix(strings.TrimSpace(line), "```") }
+// CodeBlock follows the fenced code blocks of a text read line by line. The zero value is outside
+// one.
+type CodeBlock struct {
+	ticks int // the length of the fence that opened the block, 0 outside one
+}
+
+// Open reports whether the lines read so far end inside a code block.
+func (c CodeBlock) Open() bool { return c.ticks > 0 }
+
+// Fence reads the next line and reports whether it opens or closes a code block. "```npm test```"
+// is code on one line, not an opening fence. A block is closed by a line that starts with at least
+// as many backticks as opened it, whatever follows them: Discord and Slack end it there too.
+func (c *CodeBlock) Fence(line string) bool {
+	line = strings.TrimSpace(line)
+	rest := strings.TrimLeft(line, "`")
+	ticks := len(line) - len(rest)
+	if ticks < max(3, c.ticks) || !c.Open() && strings.Contains(rest, "`") {
+		return false
+	}
+	if c.Open() {
+		c.ticks = 0
+	} else {
+		c.ticks = ticks
+	}
+	return true
+}
+
+// closing is what ends a part cut inside the block: its closing fence on a line of its own, or ""
+// outside a block.
+func (c CodeBlock) closing() string {
+	if !c.Open() {
+		return ""
+	}
+	return "\n" + strings.Repeat("`", c.ticks)
+}
 
 // maxFenceInfoRunes bounds the language tag a split code block is reopened with.
 const maxFenceInfoRunes = 32
@@ -189,15 +217,14 @@ func cutRunes(s string, n int) (head, tail string) {
 func TablesToCodeBlocks(text string) string {
 	lines := strings.Split(text, "\n")
 	var out []string
-	inCode := false
+	var code CodeBlock
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
-		if IsFenceLine(line) {
-			inCode = !inCode
+		if code.Fence(line) {
 			out = append(out, line)
 			continue
 		}
-		if !inCode && isTableRow(line) && i+1 < len(lines) && isTableSeparator(lines[i+1]) {
+		if !code.Open() && isTableRow(line) && i+1 < len(lines) && isTableSeparator(lines[i+1]) {
 			j := i
 			for j < len(lines) && isTableRow(lines[j]) {
 				j++

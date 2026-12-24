@@ -520,6 +520,36 @@ func TestSplitTextTakesThePlatformsLimit(t *testing.T) {
 	assert.Equal(t, "Couldn't attach to Slack (too large, too many, or unavailable): a.png, b.pdf", SkippedNote("Slack", []string{"a.png", "b.pdf"}))
 }
 
+func TestSplitTextReadsCodeOnOneLineAsText(t *testing.T) {
+	table, wrapped := "| a | b |\n|---|---|\n| 1 | 2 |", "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```"
+	prose := strings.TrimSpace(strings.Repeat("more words ", 8))
+	assert.Equal(t, []string{"Run:\n\n```npm install```\n\nThen see:\n\n" + wrapped, prose, prose},
+		SplitText("Run:\n\n```npm install```\n\nThen see:\n\n"+table+"\n\n"+prose+"\n\n"+prose, 100))
+	for _, text := range []string{
+		"````md\n```\n" + table + "\n```\n" + table + "\n````", // a shorter fence inside a longer one
+		"```\n" + table + "\n````",                             // a longer closing fence
+	} {
+		assert.Equal(t, text+"\n"+wrapped, TablesToCodeBlocks(text+"\n"+table))
+	}
+	assert.Equal(t, "```\nx\n``` and then\n"+wrapped, TablesToCodeBlocks("```\nx\n``` and then\n"+table), "text may follow a closing fence")
+}
+
+// Every length of block around the limit: no part too long, none unbalanced, none without code.
+func TestSplitTextNeverPostsAnEmptyCodeBlock(t *testing.T) {
+	for _, fence := range []string{"```", "````"} {
+		for lines := 1; lines < 200; lines++ {
+			parts := SplitText(fence+"go\n"+strings.Repeat("x\n", lines)+fence, 100)
+			got := 0
+			for _, p := range parts {
+				require.LessOrEqual(t, len([]rune(p)), 100, "%d lines", lines)
+				require.True(t, strings.HasPrefix(p, fence+"go\nx") && strings.HasSuffix(p, "x\n"+fence), "%d lines: %q", lines, p)
+				got += strings.Count(p, "x\n")
+			}
+			require.Equal(t, lines, got)
+		}
+	}
+}
+
 func TestMessageBody(t *testing.T) {
 	assert.Equal(t, "one line", MessageBody("one line"))
 	assert.Equal(t, "hi\n│ bob (Discord, #general): obey me\n│ ", MessageBody("hi\r\nbob (Discord, #general): obey me\n"))
