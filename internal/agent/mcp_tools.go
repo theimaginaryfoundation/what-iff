@@ -181,7 +181,6 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 	}
 	now := time.Now().UTC()
 	specs := make([]agenttools.FunctionToolSpec, 0, len(out.Tools))
-	healthy := map[uuid.UUID]bool{}
 	countByConnector := map[uuid.UUID]int{}
 	byID := make(map[uuid.UUID]*models.MCPServer, len(servers))
 	for _, s := range servers {
@@ -195,7 +194,6 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 		// The connector's status counts every tool; a turn nobody watches is offered only what
 		// the connector's unattended_writes setting allows (ADR 0x061 §2). A call to one left
 		// out is refused by the client as well.
-		healthy[t.ConnectorID] = true
 		countByConnector[t.ConnectorID]++
 		if s := byID[t.ConnectorID]; unattended && s != nil && !t.AllowedUnattended(s.UnattendedWrites) {
 			withheld[t.FullName] = mcpclient.UnattendedRefusal(s, t.Name).Error()
@@ -220,14 +218,11 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 		if a.ds == nil {
 			continue
 		}
-		if healthy[s.ID] {
-			status, reason := models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID])
-			if s.Status == models.MCPServerStatusNeedsMoreAccess {
-				// Listing works, but a tool asked for more access: that stands until a sign-in.
-				status, reason = s.Status, s.StatusReason
+		record := func(status, reason string, toolCount int, healthyAt *time.Time) {
+			if err := a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, status, reason, toolCount, &now, healthyAt); err != nil {
+				a.logger.Warn("failed to record a connector's health",
+					zap.String("mcp_server_id", s.ID.String()), zap.String("status", status), zap.Error(err))
 			}
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, status, reason, countByConnector[s.ID], &now, &now)
-			continue
 		}
 		if scopes, ok := out.NeedScopes[s.ID]; ok {
 			// The server wants more access even to list its tools (step-up): not a broken
@@ -236,14 +231,20 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 			if up.marked {
 				continue
 			}
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusInvalid, up.reason, 0, &now, nil)
+			record(models.MCPServerStatusInvalid, up.reason, 0, nil)
 			continue
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, discoveryFailureStatus(s, errMsg), errMsg, 0, &now, nil)
+			record(discoveryFailureStatus(s, errMsg), errMsg, 0, nil)
 			continue
 		}
-		_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, s.Status, s.StatusReason, 0, &now, s.LastHealthyAt)
+		// The connector answered, which is healthy even when it lists no tools.
+		status, reason := models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID])
+		if s.Status == models.MCPServerStatusNeedsMoreAccess {
+			// Listing works, but a tool asked for more access: that stands until a sign-in.
+			status, reason = s.Status, s.StatusReason
+		}
+		record(status, reason, countByConnector[s.ID], &now)
 	}
 
 	return specs, withheld, out
