@@ -742,10 +742,13 @@ export class DiscordTabComponent implements OnInit {
   async pickGuild(bot: DiscordBot, guildId: string): Promise<void> {
     this.patchForm(bot.id, { guildId, channelId: '', channels: [] });
     if (!guildId) return;
+    // Another server may have been picked while this one's channels were on their way.
+    const current = () => this.connectFor(bot.id)?.guildId === guildId;
     try {
-      this.patchForm(bot.id, { channels: await firstValueFrom(this.discord.listChannels(bot.id, guildId)) });
+      const channels = await firstValueFrom(this.discord.listChannels(bot.id, guildId));
+      if (current()) this.patchForm(bot.id, { channels });
     } catch (e) {
-      this.fail(e, 'Could not list the channels.');
+      if (current()) this.fail(e, 'Could not list the channels.');
     }
   }
 
