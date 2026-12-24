@@ -14,9 +14,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-// Both forms of the endpoint must reach the collector, in plain text or over TLS as the form says.
+// Every form of the endpoint must reach the collector, in plain text or over TLS as the form says.
 // Only the first bytes sent to it are looked at.
-func TestOTLPEndpoint_BothFormsReachTheCollector(t *testing.T) {
+func TestOTLPEndpoint_EveryFormReachesTheCollector(t *testing.T) {
 	const (
 		plain        = "PRI"          // the HTTP/2 preface
 		tlsHandshake = "\x16\x03\x01" // a TLS ClientHello
@@ -39,6 +39,8 @@ func TestOTLPEndpoint_BothFormsReachTheCollector(t *testing.T) {
 		{"", plain},
 		{"http://", plain},
 		{"https://", tlsHandshake},
+		{"HTTPS://", tlsHandshake},
+		{"dns:///", plain}, // a gRPC target
 	} {
 		for signal, export := range exporters {
 			t.Run(signal+" "+tc.prefix+"host:port", func(t *testing.T) {

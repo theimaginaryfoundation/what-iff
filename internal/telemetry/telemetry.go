@@ -117,10 +117,13 @@ func Init(ctx context.Context, logger *zap.Logger) (*Telemetry, error) {
 	return t, nil
 }
 
-// isEndpointURL reports whether an OTLP endpoint is a URL, the form the OpenTelemetry standard
-// gives the variable, rather than host:port. A URL's scheme says whether to use TLS; host:port is
-// always plain text.
-func isEndpointURL(endpoint string) bool { return strings.Contains(endpoint, "://") }
+// isEndpointURL reports whether an OTLP endpoint is an http or https URL, the form the
+// OpenTelemetry standard gives the variable. The scheme says whether to use TLS. Anything else is
+// a gRPC target, such as host:port or dns:///host:port, and is always plain text.
+func isEndpointURL(endpoint string) bool {
+	scheme, _, ok := strings.Cut(endpoint, "://")
+	return ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))
+}
 
 func traceEndpointOptions(endpoint string) []otlptracegrpc.Option {
 	if isEndpointURL(endpoint) {
