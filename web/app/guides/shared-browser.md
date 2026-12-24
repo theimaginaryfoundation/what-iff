@@ -43,7 +43,7 @@ Each thread has its own browser, and you can have two open at once.
 
 You can both use the page at the same time. The line at the bottom says what your personality did last, and a pointer shows where it clicked.
 
-When you want the page to yourself, select **Take over**. Until you select **Give back**, your personality can't act in the browser *or see it*.
+When you want the page to yourself, select **Take over**. Until you select **Give back**, your personality can't act in the browser *or see it*. If it was in the middle of something, it stops.
 
 ![The bar at the bottom of the browser, reading You're in control, Vix can't see or use this until you give it back, with a Give back button](images/shared-browser/take-over@2x.png)
 *While you're in control, your personality can't look.*
@@ -60,8 +60,8 @@ Looking at pages and following addresses needs no OK. Clicking and typing do:
 | Open, read and scroll pages | It just does it. |
 | Click or type on a site for the first time | It asks. Your OK covers that site until the browser closes. |
 | Take a big step: submit a form, buy, book, send, post, delete, accept | It asks **every time**, and the card shows the button and what the form will send. |
-| Press something unclear, like a button with no name | It asks. |
-| Fill in a password, card number, security code or ID number | It can't. You do that yourself. |
+| Press something unclear, like a button with no name or one that isn't in English | It asks. |
+| Fill in a password, a card or ID number, or a code you were sent | It can't. You do that yourself. |
 
 WhatIff enforces these, whatever your personality or the website says. The cards work like any other [approval](approvals-and-questions.md#approvals).
 
@@ -94,6 +94,7 @@ To keep your personality out of the browser in one thread, open the thread's **T
 | "The browser is closed" | It closed after a while without use. Select **Open a new one**. |
 | "too many browsers are open" | Close the browser in another thread with **Close browser**, then try again. |
 | "The connection to the browser was lost." | Select **Try again**. |
+| Your personality says a page was loaded again | The page had stopped responding. Anything typed into it is gone, so fill it in again. |
 | Your personality says it can't see the page | You still have control. Select **Give back**. |
 | It doesn't use the browser at all | Ask by name: "use the browser". Then check that **Browser** is ticked in the thread's **Tools** tab, and that the thread's model can use tools. |
 

@@ -99,9 +99,19 @@ The tool goes through the enforced approval gate (ADR 0x042): the call is prepar
 2. **A big step.** Every time, on any site: submitting a form that isn't a search, or pressing something that says buy, pay, book, send, post, delete, confirm, accept and the like.
    The card shows the button, the site, and what the form will send.
    When we can't tell what a control does, we ask: a click inside another site's frame, a control with no name, a button on a page that isn't in English.
+   A plain link to another page only navigates, so it doesn't.
 3. **Never.** The agent can't type into password, card, security-code or ID fields. Those are the person's, through `hand_over`.
 
-After a yes, the element is read again, and if the page changed meanwhile the action is refused.
+A page can be written to mislead, so the check looks at what will happen and not at what the agent pointed to:
+
+- What counts is the element that would get the click at that spot, not the one that was named, and it is checked once more after the pointer has moved there.
+- Everything a control says counts: its label, its text, its title, and the controls around it.
+- After a yes, the element and everything the form holds are read again, and if anything changed the action is refused, including text too long for the card to show.
+- Text goes into the field it was meant for or nowhere.
+
+This raises the cost of a trick; it can't rule one out.
+A page that says "Next" on a button that buys, outside any form, looks like any other "Next".
+
 A turn nobody is watching (jobs, relays, webhooks, sub-agents) is not offered the tool at all.
 Neither is a sandboxed thread: other people may talk there, and the browser may be signed in as the owner.
 
@@ -112,6 +122,7 @@ Neither is a sandboxed thread: other people may talk there, and the browser may 
 - While the person has control ("Take over"), every action of the tool is refused, looking included.
   `hand_over` gives them control and waits; the wait ends when they answer the card or press "Give back" in the pane.
   If they do neither in time, the browser stays theirs.
+  Taking over also stops an action that is running, and what it saw is dropped.
 - The thread's instructions say that a browser is open and who has control, and nothing from the page.
 
 ### 7. The pane

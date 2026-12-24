@@ -239,6 +239,14 @@ func TestBrowserHandOver_AnUnansweredOneLeavesItWithThem(t *testing.T) {
 	assert.True(t, h.chatCtx.awaitingUser, "the turn wraps up")
 }
 
+func TestBrowserHandOver_DoesNotAskWhenTheyAlreadyHaveIt(t *testing.T) {
+	h, f := newBrowserHarness(t)
+	require.NoError(t, f.SetControl(context.Background(), nil, models.BrowserControlUser))
+	got := wait(t, h.call(t, context.Background(), browserToolName, map[string]any{"action": "hand_over", "request": "Sign in"}))
+	assert.ErrorContains(t, got.err, "already has control")
+	assert.Equal(t, models.BrowserControlUser, f.control(), "answering a card can't give away what they took")
+}
+
 func TestBrowserHandOver_StoppingTheTurnStopsTheWait(t *testing.T) {
 	h, _ := newBrowserHarness(t)
 	ctx, cancel := context.WithCancel(context.Background())

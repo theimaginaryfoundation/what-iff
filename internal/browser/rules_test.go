@@ -10,7 +10,7 @@ import (
 func TestClickRisk(t *testing.T) {
 	button := func(name string) Element { return Element{Tag: "button", Role: "button", Name: name, Lang: "en"} }
 	link := func(name string) Element {
-		return Element{Tag: "a", Role: "link", Name: name, Href: "https://x.test/", Lang: "en"}
+		return Element{Tag: "a", Role: "link", Name: name, Href: "https://x.test/", Navigates: true, Lang: "en"}
 	}
 	tests := []struct {
 		name string
@@ -39,7 +39,12 @@ func TestClickRisk(t *testing.T) {
 		{"undeclared language, other script", Element{Tag: "button", Role: "button", Name: "Купить"}, true},
 		{"undeclared language, plain", Element{Tag: "button", Role: "button", Name: "Next"}, false},
 		{"link navigates", link("Shoes"), false},
-		{"link in another language only navigates", Element{Tag: "a", Name: "Schuhe", Href: "https://x.test/", Lang: "de"}, false},
+		{"link in another language only navigates", Element{Tag: "a", Name: "Schuhe", Href: "https://x.test/", Navigates: true, Lang: "de"}, false},
+		{"link that runs a script", Element{Tag: "a", Name: "Schuhe", Href: "https://x.test/#", Lang: "de"}, true},
+		{"a label over the text", Element{Tag: "button", Role: "button", Name: "Details", Says: []string{"Details", "Buy now"}, Lang: "en"}, true},
+		{"menu option that acts", Element{Tag: "div", Role: "option", Name: "Delete account", Lang: "en"}, true},
+		{"shows and then acts", button("Read and accept terms"), true},
+		{"page text", Element{Tag: "p", Plain: true, Name: "Hallo", Lang: "de"}, false},
 		{"link that acts", link("Delete"), true},
 		{"headline that contains a word", link("How to order wine without looking lost at dinner"), false},
 		{"see orders", link("View order history"), false},

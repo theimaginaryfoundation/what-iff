@@ -273,6 +273,10 @@ func (a *Agent) prepareBrowserHandOver(ctx context.Context, chatCtx *chatContext
 	if err != nil {
 		return nil, err
 	}
+	if session.Control == models.BrowserControlUser {
+		// They took it themselves, so an answer to a card must not give it back for them.
+		return nil, errors.New("the user already has control of the browser; say in your reply what you need them to do and end your turn")
+	}
 	return &pendingApproval{preApproved: true, execute: func(ctx context.Context, _ approvalRecord) (string, error) {
 		return a.handOverBrowser(ctx, chatCtx, session, request)
 	}}, nil
@@ -289,7 +293,7 @@ func (a *Agent) handOverBrowser(ctx context.Context, chatCtx *chatContext, sessi
 	out, err := a.awaitPrompt(waitCtx, chatCtx, models.AgentPromptSourceAgent, toolUseIDFrom(ctx), models.AgentPromptPayload{
 		Kind:  models.AgentPromptKindQuestions,
 		Title: "Your turn in the browser",
-		Message: "The browser beside this thread is yours until you're done, and your personality can't see it meanwhile. " +
+		Message: "The browser beside this thread is yours until you're done, and your personality can't see it meanwhile. Answering here gives it back. " +
 			"Passwords and card details stay between you and the site.",
 		Questions: []models.AgentPromptQuestion{{
 			ID: "q1", Question: request,

@@ -28,6 +28,10 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 
 - Nothing about a session lives in memory: any instance can attach to a browser from its row, so the agent's turn and the live view need not share a process.
 - What must be asked is decided from the element found on the page, never from what the model says about it, and the element is read again after the answer.
+- A click is judged by what is at its point on the page (`target`), not by the element the agent named, and looked at again once the pointer is there: pages can put one thing over another.
+- `Element.Digest` covers everything a form holds in full; `Fields` is only what the card shows.
+- A message box that opens while nothing is connected can block its tab for good, so `attach` checks that the page answers, and `reopenTab` replaces one that doesn't.
+- `attack_test.go` holds pages written to get past the approvals; a change to the rules or scripts should add to them.
 - An element reference (`e42`) is a DOM node id and is good only for the document the agent last read.
 - Everything a page shows is labelled as page content for the model; secret fields' values are left out.
 - `live.moveMu` is held across calls to the browser and `live.mu` never is: the connection's read loop takes only `mu`, so holding it across a call would deadlock.

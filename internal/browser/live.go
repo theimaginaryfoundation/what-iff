@@ -178,6 +178,11 @@ func (l *live) follow(ctx context.Context, targetID string) error {
 		old.Close()
 	}
 	page.conn.OnEvent(func(e cdp.Event) { l.event(page, e) })
+	page.boxes.to(func(b messageBox) {
+		go func() {
+			_ = l.send(livePrompt{Type: "dialog", Kind: b.Type, Message: truncate(b.Message, 1000), Default: truncate(b.Default, 1000)})
+		}()
+	})
 	if err := l.applySize(ctx); err != nil {
 		return err
 	}
@@ -223,16 +228,6 @@ func (l *live) event(page *Page, e cdp.Event) {
 		l.frame, l.frameID = f.Data, f.SessionID
 		l.mu.Unlock()
 		l.signal()
-	case "Page.javascriptDialogOpening":
-		var d struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-			Default string `json:"defaultPrompt"`
-		}
-		_ = json.Unmarshal(e.Params, &d)
-		go func() {
-			_ = l.send(livePrompt{Type: "dialog", Kind: d.Type, Message: truncate(d.Message, 1000), Default: truncate(d.Default, 1000)})
-		}()
 	case "Page.javascriptDialogClosed":
 		go func() { _ = l.send(livePrompt{Type: "dialog_closed"}) }()
 	}

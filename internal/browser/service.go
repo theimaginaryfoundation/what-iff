@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +57,8 @@ const (
 	ClosedIdle    = "idle"
 	ClosedTooLong = "max_duration"
 	ClosedLost    = "lost"
+	// ClosedOverLimit is one that opened at the same moment as another and was one too many.
+	ClosedOverLimit = "over_limit"
 )
 
 var (
@@ -78,6 +81,42 @@ type Service struct {
 	store  Store
 	limits Limits
 	logger *zap.Logger
+	// opening holds one lock for each account that is opening a browser on this instance.
+	opening keyedLocks
+}
+
+// keyedLocks is a lock for each key in use.
+type keyedLocks struct {
+	mu    sync.Mutex
+	locks map[uuid.UUID]*keyedLock
+}
+
+type keyedLock struct {
+	mu   sync.Mutex
+	uses int
+}
+
+func (k *keyedLocks) lock(key uuid.UUID) (unlock func()) {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = map[uuid.UUID]*keyedLock{}
+	}
+	l := k.locks[key]
+	if l == nil {
+		l = &keyedLock{}
+		k.locks[key] = l
+	}
+	l.uses++
+	k.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		k.mu.Lock()
+		if l.uses--; l.uses == 0 {
+			delete(k.locks, key)
+		}
+		k.mu.Unlock()
+	}
 }
 
 // NewService returns a Service on host.
@@ -93,19 +132,13 @@ func (s *Service) Get(ctx context.Context, userID, chatID uuid.UUID) (*models.Br
 // Open returns the thread's browser, starting one if none is open. The caller has checked that the
 // chat is the account's.
 func (s *Service) Open(ctx context.Context, userID, chatID uuid.UUID) (*models.BrowserSession, error) {
+	defer s.opening.lock(userID)()
 	session, err := s.Get(ctx, userID, chatID)
 	if err == nil || !errors.Is(err, ErrNotOpen) {
 		return session, err
 	}
-	own, all, err := s.store.CountOpenBrowserSessions(ctx, userID)
-	if err != nil {
+	if err := s.checkLimits(ctx, userID, 1); err != nil {
 		return nil, err
-	}
-	if own >= s.limits.PerUser {
-		return nil, fmt.Errorf("%w: close the browser in another thread first (up to %d at a time)", ErrTooMany, s.limits.PerUser)
-	}
-	if all >= s.limits.Total {
-		return nil, fmt.Errorf("%w right now; try again in a few minutes", ErrTooMany)
 	}
 	remote, err := s.host.Open(ctx)
 	if err != nil {
@@ -123,8 +156,28 @@ func (s *Service) Open(ctx context.Context, userID, chatID uuid.UUID) (*models.B
 		}
 		return nil, err
 	}
+	// Others may have opened some meanwhile, here or on another instance.
+	if err := s.checkLimits(ctx, userID, 0); err != nil {
+		_ = s.Close(ctx, session, ClosedOverLimit)
+		return nil, err
+	}
 	s.logger.Info("browser opened", zap.String("browser_id", session.ID.String()), zap.String("host", session.Host))
 	return session, nil
+}
+
+// checkLimits reports whether more browsers may be open on top of those that are.
+func (s *Service) checkLimits(ctx context.Context, userID uuid.UUID, more int) error {
+	own, all, err := s.store.CountOpenBrowserSessions(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if own+more > s.limits.PerUser {
+		return fmt.Errorf("%w: close the browser in another thread first (up to %d at a time)", ErrTooMany, s.limits.PerUser)
+	}
+	if all+more > s.limits.Total {
+		return fmt.Errorf("%w right now; try again in a few minutes", ErrTooMany)
+	}
+	return nil
 }
 
 // OpenAt is Open for a person, who may also have said where to go: an address, or words to search
@@ -209,8 +262,13 @@ func (s *Service) connect(ctx context.Context, session *models.BrowserSession) (
 	if err == nil {
 		return page, nil
 	}
+	if errors.Is(err, errStuck) {
+		if page, err = s.reopenTab(ctx, conn, session); err == nil {
+			return page, nil
+		}
+	}
 	var refused *cdp.Error
-	if errors.As(err, &refused) {
+	if errors.As(err, &refused) || errors.Is(err, errNotOurs) {
 		tabs, listErr := listTabs(ctx, conn, session.ContextID)
 		if listErr == nil && len(tabs) > 0 {
 			session.TargetID = tabs[len(tabs)-1].ID
@@ -224,6 +282,43 @@ func (s *Service) connect(ctx context.Context, session *models.BrowserSession) (
 	}
 	conn.Close()
 	return nil, err
+}
+
+// reopenTab replaces a tab that doesn't respond with one at the same address.
+func (s *Service) reopenTab(ctx context.Context, conn *cdp.Conn, session *models.BrowserSession) (*Page, error) {
+	tabs, err := listTabs(ctx, conn, session.ContextID)
+	if err != nil {
+		return nil, err
+	}
+	address := ""
+	for _, tab := range tabs {
+		if a, err := CheckURL(tab.URL); tab.ID == session.TargetID && err == nil {
+			address = a
+		}
+	}
+	stuck := session.TargetID
+	if session.TargetID, err = newTab(ctx, conn, session.ContextID, false); err != nil {
+		return nil, err
+	}
+	if err := conn.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": stuck}, nil); err != nil {
+		s.logger.Warn("could not close a tab that doesn't respond", zap.String("browser_id", session.ID.String()), zap.Error(err))
+	}
+	page, err := attach(ctx, conn, remoteOf(session))
+	if err != nil {
+		return nil, err
+	}
+	page.reopened = true
+	if address != "" {
+		// What got it stuck may well come up again as it loads.
+		stop := page.answerDialogs(ctx)
+		if err := page.call(ctx, "Page.navigate", map[string]any{"url": address}, nil); err != nil {
+			stop()
+			return nil, err
+		}
+		page.settle(ctx)
+		stop()
+	}
+	return page, s.store.UpdateBrowserSession(ctx, session.ID, datastore.BrowserSessionUpdate{TargetID: &session.TargetID})
 }
 
 const ticketLife = time.Minute

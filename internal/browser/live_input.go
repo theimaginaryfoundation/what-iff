@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -41,6 +42,9 @@ func (l *live) handle(ctx context.Context, in liveInput) error {
 		l.touch(ctx)
 	}
 	page := l.page.Load()
+	if page.dialogOpen.Load() && (in.Type == "mouse" || in.Type == "key" || in.Type == "text" || in.Type == "copy" || in.Type == "choose") {
+		return nil // The page takes nothing until its message box is answered, which must not wait behind this.
+	}
 	switch in.Type {
 	case "ack":
 		l.mu.Lock()
@@ -80,19 +84,18 @@ func (l *live) handle(ctx context.Context, in liveInput) error {
 		return err
 	case "reload":
 		return page.call(ctx, "Page.reload", nil, nil)
-	case "tab":
-		return l.s.store.UpdateBrowserSession(ctx, l.session.ID, datastore.BrowserSessionUpdate{TargetID: &in.Tab})
-	case "close_tab":
+	case "tab", "close_tab":
 		tabs, err := listTabs(ctx, page.conn, l.session.ContextID)
-		if err != nil || len(tabs) < 2 {
+		if err != nil || !slices.ContainsFunc(tabs, func(t Tab) bool { return t.ID == in.Tab }) { // Only this browser's own.
 			return err
 		}
-		for _, tab := range tabs { // Only one of this browser's own.
-			if tab.ID == in.Tab {
-				return page.conn.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": in.Tab}, nil)
-			}
+		if in.Type == "tab" {
+			return l.s.store.UpdateBrowserSession(ctx, l.session.ID, datastore.BrowserSessionUpdate{TargetID: &in.Tab})
 		}
-		return nil
+		if len(tabs) < 2 {
+			return nil
+		}
+		return page.conn.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": in.Tab}, nil)
 	case "control":
 		return l.s.SetControl(ctx, l.session, in.Control)
 	case "dialog":
@@ -169,6 +172,9 @@ func (l *live) key(page *Page, in liveInput) error {
 
 // openList sends the options of the drop-down at a point, if there is one.
 func (l *live) openList(ctx context.Context, page *Page, x, y float64) (bool, error) {
+	// A page that is busy, or has just opened a message box, must not hold up what comes next.
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
 	n, err := page.nodeAt(ctx, x, y)
 	if err != nil {
 		return false, nil // Nothing readable there: an ordinary click.

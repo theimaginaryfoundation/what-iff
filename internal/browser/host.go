@@ -119,7 +119,7 @@ func (h *chromiumHost) Open(ctx context.Context) (Remote, error) {
 		return Remote{}, err
 	}
 	r := Remote{ContextID: created.ID}
-	if r.TargetID, err = newTab(ctx, conn, r.ContextID); err != nil {
+	if r.TargetID, err = newTab(ctx, conn, r.ContextID, true); err != nil {
 		_ = h.Close(context.WithoutCancel(ctx), r)
 		return Remote{}, err
 	}
@@ -149,8 +149,12 @@ const (
 	defaultHeight = 800
 )
 
-func newTab(ctx context.Context, conn *cdp.Conn, contextID string) (string, error) {
-	params := map[string]any{"url": "about:blank", "width": defaultWidth, "height": defaultHeight}
+// newTab opens a tab, in a window of its own if it is the browser's first.
+func newTab(ctx context.Context, conn *cdp.Conn, contextID string, first bool) (string, error) {
+	params := map[string]any{"url": "about:blank"}
+	if first { // Only a new window takes a size.
+		params["width"], params["height"] = defaultWidth, defaultHeight
+	}
 	if contextID != "" {
 		params["browserContextId"] = contextID
 	}
@@ -217,7 +221,7 @@ func (h *cloudflareHost) Open(ctx context.Context) (Remote, error) {
 			if len(tabs) > 0 {
 				r.TargetID = tabs[0].ID
 			} else {
-				r.TargetID, err = newTab(ctx, conn, "")
+				r.TargetID, err = newTab(ctx, conn, "", true)
 			}
 		}
 	}

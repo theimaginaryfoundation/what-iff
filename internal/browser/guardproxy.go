@@ -21,6 +21,7 @@ type GuardProxy struct {
 	dialer  *net.Dialer
 	forward *httputil.ReverseProxy
 	logger  *zap.Logger
+	tunnels chan struct{} // holds one for each open tunnel
 }
 
 // NewGuardProxy returns the proxy, an http.Handler for a listener only Chromium can reach.
@@ -29,7 +30,7 @@ func NewGuardProxy(logger *zap.Logger) *GuardProxy {
 }
 
 func newGuardProxy(logger *zap.Logger, control func(network, address string, c syscall.RawConn) error) *GuardProxy {
-	p := &GuardProxy{dialer: &net.Dialer{Timeout: 20 * time.Second, Control: control}, logger: logger}
+	p := &GuardProxy{dialer: &net.Dialer{Timeout: 20 * time.Second, Control: control}, logger: logger, tunnels: make(chan struct{}, maxTunnels)}
 	p.forward = &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.Header.Del("Proxy-Authorization")
@@ -78,6 +79,13 @@ func (p *GuardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *GuardProxy) tunnel(w http.ResponseWriter, r *http.Request) {
+	select {
+	case p.tunnels <- struct{}{}:
+		defer func() { <-p.tunnels }()
+	default:
+		answer(w, "Too many connections are open.", http.StatusServiceUnavailable)
+		return
+	}
 	upstream, err := p.dialer.DialContext(r.Context(), "tcp", r.Host)
 	if err != nil {
 		p.refuse(w, r.Host, err)
@@ -105,8 +113,18 @@ func (p *GuardProxy) tunnel(w http.ResponseWriter, r *http.Request) {
 	go pipe(upstream, buffered)
 	go pipe(client, upstream)
 	<-done
+	// One side is finished. The other gets a moment to finish too, but can't keep the tunnel open.
+	deadline := time.Now().Add(tunnelLinger)
+	_ = client.SetDeadline(deadline)
+	_ = upstream.SetDeadline(deadline)
 	<-done
 }
+
+const (
+	tunnelLinger = 10 * time.Second
+	// maxTunnels bounds what the pages of all browsers together can hold open.
+	maxTunnels = 4000
+)
 
 // Serve runs the proxy on addr until ctx ends.
 func (p *GuardProxy) Serve(ctx context.Context, addr string) error {

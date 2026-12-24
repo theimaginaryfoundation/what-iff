@@ -57,10 +57,71 @@ type Page struct {
 	dialogs []string
 	// dialogOpen is whether the page is blocked by a message box this connection was told of.
 	dialogOpen atomic.Bool
+	boxes      messageBoxes
+	// reopened is whether the tab was stuck and replaced by one with the same address.
+	reopened bool
 }
+
+// messageBox is a page's alert, confirm or prompt.
+type messageBox struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Default string `json:"defaultPrompt"`
+}
+
+// messageBoxes passes a page's boxes on, and keeps one that opens before anyone asked for them:
+// the page does nothing until it is answered, so it must not be missed.
+type messageBoxes struct {
+	mu   sync.Mutex
+	open *messageBox
+	tell func(messageBox)
+}
+
+func (m *messageBoxes) opened(b messageBox) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tell == nil {
+		m.open = &b
+		return
+	}
+	m.tell(b)
+}
+
+// to passes boxes to tell, which must not block, from the one that is open now if there is one.
+func (m *messageBoxes) to(tell func(messageBox)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tell = tell
+	if tell != nil && m.open != nil {
+		tell(*m.open)
+		m.open = nil
+	}
+}
+
+// attachWait is how long a tab gets to answer. One with a message box that opened while nothing
+// was connected never does, and nothing connected later can answer the box.
+const attachWait = 8 * time.Second
+
+var errStuck = errors.New("the page doesn't respond")
+
+// errNotOurs is a tab of somebody else's browser.
+var errNotOurs = errors.New("not one of this browser's tabs")
 
 // attach connects to the tab in front.
 func attach(ctx context.Context, conn *cdp.Conn, r Remote) (*Page, error) {
+	if r.ContextID != "" {
+		var got struct {
+			Info struct {
+				ContextID string `json:"browserContextId"`
+			} `json:"targetInfo"`
+		}
+		if err := conn.Call(ctx, "", "Target.getTargetInfo", map[string]any{"targetId": r.TargetID}, &got); err != nil {
+			return nil, err
+		}
+		if got.Info.ContextID != r.ContextID {
+			return nil, errNotOurs
+		}
+	}
 	var attached struct {
 		SessionID string `json:"sessionId"`
 	}
@@ -68,9 +129,15 @@ func attach(ctx context.Context, conn *cdp.Conn, r Remote) (*Page, error) {
 		return nil, err
 	}
 	p := &Page{conn: conn, remote: r, sessionID: attached.SessionID}
+	wait, cancel := context.WithTimeout(ctx, attachWait)
+	defer cancel()
 	conn.OnEvent(func(e cdp.Event) {
 		if e.SessionID == p.sessionID && e.Method == "Page.javascriptDialogOpening" {
+			var box messageBox
+			_ = json.Unmarshal(e.Params, &box)
 			p.dialogOpen.Store(true)
+			p.boxes.opened(box)
+			cancel() // The page answers nothing more until the box is dealt with.
 		} else if e.SessionID == p.sessionID && e.Method == "Page.javascriptDialogClosed" {
 			p.dialogOpen.Store(false)
 		}
@@ -83,7 +150,21 @@ func attach(ctx context.Context, conn *cdp.Conn, r Remote) (*Page, error) {
 	if err := conn.Call(ctx, "", "Browser.setDownloadBehavior", deny, nil); err != nil {
 		return nil, err
 	}
-	return p, p.call(ctx, "Page.enable", nil, nil)
+	// A tab behind another isn't drawn, and answers slowly.
+	err := p.call(wait, "Page.bringToFront", nil, nil)
+	if err == nil {
+		err = p.call(wait, "Page.enable", nil, nil)
+	}
+	if err == nil { // The page itself answers, not only its tab.
+		err = p.call(wait, "Runtime.evaluate", map[string]any{"expression": "0"}, nil)
+	}
+	if err != nil && !p.dialogOpen.Load() {
+		if wait.Err() != nil && ctx.Err() == nil {
+			return nil, errStuck
+		}
+		return nil, err
+	}
+	return p, nil
 }
 
 func (p *Page) call(ctx context.Context, method string, params, out any) error {
@@ -107,15 +188,7 @@ func (p *Page) Close() {
 // answerDialogs keeps a page's alert or question from blocking the agent's action: an alert is
 // acknowledged, a question is answered no, and both are reported with the action's result.
 func (p *Page) answerDialogs(ctx context.Context) (stop func()) {
-	return p.conn.OnEvent(func(e cdp.Event) {
-		if e.Method != "Page.javascriptDialogOpening" || e.SessionID != p.sessionID {
-			return
-		}
-		var d struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(e.Params, &d)
+	p.boxes.to(func(d messageBox) {
 		accept := d.Type == "alert" || d.Type == "beforeunload"
 		note := fmt.Sprintf("The page showed a message: %q.", truncate(d.Message, 300))
 		if !accept {
@@ -126,6 +199,7 @@ func (p *Page) answerDialogs(ctx context.Context) (stop func()) {
 		p.mu.Unlock()
 		go func() { _ = p.call(ctx, "Page.handleJavaScriptDialog", map[string]any{"accept": accept}, nil) }()
 	})
+	return func() { p.boxes.to(nil) }
 }
 
 func (p *Page) takeDialogs() []string {
@@ -422,10 +496,8 @@ func (p *Page) mouse(ctx context.Context, kind string, x, y float64, extra map[s
 	return p.call(ctx, "Input.dispatchMouseEvent", params, nil)
 }
 
-func (p *Page) clickAt(ctx context.Context, x, y float64) error {
-	if err := p.mouse(ctx, "mouseMoved", x, y, nil); err != nil {
-		return err
-	}
+// clickHere presses the button where the mouse already is.
+func (p *Page) clickHere(ctx context.Context, x, y float64) error {
 	press := map[string]any{"button": "left", "clickCount": 1, "buttons": 1}
 	if err := p.mouse(ctx, "mousePressed", x, y, press); err != nil {
 		return err

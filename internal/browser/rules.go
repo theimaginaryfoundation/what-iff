@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/publicsuffix"
 )
@@ -19,7 +21,14 @@ type Element struct {
 	Type string `json:"type"`
 	Role string `json:"role"`
 	Name string `json:"name"`
-	Href string `json:"href"`
+	// Says is all the control says of itself (its label, its text, its title), and the controls
+	// around it, which get the click too.
+	Says []string `json:"says"`
+	Href string   `json:"href"`
+	// Navigates is a plain link to another page.
+	Navigates bool `json:"navigates"`
+	// Plain is a part of the page that isn't a control and doesn't look like one.
+	Plain bool `json:"plain"`
 	// Editable takes typed text; Secret holds something the agent must not type or read (a
 	// password, a card number, a code, an ID number).
 	Editable bool   `json:"editable"`
@@ -34,8 +43,11 @@ type Element struct {
 	Lang string `json:"lang"`
 	// Opaque is a control nothing is known about: inside another site's frame, or a drawing.
 	Opaque bool `json:"opaque"`
-	// Fields is what the element's form holds now.
-	Fields []Field `json:"fields"`
+	// Fields is what its form holds now, or, outside a form, what is written near it. MoreFields
+	// counts those left out. Digest stands for all of it in full.
+	Fields     []Field `json:"fields"`
+	MoreFields int     `json:"moreFields"`
+	Digest     string  `json:"digest"`
 }
 
 // Field is one filled-in field of a form.
@@ -52,21 +64,32 @@ func (e Element) Label() string {
 	if kind == "" {
 		kind = e.Tag
 	}
+	if name == "" && e.Plain {
+		return "a blank part of the page"
+	}
 	if name == "" {
 		return "a " + kind + " with no name"
 	}
-	return "“" + name + "”"
+	return "“" + strings.NewReplacer("<", "‹", ">", "›").Replace(name) + "”"
 }
 
-func (e Element) isLink() bool { return e.Tag == "a" && e.Href != "" }
+// isField is a form's own field: pressing it only changes what the form holds.
+func (e Element) isField() bool {
+	return e.Editable || e.Tag == "select" || (e.Tag == "input" && (e.Type == "checkbox" || e.Type == "radio" || e.Type == "range"))
+}
 
-// isToggle is a control that only changes a choice on the page.
-func (e Element) isToggle() bool {
+// isChoice is a control the page made that says it is a choice and not a button.
+func (e Element) isChoice() bool {
 	switch e.Role {
-	case "checkbox", "radio", "switch", "tab", "option", "combobox", "listbox", "slider", "spinbutton", "treeitem", "textbox", "searchbox":
+	case "checkbox", "radio", "switch", "tab", "option", "combobox", "listbox", "slider", "spinbutton", "treeitem":
 		return true
 	}
-	return e.Editable || e.Tag == "select" || e.Tag == "option"
+	return e.Tag == "option"
+}
+
+// isBigStep reports whether anything the control says names a big step.
+func (e Element) isBigStep() bool {
+	return commits(e.Name) || slices.ContainsFunc(e.Says, commits)
 }
 
 // bigStepWords in a control's name mean pressing it may commit the person to something.
@@ -78,37 +101,64 @@ var bigStepWords = regexp.MustCompile(`(?i)\b(` + strings.Join([]string{
 	`confirm`, `accept`, `agree`, `approve`, `authori[sz]e`, `allow`, `grant`, `consent`, `sign`, `apply`, `finish`, `complete`,
 	`place`, `save`, `install`, `download`, `follow`, `block`, `report`, `vote`, `sign\s?up`, `log\s?out`, `sign\s?out`,
 	`create\s+(an?\s+)?account`, `start\s+(\w+\s+){0,2}trial`,
+	// The commonest elsewhere, for pages that don't say they aren't in English.
+	`comprar`, `pagar`, `enviar`, `eliminar`, `borrar`, `reservar`, `aceptar`, `confirmar`, `aceitar`, `acheter`, `payer`, `commander`,
+	`envoyer`, `supprimer`, `r[ée]server`, `accepter`, `confirmer`, `kaufen`, `bezahlen`, `bestellen`, `senden`, `l[öo]schen`,
+	`buchen`, `akzeptieren`, `best[äa]tigen`, `acquista`, `paga`, `invia`, `elimina`, `prenota`, `accetta`, `conferma`, `kopen`, `betalen`,
+	`verzenden`, `verwijderen`,
 }, "|") + `)\b`)
 
 // navigationWords are names that contain one of the words above and only show something.
 var navigationWords = regexp.MustCompile(`(?i)^\s*(apply filters?|reset filters?|sort by|filter by|order by|view|see|show|read|browse|find|track|my)\b`)
 
+var andThen = regexp.MustCompile(`(?i)\band\b|\bthen\b|[&+,;]`)
+
+// commits reports whether a control's words name a big step.
+func commits(words string) bool {
+	if !bigStepWords.MatchString(words) {
+		return false
+	}
+	if !navigationWords.MatchString(words) {
+		return true
+	}
+	// "Read and accept" does more than show something.
+	for _, part := range andThen.Split(words, -1)[1:] {
+		if bigStepWords.MatchString(part) {
+			return true
+		}
+	}
+	return false
+}
+
 // Risk is why an action needs the person's yes; empty when it doesn't.
 type Risk string
 
+const riskBigStep Risk = "Its name says it does something that may be hard to undo."
+
 // ClickRisk is the risk of pressing e.
 func ClickRisk(e Element) Risk {
+	acts := e.isBigStep()
 	switch {
 	case e.Opaque:
 		return "It is in a part of the page that can't be checked."
-	case e.Search:
-		return ""
-	case e.Submits:
+	case e.Submits && (!e.Search || acts):
 		return "It sends a form."
-	case e.isLink():
-		// Following a link only navigates; one that says it acts may act.
-		if bigStepWords.MatchString(e.Name) && !navigationWords.MatchString(e.Name) && len(strings.Fields(e.Name)) <= 5 {
-			return "Its name says it does something that may be hard to undo."
+	case e.isField(), e.Search:
+		return ""
+	case e.Navigates:
+		// Following a link only navigates; one that says it acts may act. A long one is a headline.
+		if acts && len(strings.Fields(e.Name)) <= 5 {
+			return riskBigStep
 		}
 		return ""
-	case e.isToggle():
+	case acts:
+		return riskBigStep
+	case e.isChoice(), e.Plain:
 		return ""
 	case strings.TrimSpace(e.Name) == "":
 		return "It has no name, so what it does can't be told."
 	case !english(e.Lang, e.Name):
-		return "The page isn't in English, so what it does can't be told."
-	case bigStepWords.MatchString(e.Name) && !navigationWords.MatchString(e.Name):
-		return "Its name says it does something that may be hard to undo."
+		return "It isn't in English, so what it does can't be told."
 	}
 	return ""
 }
@@ -116,37 +166,30 @@ func ClickRisk(e Element) Risk {
 // KeyRisk is the risk of pressing key with e focused. Enter in a field sends its form, or in many
 // apps the message being written, form or not.
 func KeyRisk(key string, e Element) Risk {
-	switch key {
-	case "Enter":
-		if e.Editable {
-			if e.Search {
-				return ""
-			}
-			return "Enter here may send what was typed."
-		}
-		return ClickRisk(e)
-	case "Space":
-		if e.Editable {
-			return ""
-		}
+	pressed := e.Role == "button" || e.Tag == "button" || e.Tag == "a" || e.Tag == "summary"
+	switch {
+	case key == "Enter" && e.Search && !e.Submits:
+		return ""
+	case key == "Enter" && !pressed && (e.Editable || e.InForm):
+		return "Enter here may send what was typed or chosen."
+	case key == "Space" && e.Editable:
+		return ""
+	case key == "Enter" || key == "Space":
 		return ClickRisk(e)
 	}
 	return ""
 }
 
-// english reports whether the words above can be expected to work: the page says it is in English,
-// or says nothing and the name is plain ASCII.
+// english reports whether the words above can be expected to work on a name: the page says it is
+// in English or says nothing, and the name is in the Latin alphabet.
 func english(lang, name string) bool {
-	lang = strings.ToLower(strings.TrimSpace(lang))
-	if lang != "" {
-		return lang == "en" || strings.HasPrefix(lang, "en-") || strings.HasPrefix(lang, "en_")
-	}
 	for _, r := range name {
-		if r > 0x24F && r < 0x2000 { // letters outside the Latin alphabet
+		if unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) {
 			return false
 		}
 	}
-	return true
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	return lang == "" || lang == "en" || strings.HasPrefix(lang, "en-") || strings.HasPrefix(lang, "en_")
 }
 
 // Site is what a site approval covers: the address's registrable domain (shop.example.co.uk is
@@ -208,4 +251,12 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// shorten cuts s and says how much is missing.
+func shorten(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + fmt.Sprintf("… (%d more characters)", len(r)-n)
+	}
+	return s
 }
