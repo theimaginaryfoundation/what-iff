@@ -48,9 +48,9 @@ jobs:
     name: Validate Go Code
     runs-on: ubuntu-latest
 
-    # id-token is what makes the Codecov upload tokenless: the action exchanges
-    # this OIDC token for upload rights, which is the only mechanism that works
-    # from a fork PR (forks never receive repository secrets).
+    # id-token lets the Codecov action exchange an OIDC token for upload rights,
+    # so no CODECOV_TOKEN secret is needed. A fork PR gets neither this token nor
+    # secrets; its upload depends on Codecov accepting tokenless uploads.
     permissions:
       contents: read
       pull-requests: read
