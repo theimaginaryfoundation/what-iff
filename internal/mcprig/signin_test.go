@@ -301,6 +301,54 @@ func TestToolThatNeedsMoreAccess(t *testing.T) {
 	assert.Empty(t, tn.savedOne(create).ToolError)
 }
 
+// What a server lists may depend on who asks. Whoever changes the key, a header or the sign-in sees
+// the new list on the next message; a refresh of the token changes nothing, and asks for no new list.
+func TestToolsAreListedAgainForAnotherLogin(t *testing.T) {
+	t.Parallel()
+	board := mcptest.Tool{Name: "list_boards", Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("two boards") }}
+	for name, tc := range map[string]struct {
+		saved     settings
+		change    func(tracker connector)
+		listAgain bool
+	}{
+		"another key": {settings{"authentication": "Bearer one"}, func(tracker connector) {
+			tracker.r.must("PATCH", tracker.path(), map[string]any{"authentication": "Bearer two"}, nil)
+		}, true},
+		"another header": {nil, func(tracker connector) {
+			tracker.r.must("PATCH", tracker.path(), map[string]any{"custom_headers": []map[string]any{{"name": "X-Workspace", "value": "web"}}}, nil)
+		}, true},
+		"another sign-in": {viaSignIn, func(tracker connector) { tracker.signIn() }, true},
+		"a token refresh": {viaSignIn, func(tracker connector) { tracker.r.sweep() }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, claude)
+			opts := mcptest.Options{}
+			if tc.saved["auth_mode"] == "oauth" {
+				opts.Auth = r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute})
+			}
+			srv := r.server(opts, searchTool())
+			tracker := r.connect(srv, tc.saved)
+			if opts.Auth != nil {
+				tracker.signIn()
+			}
+			r.say("get ready", tracker.loads("search"), says("Ready."))
+
+			srv.SetTools(board)
+			tc.change(tracker)
+			listed := srv.Requests("tools/list")
+			if !tc.listAgain {
+				r.say("still there?", says("Yes."))
+				assert.Equal(t, listed, srv.Requests("tools/list"))
+				return
+			}
+			tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))
+			assert.Equal(t, "two boards", tn.shown(1).Text)
+			assert.False(t, tn.rounds[0].offers(tracker.tool("search")))
+		})
+	}
+}
+
 // Moving a connector to another address must not send the old server's token there, nor go on
 // offering the old server's tools.
 func TestConnectorMovedToAnotherServer(t *testing.T) {

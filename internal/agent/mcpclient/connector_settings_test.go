@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -116,5 +117,23 @@ func TestDiscovery_KeepsAnnotations(t *testing.T) {
 			got[tool.Name] = [2]bool{tool.ReadOnly, tool.NonDestructive}
 		}
 		assert.Equal(t, map[string][2]bool{"read": {true, false}, "tag": {false, true}, "wipe": {false, false}}, got)
+	}
+}
+
+func TestDiscoveryCache_DropsExpiredEntries(t *testing.T) {
+	_, srv := newSettingsServer(t)
+	c := New(loopbackHTTPClient(), nil)
+	c.ttl = -time.Second // every entry is stored expired
+	server := &models.MCPServer{ID: uuid.New(), Name: "edited", ServerURL: srv.URL, AuthMode: models.MCPServerAuthModeHeader}
+
+	for _, token := range []string{"one", "two", "three"} {
+		server.AuthToken = token
+		_, err := c.DiscoverTools(context.Background(), []*models.MCPServer{server})
+		require.NoError(t, err)
+	}
+
+	assert.Len(t, c.cache, 1)
+	for key := range c.cache {
+		assert.NotContains(t, key, "three")
 	}
 }

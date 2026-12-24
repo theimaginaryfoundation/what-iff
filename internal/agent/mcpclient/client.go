@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"regexp"
@@ -123,11 +124,28 @@ const discoveryCacheDelimiter = "|"
 
 // discoveryCacheKey is server's discovery-cache entry for a turn with sessions' features: a server
 // may list its tools differently for a client that shows views, so one turn's list is never reused
-// by another kind. The address is part of the key because a connector moved to another server has
-// that server's tools. Invalidate drops every entry whose key starts with the ID and the delimiter.
+// by another kind. Invalidate drops every entry whose key starts with the ID and the delimiter.
 func discoveryCacheKey(server *models.MCPServer, sessions SessionState) string {
 	return server.ID.String() + discoveryCacheDelimiter + serverFeatures(server, sessions).encode() +
-		discoveryCacheDelimiter + strings.TrimSpace(server.ServerURL)
+		discoveryCacheDelimiter + connectionFingerprint(server)
+}
+
+// connectionFingerprint stands for where server is and what it is signed in with, since either may
+// change what it lists. The sign-in counts by its time and not by its access token, or every token
+// refresh would mean listing again. It is a hash, as a cache key is no place for credentials.
+func connectionFingerprint(server *models.MCPServer) string {
+	signedIn := ""
+	if server.OAuthAuthenticatedAt != nil {
+		signedIn = server.OAuthAuthenticatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	sum := sha256.New()
+	for _, part := range []string{strings.TrimSpace(server.ServerURL), server.AuthMode, server.AuthToken, signedIn} {
+		fmt.Fprintf(sum, "%q ", part)
+	}
+	for _, h := range server.CustomHeaders {
+		fmt.Fprintf(sum, "%q ", []string{h.Name, h.Value})
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // SessionState holds per-request-flow MCP session IDs. Callers should scope it
@@ -264,6 +282,8 @@ func (c *Client) discoverConnectorTools(ctx context.Context, server *models.MCPS
 		expires: now.Add(c.ttl),
 	}
 	c.mu.Lock()
+	// An edited connector gets a new key, so the entry under its old one is never replaced.
+	maps.DeleteFunc(c.cache, func(_ string, e cacheEntry) bool { return !now.Before(e.expires) })
 	c.cache[cacheKey] = entry
 	c.mu.Unlock()
 	return entry.forConnector(server), nil
