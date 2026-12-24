@@ -235,6 +235,28 @@ func TestBuzzLooksAtAFewEventsAtOnce(t *testing.T) {
 	assert.EqualValues(t, maxEventsAtOnce, most.Load())
 }
 
+// Closing a connection must not wait for the events it is still looking at: a pause, a redeploy and
+// every other persona's connection would wait along.
+func TestBuzzConnectionClosesWhileAnEventWaits(t *testing.T) {
+	r := newBuzzRig(t)
+	var looking atomic.Int32
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	look := func() { looking.Add(1); <-release }
+	r.look.Store(&look)
+	for i := range maxEventsAtOnce + 1 {
+		r.buzz.Say(r.bob, r.channel, connectorrig.BuzzPost{Text: "@Vix " + strconv.Itoa(i), Mentions: []string{r.vix}})
+	}
+	connectorrig.Eventually(t, "a full set of events", func() bool { return looking.Load() == maxEventsAtOnce })
+	time.Sleep(50 * time.Millisecond) // the last one reaches its wait
+
+	account := "/buzz/agents/" + r.agentID.String()
+	r.Call(http.MethodPatch, account, map[string]any{"enabled": false}, nil)
+	connectorrig.Eventually(t, "the connection to close", func() bool { return r.buzz.Connections(r.vix) == 0 })
+	r.Call(http.MethodPatch, account, map[string]any{"enabled": true}, nil)
+	connectorrig.Eventually(t, "the next connection", r.connected)
+}
+
 func TestBuzzRemovalFromTheChannelIsShownToTheOwner(t *testing.T) {
 	r := newBuzzRig(t)
 

@@ -71,6 +71,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
 - **Stopping cancels nothing at first.**
   `Supervisor.Stop` closes the connections and hands the lock over but leaves the context of what they delivered alone, so running turns and posts end through `Stopping` instead.
 - **Recovery leaves a turn alone while it shows life**, since the server that ran it may still be draining; it also ignores messages newer than its own start, which this server is answering.
+  A panic over one turn is logged, and the others are still looked at.
 - **An agents-only batch counts as its deepest message** (`Batch`'s `turnDepth`), so the wrap-up hint counts from where the chain will stand after the turn.
 
 ## Testing

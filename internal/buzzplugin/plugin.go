@@ -382,7 +382,6 @@ func (g *gateway) dial(ctx context.Context, c models.BuzzConnection) (relaykit.C
 		Timing:   g.timing,
 		Logger:   log,
 		OnEvent: func(session context.Context, subID string, ev nostr.Event) {
-			defer relaykit.Recover(log, "a Buzz event") // this is the connection's read loop
 			id, err := uuid.Parse(strings.TrimPrefix(subID, subPrefix))
 			if err != nil {
 				return

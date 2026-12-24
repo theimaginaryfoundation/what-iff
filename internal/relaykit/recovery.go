@@ -133,14 +133,17 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 		if !ok {
 			return
 		}
-		reply, ended, job := r.outcome(work, t.id, t.newest)
-		switch {
-		case reply != nil && !t.told: // else someone would get the notice and the reply
-			posted[*t.id] = r.Post(work, t.from, job, *reply)
-		case ended:
-			r.Tell(work, t.from, told)
-		}
-		end()
+		func() {
+			defer end()
+			defer Recover(r.Logger, "a message left without an answer") // the others still get theirs
+			reply, ended, job := r.outcome(work, t.id, t.newest)
+			switch {
+			case reply != nil && !t.told: // else someone would get the notice and the reply
+				posted[*t.id] = r.Post(work, t.from, job, *reply)
+			case ended:
+				r.Tell(work, t.from, told)
+			}
+		}()
 	}
 }
 

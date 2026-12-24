@@ -325,8 +325,10 @@ func (s *Session) authenticate(ws *websocket.Conn, send func(any) error) error {
 	}
 }
 
-// handle processes one relay message after authentication.
+// handle processes one relay message after authentication. It runs on the read loop, which goes on
+// with the next message after one that panics.
 func (s *Session) handle(ctx context.Context, raw []byte) {
+	defer relaykit.Recover(s.cfg.Logger, "a Buzz relay message")
 	var msg []json.RawMessage
 	if json.Unmarshal(raw, &msg) != nil || len(msg) < 2 {
 		return
