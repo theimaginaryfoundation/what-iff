@@ -3,6 +3,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { Personality } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { SlackApp, SlackBinding, SlackService } from './slack.service';
 
@@ -26,8 +27,8 @@ export class SlackTabState {
   readonly personas = signal<Personality[]>([]);
 
   async load(): Promise<void> {
-    this.personalities.listPersonalities(1, 100).subscribe({
-      next: page => this.personas.set(page.results ?? []),
+    listAllPersonalities(this.personalities).subscribe({
+      next: personas => this.personas.set(personas),
       error: () => this.personas.set([]),
     });
     this.loading.set(true);

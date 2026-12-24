@@ -23,6 +23,7 @@ import { FileAttachmentService } from '../../core/services/file-attachment.servi
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { CommentAgentService, NewReplies, agentPersonId } from '../office/comments/comment-agent.service';
 import { CommentPerson } from '../office/comments/comment-threads';
 import { RitualService } from '../../core/services/ritual.service';
@@ -1232,8 +1233,8 @@ ${text}`
 
   private reloadPersonalities(): void {
     this.subscriptions.add(
-      this.personalityService.listPersonalities(1, 100).subscribe(response => {
-        this.personalities.set(response.results ?? []);
+      listAllPersonalities(this.personalityService).subscribe(personalities => {
+        this.personalities.set(personalities);
       }),
     );
   }

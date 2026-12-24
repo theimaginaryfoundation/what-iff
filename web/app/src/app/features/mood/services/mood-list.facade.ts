@@ -16,6 +16,7 @@ import { LockableOption, injectModelOptionLabel } from '../../../core/plan/locke
 import { ModelService } from '../../../core/services/model.service';
 import { MoodService } from '../../../core/services/mood.service';
 import { PersonalityService } from '../../../core/services/personality.service';
+import { listAllPersonalities } from '../../../core/utils/list-all-personalities';
 import { RitualService } from '../../../core/services/ritual.service';
 import { loadAllPages } from '../../../core/utils/load-all-pages';
 import { personalityCoverUrl } from '../../personality/helpers/cover-image.helpers';
@@ -270,8 +271,8 @@ export class MoodListFacade {
   }
 
   loadPersonalities(): void {
-    this.personalityService.listPersonalities(1, 100).subscribe({
-      next: res => this.personalities.set(res.results as Personality[]),
+    listAllPersonalities(this.personalityService).subscribe({
+      next: personalities => this.personalities.set(personalities),
       error: () => {},
     });
   }
@@ -649,9 +650,9 @@ export class MoodListFacade {
   private loadRitualsIfNeeded(): void {
     if (this.allRituals().length > 0 || this.isLoadingRituals()) return;
     this.isLoadingRituals.set(true);
-    this.ritualService.listRituals(1, 100).subscribe({
-      next: res => {
-        this.allRituals.set((res.results ?? []) as Ritual[]);
+    loadAllPages((page, limit) => this.ritualService.listRituals(page, limit)).subscribe({
+      next: rituals => {
+        this.allRituals.set(rituals);
         this.isLoadingRituals.set(false);
       },
       error: () => this.isLoadingRituals.set(false),
@@ -673,9 +674,9 @@ export class MoodListFacade {
   private loadMCPServersIfNeeded(): void {
     if (this.allMCPServers().length > 0 || this.isLoadingMCPServers()) return;
     this.isLoadingMCPServers.set(true);
-    this.mcpServerService.listMCPServers(1, 100).subscribe({
-      next: res => {
-        this.allMCPServers.set((res.results ?? []) as MCPServer[]);
+    loadAllPages((page, limit) => this.mcpServerService.listMCPServers(page, limit)).subscribe({
+      next: servers => {
+        this.allMCPServers.set(servers);
         this.isLoadingMCPServers.set(false);
       },
       error: () => this.isLoadingMCPServers.set(false),

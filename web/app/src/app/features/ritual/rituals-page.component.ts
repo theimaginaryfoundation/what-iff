@@ -8,6 +8,7 @@ import { DEFAULT_THREAD_NAME } from '../../core/models/chat.model';
 import { Ritual, RitualSort } from '../../core/models/ritual.model';
 import { Personality } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { MCPServerService } from '../../core/services/mcp-server.service';
 import { RitualViewService } from '../../core/services/ritual-view.service';
 import { RitualService } from '../../core/services/ritual.service';
@@ -112,7 +113,7 @@ export class RitualsPageComponent implements OnInit {
   readonly visibleRows = computed(() => this.view.rituals().map(ritual => toRitualRowVm(ritual, this.personalityNameById())));
 
   ngOnInit(): void {
-    loadAllPages((page, limit) => this.personalityService.listPersonalities(page, limit)).subscribe({
+    listAllPersonalities(this.personalityService).subscribe({
       next: list => {
         this.personalityRecords.set(list);
         this.personalities.set(list.map(personality => ({ id: personality.id, label: personality.name })));

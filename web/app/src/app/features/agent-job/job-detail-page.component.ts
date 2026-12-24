@@ -22,6 +22,7 @@ import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { RitualService } from '../../core/services/ritual.service';
 import { resolveDefaultTimezone } from '../../core/utils/timezone.helpers';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
@@ -129,10 +130,10 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     });
     forkJoin({
       chats: this.chatService.listAllChats(200).pipe(
-        catchError(() => of({ chats: [], truncated: false })),
-        map(result => ({ results: result.chats })),
+        map(result => result.chats),
+        catchError(() => of([])),
       ),
-      personalities: this.personalityService.listPersonalities(1, 200).pipe(catchError(() => of({ results: [] } as any))),
+      personalities: listAllPersonalities(this.personalityService).pipe(catchError(() => of([]))),
       models: this.modelService.getModels().pipe(catchError(() => of([]))),
       // A failed profile fetch just means we fall back to the browser timezone.
       savedTimezone: this.authService.getUserProfile().pipe(
@@ -142,8 +143,8 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     }).subscribe({
       next: result => {
         this.job.update(current => current && { ...current, timezone: resolveDefaultTimezone(result.savedTimezone) });
-        this.chats.set(result.chats.results ?? []);
-        this.personalities.set(result.personalities.results ?? []);
+        this.chats.set(result.chats);
+        this.personalities.set(result.personalities);
         this.models.set(result.models ?? []);
         this.loading.set(false);
       },
@@ -160,16 +161,16 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
     forkJoin({
       job: this.agentJobService.getAgentJob(id),
       chats: this.chatService.listAllChats(200).pipe(
-        catchError(() => of({ chats: [], truncated: false })),
-        map(result => ({ results: result.chats })),
+        map(result => result.chats),
+        catchError(() => of([])),
       ),
-      personalities: this.personalityService.listPersonalities(1, 200).pipe(catchError(() => of({ results: [] } as any))),
+      personalities: listAllPersonalities(this.personalityService).pipe(catchError(() => of([]))),
       models: this.modelService.getModels().pipe(catchError(() => of([]))),
     }).subscribe({
       next: result => {
         this.job.set(result.job);
-        this.chats.set(result.chats.results ?? []);
-        this.personalities.set(result.personalities.results ?? []);
+        this.chats.set(result.chats);
+        this.personalities.set(result.personalities);
         this.models.set(result.models ?? []);
         this.attachedRituals.set(result.job.rituals ?? []);
         this.loading.set(false);

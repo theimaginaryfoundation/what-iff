@@ -21,6 +21,7 @@ import { FileAttachmentService } from '../../core/services/file-attachment.servi
 import { GalleryViewService } from '../../core/services/gallery-view.service';
 import { GalleryKind, ImageGalleryService } from '../../core/services/image-gallery.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { PersonalityMediaJobService } from '../../core/services/personality-media-job.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { DEFAULT_THREAD_NAME } from '../../core/models/chat.model';
@@ -692,9 +693,8 @@ export class GalleryPageComponent implements OnInit {
   }
 
   private loadPersonalities(): void {
-    this.personalityService.listPersonalities(1, 200).subscribe({
-      next: response => {
-        const rows = response.results ?? [];
+    listAllPersonalities(this.personalityService).subscribe({
+      next: rows => {
         this.personalities.set(rows);
         const knownIds = new Set(rows.map(row => row.id));
         this.expressionsByPersonality.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => knownIds.has(id))));

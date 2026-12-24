@@ -6,6 +6,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { Personality } from '../../core/models/personality.model';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
@@ -578,8 +579,8 @@ export class DiscordTabComponent implements OnInit {
 
   ngOnInit(): void {
     void this.reload();
-    this.personalities.listPersonalities(1, 100).subscribe({
-      next: page => this.personas.set(page.results ?? []),
+    listAllPersonalities(this.personalities).subscribe({
+      next: personas => this.personas.set(personas),
       error: () => this.personas.set([]),
     });
   }

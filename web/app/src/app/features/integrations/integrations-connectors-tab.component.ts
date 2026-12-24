@@ -17,6 +17,7 @@ import {
   MCPUnattendedWrites,
 } from '../../core/models/mcp-server.model';
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../core/utils/load-all-pages';
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
@@ -180,8 +181,8 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   }
 
   loadRituals(): void {
-    this.ritualService.listRituals(1, 200).subscribe({
-      next: res => this.rituals.set(res.results),
+    loadAllPages((page, limit) => this.ritualService.listRituals(page, limit)).subscribe({
+      next: rituals => this.rituals.set(rituals),
       error: () => this.rituals.set([]),
     });
   }

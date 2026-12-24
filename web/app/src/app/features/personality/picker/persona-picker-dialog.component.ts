@@ -5,6 +5,7 @@ import { Subscription } from 'rxjs';
 
 import { Personality } from '../../../core/models/personality.model';
 import { PersonalityService } from '../../../core/services/personality.service';
+import { listAllPersonalities } from '../../../core/utils/list-all-personalities';
 import { ButtonComponent } from '../../../shared/ui/button/button.component';
 import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
 import { ModalComponent } from '../../../shared/ui/modal/modal.component';
@@ -213,9 +214,9 @@ export class PersonaPickerDialogComponent {
     // Stale-while-revalidate: once a list has been shown, keep it on screen while refetching.
     if (!this.hasLoaded) this.loading.set(true);
     this.errorMessage.set(null);
-    this.inFlight = this.personalityService.listPersonalities(1, 100).subscribe({
-      next: response => {
-        this.personalities.set(response.results ?? []);
+    this.inFlight = listAllPersonalities(this.personalityService).subscribe({
+      next: personalities => {
+        this.personalities.set(personalities);
         this.loading.set(false);
         this.hasLoaded = true;
       },

@@ -7,6 +7,7 @@ import { AgentJobService } from '../../core/services/agent-job.service';
 import { AgentJob } from '../../core/models/agent-job.model';
 import { Personality } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { AuthImagePipe } from '../../core/pipes/auth-image.pipe';
 import { UserIconComponent } from '../../shared/ui/icons/icons';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
@@ -210,11 +211,10 @@ export class SidebarRecentJobsComponent implements OnInit {
         next: response => this.jobs.set(response.results ?? []),
         error: () => this.jobs.set([]),
       });
-    this.personalityApi
-      .listPersonalities(1, 100)
+    listAllPersonalities(this.personalityApi)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: response => this.personas.set(new Map((response.results ?? []).map(p => [p.id, p] as const))),
+        next: personalities => this.personas.set(new Map(personalities.map(p => [p.id, p] as const))),
         error: () => this.personas.set(new Map()),
       });
   }

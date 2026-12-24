@@ -542,7 +542,7 @@ describe('AppSidebarComponent', () => {
       created_at: '',
       updated_at: '',
     };
-    personalityService.listPersonalities.mockReturnValue(of({ results: [...currentCatalog(fixture), imported], total_count: 3, page: 1 }));
+    personalityService.listPersonalities.mockReturnValue(of({ results: [...currentCatalog(fixture), imported], total_count: 2, page: 1 }));
     personalityService.changes$.next({ kind: 'created', personality: imported as any });
     fixture.detectChanges();
 

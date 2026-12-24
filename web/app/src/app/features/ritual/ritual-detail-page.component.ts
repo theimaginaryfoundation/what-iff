@@ -10,6 +10,7 @@ import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { loadAllPages } from '../../core/utils/load-all-pages';
 import { ChatService } from '../../core/services/chat.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { MCPServerService } from '../../core/services/mcp-server.service';
 import { RitualService } from '../../core/services/ritual.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -52,7 +53,7 @@ export class RitualDetailPageComponent implements OnInit {
 
   private loadSelectOptions(): void {
     forkJoin({
-      personalities: loadAllPages((page, limit) => this.personalityService.listPersonalities(page, limit)).pipe(catchError(() => of([]))),
+      personalities: listAllPersonalities(this.personalityService).pipe(catchError(() => of([]))),
       mcpServers: loadAllPages((page, limit) => this.mcpServerService.listMCPServers(page, limit)).pipe(catchError(() => of([]))),
       chats: this.chatService.listAllChats(200).pipe(
         map(result => result.chats),

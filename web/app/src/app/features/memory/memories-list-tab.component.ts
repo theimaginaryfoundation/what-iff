@@ -8,9 +8,9 @@ import { Observable, Subscription, fromEvent } from 'rxjs';
 import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { Memory, MemoryMergeEvent, MemoryScopeMoveInput, MemorySort } from '../../core/models/memory.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
-import { loadAllPages } from '../../core/utils/load-all-pages';
 import { GLOBAL_SCOPE_LABEL, toMemoryCardVm } from './helpers/memory-vm.helpers';
 import {
   filteredPersonalityIds,
@@ -159,7 +159,7 @@ export class MemoriesListTabComponent implements OnInit {
   ngOnInit(): void {
     this.bindDesktopFocusLayout();
 
-    loadAllPages((page, limit) => this.personalityService.listPersonalities(page, limit)).subscribe({
+    listAllPersonalities(this.personalityService).subscribe({
       next: list => {
         this.personalities.set(
           list.map(item => ({

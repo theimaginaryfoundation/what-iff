@@ -30,6 +30,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { LoggerService } from '../../core/services/logger.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { ProviderKeysService } from '../../core/services/provider-keys.service';
 import { ThemeMode, ThemeService } from '../../core/services/theme.service';
 import { TextSizeService } from '../../core/services/text-size.service';
@@ -355,7 +356,7 @@ export class ProfileSettingsModalComponent {
         firstValueFrom(this.authService.getUserProfile()),
         firstValueFrom(this.preferencesService.getUserPreferences()),
         firstValueFrom(this.modelService.getModels()),
-        this.loadAllPersonalities(),
+        firstValueFrom(listAllPersonalities(this.personalityService)),
       ]);
       this.currentUser.set(user);
       this.preferences.set(preferences);
@@ -382,20 +383,6 @@ export class ProfileSettingsModalComponent {
   private includeTimezoneOptions(...zones: string[]): void {
     const missing = zones.filter(zone => zone && !this.timezones().includes(zone));
     if (missing.length > 0) this.timezones.update(list => [...list, ...missing].sort());
-  }
-
-  private async loadAllPersonalities(): Promise<readonly Personality[]> {
-    const limit = 100;
-    const firstPage = await firstValueFrom(this.personalityService.listPersonalities(1, limit));
-    const personalities = [...firstPage.results];
-
-    for (let page = 2; personalities.length < firstPage.total_count; page++) {
-      const nextPage = await firstValueFrom(this.personalityService.listPersonalities(page, limit));
-      personalities.push(...nextPage.results);
-      if (nextPage.results.length === 0) break;
-    }
-
-    return personalities;
   }
 
   private async savePreferences(

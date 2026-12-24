@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Memory } from '../../core/models/memory.model';
 import { MemoryService } from '../../core/services/memory.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { listAllPersonalities } from '../../core/utils/list-all-personalities';
 import { MemoryFormComponent, MemoryPersonalityOption } from './components/memory-form.component';
 import { DeleteMemoryModalComponent } from './components/delete-memory-modal.component';
 import { CONFIDENCE_HINT, levelBadgeText, levelDescription, VERIFIED_HINT } from './helpers/memory-vm.helpers';
@@ -54,9 +55,9 @@ export class MemoryDetailPageComponent implements OnInit {
   readonly memoryId = computed(() => this.route.snapshot.paramMap.get('id') ?? '');
 
   ngOnInit(): void {
-    this.personalityService.listPersonalities(1, 200).subscribe({
-      next: result => {
-        this.personalities.set((result.results ?? []).map(item => ({ id: item.id, label: item.name })));
+    listAllPersonalities(this.personalityService).subscribe({
+      next: list => {
+        this.personalities.set(list.map(item => ({ id: item.id, label: item.name })));
       },
       error: () => this.personalities.set([]),
     });
