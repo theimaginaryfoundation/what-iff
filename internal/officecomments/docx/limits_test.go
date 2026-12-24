@@ -43,6 +43,8 @@ func TestReadingStaysCheap(t *testing.T) {
 		{"text in many pieces", `<w:p><w:r><w:t>` + strings.Repeat(`x<w:b/>`, 200_000) + `</w:t></w:r></w:p>`, comments(1, "a"), nil},
 		{"many tiny elements", strings.Repeat(`<w:b/>`, officecomments.MaxXMLNodes+1), comments(1, "a"), officecomments.ErrTooLarge},
 		{"an element with many attributes", `<w:p` + attrs(officecomments.MaxTagAttrs+1) + `/>`, comments(1, "a"), officecomments.ErrTooLarge},
+		{"an element with many attributes after a space", `<w:p> <w:r` + attrs(officecomments.MaxTagAttrs+1) + `/></w:p>`, comments(1, "a"), officecomments.ErrTooLarge},
+		{"an element with many attributes after text", `<w:p><w:r><w:t>a=b<w:b` + attrs(officecomments.MaxTagAttrs+1) + `/></w:t></w:r></w:p>`, comments(1, "a"), officecomments.ErrTooLarge},
 		{"equals signs in text", `<w:p><w:r><w:t>` + strings.Repeat(`=`, officecomments.MaxTagAttrs+1) + `</w:t></w:r></w:p>`, comments(1, "a"), nil},
 		{"a long text with one comment", ranges(1, strings.Repeat("word ", 1<<18)), comments(1, "a"), nil},
 		{"a long text with many comments", ranges(500, strings.Repeat("word ", 1<<18)), comments(500, "a"), officecomments.ErrTooLarge},

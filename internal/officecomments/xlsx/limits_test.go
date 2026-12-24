@@ -33,6 +33,7 @@ func TestReadingStaysCheap(t *testing.T) {
 	list := func(body string) string {
 		return `<ThreadedComments xmlns="` + nsThreaded + `">` + body + `</ThreadedComments>`
 	}
+	attrs := many(officecomments.MaxTagAttrs+1, ` a%d=""`)
 	for _, c := range []struct {
 		name  string
 		parts map[string]string
@@ -40,6 +41,9 @@ func TestReadingStaysCheap(t *testing.T) {
 	}{
 		{"text in many pieces", map[string]string{threads: list(`<threadedComment ref="A1" id="1"><text>` + strings.Repeat(`x<b/>`, 200_000) + `</text></threadedComment>`)}, nil},
 		{"many tiny elements", map[string]string{threads: list(strings.Repeat(`<b/>`, officecomments.MaxXMLNodes+1))}, officecomments.ErrTooLarge},
+		{"an element with many attributes", map[string]string{threads: list(`<b` + attrs + `/>`)}, officecomments.ErrTooLarge},
+		{"an element with many attributes after a space", map[string]string{threads: list(` <b` + attrs + `/>`)}, officecomments.ErrTooLarge},
+		{"an element with many attributes after text", map[string]string{threads: list(`a=b<b` + attrs + `/>`)}, officecomments.ErrTooLarge},
 		{"many people and comments", map[string]string{
 			persons: `<personList xmlns="` + nsThreaded + `">` + many(40_000, `<person id="p%d" displayName="Pat"/>`) + `</personList>`,
 			threads: list(many(40_000, `<threadedComment ref="A1" id="c%[1]d" personId="P%[1]d"/>`)),

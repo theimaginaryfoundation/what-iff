@@ -122,7 +122,8 @@ func NewDecoder(data []byte) *Decoder {
 
 // Token is the next token, as xml.Decoder's.
 func (d *Decoder) Token() (xml.Token, error) {
-	d.in.tag, d.in.equals = false, 0
+	// The decoder reads the "<" after a text together with the text.
+	d.in.tag, d.in.equals = d.in.last == '<', 0
 	tok, err := d.Decoder.Token()
 	switch tok.(type) {
 	case xml.StartElement:
@@ -139,12 +140,14 @@ func (d *Decoder) Token() (xml.Token, error) {
 // decoder gathers all of a tag's attributes before it returns the tag.
 type partReader struct {
 	*bytes.Reader
+	last   byte // the last byte read
 	tag    bool // the token being read starts with "<"
 	equals int
 }
 
 func (r *partReader) ReadByte() (byte, error) {
 	b, err := r.Reader.ReadByte()
+	r.last = b
 	switch {
 	case b == '<':
 		r.tag = true

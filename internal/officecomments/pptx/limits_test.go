@@ -23,6 +23,7 @@ func TestReadingStaysCheap(t *testing.T) {
 		}
 		return b.String()
 	}
+	attrs := many(officecomments.MaxTagAttrs+1, ` a%d=""`)
 	onText := `<p188:cm id="%d"><ac:txMkLst><ac:spMk id="2"/><ac:txMk cp="0" len="1000000"/></ac:txMkLst></p188:cm>`
 	longSlide := slideXML(textShape("2", "Title 1", strings.Repeat("word ", 200_000), ""))
 	for _, c := range []struct {
@@ -32,6 +33,9 @@ func TestReadingStaysCheap(t *testing.T) {
 	}{
 		{"text in many pieces", map[string]string{modernPart: list(`<p188:cm id="1"><p188:txBody><a:p><a:r><a:t>` + strings.Repeat(`x<a:b/>`, 200_000) + `</a:t></a:r></a:p></p188:txBody></p188:cm>`)}, nil},
 		{"many tiny elements", map[string]string{modernPart: list(strings.Repeat(`<a:b/>`, officecomments.MaxXMLNodes+1))}, officecomments.ErrTooLarge},
+		{"an element with many attributes", map[string]string{modernPart: list(`<a:b` + attrs + `/>`)}, officecomments.ErrTooLarge},
+		{"an element with many attributes after a space", map[string]string{modernPart: list(` <a:b` + attrs + `/>`)}, officecomments.ErrTooLarge},
+		{"an element with many attributes after text", map[string]string{modernPart: list(`a=b<a:b` + attrs + `/>`)}, officecomments.ErrTooLarge},
 		{"many authors and comments", map[string]string{
 			"ppt/authors.xml": `<p188:authorLst xmlns:p188="` + nsP188 + `">` + many(40_000, `<p188:author id="a%d" name="Pat" userId="u" providerId="AD"/>`) + `</p188:authorLst>`,
 			modernPart:        list(many(40_000, `<p188:cm id="c%[1]d" authorId="A%[1]d"/>`)),
