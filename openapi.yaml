@@ -4573,6 +4573,9 @@ paths:
         Creates the personality the flow generated and marks the flow accepted. The user's first
         personality becomes their default. Unless the flow's image style is `none`, a job starts
         that draws the default expressions.
+
+        Repeating the call does not create a second personality: it returns the one the first call
+        made and ignores the request body.
       tags: [Personality Management]
       parameters:
         - name: id
@@ -4589,6 +4592,12 @@ paths:
             schema:
               $ref: '#/components/schemas/AcceptFlowRequest'
       responses:
+        '200':
+          description: The draft was already accepted; returns the personality made from it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Personality'
         '201':
           description: Personality created
           content:
@@ -4609,6 +4618,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Flow not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The draft was already accepted and its personality has been deleted
           content:
             application/json:
               schema:

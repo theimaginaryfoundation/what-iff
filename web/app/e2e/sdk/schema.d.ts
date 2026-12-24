@@ -7505,6 +7505,9 @@ export interface paths {
          * @description Creates the personality the flow generated and marks the flow accepted. The user's first
          *     personality becomes their default. Unless the flow's image style is `none`, a job starts
          *     that draws the default expressions.
+         *
+         *     Repeating the call does not create a second personality: it returns the one the first call
+         *     made and ignores the request body.
          */
         post: {
             parameters: {
@@ -7522,6 +7525,15 @@ export interface paths {
                 };
             };
             responses: {
+                /** @description The draft was already accepted; returns the personality made from it */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Personality"];
+                    };
+                };
                 /** @description Personality created */
                 201: {
                     headers: {
@@ -7551,6 +7563,15 @@ export interface paths {
                 };
                 /** @description Flow not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The draft was already accepted and its personality has been deleted */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
