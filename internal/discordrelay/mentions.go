@@ -120,13 +120,9 @@ func resolveMentions(parts []string, who []mentionable, limit int) ([]string, []
 	for p, part := range parts {
 		r.room = MaxMessageRunes - runeLen(part)
 		lines := strings.Split(part, "\n")
-		inCode := false
+		var code relaykit.CodeBlock
 		for i, line := range lines {
-			if relaykit.IsFenceLine(line) {
-				inCode = !inCode
-				continue
-			}
-			if !inCode {
+			if !code.Fence(line) && !code.Open() {
 				lines[i] = r.line(line)
 			}
 		}

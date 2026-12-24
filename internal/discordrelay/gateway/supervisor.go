@@ -112,6 +112,9 @@ type Supervisor struct {
 	ReconcileEvery time.Duration
 	RetryEvery     time.Duration
 
+	// OnLead is relaykit.Supervisor's.
+	OnLead func(ctx context.Context, until <-chan struct{})
+
 	once sync.Once
 	sup  *relaykit.Supervisor[Bot]
 }
@@ -152,6 +155,7 @@ func (s *Supervisor) inner() *relaykit.Supervisor[Bot] {
 			Logger:         s.Logger,
 			ReconcileEvery: s.ReconcileEvery,
 			RetryEvery:     s.RetryEvery,
+			OnLead:         s.OnLead,
 		}
 	})
 	return s.sup
@@ -185,14 +189,21 @@ func (s *Supervisor) recordRefusal(ctx context.Context, bot Bot, err error) {
 	}
 }
 
-// Run blocks until ctx is cancelled, leading whenever it can. On return every
-// connection is closed and the lock released.
+// Run blocks until ctx is cancelled or Stop is called, leading whenever it can. On
+// return every connection is closed and the lock released.
 func (s *Supervisor) Run(ctx context.Context) { s.inner().Run(ctx) }
+
+// Stop ends Run without ending its context, so that events already delivered are
+// still dealt with (relaykit.Supervisor.Stop).
+func (s *Supervisor) Stop(ctx context.Context) { s.inner().Stop(ctx) }
 
 // Reconcile opens connections for new bots, reopens ones whose token or intents
 // changed, and closes ones that are no longer active. A failure to list bots
 // leaves the current connections alone.
 func (s *Supervisor) Reconcile(ctx context.Context) { s.inner().Reconcile(ctx) }
+
+// Kick asks the leader to reconcile now rather than at its next interval (relaykit.Supervisor.Kick).
+func (s *Supervisor) Kick() { s.inner().Kick() }
 
 // Connected returns the ids of the bots with an open connection.
 func (s *Supervisor) Connected() []uuid.UUID { return s.inner().Connected() }

@@ -43,6 +43,32 @@ type SocketConfig struct {
 	// OnState is told when the connection's state changes, with a detail for the owner.
 	OnState func(state SocketState, detail string)
 	Logger  *zap.Logger
+	// Timing is when a silent connection counts as lost and how soon it is replaced. Zero fields
+	// take the defaults.
+	Timing SocketTiming
+}
+
+// SocketTiming is the pace of a session.
+type SocketTiming struct {
+	// PingEvery is how often the connection is pinged; ReadTimeout how long it may be silent,
+	// answers to pings included, before it is given up.
+	PingEvery   time.Duration
+	ReadTimeout time.Duration
+	// MinBackoff is the wait before reconnecting; it doubles while connecting keeps failing.
+	MinBackoff time.Duration
+}
+
+func (t SocketTiming) withDefaults() SocketTiming {
+	if t.PingEvery <= 0 {
+		t.PingEvery = pingEvery
+	}
+	if t.ReadTimeout <= 0 {
+		t.ReadTimeout = readTimeout
+	}
+	if t.MinBackoff <= 0 {
+		t.MinBackoff = minBackoff
+	}
+	return t
 }
 
 // Socket is an open Socket Mode session, reconnecting until Close.
@@ -62,6 +88,10 @@ var (
 	readTimeout  = 90 * time.Second
 	minBackoff   = time.Second
 	maxBackoff   = 2 * time.Minute
+	// stableAfter is how long a connection must stay up for its loss to reset the backoff.
+	// Otherwise a Slack that says hello and then drops the connection would be redialled every
+	// second.
+	stableAfter = time.Minute
 )
 
 // NewDialer is the WebSocket dialer the plugin uses: TLS, and public addresses only (checked
@@ -80,6 +110,7 @@ func OpenSocket(ctx context.Context, cfg SocketConfig) *Socket {
 	if cfg.Dialer == nil {
 		cfg.Dialer = NewDialer()
 	}
+	cfg.Timing = cfg.Timing.withDefaults()
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Socket{cfg: cfg, cancel: cancel, done: make(chan struct{})}
 	go s.run(ctx)
@@ -95,8 +126,9 @@ func (s *Socket) Close() error {
 
 func (s *Socket) run(ctx context.Context) {
 	defer close(s.done)
-	backoff := minBackoff
+	backoff := s.cfg.Timing.MinBackoff
 	for ctx.Err() == nil {
+		began := time.Now()
 		connected, err := s.connectOnce(ctx)
 		if ctx.Err() != nil {
 			return
@@ -113,8 +145,9 @@ func (s *Socket) run(ctx context.Context) {
 		case err != nil:
 			s.setState(SocketError, err.Error())
 		}
-		if connected {
-			backoff, wait = minBackoff, minBackoff // it worked for a while; start over
+		if connected && (err == nil || time.Since(began) >= stableAfter) {
+			// Slack asked for a new connection, or this one worked for a while: start over.
+			backoff, wait = s.cfg.Timing.MinBackoff, s.cfg.Timing.MinBackoff
 		} else if backoff *= 2; backoff > maxBackoff {
 			backoff = maxBackoff
 		}
@@ -164,6 +197,9 @@ func dial(ctx context.Context, opener Opener, dialer *websocket.Dialer, appToken
 	if err != nil {
 		return nil, nil, fmt.Errorf("slack socket: dial: %w", err)
 	}
+	// Closed when ctx ends, so that nobody closing a session waits out helloTimeout.
+	stop := context.AfterFunc(ctx, func() { _ = ws.Close() })
+	defer stop()
 	ws.SetReadLimit(4 << 20)
 	_ = ws.SetReadDeadline(time.Now().Add(helloTimeout))
 	for {
@@ -202,6 +238,7 @@ func (s *Socket) connectOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer ws.Close()
+	// Fires at once when ctx ended since dial stopped watching it.
 	stop := context.AfterFunc(ctx, func() { _ = ws.Close() })
 	defer stop()
 	s.setState(SocketActive, "")
@@ -210,7 +247,7 @@ func (s *Socket) connectOnce(ctx context.Context) (bool, error) {
 	pingCtx, stopPing := context.WithCancel(ctx)
 	defer stopPing()
 	go func() {
-		t := time.NewTicker(pingEvery)
+		t := time.NewTicker(s.cfg.Timing.PingEvery)
 		defer t.Stop()
 		for {
 			select {
@@ -227,6 +264,7 @@ func (s *Socket) connectOnce(ctx context.Context) (bool, error) {
 			}
 		}
 	}()
+	readTimeout := s.cfg.Timing.ReadTimeout
 	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(readTimeout)) })
 	ws.SetPingHandler(func(data string) error {
 		_ = ws.SetReadDeadline(time.Now().Add(readTimeout))

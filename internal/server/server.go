@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -94,6 +95,8 @@ type Server struct {
 
 	lifecycleCtx    context.Context
 	lifecycleCancel context.CancelFunc
+	// drains end plugins' work in order at shutdown (plugins.Deps.OnShutdown).
+	drains []func(context.Context)
 }
 
 func NewServer(config *Config, logger *zap.Logger, tel *telemetry.Telemetry, db *ent.Client, sqlDB *sql.DB) *Server {
@@ -581,6 +584,7 @@ func (s *Server) setupRoutes() {
 		FileStore:       fileStore,
 		CreateEmbedding: pluginEmbedder(keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient),
 		Lifecycle:       s.lifecycleCtx,
+		OnShutdown:      func(drain func(context.Context)) { s.drains = append(s.drains, drain) },
 		Turns:           agentTurnStarter{agent: agent},
 		AccountDeletion: accountDeletionService,
 		TurnRevisions:   agentTurnStarter{agent: agent},
@@ -678,15 +682,18 @@ func pluginEmbedder(openAIConfigured bool, httpClient *http.Client) func(context
 	}
 }
 
+// Start serves until the listener fails or Shutdown is called. It returns nil for a Shutdown, and
+// does so before the requests still in flight have finished: wait for Shutdown to return.
 func (s *Server) Start() error {
 	s.logger.Info("Starting server", zap.String("address", s.server.Addr))
-	return s.server.ListenAndServe()
+	if err := s.server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.lifecycleCancel != nil {
-		s.lifecycleCancel()
-	}
+	drained := s.drain(ctx)
 	if s.agentJobSchedulerCancel != nil {
 		s.agentJobSchedulerCancel()
 	}
@@ -694,6 +701,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.agentJobScheduler.Stop(ctx)
 	}
 	err := s.server.Shutdown(ctx)
+	<-drained
 	// Turns run in detached workers that die with the process. Finish their jobs now, so their
 	// chats are not held up (the per-chat turn gate) and clients don't resume a dead turn. Done
 	// after the HTTP drain, on its own short budget, so it runs even if the drain used up ctx.
@@ -705,8 +713,37 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return err
 }
 
+// drain runs the plugins' shutdown functions side by side, off the caller's goroutine so that the
+// HTTP server stops meanwhile, and then cancels the lifecycle context. The channel it returns is
+// closed once that is done. Turns are still running at this point: a drain may wait for one.
+func (s *Server) drain(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(ctx, shutdownDrainTimeout)
+		defer cancel()
+		var running sync.WaitGroup
+		for _, d := range s.drains {
+			running.Go(func() { d(ctx) })
+		}
+		running.Wait()
+		if s.lifecycleCancel != nil {
+			s.lifecycleCancel()
+		}
+	}()
+	return done
+}
+
+// shutdownDrainTimeout bounds the plugins' shutdown functions. It leaves room within the time the
+// process has before it is killed (30 seconds on most platforms): the HTTP server's 15 seconds
+// (cmd/api-server), which this runs beside, then finishing turn jobs and sending telemetry.
+const shutdownDrainTimeout = 10 * time.Second
+
 // shutdownTurnFinishTimeout bounds marking in-flight turn jobs finished at shutdown.
 const shutdownTurnFinishTimeout = 5 * time.Second
+
+// Handler is the server's routes and middleware, for serving them without Start (a test server).
+func (s *Server) Handler() http.Handler { return s.router }
 
 // Middleware functions
 func (s *Server) isAllowedOrigin(origin string) bool {

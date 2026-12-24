@@ -125,14 +125,17 @@ func ToMrkdwn(md string) string {
 	md = strings.NewReplacer("\r\n", "\n", boldMark, "", linkMark, "").Replace(md)
 	md = relaykit.TablesToCodeBlocks(md)
 	lines := strings.Split(md, "\n")
-	inCode := false
+	var code relaykit.CodeBlock
 	for i, line := range lines {
-		if relaykit.IsFenceLine(line) {
-			inCode = !inCode
-			lines[i] = escapeMrkdwn(strings.TrimSpace(line)[:3]) // ``` (Slack ignores the language)
+		if code.Fence(line) {
+			lines[i] = "```" // without the language, which Slack would show as code
+			if !code.Open() {
+				// A reply can go on right behind the closing fence.
+				lines[i] += convertInline(escapeMrkdwn(strings.TrimLeft(strings.TrimSpace(line), "`")))
+			}
 			continue
 		}
-		if inCode {
+		if code.Open() {
 			lines[i] = escapeMrkdwn(line)
 			continue
 		}

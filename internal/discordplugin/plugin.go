@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/discordrelay"
@@ -57,6 +58,27 @@ func enabled() bool {
 	return v != "false" && v != "0" && v != "off"
 }
 
+// outside is the Discord the relay talks to, and the pace it keeps.
+type outside struct {
+	rest *discordrelay.REST
+	// files fetches what people attach to their messages.
+	files discordrelay.Fetcher
+	dial  gateway.Dialer
+	// locker elects the instance that holds the connections.
+	locker         gateway.Locker
+	retryLockEvery time.Duration // 0: the supervisor's default
+	// tune adjusts the service's own waits; nil leaves the defaults.
+	tune func(*discordrelay.Service)
+	// events wraps what the connections deliver to; nil is the service itself.
+	events func(inbound) inbound
+}
+
+// newOutside is the real Discord. Tests replace it with a Discord on loopback, which the
+// public-address guard refuses.
+var newOutside = func(d plugins.Deps, logger *zap.Logger) outside {
+	return outside{rest: discordrelay.NewREST(), files: discordrelay.NewCDNFetcher(), dial: gateway.DiscordgoDialer(logger), locker: locker(d, logger)}
+}
+
 func apply(d plugins.Deps) {
 	if !enabled() {
 		if unregisterHook != nil {
@@ -71,7 +93,8 @@ func apply(d plugins.Deps) {
 		return
 	}
 	logger := d.Logger.Named("discord")
-	rest := discordrelay.NewREST()
+	out := newOutside(d, logger)
+	rest := out.rest
 
 	routes := d.AuthRouter.PathPrefix("/discord").Subrouter()
 	h := &Handler{Store: d.DataStore, Discord: rest, Files: d.FileStore, Logger: logger}
@@ -87,19 +110,34 @@ func apply(d plugins.Deps) {
 	}
 	if d.Attachments != nil {
 		svc.Ingest = d.Attachments
-		svc.Fetch = discordrelay.NewCDNFetcher()
+		svc.Fetch = out.files
 	}
 
+	if out.tune != nil {
+		out.tune(svc)
+	}
+	var events inbound = svc
+	if out.events != nil {
+		events = out.events(svc)
+	}
 	sup := &gateway.Supervisor{
-		Locker: locker(d, logger),
+		Locker: out.locker,
 		Source: botSource{ds: d.DataStore},
-		Sink:   sink{svc: svc},
-		Dial:   gateway.DiscordgoDialer(logger),
+		Sink:   sink{svc: events},
+		Dial:   out.dial,
 		Logger: logger,
 		Status: d.DataStore,
+
+		RetryEvery: out.retryLockEvery,
+		OnLead:     svc.Recover,
 	}
 	svc.Connected = func(botID uuid.UUID) bool { return slices.Contains(sup.Connected(), botID) }
 	active.Store(svc)
+	if d.OnShutdown != nil {
+		d.OnShutdown(func(ctx context.Context) { svc.Drain(ctx, sup.Stop) })
+	}
+	// Applied during setup, before the server serves, so the handler sees it from the first request.
+	h.Changed = sup.Kick
 	go sup.Run(d.Lifecycle)
 	logger.Info("discord relay: routes registered, gateway supervisor started")
 }

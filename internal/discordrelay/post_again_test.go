@@ -52,6 +52,14 @@ func (h *harness) armedHook(replyID uuid.UUID) {
 	h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID})
 }
 
+// reconnect has the owner fix the channel a refused post marked broken: until then nothing is
+// posted there.
+func (h *harness) reconnect() {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	h.target.Binding.Status = models.DiscordBindingActive
+}
+
 // A post that certainly left nothing in Discord is posted by the next hook, once.
 func TestAFailedReplyIsPostedByALaterHook(t *testing.T) {
 	status := func(code int) func(*http.Request) (*http.Response, error) {
@@ -149,6 +157,7 @@ func TestAReplyFinishedLaterIsCutTheSameWay(t *testing.T) {
 
 	h.discord.errs, h.discord.partial = []error{ErrNoAccess}, 1
 	h.svc.post(h.ctx, *h.target, ev, "c", "", nil)
+	h.reconnect()
 	h.store.peers = []models.DiscordMentionable{{UserID: "123456789012345678", Name: "Magpie", Bot: true}}
 	h.svc.post(h.ctx, *h.target, ev, "c", "", nil)
 
@@ -171,6 +180,7 @@ func TestAReplyFinishedWithoutItsQuestionTagsNobody(t *testing.T) {
 
 	h.discord.errs = []error{ErrNoAccess}
 	h.svc.post(h.ctx, *h.target, ev, "c", "", answered)
+	h.reconnect()
 	h.svc.post(h.ctx, *h.target, ev, "c", "", nil)
 
 	posts := h.discord.allPosts()
@@ -186,6 +196,7 @@ func TestAReplySentPartwayAndCutShortIsDone(t *testing.T) {
 	h.discord.errs, h.discord.partial = []error{ErrNoAccess}, 2
 	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	require.Len(t, h.discord.allPosts(), 2)
+	h.reconnect()
 	h.store.messages[replyID].Message = "short"
 	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Len(t, h.discord.allPosts(), 2)

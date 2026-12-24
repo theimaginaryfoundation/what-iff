@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -27,7 +28,16 @@ type Store interface {
 	DeleteSlackLink(ctx context.Context, linkID uuid.UUID) error
 	FindInboundSlackLink(ctx context.Context, chatMessageID uuid.UUID) (*models.SlackMessageLink, error)
 	SlackThreadContinues(ctx context.Context, bindingID uuid.UUID, threadTS, author string) (bool, error)
+	// UnansweredSlackLinks, ClaimSlackNotice, ReleaseSlackNotice, SettleSlackTurn and LatestTurnJob are
+	// for the messages a restart left without an answer (restart.go).
+	UnansweredSlackLinks(ctx context.Context, since time.Time) ([]models.SlackMessageLink, error)
+	ClaimSlackNotice(ctx context.Context, linkID uuid.UUID) (bool, error)
+	ReleaseSlackNotice(ctx context.Context, linkID uuid.UUID) error
+	SettleSlackTurn(ctx context.Context, turn uuid.UUID) error
+	LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error)
 	StartOutboundSlackLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadTS string, replyTo *uuid.UUID) (*models.SlackMessageLink, bool, error)
+	// RecordSlackPartsPosted records what of a long reply is in the channel while the rest goes out.
+	RecordSlackPartsPosted(ctx context.Context, linkID uuid.UUID, threadTS string, postedTS []string) error
 	FinishOutboundSlackLink(ctx context.Context, linkID uuid.UUID, threadTS string, postedTS []string, postErr error) error
 	ConsumeSlackPendingPosts(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
 	SetSlackBindingStatus(ctx context.Context, id uuid.UUID, status models.SlackBindingStatus, lastError string) error
@@ -44,6 +54,8 @@ type Store interface {
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 }
 
 // Slack is how the service reaches Slack's Web API (*API satisfies it).
@@ -57,7 +69,9 @@ type Slack interface {
 	UserInfo(ctx context.Context, botToken, userID string) (*User, error)
 	ThreadParent(ctx context.Context, botToken, channel, threadTS string) (*Message, error)
 	Download(ctx context.Context, botToken, rawURL string, limit int64) ([]byte, error)
-	UploadFile(ctx context.Context, botToken, channel, threadTS, name string, data []byte) error
+	// UploadFile gives Slack a file and returns its id; ShareFile posts it in the channel.
+	UploadFile(ctx context.Context, botToken, name string, data []byte) (string, error)
+	ShareFile(ctx context.Context, botToken, channel, threadTS, fileID, name string) error
 }
 
 // Notices posted to Slack when a mention cannot be answered. They are neutral on purpose:
@@ -65,6 +79,8 @@ type Slack interface {
 const (
 	NoticeFailed = "Sorry, I couldn't reply to that just now."
 	NoticeBusy   = "I'm getting a lot of messages at once, so I skipped some. Mention me again if I missed yours."
+	// NoticeRestarted is for a mention a restart of the server left without an answer.
+	NoticeRestarted = "I was restarted before I could answer. Please ask me again."
 )
 
 // TurnSource is how the relay's turns are metered (metering.TurnSource).
@@ -116,6 +132,10 @@ type Service struct {
 	// Policy paces turns: how many mentions may wait as the next batch, and the agent-to-agent
 	// loop guard (relaykit.Policy; zero fields take the defaults).
 	Policy relaykit.Policy
+	// Stopping is how the relay ends its work when the server stops (Drain), and Recovery how it
+	// looks for what an earlier server left (Recover).
+	Stopping relaykit.Stopping
+	Recovery relaykit.RecoveryTiming
 	// PostRetries is how many times a failed post is retried (transient errors only).
 	PostRetries int
 	// RetryBackoff is the wait before the first retry; it doubles each time. A rate limit
@@ -128,6 +148,8 @@ type Service struct {
 	replies relaykit.Replies
 	busy    relaykit.Throttle
 	names   nameCache
+	// told is who got NoticeRestarted while this server stops.
+	told relaykit.Told
 }
 
 type inboundWork struct {
@@ -158,6 +180,9 @@ func (s *Service) setDefaults() {
 		s.Logger = zap.NewNop()
 	}
 	s.turns.Max = s.Policy.BatchMax
+	if s.Policy.Gather != 0 {
+		s.turns.Gather = s.Policy.Gather
+	}
 	// A thread's mentions batch together, and so do the channel's top-level ones (thread "").
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + w.msg.ThreadTS }
 	s.turns.Run = s.runInbound
@@ -172,6 +197,11 @@ func (s *Service) setDefaults() {
 // thread, waits with the other mentions of its thread to be answered together.
 func (s *Service) HandleEvent(ctx context.Context, app models.SlackAppCredentials, cb EventCallback) {
 	s.defaults()
+	_, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	if cb.Type != "event_callback" || (cb.TeamID != "" && cb.TeamID != app.TeamID) || (cb.AppID != "" && cb.AppID != app.AppID) {
 		return
 	}
@@ -236,14 +266,19 @@ func (s *Service) handleMessage(ctx context.Context, app models.SlackAppCredenti
 			zap.String("binding_id", target.Binding.ID.String()), zap.String("ts", m.TS))
 		return
 	}
-	if s.turns.Enqueue(ctx, target.Binding.ChatID, inboundWork{target: *target, msg: m, agent: agent}) {
+	w := inboundWork{target: *target, msg: m, agent: agent}
+	if s.turns.Enqueue(ctx, target.Binding.ChatID, w) {
+		return
+	}
+	if s.turns.Closed() {
+		s.leave(ctx, []inboundWork{w}) // the server is stopping
 		return
 	}
 	s.Logger.Warn("slack relay: queue full; dropping mention",
 		zap.String("binding_id", target.Binding.ID.String()), zap.String("ts", m.TS))
 	// Never to an agent: a notice it answers would feed the flood.
 	if !agent && s.busy.Due(target.Binding.ID) {
-		go s.notice(context.WithoutCancel(ctx), *target, m, NoticeBusy)
+		go s.notice(context.WithoutCancel(ctx), target.Binding.ID, m.ThreadRoot(), NoticeBusy)
 	}
 }
 
@@ -301,6 +336,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.SlackBindingTarget) b
 	chat, err := s.Store.GetChat(ctx, t.App.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.App.OwnerID, t.App.PersonalityID),
 		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.SlackBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
@@ -326,6 +362,18 @@ func (s *Service) threadOpen(ctx context.Context, t models.SlackBindingTarget) b
 // post_to_slack tool).
 func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 	s.defaults()
+	ctx, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		// Too late to post. The next server posts a reply to someone in Slack (Recover). A post the
+		// owner asked for is lost, but not left to go out with a later reply they did not mean.
+		record, cancel := relaykit.RecordContext(ctx)
+		defer cancel()
+		if _, err := s.Store.ConsumeSlackPendingPosts(record, ev.UserID, ev.ChatID); err != nil {
+			s.Logger.Warn("slack relay: drop pending posts", zap.Error(err))
+		}
+		return
+	}
+	defer end()
 	postedTo := map[uuid.UUID]bool{}
 
 	if ev.TriggerMessageID != nil {
@@ -357,7 +405,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetSlackBindingTarget(ctx, id)
-		if err != nil || target.App.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrSlackBindingNotFound, id, ev.MessageID)
+			continue
+		}
+		if target.App.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev.MessageID, "", nil)
@@ -366,7 +418,19 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 
 // postInboundReply posts a finished reply into the thread its inbound link came from.
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.SlackMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
-	if target, err := s.Store.GetSlackBindingTarget(ctx, inbound.BindingID); err == nil {
+	if !s.replies.Answer(*ev.TriggerMessageID) {
+		postedTo[inbound.BindingID] = true // whoever asked was told to ask again (cutOff)
+		return
+	}
+	if target, err := s.Store.GetSlackBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrSlackBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
+		if !target.Live() {
+			// Kept in the app. Settled, or the next server would post it once the channel is back on.
+			if err := s.Store.SettleSlackTurn(ctx, *ev.TriggerMessageID); err != nil {
+				s.Logger.Warn("slack relay: settle a turn whose reply is kept back", zap.Error(err))
+			}
+		}
 		linkID := inbound.ID
 		s.post(ctx, *target, ev.MessageID, inbound.ThreadTS, &linkID)
 		postedTo[target.Binding.ID] = true
@@ -402,7 +466,9 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	reply, err := s.Store.GetChatMessage(ctx, app.OwnerID, messageID)
 	if err != nil {
 		log.Error("slack relay: read reply", zap.Error(err))
-		_ = s.Store.FinishOutboundSlackLink(ctx, link.ID, "", link.PostedTS, err)
+		record, cancel := relaykit.RecordContext(ctx)
+		defer cancel()
+		_ = s.Store.FinishOutboundSlackLink(record, link.ID, "", link.PostedTS, err)
 		return
 	}
 
@@ -432,18 +498,25 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 		if thread == "" {
 			thread = ts // the rest goes in the first part's thread
 		}
-	}
-	if err == nil {
-		for _, f := range files {
-			_, ferr := s.withRetry(ctx, func() (string, error) {
-				return "", s.Slack.UploadFile(ctx, app.BotToken, b.ChannelID, thread, f.Name, f.Data)
-			})
-			if ferr != nil {
-				log.Warn("slack relay: upload reply file", zap.String("file", f.Name), zap.Error(ferr))
+		if i < len(parts)-1 || len(files) > 0 {
+			// People answer this part while the rest goes out (SlackThreadContinues).
+			record, cancel := relaykit.RecordContext(ctx)
+			rerr := s.Store.RecordSlackPartsPosted(record, link.ID, thread, posted)
+			cancel()
+			if rerr != nil {
+				log.Warn("slack relay: record a posted part", zap.Error(rerr))
 			}
 		}
 	}
-	if ferr := s.Store.FinishOutboundSlackLink(ctx, link.ID, thread, posted, err); ferr != nil {
+	if err == nil {
+		ferr := s.postFiles(ctx, app.BotToken, b.ChannelID, thread, files, link.ID, log)
+		if len(parts) == 0 {
+			err = ferr // the files were the whole reply
+		}
+	}
+	record, cancel := relaykit.RecordContext(ctx)
+	defer cancel()
+	if ferr := s.Store.FinishOutboundSlackLink(record, link.ID, thread, posted, err); ferr != nil {
 		log.Error("slack relay: finish outbound", zap.Error(ferr))
 	}
 	s.recordPostError(ctx, t, err)
@@ -452,6 +525,50 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	} else {
 		log.Warn("slack relay: post failed", zap.Error(err))
 	}
+}
+
+// postFiles posts a reply's files into thread, and names those that failed in a note there. It
+// returns an error when none of them was posted.
+func (s *Service) postFiles(ctx context.Context, token, channel, thread string, files []relaykit.ReplyFile, linkID uuid.UUID, log *zap.Logger) error {
+	var failed []string
+	var errs []error
+	for _, f := range files {
+		if err := s.postFile(ctx, token, channel, thread, f); err != nil {
+			log.Warn("slack relay: post reply file", zap.String("file", f.Name), zap.Error(err))
+			failed, errs = append(failed, f.Name), append(errs, err)
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	note := "_" + escapeMrkdwn(skippedNote(failed)) + "_"
+	if _, err := s.postPart(ctx, token, channel, thread, note, linkID.String()+"/files", log); err != nil {
+		log.Warn("slack relay: say which files were not posted", zap.Error(err))
+	}
+	if len(failed) < len(files) {
+		return nil
+	}
+	return errors.Join(errs...)
+}
+
+// postFile uploads one file and shares it in thread, retrying transient failures. Slack cannot be
+// asked whether a share whose answer was lost went through, and a second one would show the file
+// twice, so only a share that was certainly not taken is tried again.
+func (s *Service) postFile(ctx context.Context, token, channel, thread string, f relaykit.ReplyFile) error {
+	id, err := s.withRetry(ctx, func() (string, error) { return s.Slack.UploadFile(ctx, token, f.Name, f.Data) })
+	if err != nil {
+		return err
+	}
+	var lost error
+	_, err = s.withRetry(ctx, func() (string, error) {
+		err := s.Slack.ShareFile(ctx, token, channel, thread, id, f.Name)
+		if err != nil && !notTaken(err) {
+			lost = relaykit.Unconfirmed(err, true)
+			return "", nil
+		}
+		return "", err
+	})
+	return errors.Join(err, lost)
 }
 
 // postPart posts one part of a reply under key, retrying transient failures. chat.postMessage
@@ -515,18 +632,20 @@ func (s *Service) recordPostError(ctx context.Context, t models.SlackBindingTarg
 
 func invalidBotToken(err error) string { return fmt.Sprintf(invalidBotTokenMessage, codeOf(err)) }
 
-// notice posts a short reply in the thread of the message that asked; failures are ignored.
-func (s *Service) notice(ctx context.Context, t models.SlackBindingTarget, m Message, text string) {
+// notice posts a short reply in a thread; a failure is not retried. It reports whether the notice
+// is there, or may be.
+func (s *Service) notice(ctx context.Context, bindingID uuid.UUID, threadTS, text string) bool {
 	// Read again first: a notice can come long after the turn started, and nothing is posted
 	// once the app is paused or its tokens refused, or the binding broken.
-	fresh, err := s.Store.GetSlackBindingTarget(ctx, t.Binding.ID)
-	if err != nil || fresh == nil || !fresh.Live() {
-		return
+	t, err := s.Store.GetSlackBindingTarget(ctx, bindingID)
+	if err != nil || t == nil || !t.Live() {
+		return false
 	}
-	t = *fresh
-	if _, err := s.Slack.PostMessage(ctx, t.App.BotToken, t.Binding.ChannelID, m.ThreadRoot(), escapeMrkdwn(text), ""); err != nil {
+	_, err = s.Slack.PostMessage(ctx, t.App.BotToken, t.Binding.ChannelID, threadTS, escapeMrkdwn(text), "")
+	if err != nil {
 		s.Logger.Debug("slack relay: notice failed", zap.Error(err))
 	}
+	return err == nil || !notTaken(err)
 }
 
 // skippedNote names the reply's files that were not posted.

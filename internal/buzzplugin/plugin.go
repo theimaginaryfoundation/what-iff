@@ -64,6 +64,25 @@ func envFlag(name string) bool {
 	return v == "true" || v == "1" || v == "on"
 }
 
+// outside is the Buzz the relay talks to, and the pace it keeps.
+type outside struct {
+	client *buzzrelay.Client
+	// locker elects the instance that holds the connections.
+	locker relaykit.Locker
+	timing buzzrelay.SessionTiming
+	// retryLockEvery is how often an instance that does not lead tries to (0: the default).
+	retryLockEvery time.Duration
+	// tune adjusts the service's own waits; nil leaves the defaults.
+	tune func(*buzzrelay.Service)
+	// events wraps what the connections deliver to; nil is the service itself.
+	events func(eventSink) eventSink
+}
+
+// newOutside is the real Buzz. Tests replace it to set the relay's pace.
+var newOutside = func(d plugins.Deps, logger *zap.Logger, allowPrivate bool) outside {
+	return outside{client: buzzrelay.NewClient(allowPrivate), locker: locker(d, logger)}
+}
+
 func apply(d plugins.Deps) {
 	if !buzzrelay.Enabled() {
 		if unregisterHook != nil {
@@ -82,7 +101,8 @@ func apply(d plugins.Deps) {
 	if allowPrivate {
 		logger.Warn("buzz relay: BUZZ_ALLOW_PRIVATE_RELAYS is on; personas may connect to private addresses (development only)")
 	}
-	client := buzzrelay.NewClient(allowPrivate)
+	out := newOutside(d, logger, allowPrivate)
+	client := out.client
 
 	h := &Handler{Store: d.DataStore, Relay: client, Files: d.FileStore, Logger: logger, AllowPrivate: allowPrivate}
 	routes := d.AuthRouter.PathPrefix("/buzz").Subrouter()
@@ -99,20 +119,32 @@ func apply(d plugins.Deps) {
 	if d.Attachments != nil {
 		svc.Ingest = d.Attachments
 	}
+	if out.tune != nil {
+		out.tune(svc)
+	}
 	active.Store(svc)
+	var events eventSink = svc
+	if out.events != nil {
+		events = out.events(svc)
+	}
 
-	gw := &gateway{client: client, store: d.DataStore, svc: svc, logger: logger}
+	gw := &gateway{client: client, store: d.DataStore, events: events, timing: out.timing, logger: logger}
 	sup := &relaykit.Supervisor[models.BuzzConnection]{
 		Name:        "buzz gateway",
-		Locker:      locker(d, logger),
+		Locker:      out.locker,
 		List:        gw.list(d.DataStore.ListActiveBuzzConnections),
 		Key:         func(c models.BuzzConnection) uuid.UUID { return c.Community.ID },
 		Fingerprint: fingerprint,
 		Dial:        gw.dial,
 		Logger:      logger,
+		RetryEvery:  out.retryLockEvery,
+		OnLead:      svc.Recover,
 	}
 	// Applied during setup, before the server serves, so the handler sees it from the first request.
 	h.Changed = sup.Kick
+	if d.OnShutdown != nil {
+		d.OnShutdown(func(ctx context.Context) { svc.Drain(ctx, sup.Stop) })
+	}
 	go sup.Run(d.Lifecycle)
 	logger.Info("buzz relay: routes registered, gateway supervisor started")
 }
@@ -153,9 +185,15 @@ const subPrefix = "b:"
 type gateway struct {
 	client *buzzrelay.Client
 	store  stateStore
-	svc    *buzzrelay.Service
+	events eventSink
+	timing buzzrelay.SessionTiming
 	logger *zap.Logger
 	marks  resumeMarks
+}
+
+// eventSink takes the events that may concern the persona (the service).
+type eventSink interface {
+	HandleEvent(ctx context.Context, bindingID uuid.UUID, ev nostr.Event)
 }
 
 // stateStore is where the gateway records connection and subscription health, and where it
@@ -335,6 +373,7 @@ func (g *gateway) dial(ctx context.Context, c models.BuzzConnection) (relaykit.C
 		Signer:   signer,
 		Subs:     subs,
 		Start:    start,
+		Timing:   g.timing,
 		Logger:   log,
 		OnEvent: func(subID string, ev nostr.Event) {
 			id, err := uuid.Parse(strings.TrimPrefix(subID, subPrefix))
@@ -354,7 +393,7 @@ func (g *gateway) dial(ctx context.Context, c models.BuzzConnection) (relaykit.C
 			if !buzzrelay.MayConcern(ev, personaPub) {
 				return
 			}
-			go g.svc.HandleEvent(ctx, id, ev)
+			go g.events.HandleEvent(ctx, id, ev)
 		},
 		OnState: func(st buzzrelay.SessionState, detail string) {
 			status := models.BuzzCommunityError

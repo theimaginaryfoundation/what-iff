@@ -17,6 +17,7 @@ type gateway struct {
 	dialer *websocket.Dialer
 	store  stateStore
 	events eventSink
+	timing slackrelay.SocketTiming
 	logger *zap.Logger
 }
 
@@ -37,6 +38,7 @@ func (g *gateway) dial(ctx context.Context, app models.SlackAppCredentials) (rel
 		Opener:   g.opener,
 		Dialer:   g.dialer,
 		Logger:   log,
+		Timing:   g.timing,
 		OnEvent: func(cb slackrelay.EventCallback) {
 			// Off the read loop: the relay reads the database and may call Slack.
 			go g.events.HandleEvent(ctx, app, cb)
