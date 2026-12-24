@@ -33,6 +33,7 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
 - Every app instance runs a `Sweeper`, and an advisory lock (`RefreshLockKey`) lets one sweep at a time: a refresh token often works only once, and a strict provider ends the sign-in when it sees one twice.
   Where the database has no advisory locks (SQLite) the sweep runs without.
 - A turn that finds the access token expired or refused marks a connector that has a refresh token `refresh_failed`, not `invalid` (`discoveryFailureStatus` in `internal/agent`): the sweep refreshes the first and leaves the second to the person.
+  When the server refuses the refreshed token as well, the connector becomes `invalid`: new tokens do not help, and only a new sign-in can.
 
 ## Testing
 

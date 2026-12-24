@@ -139,6 +139,38 @@ func TestMessageSentJustAfterTheTokenRanOut(t *testing.T) {
 	}
 }
 
+// A server can refuse every token of a sign-in, for example because the account was closed, while the
+// sign-in server goes on handing out new ones. One new token is worth a try; after that only the
+// person can help, and the connector has to say so instead of looking healthy between messages.
+func TestServerThatRefusesFreshTokensAsksForANewSignIn(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{})
+	srv := r.server(mcptest.Options{Auth: auth}, searchTool())
+	tracker := r.connect(srv, viaSignIn)
+	tracker.signIn()
+	srv.Intercept(func(w http.ResponseWriter, _ *http.Request, _ mcptest.Message) bool {
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	})
+
+	r.say("are you there?", says("Yes."))
+	r.say("still?", says("Yes."))
+	assert.Equal(t, models.MCPServerStatusRefreshError, tracker.saved().Status, "a new token has not been tried yet")
+	r.sweep()
+	r.say("and now?", says("Yes."))
+
+	assert.Equal(t, models.MCPServerStatusInvalid, tracker.saved().Status)
+	assert.Contains(t, tracker.saved().StatusReason, "401")
+	r.sweep()
+	assert.Equal(t, 1, auth.Refreshes())
+
+	srv.Intercept(nil)
+	tracker.signIn()
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+}
+
 func TestRefusedRefreshAsksForANewSignIn(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)
