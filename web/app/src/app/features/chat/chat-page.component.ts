@@ -107,6 +107,7 @@ import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/consta
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
+import { isInputMethodKey } from './helpers/keyboard.helpers';
 import { messageCopyText } from './helpers/narration.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { ProviderKeysService } from '../../core/services/provider-keys.service';
@@ -1250,6 +1251,10 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     const name = this.session.thread()?.name ?? '';
     this.threadNameDraft.set(name);
     this.editingThreadName.set(true);
+  }
+
+  commitThreadRenameOnEnter(event: KeyboardEvent): void {
+    if (!isInputMethodKey(event)) this.commitThreadRename((event.target as HTMLInputElement).value);
   }
 
   commitThreadRename(nextValue: string): void {

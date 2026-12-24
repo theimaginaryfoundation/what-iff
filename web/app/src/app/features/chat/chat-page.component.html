@@ -58,7 +58,7 @@
                   [value]="threadNameDraft()"
                   (input)="threadNameDraft.set($any($event.target).value)"
                   (blur)="commitThreadRename($any($event.target).value)"
-                  (keydown.enter)="commitThreadRename($any($event.target).value)"
+                  (keydown.enter)="commitThreadRenameOnEnter($any($event))"
                   (keydown.escape)="cancelThreadRename()"
                   aria-label="Rename thread"
                   autofocus

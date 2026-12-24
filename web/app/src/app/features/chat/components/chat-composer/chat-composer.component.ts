@@ -51,6 +51,7 @@ import {
   emojiCharFromData,
   searchEmojiShortcodes,
 } from '../../helpers/emoji-shortcode.helpers';
+import { isInputMethodKey } from '../../helpers/keyboard.helpers';
 import { AttachmentPreviewComponent } from './attachment-preview.component';
 import { ModelPickerComponent } from '../model-picker/model-picker.component';
 import { TurnSettingsPickerComponent } from '../turn-settings-picker/turn-settings-picker.component';
@@ -1882,9 +1883,7 @@ export class ChatComposerComponent {
   }
 
   onKeydown(event: KeyboardEvent): void {
-    // Keys that belong to an input method (Enter picking a Japanese or Chinese candidate) are not
-    // for the composer. Safari ends the composition before that Enter and marks it only by code 229.
-    if (event.isComposing || event.keyCode === 229) return;
+    if (isInputMethodKey(event)) return;
     // The emoji autocomplete popup owns navigation/accept keys while open, ahead
     // of both the slash menu and Enter-to-send.
     if (this.emojiAutocompleteOpen()) {

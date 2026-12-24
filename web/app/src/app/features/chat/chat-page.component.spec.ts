@@ -457,6 +457,21 @@ describe('ChatPageComponent', () => {
     expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { name: "Heaven's Gate Research" });
   });
 
+  it('does not rename on the Enter that accepts an input-method candidate', () => {
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.chat-page__thread-name-trigger') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('.chat-page__thread-name-input') as HTMLInputElement;
+    input.value = 'New name';
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }));
+    expect(chatService.patchChat).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.editingThreadName()).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { name: 'New name' });
+  });
+
   it('does not rename when title edit blurs with empty value', () => {
     fixture.detectChanges();
     chatService.patchChat.mockClear();
