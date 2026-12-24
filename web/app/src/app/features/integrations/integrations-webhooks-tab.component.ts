@@ -6,6 +6,7 @@ import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { WebhookTokenService } from '../../core/services/webhook-token.service';
 import { WEBHOOK_SCOPE_OPTIONS, WebhookScope, WebhookToken } from '../../core/models/webhook-token.model';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 @Component({
@@ -21,6 +22,7 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
 
   webhookTokens = signal<WebhookToken[]>([]);
   webhookTokensLoading = signal(false);
+  loadError = signal<string | null>(null);
   webhookTokenName = signal('');
   webhookTokenSaving = signal(false);
   justCreatedToken = signal<string | null>(null);
@@ -35,12 +37,14 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
 
   loadWebhookTokens(): void {
     this.webhookTokensLoading.set(true);
+    this.loadError.set(null);
     this.webhookTokenService.listWebhookTokens().subscribe({
       next: tokens => {
         this.webhookTokens.set(tokens || []);
         this.webhookTokensLoading.set(false);
       },
-      error: () => {
+      error: err => {
+        this.loadError.set(apiErrorMessage(err, 'Could not load your webhook tokens.'));
         this.webhookTokens.set([]);
         this.webhookTokensLoading.set(false);
       },
