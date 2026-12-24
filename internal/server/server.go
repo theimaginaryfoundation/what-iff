@@ -426,6 +426,7 @@ func (s *Server) setupRoutes() {
 		s.logger.Info("sign-in and registration limits are off: CLIENT_IP_HEADER does not say how visitors reach this server")
 	}
 	userHandler := user.NewHandler(dataStore, s.logger, s.config.Environment).
+		WithReauth(reauth.New(dataStore)).
 		WithSignupPolicy(s.config.SignupPolicy).
 		WithFileStore(fileStore).
 		WithAttemptLimits(shareLinkConfig.SignInVisitor).

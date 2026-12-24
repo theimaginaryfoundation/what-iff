@@ -67,8 +67,19 @@
           <form class="profile-settings__form" [formGroup]="profileForm" (ngSubmit)="saveProfile()">
             <label class="profile-settings__field">
               <span>Email</span>
-              <input type="email" formControlName="email" autocomplete="email" />
+              <input type="email" formControlName="email" autocomplete="email" [readonly]="currentUser()?.has_password === false" />
+              @if (currentUser()?.has_password === false) {
+                <small>This is the address of the account you sign in with.</small>
+              }
             </label>
+            @if (emailChanged()) {
+              <label class="profile-settings__field" data-testid="email-change-password">
+                <span>Password to confirm the new email</span>
+                <ui-password-field label="password to confirm the new email">
+                  <input type="password" [formControl]="emailPassword" autocomplete="current-password" />
+                </ui-password-field>
+              </label>
+            }
             <label class="profile-settings__field">
               <span>First Name</span>
               <input type="text" formControlName="first_name" autocomplete="given-name" />

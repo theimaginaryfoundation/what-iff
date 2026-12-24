@@ -57,6 +57,8 @@ export class ProfileComponent implements OnInit {
   profileForm: FormGroup;
   passwordForm: FormGroup;
   preferencesForm: FormGroup;
+  /** The current password, asked for only when the email changes (emailChanged). */
+  readonly emailPassword = this.fb.control('');
   isLoading = signal(false);
   isPasswordLoading = signal(false);
   isPreferencesLoading = signal(false);
@@ -300,8 +302,19 @@ export class ProfileComponent implements OnInit {
     return null;
   }
 
+  /** Whether the form holds a different email from the saved one, which the API confirms with the password. */
+  emailChanged(): boolean {
+    const user = this.currentUser();
+    return !!user && (this.profileForm.value.email ?? '').trim() !== user.email;
+  }
+
   async onSubmit(): Promise<void> {
     if (this.profileForm.valid) {
+      const currentPassword = this.emailChanged() ? (this.emailPassword.value ?? '') : undefined;
+      if (currentPassword === '') {
+        this.errorMessage.set('Enter your current password to change your email address.');
+        return;
+      }
       this.isLoading.set(true);
       this.errorMessage.set(null);
       this.successMessage.set(null);
@@ -315,6 +328,7 @@ export class ProfileComponent implements OnInit {
         first_name: firstNameValue || undefined,
         last_name: lastNameValue || undefined,
         timezone: timezoneValue || undefined,
+        current_password: currentPassword,
       };
 
       if (await this.isExternalAuthenticated()) {
@@ -331,6 +345,7 @@ export class ProfileComponent implements OnInit {
         next: user => {
           this.isLoading.set(false);
           this.currentUser.set(user);
+          this.emailPassword.reset('');
           this.successMessage.set('Profile updated successfully!');
 
           // Clear success message after 5 seconds

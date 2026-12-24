@@ -77,6 +77,7 @@ func toUserModel(u *ent.User) *models.UserResponse {
 		CreatedAt:                 u.CreatedAt,
 		UpdatedAt:                 u.UpdatedAt,
 		DeletionScheduledFor:      u.DeletionScheduledFor,
+		HasPassword:               u.PasswordHash != auth.ExternalAuthPasswordPlaceholder,
 	}
 
 	// Get primary role from many-to-many relationship

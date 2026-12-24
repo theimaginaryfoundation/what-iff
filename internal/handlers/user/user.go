@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/reauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
@@ -57,6 +58,8 @@ type Handler struct {
 	// imageGenerationProviders lists the image vendors the caller holds a key for,
 	// reported with the user's preferences. Nil reports none.
 	imageGenerationProviders func(ctx context.Context) []string
+	// reauth confirms the account's owner before its email changes. Nil refuses every change.
+	reauth reauth.Confirmer
 	// purgeAccount, when set, is how DeleteUser deletes the account: the same full purge the
 	// scheduled deletion runs (internal/accountdeletion), covering tables no cascade reaches.
 	purgeAccount func(ctx context.Context, userID uuid.UUID) error
@@ -95,6 +98,12 @@ func (h *Handler) WithImageGenerationProviders(providers func(ctx context.Contex
 func (h *Handler) WithImmediateDeletion(purge func(ctx context.Context, userID uuid.UUID) error, allowed bool) *Handler {
 	h.purgeAccount = purge
 	h.immediateDeletionOff = !allowed
+	return h
+}
+
+// WithReauth sets how the account's owner confirms a change of the account's email.
+func (h *Handler) WithReauth(c reauth.Confirmer) *Handler {
+	h.reauth = c
 	return h
 }
 
@@ -281,6 +290,10 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	var req models.UpdateUserRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
+		return
+	}
+
+	if !h.allowEmailChange(w, r, userID, &req) {
 		return
 	}
 

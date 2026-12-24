@@ -131,3 +131,14 @@ func TestAccountNamesAreUniqueIgnoringCase(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Other@example.com", u.Email)
 }
+
+func TestUserReportsWhetherItHasAPassword(t *testing.T) {
+	ctx := context.Background()
+	ds := newSignInTestDatastore(t)
+	u, _ := registerSignInTestUser(t, ds, "sam", "sam@example.com", "sam-password")
+	require.True(t, u.HasPassword)
+	require.NoError(t, ds.dbClient.User.UpdateOneID(u.ID).SetPasswordHash(auth.ExternalAuthPasswordPlaceholder).Exec(ctx))
+	u, err := ds.GetUserByID(ctx, u.ID)
+	require.NoError(t, err)
+	require.False(t, u.HasPassword)
+}

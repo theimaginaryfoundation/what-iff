@@ -103,6 +103,8 @@ export class ProfileSettingsModalComponent {
     last_name: ['', [Validators.maxLength(50)]],
     timezone: ['', [Validators.maxLength(TIMEZONE_MAX_LENGTH), timezoneValidator]],
   });
+  /** The current password, asked for only when the email changes (emailChanged). */
+  readonly emailPassword = this.fb.control('');
   readonly passwordForm = this.fb.group(
     {
       current_password: [''],
@@ -217,6 +219,7 @@ export class ProfileSettingsModalComponent {
         this.message.set(null);
         // The component outlives a close, so a typed password would still be here on the next open.
         this.passwordForm.reset();
+        this.emailPassword.reset('');
       }
     });
   }
@@ -282,9 +285,20 @@ export class ProfileSettingsModalComponent {
     );
   }
 
+  /** Whether the form holds a different email from the saved one, which the API confirms with the password. */
+  emailChanged(): boolean {
+    const user = this.currentUser();
+    return !!user && (this.profileForm.value.email ?? '').trim() !== user.email;
+  }
+
   async saveProfile(): Promise<void> {
     if (this.profileForm.invalid) {
       this.profileForm.markAllAsTouched();
+      return;
+    }
+    const currentPassword = this.emailChanged() ? (this.emailPassword.value ?? '') : undefined;
+    if (currentPassword === '') {
+      this.message.set({ type: 'error', text: 'Enter your current password to change your email address.' });
       return;
     }
     this.loadingAction.set(true);
@@ -296,10 +310,12 @@ export class ProfileSettingsModalComponent {
       first_name: firstName || undefined,
       last_name: lastName || undefined,
       timezone: (this.profileForm.value.timezone ?? '').trim() || undefined,
+      current_password: currentPassword,
     };
     try {
       const user = await firstValueFrom(this.authService.updateProfile(updateData));
       this.currentUser.set(user);
+      this.emailPassword.reset('');
       this.profileForm.markAsPristine();
       await this.mirrorExternalProfile(firstName, lastName);
       this.message.set({ type: 'success', text: 'Profile updated.' });

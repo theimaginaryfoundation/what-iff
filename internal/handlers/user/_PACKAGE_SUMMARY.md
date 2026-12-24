@@ -26,6 +26,9 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
   Nothing is counted per account alone, as anyone could then keep an account's owner out, and nothing is limited until the deployment says how visitors reach it (`CLIENT_IP_HEADER`, `sharelink.Config.SignInVisitor`), as everyone could share one address.
 - **Preferences report the deployment's image vendors.**
   `WithImageGenerationProviders` (set by `internal/server` from the key resolver, asked per request) is echoed as the read-only `image_generation_providers` on GET/PUT `/user/preferences`, so the settings UI offers only vendors the caller has a key for.
+- **Changing the account's email takes more than a session** (`email_change.go`): account exports and deletion codes are sent to it, so `PUT /user/profile` asks for the current password through `internal/reauth` when the address differs, and answers 403 `reauthentication_required` without it.
+  An account whose sign-in an identity provider manages has no password and cannot change its email here.
+  A handler built without `WithReauth` refuses every change.
 - **Account deletion purges stored files.**
   With a store from `WithFileStore`, `DeleteUser` removes everything under `users/{id}/` and the account's `exports/{id}/` bundles after the row delete (`storage.PurgeUserObjects`), best effort.
   With `WithImmediateDeletion` (the server always sets it), `DeleteUser` instead runs `accountdeletion.Service.DeleteNow`: the full purge, which also covers tables no cascade reaches, and a tombstone.
@@ -47,6 +50,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 - `signin_limit_test.go` — the sign-in and registration limits, and what they leave alone.
 - `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user, and passing `reported_at` through.
 - `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` or a default personality the user does not own is a 400.
+- `email_change_test.go` — which email changes are allowed.
 
 ## Related documentation
 

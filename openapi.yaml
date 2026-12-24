@@ -283,7 +283,11 @@ paths:
 
     put:
       summary: Update user profile
-      description: Updates the current user's profile information
+      description: |
+        Updates the current user's profile information. Changing `email` also needs
+        `current_password`, as account exports and deletion codes are sent to that address; sending
+        the current address back unchanged does not. An account whose sign-in an identity provider
+        manages (`has_password` is false) cannot change its email.
       tags: [User Management]
       requestBody:
         required: true
@@ -306,6 +310,14 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: |
+            `reauthentication_required`: the email would change and `current_password` was missing
+            or wrong
           content:
             application/json:
               schema:
@@ -12698,6 +12710,9 @@ components:
           type: string
           format: date-time
           description: Set while the account is scheduled for deletion and locked; the client shows only the restore screen
+        has_password:
+          type: boolean
+          description: False when an identity provider manages the account's sign-in, so there is no password here and the email cannot be changed
       required:
         - id
         - username
@@ -12785,6 +12800,9 @@ components:
           type: string
           maxLength: 64
           description: IANA timezone (e.g. America/New_York) for scheduling
+        current_password:
+          type: string
+          description: Needed only when email changes
       example:
         email: "newemail@example.com"
         first_name: "John"

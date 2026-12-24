@@ -462,7 +462,10 @@ export interface paths {
         };
         /**
          * Update user profile
-         * @description Updates the current user's profile information
+         * @description Updates the current user's profile information. Changing `email` also needs
+         *     `current_password`, as account exports and deletion codes are sent to that address; sending
+         *     the current address back unchanged does not. An account whose sign-in an identity provider
+         *     manages (`has_password` is false) cannot change its email.
          */
         put: {
             parameters: {
@@ -497,6 +500,18 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /**
+                 * @description `reauthentication_required`: the email would change and `current_password` was missing
+                 *     or wrong
+                 */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -18406,6 +18421,8 @@ export interface components {
              * @description Set while the account is scheduled for deletion and locked; the client shows only the restore screen
              */
             deletion_scheduled_for?: string;
+            /** @description False when an identity provider manages the account's sign-in, so there is no password here and the email cannot be changed */
+            has_password?: boolean;
         };
         /**
          * @example {
@@ -18456,6 +18473,8 @@ export interface components {
             last_name?: string;
             /** @description IANA timezone (e.g. America/New_York) for scheduling */
             timezone?: string;
+            /** @description Needed only when email changes */
+            current_password?: string;
         };
         /**
          * @example {

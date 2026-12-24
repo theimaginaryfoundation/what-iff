@@ -44,6 +44,9 @@ type UserResponse struct {
 	// DeletionScheduledFor is set while the account is scheduled for deletion and locked
 	// (internal/accountdeletion). The client shows only the restore screen while it is set.
 	DeletionScheduledFor *time.Time `json:"deletion_scheduled_for,omitempty"`
+	// HasPassword is false when an identity provider manages the account's sign-in: there is no
+	// password here to change or to confirm an email change with.
+	HasPassword bool `json:"has_password"`
 }
 
 // TokenPair represents a pair of access and refresh tokens
@@ -81,6 +84,8 @@ type UpdateUserRequest struct {
 	FirstName string `json:"first_name,omitempty"`
 	LastName  string `json:"last_name,omitempty"`
 	Timezone  string `json:"timezone,omitempty"`
+	// CurrentPassword confirms a change of Email; other changes do not need it.
+	CurrentPassword string `json:"current_password,omitempty"`
 }
 
 // RefreshTokenRequest represents a request to refresh an access token
