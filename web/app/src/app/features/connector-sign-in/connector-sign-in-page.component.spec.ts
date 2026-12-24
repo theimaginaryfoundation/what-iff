@@ -1,7 +1,8 @@
 import { Location } from '@angular/common';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { of, throwError } from 'rxjs';
 
 import { ExternalAuthProvider, NoopExternalAuthProvider } from '../../core/auth/external-auth.provider';
@@ -91,6 +92,26 @@ describe('ConnectorSignInPageComponent', () => {
     keepSignInAnswer(answer);
     await render(null);
     expect(api.finishOAuth).toHaveBeenCalledExactlyOnceWith(answer);
+  });
+
+  it('takes the answer out of the address', async () => {
+    auth.isLoggedIn.mockReturnValue(false);
+    tabs.handOver.mockResolvedValue(null);
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([{ path: 'connector-sign-in', component: ConnectorSignInPageComponent }]),
+        { provide: MCPServerService, useValue: api },
+        { provide: ConnectorSignInService, useValue: tabs },
+        { provide: AuthService, useValue: auth },
+        { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+      ],
+    });
+    const harness = await RouterTestingHarness.create();
+    const page = await harness.navigateByUrl('/connector-sign-in#' + btoa(JSON.stringify(answer)), ConnectorSignInPageComponent);
+    await vi.waitFor(() => expect(page.state()).toBe('signed-out'));
+    expect(tabs.handOver).toHaveBeenCalledWith(answer);
+    expect(TestBed.inject(Location).path(true)).toBe('/connector-sign-in');
   });
 
   it('has nothing to do when opened by itself', async () => {
