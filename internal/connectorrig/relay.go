@@ -338,11 +338,9 @@ var relayScenarios = []struct {
 
 		r.Redeploy()
 		turn.Release()
-		Eventually(t, "the new server's connection", r.Connected)
-
-		posts := r.Settle()
-		assert.True(t, slices.ContainsFunc(posts, func(p Post) bool { return p.Under == waiting }),
-			"the waiting tag is answered, or its author told to ask again: %v", posts)
+		Eventually(t, "the waiting tag to be answered, or its author told to ask again", func() bool {
+			return slices.ContainsFunc(r.Posts(), func(p Post) bool { return p.Under == waiting })
+		})
 	}},
 	{"a reply being posted at a restart still arrives", func(t *testing.T, r *Relay) {
 		r.Model.On("slow post").Say("Worth the wait.")

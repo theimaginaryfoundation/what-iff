@@ -58,4 +58,5 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
 
 ## Testing
 
+- The relays built on this package run whole messages through a real server in the connector rig (`internal/connectorrig`, `docs/connector-rig.md`).
 - `relaykit_test.go` covers serialisation and the queue bound, batching by place and the gather window (fake clock), the loop guard's depths, hints, batches and rate limit, the batch prompt, the env policy, early releases and orphans, the throttle, labels and lists, the address guard, reconciling on fingerprints, and the splitter's limit (Discord's `format_test.go` covers its rules).
