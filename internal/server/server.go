@@ -418,8 +418,12 @@ func (s *Server) setupRoutes() {
 		DirectConnections: s.config.ClientIPDirect,
 		ProxySecret:       s.config.ClientIPProxySecret,
 	}
-	if s.config.ClientIPHeader == "" && !s.config.ClientIPDirect {
+	switch {
+	case s.config.ClientIPHeader == "" && !s.config.ClientIPDirect:
 		s.logger.Info("sign-in and registration limits are off: CLIENT_IP_HEADER does not say how visitors reach this server")
+	case s.config.ClientIPHeader != "" && s.config.ClientIPProxySecret != "":
+		// A load balancer in front of the API is such an address: every visitor shares it.
+		s.logger.Info("sign-in and registration limits leave out requests that arrive from a private address without CLIENT_IP_PROXY_SECRET: if visitors can reach this server that way, limit /api/user/login and /api/user/register there")
 	}
 	userHandler := user.NewHandler(dataStore, s.logger, s.config.Environment).
 		WithReauth(ownerCheck).
