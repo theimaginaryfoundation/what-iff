@@ -14,6 +14,7 @@ import { ConfirmationService } from '../../../core/services/confirmation.service
 import { DEFAULT_THREAD_NAME } from '../../../core/models/chat.model';
 import { ActivePersonalityMediaJob } from '../../../core/models/personality-media-job.model';
 import { ChatService } from '../../../core/services/chat.service';
+import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import {
@@ -503,7 +504,7 @@ export class PersonalityGenerateComponent implements OnInit {
         this.isAccepting.set(false);
         try {
           await this.confirmationService.alert({
-            message: 'Failed to create personality. Please try again.',
+            message: apiErrorMessage(err, 'Failed to create personality. Please try again.'),
             type: 'danger',
           });
         } catch (alertError) {

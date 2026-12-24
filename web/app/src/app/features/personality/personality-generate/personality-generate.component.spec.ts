@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { NO_ERRORS_SCHEMA, provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
@@ -26,9 +27,10 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
   } as unknown as PersonalityGenFlow;
 
   let genFlow: Record<
-    'getOrCreateFlow' | 'getFlow' | 'getActiveGenerationJob' | 'regenerateFlow' | 'updateFlow' | 'completeFlow',
+    'getOrCreateFlow' | 'getFlow' | 'getActiveGenerationJob' | 'regenerateFlow' | 'updateFlow' | 'completeFlow' | 'acceptFlow',
     ReturnType<typeof vi.fn>
   >;
+  const alert = vi.fn();
   let mediaJobs: Record<'startFlowPortrait' | 'pollUntilTerminal', ReturnType<typeof vi.fn>>;
 
   beforeEach(() => {
@@ -40,6 +42,7 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
       // Saving answers clears a generated draft.
       updateFlow: vi.fn((_id: string, req: object) => of({ ...draft, ...req, status: 'in_progress', generated_prompt: '' })),
       completeFlow: vi.fn(() => of({ job_id: 'gen-1', job_type: 'personality_generation' })),
+      acceptFlow: vi.fn(),
     };
     mediaJobs = {
       startFlowPortrait: vi.fn(() => of({ job_id: 'portrait-1', job_type: 'personality_portrait' })),
@@ -53,7 +56,7 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
         { provide: PersonalityMediaJobService, useValue: mediaJobs },
         { provide: GeneratePersonalityModalService, useValue: { hide: vi.fn(), notifyPersonalityCreated: vi.fn() } },
         { provide: ImageGalleryService, useValue: {} },
-        { provide: ConfirmationService, useValue: {} },
+        { provide: ConfirmationService, useValue: { alert } },
         { provide: ChatService, useValue: {} },
         { provide: ProviderKeysService, useValue: { accountsSupplyKeys: () => false } },
         { provide: ProfileSettingsModalService, useValue: { open: vi.fn() } },
@@ -135,6 +138,17 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
 
     expect(wizard.isReviewScreen()).toBe(false);
     expect(genFlow.completeFlow).toHaveBeenCalledTimes(2);
+  });
+
+  it('says why the server refused to accept the draft', () => {
+    const message = 'This draft was already accepted, and its personality has been deleted';
+    genFlow.acceptFlow.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409, error: { message } })));
+    const wizard = open();
+
+    wizard.accept();
+
+    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ message }));
+    expect(wizard.isAccepting()).toBe(false);
   });
 
   describe('when the portrait is refused because another job is running', () => {
