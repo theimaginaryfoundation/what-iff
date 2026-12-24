@@ -254,6 +254,40 @@ func TestImageDownloadRefusesNonHTTPSURLs(t *testing.T) {
 	}
 }
 
+// The https rule holds for every hop; a redirect to another https host is followed.
+func TestImageDownloadFollowsRedirectsOnlyToHTTPS(t *testing.T) {
+	pngBytes := testImageBytes(t, "png")
+	var plainHits atomic.Int32
+	serve := func(hits *atomic.Int32) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write(pngBytes)
+		}
+	}
+	plain := httptest.NewServer(serve(&plainHits))
+	defer plain.Close()
+	cdn := httptest.NewTLSServer(serve(new(atomic.Int32)))
+	defer cdn.Close()
+	vendor := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		to := cdn.URL
+		if r.URL.Path == "/plain" {
+			to = plain.URL
+		}
+		http.Redirect(w, r, to+"/out.png", http.StatusFound)
+	}))
+	defer vendor.Close()
+	c := imageHTTPClient{client: vendor.Client()}
+
+	_, err := c.download(context.Background(), vendor.URL+"/plain")
+	require.ErrorContains(t, err, "non-https")
+	require.Zero(t, plainHits.Load(), "the plain-http address is never requested")
+
+	img, err := c.download(context.Background(), vendor.URL+"/cdn")
+	require.NoError(t, err)
+	require.Equal(t, "image/png", img.MIMEType)
+	require.Nil(t, vendor.Client().CheckRedirect, "the shared client keeps its own redirect policy")
+}
+
 func TestImageDownloadRejectsNonImages(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("<html>expired</html>"))
