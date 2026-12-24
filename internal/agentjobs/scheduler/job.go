@@ -53,6 +53,10 @@ type executionOptions struct {
 	claimRelease func()
 }
 
+// oneOffEarlySlack is how far ahead of its time a one-off job may still run, so a trigger that fires
+// a moment early is not taken for one that is out of date.
+const oneOffEarlySlack = time.Minute
+
 func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 	m.mu.RLock()
 	s := m.sched
@@ -68,18 +72,19 @@ func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 // recordAgentJobRunAttempt stores how a run ended. A job that is then no longer active (a finished
 // one-off job, one paused because its schedule cannot be computed) leaves the scheduler at once;
 // reconcile would take it out later.
-func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) {
+func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) error {
 	stored, err := m.ds.RecordAgentJobRun(ctx, userID, run)
 	if err != nil {
 		m.logger.Error("failed to record agent job run",
 			zap.String("agent_job_id", run.Job.ID.String()),
 			zap.Error(err),
 		)
-		return
+		return err
 	}
 	if stored != nil && stored.Status != models.AgentJobStatusActive {
 		m.cleanupScheduledAgentJob(stored.ID)
 	}
+	return nil
 }
 
 func (m *Manager) resolveAgentJobChat(ctx context.Context, userID, agentJobID uuid.UUID, job *models.AgentJob) (*uuid.UUID, *models.AgentJob, error) {
@@ -312,6 +317,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		recordRun(ctx, runOutcomeSkippedInactive)
 		return
 	}
+	// A one-off job moved ahead after this run was set up (by a deferred retry, or a trigger that
+	// reconcile has yet to replace) runs at its new time instead.
+	if !opts.manual && job.ScheduleType == models.AgentJobScheduleTypeAt && job.RunAt != nil && job.RunAt.After(time.Now().Add(oneOffEarlySlack)) {
+		recordRun(ctx, runOutcomeSkippedInactive)
+		return
+	}
 	// An account scheduled for deletion is locked (internal/accountdeletion): its jobs pause,
 	// without recording a failed run, and pick up again if the owner restores the account.
 	if owner, err := m.ds.GetUserByID(ctx, userID); err == nil && owner != nil && owner.DeletionScheduledFor != nil {
@@ -353,7 +364,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		recordRun(ctx, runOutcomeChatResolveFailed)
 		nextRunAt, scheduleErrText = m.recordedNextRun(*job, nextRunAt, scheduleErrText, time.Now())
 		statusUpdate, errText := deriveStatusAndErrorText(job, chatErr, scheduleErrText)
-		m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+		_ = m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
 			Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), NextRunAt: nextRunAt, Error: errText, Status: statusUpdate,
 		})
 		return
@@ -439,7 +450,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 			m.notifyOnce(ctx, userID, *chatID, job, errText)
 		}
 	}
-	m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+	_ = m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
 		Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), NextRunAt: nextRunAt, Error: errText, Status: statusUpdate,
 	})
 }
@@ -451,8 +462,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 // Behavior when the window limit is hit:
 //   - short recurrence (<=10m): skip immediately and post a system skip message.
 //   - medium recurrence (>10m && <=20m): allow one deferred retry (+5m), then skip.
-//   - long recurrence (>20m): allow two deferred retries (+5m each), then skip.
+//   - long recurrence (>20m), or a one-off job: allow two deferred retries (+5m each), then skip.
 //   - manual run (RunAgentJobNow): skip immediately, whatever the recurrence.
+//
+// A one-off job whose run is skipped has no later run to wait for, so it ends as failed
+// (failSkippedOneOff). A run cut short by a shutdown is not a skip: the job stays as it is and runs
+// when the scheduler is back.
 //
 // It returns true when the current execution should stop (either deferred or skipped).
 func (m *Manager) handleSchedulerCongestion(
@@ -480,6 +495,7 @@ func (m *Manager) handleSchedulerCongestion(
 			zap.Error(err),
 		)
 		m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
+		m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedInfraReason)
 		return uuid.Nil, true
 	}
 	if runID != uuid.Nil {
@@ -524,6 +540,7 @@ func (m *Manager) handleSchedulerCongestion(
 			m.logRunLimit(ctx, runLimitSkipped, userID, agentJobID, source, used)
 			recordRun(ctx, runOutcomeSkippedCongestion)
 			m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
+			m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedInfraReason)
 			return uuid.Nil, true
 		} else {
 			m.logger.Info("deferred agent job execution due to scheduler congestion",
@@ -540,7 +557,24 @@ func (m *Manager) handleSchedulerCongestion(
 	recordRun(ctx, runOutcomeSkippedCongestion)
 	m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipMessage)
 	m.passOverSkippedRepeatRun(ctx, job, runAt)
+	m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedLimitReason)
 	return uuid.Nil, true
+}
+
+// failSkippedOneOff ends a one-off job whose scheduled run was skipped, with the reason. Left
+// active, it would never run on this instance (its trigger is used up) and then run at some later
+// restart, long after its time. Skipping a run made by hand leaves the job as it is.
+func (m *Manager) failSkippedOneOff(ctx context.Context, userID uuid.UUID, job *models.AgentJob, runAt time.Time, opts executionOptions, reason string) {
+	if job == nil || opts.manual || job.ScheduleType != models.AgentJobScheduleTypeAt {
+		return
+	}
+	status, errText := deriveStatusAndErrorText(job, errors.New(reason), "")
+	if err := m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+		Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), Error: errText, Status: status,
+	}); err != nil {
+		// Not stored, so the job is still active: let reconcile schedule it again.
+		m.cleanupScheduledAgentJob(job.ID)
+	}
 }
 
 // passOverSkippedRepeatRun moves a repeat job's stored next run past a scheduled run the run limit
@@ -606,6 +640,9 @@ func classifyRecurrenceBucket(job *models.AgentJob, after time.Time) (recurrence
 	}
 	var interval time.Duration
 	switch job.ScheduleType {
+	case models.AgentJobScheduleTypeAt:
+		// No other run makes up for a skipped one, so it is worth waiting for as long as any.
+		return recurrenceBucketLong, nil
 	case models.AgentJobScheduleTypeRepeat:
 		interval = job.RepeatInterval()
 	case models.AgentJobScheduleTypeCron:

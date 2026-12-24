@@ -108,6 +108,26 @@ func (f *runLimitFixture) job(t *testing.T, cron string) *models.AgentJob {
 	return job
 }
 
+// oneOff is a one-off job with a thread, due at runAt.
+func (f *runLimitFixture) oneOff(t *testing.T, runAt time.Time) *models.AgentJob {
+	t.Helper()
+	ctx := context.Background()
+	chat := f.client.Chat.Create().SetName("thread").SetOwnerID(f.userID).SaveX(ctx)
+	job, err := f.ds.CreateAgentJob(ctx, f.userID, models.AgentJob{
+		Prompt: "remind me", ScheduleInput: "then", ScheduleType: models.AgentJobScheduleTypeAt, RunAt: &runAt, NextRunAt: &runAt,
+		Timezone: "UTC", Status: models.AgentJobStatusActive, ChatID: &chat.ID,
+	})
+	require.NoError(t, err)
+	return job
+}
+
+func (f *runLimitFixture) reload(t *testing.T, job *models.AgentJob) *models.AgentJob {
+	t.Helper()
+	got, err := f.ds.GetAgentJob(context.Background(), f.userID, job.ID)
+	require.NoError(t, err)
+	return got
+}
+
 // ran logs n earlier runs that started ago before now.
 func (f *runLimitFixture) ran(t *testing.T, n int, source models.AgentJobRunSource, ago time.Duration) {
 	t.Helper()
@@ -167,6 +187,43 @@ func TestRunLimit_DeferredRetryCountsOnlyWhenItRuns(t *testing.T) {
 	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{deferredRetryCount: 1, recurrenceHint: recurrenceBucketLong})
 	require.Equal(t, 1, f.agent.count())
 	require.Equal(t, schedulerMaxExecutionsPerWindow, f.window(t).Count(), "the retry counts once")
+}
+
+// A one-off job over the limit is tried again twice. If it still cannot run it ends as failed, rather
+// than staying active to run at whatever time the scheduler next restarts.
+func TestRunLimit_OneOffJobIsRetriedThenFails(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, sched := f.manager(zap.NewNop())
+	ctx := context.Background()
+	f.ran(t, schedulerMaxExecutionsPerWindow, models.AgentJobRunWebhook, time.Minute)
+	job := f.oneOff(t, time.Now().Add(-time.Second))
+
+	m.executeAgentJobWithOptions(ctx, f.userID, job.ID, executionOptions{})
+	m.executeAgentJobWithOptions(ctx, f.userID, job.ID, executionOptions{deferredRetryCount: 1, recurrenceHint: recurrenceBucketLong})
+	require.Equal(t, 2, sched.scheduleCalls)
+	require.Equal(t, models.AgentJobStatusActive, f.reload(t, job).Status)
+
+	m.executeAgentJobWithOptions(ctx, f.userID, job.ID, executionOptions{deferredRetryCount: 2, recurrenceHint: recurrenceBucketLong})
+	got := f.reload(t, job)
+	require.Equal(t, 2, sched.scheduleCalls)
+	require.Equal(t, models.AgentJobStatusFailed, got.Status)
+	require.Equal(t, skippedLimitReason, got.LastError)
+	require.Nil(t, got.NextRunAt)
+	require.Zero(t, f.agent.count())
+}
+
+// A retry waiting when a one-off job is moved to a later time must not run it early and use it up.
+func TestRunLimit_RetryLeavesAMovedOneOffJobAlone(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	job := f.oneOff(t, time.Now().Add(24*time.Hour))
+
+	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{deferredRetryCount: 1, recurrenceHint: recurrenceBucketLong})
+	require.Zero(t, f.agent.count())
+	require.Equal(t, models.AgentJobStatusActive, f.reload(t, job).Status)
+
+	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{manual: true})
+	require.Equal(t, 1, f.agent.count(), "Run now does not wait for it")
 }
 
 // The same firing dispatched on two instances runs once and counts once.

@@ -20,6 +20,8 @@ type congestionStoreStub struct {
 	times         []time.Time
 	messages      []models.ChatMessage
 	skips         []string // reasons given to RecordAgentJobSkip
+	runs          []models.AgentJobRunRecord
+	recordErr     error
 }
 
 func (s *congestionStoreStub) TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey int64) (datastore.SchedulerLeaderLock, bool, error) {
@@ -65,7 +67,8 @@ func (s *congestionStoreStub) CountActiveAgentJobs(context.Context, uuid.UUID, t
 }
 
 func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error) {
-	return nil, nil
+	s.runs = append(s.runs, run)
+	return nil, s.recordErr
 }
 
 func (s *congestionStoreStub) RecordAgentJobSkip(_ context.Context, _, _ uuid.UUID, _ *time.Time, reason string) error {
@@ -300,6 +303,44 @@ func TestHandleSchedulerCongestion_CountErrorSkipsExecution(t *testing.T) {
 	}
 	if ds.messages[0].Message != schedulerSkipInfraMessage {
 		t.Fatalf("expected infra skip message %q, got %q", schedulerSkipInfraMessage, ds.messages[0].Message)
+	}
+}
+
+// A one-off job that could not be checked against the limit has no later run, so it ends as failed. A
+// shutdown and a run made by hand leave it to run at its time.
+func TestHandleSchedulerCongestion_OneOffJobWhenTheLimitCannotBeRead(t *testing.T) {
+	failure := errors.New("datastore unavailable")
+	for _, tc := range []struct {
+		name            string
+		countErr        error
+		recordErr       error
+		opts            executionOptions
+		wantFailed      bool
+		wantRescheduled bool
+	}{
+		{name: "fails", countErr: failure, wantFailed: true},
+		{name: "is scheduled again when that cannot be stored", countErr: failure, recordErr: failure, wantFailed: true, wantRescheduled: true},
+		{name: "shutdown", countErr: context.Canceled},
+		{name: "run by hand", countErr: failure, opts: executionOptions{manual: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := &congestionStoreStub{countErr: tc.countErr, recordErr: tc.recordErr}
+			job := &models.AgentJob{ID: uuid.New(), ScheduleType: models.AgentJobScheduleTypeAt, Status: models.AgentJobStatusActive}
+			m := &Manager{ds: ds, logger: zap.NewNop(), sched: &congestionSchedulerStub{}, fingerprints: map[uuid.UUID]string{job.ID: "scheduled"}}
+
+			_, blocked := m.handleSchedulerCongestion(context.Background(), uuid.New(), job.ID, uuid.New(), job, time.Now(), tc.opts)
+
+			if !blocked {
+				t.Fatal("expected the run to be blocked")
+			}
+			failed := len(ds.runs) == 1 && *ds.runs[0].Status == models.AgentJobStatusFailed && ds.runs[0].Error == skippedInfraReason
+			if failed != tc.wantFailed || len(ds.runs) > 1 {
+				t.Fatalf("recorded %+v, want failed = %v", ds.runs, tc.wantFailed)
+			}
+			if _, scheduled := m.fingerprints[job.ID]; scheduled == tc.wantRescheduled {
+				t.Fatalf("fingerprint kept = %v, want rescheduled = %v", scheduled, tc.wantRescheduled)
+			}
+		})
 	}
 }
 

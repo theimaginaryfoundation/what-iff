@@ -50,6 +50,8 @@ const (
 	schedulerRecurrenceSampleRuns = 64
 	// schedulerSkipInfraMessage is sent when congestion guard infrastructure fails while over-limit.
 	schedulerSkipInfraMessage = "I skipped this scheduled run because the scheduler has encountered an error. Please try again in a few minutes."
+	// skippedInfraReason is the last error of a one-off job skipped with schedulerSkipInfraMessage.
+	skippedInfraReason = "Skipped because the scheduler encountered an error."
 	// schedulerSystemGenerationPersonality tags hardcoded scheduler messages as system personality.
 	schedulerSystemGenerationPersonality = "system"
 	// schedulerSystemGenerationModel tags hardcoded scheduler messages as non-LLM generated.
@@ -59,6 +61,9 @@ const (
 var (
 	// schedulerSkipMessage is sent when a run is skipped due to congestion/rate limiting.
 	schedulerSkipMessage = fmt.Sprintf("I skipped this scheduled run because you reached the limit of %d job runs in %d minutes. Runs you start yourself and background webhook messages count too. Please revise your schedules to run less frequently.",
+		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
+	// skippedLimitReason is the last error of a one-off job skipped with schedulerSkipMessage.
+	skippedLimitReason = fmt.Sprintf("Skipped because you reached the limit of %d job runs in %d minutes.",
 		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
 	// schedulerManualSkipMessage is sent when a manual run loses the last slot in the window to
 	// another run after RunAgentJobNow accepted it.
