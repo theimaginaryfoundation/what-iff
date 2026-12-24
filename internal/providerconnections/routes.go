@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -107,6 +108,13 @@ func (h *Handler) addressAllowed(w http.ResponseWriter, preset Preset) bool {
 	return false
 }
 
+// list lists the target's models. It gives the response time to outlast the listing, so a provider
+// that never answers is reported as such.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request, t Target) ([]ListedModel, error) {
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, listTimeout+10*time.Second)
+	return h.lister.List(r.Context(), t)
+}
+
 // respondConnectError answers a failed listing with its stable code.
 func (h *Handler) respondConnectError(w http.ResponseWriter, preset string, err error) {
 	var ce *ConnectError
@@ -115,10 +123,11 @@ func (h *Handler) respondConnectError(w http.ResponseWriter, preset string, err 
 		return
 	}
 	messages := map[string]string{
-		models.ErrCodeProviderUnreachable:  "Nothing answered at the provider's address",
-		models.ErrCodeProviderKeyRejected:  "The provider rejected the key",
-		models.ErrCodeProviderIncompatible: "The address did not answer as that kind of server",
-		models.ErrCodeProviderUnavailable:  "The provider is not answering right now",
+		models.ErrCodeProviderUnreachable:      "Nothing answered at the provider's address",
+		models.ErrCodeProviderKeyRejected:      "The provider rejected the key",
+		models.ErrCodeProviderIncompatible:     "The address did not answer as that kind of server",
+		models.ErrCodeProviderUnavailable:      "The provider is not answering right now",
+		models.ErrCodeProviderAddressNotPublic: "This server connects to public addresses only, and that address is on a private network",
 	}
 	// The cause is logged, never returned: it can carry the provider's own text.
 	h.logger.Info("provider listing failed", zap.String("preset", preset), zap.String("code", ce.Code), zap.Error(ce.Err))
@@ -225,7 +234,7 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	listed, err := h.lister.List(r.Context(), preset.target(flavor, listURL, nc.Key))
+	listed, err := h.list(w, r, preset.target(flavor, listURL, nc.Key))
 	if err != nil {
 		h.respondConnectError(w, preset.ID, err)
 		return
@@ -426,7 +435,7 @@ func (h *Handler) handleUpdate(w http.ResponseWriter, r *http.Request) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to read the provider connection", err)
 			return
 		}
-		listed, err = h.lister.List(r.Context(), preset.target(flavorOf(row, preset), address, key))
+		listed, err = h.list(w, r, preset.target(flavorOf(row, preset), address, key))
 		if err != nil {
 			h.respondConnectError(w, preset.ID, err)
 			return
@@ -490,7 +499,7 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flavor := flavorOf(row, preset)
-	listed, err := h.lister.List(r.Context(), preset.target(flavor, addressOf(row, preset), key))
+	listed, err := h.list(w, r, preset.target(flavor, addressOf(row, preset), key))
 	if err != nil {
 		h.respondConnectError(w, preset.ID, err)
 		return
@@ -601,7 +610,7 @@ func (h *Handler) inListing(w http.ResponseWriter, r *http.Request, row *ent.Pro
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to read the provider connection", err)
 		return false
 	}
-	listed, err := h.lister.List(r.Context(), preset.target(flavorOf(row, preset), addressOf(row, preset), key))
+	listed, err := h.list(w, r, preset.target(flavorOf(row, preset), addressOf(row, preset), key))
 	if err != nil {
 		h.respondConnectError(w, preset.ID, err)
 		return false

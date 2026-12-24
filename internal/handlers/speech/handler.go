@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -66,6 +67,10 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 // it is both the whole body's cap (MaxBytesReader) and what ParseMultipartForm
 // keeps in memory, so a request never spills to disk.
 const maxUploadBytes = 13 << 20
+
+// providerWait is how long a response may wait for the provider to transcribe a clip or read a
+// preview aloud.
+const providerWait = 2 * time.Minute
 
 // Dictation is what GET /speech/dictation answers: whether the composer has a
 // microphone, and if so what to record.
@@ -125,6 +130,7 @@ func (h *Handler) Transcribe(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Dictation isn't available on this account", nil)
 		return
 	}
+	handlerutils.AllowSlowUpload(w, h.logger, maxUploadBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
 		var tooBig *http.MaxBytesError
@@ -162,6 +168,7 @@ func (h *Handler) Transcribe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, providerWait)
 	text, err := h.speech.Transcribe(r.Context(), userID, clip)
 	switch {
 	case err == nil:
@@ -316,6 +323,7 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Send a model_id, a voice and some text", err)
 		return
 	}
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, providerWait)
 	audio, err := h.speech.PreviewVoice(r.Context(), userID, req.PersonalityVoice, req.Text)
 	switch {
 	case err == nil:

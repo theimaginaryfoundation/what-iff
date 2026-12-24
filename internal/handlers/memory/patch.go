@@ -157,7 +157,7 @@ func (h *Handler) PatchMemory(w http.ResponseWriter, r *http.Request) {
 	// Only a content patch can invalidate the embedding (UpdateMemory drops it
 	// when the content actually changes); embedMemories re-embeds only then.
 	if patch.Content != nil {
-		h.embedMemories(r.Context(), userID, []uuid.UUID{updated.ID})
+		h.embedMemories(r.Context(), w, userID, []uuid.UUID{updated.ID})
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, updated)

@@ -25,7 +25,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 | Symbol | Notes |
 |--------|--------|
-| `Server` | `ListenAndServe`, `Shutdown`, router access if needed. |
+| `Server` | `Start` (nil on a clean stop, before running requests have finished) and `Shutdown` (waits for them, then marks interrupted turns failed). |
 | `NewServer` | Single composition root for the API process. |
 | `Config` / `NewConfig` | Environment wiring for containerized/local deployment. |
 
@@ -66,6 +66,10 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
   A pass at startup alone would miss the jobs that restart cut off, which were written moments before.
 - **Scheduler:** `EnableAgentJobsScheduler`, `AgentJobsSchedulerDistributed`, advisory lock key and retry tuning — only one leader should run scheduled jobs in multi-instance deployments.
 - **Route ordering:** Comments in `server.go` document mux precedence (specific paths before `/{id}` patterns).
+- **Request timeouts:** `ReadTimeout` and `WriteTimeout` (15 s each) run from the request's headers and cover the whole body and the handler's work.
+  Routes with large bodies or slow calls extend them through `handlerutils` (`AllowSlowUpload`, `AllowSlowDownload`, `RefreshResponseWriteDeadline`).
+  That needs every `ResponseWriter` wrapper to have an `Unwrap` method, as `statusRecorder` does.
+  Share links are open to anyone, so they keep these limits.
 - **HTTP metrics:** `otelmux` uses a **noop** `MeterProvider` so it does not emit semconv HTTP histograms (body size ×2 + duration); `metricsMiddleware` alone records `http_server_request_duration` with **`http.route`** = mux path template (normalized) or path regexp, else **`unmatched`** — never the raw URL path (avoids ID-shaped cardinality); **`http.status_class`** is `1xx`–`5xx` or `other`.
 
 ## Testing
@@ -73,6 +77,8 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - `config_test.go` — configuration parsing behavior, including explicit-ENV/`LLM_BACKEND` gating cases.
 - `interrupted_jobs_test.go` — each listed job type is checked with its bound, Advanced drafts are saved first, and the passes repeat until the server stops.
 - `server_test.go` — the request metric's route template and status class (`telemetry.HTTPStatusClass`), route normalization / `metricHTTPRoute`.
+- `deadlines_test.go` — a handler behind the real middleware can extend its request's deadlines.
+- `lifecycle_test.go` — a shutdown lets running requests finish and is not an error; a listener that can't open is.
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
 - `plugin_attachments_test.go` — the ingester end to end over fakes: size limit, chat lookup, save, unsupported type, provider and object-store failures.
 - `account_key_routes_test.go` — the key routes follow the resolver's `AccountsSupplyKeys()`, including through a wrapping resolver.

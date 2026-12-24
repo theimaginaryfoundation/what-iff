@@ -130,6 +130,10 @@ func (p *Provisioner) Remove(ctx context.Context, userID uuid.UUID, name string)
 // When it already is, Ensure writes nothing and does not call the provider, so
 // a caller can run it before every use.
 //
+// When something changed, Ensure waits for the provider's model listing, for up
+// to listTimeout. That is longer than the server gives a response, so a request
+// handler extends its deadline first (handlerutils.RefreshResponseWriteDeadline).
+//
 // Errors: *SpecError for a request to fix; ErrBuiltinNotAllowed,
 // ErrAddressNotAllowed, ErrBuiltinExists or ErrPresetChanged for a connection
 // this account can't have as asked; *ConnectError when the provider's listing

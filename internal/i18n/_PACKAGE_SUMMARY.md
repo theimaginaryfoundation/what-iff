@@ -25,6 +25,7 @@
 ## Testing
 
 - `bundle_test.go` — lookup behavior.
+- `callers_test.go` — every message id written in the code has an entry in the bundles.
 
 ## Related documentation
 

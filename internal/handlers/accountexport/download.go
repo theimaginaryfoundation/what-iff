@@ -197,6 +197,7 @@ func (h *Handler) serveLocalExport(w http.ResponseWriter, r *http.Request, fileP
 		return
 	}
 	handlerutils.SetAttachmentHeaders(w, name, "application/zip")
+	handlerutils.AllowSlowDownload(w, h.logger, fi.Size())
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 

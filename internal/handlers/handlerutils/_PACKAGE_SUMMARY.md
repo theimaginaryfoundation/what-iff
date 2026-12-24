@@ -26,6 +26,9 @@
   The last takes a code as its fourth argument: either a specific code from the models taxonomy, or `CodeNotSet` where none has been assigned yet, in which case the helper fills in the generic code for the status.
   A blank or whitespace-only code is treated as `CodeNotSet`.
 
+- **`deadlines.go`:** More time for a request than the server's timeouts give, for handlers that move large files or wait on another service.
+  `AllowSlowUpload` and `AllowSlowDownload` size the time to the route's limit or the file, at about 1 Mbps (at most an hour); `RefreshResponseWriteDeadline` gives the response a fixed time.
+
 ## Dependencies
 
 - **Inbound:** `internal/handlers/chat`, `internal/handlers/personality`, and other upload paths.
@@ -48,6 +51,8 @@
 - **The `err` argument to the error helpers is logged, never serialized.**
   It routinely carries driver and constraint text; the response body says only what the handler chose to say via `message`.
   Anything a client should see goes in `message` or `details` deliberately.
+- **Extend a deadline before the slow part, and after the caller is authorized.**
+  One that has passed cannot be moved, and only an authorized caller should be able to hold a connection for longer.
 - **Pass `CodeNotSet`, never the generic constant that matches the status.**
   Writing `models.ErrCodeNotFound` next to `http.StatusNotFound` duplicates information already in the call, and the two then drift apart the first time someone changes the status and forgets the code.
   `CodeNotSet` keeps one source of truth.
@@ -68,6 +73,7 @@
 - `fileattachment_ingest_test.go` — `ProcessUpload` without HTTP (type, size, normalization including WebP to PNG, provider failure) and `StoreAttachment` and `StoreChatAttachment` (key routing, thumbnail, rollback, cleanup).
 - `fileattachment_failures_test.go` — the failure paths: unparseable/partial multipart, unreadable source, undecodable image, an unsaved S3 key, and what `TriggerAsyncFileChunking` does with files it will not chunk.
 - `fileattachment_metrics_test.go` — upload size/kind, the normalize stage, that each upload is counted exactly once, and provider-file cleanup for abandoned uploads.
+- `deadlines_test.go` — the time given per size, a slow upload accepted by a server with short timeouts, and "too large" said only of a file that is.
 - `httpresponse_test.go` — that raw errors never reach the body, and that every error response carries a code (including unmapped statuses).
 
 ## Related documentation

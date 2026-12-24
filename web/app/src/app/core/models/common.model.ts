@@ -55,6 +55,7 @@ export type SpecificErrorCode =
   | 'provider_key_rejected'
   | 'provider_incompatible'
   | 'provider_unavailable'
+  | 'provider_address_not_public'
   | 'custom_address_not_allowed'
   | 'provider_connection_exists'
   | 'buzz_terms_required'

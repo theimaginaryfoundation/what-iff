@@ -59,6 +59,7 @@ func (h *Handler) ReplaceFileAttachmentContent(w http.ResponseWriter, r *http.Re
 		}
 	}
 
+	handlerutils.AllowSlowUpload(w, h.logger, handlerutils.MaxUploadBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, handlerutils.MaxUploadBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {

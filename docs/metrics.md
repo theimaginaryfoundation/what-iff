@@ -13,7 +13,7 @@ Set `OTEL_METRICS_EXPORTER`:
 
 | Value | What happens |
 |---|---|
-| `otlp` | Pushes to `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC) every `OTEL_METRIC_EXPORT_INTERVAL` ms. The default when an endpoint is set. Deployed environments use this, through the ADOT collector, into Managed Prometheus. |
+| `otlp` | Pushes to `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC; `host:port`, or a URL, with `https://` for TLS) every `OTEL_METRIC_EXPORT_INTERVAL` ms. The default when an endpoint is set. Deployed environments use this, through the ADOT collector, into Managed Prometheus. |
 | `prometheus` | Serves `http://localhost:9464/metrics` (`OTEL_EXPORTER_PROMETHEUS_HOST`/`_PORT`). Handy for local work: `curl localhost:9464/metrics \| grep whatiff_`. |
 | `console` | Writes each export to stderr as JSON. |
 | `none` | The default with no endpoint. Instrumentation records to a no-op provider. |

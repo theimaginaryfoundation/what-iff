@@ -68,6 +68,7 @@ func (h *Handler) PutFilePreview(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "sources must be id:version pairs separated by commas", err)
 		return
 	}
+	handlerutils.AllowSlowUpload(w, h.logger, maxPreviewBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxPreviewBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -168,6 +169,7 @@ func (h *Handler) GetFilePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	handlerutils.AllowSlowDownload(w, h.logger, int64(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

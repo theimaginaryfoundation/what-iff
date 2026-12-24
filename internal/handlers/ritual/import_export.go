@@ -57,6 +57,7 @@ func (h *Handler) ImportRitual(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	handlerutils.AllowSlowUpload(w, h.logger, maxImportBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
 	if err := r.ParseMultipartForm(multipartMemory); err != nil {
 		var maxErr *http.MaxBytesError

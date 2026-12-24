@@ -2,9 +2,11 @@ package memory
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"github.com/google/uuid"
@@ -47,7 +49,9 @@ func (h *Handler) embeddingAvailable() bool {
 // edits: a new memory has none, and UpdateMemory drops the embedding in the
 // same transaction when (and only when) content changes. A patch that leaves
 // content unchanged keeps its embedding, so nothing is re-embedded.
-func (h *Handler) embedMemories(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) {
+//
+// The request waits for it, so it extends w's deadline to outlast the embedding call.
+func (h *Handler) embedMemories(ctx context.Context, w http.ResponseWriter, userID uuid.UUID, ids []uuid.UUID) {
 	if len(ids) == 0 {
 		return
 	}
@@ -60,6 +64,7 @@ func (h *Handler) embedMemories(ctx context.Context, userID uuid.UUID, ids []uui
 
 	// The save has committed; finish the embedding even if the client
 	// disconnects, but don't let it run unbounded.
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, memoryEmbedTimeout+10*time.Second)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), memoryEmbedTimeout)
 	defer cancel()
 

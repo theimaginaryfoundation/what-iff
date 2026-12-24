@@ -55,6 +55,7 @@ func (h *Handler) ImportChats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	handlerutils.AllowSlowUpload(w, h.logger, maxChatImportBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxChatImportBytes)
 	if err := r.ParseMultipartForm(multipartMemory); err != nil {
 		var maxErr *http.MaxBytesError

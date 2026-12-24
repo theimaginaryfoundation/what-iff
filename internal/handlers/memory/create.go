@@ -130,7 +130,7 @@ func (h *Handler) CreateMemory(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, msg, err)
 		return
 	}
-	h.embedMemories(r.Context(), userID, []uuid.UUID{mem.ID})
+	h.embedMemories(r.Context(), w, userID, []uuid.UUID{mem.ID})
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, mem)
 }
@@ -168,7 +168,7 @@ func (h *Handler) CreateMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, msg, err)
 		return
 	}
-	h.embedMemories(r.Context(), userID, memoryIDs(memories))
+	h.embedMemories(r.Context(), w, userID, memoryIDs(memories))
 
 	failed := make([]batchCreateFailure, 0, len(skipped))
 	for _, f := range skipped {

@@ -656,9 +656,14 @@ func pluginEmbedder(openAIConfigured bool, httpClient *http.Client) func(context
 	}
 }
 
+// Start serves until the listener fails or Shutdown is called. It returns nil for a Shutdown, and
+// does so before the requests still in flight have finished: wait for Shutdown to return.
 func (s *Server) Start() error {
 	s.logger.Info("Starting server", zap.String("address", s.server.Addr))
-	return s.server.ListenAndServe()
+	if err := s.server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
@@ -762,6 +767,9 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.ResponseController reach the connection, so a handler can change its deadlines.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *statusRecorder) Flush() {
 	flusher, ok := r.ResponseWriter.(http.Flusher)

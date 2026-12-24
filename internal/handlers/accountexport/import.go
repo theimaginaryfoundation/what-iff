@@ -87,6 +87,7 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	handlerutils.AllowSlowUpload(w, h.logger, maxImportBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
 	if err := r.ParseMultipartForm(importMultipartMemory); err != nil {
 		var maxErr *http.MaxBytesError

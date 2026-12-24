@@ -216,6 +216,7 @@ func (h *Handler) GetFileAttachmentContent(w http.ResponseWriter, r *http.Reques
 
 	handlerutils.SetAttachmentHeaders(w, filename, contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	handlerutils.AllowSlowDownload(w, h.logger, int64(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

@@ -63,7 +63,8 @@ type Telemetry struct {
 //     (writes each export to stderr), or none (default otherwise).
 //   - OTEL_METRIC_EXPORT_INTERVAL: export interval in milliseconds for otlp and console
 //     (default 5 minutes).
-//   - OTEL_EXPORTER_OTLP_ENDPOINT: OTLP gRPC endpoint; also enables trace export.
+//   - OTEL_EXPORTER_OTLP_ENDPOINT: OTLP gRPC endpoint, as host:port (plain text) or a URL
+//     (https:// for TLS); also enables trace export.
 //   - OTEL_SERVICE_NAME: service.name resource attribute (default chat-api).
 //
 // With no exporter, metrics are recorded to a no-op provider, so instrumentation costs nothing.
@@ -88,10 +89,7 @@ func Init(ctx context.Context, logger *zap.Logger) (*Telemetry, error) {
 	}
 
 	if endpoint != "" {
-		traceExp, err := otlptracegrpc.New(ctx,
-			otlptracegrpc.WithEndpoint(endpoint),
-			otlptracegrpc.WithInsecure(),
-		)
+		traceExp, err := otlptracegrpc.New(ctx, traceEndpointOptions(endpoint)...)
 		if err != nil {
 			return nil, err
 		}
@@ -117,6 +115,28 @@ func Init(ctx context.Context, logger *zap.Logger) (*Telemetry, error) {
 	SetGlobal(t.Metrics)
 	t.Tracer = otel.Tracer(AppName)
 	return t, nil
+}
+
+// isEndpointURL reports whether an OTLP endpoint is an http or https URL, the form the
+// OpenTelemetry standard gives the variable. The scheme says whether to use TLS. Anything else is
+// a gRPC target, such as host:port or dns:///host:port, and is always plain text.
+func isEndpointURL(endpoint string) bool {
+	scheme, _, ok := strings.Cut(endpoint, "://")
+	return ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))
+}
+
+func traceEndpointOptions(endpoint string) []otlptracegrpc.Option {
+	if isEndpointURL(endpoint) {
+		return []otlptracegrpc.Option{otlptracegrpc.WithEndpointURL(endpoint)}
+	}
+	return []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint), otlptracegrpc.WithInsecure()}
+}
+
+func metricEndpointOptions(endpoint string) []otlpmetricgrpc.Option {
+	if isEndpointURL(endpoint) {
+		return []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpointURL(endpoint)}
+	}
+	return []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(endpoint), otlpmetricgrpc.WithInsecure()}
 }
 
 func metricsExporterFromEnv(endpoint string) string {
@@ -173,7 +193,7 @@ func (t *Telemetry) newMetricReader(ctx context.Context, exporter, endpoint stri
 			t.Logger.Warn("OTEL_METRICS_EXPORTER=otlp but OTEL_EXPORTER_OTLP_ENDPOINT is empty; metrics disabled")
 			return nil, nil
 		}
-		exp, err := otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithEndpoint(endpoint), otlpmetricgrpc.WithInsecure())
+		exp, err := otlpmetricgrpc.New(ctx, metricEndpointOptions(endpoint)...)
 		if err != nil {
 			return nil, err
 		}
