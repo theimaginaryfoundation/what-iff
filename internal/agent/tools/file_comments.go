@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -525,10 +526,13 @@ func (t *FileCommentsTool) runOffice(ctx context.Context, chat *models.Chat, att
 	if err != nil {
 		return fileCommentsResult{}, err
 	}
-	for _, th := range threads {
-		if th.ID != threadID {
-			continue
-		}
+	// The formats take an id whatever its case, but an id written that way comes first.
+	at := slices.IndexFunc(threads, func(th officecomments.Thread) bool { return th.ID == threadID })
+	if at < 0 {
+		at = slices.IndexFunc(threads, func(th officecomments.Thread) bool { return strings.EqualFold(th.ID, threadID) })
+	}
+	if at >= 0 {
+		th := threads[at]
 		view := officeThreadView(th)
 		commentID := th.ID
 		if args.Action == "reply" && len(th.Comments) > 0 {

@@ -256,7 +256,7 @@ func (ff fakeFormat) Add(_ []byte, at officecomments.Anchor, c officecomments.Co
 }
 func (ff fakeFormat) Reply(_ []byte, id string, c officecomments.Comment) ([]byte, error) {
 	for i := range ff.f.threads {
-		if ff.f.threads[i].ID == id {
+		if strings.EqualFold(ff.f.threads[i].ID, id) { // as PowerPoint and Excel take an id
 			c.ID = "w9"
 			ff.f.threads[i].Comments = append(ff.f.threads[i].Comments, c)
 			return nil, nil
@@ -266,7 +266,7 @@ func (ff fakeFormat) Reply(_ []byte, id string, c officecomments.Comment) ([]byt
 }
 func (ff fakeFormat) Resolve(_ []byte, id string, resolved bool) ([]byte, error) {
 	for i := range ff.f.threads {
-		if ff.f.threads[i].ID == id {
+		if strings.EqualFold(ff.f.threads[i].ID, id) { // as PowerPoint and Excel take an id
 			ff.f.threads[i].Resolved = resolved
 			return nil, nil
 		}
@@ -311,5 +311,11 @@ func TestFileCommentsTool_OfficeFiles(t *testing.T) {
 	res = runComments(t, tool, chat, map[string]any{"action": "resolve", "file": "brief.docx", "thread_id": "w1", "resolved": true})
 	require.Empty(t, res.Error)
 	require.True(t, office.threads[0].Resolved)
+
+	// An id in another case is the same thread, so a saved reply is reported as saved.
+	res = runComments(t, tool, chat, map[string]any{"action": "reply", "file": "brief.docx", "thread_id": "W1", "text": "Done."})
+	require.Empty(t, res.Error)
+	require.Equal(t, "w1", res.CommentRef.ThreadID)
+	require.Len(t, office.threads[0].Comments, 3)
 	_ = doc
 }
