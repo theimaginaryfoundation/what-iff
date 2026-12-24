@@ -274,6 +274,7 @@ A write that links a row to an id from a request checks first that the id is the
   A new User-scoped memory is pinned to the active personality when that personality has `auto_pin_memories` on.
   Chat-scoped memories, no active personality (rehydration passes the thread's personality, read with `GetChatPersonalityID`, so imported-thread memories follow the same rule), auto-pin off, or a failed personality lookup leave it unpinned.
   An explicit `PinnedPersonalityID` on `CreateMemory` wins; folds and links never repin existing memories, and toggling the setting never repins old ones.
+- **Memory links (`memory_merge.go`):** `PersistMemoryLinkGroup` relates only members that are still active when it writes; when fewer than two are left it saves a new one as an ordinary memory and records no event.
 - **Memory folds (`memory_merge.go`):** a `fold_live` into an existing survivor adopts the merger's canonical content and re-embeds the survivor in the same transaction, using the embedding the caller passes to `PersistMemoryMergeGroup` (the datastore never calls the embedding API).
   The survivor row is locked for the transaction (`lockRowsForUpdate`: `FOR UPDATE` on Postgres only, since SQLite rejects it) so a concurrent edit or star is not overwritten.
   A survivor that had no embedding gets one keyed by its memory ID with an on-conflict upsert, so a racing writer cannot leave two rows.
