@@ -101,6 +101,10 @@ func InviteURL(applicationID string) string {
 // REST is the discordgo-backed Discord. Sessions are cached per token so each
 // bot keeps its own rate-limit buckets.
 type REST struct {
+	// Client, when set, carries the requests in place of discordgo's own (tests, whose Discord is
+	// on loopback). Set it before the first call.
+	Client *http.Client
+
 	mu       sync.Mutex
 	sessions map[string]*discordgo.Session
 }
@@ -121,6 +125,9 @@ func (r *REST) session(token string) (*discordgo.Session, error) {
 	// Do not let one bot's 429 stall a request indefinitely; the caller retries.
 	s.ShouldRetryOnRateLimit = true
 	s.MaxRestRetries = 2
+	if r.Client != nil {
+		s.Client = r.Client
+	}
 	r.sessions[token] = s
 	return s, nil
 }

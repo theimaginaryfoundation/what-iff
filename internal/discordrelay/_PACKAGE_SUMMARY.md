@@ -58,7 +58,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 ## Key types and entry points
 
 - `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`; with `Background` and `Listening`), `ListenTiming`, `InboundMessage` (with `DirectMessage` and `BotNames`), `DeletedMessages`, `Triggered`, `NamedBy`, `TriggerListen`, `Allowed`, `PromptText`, `SplitForDiscord`.
-- `Discord` and `REST` (`NewREST`), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
+- `Discord` and `REST` (`NewREST`; `Client` sends its requests through another HTTP client, for tests), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
 - `RegisterRelayThreadDisabledTool` (forwarding), `TurnSource`, `ThreadDeletedError`.
 - Subpackage `gateway`: the Gateway connections (see its summary).
 
