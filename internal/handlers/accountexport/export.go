@@ -299,6 +299,9 @@ func (h *Handler) failExport(ctx context.Context, userID, jobID uuid.UUID, msg s
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 	}
+	// A failed export doesn't hold the cooldown (HasRecentJobOfType skips failed jobs too), so the
+	// user can retry right away.
+	h.limiter.forget(userID)
 	h.setProgress(ctx, userID, jobID, models.AccountExportProgress{Phase: models.AccountExportPhaseFailed, Message: msg})
 	if _, err := h.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusFailed, msg); err != nil {
 		h.logger.Warn("account export: mark failed failed", zap.String("job_id", jobID.String()), zap.Error(err))

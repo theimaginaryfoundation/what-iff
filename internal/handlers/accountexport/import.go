@@ -79,6 +79,13 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, handlerutils.CodeNotSet, "An import was requested recently; please wait before requesting another.", nil)
 		return
 	}
+	// The cooldown is for imports, so give it back when this request never starts one.
+	started := false
+	defer func() {
+		if !started {
+			h.importLimiter.forget(userID)
+		}
+	}()
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
 	if err := r.ParseMultipartForm(importMultipartMemory); err != nil {
@@ -158,7 +165,7 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handedOff = true
+	handedOff, started = true, true
 	go h.runAccountImport(userID, job.ID, tmpPath, selection)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
 }
@@ -192,6 +199,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	metrics := telemetry.Global()
 	var finishJob func(outcome string)
 	outcome := telemetry.JobOutcomeFailed
+	// restored is set once the import begins restoring; failAccountImport reads nil as "never began".
+	var restored *models.AccountImportResult
 	defer func() {
 		if finishJob != nil {
 			finishJob(outcome)
@@ -202,7 +211,7 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 			outcome = telemetry.JobOutcomePanic
 			h.logger.Error("account import: panic in background job",
 				zap.String("job_id", jobID.String()), zap.Any("panic", v), zap.ByteString("stack", debug.Stack()))
-			h.failAccountImport(context.Background(), userID, jobID, "Import failed unexpectedly", nil)
+			h.failAccountImport(context.Background(), userID, jobID, "Import failed unexpectedly", restored)
 		}
 	}()
 
@@ -278,6 +287,7 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	doneValidate(nil)
 
 	result := models.AccountImportResult{}
+	restored = &result
 	h.writeAccountImportProgress(ctx, userID, jobID, models.AccountImportProgress{Phase: "importing", Message: "Importing personalities."})
 
 	// Personalities must precede conversations and memories: account exports carry source
@@ -579,14 +589,19 @@ func (h *Handler) writeAccountImportProgress(ctx context.Context, userID, jobID 
 	}
 }
 
+// failAccountImport marks the import failed. result is what it restored, or nil when it never began
+// to: that import did none of the work the cooldown spaces out, so the user may try again at once
+// (HasRecentAccountImport reads the job the same way on other API tasks).
 func (h *Handler) failAccountImport(ctx context.Context, userID, jobID uuid.UUID, message string, result *models.AccountImportResult) {
 	if ctx.Err() != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 	}
-	progress := models.AccountImportProgress{Phase: "failed", Message: message, Result: result}
-	if result != nil {
+	progress := models.AccountImportProgress{Phase: models.AccountImportPhaseFailed, Message: message, Result: result}
+	if result == nil {
+		h.importLimiter.forget(userID)
+	} else {
 		progress.Counts = accountImportCounts(*result)
 		progress.Conversations = result.Conversations
 		progress.Memories = result.Memories

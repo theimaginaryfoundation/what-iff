@@ -1,12 +1,16 @@
 package accountexport
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +26,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/migrate"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
+	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -187,4 +192,83 @@ func TestAccountExport_ShutdownEndsTheWaitForASlot(t *testing.T) {
 	shutdown()
 	require.Equal(t, models.JobStatusFailed, s.finished(rec).Status)
 	require.Len(t, s.h.exports, cap(s.h.exports), "the busy slots are untouched")
+}
+
+// importRequest is an upload of archive as the multipart form the import route takes.
+func importRequest(t *testing.T, archive []byte) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", "export.zip")
+	require.NoError(t, err)
+	_, err = file.Write(archive)
+	require.NoError(t, err)
+	require.NoError(t, form.Close())
+	req := httptest.NewRequest(http.MethodPost, "/account/import", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	return req
+}
+
+// exportArchive is the smallest archive the import accepts.
+func exportArchive(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	require.NoError(t, exporter.WriteManifest(exporter.NewZipTree(zw), exporter.Manifest{}))
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// The import cooldown spaces out the work of restoring an account. A request that never got that
+// far, because the upload was unusable, does not hold it.
+func TestImportAccount_CooldownStartsWithTheImport(t *testing.T) {
+	s := newJobServer(t, &captureSender{}, nil)
+
+	notAForm := httptest.NewRequest(http.MethodPost, "/account/import", strings.NewReader("nonsense"))
+	require.Equal(t, http.StatusBadRequest, s.post(s.h.ImportAccount, notAForm).Code)
+	require.Equal(t, http.StatusBadRequest, s.post(s.h.ImportAccount, importRequest(t, nil)).Code, "an empty file")
+	wrongFile := s.finished(s.post(s.h.ImportAccount, importRequest(t, []byte("not a zip"))))
+	require.Equal(t, models.JobStatusFailed, wrongFile.Status)
+
+	require.Equal(t, models.JobStatusComplete, s.finished(s.post(s.h.ImportAccount, importRequest(t, exportArchive(t)))).Status)
+	require.Equal(t, http.StatusTooManyRequests, s.post(s.h.ImportAccount, importRequest(t, exportArchive(t))).Code)
+}
+
+// An import that failed after it began has done its expensive work, so it keeps the cooldown, on
+// this API task and on others, which only see the job.
+func TestImportAccount_FailureAfterItBeganKeepsTheCooldown(t *testing.T) {
+	ctx := context.Background()
+	s := newJobServer(t, &captureSender{}, nil)
+	require.True(t, s.h.importLimiter.allow(s.userID))
+	job, err := s.h.ds.CreateJob(ctx, s.userID, models.Job{
+		JobType: models.JobTypeAccountImport, Reference: s.userID.String(), Status: models.JobStatusProcessing,
+	})
+	require.NoError(t, err)
+	s.h.failAccountImport(ctx, s.userID, job.ID, "Import was interrupted", &models.AccountImportResult{})
+
+	require.Equal(t, http.StatusTooManyRequests, s.post(s.h.ImportAccount, importRequest(t, exportArchive(t))).Code)
+	s.h.importLimiter = newCooldownLimiter(importCooldown) // another task's limiter
+	require.Equal(t, http.StatusTooManyRequests, s.post(s.h.ImportAccount, importRequest(t, exportArchive(t))).Code)
+}
+
+func TestAccountExport_FailedExportCanBeRetried(t *testing.T) {
+	sender := &captureSender{err: errors.New("mail server down")}
+	s := newJobServer(t, sender, nil)
+	require.Equal(t, models.JobStatusFailed, s.finished(s.requestExport()).Status)
+
+	sender.mu.Lock()
+	sender.err = nil
+	sender.mu.Unlock()
+	require.Equal(t, models.JobStatusComplete, s.finished(s.requestExport()).Status)
+	require.Equal(t, http.StatusTooManyRequests, s.requestExport().Code, "a completed export holds the cooldown")
+}
+
+// A request whose job could not be created started nothing, so the next one is let through.
+func TestExports_JobThatWasNotCreatedCanBeRetried(t *testing.T) {
+	s := newJobServer(t, &captureSender{}, nil)
+	s.userID = uuid.New() // no such account, so its job cannot be created
+	require.Equal(t, http.StatusInternalServerError, s.requestExport().Code)
+	require.True(t, s.h.limiter.allow(s.userID))
+	require.Equal(t, http.StatusInternalServerError, s.post(s.h.EnqueueFilesExport, httptest.NewRequest(http.MethodPost, "/account/files-export", nil)).Code)
+	require.True(t, s.h.files.limiter.allow(s.userID))
 }

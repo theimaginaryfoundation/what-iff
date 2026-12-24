@@ -208,7 +208,7 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
 		return
 	}
-	recent, err := h.ds.HasRecentAccountExport(r.Context(), userID, time.Now().Add(-exportCooldown))
+	recent, err := h.ds.HasRecentJobOfType(r.Context(), userID, models.JobTypeAccountExport, time.Now().Add(-exportCooldown))
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to check recent export requests", err)
 		return
@@ -230,6 +230,7 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 		Progress:  string(progress),
 	})
 	if err != nil {
+		h.limiter.forget(userID) // nothing was started
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to start export", err)
 		return
 	}
@@ -298,7 +299,7 @@ func isJobNotFound(err error) bool {
 	return errors.Is(err, datastore.ErrJobNotFound) || ent.IsNotFound(err)
 }
 
-// cooldownLimiter enforces a per-user minimum interval between export requests.
+// cooldownLimiter enforces a per-user minimum interval between export or import requests.
 type cooldownLimiter struct {
 	mu     sync.Mutex
 	last   map[uuid.UUID]time.Time

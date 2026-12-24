@@ -85,7 +85,7 @@ func TestRunAccountImportTimesOutWaitingForSlot(t *testing.T) {
 	ds, err := datastore.NewDatastore(client, db, zap.NewNop(), "12345678901234567890123456789012", nil)
 	require.NoError(t, err)
 
-	h := &Handler{ds: ds, logger: zap.NewNop(), imports: make(chan struct{}, 1), importTimeout: 30 * time.Millisecond}
+	h := &Handler{ds: ds, logger: zap.NewNop(), imports: make(chan struct{}, 1), importLimiter: newCooldownLimiter(importCooldown), importTimeout: 30 * time.Millisecond}
 	h.imports <- struct{}{} // another import holds the only slot and never finishes
 
 	done := make(chan struct{})
@@ -119,7 +119,7 @@ func TestRunAccountImportStopsWhenServerShutsDown(t *testing.T) {
 
 	lifecycle, shutdown := context.WithCancel(context.Background())
 	// A long timeout, so only the shutdown can end the wait.
-	h := &Handler{ds: ds, logger: zap.NewNop(), imports: make(chan struct{}, 1), importTimeout: time.Hour, lifecycleCtx: lifecycle}
+	h := &Handler{ds: ds, logger: zap.NewNop(), imports: make(chan struct{}, 1), importLimiter: newCooldownLimiter(importCooldown), importTimeout: time.Hour, lifecycleCtx: lifecycle}
 	h.imports <- struct{}{}
 
 	done := make(chan struct{})

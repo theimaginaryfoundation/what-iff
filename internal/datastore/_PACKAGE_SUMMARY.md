@@ -264,7 +264,7 @@ A write that links a row to an id from a request checks first that the id is the
   JSONL sections are loaded one at a time under the admin upload cap; broader/non-internal use should switch this to streaming batch processing.
   **Audit:** one `account_backup` / `import` row summarizes all sections (including memory counts); the inner memory ZIP import does **not** also write `memory_pack` rows (avoids duplicate audit entries).
 - **Files export:** `ForEachExportFile` pages the user's file rows by id (a primary-key keyset), one row per stored object (`excludeReferenceCopies`), without `file_content` or message text, with `Source` and `ChatID` filled.
-  `HasActiveJobOfType` and `HasRecentJobOfType` back its one-at-a-time and cooldown checks.
+  `HasActiveJobOfType` and `HasRecentJobOfType` back its one-at-a-time and cooldown checks; the account export's cooldown uses the latter too.
 - **User account export:** `ForEachExportConversation` hands chats to a callback one at a time, paging chats by the ordered `(created_at, id)` cursor and each chat's messages by `(sent_at, id)`, rather than `OFFSET`, so very long conversations preserve stable ordering without progressively slower page scans.
   Only one page of chat rows and one conversation's messages are in memory at once; `ExportConversationInputs` collects the same walk into a slice.
 - **Batched embedding imports:** imported embeddings use the deterministic memory UUID as their primary key and conflict on that primary key.

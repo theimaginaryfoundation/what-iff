@@ -9968,7 +9968,7 @@ export interface paths {
          *     access to the app account alone cannot exfiltrate the full account, since the download also
          *     requires access to the user's mailbox.
          *
-         *     Rate limited to one export per user per 10 minutes.
+         *     Rate limited to one export per user per 10 minutes. A failed export can be retried at once.
          */
         post: {
             parameters: {
@@ -10262,6 +10262,9 @@ export interface paths {
          *
          *     An optional `selection` field narrows what is restored (a partial import). When omitted, the
          *     whole export is imported (backward-compatible).
+         *
+         *     Rate limited to one import per user per 10 minutes. An upload that is refused before anything
+         *     is restored (not an export ZIP, an unsupported version) can be retried at once.
          */
         post: {
             parameters: {

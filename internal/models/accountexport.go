@@ -48,7 +48,11 @@ type AccountImportResult struct {
 	Warnings      []string            `json:"warnings,omitempty"`
 }
 
+// AccountImportPhaseFailed is the phase of an account import that ended in failure.
+const AccountImportPhaseFailed = "failed"
+
 // AccountImportProgress is persisted on an account_import Job while the staged archive is restored.
+// A failed import without a Result never began restoring: it was refused, or gave up waiting its turn.
 type AccountImportProgress struct {
 	Phase         string               `json:"phase"`
 	Message       string               `json:"message,omitempty"`

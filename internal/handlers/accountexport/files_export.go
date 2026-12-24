@@ -174,6 +174,7 @@ func (h *Handler) EnqueueFilesExport(w http.ResponseWriter, r *http.Request) {
 		Progress:  string(progress),
 	})
 	if err != nil {
+		fe.limiter.forget(userID) // nothing was started
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to start files export", err)
 		return
 	}
