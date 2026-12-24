@@ -288,7 +288,7 @@ func (a *Agent) handOverBrowser(ctx context.Context, chatCtx *chatContext, sessi
 	}
 	waitCtx, handedBack := context.WithCancelCause(ctx)
 	defer handedBack(nil)
-	go a.watchHandOver(waitCtx, chatCtx, handedBack)
+	go a.watchHandOver(waitCtx, chatCtx, browserControlPoll, handedBack)
 
 	out, err := a.awaitPrompt(waitCtx, chatCtx, models.AgentPromptSourceAgent, toolUseIDFrom(ctx), models.AgentPromptPayload{
 		Kind:  models.AgentPromptKindQuestions,
@@ -328,8 +328,8 @@ func (a *Agent) handOverBrowser(ctx context.Context, chatCtx *chatContext, sessi
 }
 
 // watchHandOver calls handedBack when the person gives the browser back, or closes it.
-func (a *Agent) watchHandOver(ctx context.Context, chatCtx *chatContext, handedBack context.CancelCauseFunc) {
-	tick := time.NewTicker(browserControlPoll)
+func (a *Agent) watchHandOver(ctx context.Context, chatCtx *chatContext, every time.Duration, handedBack context.CancelCauseFunc) {
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
 		select {
