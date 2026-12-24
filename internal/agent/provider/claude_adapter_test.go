@@ -76,6 +76,41 @@ func TestClaudeFunctionToolStripsUnsupportedNumericBounds(t *testing.T) {
 	require.False(t, hasMaximum, "maximum must be stripped for Claude")
 }
 
+// A connector's tool may name its parameters after schema keywords. Only the keywords go.
+func TestFunctionToolsKeepParametersNamedLikeKeywords(t *testing.T) {
+	number := func() map[string]interface{} {
+		return map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 9, "default": 3}
+	}
+	props := map[string]interface{}{
+		"minimum": number(),
+		"default": number(),
+		"filter": map[string]interface{}{
+			"type":       "object",
+			"default":    map[string]interface{}{},
+			"properties": map[string]interface{}{"maxItems": number(), "properties": number()},
+			"$defs":      map[string]interface{}{"maximum": number()},
+		},
+	}
+	want := `{
+		"minimum": {"type": "integer"},
+		"default": {"type": "integer"},
+		"filter": {
+			"type": "object",
+			"properties": {"maxItems": {"type": "integer"}, "properties": {"type": "integer"}},
+			"$defs": {"maximum": {"type": "integer"}}
+		}
+	}`
+	required := []string{"default"}
+
+	claude, err := json.Marshal(ClaudeFunctionTool("t", "d", props, required, false).OfTool.InputSchema.Properties)
+	require.NoError(t, err)
+	require.JSONEq(t, want, string(claude))
+
+	chat, err := json.Marshal(OpenAIChatCompletionFunctionTool("t", "d", props, required).OfFunction.Function.Parameters["properties"])
+	require.NoError(t, err)
+	require.JSONEq(t, want, string(chat))
+}
+
 func TestClaudeFunctionToolNormalizesNilRequired(t *testing.T) {
 	tp := ClaudeFunctionTool("get_me", "Get current user", map[string]interface{}{
 		"type": map[string]interface{}{"type": "string"},
