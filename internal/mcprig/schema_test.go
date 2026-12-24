@@ -57,6 +57,40 @@ func TestRefusedArgumentsLetTheModelTryAgain(t *testing.T) {
 	assert.Equal(t, "found bugs", tn.shown(2).Text)
 }
 
+// Servers generated from typed code share definitions through $ref. A vendor refuses the whole
+// request when a tool's schema points at a definition that was left behind.
+func TestSchemaWithSharedDefinitions(t *testing.T) {
+	t.Parallel()
+	for _, v := range vendors {
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, v)
+			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "assign", InputSchema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"owner": map[string]any{"$ref": "#/$defs/Person"}},
+				"required":   []string{"owner"},
+				"$defs": map[string]any{
+					"Person": map[string]any{"type": "object", "required": []string{"name"}, "properties": map[string]any{
+						"name":    text("Name"),
+						"manager": map[string]any{"$ref": "#/$defs/Person"},
+					}},
+				},
+			}})
+			tracker := r.connect(srv, nil)
+
+			tn := r.say("assign it", tracker.loads("assign"),
+				calls(tracker.tool("assign"), map[string]any{"owner": map[string]any{"name": "Ada"}}),
+				says("Assigned."))
+
+			offered, ok := tn.rounds[1].tool(tracker.tool("assign"))
+			require.True(t, ok)
+			owner := object(object(offered.Schema["properties"])["owner"])
+			assert.Contains(t, object(owner["properties"]), "name", "the model sees what an owner is made of")
+			assert.Len(t, srv.Calls("assign"), 1)
+		})
+	}
+}
+
 // MCP allows longer tool names than some model APIs, and names that differ only in letters the
 // model APIs do not take. One such tool must not fail every message in the chat.
 func TestToolNamesTheModelAPIsDoNotTake(t *testing.T) {
