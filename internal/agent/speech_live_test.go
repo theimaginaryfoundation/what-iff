@@ -2,14 +2,18 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -350,4 +354,51 @@ func TestSweepSpeech_DeletesATurnTrackNeverTiedToAReply(t *testing.T) {
 	f.a.sweepSpeechOnce(tr.ctx)
 	_, err = f.a.ds.GetSpeechTrack(tr.ctx, f.alice, trackID)
 	require.Error(t, err)
+}
+
+// fullDisk is a file store that takes nothing.
+type fullDisk struct{ *memFiles }
+
+func (fullDisk) UploadFile(context.Context, string, []byte, string) error {
+	return errors.New("no space left on device")
+}
+
+// unreadableMeter cannot decide a check.
+type unreadableMeter struct{ metering.NoopMeter }
+
+func (unreadableMeter) Check(context.Context, uuid.UUID, string, string) metering.Decision {
+	return metering.Decision{Err: errors.New("connection refused")}
+}
+
+// The person hears nothing more and sees only that the track failed, so the log has to say why.
+func TestLiveSpeech_LogsWhyATrackFailed(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		breakIt    func(f *speechFixture)
+		code, want string
+	}{
+		"the meter can't be read": {func(f *speechFixture) { f.a.meter = unreadableMeter{} }, "internal_error", "connection refused"},
+		"the audio can't be kept": {func(f *speechFixture) { f.a.fileStore = fullDisk{f.files} }, "storage_error", "no space left on device"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSpeechFixture(t, "unused", 0)
+			f.autoplayOn(t)
+			core, logs := observer.New(zap.WarnLevel)
+			f.a.logger = zap.New(core)
+			tt.breakIt(f)
+			tr := f.startTurn(t)
+			track, _, err := f.a.ClaimSpeech(tr.ctx, f.alice, *tr.job.SpeechTrackID)
+			require.NoError(t, err)
+			tr.write(longRound(12))
+			done := f.waitTrack(t, track.ID)
+			require.Equal(t, models.SpeechTrackFailed, done.Status)
+			require.Equal(t, tt.code, done.ErrorCode)
+
+			warned := logs.FilterField(zap.String("track_id", track.ID.String())).All()
+			require.NotEmpty(t, warned)
+			require.Contains(t, warned[0].ContextMap()["error"], tt.want)
+			tr.finish(t)
+		})
+	}
 }

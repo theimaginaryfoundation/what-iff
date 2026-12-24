@@ -12,6 +12,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -364,8 +365,12 @@ func (s *liveSegmenter) finish(ctx context.Context, msg *models.ChatMessage) (mo
 // say synthesises one piece as the next segment.
 func (s *liveSegmenter) say(ctx context.Context, piece string) (models.SpeechTrackStatus, string, bool) {
 	a, l := s.l.a, s.l
+	warn := func(msg string, err error) {
+		a.logger.Warn(msg, zap.String("track_id", l.trackID.String()), zap.Int("seq", s.seq), zap.Error(err))
+	}
 	decision, allowed, err := a.checkSpeechQuota(ctx, l.userID)
 	if err != nil {
+		warn("couldn't check the quota for live speech", err)
 		return models.SpeechTrackFailed, "internal_error", true
 	}
 	if !allowed {
@@ -376,16 +381,21 @@ func (s *liveSegmenter) say(ctx context.Context, piece string) (models.SpeechTra
 		if ctx.Err() != nil {
 			return models.SpeechTrackFailed, speechInterrupted, true
 		}
-		a.logger.Warn("live speech synthesis failed", zap.String("track_id", l.trackID.String()), zap.Error(err))
+		warn("live speech synthesis failed", err)
 		return models.SpeechTrackFailed, speechFailureCode(err), true
 	}
 	key := speechSegmentKey(l.userID, l.trackID, s.seq, audio.Format, uuid.New())
 	if err := a.fileStore.UploadFile(ctx, key, audio.Data, audio.Format.MIMEType()); err != nil {
+		warn("couldn't store live speech", err)
 		return models.SpeechTrackFailed, "storage_error", true
 	}
 	seg := models.SpeechSegment{Seq: s.seq, Text: piece, FileKey: key, Format: audio.Format, DurationMS: audioDurationMS(audio), SizeBytes: len(audio.Data)}
 	if err := a.ds.AddSpeechSegment(ctx, l.trackID, s.lease.token, seg); err != nil {
 		a.deleteSpeechFiles(context.WithoutCancel(ctx), []string{key})
+		// A lease lost to another worker is that worker's track now, not a failure.
+		if !errors.Is(err, datastore.ErrSpeechLeaseLost) {
+			warn("couldn't add a segment of live speech", err)
+		}
 		return models.SpeechTrackFailed, "internal_error", true
 	}
 	s.chars += usage.Characters
