@@ -130,6 +130,52 @@ func TestTurnEnding_FilesThatCannotBeSavedDoNotFailTheTurn(t *testing.T) {
 	}
 }
 
+// hangingFileStore is storage whose uploads only end with their context.
+type hangingFileStore struct {
+	*recordingFileStore
+	onUpload func()
+}
+
+func (s *hangingFileStore) UploadFile(ctx context.Context, _ string, _ []byte, _ string) error {
+	s.onUpload()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// deadlineFileStore notes whether an upload had a time limit.
+type deadlineFileStore struct {
+	*recordingFileStore
+	bounded bool
+}
+
+func (s *deadlineFileStore) UploadFile(ctx context.Context, key string, content []byte, fileType string) error {
+	_, s.bounded = ctx.Deadline()
+	return s.recordingFileStore.UploadFile(ctx, key, content, fileType)
+}
+
+// An upload that ends because its time ran out still takes its row back.
+func TestSaveTurnFile_AnUploadThatRunsOutOfTimeLeavesNoRow(t *testing.T) {
+	f := newTurnEndings(t)
+	_, msg := f.send(t, "hello")
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	f.a.fileStore = &hangingFileStore{recordingFileStore: f.files, onUpload: end}
+	err := f.a.saveTurnFile(ctx, f.userID, msg, &models.FileAttachment{Name: "a.txt", FileType: "text/plain", FileContent: "aGVsbG8="})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, f.client.FileAttachment.Query().CountX(context.Background()))
+}
+
+// Stop does not end the saving of files, so it has a time limit of its own.
+func TestSaveTurnFiles_HasATimeLimit(t *testing.T) {
+	f := newTurnEndings(t)
+	_, msg := f.send(t, "hello")
+	store := &deadlineFileStore{recordingFileStore: f.files}
+	f.a.fileStore = store
+	f.a.saveTurnFiles(context.Background(), f.userID, msg, []*models.FileAttachment{{Name: "a.txt", FileType: "text/plain", FileContent: "aGVsbG8="}})
+	require.True(t, store.bounded)
+	require.Len(t, f.files.objects, 1)
+}
+
 func TestTurnEnding_ACompletedTurnKeepsItsFiles(t *testing.T) {
 	f := newTurnEndings(t)
 	job, msg := f.send(t, mockSay+mockMakeImage+"done")

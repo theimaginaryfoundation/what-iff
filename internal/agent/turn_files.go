@@ -17,12 +17,14 @@ import (
 )
 
 const (
-	// partialTurnFilesTimeout bounds saving the files of a turn that ended early. It is longer than
-	// a status write (jobTerminalPersistTimeout) because it uploads.
-	partialTurnFilesTimeout = time.Minute
+	// turnFilesTimeout bounds saving a turn's files. Stop does not end it, so without a bound a
+	// storage call that hangs would keep the thread busy. It is longer than a status write
+	// (jobTerminalPersistTimeout) because it uploads.
+	turnFilesTimeout = 2 * time.Minute
 	// partialTurnFilesMessage is the partial reply of a turn that ended before it wrote anything,
-	// when its tools had made files.
-	partialTurnFilesMessage = "_The reply stopped before it finished. The files it made are below._"
+	// when its tools had made files. It does not mention them: they are saved after it, and one may
+	// not be.
+	partialTurnFilesMessage = "_The reply stopped before it finished._"
 )
 
 // noteTurnFilesInDraft gives a turn that is ending early a partial reply to hold the files its tools
@@ -51,16 +53,17 @@ func (a *Agent) savePartialTurnFiles(ctx context.Context, userID, chatID uuid.UU
 	if replyID == nil || len(files) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), partialTurnFilesTimeout)
-	defer cancel()
 	a.saveTurnFiles(ctx, userID, &models.ChatMessage{ID: *replyID, ChatID: chatID}, files)
 }
 
 // saveTurnFiles saves the files a turn's tools made onto the assistant message reply (its reply, or
 // the partial one of a turn that ended early), and links the ones a tool only fetched to look at.
 // A file that cannot be saved is logged and left out: the reply is already in the thread, and
-// failing the turn over a file would save the reply a second time as a partial.
+// failing the turn over a file would save the reply a second time as a partial. The turn's own end
+// (a Stop) does not cut it short; turnFilesTimeout does.
 func (a *Agent) saveTurnFiles(ctx context.Context, userID uuid.UUID, reply *models.ChatMessage, files []*models.FileAttachment) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnFilesTimeout)
+	defer cancel()
 	shownForContext := map[uuid.UUID]bool{}
 	for _, file := range files {
 		if file == nil {
@@ -125,7 +128,10 @@ func (a *Agent) saveTurnFile(ctx context.Context, userID uuid.UUID, reply *model
 		err = a.fileStore.UploadFile(ctx, s3Key, content, fileType)
 	}
 	if err != nil {
-		if derr := a.ds.DeleteFileAttachment(ctx, userID, created.ID); derr != nil {
+		// The upload may have failed because ctx ended, so the row is taken back on a context of its own.
+		undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
+		defer cancel()
+		if derr := a.ds.DeleteFileAttachment(undoCtx, userID, created.ID); derr != nil {
 			a.logger.Error("failed to take back the row of a file that was not stored",
 				zap.String("attachment_id", created.ID.String()), zap.Error(derr))
 		}
