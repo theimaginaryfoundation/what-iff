@@ -18,9 +18,7 @@ package buzzplugin
 
 import (
 	"context"
-	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,13 +55,6 @@ func init() {
 	plugins.Register(apply)
 }
 
-// envFlag reads a boolean environment variable when the plugin is applied (not at package
-// init, so a value from the server's .env file counts).
-func envFlag(name string) bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv(name)))
-	return v == "true" || v == "1" || v == "on"
-}
-
 // outside is the Buzz the relay talks to, and the pace it keeps.
 type outside struct {
 	client *buzzrelay.Client
@@ -80,7 +71,7 @@ type outside struct {
 
 // newOutside is the real Buzz. Tests replace it to set the relay's pace.
 var newOutside = func(d plugins.Deps, logger *zap.Logger, allowPrivate bool) outside {
-	return outside{client: buzzrelay.NewClient(allowPrivate), locker: locker(d, logger)}
+	return outside{client: buzzrelay.NewClient(allowPrivate), locker: relaykit.LockerFromEnv("BUZZ_GATEWAY", d.DataStore, DefaultLockKey, logger)}
 }
 
 func apply(d plugins.Deps) {
@@ -97,7 +88,7 @@ func apply(d plugins.Deps) {
 		return
 	}
 	logger := d.Logger.Named("buzz")
-	allowPrivate := envFlag("BUZZ_ALLOW_PRIVATE_RELAYS")
+	allowPrivate := relaykit.EnvFlag("BUZZ_ALLOW_PRIVATE_RELAYS")
 	if allowPrivate {
 		logger.Warn("buzz relay: BUZZ_ALLOW_PRIVATE_RELAYS is on; personas may connect to private addresses (development only)")
 	}
@@ -147,22 +138,6 @@ func apply(d plugins.Deps) {
 	}
 	go sup.Run(d.Lifecycle)
 	logger.Info("buzz relay: routes registered, gateway supervisor started")
-}
-
-func locker(d plugins.Deps, logger *zap.Logger) relaykit.Locker {
-	if envFlag("BUZZ_GATEWAY_SINGLE_INSTANCE") {
-		logger.Info("buzz relay: single-instance gateway (no leader lock)")
-		return relaykit.SingleInstanceLocker{}
-	}
-	key := DefaultLockKey
-	if v := strings.TrimSpace(os.Getenv("BUZZ_GATEWAY_LOCK_KEY")); v != "" {
-		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil {
-			key = parsed
-		} else {
-			logger.Warn("buzz relay: ignoring invalid BUZZ_GATEWAY_LOCK_KEY", zap.String("value", v))
-		}
-	}
-	return relaykit.AdvisoryLocker{DS: d.DataStore, Key: key}
 }
 
 // fingerprint changes when a connection must be reopened: a new key or attestation, or a
