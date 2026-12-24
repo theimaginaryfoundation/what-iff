@@ -128,8 +128,9 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 
 // UploadBytesToGalleryPath uploads data to the canonical gallery path for an
 // image attachment, and its thumbnail: thumb when the caller already made one,
-// otherwise one generated here. Both are best-effort: failures are logged but
-// never returned.
+// otherwise one generated here. It returns the full-size upload's error: without
+// that object the attachment cannot be opened. The thumbnail is best-effort, so
+// its failure is only logged.
 func UploadBytesToGalleryPath(
 	ctx context.Context,
 	fileStore storage.FileStore,
@@ -137,16 +138,14 @@ func UploadBytesToGalleryPath(
 	userID, attachmentID uuid.UUID,
 	filename, contentType string,
 	data, thumb []byte,
-) {
+) error {
 	if fileStore == nil || len(data) == 0 {
-		return
+		return nil
 	}
 
 	imageKey := storage.FileKeyForImage(userID, attachmentID, filename)
 	if err := fileStore.UploadFile(ctx, imageKey, data, contentType); err != nil {
-		logger.Warn("imageutil: failed to upload image to gallery path",
-			zap.String("attachment_id", attachmentID.String()),
-			zap.Error(err))
+		return fmt.Errorf("upload image to gallery path: %w", err)
 	}
 
 	if len(thumb) == 0 {
@@ -155,7 +154,7 @@ func UploadBytesToGalleryPath(
 			logger.Warn("imageutil: failed to generate thumbnail",
 				zap.String("attachment_id", attachmentID.String()),
 				zap.Error(err))
-			return
+			return nil
 		}
 	}
 	thumbKey := storage.FileKeyForImageThumbnail(userID, attachmentID)
@@ -164,4 +163,5 @@ func UploadBytesToGalleryPath(
 			zap.String("attachment_id", attachmentID.String()),
 			zap.Error(err))
 	}
+	return nil
 }

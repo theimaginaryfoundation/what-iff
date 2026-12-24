@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -3175,98 +3174,9 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		return nil, fmt.Errorf("failed to create chat message: %w", err)
 	}
 
-	// Persist any tool-generated attachments, attaching them to this message.
-	persistAttempts := 0
-	persistSuccesses := 0
-	var persistFirstErr error
-	shownForContext := map[uuid.UUID]bool{}
-	for _, a0 := range generatedAttachments {
-		if a0 == nil {
-			continue
-		}
-		if a0.ContextOnly {
-			a.linkContextAttachment(ctx, userID, agentMessage.ID, a0, shownForContext)
-			continue
-		}
-		content := strings.TrimSpace(a0.FileContent)
-		if content == "" {
-			a.logger.Warn("skipping empty tool-generated attachment",
-				zap.String("chat_message_id", agentMessage.ID.String()),
-			)
-			continue
-		}
-		name := strings.TrimSpace(a0.Name)
-		if name == "" {
-			name = fmt.Sprintf("image_%s.png", uuid.NewString())
-		}
-		fileType := strings.TrimSpace(a0.FileType)
-		if fileType == "" {
-			fileType = "image/png"
-		}
-		persistAttempts++
-		created, err := a.ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
-			Name:          name,
-			FileType:      fileType,
-			Folder:        a0.Folder, // already normalized by the tool that set it
-			ChatMessageID: &agentMessage.ID,
-		})
-		if err != nil {
-			if persistFirstErr == nil {
-				persistFirstErr = err
-			}
-			a.logger.Error("failed to persist tool-generated attachment",
-				zap.String("chat_message_id", agentMessage.ID.String()),
-				zap.String("name", name),
-				zap.Error(err),
-			)
-			continue
-		}
-		persistSuccesses++
-
-		rawBytes, decodeErr := base64.StdEncoding.DecodeString(content)
-		if decodeErr != nil || len(rawBytes) == 0 {
-			a.logger.Warn("failed to decode tool-generated attachment content",
-				zap.String("chat_message_id", agentMessage.ID.String()),
-				zap.String("attachment_id", created.ID.String()),
-				zap.String("name", name),
-				zap.Error(decodeErr),
-			)
-			continue
-		}
-
-		var s3Key string
-		if strings.HasPrefix(fileType, models.ImageMIMEPrefix) {
-			// Every tool image (generate_image, MCP tools, …) is stored as a compact PNG
-			// when it is one (ADR 0x047 §9). The thumbnail the tool made is kept: it was
-			// what the model saw, and looks the same.
-			if fileType == "image/png" {
-				rawBytes = imageutil.CompactPNGForStorage(rawBytes)
-			}
-			// Keep generated images on the canonical gallery path (full-size + thumb).
-			imageutil.UploadBytesToGalleryPath(ctx, a.fileStore, a.logger, userID, created.ID, name, fileType, rawBytes, a0.Thumbnail)
-			s3Key = storage.FileKeyForImage(userID, created.ID, name)
-		} else {
-			chatIDRef := agentMessage.ChatID
-			s3Key = storage.FileKeyForAttachment(userID, created.ID, name, fileType, &chatIDRef, nil)
-			if uploadErr := a.fileStore.UploadFile(ctx, s3Key, rawBytes, fileType); uploadErr != nil {
-				a.logger.Error("failed to upload tool-generated attachment",
-					zap.String("chat_message_id", agentMessage.ID.String()),
-					zap.String("attachment_id", created.ID.String()),
-					zap.String("name", name),
-					zap.String("s3_key", s3Key),
-					zap.Error(uploadErr),
-				)
-				continue
-			}
-		}
-
-		if err := a.ds.SetFileAttachmentS3Key(ctx, userID, created.ID, s3Key); err != nil {
-			a.logger.Warn("failed to persist attachment s3_key after tool-generated attachment save",
-				zap.String("attachment_id", created.ID.String()),
-				zap.String("s3_key", s3Key),
-				zap.Error(err))
-		}
-	}
+	// The reply is in the thread from here on, so its files are saved even if the turn is stopped.
+	ctx = context.WithoutCancel(ctx)
+	a.saveTurnFiles(ctx, userID, agentMessage, generatedAttachments)
 
 	// Reload message so returned model includes attachments created post-save.
 	if refreshed, err := a.ds.GetChatMessage(ctx, userID, agentMessage.ID); err == nil && refreshed != nil {
@@ -3278,10 +3188,6 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		)
 	}
 
-	// Surface complete attachment failure so callers can react (e.g., mark job failed / retry).
-	if persistAttempts > 0 && persistSuccesses == 0 {
-		return agentMessage, fmt.Errorf("failed to persist all tool-generated attachments: %w", persistFirstErr)
-	}
 	return agentMessage, nil
 }
 
