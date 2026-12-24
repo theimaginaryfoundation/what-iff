@@ -9,7 +9,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
 
 - **Access (`access.go`):** `Enabled` is the operator switch (`SLACK_RELAY_ENABLED=true`, default off), on for every user when set.
   The routes, the gateway and `post_to_slack` all ask it.
-- **Web API (`api.go`):** form POSTs with the token in the header: `auth.test`, `bots.info`, `apps.connections.open`, `chat.postMessage` (with `link_names` off), reactions, `users.info`, `conversations.list`/`info`/`join`/`replies`, and files (`Download` from Slack's file host only; `UploadFile` in Slack's three steps).
+- **Web API (`api.go`):** form POSTs with the token in the header: `auth.test`, `bots.info`, `apps.connections.open`, `chat.postMessage` (with `link_names` off), reactions, `users.info`, `conversations.list`/`info`/`join`/`replies`, and files (`Download` from Slack's file host only; `UploadFile` gives Slack the bytes and `ShareFile` posts them in a channel).
   `Error` carries Slack's error code (and `Retry-After` on a 429; for `missing_scope`, the `Needed` and `Provided` scopes Slack names, shown in `Error()`); `IsAuthError`, `IsChannelError` and `IsTransient` classify it.
   Every connection goes through the public-address dial guard, and the bot token is sent to `files.slack.com` and nowhere else.
 - **Socket Mode (`socket.go`):** one WebSocket per app: open a URL, wait for `hello`, acknowledge every envelope before handling it, ping, and reconnect on `disconnect` (Slack's periodic refresh) or a lost connection, with backoff.
@@ -29,6 +29,8 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
   Creating the outbound link is the claim to post, and narration the app folds away is left out (`relaykit.ReplyText`).
   Each part is posted with a key as message metadata; after a failure that may have posted it, `postPart` looks for the key (`FindPosted`) before posting again.
   A failed post that certainly left nothing in Slack (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed.
+  Files that could not be posted are named in a note in the thread (`postFiles`), and a reply that was only files, none of them posted, is recorded as failed.
+  A share is repeated only when Slack certainly did not take it, since a second one would show the file twice.
 
 ## Key types and entry points
 

@@ -18,6 +18,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
 )
@@ -374,9 +375,27 @@ func (s *fakeSlack) Download(_ context.Context, _, rawURL string, _ int64) ([]by
 	return nil, errors.New("not found")
 }
 
-func (s *fakeSlack) UploadFile(_ context.Context, _, channel, threadTS, name string, _ []byte) error {
+func (s *fakeSlack) UploadFile(_ context.Context, _, name string, _ []byte) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if errs := s.uploadErrs; len(errs) > 0 {
+		s.uploadErrs = errs[1:]
+		return "", errs[0]
+	}
+	return "F-" + name, nil
+}
+
+func (s *fakeSlack) ShareFile(_ context.Context, _, channel, threadTS, id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id != "F-"+name {
+		return &Error{Method: "files.completeUploadExternal", Code: "file_not_found"}
+	}
+	s.shares++
+	if errs := s.shareErrs; len(errs) > 0 {
+		s.shareErrs = errs[1:]
+		return errs[0]
+	}
 	s.uploads = append(s.uploads, upload{Channel: channel, ThreadTS: threadTS, Name: name})
 	return nil
 }
@@ -923,6 +942,58 @@ func TestAComposerRequestPostsTheNextReply(t *testing.T) {
 
 // Pausing the persona's app (or Slack refusing its tokens), or a broken binding, stops posts
 // already armed and mentions alike.
+func TestReplyFilesThatFail(t *testing.T) {
+	refused, down := &Error{Code: "missing_scope"}, &Error{Code: "service_unavailable"}
+	limited := &Error{Code: "ratelimited", RetryAfter: time.Millisecond}
+	for _, tt := range []struct {
+		name                  string
+		text                  string
+		uploadErrs, shareErrs []error
+		posted, note          []string
+		shares                int
+		status                models.SlackLinkStatus
+	}{
+		{name: "one is named in the thread", text: "Here is the chart.", uploadErrs: []error{refused}, posted: []string{"b.png"}, note: []string{"a.png"}, shares: 1, status: models.SlackLinkSent},
+		{name: "all of them, under a text", text: "Here is the chart.", uploadErrs: []error{refused, refused}, note: []string{"a.png", "b.png"}, status: models.SlackLinkSent},
+		{name: "all of a reply without text", uploadErrs: []error{refused, refused}, note: []string{"a.png", "b.png"}, status: models.SlackLinkFailed},
+		{name: "an upload is retried", uploadErrs: []error{down}, posted: []string{"a.png", "b.png"}, shares: 2, status: models.SlackLinkSent},
+		{name: "a share Slack put off is retried", shareErrs: []error{limited}, posted: []string{"a.png", "b.png"}, shares: 3, status: models.SlackLinkSent},
+		{name: "a share Slack may have taken is not", shareErrs: []error{down}, posted: []string{"b.png"}, note: []string{"a.png"}, shares: 2, status: models.SlackLinkSent},
+		{name: "nor may a later call post it", shareErrs: []error{down, down}, note: []string{"a.png", "b.png"}, shares: 2, status: models.SlackLinkPending},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.Files = fileReader{"a": []byte("a"), "b": []byte("b")}
+			h.slack.uploadErrs, h.slack.shareErrs = tt.uploadErrs, tt.shareErrs
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: tt.text, Attachments: []*models.FileAttachment{
+				{Name: "a.png", S3Key: "a"}, {Name: "b.png", S3Key: "b"}}}
+
+			h.svc.post(h.ctx, h.target, replyID, "100.1", nil)
+
+			var posted, want []string
+			for _, u := range h.slack.uploads {
+				assert.Equal(t, "100.1", u.ThreadTS)
+				posted = append(posted, u.Name)
+			}
+			assert.Equal(t, tt.posted, posted)
+			assert.Equal(t, tt.shares, h.slack.shares)
+			if tt.text != "" {
+				want = append(want, tt.text)
+			}
+			if len(tt.note) > 0 {
+				want = append(want, "_"+relaykit.SkippedNote("Slack", tt.note)+"_")
+			}
+			var said []string
+			for _, p := range h.slack.sent() {
+				said = append(said, p.Text)
+			}
+			assert.Equal(t, want, said)
+			assert.Equal(t, tt.status, h.store.links[0].Status)
+		})
+	}
+}
+
 func TestNothingIsPostedThroughAPausedBinding(t *testing.T) {
 	for name, pause := range map[string]func(*models.SlackBindingTarget){
 		"app paused":     func(t *models.SlackBindingTarget) { t.App.Status = models.SlackAppDisabled },

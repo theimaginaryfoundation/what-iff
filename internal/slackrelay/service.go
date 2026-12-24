@@ -60,7 +60,9 @@ type Slack interface {
 	UserInfo(ctx context.Context, botToken, userID string) (*User, error)
 	ThreadParent(ctx context.Context, botToken, channel, threadTS string) (*Message, error)
 	Download(ctx context.Context, botToken, rawURL string, limit int64) ([]byte, error)
-	UploadFile(ctx context.Context, botToken, channel, threadTS, name string, data []byte) error
+	// UploadFile gives Slack a file and returns its id; ShareFile posts it in the channel.
+	UploadFile(ctx context.Context, botToken, name string, data []byte) (string, error)
+	ShareFile(ctx context.Context, botToken, channel, threadTS, fileID, name string) error
 }
 
 // Notices posted to Slack when a mention cannot be answered. They are neutral on purpose:
@@ -452,13 +454,9 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 		}
 	}
 	if err == nil {
-		for _, f := range files {
-			_, ferr := s.withRetry(ctx, func() (string, error) {
-				return "", s.Slack.UploadFile(ctx, app.BotToken, b.ChannelID, thread, f.Name, f.Data)
-			})
-			if ferr != nil {
-				log.Warn("slack relay: upload reply file", zap.String("file", f.Name), zap.Error(ferr))
-			}
+		ferr := s.postFiles(ctx, app.BotToken, b.ChannelID, thread, files, link.ID, log)
+		if len(parts) == 0 {
+			err = ferr // the files were the whole reply
 		}
 	}
 	if ferr := s.Store.FinishOutboundSlackLink(ctx, link.ID, thread, posted, err); ferr != nil {
@@ -470,6 +468,50 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	} else {
 		log.Warn("slack relay: post failed", zap.Error(err))
 	}
+}
+
+// postFiles posts a reply's files into thread, and names those that failed in a note there. It
+// returns an error when none of them was posted.
+func (s *Service) postFiles(ctx context.Context, token, channel, thread string, files []relaykit.ReplyFile, linkID uuid.UUID, log *zap.Logger) error {
+	var failed []string
+	var errs []error
+	for _, f := range files {
+		if err := s.postFile(ctx, token, channel, thread, f); err != nil {
+			log.Warn("slack relay: post reply file", zap.String("file", f.Name), zap.Error(err))
+			failed, errs = append(failed, f.Name), append(errs, err)
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	note := "_" + escapeMrkdwn(skippedNote(failed)) + "_"
+	if _, err := s.postPart(ctx, token, channel, thread, note, linkID.String()+"/files", log); err != nil {
+		log.Warn("slack relay: say which files were not posted", zap.Error(err))
+	}
+	if len(failed) < len(files) {
+		return nil
+	}
+	return errors.Join(errs...)
+}
+
+// postFile uploads one file and shares it in thread, retrying transient failures. Slack cannot be
+// asked whether a share whose answer was lost went through, and a second one would show the file
+// twice, so only a share that was certainly not taken is tried again.
+func (s *Service) postFile(ctx context.Context, token, channel, thread string, f relaykit.ReplyFile) error {
+	id, err := s.withRetry(ctx, func() (string, error) { return s.Slack.UploadFile(ctx, token, f.Name, f.Data) })
+	if err != nil {
+		return err
+	}
+	var lost error
+	_, err = s.withRetry(ctx, func() (string, error) {
+		err := s.Slack.ShareFile(ctx, token, channel, thread, id, f.Name)
+		if err != nil && !notTaken(err) {
+			lost = relaykit.Unconfirmed(err, true)
+			return "", nil
+		}
+		return "", err
+	})
+	return errors.Join(err, lost)
 }
 
 // postPart posts one part of a reply under key, retrying transient failures. chat.postMessage
