@@ -203,6 +203,19 @@ func TestOpenAICompatibleAdapters_Call_NoChoicesError(t *testing.T) {
 	}
 }
 
+func TestChatCompletionsAdapters_ForceFinalResponse_NoChoicesError(t *testing.T) {
+	for _, spec := range chatCompletionsSpecs() {
+		t.Run(spec.name, func(t *testing.T) {
+			srv, _ := sequencedJSONServer(t, []string{chatCompletionEmptyChoicesJSON})
+			defer srv.Close()
+
+			resp, err := spec.newAdapter(srv.URL).ForceFinalResponse(context.Background())
+			require.ErrorContains(t, err, "no choices")
+			require.Nil(t, resp)
+		})
+	}
+}
+
 func TestOpenAICompatibleAdapters_Call_APIErrorIsWrappedNotSafetyViolation(t *testing.T) {
 	for _, spec := range openAICompatSpecs() {
 		t.Run(spec.name, func(t *testing.T) {

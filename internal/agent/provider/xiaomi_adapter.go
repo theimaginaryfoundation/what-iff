@@ -160,6 +160,9 @@ func (a *XiaomiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 	if err != nil {
 		return nil, WrapSafetyViolationError(models.SafetyViolationProviderXiaomi, fmt.Errorf("Xiaomi final-response call failed: %w", err))
 	}
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("Xiaomi API returned no choices")
+	}
 	a.final.last = resp
 	return a.toGenerateResponse(resp), nil
 }

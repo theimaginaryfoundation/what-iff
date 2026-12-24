@@ -93,6 +93,9 @@ func (a *LocalAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespons
 	if err != nil {
 		return nil, WrapSafetyViolationError(models.SafetyViolationProviderLocal, fmt.Errorf("local model final-response call failed: %w", err))
 	}
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("local model API returned no choices")
+	}
 	return a.toGenerateResponse(resp), nil
 }
 

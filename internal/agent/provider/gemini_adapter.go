@@ -173,6 +173,9 @@ func (a *GeminiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 		return nil, WrapProviderCallError(models.SafetyViolationProviderGoogle, "Gemini final-response call failed", err)
 	}
 	a.addUsage(chatCompletionUsage(resp))
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("Gemini API returned no choices")
+	}
 	out := a.toGenerateResponse(resp)
 	a.finalText = &out.Text
 	return out, nil
