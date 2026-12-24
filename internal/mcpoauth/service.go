@@ -29,7 +29,7 @@ type Store interface {
 	CreateMCPOAuthSession(ctx context.Context, userID, mcpServerID uuid.UUID, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
 	ConsumeMCPOAuthSessionByState(ctx context.Context, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
 	SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpServerID uuid.UUID, set models.MCPOAuthTokenSet) error
-	MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, reason string, terminal bool) error
+	MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, failure models.MCPOAuthRefreshFailure) error
 	ListOAuthMCPServersDueForRefresh(ctx context.Context, before time.Time, limit int) ([]*models.MCPServer, error)
 	MarkMCPServerOAuthExpiring(ctx context.Context, userID, mcpServerID uuid.UUID, reason string) error
 }
@@ -252,7 +252,7 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	tokenRes, err := s.exchangeAuthorizationCode(ctx, server, p.Code, session.CodeVerifier)
 	if err != nil {
 		msg := "Failed to exchange OAuth authorization code."
-		if markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, session.UserID, session.MCPServerID, msg, false); markErr != nil {
+		if markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, session.UserID, session.MCPServerID, models.MCPOAuthRefreshFailure{Reason: msg}); markErr != nil {
 			s.logger.Warn("failed to mark oauth exchange failure", zap.Error(markErr))
 		}
 		return fail(redirect, server.ID, msg), nil
@@ -268,7 +268,11 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 		expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
 		tokenSet.AccessTokenExpiresAt = &expiresAt
 	}
-	if err := s.store.SaveMCPServerOAuthTokens(ctx, session.UserID, session.MCPServerID, tokenSet); err != nil {
+	err = s.store.SaveMCPServerOAuthTokens(ctx, session.UserID, session.MCPServerID, tokenSet)
+	if errors.Is(err, datastore.ErrMCPServerNotFound) {
+		return fail(redirect, server.ID, "This connector was deleted, so there is nothing to sign in to."), nil
+	}
+	if err != nil {
 		return fail(redirect, server.ID, "Failed to persist OAuth tokens."), nil
 	}
 	msg := "Connector authentication completed."
@@ -281,6 +285,8 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	}, nil
 }
 
+// RefreshDueConnectors gets new access tokens for the connectors whose tokens run out within
+// horizon, or whose last refresh failed.
 func (s *Service) RefreshDueConnectors(ctx context.Context, horizon time.Duration, maxFailures int) {
 	if maxFailures <= 0 {
 		maxFailures = 3
@@ -292,37 +298,58 @@ func (s *Service) RefreshDueConnectors(ctx context.Context, horizon time.Duratio
 		return
 	}
 	for _, server := range servers {
-		if server == nil {
-			continue
+		if server != nil {
+			s.refreshConnector(ctx, server, maxFailures)
 		}
-		if server.OAuthAccessTokenExpiresAt != nil && time.Until(*server.OAuthAccessTokenExpiresAt) <= 10*time.Minute {
-			_ = s.store.MarkMCPServerOAuthExpiring(ctx, server.UserID, server.ID, "OAuth access token is nearing expiration.")
+	}
+}
+
+// refreshConnector gets a new access token for a connector from the sweep's list.
+func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer, maxFailures int) {
+	// The connectors before this one may have taken minutes, enough for the person to sign in again.
+	server, err := s.store.GetMCPServer(ctx, listed.UserID, listed.ID)
+	if err != nil {
+		if !errors.Is(err, datastore.ErrMCPServerNotFound) {
+			s.logger.Warn("read connector before its oauth refresh", zap.String("server_id", listed.ID.String()), zap.Error(err))
 		}
-		tokenRes, err := s.refreshToken(ctx, server)
-		if err != nil {
-			terminal := server.OAuthRefreshFailCount+1 >= maxFailures
-			msg := "Failed to refresh OAuth access token. Reauthenticate connector."
-			if markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, server.UserID, server.ID, msg, terminal); markErr != nil {
-				s.logger.Warn("mark oauth refresh failure failed", zap.Error(markErr))
-			}
-			continue
+		return
+	}
+	if server.OAuthRefreshToken != listed.OAuthRefreshToken {
+		return
+	}
+	if server.OAuthAccessTokenExpiresAt != nil && time.Until(*server.OAuthAccessTokenExpiresAt) <= 10*time.Minute {
+		_ = s.store.MarkMCPServerOAuthExpiring(ctx, server.UserID, server.ID, "OAuth access token is nearing expiration.")
+	}
+	tokenRes, err := s.refreshToken(ctx, server)
+	if err != nil {
+		failure := models.MCPOAuthRefreshFailure{
+			Reason:       "Failed to refresh OAuth access token. Reauthenticate connector.",
+			Terminal:     server.OAuthRefreshFailCount+1 >= maxFailures,
+			RefreshToken: server.OAuthRefreshToken,
 		}
-		now := time.Now().UTC()
-		set := models.MCPOAuthTokenSet{
-			AccessToken:   tokenRes.AccessToken,
-			RefreshToken:  server.OAuthRefreshToken,
-			LastRefreshAt: &now,
+		err := s.store.MarkMCPServerOAuthRefreshFailure(ctx, server.UserID, server.ID, failure)
+		if err != nil && !errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
+			s.logger.Warn("mark oauth refresh failure failed", zap.Error(err))
 		}
-		if strings.TrimSpace(tokenRes.RefreshToken) != "" {
-			set.RefreshToken = tokenRes.RefreshToken
-		}
-		if tokenRes.ExpiresIn > 0 {
-			expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
-			set.AccessTokenExpiresAt = &expiresAt
-		}
-		if err := s.store.SaveMCPServerOAuthTokens(ctx, server.UserID, server.ID, set); err != nil {
-			s.logger.Warn("oauth token save failed", zap.String("server_id", server.ID.String()), zap.Error(err))
-		}
+		return
+	}
+	now := time.Now().UTC()
+	set := models.MCPOAuthTokenSet{
+		AccessToken:          tokenRes.AccessToken,
+		RefreshToken:         server.OAuthRefreshToken,
+		LastRefreshAt:        &now,
+		ReplacesRefreshToken: server.OAuthRefreshToken,
+	}
+	if strings.TrimSpace(tokenRes.RefreshToken) != "" {
+		set.RefreshToken = tokenRes.RefreshToken
+	}
+	if tokenRes.ExpiresIn > 0 {
+		expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
+		set.AccessTokenExpiresAt = &expiresAt
+	}
+	err = s.store.SaveMCPServerOAuthTokens(ctx, server.UserID, server.ID, set)
+	if err != nil && !errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
+		s.logger.Warn("oauth token save failed", zap.String("server_id", server.ID.String()), zap.Error(err))
 	}
 }
 

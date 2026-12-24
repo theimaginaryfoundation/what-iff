@@ -232,6 +232,39 @@ func TestTwoAppInstancesRefreshAtOnce(t *testing.T) {
 	assert.Equal(t, "found bugs", tn.shown(1).Text)
 }
 
+// The person signs in again while a refresh of the old tokens is under way. The new sign-in counts,
+// whether the refresh brings tokens or is refused.
+func TestSignInDuringARefresh(t *testing.T) {
+	t.Parallel()
+	for name, refused := range map[string]bool{"the refresh works": false, "the refresh is refused": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, claude)
+			auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute, RefuseRefresh: refused})
+			tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+			tracker.signIn()
+			first := *tracker.saved().OAuthAuthenticatedAt
+
+			auth.Set(func(o *mcptest.AuthOptions) {
+				o.TokenLifetime = time.Hour
+				o.OnRefresh = func() {
+					auth.Set(func(o *mcptest.AuthOptions) { o.OnRefresh = nil })
+					tracker.signIn()
+				}
+			})
+			r.sweep()
+
+			saved := tracker.saved()
+			assert.True(t, saved.OAuthAuthenticatedAt.After(first))
+			assert.True(t, saved.OAuthLastRefreshAt.Equal(*saved.OAuthAuthenticatedAt), "the refresh replaced the new sign-in's tokens")
+			assert.Equal(t, models.MCPServerStatusActive, saved.Status, saved.StatusReason)
+			assert.Zero(t, saved.OAuthRefreshFailCount)
+			tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+			assert.Equal(t, "found bugs", tn.shown(1).Text)
+		})
+	}
+}
+
 // A tool that needs a scope the sign-in did not ask for: the rest keeps working, the person is told
 // to reconnect, and the next sign-in asks for it.
 func TestToolThatNeedsMoreAccess(t *testing.T) {

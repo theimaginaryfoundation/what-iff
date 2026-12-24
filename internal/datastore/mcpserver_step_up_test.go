@@ -82,7 +82,7 @@ func TestMarkMCPServerOAuthRefreshFailure_TransientKeepsNeedsMoreAccess(t *testi
 	require.NoError(t, err)
 
 	require.NoError(t, ds.MarkMCPServerNeedsMoreAccess(ctx, userID, created.ID, []string{"repo:write"}, nil, "needs repo:write"))
-	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, "refresh failed", false))
+	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, models.MCPOAuthRefreshFailure{Reason: "refresh failed"}))
 	now := time.Now().UTC()
 	require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{AccessToken: "refreshed", LastRefreshAt: &now}))
 	got, err := ds.GetMCPServer(ctx, userID, created.ID)
@@ -90,7 +90,7 @@ func TestMarkMCPServerOAuthRefreshFailure_TransientKeepsNeedsMoreAccess(t *testi
 	require.Equal(t, models.MCPServerStatusNeedsMoreAccess, got.Status)
 	require.Equal(t, "needs repo:write", got.StatusReason)
 
-	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, "refresh token revoked", true))
+	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, models.MCPOAuthRefreshFailure{Reason: "refresh token revoked", Terminal: true}))
 	got, err = ds.GetMCPServer(ctx, userID, created.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.MCPServerStatusInvalid, got.Status)

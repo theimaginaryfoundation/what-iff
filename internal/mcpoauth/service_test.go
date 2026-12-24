@@ -23,6 +23,7 @@ type fakeStore struct {
 	createdRedirect string
 	consumeRedirect string
 	savedTokenSet   *models.MCPOAuthTokenSet
+	saveErr         error
 }
 
 func (f *fakeStore) GetMCPServer(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
@@ -46,9 +47,9 @@ func (f *fakeStore) ConsumeMCPOAuthSessionByState(context.Context, string) (*mod
 func (f *fakeStore) SaveMCPServerOAuthTokens(_ context.Context, _, _ uuid.UUID, set models.MCPOAuthTokenSet) error {
 	copy := set
 	f.savedTokenSet = &copy
-	return nil
+	return f.saveErr
 }
-func (f *fakeStore) MarkMCPServerOAuthRefreshFailure(context.Context, uuid.UUID, uuid.UUID, string, bool) error {
+func (f *fakeStore) MarkMCPServerOAuthRefreshFailure(context.Context, uuid.UUID, uuid.UUID, models.MCPOAuthRefreshFailure) error {
 	return nil
 }
 func (f *fakeStore) ListOAuthMCPServersDueForRefresh(context.Context, time.Time, int) ([]*models.MCPServer, error) {
@@ -342,4 +343,20 @@ func TestTokenRequest_RejectsOversizedResponse(t *testing.T) {
 	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{})
 	_, err := svc.tokenRequest(context.Background(), &models.MCPServer{OAuthTokenURL: tokenSrv.URL}, url.Values{"grant_type": {"authorization_code"}})
 	require.ErrorContains(t, err, "(status 200) exceeds")
+}
+
+func TestHandleCallback_ConnectorDeletedMeanwhile(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"at"}`))
+	}))
+	defer tokenSrv.Close()
+	store := &fakeStore{
+		server:  &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthTokenURL: tokenSrv.URL},
+		saveErr: datastore.ErrMCPServerNotFound,
+	}
+	svc := New(store, loopbackHTTPClient(), nil, Config{})
+	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	require.NoError(t, err)
+	require.False(t, res.Success)
+	require.Contains(t, res.Message, "deleted")
 }

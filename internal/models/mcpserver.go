@@ -148,6 +148,21 @@ type MCPOAuthTokenSet struct {
 	RefreshTokenExpiresAt *time.Time
 	AuthenticatedAt       *time.Time
 	LastRefreshAt         *time.Time
+	// ReplacesRefreshToken is the refresh token these were bought with. The save is refused when the
+	// connector holds another one by then: the person signed in again meanwhile, and the newer
+	// tokens stay. Empty for a sign-in, which replaces whatever is there.
+	ReplacesRefreshToken string
+}
+
+// MCPOAuthRefreshFailure is a token request that brought no tokens.
+type MCPOAuthRefreshFailure struct {
+	// Reason is shown to the person.
+	Reason string
+	// Terminal ends the sign-in: the refresh is not tried again until the person signs in.
+	Terminal bool
+	// RefreshToken is the refresh token that was sent. A connector that holds another one by then
+	// is left alone, since the failure says nothing about that one. Empty for a failed sign-in.
+	RefreshToken string
 }
 
 // AgentConnectorEnable is an audit record of connectors an agent turned on for a thread
