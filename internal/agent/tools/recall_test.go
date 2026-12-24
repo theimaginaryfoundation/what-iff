@@ -291,12 +291,14 @@ func (f *fakeRecallStore) GetRelatedFileChunks(_ context.Context, _ uuid.UUID, p
 func (f *fakeRecallStore) ListFileChunksForAttachment(_ context.Context, _ uuid.UUID, _ int) ([]datastore.FileChunkResult, error) {
 	return f.chunksForAtt, nil
 }
-func (f *fakeRecallStore) ListFileAttachments(_ context.Context, _ uuid.UUID, _, _ int, _ models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
+func (f *fakeRecallStore) ListFileAttachments(_ context.Context, _ uuid.UUID, _, pageSize int, filters models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
 	results := make([]any, 0, len(f.fileList))
 	for _, fa := range f.fileList {
-		results = append(results, fa)
+		if filters.ExactName == nil || strings.EqualFold(fa.Name, *filters.ExactName) {
+			results = append(results, fa)
+		}
 	}
-	return &models.PaginatedResponse{Results: results}, nil
+	return &models.PaginatedResponse{Results: results[:min(len(results), pageSize)]}, nil
 }
 func (f *fakeRecallStore) GetFileAttachment(_ context.Context, _, id uuid.UUID) (*models.FileAttachment, error) {
 	if fa, ok := f.fileByID[id]; ok {
@@ -715,6 +717,20 @@ func TestRecallFetchByFilenameExactVsFuzzy(t *testing.T) {
 	res = decodeRecall(t, out)
 	if len(res.Chunks) != 1 || res.Chunks[0].Name != exact.Name {
 		t.Fatalf("expected exact file chunks, got %+v", res)
+	}
+}
+
+// The fuzzy search also matches parts of names, so newer look-alikes can fill its page ahead of the
+// file itself.
+func TestRecallFetchByFilenameFindsTheFileBehindLookAlikes(t *testing.T) {
+	store := &fakeRecallStore{chunksForAtt: []datastore.FileChunkResult{{FileName: "notes.md", Content: "body"}}}
+	for i := range 10 {
+		store.fileList = append(store.fileList, &models.FileAttachment{ID: uuid.New(), Name: fmt.Sprintf("meeting-%d-notes.md", i)})
+	}
+	store.fileList = append(store.fileList, &models.FileAttachment{ID: uuid.New(), Name: "Notes.md", ChunkStatus: "chunked"})
+	out, _, _, _ := newTestRecallTool(store).Recall(context.Background(), recallTestChat(), []byte(`{"mode":"fetch","target":"notes.md"}`))
+	if res := decodeRecall(t, out); len(res.Chunks) != 1 {
+		t.Fatalf("expected the file itself, got %s", out)
 	}
 }
 

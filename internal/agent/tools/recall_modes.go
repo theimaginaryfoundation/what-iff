@@ -543,9 +543,9 @@ func (t *RecallTool) fetchFileChunks(ctx context.Context, faID uuid.UUID, name, 
 	return t.ok(res, nil, nil)
 }
 
-// resolveFileByName returns the exact (case-insensitive) filename match. ListFileAttachments' Name
-// filter is fuzzy (also matches description / chat / personality names), so we never fall back to a
-// non-exact hit; instead we hand back the candidate names as suggestions for the model to retry.
+// resolveFileByName returns the newest file with exactly that name (case-insensitively), from any
+// folder. When there is none it hands back names the fuzzy Name filter finds (which also matches
+// description / chat / personality names) as suggestions for the model to retry, never as a match.
 func (t *RecallTool) resolveFileByName(ctx context.Context, chat *models.Chat, name string) (match *models.FileAttachment, suggestions []string, err error) {
 	var page *models.PaginatedResponse
 	if chat.IsSandboxed() {
@@ -563,7 +563,11 @@ func (t *RecallTool) resolveFileByName(ctx context.Context, chat *models.Chat, n
 		}
 		page = &models.PaginatedResponse{Results: results, TotalCount: len(results)}
 	} else {
-		page, err = t.store.ListFileAttachments(ctx, chat.UserID, 1, 10, models.FileAttachmentFilters{Name: strPtr(name)})
+		// The exact name is asked for on its own: look-alikes could fill the fuzzy page before it.
+		page, err = t.store.ListFileAttachments(ctx, chat.UserID, 1, 1, models.FileAttachmentFilters{ExactName: strPtr(name)})
+		if err == nil && (page == nil || len(page.Results) == 0) {
+			page, err = t.store.ListFileAttachments(ctx, chat.UserID, 1, 10, models.FileAttachmentFilters{Name: strPtr(name)})
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to look up file %q: %v", name, err)
 		}
