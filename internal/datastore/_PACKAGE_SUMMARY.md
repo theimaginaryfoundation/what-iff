@@ -204,7 +204,7 @@ A write that links a row to an id from a request checks first that the id is the
   ent NotFound from `First`/`Only` is produced after the query returns, so an empty result is a successful `query`; NotFound from `UpdateOne`/`DeleteOne` is `error.type=not_found`, and constraint violations are `client_error`.
 - **Job metrics:** `CreateJob` counts `whatiff.jobs.enqueued` by `job_type`.
   Status writers (`UpdateJob`, `UpdateJobStatus`, `SetJobResult`, the partial-response finalizers and `MarkChatJobCancelled`) record `whatiff.job.age_at_status` (time since creation) by `job_type` and `status`, only when the status actually changes, so a repeated write of the same status never counts twice.
-  To tell, the writers read the prior status in place of the old existence check (no extra round trip); `MarkChatJobCancelled` does one extra `created_at` read only when it cancelled something.
+  To tell, the writers read the prior status in place of the old existence check (no extra round trip); `MarkChatJobCancelled` does one extra read (type and `created_at`) only when it cancelled something.
   The startup bulk `FailInterruptedJobs` is not recorded.
 - **Job backlog gauges:** `job_backlog.go`'s `JobBacklog` groups unfinished jobs by type and status (one grouped count on the indexed `status` column, plus one oldest-row read per group), and `RegisterJobBacklogGauges` samples it into `whatiff.jobs.backlog` and `whatiff.jobs.oldest_age` once per metrics export.
   Every API instance reports the same database-wide values, so dashboards take the max across instances, not the sum.
@@ -237,7 +237,9 @@ A write that links a row to an id from a request checks first that the id is the
   Only when none is found does it scan post-inference turns, newest first, so ones a dead worker left behind age out of the scan rather than crowding out the turn that just replied.
   `job_test.go` (`TestFindActiveTurnJobForChat`, `TestFindActiveTurnJobForChat_StaleRepliedTurnsAgeOut`, `TestFindActiveTurnJobForChat_SkipsStaleGeneratingTurn`) covers a scheduled run ahead of a queued user turn, the post-inference fallback, stale post-inference turns, a stale generating turn ahead of a live one, other threads and other users.
   They cover every turn job type (`turnJobTypes`: `chat_message` and `agent_job_run`, whose reference is the chat id or a user message id).
-  `MarkChatJobCancelled` only moves a non-terminal turn job to cancelled (clearing both drafts); a terminal job is left alone.
+  `MarkChatJobCancelled` only moves a non-terminal turn job to cancelled; a terminal job is left alone.
+  It keeps the drafts, so a worker on another instance still saves its partial reply as it winds down (the finalizers take a draft off an already-terminal job that has no result yet).
+  Only a job without a write for `TurnJobStaleAfter`, whose worker is taken as dead, loses its streamed text with the cancel.
   `FailInterruptedJobs` also runs for `chat_message` and `agent_job_run` at startup (30m staleness bound), so a turn orphaned by a restart is failed instead of resumed forever.
 - **Per-chat turn order:** `ListPendingTurnJobsForChat` lists a chat's pending and processing turn jobs, oldest first, leaving out the asking job; the agent's turn gate polls it (read-only, no lock).
   The cutoff is the gate's stale bound: crash orphans past `inference_complete` are never reaped at startup, and without it they could fill the row limit and hide a live turn.
