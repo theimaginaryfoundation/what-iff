@@ -531,6 +531,19 @@ async function patchSlidePart(pkg: Package, item: ResolvedSlide, counters: Count
       relsChanged = true;
       return id;
     },
+    slideRel: slidePath => {
+      if (!pkg.has(slidePath)) return null;
+      const existing = rels.find(r => r.type === REL.slide && resolveTarget(path, r.target) === slidePath);
+      if (existing) return existing.id;
+      const id = freshRelId();
+      rels.push({ id, type: REL.slide, target: relativeTarget(path, slidePath), external: false });
+      relsChanged = true;
+      return id;
+    },
+    linkTarget: relId => {
+      const rel = rels.find(r => r.id === relId);
+      return rel ? (rel.external ? rel.target : resolveTarget(path, rel.target)) : null;
+    },
     imageRel: dataUrl => {
       const parsed = parseDataUrl(dataUrl);
       const ext = parsed ? extensionForMime(parsed.mime) : 'bin';
@@ -548,6 +561,7 @@ async function patchSlidePart(pkg: Package, item: ResolvedSlide, counters: Count
     },
     nextShapeId: () => nextShape++,
     warn: feature => fidelity.warn(feature, where),
+    drop: feature => fidelity.drop(feature, where),
   };
 
   const cSld = child(doc.documentElement, P, 'cSld');
@@ -695,7 +709,7 @@ function newNode(el: SlideElement, ctx: SlideWriteContext): Element | null {
     case 'table':
     case 'chart':
     case 'group':
-      ctx.warn(`${el.kind === 'table' ? 'Tables' : el.kind === 'chart' ? 'Charts' : 'Groups'} made by copying are not written`);
+      ctx.drop(`${el.kind === 'table' ? 'Tables' : el.kind === 'chart' ? 'Charts' : 'Groups'} made by copying`);
       return null;
   }
 }

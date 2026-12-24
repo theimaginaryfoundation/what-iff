@@ -7,10 +7,12 @@ import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { CommentPeopleService } from '../comments/comment-people.service';
 import { COMMENT_SAVER, CommentSaver } from '../../file-workspace/editors/file-editor';
 import { CommentsPanelState } from '../comments/comments-panel-state.service';
+import { ShapeElement, TableElement, plainText } from '../pptx/deck-model';
 import { normalizePackage } from '../pptx/pptx-export';
 import { OoxmlPackage } from '../shared/ooxml';
 import { pptxToDeck } from '../pptx/pptx-import';
 import { PPTX_PARSER, PPTX_WRITER } from '../pptx/pptx-loader';
+import { updateElement } from './deck-commands';
 import { PPTX_MIME, SlidesEditorComponent } from './slides-editor.component';
 
 async function samplePptx(): Promise<Blob> {
@@ -21,6 +23,7 @@ async function samplePptx(): Promise<Blob> {
   s1.addNotes('Notes for one');
   const s2 = pptx.addSlide();
   s2.addText('Title two', { x: 0.5, y: 0.5, w: 9, h: 1, fontSize: 32 });
+  s2.addTable([[{ text: 'Cell' }]], { x: 0.5, y: 2, w: 5, fontSize: 14 });
   const bytes = await normalizePackage(new Uint8Array((await pptx.write({ outputType: 'arraybuffer' })) as ArrayBuffer));
   return new Blob([bytes as BlobPart], { type: PPTX_MIME });
 }
@@ -168,6 +171,150 @@ describe('SlidesEditorComponent', () => {
     expect(again.deck.slides[0].elements).toHaveLength(back.deck.slides[0].elements.length - 1);
   });
 
+  it('leaves undo and redo alone when a shape is only clicked, and undoes a drag in one step', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    const title = c.slide().elements[0];
+    const drag = (dx: number) => {
+      const shape = el.querySelector(`.slides__stage [data-element-id="${title.id}"]`)!;
+      const at = (x: number) => ({ bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: 0 });
+      shape.dispatchEvent(new PointerEvent('pointerdown', at(0)));
+      if (dx) shape.dispatchEvent(new PointerEvent('pointermove', at(dx)));
+      shape.dispatchEvent(new PointerEvent('pointerup', at(dx)));
+      fixture.detectChanges();
+    };
+    drag(0);
+    expect([c.canUndo(), c.canRedo()]).toEqual([false, false]);
+    drag(40);
+    expect(c.slide().elements[0].left).toBeGreaterThan(title.left);
+    c.undo();
+    expect(c.slide().elements[0].left).toBe(title.left);
+    fixture.detectChanges();
+    drag(0);
+    expect([c.canUndo(), c.canRedo()]).toEqual([false, true]);
+  });
+
+  it('undoes notes and shapes one at a time', async () => {
+    await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    const { id, left } = c.slide().elements[0];
+    c.selectedId.set(id);
+    c.nudge(10, 0);
+    c.setNotes('Longer notes');
+    c.undo();
+    expect([c.slide().notes, c.slide().elements[0].left]).toEqual(['Notes for one', left + 10]);
+    c.undo();
+    expect(c.slide().elements[0].left).toBe(left);
+  });
+
+  it('saves what is being typed on Ctrl+S, and leaves the caret where it was', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    document.body.append(el);
+    const saved: Promise<Blob>[] = [];
+    c.saveRequested.subscribe(() => saved.push(c.content()));
+    const press = (target: HTMLElement) => {
+      const event = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    const edit = async (id: string) => {
+      c.onRequestEdit(id);
+      fixture.detectChanges();
+      await vi.waitFor(() => expect(document.activeElement?.getAttribute('contenteditable')).toBe('true'));
+      return document.activeElement as HTMLElement;
+    };
+
+    const title = c.slide().elements[0];
+    const box = await edit(title.id);
+    const text = box.querySelector('span')!.firstChild as Text;
+    text.insertData(5, ' typed');
+    document.getSelection()!.collapse(text, 11);
+    press(box);
+    fixture.detectChanges();
+    expect(plainText((c.slide().elements[0] as ShapeElement).text)).toBe('Title typed one');
+    expect(c.editingId()).toBe(title.id);
+    expect(document.activeElement).toBe(box);
+    const selection = document.getSelection()!;
+    expect(box.contains(selection.focusNode)).toBe(true);
+    expect([selection.focusNode?.textContent, selection.focusOffset]).toEqual(['Title typed one', 11]);
+
+    // Once the edit ends, undo shows the text as it was.
+    box.dispatchEvent(new FocusEvent('blur'));
+    fixture.detectChanges();
+    c.undo();
+    fixture.detectChanges();
+    expect(box.textContent).toBe('Title one');
+    c.redo();
+    fixture.detectChanges();
+    expect(box.textContent).toBe('Title typed one');
+
+    c.notesOpen.set(true);
+    fixture.detectChanges();
+    const notes = el.querySelector<HTMLTextAreaElement>('.slides__notes-input')!;
+    notes.focus();
+    notes.value = 'Notes being typed';
+    press(notes);
+    expect(document.activeElement).toBe(notes);
+    // Leaving the field after the save is no edit of its own.
+    c.markSaved(await saved[1]);
+    notes.dispatchEvent(new Event('change'));
+    expect(c.dirty()).toBe(false);
+    c.undo();
+    expect(c.slide().notes).not.toBe('Notes being typed');
+    c.redo();
+
+    c.goTo(1);
+    const table = c.slide().elements.find((e): e is TableElement => e.kind === 'table')!;
+    const cell = await edit(table.id);
+    cell.querySelector('span')!.textContent = 'Typed cell';
+    press(cell);
+
+    const reread = await pptxToDeck(await (await saved[2]).arrayBuffer(), { id: 'x', name: 'x.pptx' }, parse);
+    expect(saved).toHaveLength(3);
+    expect(plainText((reread.deck.slides[0].elements[0] as ShapeElement).text)).toBe('Title typed one');
+    expect(reread.deck.slides[0].notes).toBe('Notes being typed');
+    const cells = reread.deck.slides[1].elements.find((e): e is TableElement => e.kind === 'table')!.rows;
+    expect(plainText(cells[0][0].text)).toBe('Typed cell');
+    el.remove();
+  });
+
+  it('opens web and mail links from a slide in a new window, and nothing else', async () => {
+    await open(await samplePptx());
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    for (const url of ['https://example.com', 'mailto:pat@example.com', '#top', 'javascript:alert(1)'])
+      fixture.componentInstance.openLink(url);
+    expect(opened.mock.calls.map(call => call[0])).toEqual(['https://example.com', 'mailto:pat@example.com']);
+    opened.mockRestore();
+  });
+
+  it('does not offer to duplicate a table, which a save could not write', async () => {
+    const el = await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    const duplicates = () => [...el.querySelectorAll('.slides__toolbar button')].filter(b => b.textContent?.trim() === 'Duplicate').length;
+    c.goTo(1);
+    const [title, table] = c.slide().elements;
+    c.onSelect(title.id);
+    fixture.detectChanges();
+    expect(duplicates()).toBe(1);
+    c.onSelect(table.id);
+    fixture.detectChanges();
+    expect(duplicates()).toBe(0);
+    key(el, 'd', { ctrlKey: true });
+    expect(c.slide().elements).toHaveLength(2);
+  });
+
+  it('shows what a save approximated', async () => {
+    await open(await samplePptx(), false);
+    const c = fixture.componentInstance;
+    c.goTo(1);
+    const table = c.slide().elements.find((e): e is TableElement => e.kind === 'table')!;
+    c.deck.update(deck => updateElement(deck, c.slide().id, table.id, { colWidths: table.colWidths.map(w => w / 2) }));
+    expect(c.warnings()).toEqual([]);
+    await c.content();
+    expect(c.warnings()).toEqual(['Table column widths and row heights are kept as in the original']);
+  });
+
   it('asks to save on Ctrl+S only while editable, and keeps shortcuts out of text being typed', async () => {
     const save = vi.fn();
     const el = await open(await samplePptx(), false);
@@ -245,7 +392,6 @@ describe('SlidesEditorComponent', () => {
       fixture.detectChanges();
       const at = () => c.comments.threads()[0].anchor;
       expect(at()).toEqual(expect.objectContaining({ x: title.left + title.width, y: title.top }));
-      c.onGestureStart();
       c.onGeometryChange({
         id: title.id,
         geometry: { left: title.left + 50, top: title.top + 20, width: title.width, height: title.height },
