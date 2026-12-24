@@ -1,6 +1,7 @@
 import { computed, signal } from '@angular/core';
 
 import { RangeRef, parseRangeA1, rangeA1 } from '../../shared/a1';
+import { resolveTarget } from '../../shared/ooxml';
 import {
   PivotCacheModel,
   PivotLocation,
@@ -143,14 +144,7 @@ export class PivotWorkspace {
 
   private cachePathOf(pivotPath: string): string | null {
     const rel = (this.preserved.rels[pivotPath] ?? []).find(r => r.type === REL_CACHE);
-    if (!rel) return null;
-    const base = pivotPath.slice(0, pivotPath.lastIndexOf('/') + 1);
-    const out: string[] = [];
-    for (const segment of (base + rel.target).split('/')) {
-      if (segment === '..') out.pop();
-      else if (segment !== '.' && segment) out.push(segment);
-    }
-    return rel.target.startsWith('/') ? rel.target.slice(1) : out.join('/');
+    return rel ? resolveTarget(pivotPath, rel.target) : null;
   }
 
   /** Where the cache reads from, resolving a table name. */
@@ -381,7 +375,7 @@ export class PivotWorkspace {
 
   private recordsPath(cachePath: string): string | null {
     const rel = (this.preserved.rels[cachePath] ?? []).find(r => r.type === REL_RECORDS);
-    return rel ? `${cachePath.slice(0, cachePath.lastIndexOf('/') + 1)}${rel.target}` : null;
+    return rel ? resolveTarget(cachePath, rel.target) : null;
   }
 
   private freePath(prefix: string, suffix: string): string {
