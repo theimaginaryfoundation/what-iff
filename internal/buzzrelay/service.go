@@ -168,6 +168,7 @@ func (s *Service) setDefaults() {
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + ThreadOf(w.ev).Root }
 	s.turns.Run = s.runInbound
 	s.turns.Logger = s.Logger
+	s.turns.Left = s.expectNotice
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
 	s.busy.Every = busyNoticeEvery

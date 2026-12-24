@@ -232,6 +232,7 @@ func (s *Service) setDefaults() {
 	s.turns.Counts = func(w inboundWork) bool { return addressed(w.reason) }
 	s.turns.Run = s.runInbound
 	s.turns.Logger = s.Logger
+	s.turns.Left = s.expectNotice
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
 	s.busy.Every = busyNoticeEvery

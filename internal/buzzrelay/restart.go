@@ -22,13 +22,32 @@ import (
 // that: the next server asks the community again for the last minute or so, and would answer them too.
 func (s *Service) Drain(ctx context.Context, disconnect func(context.Context)) {
 	s.defaults()
+	waiting := s.turns.Close() // before a running turn can be cut off (expectNotice)
 	s.Stopping.Drain(ctx, func(ctx context.Context) {
-		left := s.recordLeft(ctx, s.turns.Close())
+		left := s.recordLeft(ctx, waiting)
 		var closing sync.WaitGroup
 		closing.Go(func() { disconnect(ctx) })
 		s.tellRestarted(ctx, left, &s.told)
 		closing.Wait()
 	})
+}
+
+// expectNotice has the notice go under w when w's turn will not start, not under an older mention
+// of the same person in the thread, whose running turn may be cut off first.
+func (s *Service) expectNotice(w inboundWork) {
+	if !w.agent {
+		s.told.Expect(w.noticeKey(), w.ev.ID)
+	}
+}
+
+// noticeKey is who gets one notice: w's author in w's thread, as for its link (tellRestarted).
+func (w inboundWork) noticeKey() string {
+	return noticeKey(w.target.Binding.ID, ThreadOf(w.ev).Root, w.ev.PubKey)
+}
+
+// noticeKey names a person in a thread, "" for the channel's top-level messages.
+func noticeKey(bindingID uuid.UUID, thread, author string) string {
+	return bindingID.String() + "/" + thread + "/" + author
 }
 
 // recordLeft records mentions whose turn will not start, so that a redelivery is not answered as
@@ -45,9 +64,12 @@ func (s *Service) recordLeft(ctx context.Context, works []inboundWork) []models.
 		})
 		if err != nil {
 			s.Logger.Error("buzz relay: record a mention left by the restart", zap.String("event_id", w.ev.ID), zap.Error(err))
-		} else if created {
-			out = append(out, *link)
 		}
+		if err != nil || !created {
+			s.told.Drop(w.noticeKey(), w.ev.ID)
+			continue
+		}
+		out = append(out, *link)
 	}
 	return out
 }
@@ -88,7 +110,7 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.BuzzMessageL
 		if place == thread.Parent {
 			place = ""
 		}
-		told.Tell(l.BindingID.String()+"/"+place+"/"+l.AuthorPubKey,
+		told.Tell(noticeKey(l.BindingID, place, l.AuthorPubKey), thread.Parent,
 			func() bool { return s.claimNotice(ctx, l.ID) },
 			func() bool { return s.noticeIn(ctx, l.BindingID, *thread, NoticeRestarted) },
 			func() {

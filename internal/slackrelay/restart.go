@@ -21,13 +21,31 @@ import (
 // closes the connections and lets another instance lead.
 func (s *Service) Drain(ctx context.Context, disconnect func(context.Context)) {
 	s.defaults()
+	waiting := s.turns.Close() // before a running turn can be cut off (expectNotice)
 	s.Stopping.Drain(ctx, func(ctx context.Context) {
-		left := s.recordLeft(ctx, s.turns.Close())
+		left := s.recordLeft(ctx, waiting)
 		var closing sync.WaitGroup
 		closing.Go(func() { disconnect(ctx) })
 		s.tellRestarted(ctx, left, &s.told)
 		closing.Wait()
 	})
+}
+
+// expectNotice has the notice go under w when w's turn will not start, not under an older mention
+// of the same person in the thread, whose running turn may be cut off first.
+func (s *Service) expectNotice(w inboundWork) {
+	if !w.agent {
+		s.told.Expect(noticeKey(w.target.Binding.ID, w.msg.ThreadRoot(), w.msg.TS, w.msg.User), w.msg.TS)
+	}
+}
+
+// noticeKey is who gets one notice: the author of the message ts in its thread. The channel's
+// top-level messages, each its own thread's root, count as one thread.
+func noticeKey(bindingID uuid.UUID, threadRoot, ts, author string) string {
+	if threadRoot == ts {
+		threadRoot = ""
+	}
+	return bindingID.String() + "/" + threadRoot + "/" + author
 }
 
 // leave deals with mentions whose turn will not start because the server is stopping.
@@ -49,9 +67,12 @@ func (s *Service) recordLeft(ctx context.Context, works []inboundWork) []models.
 		})
 		if err != nil {
 			s.Logger.Error("slack relay: record a mention left by the restart", zap.String("ts", w.msg.TS), zap.Error(err))
-		} else if created {
-			out = append(out, *link)
 		}
+		if err != nil || !created {
+			s.told.Drop(noticeKey(w.target.Binding.ID, w.msg.ThreadRoot(), w.msg.TS, w.msg.User), w.msg.TS)
+			continue
+		}
+		out = append(out, *link)
 	}
 	return out
 }
@@ -87,11 +108,11 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.SlackMessage
 		if l.AgentDepth > 0 {
 			continue // an app's bot, which would answer the notice
 		}
-		place := l.ThreadTS
-		if l.MessageTS != nil && *l.MessageTS == place {
-			place = ""
+		ts := ""
+		if l.MessageTS != nil {
+			ts = *l.MessageTS
 		}
-		told.Tell(l.BindingID.String()+"/"+place+"/"+l.AuthorUserID,
+		told.Tell(noticeKey(l.BindingID, l.ThreadTS, ts, l.AuthorUserID), ts,
 			func() bool { return s.claimNotice(ctx, l.ID) },
 			func() bool { return s.notice(ctx, l.BindingID, l.ThreadTS, NoticeRestarted) },
 			func() {

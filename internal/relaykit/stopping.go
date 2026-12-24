@@ -139,7 +139,8 @@ func RecordContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // Told remembers who got the restart notice, so that each person gets one per thread however many
-// of their messages went unanswered.
+// of their messages went unanswered. While a server stops, several goroutines tell people at once;
+// the notice goes under the newest message all the same (Expect).
 type Told struct {
 	mu  sync.Mutex
 	who map[string]*toldPerson
@@ -148,20 +149,14 @@ type Told struct {
 type toldPerson struct {
 	// told: the notice arrived, or is on its way.
 	told bool
-	// owed take the messages that were given back, once a notice does arrive.
+	// expected is the message the notice will be for, while that is not on its way yet.
+	expected string
+	// owed take the messages without a notice of their own, once a notice does arrive.
 	owed []func() bool
 }
 
-// Tell posts the notice to who (a person in a thread) for one unanswered message. claim takes the
-// message, so that no other server gives a notice for it; false leaves it alone. post reports
-// whether the notice may have arrived. When it certainly did not, release gives the message back
-// for a later attempt, by this server or the next. A notice for another message of theirs that
-// arrives meanwhile covers it.
-func (t *Told) Tell(who string, claim, post func() bool, release func()) {
-	if !claim() {
-		return
-	}
-	t.mu.Lock()
+// person is who's record. The caller holds the lock.
+func (t *Told) person(who string) *toldPerson {
 	if t.who == nil {
 		t.who = map[string]*toldPerson{}
 	}
@@ -170,8 +165,56 @@ func (t *Told) Tell(who string, claim, post func() bool, release func()) {
 		p = &toldPerson{}
 		t.who[who] = p
 	}
+	return p
+}
+
+// Expect says that Tell will be called for this message of who's, newer than any before it. Until
+// then no older message of theirs gets the notice: Tell leaves those to it.
+func (t *Told) Expect(who, message string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.person(who).expected = message
+}
+
+// Drop takes an Expect back: this message gets no notice after all.
+func (t *Told) Drop(who, message string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if p := t.person(who); p.expected == message {
+		p.expected = ""
+	}
+}
+
+// leaves reports whether the notice is for another message, still to come. That notice then covers
+// this one too, which claim takes; if it never arrives, the next server finds both.
+func (t *Told) leaves(who, message string, claim func() bool) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p := t.person(who)
+	if p.expected == "" || p.expected == message {
+		return false
+	}
+	p.owed = append(p.owed, claim)
+	return true
+}
+
+// Tell posts the notice to who (a person in a thread) for one unanswered message, unless a newer
+// one is expected to get it (Expect). claim takes the message, so that no other server gives a
+// notice for it; false leaves it alone. post reports whether the notice may have arrived. When it
+// certainly did not, release gives the message back for a later attempt, by this server or the next.
+// A notice for another message of theirs that arrives meanwhile covers it.
+func (t *Told) Tell(who, message string, claim, post func() bool, release func()) {
+	if t.leaves(who, message, claim) {
+		return
+	}
+	if !claim() {
+		t.Drop(who, message)
+		return
+	}
+	t.mu.Lock()
+	p := t.person(who)
 	told := p.told
-	p.told = true
+	p.told, p.expected = true, ""
 	t.mu.Unlock()
 	if told {
 		return

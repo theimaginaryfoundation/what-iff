@@ -22,13 +22,27 @@ import (
 // closes the connections and lets another instance lead.
 func (s *Service) Drain(ctx context.Context, disconnect func(context.Context)) {
 	s.defaults()
+	waiting := s.turns.Close() // before a running turn can be cut off (expectNotice)
 	s.Stopping.Drain(ctx, func(ctx context.Context) {
-		left := s.recordLeft(ctx, s.turns.Close())
+		left := s.recordLeft(ctx, waiting)
 		var closing sync.WaitGroup
 		closing.Go(func() { disconnect(ctx) })
 		s.tellRestarted(ctx, left, &s.told)
 		closing.Wait()
 	})
+}
+
+// expectNotice has the notice go under w when w's turn will not start, not under an older tag of the
+// same person in the place, whose running turn may be cut off first.
+func (s *Service) expectNotice(w inboundWork) {
+	if (recorded{msg: w.msg, reason: w.reason}).tellable() {
+		s.told.Expect(noticeKey(w.target.Binding.ID, w.msg.ChannelID, w.msg.AuthorID), w.msg.ID)
+	}
+}
+
+// noticeKey is who gets one notice: a person in a place.
+func noticeKey(bindingID uuid.UUID, channelID, author string) string {
+	return placeKey(bindingID, channelID) + "/" + author
 }
 
 // leave deals with messages whose turn will not start because the server is stopping.
@@ -42,7 +56,12 @@ func (s *Service) leave(ctx context.Context, works []inboundWork) {
 func (s *Service) recordLeft(ctx context.Context, works []inboundWork) []models.DiscordMessageLink {
 	var out []models.DiscordMessageLink
 	for _, w := range works {
-		if !(recorded{msg: w.msg, reason: w.reason}).tellable() || s.edits.dropped(w.target.Bot.ID, w.msg.ID) {
+		if !(recorded{msg: w.msg, reason: w.reason}).tellable() {
+			continue
+		}
+		key := noticeKey(w.target.Binding.ID, w.msg.ChannelID, w.msg.AuthorID)
+		if s.edits.dropped(w.target.Bot.ID, w.msg.ID) {
+			s.told.Drop(key, w.msg.ID)
 			continue
 		}
 		link, created, err := s.Store.RecordInboundDiscordMessage(ctx, models.DiscordInbound{
@@ -51,9 +70,12 @@ func (s *Service) recordLeft(ctx context.Context, works []inboundWork) []models.
 		})
 		if err != nil {
 			s.Logger.Error("discord relay: record a tag left by the restart", zap.String("discord_message_id", w.msg.ID), zap.Error(err))
-		} else if created {
-			out = append(out, *link)
 		}
+		if err != nil || !created {
+			s.told.Drop(key, w.msg.ID)
+			continue
+		}
+		out = append(out, *link)
 	}
 	return out
 }
@@ -92,7 +114,7 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.DiscordMessa
 			continue
 		}
 		under := InboundMessage{ChannelID: l.DiscordChannelID, ID: *l.DiscordMessageID}
-		told.Tell(placeKey(l.BindingID, l.DiscordChannelID)+"/"+l.AuthorID,
+		told.Tell(noticeKey(l.BindingID, l.DiscordChannelID, l.AuthorID), under.ID,
 			func() bool { return s.claimNotice(ctx, l.ID) },
 			func() bool { return s.channelNotice(ctx, l.BindingID, under, NoticeRestarted) },
 			func() {
