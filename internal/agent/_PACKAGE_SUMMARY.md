@@ -106,7 +106,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A chat turn registers them all with its adapter (`turnFunctionToolSpecs`), and before every round `handleAgentLoop` calls the adapter's `provider.ToolScoper.ScopeTools` with `chatContext.loadedToolFilter`, so a tool loaded by `load_tools` is sent from the next round of the same turn and an unloaded one costs no tokens.
   The built-in tools a turn can load are listed by name and one-line summary in the developer context (`loadableToolsDeveloperContext`); dispatch refuses an unloaded one with a pointer to `load_tools`.
   `load_tools`/`unload_tools` without `mcp_server_id` act on built-in tools (unload by name also finds MCP tools on any connector); their loaded set is the chat's built-in row in `ChatMCPToolState`.
-  Sub-agent loops are not load-gated: `loadedToolFilter` is nil there, so their skills' MCP tools are all sent.
+  Sub-agent loops are not load-gated: `loadedToolFilter` is nil there, so their skills' MCP tools are all sent, and `subagentToolContext` counts each as loaded so dispatch runs it.
 - **Checkpoint tool unload (`checkpoint_tool_unload.go`, #304):** after a checkpoint persists its summary, `unloadToolsUnusedInSegment` unloads every loaded tool (MCP or built-in) that no message since the previous checkpoint's window start called (`ChatToolNamesUsedSince` + `RetainChatLoadedTools`), so unused tool definitions are not carried into the next segment.
   It runs inside the turn, under the chat's turn gate, so no later turn can load a tool mid-prune; the model reloads what it needs with `load_tools`.
 - **The user's name in context (`context_user_name_seam.go`):** the first-message line "The user's name is …" uses `contextUserName`, which asks `contextUserNameForUser` (a private seam, nil here) and falls back to the username.
@@ -478,6 +478,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   The target model's provider and `tool_support`/`vision_support` come from its models-table row (the seed list as a fallback, for names without a row), the same data chat turns gate on.
   Routing: Anthropic/z.ai via the Messages API (`ZAIProvider` for GLM), Gemini/Mistral/DeepSeek/Qwen/Xiaomi via the shared Chat Completions helpers (`runSubagentChatCompletions`: `buildOpenAIChatCompletionsParams`, `openAIChatCompletionFunctionTools`, `openAIChatCompletionsAdapter`), everything else via OpenAI Responses.
   Only the requested skills' MCP tools are exposed; if the model is not `tool_support` and skills would add tools, the call fails with a specific error rather than dropping or force-sending them.
+  A sub-agent always counts as unattended, even one an attended turn starts, so a connector's `unattended_writes` setting limits which of those tools it is offered and may run.
   Missing API keys and provider API errors are surfaced verbatim (provider-labelled) in the tool result.
 - **Metering boundary:** The agent gates each billable turn through
   `metering.Meter.Check` and returns its opaque `Decision` to `Record` after
@@ -586,6 +587,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   They verify the tool-call error records used for persistence and error text serialized for OpenAI and Claude, including Claude's `is_error` flag.
 - `processtoolcall_test.go` — catalog-derived tool list and dispatch handler registration (including `list` and `run_subagent`).
 - `subagent_tools_test.go` — minimal subagent context composition and argument validation behavior.
+- `subagent_mcp_test.go` — a skill's connector tool called by a sub-agent reaching the connector on each request shape (Messages, Responses, Chat Completions), and a read-only-when-unattended connector neither offering nor running its other tools there.
 - `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics.
 - `testsupport_test.go` — shared datastore and agent constructors for unit tests.
 - `rituals_test.go`, `retired_rituals_test.go` — ritual helpers and the retired system-ritual ID.

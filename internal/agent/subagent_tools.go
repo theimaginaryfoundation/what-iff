@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -387,26 +386,28 @@ func errSubagentToolsUnsupported(provider models.ModelProvider, modelName string
 // subagentToolContext is the context a sub-agent's tool loop runs under. Its chat is a fresh
 // conversation, but it carries the PARENT chat's sandbox, so every tool the sub-agent can
 // invoke is gated exactly as it would be in the chat that started it.
+//
+// mcpServers are the skills' connectors. A sub-agent has no load_tools, so every connector tool it
+// is offered counts as loaded: dispatch refuses a connector tool that is not. It has no prompt job
+// either, so it is unattended whatever turn started it (chatContext.attended), and a connector's
+// unattended_writes setting limits it.
 func subagentToolContext(userID uuid.UUID, modelName string, sandboxed bool, mcpServers []*models.MCPServer, offered map[string]struct{}) *chatContext {
 	c := &chatContext{
-		userID:     userID,
-		chat:       &models.Chat{ID: uuid.New(), UserID: userID, ContextScope: sandboxScope(sandboxed)},
-		mcpServers: mcpServers,
-		model:      modelName,
+		userID: userID,
+		chat:   &models.Chat{ID: uuid.New(), UserID: userID, ContextScope: sandboxScope(sandboxed)},
+		model:  modelName,
 	}
-	c.setOfferedTools(offered)
-	return c
-}
-
-// openAIFunctionToolNames lists the function-tool names in an OpenAI tool list.
-func openAIFunctionToolNames(toolParams []responses.ToolUnionParam) map[string]struct{} {
-	out := make(map[string]struct{}, len(toolParams))
-	for _, t := range toolParams {
-		if t.OfFunction != nil {
-			out[t.OfFunction.Name] = struct{}{}
+	// A full tool name carries its connector, so the same list under each connector is enough.
+	loaded := make(map[uuid.UUID][]string, len(mcpServers))
+	names := setToSortedSlice(offered)
+	for _, server := range mcpServers {
+		if server != nil {
+			loaded[server.ID] = names
 		}
 	}
-	return out
+	c.setMCPServerCache(mcpServers, loaded)
+	c.setOfferedTools(offered)
+	return c
 }
 
 // sandboxed is the parent chat's sandbox: the sub-agent's tool loop inherits it.
@@ -498,26 +499,21 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 		}, nil
 	}
 
-	mcpTools := a.getSubagentMCPTools(ctx, userID, ritualIDs, modelName)
-	if len(mcpTools) > 0 && !caps.ToolSupport {
-		return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpTools))
+	mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, ritualIDs)
+	if len(mcpSpecs) > 0 && !caps.ToolSupport {
+		return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
 	}
 	params := modelContext.BuildOpenAIResponseParams(provider.OpenAIResponseParamsOptions{
 		Model:             modelName,
 		SafetyUserID:      userID.String(),
 		MaxOutputTokens:   provider.DefaultMaxContentLength,
 		ParallelToolCalls: false,
-		Tools:             mcpTools,
+		Tools:             agenttools.OpenAIFunctionTools(mcpSpecs),
 		Instructions:      "",
 	})
 	provider.ApplyOpenAIReasoning(&params, effort)
 	adapter := provider.NewOpenAIAdapter(a.OpenAIProvider, params)
-	toolCtx := subagentToolContext(userID, modelName, sandboxed, nil, openAIFunctionToolNames(mcpTools))
-	if len(ritualIDs) > 0 {
-		if servers, err := a.ds.ListRitualMCPServers(ctx, userID, ritualIDs); err == nil {
-			toolCtx.mcpServers = servers
-		}
-	}
+	toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
 	final, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)
 	if err != nil {
 		return &subagentCallResult{Calls: subagentCalls(adapter, nil)}, provider.WrapSafetyViolationError(models.SafetyViolationProviderOpenAI, fmt.Errorf("OpenAI subagent call failed: %w", err))

@@ -9,7 +9,6 @@ import (
 	anthropic "github.com/anthropics/anthropic-sdk-go"
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
@@ -18,18 +17,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// getSubagentMCPTools returns MCP tool params for ritual-only contexts (e.g. run_subagent).
-// It loads ritual MCP servers only — no chat-level MCP servers are included.
-func (a *Agent) getSubagentMCPTools(ctx context.Context, userID uuid.UUID, ritualIDs []uuid.UUID, _ string) []responses.ToolUnionParam {
-	specs, _ := a.getSubagentMCPFunctionToolSpecs(ctx, userID, ritualIDs)
-	if len(specs) == 0 {
-		return nil
-	}
-	return agenttools.OpenAIFunctionTools(specs)
-}
-
 // getSubagentMCPFunctionToolSpecs returns the MCP tools of the given skills' connectors for a
-// sub-agent, and those connectors. The parent turn's allowlist (withSubagentToolAllowlist) filters
+// sub-agent, and those connectors (the chat's own connectors are not included). The parent turn's allowlist (withSubagentToolAllowlist) filters
 // the tools; one that names no MCP tool leaves the connectors uncontacted.
 func (a *Agent) getSubagentMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, ritualIDs []uuid.UUID) ([]agenttools.FunctionToolSpec, []*models.MCPServer) {
 	allowed := subagentToolAllowlist(ctx)

@@ -241,7 +241,6 @@ func TestToolAllowlist_SubagentMCPTools(t *testing.T) {
 	listed := withSubagentToolAllowlist(ctx, map[string]bool{agenttools.RunSubagentToolSpec.Name: true, keep: true})
 	got, _ := agent.getSubagentMCPFunctionToolSpecs(listed, chatCtx.userID, skills)
 	assert.Equal(t, []string{keep}, mcpToolNames(got))
-	assert.Len(t, agent.getSubagentMCPTools(listed, chatCtx.userID, skills, ""), 1, "the Responses sub-agent path filters too")
 
 	before := hits.Load()
 	none := withSubagentToolAllowlist(ctx, map[string]bool{agenttools.RunSubagentToolSpec.Name: true})
