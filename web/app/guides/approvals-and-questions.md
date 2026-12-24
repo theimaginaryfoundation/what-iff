@@ -39,7 +39,7 @@ While it waits, the reply simply pauses. Nothing is lost, and it carries on once
 
 ### 1. Spot the card
 
-When your personality asks, a card appears just above your message box. Its title tells you what kind it is: **A question**, **A few questions**, or **Approval needed**. Next to the title you'll see how long it will wait, like **Waiting until 3:42 PM**.
+When your personality asks, a card appears just above your message box. Its title tells you what kind it is: **A question**, **A few questions**, or **Approval needed**. In a [sandboxed thread](sandboxed-threads.md#let-memories-in) you may also see **Let these memories in?** Next to the title you'll see how long it will wait, like **Waiting until 3:42 PM**.
 
 ![A question card above the message box titled A question, showing Waiting until 1:04 PM, the question Which journal format do you prefer: paper, an app, or voice notes?, three choices with Paper marked Recommended, an Other… row, and a Send answer button](images/approvals-and-questions/single-question@2x.png)
 *A single question. Pick an answer, or choose **Other…** to write your own.*

@@ -22,6 +22,9 @@ import (
 //     (jobs, skills, personalities, other conversations) are not available;
 //   - memories it creates are always Chat-scoped, so nothing it learns reaches the account.
 //
+// The one exception is a door the owner opened: look_outside then returns the account memories their
+// rule lets in (ADR 0x067, internal/agent/sandbox_door.go).
+//
 // Tools build their refusal text with sandboxedNote so the model gets one consistent message.
 
 // sandboxedNote is the refusal text for a capability a sandboxed chat does not have.

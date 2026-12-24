@@ -48,6 +48,16 @@ describe('AgentPromptQuestionsComponent', () => {
     update();
   }
 
+  it('leaves out "Other…" where only the options can answer, and still sends an empty pick', () => {
+    expect(host.textContent).toContain('Other…');
+    fixture.componentRef.setInput('ownAnswers', false);
+    fixture.componentRef.setInput('questions', [{ ...QUESTIONS[1], optional: true }]);
+    update();
+    expect(host.textContent).not.toContain('Other…');
+    button('agent-prompt-submit')?.click();
+    expect(answers.map(a => a.action)).toEqual(['accept']);
+  });
+
   it('shows one question at a time, with a tab for each and where it is', () => {
     expect(tabs().map(t => t.textContent?.trim())).toEqual(['Format', 'Sections', 'Deadline', 'Notes']);
     expect(host.textContent).toContain('Question 1 of 4');

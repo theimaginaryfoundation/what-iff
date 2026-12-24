@@ -79,6 +79,10 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			out, err := a.memoryTool.CreateMemoryToolAs(ctx, chatCtx.chat, a.createMemoryOrigin(ctx, chatCtx), a.createMemoryNames(ctx, chatCtx), input)
 			return out, nil, err
 		},
+		tools.LookOutsideToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			out, err := a.lookOutsideTool(ctx, chatCtx, input)
+			return out, nil, err
+		},
 		tools.ArchiveMemoryToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := a.archiveMemoryTool.Archive(ctx, chatCtx.chat, chatCtx.externalMemoryChat(), input)
 			return out, nil, err

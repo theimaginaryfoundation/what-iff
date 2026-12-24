@@ -69,6 +69,10 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		tools.ListMoodsToolSpec.Name:
 		// Retrieval / listing results: stable enough to persist without expiry.
 		return toolContextPolicy{persist: true, ttlTurns: noTTL}
+	case tools.LookOutsideToolSpec.Name:
+		// What the owner's rule let in is for the reply it was looked up for. Replaying it would keep
+		// it in the thread after the owner closed the door or changed their mind; the agent looks again.
+		return toolContextPolicy{persist: false}
 	case tools.CreateMemoryToolSpec.Name,
 		tools.ArchiveMemoryToolSpec.Name,
 		tools.MoveFilesToolSpec.Name,

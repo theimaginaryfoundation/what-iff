@@ -140,6 +140,7 @@ describe('agent prompt card helpers', () => {
     expect(promptHeading({ kind: 'approval' }, 'agent')).toBe('Approval needed');
     expect(promptHeading({ kind: 'form', server_name: 'GitHub' }, 'mcp_elicitation')).toBe('GitHub is asking');
     expect(promptHeading({ kind: 'questions', questions: [single, multi] }, 'agent')).toBe('A few questions');
+    expect(promptHeading({ kind: 'questions', questions: [multi] }, 'sandbox_door')).toBe('Let these memories in?');
   });
 
   it('names the change in an enforced approval footer', () => {

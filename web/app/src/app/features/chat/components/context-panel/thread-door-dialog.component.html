@@ -1,0 +1,250 @@
+<ui-modal
+  [open]="true"
+  [portal]="true"
+  size="lg"
+  labelledBy="thread-door-title"
+  describedBy="thread-door-intro"
+  (dismiss)="dismiss($event)"
+>
+  <h2 modal-header id="thread-door-title" class="door-dialog__title">What may this thread know?</h2>
+
+  <div #body class="door-dialog" data-testid="thread-door-dialog">
+    <p id="thread-door-intro" class="door-dialog__intro">
+      This thread is walled off from your account. Write what may come in, in your own words, and each memory is checked against it when the
+      agent looks for one. A small AI model does the checking. What it recognizes as private never comes in without your yes, but it can
+      miss a hint, and now and then it lets something through that you'd have stopped. If nothing may ever get in, leave the wall as it is.
+    </p>
+
+    @if (service.waiting().length) {
+      <section class="door-dialog__section" aria-labelledby="thread-door-waiting">
+        <h3 id="thread-door-waiting" class="door-dialog__heading">Waiting for you ({{ service.waiting().length }})</h3>
+        <ul class="door-dialog__list" data-list="waiting" data-testid="thread-door-waiting-list">
+          @for (item of service.waiting(); track item.id) {
+            <li class="door-dialog__item">
+              <div class="door-dialog__text">
+                <p class="door-dialog__memory">{{ item.content }}</p>
+                <p class="door-dialog__reason">
+                  @if (item.private) {
+                    <ui-badge intent="warning">Private</ui-badge>
+                  }
+                  {{ item.reason }}
+                </p>
+              </div>
+              <div class="door-dialog__answers">
+                <ui-button size="xs" [disabled]="!!busy()" (activate)="decide(item, true)" [ariaLabel]="'Let in: ' + item.content">
+                  Let in
+                </ui-button>
+                <ui-button size="xs" [disabled]="!!busy()" (activate)="decide(item, false)" [ariaLabel]="'Keep out: ' + item.content">
+                  Keep out
+                </ui-button>
+              </div>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
+    <div class="door-dialog__field">
+      <label class="door-dialog__label" for="thread-door-rule">What may come in, and what may not</label>
+      <textarea
+        id="thread-door-rule"
+        class="door-dialog__input"
+        rows="4"
+        maxlength="2000"
+        placeholder="Anything about the campaign itself: the world, the party, our house rules. Nothing about the players' real lives, and no spoilers for what I have planned."
+        data-testid="thread-door-rule"
+        [value]="rule()"
+        (input)="rule.set($any($event.target).value)"
+      ></textarea>
+    </div>
+
+    <div class="door-dialog__field">
+      <label class="door-dialog__label" for="thread-door-audience">Who else reads this thread?</label>
+      <input
+        id="thread-door-audience"
+        class="door-dialog__input"
+        type="text"
+        maxlength="300"
+        placeholder="The four players of my game, on Discord"
+        data-testid="thread-door-audience"
+        [value]="audience()"
+        aria-describedby="thread-door-audience-hint"
+        (input)="audience.set($any($event.target).value)"
+      />
+      <span id="thread-door-audience-hint" class="door-dialog__hint"
+        >The same memory can be fine for one group and not for another. If it's only you, say so.</span
+      >
+    </div>
+
+    <div class="door-dialog__try">
+      <ui-button
+        size="sm"
+        variant="secondary"
+        [loading]="busy() === 'trying'"
+        [disabled]="!hasRule() || !!busy()"
+        (activate)="tryRule()"
+        data-testid="thread-door-try"
+      >
+        {{ tried() ? "Try it again" : "Try it on my memories" }}
+      </ui-button>
+      <span class="door-dialog__hint">
+        @if (busy() === "trying") {
+          Checking your latest memories…
+        } @else if (outdated()) {
+          You changed this since you tried it.
+        } @else if (!tried()) {
+          Shows what this would do with your latest memories. Nothing comes in yet.
+        }
+      </span>
+    </div>
+
+    @if (lapsing(); as n) {
+      <p class="door-dialog__notice" role="status" data-testid="thread-door-lapsing">
+        {{ n === 1 ? "1 memory you let in waits" : n + " memories you let in wait" }} for your answer again once you save, because you
+        changed the rule or who reads the thread.
+      </p>
+    }
+
+    @if (voided(); as n) {
+      <p class="door-dialog__notice" role="status" data-testid="thread-door-voided">
+        {{ n === 1 ? "1 memory you just let in no longer counts" : n + " memories you just let in no longer count" }}, because you changed
+        the rule or who reads the thread after that. Try it again to see them.
+      </p>
+    }
+
+    @if (tried(); as result) {
+      <div class="door-dialog__result" [class.door-dialog__result--outdated]="outdated()" data-testid="thread-door-result">
+        @if (!result.items.length) {
+          <p class="door-dialog__hint">You have no memories to try it on yet.</p>
+        }
+        @if (result.untested_model; as model) {
+          <p class="door-dialog__notice" data-testid="thread-door-untested">
+            The model that does the checking here ({{ model }}) was never tested for this, so nothing comes in without your yes.
+          </p>
+        }
+        @if (dropped(); as n) {
+          <p class="door-dialog__notice" data-testid="thread-door-dropped">
+            {{ n === 1 ? "1 of your answers is" : n + " of your answers are" }} gone: the memory changed, or is no longer among your latest.
+          </p>
+        }
+        @for (group of groups(); track group.verdict) {
+          <section class="door-dialog__section" [attr.aria-labelledby]="'thread-door-' + group.verdict">
+            <h3 [id]="'thread-door-' + group.verdict" class="door-dialog__heading">{{ group.title }} ({{ group.items.length }})</h3>
+            <ul class="door-dialog__list">
+              @for (item of group.items; track item.memory_id) {
+                <li class="door-dialog__item" [attr.data-verdict]="item.verdict">
+                  <div class="door-dialog__text">
+                    <p class="door-dialog__memory">{{ item.content }}</p>
+                    @if (item.private || item.ruled || item.verdict !== "pass") {
+                      <p class="door-dialog__reason">
+                        @if (item.private) {
+                          <ui-badge intent="warning">Private</ui-badge>
+                        }
+                        {{
+                          item.ruled
+                            ? "You decided this one."
+                            : item.verdict === "unchecked"
+                              ? "The model gave no answer about this one. Try again in a moment."
+                              : item.reason
+                        }}
+                      </p>
+                    }
+                  </div>
+                  <div class="door-dialog__answers" role="group" [attr.aria-label]="'Your answer about: ' + item.content">
+                    @if (item.verdict !== "pass" || rulings().get(item.memory_id) === true) {
+                      <ui-tag [selected]="rulings().get(item.memory_id) === true" (toggle)="setRuling(item, true)">Let it in</ui-tag>
+                    }
+                    @if (item.verdict !== "hold" || rulings().get(item.memory_id) === false) {
+                      <ui-tag [selected]="rulings().get(item.memory_id) === false" (toggle)="setRuling(item, false)">Keep it out</ui-tag>
+                    }
+                  </div>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      </div>
+    }
+
+    @if (service.decided().length) {
+      <details class="door-dialog__decided">
+        <summary>Your answers ({{ service.decided().length }})</summary>
+        <ul class="door-dialog__list" data-list="decided">
+          @for (item of service.decided(); track item.id) {
+            <li class="door-dialog__item">
+              <div class="door-dialog__text">
+                <p class="door-dialog__memory">{{ item.content }}</p>
+                <p class="door-dialog__reason">{{ item.status === "let_in" ? "You let it in." : "You kept it out." }}</p>
+              </div>
+              <div class="door-dialog__answers">
+                <ui-button
+                  size="xs"
+                  variant="ghost"
+                  [disabled]="!!busy()"
+                  (activate)="forget(item)"
+                  [ariaLabel]="'Take back your answer about: ' + item.content"
+                >
+                  Take back
+                </ui-button>
+              </div>
+            </li>
+          }
+        </ul>
+      </details>
+    }
+
+    @if (service.held().length) {
+      <details class="door-dialog__decided" data-testid="thread-door-held">
+        <summary>Stopped by your rule ({{ service.held().length }})</summary>
+        <ul class="door-dialog__list" data-list="held">
+          @for (item of service.held(); track item.id) {
+            <li class="door-dialog__item">
+              <div class="door-dialog__text">
+                <p class="door-dialog__memory">{{ item.content }}</p>
+                <p class="door-dialog__reason">
+                  @if (item.private) {
+                    <ui-badge intent="warning">Private</ui-badge>
+                  }
+                  {{ item.reason }}
+                </p>
+              </div>
+              <div class="door-dialog__answers">
+                <ui-button
+                  size="xs"
+                  variant="ghost"
+                  [disabled]="!!busy()"
+                  (activate)="decide(item, true, 'held')"
+                  [ariaLabel]="'Let in: ' + item.content"
+                >
+                  Let in
+                </ui-button>
+              </div>
+            </li>
+          }
+        </ul>
+      </details>
+    }
+
+    @if (error(); as message) {
+      <p class="door-dialog__error" role="alert">{{ message }}</p>
+    }
+  </div>
+
+  <div modal-footer class="door-dialog__footer">
+    <label class="door-dialog__open">
+      <ui-checkbox [checked]="doorOpen()" (checkedChange)="doorOpen.set($event)" testId="thread-door-open" />
+      Let memories in by this rule
+    </label>
+    <ui-button size="sm" variant="ghost" [disabled]="busy() === 'saving'" (activate)="dismiss('cancel')">Cancel</ui-button>
+    <ui-button
+      size="sm"
+      variant="primary"
+      [loading]="busy() === 'saving'"
+      [disabled]="!!busy() || !canSave()"
+      (activate)="save()"
+      data-testid="thread-door-save"
+    >
+      Save
+    </ui-button>
+  </div>
+</ui-modal>

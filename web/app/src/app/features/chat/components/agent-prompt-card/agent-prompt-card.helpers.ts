@@ -231,6 +231,7 @@ export function linkHost(url: string | undefined): string | null {
 /** The card's heading. */
 export function promptHeading(payload: AgentPromptPayload, source: AgentPromptSource): string {
   if (source === 'tool_approval') return 'Approval required';
+  if (source === 'sandbox_door') return 'Let these memories in?';
   if (payload.kind === 'approval') return 'Approval needed';
   if (payload.kind === 'connector_setup') return 'Set up a connector';
   if (source === 'mcp_elicitation') return payload.server_name ? `${payload.server_name} is asking` : 'A connector is asking';

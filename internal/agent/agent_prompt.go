@@ -40,6 +40,7 @@ type agentPromptStore interface {
 	GetAgentPrompt(ctx context.Context, userID, id uuid.UUID) (*models.AgentPrompt, error)
 	AnswerAgentPrompt(ctx context.Context, userID, chatID, id uuid.UUID, resp models.AgentPromptResponse) (*models.AgentPrompt, error)
 	CloseAgentPrompt(ctx context.Context, userID, id uuid.UUID, status models.AgentPromptStatus) (bool, error)
+	EmptyAgentPrompt(ctx context.Context, userID, id uuid.UUID) error
 }
 
 func (a *Agent) promptStore() agentPromptStore {
@@ -224,6 +225,20 @@ func (a *Agent) closePrompt(userID, id uuid.UUID, status models.AgentPromptStatu
 		return true
 	}
 	return closed
+}
+
+// emptyPrompt removes the text of a prompt that ended and of its answer, on a context of its own (the
+// turn's may be cancelled). For prompts that quote something the person can delete elsewhere.
+func (a *Agent) emptyPrompt(userID, id uuid.UUID) {
+	store := a.promptStore()
+	if store == nil || id == uuid.Nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.lifecycleCtx), agentPromptCloseTimeout)
+	defer cancel()
+	if err := store.EmptyAgentPrompt(ctx, userID, id); err != nil {
+		a.logger.Warn("failed to empty agent prompt", zap.String("prompt_id", id.String()), zap.Error(err))
+	}
 }
 
 // AnswerPrompt records the person's answer to a prompt in their chat and wakes its turn when it

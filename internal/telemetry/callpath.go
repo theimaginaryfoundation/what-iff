@@ -26,6 +26,8 @@ const (
 	// CallPathCompletion is a stateless completion a plugin makes for an account
 	// (plugins.Completer).
 	CallPathCompletion CallPath = "completion"
+	// CallPathSandboxDoor is the judging of account memories at a sandboxed chat's door.
+	CallPathSandboxDoor CallPath = "sandbox_door"
 )
 
 type ctxKeyCallPath struct{}

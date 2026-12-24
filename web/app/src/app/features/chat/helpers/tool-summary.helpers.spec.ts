@@ -12,6 +12,8 @@ describe('summarizeToolCall', () => {
   it('counts what a search found, ahead of the query so a narrow row keeps it', () => {
     expect(summary('web_search', { query: 'red fox' }, { results: [{ title: 'a' }, { title: 'b' }] })).toBe('2 results for “red fox”');
     expect(summary('web_search', { query: 'red fox' }, { results: [] })).toBe('No results for “red fox”');
+    // Its note is an instruction to the agent.
+    expect(summary('look_outside', { query: 'the date' }, { memories: [], note: "Don't speculate." })).toBe('No memories for “the date”');
     expect(summary('web_search', 'red fox', 'Queries: red fox\nSources:\n- Foxes (https://a.example/x)')).toBe('1 result for “red fox”');
     expect(summary('web_search', { query: 'red fox' }, '', 'running')).toBe('“red fox”');
   });

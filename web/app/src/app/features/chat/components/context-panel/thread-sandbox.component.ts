@@ -4,11 +4,13 @@ import { isSandboxed } from '../../../../core/models/chat.model';
 import { ButtonComponent } from '../../../../shared/ui/button/button.component';
 import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
 import { ContextPanelService } from '../../services/context-panel.service';
+import { ThreadDoorService } from '../../services/thread-door.service';
 import { ThreadSandboxService } from '../../services/thread-sandbox.service';
+import { ThreadDoorComponent } from './thread-door.component';
 
 /** What a sandboxed thread can and cannot do. Shown in the help hint. */
 export const SANDBOX_COPY =
-  'A sandboxed thread reads only itself: no memories made elsewhere, no other conversations, no shared personality scratchpad (it keeps its own for this thread), no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.';
+  'A sandboxed thread reads only itself: no memories made elsewhere (unless you write a rule that lets some in), no other conversations, no shared personality scratchpad (it keeps its own for this thread), no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.';
 
 /**
  * The sandbox box for the active thread, shown only while the thread is sandboxed. A thread can leave
@@ -18,7 +20,7 @@ export const SANDBOX_COPY =
 @Component({
   selector: 'app-thread-sandbox',
   standalone: true,
-  imports: [ButtonComponent, HelpHintComponent],
+  imports: [ButtonComponent, HelpHintComponent, ThreadDoorComponent],
   template: `
     @if (chat() && sandboxed()) {
       <div class="sandbox">
@@ -36,6 +38,7 @@ export const SANDBOX_COPY =
             </div>
           }
         </dl>
+        <app-thread-door [chatId]="chat()!.id" />
         <ui-button size="sm" variant="secondary" [disabled]="saving()" (activate)="leaveSandbox()" data-testid="sandbox-leave">
           Remove from sandbox
         </ui-button>
@@ -126,6 +129,7 @@ export const SANDBOX_COPY =
 export class ThreadSandboxComponent {
   private readonly context = inject(ContextPanelService);
   private readonly sandbox = inject(ThreadSandboxService);
+  private readonly door = inject(ThreadDoorService);
 
   readonly copy = SANDBOX_COPY;
 
@@ -134,8 +138,10 @@ export class ThreadSandboxComponent {
   /** What the thread can see, in a few words. `closed` rows are the ones the sandbox shuts. */
   readonly sees = computed<readonly { label: string; value: string; closed: boolean }[]>(() => {
     const sandboxed = this.sandboxed();
+    const door = this.door.door();
+    const inside = door ? (door.open ? 'By your rule' : 'This thread only') : this.door.failed() ? 'Not known' : 'Checking…';
     return [
-      { label: 'Your memories', value: sandboxed ? 'This thread only' : 'All', closed: sandboxed },
+      { label: 'Your memories', value: sandboxed ? inside : 'All', closed: sandboxed },
       { label: 'Other conversations', value: sandboxed ? 'Hidden' : 'Visible', closed: sandboxed },
       { label: 'Account files', value: sandboxed ? 'Hidden' : 'Visible', closed: sandboxed },
       { label: 'Tools', value: sandboxed ? 'Limited' : 'All', closed: sandboxed },

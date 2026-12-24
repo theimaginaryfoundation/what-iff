@@ -52,7 +52,9 @@ func buildFirstChatToolLines(firstPartyWebSearch bool) []string {
 			continue
 		}
 		switch def.Spec.Name {
-		case agenttools.ToolNameWebSearch, agenttools.ToolNameFetchPage:
+		case agenttools.ToolNameWebSearch, agenttools.ToolNameFetchPage,
+			// Only a sandboxed thread with a door has it, which no new account does.
+			agenttools.LookOutsideToolSpec.Name:
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("- `%s`: %s", def.Spec.Name, compactToolDescription(def.Spec.Description)))

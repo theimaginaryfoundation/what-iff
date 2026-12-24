@@ -331,6 +331,16 @@ A write that links a row to an id from a request checks first that the id is the
   `AppendSandboxScratchpad` and `RewriteChatScratchpad` are the sandbox counterparts of `AppendPersonalityScratchpad` and `RewritePersonalityScratchpad`: same bounds, notes appended mid-rewrite kept, and writes serialized by locking the chat row.
   `UpdateSandboxScratchpad` refuses a chat that is no longer sandboxed (`ErrChatNotSandboxed`), `UpdateChat` deletes a chat's sandbox scratchpads when it leaves the sandbox, and a scratchpad snapshot that names a chat reverts into that sandbox.
   `CreateChat` and `UpdateChat` write `context_scope` (validated; `ErrInvalidRequestBody` for an unknown scope); `UpdateChat` writes it only when `SetContextScope` is true, so a stale copy saved by a turn cannot un-sandbox a chat.
+- **The sandbox's door (ADR 0x067, `sandbox_door.go`):** `SandboxDoor` (one per chat: rule, audience, open) and `SandboxDoorItem` (a memory that waits for the owner, their ruling on it, or one the rule held).
+  Every write locks the chat row and refuses a chat that is no longer sandboxed; `SaveSandboxDoor` writes the door and the rulings given with it in one transaction.
+  A ruling is about the text the owner saw: one on a changed memory fails with `ErrSandboxDoorStale`, and the memory waits with its new text, marked private because nothing has judged it.
+  Saving other readers makes every "let in" wait again, another rule only the private ones, and both forget what was held (`reopenSandboxDoorItemsTx`).
+  `AddSandboxDoorItems` stores nothing when the door changed since the look began, and past `MaxSandboxDoorWaiting` it holds instead of asking; what the owner withheld never becomes held, because that ends with the rule.
+  Door writes lock the chat, then the memories they are about (`lockSandboxedTx`, `lockRowsForShare`), then the items; a merge locks memories, then items.
+  A memory merge copies what the owner withheld to the surviving memory (`carrySandboxDoorAnswersTx`).
+  `SearchAccountMemories` and `ListAccountMemoriesForDoor` read past the sandbox, so only the door may call them.
+  Leaving the sandbox deletes the door; deleting the chat, the memory or the account cascades.
+  `DeleteChat` also deletes the chat's agent prompts, and `EmptyAgentPrompt` clears the text of one that is over.
 - **Turn settings (ADR 0x026, `turnsettings.go`):** user preferences, personalities, moods, chats and agent jobs each carry nullable `reasoning_effort` / `agent_loop` enums (one Ent enum type per entity; the generic helpers convert).
   A chat stores only its own explicit values (nothing is copied at creation); `InheritedTurnSettings` reads the personality's and account default for a turn, selecting only the two columns.
   `UpdateChat` writes the chat's values only when `SetReasoningEffort` / `SetAgentLoop` is true, like the scope.

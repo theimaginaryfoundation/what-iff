@@ -20,7 +20,8 @@ const (
 	UtilityRoleMemoryMerge UtilityRole = "memory_merge"
 	// UtilityRoleSimple covers tasks straightforward and low-risk enough that any
 	// model can do them: chat naming, expression and mood selection, schedule
-	// parsing and memory queries.
+	// parsing and memory queries. The sandbox door (ADR 0x067) is not low-risk: it
+	// takes the word of softwall.MeasuredModels only, and asks the owner otherwise.
 	UtilityRoleSimple UtilityRole = "simple"
 	// UtilityRolePersonality covers generating a personality.
 	UtilityRolePersonality UtilityRole = "personality"
