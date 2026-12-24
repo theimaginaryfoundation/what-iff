@@ -1800,7 +1800,7 @@ export interface paths {
         get?: never;
         /**
          * Post the next reply to a channel
-         * @description Arms the composer toggle. The next reply in the thread is posted to the binding's channel; the request expires after 30 minutes.
+         * @description Arms the composer toggle. The next reply in the thread is posted to the binding's channel; the request expires after 30 minutes. A binding that is broken, or whose bot is paused, cannot be armed (409); a pause also stops a post already armed.
          */
         put: {
             parameters: {
@@ -1823,6 +1823,7 @@ export interface paths {
                 };
                 401: components["responses"]["DiscordUnauthorized"];
                 404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
                 500: components["responses"]["DiscordServerError"];
             };
         };

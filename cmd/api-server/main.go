@@ -34,7 +34,8 @@ import (
 )
 
 const (
-	gracefulShutdownTimeout = 15 * time.Second
+	gracefulShutdownTimeout  = 15 * time.Second
+	telemetryShutdownTimeout = 5 * time.Second
 )
 
 var (
@@ -294,16 +295,18 @@ func main() {
 	defer cancel()
 
 	// Gracefully shutdown the server
-	if err := srv.Shutdown(ctx); err != nil {
-		logger.Fatal("Server forced to shutdown", zap.Error(err))
+	serverErr := srv.Shutdown(ctx)
+
+	// Send the telemetry recorded since the last export. It has its own time budget, so it is
+	// still sent when requests used up all of the server's.
+	telCtx, cancelTel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+	defer cancelTel()
+	if err := tel.Shutdown(telCtx); err != nil {
+		logger.Error("Failed to shutdown telemetry", zap.Error(err))
 	}
 
-	// Shutdown telemetry
-	if tel != nil {
-		if err := tel.Shutdown(ctx); err != nil {
-			logger.Error("Failed to shutdown telemetry", zap.Error(err))
-		}
+	if serverErr != nil {
+		logger.Fatal("Server forced to shutdown", zap.Error(serverErr))
 	}
-
 	logger.Info("Server gracefully stopped")
 }
