@@ -55,9 +55,6 @@ func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxP
 	if err != nil {
 		return "", "", fmt.Errorf("decode image for upload: %w", err)
 	}
-	if format == "jpeg" {
-		src = applyOrientation(src, jpegOrientation(head))
-	}
 
 	bounds := src.Bounds()
 	srcW, srcH := bounds.Dx(), bounds.Dy()
@@ -67,10 +64,11 @@ func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxP
 
 	dst := src
 	if srcW > maxPx || srcH > maxPx {
-		dstW, dstH := scaledDimensions(srcW, srcH, maxPx)
-		resized := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-		xdraw.BiLinear.Scale(resized, resized.Bounds(), src, bounds, xdraw.Over, nil)
-		dst = resized
+		dst = scale(src, maxPx)
+	}
+	if format == "jpeg" {
+		// Turned once scaled down, which gives the same picture for far less memory.
+		dst = applyOrientation(dst, jpegOrientation(head))
 	}
 
 	base := fileName[:len(fileName)-len(filepath.Ext(fileName))]
@@ -84,6 +82,32 @@ func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxP
 		return "", "", fmt.Errorf("encode upload image as PNG: %w", err)
 	}
 	return base + ".png", "image/png", nil
+}
+
+// scaleBand is how many rows or columns are scaled at a time.
+const scaleBand = 64
+
+// scale is src with its longest edge scaled to maxPx. The width and then the height are scaled, each
+// a band at a time: the scaler's own working memory, 32 bytes for each source row and scaled column,
+// would otherwise be several times the size of a large photo.
+func scale(src image.Image, maxPx int) *image.RGBA {
+	b := src.Bounds()
+	w, h := scaledDimensions(b.Dx(), b.Dy(), maxPx)
+	// A scaler keeps its working memory between bands; it takes a last, smaller band too.
+	rows := xdraw.BiLinear.NewScaler(w, min(scaleBand, b.Dy()), b.Dx(), min(scaleBand, b.Dy()))
+	narrow := image.NewRGBA(image.Rect(0, 0, w, b.Dy()))
+	for y := 0; y < b.Dy(); y += scaleBand {
+		band := image.Rect(0, y, w, min(y+scaleBand, b.Dy()))
+		from := image.Rect(b.Min.X, b.Min.Y+band.Min.Y, b.Max.X, b.Min.Y+band.Max.Y)
+		rows.Scale(narrow, band, src, from, xdraw.Src, nil)
+	}
+	columns := xdraw.BiLinear.NewScaler(min(scaleBand, w), h, min(scaleBand, w), b.Dy())
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	for x := 0; x < w; x += scaleBand {
+		right := min(x+scaleBand, w)
+		columns.Scale(dst, image.Rect(x, 0, right, h), narrow, image.Rect(x, 0, right, b.Dy()), xdraw.Src, nil)
+	}
+	return dst
 }
 
 func scaledDimensions(srcW, srcH, maxPx int) (int, int) {
@@ -111,13 +135,10 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 		return nil, fmt.Errorf("image has zero dimension (%dx%d)", srcW, srcH)
 	}
 
-	dstW, dstH := srcW, srcH
+	dst := src
 	if srcW > maxPx || srcH > maxPx {
-		dstW, dstH = scaledDimensions(srcW, srcH, maxPx)
+		dst = scale(src, maxPx)
 	}
-
-	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-	xdraw.BiLinear.Scale(dst, dst.Bounds(), src, bounds, xdraw.Over, nil)
 
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 80}); err != nil {

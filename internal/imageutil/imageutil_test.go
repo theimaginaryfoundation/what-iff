@@ -208,3 +208,23 @@ func TestUploadBytesToGalleryPathUsesTheGivenThumbnail(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "jpeg", format)
 }
+
+// scale works a band at a time, which must leave no seams: a smooth ramp stays smooth.
+func TestScaleLeavesNoSeams(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 600, 1000))
+	for y := range 1000 {
+		for x := range 600 {
+			src.SetRGBA(x, y, color.RGBA{R: uint8(x * 255 / 599), G: uint8(y * 255 / 999), A: 255})
+		}
+	}
+	got := scale(src.SubImage(image.Rect(100, 0, 600, 1000)), 500)
+	require.Equal(t, image.Rect(0, 0, 250, 500), got.Bounds())
+	for y := range 500 {
+		for x := range 250 {
+			c := got.RGBAAt(x, y)
+			require.InDelta(t, (100+2*x)*255/599, int(c.R), 2, "%d,%d", x, y)
+			require.InDelta(t, 2*y*255/999, int(c.G), 2, "%d,%d", x, y)
+			require.Equal(t, uint8(255), c.A)
+		}
+	}
+}
