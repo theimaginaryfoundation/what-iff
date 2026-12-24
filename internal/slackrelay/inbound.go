@@ -46,7 +46,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	if len(mentions) == 0 {
 		return
 	}
-	last := mentions[len(mentions)-1].w
+	last, asker := mentions[len(mentions)-1].w, askerOf(mentions)
 	prompt, attachments := s.buildTurn(ctx, t, mentions, turnDepth)
 	if s.turns.Closed() {
 		s.tellRestarted(ctx, linksOf(mentions), &s.told) // no turn starts on a stopping server
@@ -70,8 +70,8 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		for _, m := range mentions {
 			_ = s.Store.DeleteSlackLink(ctx, m.link.ID)
 		}
-		if !last.agent {
-			s.notice(ctx, b.ID, last.msg.ThreadRoot(), NoticeFailed)
+		if asker != nil {
+			s.notice(ctx, b.ID, asker.w.msg.ThreadRoot(), NoticeFailed)
 		}
 		return
 	}
@@ -101,6 +101,17 @@ type recorded struct {
 	w      inboundWork
 	link   *models.SlackMessageLink
 	author string
+}
+
+// askerOf is who is told when a batch's turn fails: the newest person in it. Never an app's bot, which
+// would answer the notice; nil when there is no person.
+func askerOf(mentions []recorded) *recorded {
+	for i := len(mentions) - 1; i >= 0; i-- {
+		if !mentions[i].w.agent {
+			return &mentions[i]
+		}
+	}
+	return nil
 }
 
 // recordBatch re-applies the trigger rules and the loop guard to a batch against the binding as
@@ -251,7 +262,6 @@ func (s *Service) react(ctx context.Context, app models.SlackAppCredentials, cha
 }
 
 func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget, mentions []recorded, turn, jobID uuid.UUID, done <-chan struct{}) {
-	last := mentions[len(mentions)-1]
 	poll := time.NewTicker(s.PollEvery)
 	defer poll.Stop()
 	deadline := time.NewTimer(s.TurnTimeout)
@@ -277,8 +287,8 @@ func (s *Service) waitForReply(ctx context.Context, t models.SlackBindingTarget,
 				continue
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
-				if !last.w.agent && s.claimNotice(ctx, last.link.ID) {
-					s.notice(ctx, t.Binding.ID, last.w.msg.ThreadRoot(), NoticeFailed)
+				if asker := askerOf(mentions); s.failureIsNews(ctx, mentions, asker) {
+					s.notice(ctx, t.Binding.ID, asker.w.msg.ThreadRoot(), NoticeFailed)
 				}
 				return
 			}

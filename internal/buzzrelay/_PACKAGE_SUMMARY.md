@@ -61,5 +61,5 @@ It talks to a community through `Relay` (the HTTP bridge) and the reconnecting W
 
 ## Testing
 
-- `restart_test.go` covers who is told when the server stops, and an event left to the next one.
+- `restart_test.go` covers who is told when the server stops, an event left to the next one, and what a stopping server does with a mention, a turn or a post at each point.
 - `service_test.go` drives the whole flow against fake `Store`, `Relay` and turn starter; `session_test.go` runs a session against a fake relay that drops every connection after REQ (backoff, the first since bound); `live_test.go` exercises the wire format against a real Buzz relay when `BUZZ_LIVE_RELAY` and `BUZZ_LIVE_OWNER_SECRET` are set (see the local rig notes in ADR 0x028).

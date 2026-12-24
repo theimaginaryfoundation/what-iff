@@ -259,7 +259,10 @@ func (f *fakeStore) StartOutboundDiscordLink(_ context.Context, bindingID, msgID
 	return l, true, nil
 }
 
-func (f *fakeStore) FinishOutboundDiscordLink(_ context.Context, id uuid.UUID, ids []string, err error) error {
+func (f *fakeStore) FinishOutboundDiscordLink(ctx context.Context, id uuid.UUID, ids []string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	l := f.links[id]

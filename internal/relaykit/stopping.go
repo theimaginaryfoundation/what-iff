@@ -142,29 +142,53 @@ func RecordContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // of their messages went unanswered.
 type Told struct {
 	mu  sync.Mutex
-	who map[string]bool
+	who map[string]*toldPerson
+}
+
+type toldPerson struct {
+	// told: the notice arrived, or is on its way.
+	told bool
+	// owed take the messages that were given back, once a notice does arrive.
+	owed []func() bool
 }
 
 // Tell posts the notice to who (a person in a thread) for one unanswered message. claim takes the
 // message, so that no other server gives a notice for it; false leaves it alone. post reports
 // whether the notice may have arrived. When it certainly did not, release gives the message back
-// for a later attempt.
+// for a later attempt, by this server or the next. A notice for another message of theirs that
+// arrives meanwhile covers it.
 func (t *Told) Tell(who string, claim, post func() bool, release func()) {
 	if !claim() {
 		return
 	}
 	t.mu.Lock()
-	told := t.who[who]
 	if t.who == nil {
-		t.who = map[string]bool{}
+		t.who = map[string]*toldPerson{}
 	}
-	t.who[who] = true
+	p := t.who[who]
+	if p == nil {
+		p = &toldPerson{}
+		t.who[who] = p
+	}
+	told := p.told
+	p.told = true
 	t.mu.Unlock()
-	if told || post() {
+	if told {
 		return
 	}
+	arrived := post()
+	if !arrived {
+		release()
+	}
 	t.mu.Lock()
-	delete(t.who, who)
+	var owed []func() bool
+	if arrived {
+		owed, p.owed = p.owed, nil
+	} else {
+		p.told, p.owed = false, append(p.owed, claim)
+	}
 	t.mu.Unlock()
-	release()
+	for _, take := range owed {
+		take()
+	}
 }

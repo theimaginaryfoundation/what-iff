@@ -876,8 +876,9 @@ func (d *Datastore) FinishOutboundBuzzLink(ctx context.Context, linkID uuid.UUID
 }
 
 // UnansweredBuzzLinks returns the inbound links created after since whose message got neither a
-// reply (posted, or being posted) nor the restart notice, oldest first: what a server that ended
-// left behind (relaykit.Recovery). The messages of a batched turn are answered, or not, together.
+// reply (posted, or being posted) nor a notice that there is none, oldest first: what a server that
+// ended left behind (relaykit.Recovery). With them come the other links of the same turn, whose
+// status says that their author was told (unanswered).
 func (d *Datastore) UnansweredBuzzLinks(ctx context.Context, since time.Time) ([]models.BuzzMessageLink, error) {
 	rows, err := d.dbClient.BuzzMessageLink.Query().
 		Where(
@@ -906,8 +907,8 @@ func (d *Datastore) UnansweredBuzzLinks(ctx context.Context, since time.Time) ([
 		answered[*r.ReplyToLinkID] = true
 	}
 	var out []models.BuzzMessageLink
-	for _, r := range unanswered(rows, func(r *ent.BuzzMessageLink) (*uuid.UUID, bool) {
-		return r.ChatMessageID, answered[r.ID] || r.Status != buzzmessagelink.StatusReceived
+	for _, r := range unanswered(rows, func(r *ent.BuzzMessageLink) inboundState {
+		return inboundState{turn: r.ChatMessageID, answered: answered[r.ID], told: r.Status != buzzmessagelink.StatusReceived}
 	}) {
 		out = append(out, *buzzLinkModel(r, r.Edges.Binding.ID))
 	}

@@ -258,7 +258,11 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	jobID, _ := uuid.Parse(resp.JobID)
-	s.waitForReply(ctx, *fresh, last, asker, jobID, done, func() { s.cutOff(ctx, *fresh, tags, resp.ID, jobID) })
+	s.waitForReply(ctx, *fresh, last, jobID, done, func() {
+		if s.failureIsNews(ctx, tags, asker) {
+			s.notice(ctx, bot.Token, asker.msg.ChannelID, asker.msg.ID, NoticeFailed)
+		}
+	}, func() { s.cutOff(ctx, *fresh, tags, resp.ID, jobID) })
 }
 
 // recorded is a message of a batch that passed the loop guard and was recorded.
@@ -307,9 +311,9 @@ func (s *Service) guardBatch(ctx context.Context, b models.DiscordBinding, msgs 
 	return depths, turnDepth, ok
 }
 
-// waitForReply waits until the turn's reply is posted (done) or it failed. cutOff ends the turn when
-// the server stops first.
-func (s *Service) waitForReply(ctx context.Context, t models.DiscordBindingTarget, msg InboundMessage, asker *recorded, jobID uuid.UUID, done <-chan struct{}, cutOff func()) {
+// waitForReply waits until the turn's reply is posted (done). failed runs when there will be none,
+// and cutOff ends the turn when the server stops first.
+func (s *Service) waitForReply(ctx context.Context, t models.DiscordBindingTarget, msg InboundMessage, jobID uuid.UUID, done <-chan struct{}, failed, cutOff func()) {
 	bot := t.Bot
 	_ = s.Discord.Typing(ctx, bot.Token, msg.ChannelID)
 	typing := time.NewTicker(s.TypingEvery)
@@ -341,9 +345,7 @@ func (s *Service) waitForReply(ctx context.Context, t models.DiscordBindingTarge
 				continue
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
-				if asker != nil && s.claimNotice(ctx, asker.link.ID) {
-					s.notice(ctx, bot.Token, asker.msg.ChannelID, asker.msg.ID, NoticeFailed)
-				}
+				failed()
 				return
 			}
 			if job.Status == models.JobStatusComplete {

@@ -104,6 +104,18 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.SlackMessage
 	}
 }
 
+// failureIsNews takes every mention of a turn that failed, so that no server later puts it down to a
+// restart, and reports whether this server is the one to tell asker (nil: there is nobody to tell).
+func (s *Service) failureIsNews(ctx context.Context, mentions []recorded, asker *recorded) bool {
+	mine := false
+	for _, r := range mentions {
+		if s.claimNotice(ctx, r.link.ID) && asker != nil && r.link.ID == asker.link.ID {
+			mine = true
+		}
+	}
+	return mine
+}
+
 // claimNotice takes a mention that gets no reply, so that its author is told so once, by one server.
 func (s *Service) claimNotice(ctx context.Context, linkID uuid.UUID) bool {
 	mine, err := s.Store.ClaimSlackNotice(ctx, linkID)
@@ -119,8 +131,10 @@ func (s *Service) Recover(ctx context.Context, until <-chan struct{}) {
 	s.defaults()
 	relaykit.Recovery[models.SlackMessageLink]{
 		Unanswered: s.Store.UnansweredSlackLinks,
-		Of:         func(l models.SlackMessageLink) (*uuid.UUID, time.Time) { return l.ChatMessageID, l.CreatedAt },
-		Job:        s.Store.LatestTurnJob,
+		Of: func(l models.SlackMessageLink) (*uuid.UUID, time.Time, bool) {
+			return l.ChatMessageID, l.CreatedAt, l.Status == models.SlackLinkFailed
+		},
+		Job: s.Store.LatestTurnJob,
 		Post: func(ctx context.Context, from []models.SlackMessageLink, job *models.Job, reply uuid.UUID) bool {
 			newest := from[len(from)-1]
 			s.postInboundReply(ctx, &newest, replyhook.Event{UserID: job.UserID, MessageID: reply, TriggerMessageID: newest.ChatMessageID, JobID: &job.ID}, map[uuid.UUID]bool{})

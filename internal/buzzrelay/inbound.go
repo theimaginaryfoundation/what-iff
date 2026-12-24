@@ -176,7 +176,11 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	jobID, _ := uuid.Parse(resp.JobID)
-	s.waitForReply(ctx, t, ep, signer, last, asker, jobID, done, func() { s.cutOff(ctx, t, mentions, resp.ID, jobID) })
+	s.waitForReply(ctx, t, ep, signer, last, jobID, done, func() {
+		if s.failureIsNews(ctx, mentions, asker) {
+			s.notice(ctx, t, asker.w.ev, NoticeFailed)
+		}
+	}, func() { s.cutOff(ctx, t, mentions, resp.ID, jobID) })
 }
 
 // recorded is a mention of a batch that passed the loop guard and was recorded.
@@ -245,9 +249,9 @@ func (s *Service) quoted(ctx context.Context, ep Endpoint, signer Signer, agentP
 	return s.names.name(ctx, s.Relay, ep, signer, parent.PubKey), parent.Content
 }
 
-// waitForReply waits until the turn's reply is posted (done) or it failed. cutOff ends the turn when
-// the server stops first.
-func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, ep Endpoint, signer Signer, w inboundWork, asker *recorded, jobID uuid.UUID, done <-chan struct{}, cutOff func()) {
+// waitForReply waits until the turn's reply is posted (done). failed runs when there will be none,
+// and cutOff ends the turn when the server stops first.
+func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, ep Endpoint, signer Signer, w inboundWork, jobID uuid.UUID, done <-chan struct{}, failed, cutOff func()) {
 	ev := w.ev
 	reply := ReplyThread(ev)
 	s.typing(ctx, ep, signer, t.Binding.ChannelID, &reply)
@@ -280,9 +284,7 @@ func (s *Service) waitForReply(ctx context.Context, t models.BuzzBindingTarget, 
 				continue
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
-				if asker != nil && s.claimNotice(ctx, asker.link.ID) {
-					s.notice(ctx, t, asker.w.ev, NoticeFailed)
-				}
+				failed()
 				return
 			}
 			if job.Status == models.JobStatusComplete {

@@ -2,6 +2,8 @@ package slackrelay
 
 import (
 	"context"
+	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 )
 
 // The restart half of the store: links are kept as the datastore keeps them, and no job is known.
@@ -64,6 +67,15 @@ func (h *harness) stop(t *testing.T) {
 	require.NoError(t, ctx.Err(), "the drain ended by itself")
 }
 
+// said is what the persona posted.
+func (h *harness) said() []string {
+	var out []string
+	for _, p := range h.slack.sent() {
+		out = append(out, p.Text)
+	}
+	return out
+}
+
 func TestARestartIsToldOnceToEachPersonInAThread(t *testing.T) {
 	h := newHarness(t)
 	h.store.target.Binding.AnswerAgents = true
@@ -106,15 +118,13 @@ func TestAReplyThatComesAfterTheRestartNoticeIsNotPosted(t *testing.T) {
 		defer cancel()
 		h.svc.Drain(ctx, func(context.Context) {})
 	}()
-	require.Eventually(t, func() bool { return len(h.slack.sent()) == 1 }, time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return len(h.said()) == 1 }, time.Second, 5*time.Millisecond)
 
 	h.replyTo(t, 0, "Hello!")
 	busy()
 	<-drained
 
-	posts := h.slack.sent()
-	require.Len(t, posts, 1)
-	assert.Equal(t, NoticeRestarted, posts[0].Text)
+	assert.Equal(t, []string{NoticeRestarted}, h.said())
 }
 
 // Slack refusing the notice leaves the mention for the next server.
@@ -133,4 +143,133 @@ func TestARefusedRestartNoticeIsGivenByTheNextServer(t *testing.T) {
 	require.Eventually(t, func() bool { return len(h.slack.sent()) == 1 }, time.Second, 5*time.Millisecond)
 	close(until)
 	assert.Equal(t, NoticeRestarted, h.slack.sent()[0].Text)
+}
+
+// The agent marks a turn complete before it calls the reply hooks, which may never run on a server
+// that stops.
+func TestATurnThatEndsWhileStoppingIsAnsweredWithoutTheReplyHook(t *testing.T) {
+	h := newHarness(t)
+	h.svc.PollEvery, h.svc.Stopping.Grace = 5*time.Millisecond, time.Minute
+	h.deliver(t, h.msg("UALICE", "<@UVIX> hello"))
+	h.waitTurns(t, 1)
+	reply := uuid.New()
+	h.store.mu.Lock()
+	h.store.messages[reply] = &models.ChatMessage{ID: reply, Message: "Hello!"}
+	h.store.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancel()
+	h.svc.Drain(ctx, func(context.Context) {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		h.store.running = &models.Job{Status: models.JobStatusComplete, ResultID: &reply}
+	})
+
+	require.NoError(t, ctx.Err(), "the drain ended with the turn")
+	assert.Equal(t, []string{"Hello!"}, h.said())
+}
+
+// closingStore closes the queue once a mention is recorded, as a server that begins to stop just then.
+type closingStore struct {
+	*fakeStore
+	svc *Service
+}
+
+func (s closingStore) RecordInboundSlackMessage(ctx context.Context, in models.SlackInbound) (*models.SlackMessageLink, bool, error) {
+	s.svc.turns.Close()
+	return s.fakeStore.RecordInboundSlackMessage(ctx, in)
+}
+
+func TestNoTurnStartsOnceTheServerIsStopping(t *testing.T) {
+	for name, close := range map[string]func(*harness){
+		"before the mention is recorded": func(h *harness) { h.svc.turns.Close() },
+		"while it is":                    func(h *harness) { h.svc.Store = closingStore{h.store, h.svc} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.defaults()
+			close(h)
+			h.svc.runInbound(h.ctx, []inboundWork{{target: h.store.target, msg: h.msg("UALICE", "<@UVIX> hello")}})
+
+			assert.Zero(t, h.turns.count())
+			assert.Equal(t, []string{NoticeRestarted}, h.said())
+		})
+	}
+}
+
+// A post the stopping server gives up on is recorded as failed, or the next server would leave it.
+func TestAPostGivenUpOnMayBeSentByTheNextServer(t *testing.T) {
+	h := newHarness(t)
+	h.svc.RetryBackoff = time.Hour
+	h.slack.errs = []error{&net.OpError{Op: "dial", Err: errors.New("no route")}}
+	h.deliver(t, h.msg("UALICE", "<@UVIX> hello"))
+	h.waitTurns(t, 1)
+	posted := make(chan struct{})
+	go func() {
+		defer close(posted)
+		h.replyTo(t, 0, "Hello!")
+	}()
+	require.Eventually(t, func() bool {
+		h.slack.mu.Lock()
+		defer h.slack.mu.Unlock()
+		return len(h.slack.errs) == 0
+	}, time.Second, 5*time.Millisecond)
+
+	h.stop(t)
+	<-posted
+
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	for _, l := range h.store.links {
+		if l.Direction == "outbound" {
+			assert.Equal(t, models.SlackLinkFailed, l.Status)
+			return
+		}
+	}
+	assert.Fail(t, "the post was never claimed")
+}
+
+// The owner asked for that reply to be posted, not for whichever comes next.
+func TestAPostAskedForIsNotLeftToALaterReply(t *testing.T) {
+	h := newHarness(t)
+	h.stop(t)
+	h.store.pending = []uuid.UUID{h.store.target.Binding.ID}
+
+	h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.store.target.App.OwnerID, ChatID: h.store.target.Binding.ChatID, MessageID: uuid.New()})
+
+	assert.Empty(t, h.said())
+	assert.Empty(t, h.store.pending)
+}
+
+// Its platform will not send it again, and nobody else has seen it.
+func TestAMentionThatComesWhileStoppingIsAskedToAskAgain(t *testing.T) {
+	h := newHarness(t)
+	h.svc.defaults()
+	h.svc.turns.Close()
+
+	h.deliver(t, h.msg("UALICE", "<@UVIX> hello"))
+
+	assert.Equal(t, []string{NoticeRestarted}, h.said())
+	assert.Len(t, h.store.links, 1, "recorded, so a second delivery is not answered")
+}
+
+// An app's bot is never told, so the person before it in the batch is. Each of them is taken: a
+// restart later on had nothing to do with it.
+func TestAFailedTurnIsToldToItsNewestPerson(t *testing.T) {
+	h := newHarness(t)
+	h.svc.defaults()
+	h.svc.PollEvery = 5 * time.Millisecond
+	h.store.target.Binding.AnswerAgents = true
+	h.store.running = &models.Job{Status: models.JobStatusFailed}
+	alice, bob, nova := h.msg("UALICE", "<@UVIX> one"), h.msg("UBOB", "<@UVIX> two"), h.msg("UNOVA", "<@UVIX> three")
+	nova.BotID, nova.BotProfile = "BNOVA", &BotProfile{Name: "Nova"}
+
+	h.svc.runInbound(h.ctx, []inboundWork{{target: h.store.target, msg: alice}, {target: h.store.target, msg: bob}, {target: h.store.target, msg: nova}})
+
+	posts := h.slack.sent()
+	require.Len(t, posts, 1)
+	assert.Equal(t, []string{NoticeFailed, bob.TS}, []string{posts[0].Text, posts[0].ThreadTS})
+	left, err := h.store.UnansweredSlackLinks(h.ctx, time.Time{})
+	require.NoError(t, err)
+	assert.Empty(t, left)
 }

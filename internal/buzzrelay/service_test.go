@@ -26,6 +26,7 @@ import (
 type fakeStore struct {
 	mu         sync.Mutex
 	job        *models.Job // the newest of every turn (LatestTurnJob)
+	running    *models.Job // what GetJob says; nil is a turn that goes on
 	target     models.BuzzBindingTarget
 	links      []*models.BuzzMessageLink
 	messages   map[uuid.UUID]*models.ChatMessage
@@ -157,7 +158,10 @@ func (f *fakeStore) StartOutboundBuzzLink(_ context.Context, bindingID, msgID uu
 	return l, true, nil
 }
 
-func (f *fakeStore) FinishOutboundBuzzLink(_ context.Context, id uuid.UUID, ids []string, err error) error {
+func (f *fakeStore) FinishOutboundBuzzLink(ctx context.Context, id uuid.UUID, ids []string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, l := range f.links {
@@ -222,6 +226,11 @@ func (f *fakeStore) GetChatMessage(_ context.Context, _, id uuid.UUID) (*models.
 }
 
 func (f *fakeStore) GetJob(context.Context, uuid.UUID, uuid.UUID) (*models.Job, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running != nil {
+		return f.running, nil
+	}
 	return &models.Job{Status: models.JobStatusProcessing}, nil
 }
 

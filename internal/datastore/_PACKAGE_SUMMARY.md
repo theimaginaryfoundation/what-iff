@@ -360,7 +360,7 @@ A write that links a row to an id from a request checks first that the id is the
   `LinkDiscordDM` saves a DM binding and the inbound record of the code message in one transaction, so a redelivered code starts no turn.
   Methods taking a userID are owner-scoped; the relay's own (`FindDiscordBindingTarget`, `GetDiscordBindingTarget`, `ListActiveDiscordBotCredentials`, link and pending-post bookkeeping) act for the owner recorded on the bot.
   `StartOutboundDiscordLink` (and its Slack and Buzz twins) claims the posting of a reply: the link id is derived from the binding and the reply (`outboundLinkID`), so only one caller creates it.
-  `UnansweredDiscordLinks` (and its twins) lists the recent inbound messages whose reply is neither posted nor being posted and whose author was not told; `ClaimDiscordNotice` and `ReleaseDiscordNotice` take a message for the restart notice and give it back.
+  `UnansweredDiscordLinks` (and its twins) lists the recent inbound messages whose reply is neither posted nor being posted and whose author was not told, with the other messages of their turn (a reply answers a whole turn, but each author is told apart); `ClaimDiscordNotice` and `ReleaseDiscordNotice` take a message for the restart notice and give it back.
   `LatestTurnJob` returns the newest job of a saved user message, whatever its status.
   A `failed` link can be claimed again by one caller (a conditional update); one finished with `models.ErrPostUnconfirmed` stays `pending`, since the message may have been posted.
   `RecentDiscordSpeakers` and `DiscordPeerBots` list who a reply may tag; the latter crosses accounts, and returns only another bot's Discord id and username.

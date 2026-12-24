@@ -134,9 +134,25 @@ func TestAPersonIsToldOnceAndAgainOnlyIfItNeverArrived(t *testing.T) {
 	tell("alice", true)
 	tell("alice", true)
 	tell("bob", true)
-	assert.Equal(t, []int{4, 3, 1}, []int{claims, posts, releases}, "her other messages are claimed all the same")
+	assert.Equal(t, []int{5, 3, 1}, []int{claims, posts, releases}, "her other messages are claimed all the same, the one given back once more")
 
 	told.Tell("carol", func() bool { return false }, func() bool { t.Error("another server has it"); return true }, func() {})
+}
+
+// Two messages of hers got no notice before one did. That one covers them, so nobody else tells her
+// about them.
+func TestANoticeThatArrivesCoversTheMessagesGivenBackBefore(t *testing.T) {
+	var told Told
+	free := map[string]bool{"one": true, "two": true, "three": true}
+	tell := func(message string, arrives bool) {
+		told.Tell("alice", func() bool { was := free[message]; free[message] = false; return was },
+			func() bool { return arrives }, func() { free[message] = true })
+	}
+	tell("three", false)
+	tell("two", false)
+	assert.Equal(t, map[string]bool{"one": true, "two": true, "three": true}, free)
+	tell("one", true)
+	assert.Equal(t, map[string]bool{"one": false, "two": false, "three": false}, free)
 }
 
 func TestAReplyAndARestartNoticeExcludeEachOther(t *testing.T) {
@@ -164,18 +180,21 @@ func TestRecoveryPostsTellsOrLeavesAloneByHowTheTurnEnded(t *testing.T) {
 		// began is false for a message whose turn never started; at is when it came.
 		began bool
 		at    time.Time
-		want  string
+		// told: someone in the turn got a notice.
+		told bool
+		want string
 	}{
-		{"a saved reply", &models.Job{Status: models.JobStatusComplete, ResultID: &reply}, true, stale, "post"},
-		{"a reply saved before the turn's last steps", &models.Job{Status: models.JobStatusInferenceComplete, ResultID: &reply}, true, stale, "post"},
-		{"a failed turn", &models.Job{Status: models.JobStatusFailed}, true, stale, "tell"},
-		{"a failed turn with part of a reply", &models.Job{Status: models.JobStatusFailed, ResultID: &reply}, true, stale, "tell"},
-		{"a turn gone quiet", &models.Job{Status: models.JobStatusProcessing, UpdatedAt: stale}, true, stale, "tell"},
-		{"a turn another server runs", &models.Job{Status: models.JobStatusProcessing, UpdatedAt: now.Add(time.Hour)}, true, stale, ""},
-		{"a turn the owner stopped", &models.Job{Status: models.JobStatusCancelled}, true, stale, ""},
-		{"a turn that never began", nil, false, stale, "tell"},
-		{"a turn about to begin", nil, false, fresh, ""},
-		{"a message that came since", &models.Job{Status: models.JobStatusFailed}, true, now.Add(time.Hour), ""},
+		{"a saved reply", &models.Job{Status: models.JobStatusComplete, ResultID: &reply}, true, stale, false, "post"},
+		{"a reply saved before the turn's last steps", &models.Job{Status: models.JobStatusInferenceComplete, ResultID: &reply}, true, stale, false, "post"},
+		{"a reply saved after the first notices", &models.Job{Status: models.JobStatusComplete, ResultID: &reply}, true, stale, true, "tell"},
+		{"a failed turn", &models.Job{Status: models.JobStatusFailed}, true, stale, false, "tell"},
+		{"a failed turn with part of a reply", &models.Job{Status: models.JobStatusFailed, ResultID: &reply}, true, stale, false, "tell"},
+		{"a turn gone quiet", &models.Job{Status: models.JobStatusProcessing, UpdatedAt: stale}, true, stale, false, "tell"},
+		{"a turn another server runs", &models.Job{Status: models.JobStatusProcessing, UpdatedAt: now.Add(time.Hour)}, true, stale, false, ""},
+		{"a turn the owner stopped", &models.Job{Status: models.JobStatusCancelled}, true, stale, false, ""},
+		{"a turn that never began", nil, false, stale, false, "tell"},
+		{"a turn about to begin", nil, false, fresh, false, ""},
+		{"a message that came since", &models.Job{Status: models.JobStatusFailed}, true, now.Add(time.Hour), false, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			l := leftover{name: "m", at: tt.at}
@@ -194,7 +213,7 @@ func TestRecoveryPostsTellsOrLeavesAloneByHowTheTurnEnded(t *testing.T) {
 					}
 					return []leftover{l}, nil
 				},
-				Of:  func(l leftover) (*uuid.UUID, time.Time) { return l.turn, l.at },
+				Of:  func(l leftover) (*uuid.UUID, time.Time, bool) { return l.turn, l.at, tt.told },
 				Job: func(context.Context, uuid.UUID) (*models.Job, error) { return tt.job, nil },
 				Post: func(_ context.Context, _ []leftover, _ *models.Job, id uuid.UUID) bool {
 					mu.Lock()
@@ -217,7 +236,7 @@ func TestRecoveryTakesATurnsMessagesTogetherAndEnds(t *testing.T) {
 	links := []leftover{{"one", &turn, at}, {"two", &turn, at}}
 	Recovery[leftover]{
 		Unanswered: func(context.Context, time.Time) ([]leftover, error) { return links, nil },
-		Of:         func(l leftover) (*uuid.UUID, time.Time) { return l.turn, l.at },
+		Of:         func(l leftover) (*uuid.UUID, time.Time, bool) { return l.turn, l.at, false },
 		Job: func(context.Context, uuid.UUID) (*models.Job, error) {
 			return &models.Job{Status: models.JobStatusComplete, ResultID: &reply}, nil
 		},

@@ -159,11 +159,17 @@ func TestOneCallerGetsToGiveTheRestartNotice(t *testing.T) {
 
 			assert.True(t, r.claim(second))
 			assert.False(t, r.claim(second))
-			assert.Empty(t, r.unanswered(recent), "the batch is dealt with")
+			assert.Equal(t, []uuid.UUID{first, second}, r.unanswered(recent), "someone else in the batch was not told")
+			assert.True(t, r.claim(first))
+			assert.Empty(t, r.unanswered(recent), "everyone was told")
 
 			r.release(second)
 			assert.Equal(t, []uuid.UUID{first, second}, r.unanswered(recent))
 			assert.True(t, r.claim(second))
+
+			alone := r.receive("m3", uuid.Nil)
+			assert.True(t, r.claim(alone))
+			assert.Empty(t, r.unanswered(recent), "a message whose turn never began is on its own")
 		})
 	}
 }

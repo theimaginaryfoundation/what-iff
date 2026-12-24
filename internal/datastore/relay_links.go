@@ -22,18 +22,30 @@ func withdrawsToolPosts(chatID uuid.UUID, newChatID *uuid.UUID, withoutAsking bo
 	return newChatID != nil && *newChatID != chatID && !withoutAsking
 }
 
-// unanswered leaves out the inbound links that are settled, and with them the other links of the
-// same turn. of is a link's saved user message, nil when its turn never began, and whether it is
-// settled.
-func unanswered[L any](links []L, of func(L) (turn *uuid.UUID, settled bool)) []L {
-	done := map[uuid.UUID]bool{}
+// inboundState is what became of a message that came in through a relay.
+type inboundState struct {
+	// turn is its saved user message, nil when its turn never began.
+	turn *uuid.UUID
+	// answered: a reply to it is posted, or being posted. told: its author was told there is none.
+	answered, told bool
+}
+
+// unanswered keeps the inbound links of turns that got no reply and have an author who was not told
+// so. A reply answers every message of its turn, while each author is told apart. A turn's links stay
+// together, those told included: a relay has to know which message was the turn's newest.
+func unanswered[L any](links []L, of func(L) inboundState) []L {
+	answered, waiting := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
 	for _, l := range links {
-		if turn, settled := of(l); settled && turn != nil {
-			done[*turn] = true
+		if s := of(l); s.turn != nil {
+			answered[*s.turn] = answered[*s.turn] || s.answered
+			waiting[*s.turn] = waiting[*s.turn] || !s.told
 		}
 	}
 	return slices.DeleteFunc(links, func(l L) bool {
-		turn, settled := of(l)
-		return settled || turn != nil && done[*turn]
+		s := of(l)
+		if s.turn == nil {
+			return s.answered || s.told
+		}
+		return answered[*s.turn] || !waiting[*s.turn]
 	})
 }

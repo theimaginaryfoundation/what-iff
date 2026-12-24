@@ -711,8 +711,9 @@ func (d *Datastore) FinishOutboundSlackLink(ctx context.Context, linkID uuid.UUI
 }
 
 // UnansweredSlackLinks returns the inbound links created after since whose message got neither a
-// reply (posted, or being posted) nor the restart notice, oldest first: what a server that ended
-// left behind (relaykit.Recovery). The messages of a batched turn are answered, or not, together.
+// reply (posted, or being posted) nor a notice that there is none, oldest first: what a server that
+// ended left behind (relaykit.Recovery). With them come the other links of the same turn, whose
+// status says that their author was told (unanswered).
 func (d *Datastore) UnansweredSlackLinks(ctx context.Context, since time.Time) ([]models.SlackMessageLink, error) {
 	rows, err := d.dbClient.SlackMessageLink.Query().
 		Where(
@@ -741,8 +742,8 @@ func (d *Datastore) UnansweredSlackLinks(ctx context.Context, since time.Time) (
 		answered[*r.ReplyToLinkID] = true
 	}
 	var out []models.SlackMessageLink
-	for _, r := range unanswered(rows, func(r *ent.SlackMessageLink) (*uuid.UUID, bool) {
-		return r.ChatMessageID, answered[r.ID] || r.Status != slackmessagelink.StatusReceived
+	for _, r := range unanswered(rows, func(r *ent.SlackMessageLink) inboundState {
+		return inboundState{turn: r.ChatMessageID, answered: answered[r.ID], told: r.Status != slackmessagelink.StatusReceived}
 	}) {
 		out = append(out, *slackLinkModel(r, r.Edges.Binding.ID))
 	}

@@ -107,6 +107,18 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.DiscordMessa
 	}
 }
 
+// failureIsNews takes every message of a turn that failed, so that no server later puts it down to a
+// restart, and reports whether this server is the one to tell asker (nil: there is nobody to tell).
+func (s *Service) failureIsNews(ctx context.Context, tags []recorded, asker *recorded) bool {
+	mine := false
+	for _, r := range tags {
+		if s.claimNotice(ctx, r.link.ID) && asker != nil && r.link.ID == asker.link.ID {
+			mine = true
+		}
+	}
+	return mine
+}
+
 // claimNotice takes a message that gets no reply, so that its author is told so once, by one server.
 func (s *Service) claimNotice(ctx context.Context, linkID uuid.UUID) bool {
 	mine, err := s.Store.ClaimDiscordNotice(ctx, linkID)
@@ -130,8 +142,10 @@ func (s *Service) Recover(ctx context.Context, until <-chan struct{}) {
 	}
 	relaykit.Recovery[models.DiscordMessageLink]{
 		Unanswered: s.Store.UnansweredDiscordLinks,
-		Of:         func(l models.DiscordMessageLink) (*uuid.UUID, time.Time) { return l.ChatMessageID, l.CreatedAt },
-		Job:        s.Store.LatestTurnJob,
+		Of: func(l models.DiscordMessageLink) (*uuid.UUID, time.Time, bool) {
+			return l.ChatMessageID, l.CreatedAt, l.Status == models.DiscordLinkFailed
+		},
+		Job: s.Store.LatestTurnJob,
 		Post: func(ctx context.Context, from []models.DiscordMessageLink, job *models.Job, reply uuid.UUID) bool {
 			newest := from[len(from)-1]
 			t := open(ctx, newest.BindingID)

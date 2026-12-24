@@ -27,15 +27,16 @@ const (
 // out of time while stopping.
 type Recovery[L any] struct {
 	// Unanswered lists the relay's inbound messages since a time whose reply is neither posted nor
-	// being posted and whose author was not told, oldest first.
+	// being posted and whose author was not told, oldest first, with the other messages of their turn.
 	Unanswered func(ctx context.Context, since time.Time) ([]L, error)
-	// Of is a message's saved user message (nil when its turn never began) and when it came in.
-	Of func(L) (turn *uuid.UUID, at time.Time)
+	// Of is a message's saved user message (nil when its turn never began), when it came in, and
+	// whether its author was told that there is no reply.
+	Of func(L) (turn *uuid.UUID, at time.Time, told bool)
 	// Job is the newest job of a saved user message's turn, or nil.
 	Job func(ctx context.Context, turn uuid.UUID) (*models.Job, error)
 	// Post posts the saved reply to a turn's messages; false asks for another try at the next look.
 	Post func(ctx context.Context, from []L, job *models.Job, reply uuid.UUID) bool
-	// Tell gives the authors of a turn's messages the restart notice.
+	// Tell gives the authors of a turn's messages the restart notice, unless they have it.
 	Tell func(ctx context.Context, from []L, told *Told)
 
 	Stopping *Stopping
@@ -95,12 +96,13 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 	type turn struct {
 		id     *uuid.UUID
 		newest time.Time
+		told   bool // someone was
 		from   []L
 	}
 	var turns []*turn
 	byID := map[uuid.UUID]*turn{}
 	for _, l := range links {
-		id, at := r.Of(l)
+		id, at, wasTold := r.Of(l)
 		if at.After(began) {
 			continue
 		}
@@ -115,7 +117,7 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 				byID[*id] = t
 			}
 		}
-		t.newest, t.from = at, append(t.from, l)
+		t.newest, t.told, t.from = at, t.told || wasTold, append(t.from, l)
 	}
 	for _, t := range turns {
 		select {
@@ -133,7 +135,7 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 		}
 		reply, ended, job := r.outcome(work, t.id, t.newest)
 		switch {
-		case reply != nil:
+		case reply != nil && !t.told: // else someone would get the notice and the reply
 			posted[*t.id] = r.Post(work, t.from, job, *reply)
 		case ended:
 			r.Tell(work, t.from, told)
