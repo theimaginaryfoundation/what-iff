@@ -346,6 +346,11 @@ func discoveryFailureStatus(server *models.MCPServer, errMsg string) string {
 	if !statusEligibleForDiscovery(current) {
 		return current
 	}
+	if server.AuthMode == models.MCPServerAuthModeOAuth && server.OAuthHasAccessToken && server.OAuthAccessToken == "" {
+		// The saved token can't be read, for example because the app runs with the wrong encryption
+		// secret. The connector works again with the right one, so its status stays.
+		return current
+	}
 	if server.AuthMode == models.MCPServerAuthModeOAuth && server.OAuthHasRefreshToken && newAccessTokenMayHelp(server, errMsg) {
 		// The refresh sweep picks up refresh errors but not invalid connectors, and marks this one
 		// invalid itself when the provider refuses.

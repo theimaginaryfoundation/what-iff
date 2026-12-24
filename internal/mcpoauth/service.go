@@ -348,9 +348,15 @@ func refreshFailure(server *models.MCPServer, err error, maxFailures int) models
 		}
 		return failure
 	}
-	failure.Reason = "Temporary problem: the sign-in server didn't answer when access was due for renewal. This is tried again automatically."
 	retryAt := time.Now().UTC().Add(refreshRetryDelay(server.OAuthRefreshRetries))
 	failure.RetryAt = &retryAt
+	if errors.Is(err, errUnreadableToken) {
+		// There is no token to compare with what the connector holds.
+		failure.SignIn = nil
+		failure.Reason = "Access was due for renewal, but the saved sign-in can't be read. This is tried again automatically."
+		return failure
+	}
+	failure.Reason = "Temporary problem: the sign-in server didn't answer when access was due for renewal. This is tried again automatically."
 	return failure
 }
 
@@ -413,6 +419,10 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 	}
 }
 
+// errUnreadableToken means the saved refresh token could not be decrypted. An app started with the wrong
+// encryption secret meets this for every connector, and the tokens work again with the right one.
+var errUnreadableToken = errors.New("the saved refresh token can't be read")
+
 // refusedError is a token request that the sign-in server refused, or that can't be made at all, so
 // another try gives the same answer. Any other error says nothing about the sign-in.
 type refusedError struct{ err error }
@@ -459,6 +469,9 @@ func (s *Service) exchangeAuthorizationCode(ctx context.Context, server *models.
 
 func (s *Service) refreshToken(ctx context.Context, server *models.MCPServer) (*tokenResponse, error) {
 	if strings.TrimSpace(server.OAuthRefreshToken) == "" {
+		if server.OAuthHasRefreshToken {
+			return nil, errUnreadableToken
+		}
 		return nil, &refusedError{errors.New("missing refresh token")}
 	}
 	form := url.Values{}

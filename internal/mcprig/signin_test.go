@@ -257,6 +257,34 @@ func TestRefusedRefreshAsksForANewSignIn(t *testing.T) {
 	assert.Equal(t, "found bugs", tn.shown(1).Text)
 }
 
+// An app started with another encryption secret can't read the saved tokens. Nobody refused them, so
+// they work again once the secret is back.
+func TestSavedTokensThatCannotBeReadForAWhile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	tracker.signIn()
+	stored := r.db.MCPServer.Query().OnlyX(ctx)
+
+	r.db.MCPServer.Update().SetOauthAccessToken("unreadable").SetOauthRefreshToken("unreadable").ExecX(ctx)
+	r.say("are you there?", says("Yes."))
+	assert.NotEqual(t, models.MCPServerStatusInvalid, tracker.saved().Status)
+	for range maxFailures + 1 {
+		r.sweepWhenDue()
+	}
+	assert.Equal(t, models.MCPServerStatusRefreshError, tracker.saved().Status)
+	assert.NotEmpty(t, tracker.saved().ErrorMessage)
+	assert.Zero(t, auth.Refreshes())
+
+	r.db.MCPServer.Update().SetOauthAccessToken(stored.OauthAccessToken).SetOauthRefreshToken(stored.OauthRefreshToken).ExecX(ctx)
+	r.sweepWhenDue()
+	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+}
+
 // Each copy of the app runs the sweep. While one waits for new tokens the other must not send the
 // same refresh token: only one of them would get new tokens for it, and a strict sign-in server
 // takes the second use for theft and ends the sign-in.
