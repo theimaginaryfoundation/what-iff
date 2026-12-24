@@ -785,29 +785,30 @@ func (a *Agent) unloadSkillTool(ctx context.Context, chatCtx *chatContext, input
 // unloadSkillsUnusedInSegment is the checkpoint's skill step (ADR 0x035 §4): every skill the agent
 // loaded that the summarized segment did not use is unloaded. A skill counts as used when the
 // segment holds a load_skill call naming it, or a call to one of the built-in tools it brought in
-// (its allowed_tools); usedTools are the segment's tool names. It returns the allowed_tools of the
-// skills that stay loaded, which the tool step keeps. Failures are logged; skills stay.
-func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID uuid.UUID, segmentStart *time.Time, usedTools map[string]struct{}) (keptTools map[string]struct{}) {
+// (its allowed_tools); usedTools are the segment's tool names. It returns the tools of the skills that
+// stay loaded, which the tool step keeps: their allowed_tools, and agent_file_read for one with files
+// to read. Failures are logged; skills stay, and ok is false, since what their tools are is unknown.
+func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID uuid.UUID, segmentStart *time.Time, usedTools map[string]struct{}) (keptTools map[string]struct{}, ok bool) {
 	if a.ds == nil {
-		return nil
+		return nil, true
 	}
 	loadedIDs, err := a.ds.ListChatLoadedSkillIDs(ctx, userID, chatID)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to read the chat's loaded skills", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	if len(loadedIDs) == 0 {
-		return nil
+		return nil, true
 	}
 	loaded, err := a.ds.GetRitualsByIDs(ctx, userID, loadedIDs)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to load the chat's loaded skills", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	inputs, err := a.ds.ChatToolInputsSince(ctx, userID, chatID, segmentStart, agenttools.LoadSkillToolSpec.Name)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to read the segment's load_skill calls", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	loadedInSegment := map[string]struct{}{}
 	for _, slug := range slugsFromLoadSkillInputs(inputs) {
@@ -817,7 +818,7 @@ func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID 
 	readInputs, err := a.ds.ChatToolInputsSince(ctx, userID, chatID, segmentStart, agenttools.AgentFileReadToolSpec.Name)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to read the segment's agent_file_read calls", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return
+		return nil, false
 	}
 	for _, slug := range skillSlugsFromFileReadInputs(readInputs) {
 		loadedInSegment[slug] = struct{}{}
@@ -838,13 +839,15 @@ func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID 
 	unloaded, err := a.ds.RetainChatLoadedSkills(ctx, userID, chatID, keep)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to unload unused skills", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	// A skill that stays loaded keeps its allowed_tools loaded too, even the ones the segment did
 	// not call: they are part of what loading the skill means.
 	keptTools = map[string]struct{}{}
+	var keptIDs []uuid.UUID
 	for _, r := range loaded {
 		if _, ok := keep[r.ID]; ok {
+			keptIDs = append(keptIDs, r.ID)
 			for _, tool := range r.AllowedToolList() {
 				keptTools[tool] = struct{}{}
 			}
@@ -862,7 +865,14 @@ func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID 
 		a.logger.Info("checkpoint: unloaded skills the segment did not use",
 			zap.String("chat_id", chatID.String()), zap.Strings("skills", names))
 	}
-	return keptTools
+	files, err := a.ds.CountSkillFiles(ctx, userID, keptIDs)
+	if err != nil {
+		a.logger.Warn("checkpoint: failed to count the kept skills' files", zap.String("chat_id", chatID.String()), zap.Error(err))
+	}
+	if err != nil || len(files) > 0 {
+		keptTools[agenttools.AgentFileReadToolSpec.Name] = struct{}{}
+	}
+	return keptTools, true
 }
 
 // slugsFromLoadSkillInputs extracts the slugs named by recorded load_skill inputs.

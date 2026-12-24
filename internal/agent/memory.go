@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
@@ -120,9 +121,9 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 	}
 
 	a.logger.Info("extracted memories (scratchpad delta)", zap.Any("count", len(extracted)))
-	pages := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
+	pages, err := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
 	a.recordOneShotPages(ctx, userID, compactionEventID, pages)
-	return nil
+	return err
 }
 
 // extractMemoriesWithScratchpadDeltaClaude extracts long-term memories for chats whose
@@ -169,10 +170,10 @@ func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, us
 	}
 
 	a.logger.Info("extracted memories (rebuilt-context scratchpad delta)", zap.Int("count", len(extracted)))
-	pages := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
+	pages, err := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
 	a.recordOneShotPages(ctx, userID, compactionEventID, pages)
 
-	return nil
+	return err
 }
 
 // getMemoryQuery asks whether the user's message calls for memories, and what to search for.
@@ -327,7 +328,8 @@ func composeMemoryWritePrompt(guidance string) string {
 
 // compactMemoriesFromCheckpoint merges a checkpoint's extracted memories into the store, then files
 // the new ones under the entity pages of their subjects (memory_pages.go). It returns one log entry
-// per page, for the caller's extraction log.
+// per page, for the caller's extraction log, and errMemoriesNotStored when some of what was extracted
+// could not be stored; the rest is. If ctx ended first, the error is the plain cause.
 func (a *Agent) compactMemoriesFromCheckpoint(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -337,7 +339,7 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	chatCtx *chatContext,
 	memories []models.ExtractedMemory,
 	compactionEventID *uuid.UUID,
-) []models.ExtractionLogEntry {
+) ([]models.ExtractionLogEntry, error) {
 	sandboxed := chatCtx != nil && chatCtx.chat.IsSandboxed()
 	var liveMemories []*models.Memory
 	if chatCtx != nil {
@@ -368,9 +370,9 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	// chatCtx.liveMemories is the complete set of memories actually loaded this turn — prefetched
 	// AND anything the agent pulled in via find_context() — so it catches memories the frozen
 	// MemoryRefs snapshot misses.
-	candidates := buildMemoryMergeCandidates(inferenceModelContext, liveMemories, collapsed)
+	candidates := a.refreshStoredCandidates(ctx, userID, buildMemoryMergeCandidates(inferenceModelContext, liveMemories, collapsed))
 	if len(candidates) == 0 {
-		return nil
+		return nil, nil
 	}
 	// POV consistency: judge merges from the agent's own persona — the same voice that formed
 	// these memories (mirrors extraction, which uses chatCtx.chat.SystemPrompt as Instructions).
@@ -385,8 +387,53 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	// are not retrieved again, so a settled cluster reduces to a singleton next checkpoint.
 	groups := a.inferMemoryMergeGroups(ctx, userID, personaInstructions, candidates)
 	plan := planMemoryCompaction(groups, candidates)
-	stored := a.applyMemoryCompactionPlan(ctx, userID, chatID, activePersonalityID, plan, compactionEventID, sandboxed)
-	return a.fileFactsUnderPages(ctx, userID, chatID, activePersonalityID, sandboxed, stored)
+	stored, err := a.applyMemoryCompactionPlan(ctx, userID, chatID, activePersonalityID, plan, compactionEventID, sandboxed)
+	if err != nil && ctx.Err() == nil {
+		// Once the checkpoint itself is over nothing is lost: it saves no summary, so the messages
+		// stay in the window for the next one.
+		err = fmt.Errorf("%w: %w", errMemoriesNotStored, err)
+	}
+	return a.fileFactsUnderPages(ctx, userID, chatID, activePersonalityID, sandboxed, stored), err
+}
+
+// errMemoriesNotStored is a checkpoint that lost memories it had extracted: the conversation they
+// came from leaves the window, so a later checkpoint does not extract them again.
+var errMemoriesNotStored = errors.New("some extracted memories were not stored")
+
+// refreshStoredCandidates brings the stored candidates up to date with the database and drops those
+// that are no longer active. They were loaded when the turn's context was built, or replayed from
+// earlier turns, and a memory may have been archived, edited or folded since: by this turn's tools,
+// the extraction loop, another chat or the user. Folding a new fact into an archived memory would
+// lose it, and working from old text would undo the edit. If the read fails they are used as loaded.
+func (a *Agent) refreshStoredCandidates(ctx context.Context, userID uuid.UUID, candidates []memoryMergeCandidate) []memoryMergeCandidate {
+	var ids []uuid.UUID
+	for _, c := range candidates {
+		if c.MemoryID != nil {
+			ids = append(ids, *c.MemoryID)
+		}
+	}
+	if len(ids) == 0 || a.ds == nil {
+		return candidates
+	}
+	current, err := a.ds.ActiveMemories(ctx, userID, ids)
+	if err != nil {
+		a.logger.Warn("could not re-read the loaded memories before merging; using them as loaded", zap.Error(err))
+		return candidates
+	}
+	out := make([]memoryMergeCandidate, 0, len(candidates))
+	for _, c := range candidates {
+		if c.MemoryID != nil {
+			mem := current[*c.MemoryID]
+			if mem == nil || normalizeMemoryScope(mem.Scope) == "" {
+				continue
+			}
+			c.Content = strings.TrimSpace(mem.Content)
+			c.Scope = normalizeMemoryScope(mem.Scope)
+			c.Starred = mem.Starred
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // sandboxedCompactionLiveMemories narrows a sandboxed chat's loaded memories to the ones this chat
@@ -425,26 +472,33 @@ func foldMemberOptions(fold memoryFoldPlan, sandboxed bool) []datastore.MergeGro
 // Decision logic (no-op guards, survivor selection, link eligibility) lives in planMemoryCompaction.
 // Plans treat Group as immutable — do not mutate fold.Group / link.Group before persistence.
 // It returns the facts stored as new memories; one folded into a memory already stored is not new.
+// A group that fails does not stop the others; the error joins the failures that lost a new fact.
 func (a *Agent) applyMemoryCompactionPlan(
 	ctx context.Context,
 	userID, chatID, activePersonalityID uuid.UUID,
 	plan memoryCompactionPlan,
 	compactionEventID *uuid.UUID,
 	sandboxed bool,
-) []storedFact {
+) ([]storedFact, error) {
 	var stored []storedFact
-	for _, fold := range plan.Folds {
+	var lost []error
+	folds := slices.Clone(plan.Folds)
+	for i := 0; i < len(folds); i++ {
+		fold := folds[i]
 		var embedding []float32
+		var rewriteErr error // why the survivor keeps its wording although the fold would change it
 		if fold.NeedsEmbedding {
 			vec, err := a.memoryTool.CreateEmbedding(ctx, fold.Group.CanonicalContent)
 			switch {
 			case err != nil && fold.SurvivorID == nil:
 				a.logger.Error("failed to create embedding for merged memory group", zap.Error(err))
+				lost = append(lost, err)
 				continue
 			case err != nil:
 				// A survivor fold still consolidates without the embedding; it just keeps the
 				// survivor's wording, since content and embedding must change together.
 				a.logger.Warn("failed to embed canonical content; folding without rewriting the survivor", zap.Error(err))
+				rewriteErr = err
 			default:
 				embedding = vec
 			}
@@ -467,9 +521,22 @@ func (a *Agent) applyMemoryCompactionPlan(
 			compactionEventID,
 			foldMemberOptions(fold, sandboxed)...,
 		)
+		if errors.Is(err, datastore.ErrMemoryNotFound) && len(fold.NewMembersAlone) > 0 {
+			// The survivor was archived after refreshStoredCandidates read it.
+			a.logger.Info("memory to fold into is gone; storing the new ones on their own")
+			folds = append(folds, fold.NewMembersAlone...)
+			continue
+		}
 		if err != nil {
 			a.logger.Error("failed to persist memory merge group", zap.Error(err))
+			if fold.NewOrigin != nil {
+				lost = append(lost, err)
+			}
 			continue
+		}
+		if rewriteErr != nil && fold.NewOrigin != nil {
+			// The survivor's old wording doesn't say what the new members add.
+			lost = append(lost, rewriteErr)
 		}
 		if fold.SurvivorID == nil && mem != nil {
 			fact := storedFact{content: fold.Group.CanonicalContent, scope: fold.Group.Scope, about: fold.NewAbout, merged: fold.NewAboutFacts, memoryID: mem.ID}
@@ -487,6 +554,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 			vec, err := a.memoryTool.CreateEmbedding(ctx, member.Content)
 			if err != nil {
 				a.logger.Error("failed to embed link-group member", zap.Error(err))
+				lost = append(lost, err)
 				continue
 			}
 			newMembers = append(newMembers, datastore.LinkGroupNewMember{
@@ -497,9 +565,10 @@ func (a *Agent) applyMemoryCompactionPlan(
 			})
 			facts = append(facts, storedFact{content: member.Content, scope: link.Scope, about: member.About, origin: member.Origin})
 		}
-		if len(link.ExistingIDs)+len(newMembers) < 2 {
+		if len(newMembers) == 0 && len(link.ExistingIDs) < 2 {
 			continue
 		}
+		// A new member left without a partner is stored too, as an ordinary memory.
 		if _, err := a.ds.PersistMemoryLinkGroup(
 			ctx,
 			userID,
@@ -514,9 +583,12 @@ func (a *Agent) applyMemoryCompactionPlan(
 			mergeOptions(sandboxed)...,
 		); err != nil {
 			a.logger.Error("failed to persist memory link group", zap.Error(err))
+			if len(newMembers) > 0 {
+				lost = append(lost, err)
+			}
 			continue
 		}
 		stored = append(stored, facts...)
 	}
-	return stored
+	return stored, errors.Join(lost...)
 }

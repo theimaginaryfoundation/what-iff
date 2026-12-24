@@ -195,6 +195,8 @@ type Agent struct {
 
 	// turns tracks this process's live chat turns for the per-chat turn gate (chat_turn_gate.go).
 	turns chatTurnTracker
+	// rehydrations tracks this process's running thread summaries, for shutdown (thread_rehydration.go).
+	rehydrations chatTurnTracker
 	// prompts wakes turns waiting on an agent prompt this instance answered (ADR 0x042).
 	prompts promptWaiters
 }
@@ -735,6 +737,7 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		return nil, err
 	}
 	chatCtx.historyExcludedFromMemory = built.replaysExcludedTurn
+	chatCtx.historyUnread = built.historyUnread
 	return modelCtx, nil
 }
 
@@ -1161,6 +1164,10 @@ type chatContext struct {
 	// historyExcludedFromMemory: the conversation the turn replayed includes a message flagged
 	// ExcludeFromMemory, so a checkpoint at its end extracts no memories either.
 	historyExcludedFromMemory bool
+	// historyUnread: the turn answered without some of the conversation, because reading it failed.
+	// No checkpoint runs at its end: the summary would leave those messages out and move the window
+	// past them.
+	historyUnread bool
 }
 
 func (c *chatContext) setMCPServerCache(servers []*models.MCPServer, loadedByServer map[uuid.UUID][]string) {
@@ -3374,10 +3381,11 @@ func maxTurnsBeforeCheckpoint(chatCtx *chatContext) int {
 // at a time. The next turn no longer waits for a running checkpoint, so its own end-of-turn check
 // can fire while the pass is still going; it would summarize the same turns again and race the
 // pass's writes. A turn that does not get the claim just carries on with the saved summary, and the
-// check runs again at the end of the next turn. ok is false when the checkpoint must not run; call
-// release when it is over.
-func (a *Agent) claimCheckpoint(ctx context.Context, userID, chatID uuid.UUID, decision checkpointDecision) (release func(), ok bool) {
-	claimedAt, claimed, err := a.ds.ClaimChatCheckpoint(ctx, userID, chatID, checkpointClaimStaleAfter)
+// check runs again at the end of the next turn. checkpointCount is the chat's count the decision used:
+// a checkpoint that finished since the turn loaded the chat has moved it, and this turn's messages
+// were not due after all. ok is false when the checkpoint must not run; call release when it is over.
+func (a *Agent) claimCheckpoint(ctx context.Context, userID, chatID uuid.UUID, checkpointCount int, decision checkpointDecision) (release func(), ok bool) {
+	claimedAt, claimed, err := a.ds.ClaimChatCheckpoint(ctx, userID, chatID, checkpointCount, checkpointClaimStaleAfter)
 	if err != nil {
 		a.logger.Warn("failed to claim the chat checkpoint; skipping it this turn",
 			zap.String("chat_id", chatID.String()), zap.Error(err))
@@ -3385,7 +3393,7 @@ func (a *Agent) claimCheckpoint(ctx context.Context, userID, chatID uuid.UUID, d
 	}
 	if !claimed {
 		a.metrics().Add(ctx, telemetry.ChatCheckpointsSkipped, 1, telemetry.AttrReason.String(decision.Trigger))
-		a.logger.Info("checkpoint already running for this chat; skipping",
+		a.logger.Info("another checkpoint is running or has finished since this turn started; skipping",
 			zap.String("chat_id", chatID.String()), zap.String("reason", decision.Reason))
 		return nil, false
 	}
@@ -3438,6 +3446,12 @@ func (a *Agent) postMessageProcessing(ctx context.Context, userID uuid.UUID, cha
 		return
 	}
 
+	if chatCtx.historyUnread {
+		a.logger.Warn("skipping the checkpoint check: this turn could not read its history",
+			zap.String("chat_id", chatMessage.ChatID.String()))
+		return
+	}
+
 	assistantMessageCount, err := a.ds.GetChatMessageCount(ctx, userID, chatMessage.ChatID, models.MessageOriginFilterAssistant)
 	if err != nil {
 		a.logger.Error("failed to get assistant message count", zap.Error(err))
@@ -3470,7 +3484,7 @@ func (a *Agent) postMessageProcessing(ctx context.Context, userID uuid.UUID, cha
 	if !decision.ShouldCheckpoint {
 		return
 	}
-	releaseCheckpoint, ok := a.claimCheckpoint(ctx, userID, chatMessage.ChatID, decision)
+	releaseCheckpoint, ok := a.claimCheckpoint(ctx, userID, chatMessage.ChatID, chatCtx.chat.CheckpointUserMessageCount, decision)
 	if !ok {
 		return
 	}

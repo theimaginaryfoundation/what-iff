@@ -19690,10 +19690,10 @@ export interface components {
             /** @description The utility role the step runs on, so a client can show a role's notices together. Missing for a step this server doesn't know. */
             role?: components["schemas"]["UtilityRole"];
             /**
-             * @description Why. `provider_not_configured`: the account has no key for `provider` (or the deployment can't reach it at all). `provider_error`: the provider was asked and failed; background work runs again as the chat goes on. `model_unavailable`: the chosen model couldn't be used (turned off, its connection gone or unreachable, its key removed, or experimental after the account opted out); on a `fallback_<role>` step the role ran on its next choice, and on any other step it had none, so the step didn't run. `model_not_set`: no model is chosen for the role, so the step didn't run. A role switched off makes no notice.
+             * @description Why. `provider_not_configured`: the account has no key for `provider` (or the deployment can't reach it at all). `provider_error`: the provider was asked and failed; background work runs again as the chat goes on. `model_unavailable`: the chosen model couldn't be used (turned off, its connection gone or unreachable, its key removed, or experimental after the account opted out); on a `fallback_<role>` step the role ran on its next choice, and on any other step it had none, so the step didn't run. `model_not_set`: no model is chosen for the role, so the step didn't run. `memories_not_saved`: the step found memories but some could not be stored, and they are not tried again. A role switched off makes no notice.
              * @enum {string}
              */
-            code: "provider_not_configured" | "provider_error" | "model_unavailable" | "model_not_set";
+            code: "provider_not_configured" | "provider_error" | "model_unavailable" | "model_not_set" | "memories_not_saved";
             /** @description The provider the step went to, when known. */
             provider?: string;
             /** @description The model the step ran on, when known. */

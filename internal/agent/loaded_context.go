@@ -262,10 +262,22 @@ func mergeLoadedContext(lists ...[]models.CompactionLoadedContext) []models.Comp
 	return out
 }
 
+// excerptMatchRunes is how much of a text's start must already be in an excerpt for the text to count
+// as seen.
+const excerptMatchRunes = 40
+
 // joinExcerpts appends more to an item's excerpt when it adds something and the excerpt has room.
+// When more is the excerpt's own text at greater length (an item seen first as a snippet, then in
+// full), it takes the excerpt's place.
 func joinExcerpts(have, more string) string {
 	more = strings.TrimSpace(more)
-	if more == "" || strings.Contains(have, more) || strings.Contains(have, excerptRunes(more, 40)) {
+	if more == "" || strings.Contains(have, more) {
+		return have
+	}
+	if start := []rune(more); len(start) > excerptMatchRunes && strings.Contains(have, string(start[:excerptMatchRunes])) {
+		if strings.HasPrefix(more, strings.TrimSuffix(have, "…")) {
+			return excerptRunes(more, models.CompactionContextExcerptRunes)
+		}
 		return have
 	}
 	room := models.CompactionContextExcerptRunes - utf8.RuneCountInString(have) - 3

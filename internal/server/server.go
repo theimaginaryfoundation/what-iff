@@ -210,6 +210,15 @@ func (s *Server) setupRoutes() {
 		s.logger.Info("startup: marked interrupted chat jobs failed", zap.Int("count", n))
 	}
 
+	// Thread summaries too: a dead one leaves its thread waiting for a summary nobody is writing, so
+	// the thread is released as well as the job. A running summary heartbeats its job, so the bound
+	// can be short.
+	if n, rerr := dataStore.ReleaseDeadRehydrations(context.Background(), datastore.TurnJobStaleAfter); rerr != nil {
+		s.logger.Warn("startup: failed to release interrupted thread summaries", zap.Error(rerr))
+	} else if n > 0 {
+		s.logger.Info("startup: released interrupted thread summaries", zap.Int("count", n))
+	}
+
 	// Job backlog gauges (unfinished jobs by type/status and the oldest one's age), sampled at
 	// each metrics export after the reconcile above so orphans don't show as backlog.
 	if _, gerr := dataStore.RegisterJobBacklogGauges(s.telemetry.Metrics); gerr != nil {
@@ -700,12 +709,13 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.chatAgent != nil {
 		turnsCtx, cancel := context.WithTimeout(context.Background(), shutdownTurnFinishTimeout)
 		s.chatAgent.FailInFlightTurns(turnsCtx)
+		s.chatAgent.InterruptInFlightRehydrations(turnsCtx)
 		cancel()
 	}
 	return err
 }
 
-// shutdownTurnFinishTimeout bounds marking in-flight turn jobs finished at shutdown.
+// shutdownTurnFinishTimeout bounds marking in-flight turns and thread summaries finished at shutdown.
 const shutdownTurnFinishTimeout = 5 * time.Second
 
 // Middleware functions
