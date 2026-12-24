@@ -940,8 +940,6 @@ func TestAComposerRequestPostsTheNextReply(t *testing.T) {
 	assert.Equal(t, sent[0].TS, h.store.links[0].ThreadTS, "the link records the thread it started")
 }
 
-// Pausing the persona's app (or Slack refusing its tokens), or a broken binding, stops posts
-// already armed and mentions alike.
 func TestReplyFilesThatFail(t *testing.T) {
 	refused, down := &Error{Code: "missing_scope"}, &Error{Code: "service_unavailable"}
 	limited := &Error{Code: "ratelimited", RetryAfter: time.Millisecond}
@@ -994,6 +992,8 @@ func TestReplyFilesThatFail(t *testing.T) {
 	}
 }
 
+// Pausing the persona's app (or Slack refusing its tokens), or a broken binding, stops posts
+// already armed and mentions alike.
 func TestNothingIsPostedThroughAPausedBinding(t *testing.T) {
 	for name, pause := range map[string]func(*models.SlackBindingTarget){
 		"app paused":     func(t *models.SlackBindingTarget) { t.App.Status = models.SlackAppDisabled },
