@@ -196,3 +196,27 @@ func (r *rig) runJob(skills []models.Ritual, script ...step) *models.ChatMessage
 	require.NoError(r.t, err)
 	return reply
 }
+
+// A sub-agent works with its skills' connectors, in requests of its own between the turn's.
+func TestSubagentUsesItsSkillsConnector(t *testing.T) {
+	t.Parallel()
+	for _, v := range vendors {
+		t.Run(v.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, v)
+			tracker := r.add(r.server(mcptest.Options{}, searchTool()), nil)
+			skill := r.skill("triage", tracker)
+			search := tracker.tool("search")
+
+			tn := r.say("have it looked up",
+				calls("load_tools", map[string]any{"tools": []string{"run_subagent"}}),
+				calls("run_subagent", map[string]any{"message": "Look it up.", "skill_ids": []string{skill.ID.String()}}),
+				calls(search, map[string]any{"query": "bugs"}), says("Three bugs."),
+				says("It found three."))
+
+			require.True(t, tn.rounds[2].offers(search), "the sub-agent has the connector's tools")
+			assert.Equal(t, "found bugs", tn.rounds[3].Results[0].Text)
+			assert.Contains(t, tn.rounds[4].Results[0].Text, "Three bugs.")
+		})
+	}
+}

@@ -152,6 +152,10 @@ func (c *Client) DiscoverTools(ctx context.Context, userID uuid.UUID, servers []
 }
 
 func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions SessionState) (DiscoveryResult, error) {
+	if sessions == nil {
+		// A server's session has to last from initialize to tools/list even for a caller that keeps none.
+		sessions = make(SessionState)
+	}
 	res := DiscoveryResult{
 		Tools:      make([]ConnectorTool, 0),
 		Errors:     make(map[uuid.UUID]string),

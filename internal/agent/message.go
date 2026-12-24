@@ -1101,6 +1101,9 @@ type chatContext struct {
 	mcpRitualIDs []uuid.UUID
 	// loadedMCPTools tracks the per-connector set of loaded MCP full tool names for this chat.
 	loadedMCPTools map[uuid.UUID]map[string]struct{}
+	// subagent marks a sub-agent's loop: it is sent every tool of its skills' connectors at once and
+	// has no load_tools, so none of them counts as not loaded.
+	subagent bool
 	// otherConnectors are the user's connectors not in this turn's scope, read once per turn by
 	// otherInstalledConnectors (otherConnectorsRead) for enable_connectors and its note.
 	otherConnectors     []*models.MCPServer

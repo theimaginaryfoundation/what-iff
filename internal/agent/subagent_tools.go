@@ -393,6 +393,7 @@ func subagentToolContext(userID uuid.UUID, modelName string, sandboxed bool, mcp
 		chat:       &models.Chat{ID: uuid.New(), UserID: userID, ContextScope: sandboxScope(sandboxed)},
 		mcpServers: mcpServers,
 		model:      modelName,
+		subagent:   true,
 	}
 	c.setOfferedTools(offered)
 	return c
