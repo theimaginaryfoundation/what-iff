@@ -121,6 +121,9 @@ services:
       # Persist local file store across container rebuilds (no-op when S3_FILE_BUCKET is set).
       - local-files:/tmp/chat-app-files
       - secrets:/run/whatiff-secrets:ro
+    # Time to finish running requests and record stopped turns before Docker
+    # kills the server; its default of 10s is less than the server may take.
+    stop_grace_period: 30s
 
   web:
     build:

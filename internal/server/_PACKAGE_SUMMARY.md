@@ -25,9 +25,10 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 | Symbol | Notes |
 |--------|--------|
-| `Server` | `Start`, `Shutdown`, and `Handler` to serve the routes without listening (test servers). |
+| `Server` | `Start` (nil on a clean stop, before running requests have finished) and `Shutdown` (waits for them, then marks interrupted turns failed). |
 | `NewServer` | Single composition root for the API process. |
 | `Config` / `NewConfig` | Environment wiring for containerized/local deployment. |
+| `Server.Handler` | The routes without a listener, for test servers. |
 
 ## Dependencies
 
