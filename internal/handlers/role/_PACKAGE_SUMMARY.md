@@ -16,10 +16,12 @@ HTTP API for **user roles** (authorization labels) at `/api/roles/...` — listi
 ## Non-obvious decisions
 
 - Role checks for admin routes are enforced in middleware + handler — keep consistent with `internal/middleware` context keys.
+- **Built-in roles keep their names:** the code finds `user`, `admin` and `super_admin` by name, so the datastore refuses to rename or delete them and to give another role one of those names in any case (`ErrBuiltinRole`, answered as 409).
+  Creating `super_admin` is allowed while it does not exist, as startup creates only the other two.
 
 ## Testing
 
-- *(Add tests when role mutations gain validation.)*
+- `role_test.go` — the built-in roles' protection and managing other roles, through the routes over SQLite.
 
 ## Related documentation
 
