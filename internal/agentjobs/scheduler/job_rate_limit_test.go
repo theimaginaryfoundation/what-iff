@@ -71,7 +71,7 @@ func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID uuid
 	return nil, s.recordErr
 }
 
-func (s *congestionStoreStub) RecordAgentJobSkip(_ context.Context, _, _ uuid.UUID, _ *time.Time, reason string) error {
+func (s *congestionStoreStub) RecordAgentJobSkip(_ context.Context, _ uuid.UUID, _ models.AgentJob, _ *time.Time, reason string) error {
 	s.skips = append(s.skips, reason)
 	return nil
 }

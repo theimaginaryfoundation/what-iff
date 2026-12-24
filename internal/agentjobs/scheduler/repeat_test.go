@@ -117,7 +117,7 @@ func (s *repeatRunStore) GetAgentJob(_ context.Context, _, _ uuid.UUID) (*models
 	return &j, nil
 }
 
-func (s *repeatRunStore) RecordAgentJobSkip(context.Context, uuid.UUID, uuid.UUID, *time.Time, string) error {
+func (s *repeatRunStore) RecordAgentJobSkip(context.Context, uuid.UUID, models.AgentJob, *time.Time, string) error {
 	return nil
 }
 

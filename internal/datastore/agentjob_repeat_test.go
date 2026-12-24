@@ -2,9 +2,11 @@ package datastore
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -179,6 +181,40 @@ func TestUpdateAgentJobSchedule_RepeatSeries(t *testing.T) {
 		_, err := ds.UpdateAgentJobSchedule(ctx, job.UserID, job.ID, bad)
 		require.ErrorIs(t, err, ErrInvalidAgentSchedule)
 	})
+}
+
+// A run skipped for the plan or credits may have waited while its schedule was changed. It stores its
+// reason, and its next run only when the schedule is still its own.
+func TestRecordAgentJobSkip_KeepsAScheduleSavedDuringTheRun(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	skippedTo, saved := now.Add(30*time.Minute), now.Add(24*time.Hour)
+	for _, edited := range []bool{false, true} {
+		t.Run(fmt.Sprintf("edited=%v", edited), func(t *testing.T) {
+			ds, cleanup := newAgentJobTestDatastore(t)
+			defer cleanup()
+			userID := createAgentJobTestUser(t, ds)
+			job, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
+			require.NoError(t, err)
+			job, err = ds.UpdateAgentJobSchedule(ctx, userID, job.ID, repeatScheduleUpdate(30, 5, now))
+			require.NoError(t, err)
+			want := skippedTo
+			if edited {
+				_, err = ds.UpdateAgentJobSchedule(ctx, userID, job.ID, repeatScheduleUpdate(180, 5, saved))
+				require.NoError(t, err)
+				want = saved
+			}
+
+			require.NoError(t, ds.RecordAgentJobSkip(ctx, userID, *job, &skippedTo, "Paused: out of credits"))
+			got, err := ds.GetAgentJob(ctx, userID, job.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got.NextRunAt)
+			assert.True(t, want.Equal(*got.NextRunAt), "next run %s, want %s", got.NextRunAt, want)
+			assert.Equal(t, "Paused: out of credits", got.LastError)
+			assert.Zero(t, got.RunCount)
+			require.ErrorIs(t, ds.RecordAgentJobSkip(ctx, uuid.New(), *job, &skippedTo, "x"), ErrAgentJobNotFound)
+		})
+	}
 }
 
 // A run stores the next run and status its own schedule leads to. A schedule saved while the job was

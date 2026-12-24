@@ -1075,21 +1075,53 @@ func (d *Datastore) ListAgentJobsForScheduler(ctx context.Context) ([]*models.Ag
 
 // RecordAgentJobSkip stores why a scheduled run was skipped and when the job runs next, without
 // counting a run: the job's run count, last run and repeat series stay as they were. reason is kept
-// in last_error, which the jobs page shows; the next run that works clears it.
-func (d *Datastore) RecordAgentJobSkip(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time, reason string) error {
-	update := d.dbClient.AgentJob.Update().
-		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
-		SetLastError(reason)
-	if nextRunAt != nil {
-		update.SetNextRunAt(*nextRunAt)
-	}
-	affected, err := update.Save(ctx)
+// in last_error, which the jobs page shows; the next run that works clears it. job is the job as it
+// was when the run started: nextRunAt was worked out from its schedule, so it is stored only while
+// the job still has that schedule.
+func (d *Datastore) RecordAgentJobSkip(ctx context.Context, userID uuid.UUID, job models.AgentJob, nextRunAt *time.Time, reason string) error {
+	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
-		d.logger.Error(i18n.T("agentjob.record_run_failed"), zap.Error(err))
+		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
 		return normalizeAgentJobDatastoreUnexpectedError(err)
 	}
+	defer func() {
+		if v := recover(); v != nil {
+			tx.Rollback()
+			panic(v)
+		}
+	}()
+	fail := func(err error) error {
+		d.logger.Error(i18n.T("agentjob.record_run_failed"), zap.Error(err))
+		tx.Rollback()
+		return normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+
+	affected, err := tx.AgentJob.Update().
+		Where(agentjob.ID(job.ID), agentjob.HasOwnerWith(user.ID(userID))).
+		SetLastError(reason).
+		Save(ctx)
+	if err != nil {
+		return fail(err)
+	}
 	if affected == 0 {
+		tx.Rollback()
 		return ErrAgentJobNotFound
+	}
+	if nextRunAt != nil {
+		// Read only now: the update above holds the row, so the schedule cannot change before the commit.
+		stored, err := loadAgentJobTx(ctx, tx, job.ID)
+		if err != nil {
+			return fail(err)
+		}
+		if job.SameSchedule(*toAgentJobModel(stored)) {
+			if err := tx.AgentJob.UpdateOneID(job.ID).SetNextRunAt(*nextRunAt).Exec(ctx); err != nil {
+				return fail(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
+		return normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 	return nil
 }
