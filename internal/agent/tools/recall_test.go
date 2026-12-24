@@ -582,6 +582,17 @@ func TestRecallCurrentConversationScopesFilesAndMemories(t *testing.T) {
 	if store.lastFilePID != nil {
 		t.Fatalf("expected nil personalityID for current-conversation file scope, got %v", store.lastFilePID)
 	}
+	// Summaries too, named as the source or as part of the default one.
+	store.relatedSummaries = []*models.Memory{
+		{ID: uuid.New(), ChatID: uuid.New(), Content: "another conversation", CreatedAt: now},
+		{ID: uuid.New(), ChatID: chat.ID, Content: "this conversation so far", CreatedAt: now},
+	}
+	for _, source := range []string{`"source_type":"summaries",`, ""} {
+		out, _, _, _ = rt.Recall(context.Background(), chat, []byte(`{"mode":"search","query":"x",`+source+`"current_conversation":true}`))
+		if strings.Contains(out, "another conversation") || !strings.Contains(out, "this conversation so far") {
+			t.Fatalf("expected only this conversation's summary, got %s", out)
+		}
+	}
 }
 
 func TestRecallInvestigateNoDistillerFallsBack(t *testing.T) {

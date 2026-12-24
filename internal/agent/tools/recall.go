@@ -138,7 +138,7 @@ var RecallToolSpec = FunctionToolSpec{
 		"current_conversation": map[string]interface{}{
 			"type":        "boolean",
 			"default":     false,
-			"description": "search/investigate only: if true, scope retrieval (memories, files, and the conversation keyword scan) to the current conversation. Ignored by conversation mode, which targets a conversation ID or defaults to the current conversation.",
+			"description": "search/investigate only: if true, scope retrieval (memories, files, summaries, and the conversation keyword scan) to the current conversation. Ignored by conversation mode, which targets a conversation ID or defaults to the current conversation.",
 		},
 		"next_page_token": map[string]interface{}{
 			"type":        "string",

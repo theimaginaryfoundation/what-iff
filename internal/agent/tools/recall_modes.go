@@ -122,8 +122,13 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 	}
 
 	if wantsSummaries(src) {
-		// A sandboxed chat finds only its own summary (filtered in SQL).
-		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks, sandboxChatID(chat))
+		// A sandboxed chat finds only its own summary, as does "this conversation only" (filtered
+		// in SQL).
+		onlyChatID := sandboxChatID(chat)
+		if currentConversation {
+			onlyChatID = chat.ID
+		}
+		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks, onlyChatID)
 		if err != nil {
 			t.logger.Error("recall: summary search failed", zap.Error(err))
 			return r, fmt.Errorf("failed to search summaries: %w", err)
