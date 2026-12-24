@@ -309,11 +309,11 @@ describe('PersonalityEditModalComponent', () => {
       vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
       component.loadGallery();
       fixture.detectChanges();
-      expect(component.galleryImages()).toHaveLength(40);
+      expect(component.picker.images()).toHaveLength(40);
 
       button('Load more')!.click();
       fixture.detectChanges();
-      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+      expect(component.picker.images().map(i => i.id)).toEqual(images.map(i => i.id));
       expect(button('Load more')).toBeUndefined();
     });
 
@@ -322,22 +322,22 @@ describe('PersonalityEditModalComponent', () => {
         n === 1 ? page(1) : of({ results: images.slice(39), total_count: 46, page: 2 } as any),
       );
       component.loadGallery();
-      component.loadGalleryPage(2);
-      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+      component.picker.loadMore();
+      expect(component.picker.images().map(i => i.id)).toEqual(images.map(i => i.id));
     });
 
     it('keeps the images shown when a page fails, and retries that page', () => {
       const listImages = vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
       component.loadGallery();
       listImages.mockReturnValueOnce(throwError(() => new Error('offline')));
-      component.loadGalleryPage(2);
+      component.picker.loadMore();
       fixture.detectChanges();
-      expect(component.galleryImages()).toHaveLength(40);
+      expect(component.picker.images()).toHaveLength(40);
       expect(fixture.nativeElement.textContent).toContain('Could not load your gallery images.');
 
       button('Try again')!.click();
-      expect(listImages).toHaveBeenLastCalledWith(2, 40);
-      expect(component.galleryImages()).toHaveLength(45);
+      expect(listImages).toHaveBeenLastCalledWith(2, 40, undefined);
+      expect(component.picker.images()).toHaveLength(45);
     });
   });
 
