@@ -25,6 +25,7 @@ import {
   wordThreads,
 } from './docx-comments';
 import { PartRels, PatchSource, SourceNumbering, readSourceNumbering } from './docx-patch';
+import { SectionSetup, headerFooterSetup, mergeKeptSection, withoutHeaderFooter } from './docx-sections';
 import {
   SECTPR_ORDER,
   TCPR_ORDER,
@@ -46,7 +47,6 @@ import {
   DocDocument,
   DocDrawing,
   DocHeaderFooter,
-  DocPageSetup,
   DocParagraph,
   DocSectionBreak,
   DocTable,
@@ -168,7 +168,14 @@ class DocxWriter {
         }
       }
     }
-    const sectPr = this.sectPrXml(this.doc.documentStyle, (kind, id) => this.headerFooterPart(pkg, docRels, addRel, kind, id));
+    // Sections share headers and footers, and each part is written once.
+    const refs = new Map<string, string | null>();
+    this.headerFooterRef = (kind, id) => {
+      const key = `${kind}:${id}`;
+      if (!refs.has(key)) refs.set(key, this.headerFooterPart(pkg, docRels, addRel, kind, id));
+      return refs.get(key)!;
+    };
+    const sectPr = this.sectPrXml(this.lastSection());
     const bodyXml = this.bodyXml(this.doc.body, this.doc, pkg, docRels, addRel, mainPath, sectPr);
     const mainRoot = rootNamespaces(this.source ? await this.source.pkg.text(mainPath) : null);
     pkg.put(
@@ -471,7 +478,7 @@ class DocxWriter {
         const next = stream[i + 1];
         const section = next === TOKEN.SECTION_BREAK ? sections.find(s => s.startIndex === i + 1) : undefined;
         const isFinal = section && i + 2 >= to && hasFinalSectPr;
-        const sectXml = section && !isFinal && i + 2 < to ? this.sectPrXml(section, () => null) : '';
+        const sectXml = section && !isFinal && i + 2 < to ? this.sectPrXml(this.midSection(section)) : '';
         openFor(paragraphStart, i);
         out.push(this.paragraphXml(ctx, paragraphStart, i, paragraph, sectXml));
         closeThrough(i);
@@ -985,14 +992,34 @@ class DocxWriter {
 
   // --- sections ------------------------------------------------------------------------------
 
-  private sectPrXml(
-    setup: DocPageSetup & Partial<Pick<DocSectionBreak, 'sectionType' | 'columnProperties' | 'columnSeparatorType'>>,
-    refFor: (kind: 'header' | 'footer', id: string) => string | null,
-  ): string {
+  /** The relationship id of a header or footer part, written on first use. */
+  private headerFooterRef: (kind: 'header' | 'footer', id: string) => string | null = () => null;
+
+  /** The breaks between the document's sections, in order; the last section has none, and a table cell's are not sections. */
+  private sectionsBeforeLast(): DocSectionBreak[] {
+    const { sectionBreaks = [], dataStream } = this.doc.body;
+    return sectionBreaks
+      .filter(s => s.startIndex < dataStream.length - 1 && dataStream[s.startIndex + 1] !== TOKEN.TABLE_CELL_END)
+      .sort((a, b) => a.startIndex - b.startIndex);
+  }
+
+  /** The headers and footers on the document style are the first section's (docx-import.ts). */
+  private midSection(section: DocSectionBreak): SectionSetup {
+    return section === this.sectionsBeforeLast()[0] ? { ...headerFooterSetup(this.doc.documentStyle), ...section } : section;
+  }
+
+  private lastSection(): SectionSetup {
+    const { documentStyle, body } = this.doc;
+    const end = (body.sectionBreaks ?? []).find(s => s.startIndex === body.dataStream.length - 1);
+    const own = headerFooterSetup(end);
+    return this.sectionsBeforeLast().length ? { ...withoutHeaderFooter(documentStyle), ...own } : { ...documentStyle, ...own };
+  }
+
+  private sectPrXml(setup: SectionSetup): string {
     const parts: string[] = [];
     const ref = (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', id: string | undefined) => {
       if (!id) return;
-      const relId = refFor(kind, id);
+      const relId = this.headerFooterRef(kind, id);
       if (relId) parts.push(`<w:${kind}Reference w:type="${type}" r:id="${relId}"/>`);
     };
     ref('header', 'default', setup.defaultHeaderId);
@@ -1018,8 +1045,7 @@ class DocxWriter {
         `<w:cols w:num="${setup.columnProperties.length}" w:space="${pxToTwips(setup.columnProperties[0].paddingEnd)}"${setup.columnSeparatorType === 2 ? ' w:sep="1"' : ''}/>`,
       );
     if (setup.useFirstPageHeaderFooter) parts.push('<w:titlePg/>');
-    if (!setup.docxSectPr) return `<w:sectPr>${parts.join('')}</w:sectPr>`;
-    return `<w:sectPr>${orderedProperties(splitTop(parts.join('')), setup.docxSectPr, SECTPR_ORDER)}</w:sectPr>`;
+    return `<w:sectPr>${orderedProperties(mergeKeptSection(splitTop(parts.join('')), setup), undefined, SECTPR_ORDER)}</w:sectPr>`;
   }
 
   private settingsXml(): string {

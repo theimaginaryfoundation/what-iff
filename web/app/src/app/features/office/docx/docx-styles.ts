@@ -5,6 +5,7 @@ import {
   children,
   colorHex,
   eighthsToPx,
+  elementChildren,
   escapeXml,
   halfPointsToPt,
   hexColor,
@@ -388,17 +389,18 @@ export function stripRootNamespaces(xml: string): string {
   return out;
 }
 
+/** The top-level elements of XML kept from a file, whose prefixes the part's root declares. */
+export function parseFragment(xml: string | undefined): Element[] {
+  if (!xml) return [];
+  const namespaces = ROOT_NAMESPACES.map(([prefix, uri]) => `xmlns:${prefix}="${uri}"`).join(' ');
+  const doc = new DOMParser().parseFromString(`<x ${namespaces}>${xml}</x>`, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) return [];
+  return elementChildren(doc.documentElement);
+}
+
 /** Top-level elements of a serialised fragment, by local name, so kept properties can be slotted into schema order. */
 export function splitExtras(xml: string | undefined): { name: string; xml: string }[] {
-  if (!xml) return [];
-  const doc = new DOMParser().parseFromString(
-    `<x xmlns:w="${NS.w}" xmlns:r="${NS.r}" xmlns:mc="${NS.mc}" xmlns:v="${NS.v}">${xml}</x>`,
-    'application/xml',
-  );
-  if (doc.getElementsByTagName('parsererror').length) return [];
-  return Array.from(doc.documentElement.childNodes)
-    .filter((n): n is Element => n.nodeType === 1)
-    .map(el => ({ name: el.localName, xml: stripRootNamespaces(serializeXml(el)) }));
+  return parseFragment(xml).map(el => ({ name: el.localName, xml: stripRootNamespaces(serializeXml(el)) }));
 }
 
 /** Property children in CT order: the ones we build, then the kept extras, each where the schema puts it. */
