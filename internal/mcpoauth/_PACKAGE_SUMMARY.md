@@ -36,6 +36,7 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
   When the MCP server refuses the refreshed token as well, the connector becomes `invalid`: new tokens do not help, and only a new sign-in can.
 - Only a refusal ends a sign-in: an OAuth error, or a 400 or 401, from the sign-in server, `MCP_OAUTH_MAX_FAILURES` times in a row (`isRefusal`).
   Anything else (no connection, a timeout, 5xx, 429, a page that is not JSON) leaves the connector `refresh_failed` and is tried again after a pause that doubles up to half an hour (`refreshRetryDelay`), however long the outage lasts.
+- A first sign-in whose code exchange fails leaves the connector `invalid`, since no sweep can finish it; a failed repeat sign-in changes nothing, as the earlier tokens may still work.
 - A refresh is saved, or recorded as failed, only while the connector still has the sign-in it was made for (its refresh token and the time of the sign-in), so a sign-in that happens meanwhile is kept.
 
 ## Testing

@@ -253,11 +253,17 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	log := s.logger.With(zap.String("server_id", session.MCPServerID.String()), zap.String("user_id", session.UserID.String()))
 	if err != nil {
 		log.Warn("mcp oauth code exchange failed", zap.Error(err))
-		msg := "Failed to exchange OAuth authorization code."
-		if markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, session.UserID, session.MCPServerID, models.MCPOAuthRefreshFailure{Reason: msg}); markErr != nil {
-			log.Warn("failed to mark oauth exchange failure", zap.Error(markErr))
+		if !server.OAuthHasAccessToken {
+			// Only the person can finish a first sign-in, so this is not a problem to wait out. An
+			// earlier sign-in is untouched and keeps its status.
+			markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, session.UserID, session.MCPServerID, models.MCPOAuthRefreshFailure{
+				Reason: "Sign-in didn't finish. Select Authenticate to try again.", Terminal: true, SignIn: server.OAuthSignIn(),
+			})
+			if markErr != nil && !errors.Is(markErr, datastore.ErrMCPOAuthTokensReplaced) {
+				log.Warn("failed to mark oauth exchange failure", zap.Error(markErr))
+			}
 		}
-		return fail(redirect, server.ID, msg), nil
+		return fail(redirect, server.ID, "Failed to exchange OAuth authorization code."), nil
 	}
 	now := time.Now().UTC()
 	tokenSet := models.MCPOAuthTokenSet{
@@ -334,9 +340,12 @@ func refreshFailure(server *models.MCPServer, err error, maxFailures int) models
 	failure := models.MCPOAuthRefreshFailure{SignIn: server.OAuthSignIn()}
 	var refused *refusedError
 	if errors.As(err, &refused) {
-		failure.Reason = "Failed to refresh OAuth access token. Reauthenticate connector."
 		failure.Refused = true
 		failure.Terminal = server.OAuthRefreshFailCount+1 >= maxFailures
+		failure.Reason = "The sign-in server refused to renew access. This is tried again automatically, or select Reauthenticate to sign in now."
+		if failure.Terminal {
+			failure.Reason = "Failed to refresh OAuth access token. Reauthenticate connector."
+		}
 		return failure
 	}
 	failure.Reason = "Temporary problem: the sign-in server didn't answer when access was due for renewal. This is tried again automatically."

@@ -187,7 +187,7 @@ type MCPOAuthRefreshFailure struct {
 	// Refused is whether the sign-in server refused the refresh token, rather than being out of
 	// reach. Only refusals in a row are counted, since only they say something about the sign-in.
 	Refused bool
-	// Terminal ends the sign-in: the refresh is not tried again until the person signs in.
+	// Terminal means only the person can go on, by signing in: nothing is tried again before that.
 	Terminal bool
 	// RetryAt is when to try again; nil is at the next sweep.
 	RetryAt *time.Time

@@ -81,6 +81,41 @@ func TestTurnBeforeSignInAsksForIt(t *testing.T) {
 	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
 }
 
+// Nothing can finish a first sign-in but the person, so the connector must not look as if it only
+// had to wait.
+func TestFirstSignInThatDoesNotFinish(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{Down: true})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+
+	assert.Contains(t, tracker.signIn(), "oauth_status=error")
+	assert.Equal(t, models.MCPServerStatusInvalid, tracker.saved().Status)
+	assert.Contains(t, tracker.saved().StatusReason, "Authenticate")
+
+	auth.Set(func(o *mcptest.AuthOptions) { o.Down = false })
+	tracker.signIn()
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+	assert.Empty(t, tracker.saved().StatusReason)
+}
+
+// Signing in again does not touch the earlier sign-in until it succeeds.
+func TestSecondSignInThatDoesNotFinish(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	tracker.signIn()
+
+	auth.Set(func(o *mcptest.AuthOptions) { o.Down = true })
+	assert.Contains(t, tracker.signIn(), "oauth_status=error")
+
+	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+}
+
 func TestConnectorWithAKeyAndCustomHeaders(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)
@@ -204,7 +239,10 @@ func TestRefusedRefreshAsksForANewSignIn(t *testing.T) {
 	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
 	tracker.signIn()
 
-	for range maxFailures {
+	r.sweep()
+	assert.Equal(t, models.MCPServerStatusRefreshError, tracker.saved().Status)
+	assert.Contains(t, tracker.saved().StatusReason, "tried again automatically")
+	for range maxFailures - 1 {
 		r.sweep()
 	}
 	assert.Equal(t, models.MCPServerStatusInvalid, tracker.saved().Status)
