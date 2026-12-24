@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, effect, inject, input, output, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { EmptyError, Subject, firstValueFrom, forkJoin, timer } from 'rxjs';
-import { switchMap, takeUntil } from 'rxjs/operators';
+import { EmptyError, Subject, firstValueFrom, forkJoin, lastValueFrom, of, throwError } from 'rxjs';
+import { catchError, map, switchMap, takeUntil, tap } from 'rxjs/operators';
 
 import { ChatService } from '../../../../core/services/chat.service';
 import { JobService } from '../../../../core/services/job.service';
+import { isRefused, pollJobUntilTerminal } from '../../../../core/utils/poll-job';
 import { Chat } from '../../../../core/models/chat.model';
 import { ChatImportProgress, Job } from '../../../../core/models/job.model';
 import { ModalComponent } from '../../../../shared/ui/modal/modal.component';
@@ -22,6 +23,14 @@ const MAX_ZIP_BYTES = 400 * 1024 * 1024;
 
 /** Most-recent imported threads offered in the post-import picker. */
 const CANDIDATE_LIMIT = 30;
+/**
+ * Up to this many imported threads, the picker asks for them by id. Past it the ids would not fit in
+ * a request, so it reads the newest archived threads and keeps the imported ones.
+ */
+const MAX_CANDIDATE_IDS = 100;
+const RECENT_ARCHIVED_LIMIT = 200;
+/** Shown when checks on a running import keep failing. The import itself runs on the server. */
+const LOST_CONTACT = 'Lost contact with the server during the import. The part being imported may still finish.';
 /** Max threads a user can prepare (rehydrate + seed memories) in one pass — keeps cost bounded. */
 const MAX_SELECT = 5;
 
@@ -93,6 +102,15 @@ function parseImportCount(value: unknown): number | null {
       }
     </ng-template>
 
+    <ng-template #unreadableFilesTpl>
+      @if (unreadableFiles().length > 0) {
+        <p class="import__inline-error" role="alert">
+          Could not read {{ unreadableFiles().join(', ') }} in that .zip. The conversations in
+          {{ unreadableFiles().length === 1 ? 'that file' : 'those files' }} are not included.
+        </p>
+      }
+    </ng-template>
+
     <ng-template #bodyTpl>
       <div class="import">
         @switch (stage()) {
@@ -122,6 +140,10 @@ function parseImportCount(value: unknown): number | null {
                   Find them under the <strong>Archived</strong> tab. Opening a restored thread prepares it for chat automatically.
                 </p>
               }
+              @if (errorMsg()) {
+                <p class="import__inline-error" role="alert">{{ errorMsg() }}</p>
+              }
+              <ng-container [ngTemplateOutlet]="unreadableFilesTpl" />
             </div>
           }
           @case ('picker') {
@@ -145,6 +167,12 @@ function parseImportCount(value: unknown): number | null {
               <div class="import__result-icon import__result-icon--err" aria-hidden="true">!</div>
               <p class="import__result-title">Import failed</p>
               <p class="import__result-detail">{{ errorMsg() }}</p>
+              @if (progress()?.imported; as imported) {
+                <p class="import__hint">
+                  {{ imported }} {{ imported === 1 ? 'thread was' : 'threads were' }} imported before it stopped, under the
+                  <strong>Archived</strong> tab. Import the same file again to get the rest; threads you already have are skipped.
+                </p>
+              }
             </div>
           }
           @default {
@@ -191,6 +219,7 @@ function parseImportCount(value: unknown): number | null {
               @if (errorMsg()) {
                 <p class="import__inline-error" role="alert">{{ errorMsg() }}</p>
               }
+              <ng-container [ngTemplateOutlet]="unreadableFilesTpl" />
 
               <ul class="import__tips">
                 <li>
@@ -475,7 +504,7 @@ export class ChatImportModalComponent implements OnInit {
   /** When true, renders inline (on the Import & Export screen) instead of as a modal. */
   readonly inline = input<boolean>(false);
   readonly dismiss = output<void>();
-  /** Emitted when the import finished and at least one thread was created, so the parent can refresh. */
+  /** Emitted when an import ran, or threads were prepared, so the parent can refresh what it shows. */
   readonly imported = output<void>();
 
   readonly titleId = `chat-import-${Math.random().toString(36).slice(2, 10)}`;
@@ -488,6 +517,8 @@ export class ChatImportModalComponent implements OnInit {
   readonly selectedName = signal<string>('');
   readonly selectedSize = signal<number>(0);
   readonly errorMsg = signal<string | null>(null);
+  /** Conversation files in the chosen .zip that could not be read, so their threads are missing. */
+  readonly unreadableFiles = signal<string[]>([]);
   readonly progress = signal<ChatImportProgress | null>(null);
   readonly chunkIndex = signal(0);
   readonly chunkCount = signal(1);
@@ -582,6 +613,7 @@ export class ChatImportModalComponent implements OnInit {
     if (!file) return;
 
     this.errorMsg.set(null);
+    this.unreadableFiles.set([]);
     this.payloads = [];
     this.chunkCount.set(1);
     this.importTotalConversations = 0;
@@ -599,8 +631,9 @@ export class ChatImportModalComponent implements OnInit {
       }
       this.stage.set('extracting');
       try {
-        const extracted = await this.zipService.extractConversationsJson(file);
-        await this.preparePayload(extracted, 'conversations.json');
+        const { blob, unreadableFiles } = await this.zipService.extractConversationsJson(file);
+        this.unreadableFiles.set(unreadableFiles);
+        await this.preparePayload(blob, 'conversations.json');
       } catch (err) {
         this.errorMsg.set(err instanceof Error ? err.message : 'Could not read that .zip file.');
         this.stage.set('select');
@@ -681,9 +714,8 @@ export class ChatImportModalComponent implements OnInit {
           aggTotal,
           importRunID,
         );
-        if (finalJob.status === 'failed') {
-          this.errorMsg.set(finalJob.error || 'The import job failed.');
-          this.stage.set('error');
+        if (finalJob.status === 'failed' || finalJob.status === 'cancelled') {
+          this.failImport(finalJob.error || 'The import job failed.');
           return;
         }
 
@@ -710,8 +742,7 @@ export class ChatImportModalComponent implements OnInit {
       }
 
       this.importedChatIds.set(importedIds);
-      // Always notify the thread list so the archive view refreshes even when every conversation
-      // was a dedup skip (imported=0) or the picker has no candidates.
+      // Even when every conversation was a dedup skip (imported=0): the run is in the activity log.
       this.imported.emit();
       if (aggImported > 0) {
         this.loadCandidates();
@@ -720,9 +751,15 @@ export class ChatImportModalComponent implements OnInit {
       }
     } catch (err) {
       if (err instanceof EmptyError) return;
-      this.errorMsg.set(err instanceof Error ? err.message : 'Import failed.');
-      this.stage.set('error');
+      this.failImport(err instanceof Error ? err.message : 'Import failed.');
     }
+  }
+
+  /** Ends the run with an error. Threads imported before it are kept, so the parent still refreshes. */
+  private failImport(message: string): void {
+    this.errorMsg.set(message);
+    this.stage.set('error');
+    if (this.progress()?.imported) this.imported.emit();
   }
 
   private async pollJobToCompletion(
@@ -734,33 +771,30 @@ export class ChatImportModalComponent implements OnInit {
   ): Promise<{ finalJob: Job; lastImported: number; lastSkipped: number }> {
     let lastImported = 0;
     let lastSkipped = 0;
-    for (;;) {
-      if (importRunID !== this.importRunID) {
-        throw new EmptyError();
-      }
-      const job = await firstValueFrom(this.jobService.getJob(jobId));
-      if (importRunID !== this.importRunID) {
-        throw new EmptyError();
-      }
-
+    const showProgress = (job: Job) => {
       const chunkProgress = this.parseProgress(job);
-      if (chunkProgress) {
-        lastImported = chunkProgress.imported;
-        lastSkipped = chunkProgress.skipped;
-        this.progress.set({
-          ...chunkProgress,
-          imported: aggImported + chunkProgress.imported,
-          skipped: aggSkipped + chunkProgress.skipped,
-          total: aggTotal > 0 ? aggTotal : aggImported + aggSkipped + chunkProgress.imported + chunkProgress.skipped,
-        });
-      }
-
-      if (job.status === 'complete' || job.status === 'failed') {
-        return { finalJob: job, lastImported, lastSkipped };
-      }
-
-      await firstValueFrom(timer(1500));
+      if (!chunkProgress) return;
+      lastImported = chunkProgress.imported;
+      lastSkipped = chunkProgress.skipped;
+      this.progress.set({
+        ...chunkProgress,
+        imported: aggImported + chunkProgress.imported,
+        skipped: aggSkipped + chunkProgress.skipped,
+        total: aggTotal > 0 ? aggTotal : aggImported + aggSkipped + chunkProgress.imported + chunkProgress.skipped,
+      });
+    };
+    const finalJob = await lastValueFrom(
+      pollJobUntilTerminal(() => this.jobService.getJob(jobId), 1500).pipe(
+        catchError((err: unknown) => throwError(() => (isRefused(err) ? err : new Error(LOST_CONTACT)))),
+        takeUntil(this.importAbort$),
+        tap(showProgress),
+      ),
+    );
+    // Closing the modal ends the polling early, with whatever the job was doing then.
+    if (importRunID !== this.importRunID) {
+      throw new EmptyError();
     }
+    return { finalJob, lastImported, lastSkipped };
   }
 
   private parseProgress(job: Job): ChatImportProgress | null {
@@ -777,12 +811,19 @@ export class ChatImportModalComponent implements OnInit {
 
     this.stage.set('picker');
     this.candidatesLoading.set(true);
-    this.chatService
-      .listChatsPage(1, CANDIDATE_LIMIT, { ids: ids.join(',') })
-      .pipe(takeUntilDestroyed(this.destroyRef))
+    const request =
+      ids.length <= MAX_CANDIDATE_IDS
+        ? this.chatService.listChatsPage(1, CANDIDATE_LIMIT, { ids: ids.join(',') })
+        : this.chatService.listChatsPage(1, RECENT_ARCHIVED_LIMIT, { archived: true, source: this.progress()?.source });
+    const importedIds = new Set(ids);
+    request
+      .pipe(
+        map(page => (page.results ?? []).filter(chat => importedIds.has(chat.id)).slice(0, CANDIDATE_LIMIT)),
+        takeUntilDestroyed(this.destroyRef),
+      )
       .subscribe({
-        next: page => {
-          this.candidates.set(page.results ?? []);
+        next: candidates => {
+          this.candidates.set(candidates);
           this.candidatesLoading.set(false);
         },
         error: () => {
@@ -820,20 +861,27 @@ export class ChatImportModalComponent implements OnInit {
       return;
     }
     this.stage.set('preparing');
+    // One thread failing must not stop the others, so each reports for itself.
     forkJoin(
-      ids.map(id => this.chatService.patchChat(id, { archived: false }).pipe(switchMap(chat => this.chatService.rehydrateChat(chat.id)))),
+      ids.map(id =>
+        this.chatService.patchChat(id, { archived: false }).pipe(
+          switchMap(chat => this.chatService.rehydrateChat(chat.id)),
+          map(() => true),
+          catchError(() => of(false)),
+        ),
+      ),
     )
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          this.preparedCount.set(ids.length);
-          this.imported.emit();
-          this.stage.set('done');
-        },
-        error: () => {
-          this.errorMsg.set('Some threads could not be prepared. You can restore them from the Archived tab.');
-          this.stage.set('done');
-        },
+      .subscribe(outcomes => {
+        const failed = outcomes.filter(ok => !ok).length;
+        this.preparedCount.set(ids.length - failed);
+        if (failed > 0) {
+          this.errorMsg.set(
+            `${failed} of ${ids.length} threads could not be prepared. Restore any still under the Archived tab; opening a restored thread prepares it.`,
+          );
+        }
+        this.imported.emit();
+        this.stage.set('done');
       });
   }
 
@@ -851,6 +899,7 @@ export class ChatImportModalComponent implements OnInit {
     this.selectedName.set('');
     this.selectedSize.set(0);
     this.errorMsg.set(null);
+    this.unreadableFiles.set([]);
     this.progress.set(null);
     this.candidates.set([]);
     this.candidatesLoading.set(false);

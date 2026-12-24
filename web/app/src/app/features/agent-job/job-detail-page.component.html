@@ -59,7 +59,9 @@
     <p class="rounded-2xl border border-danger/40 bg-danger/10 p-6 text-sm text-danger" role="alert">
       {{ error() }}
     </p>
-  } @else if (job(); as currentJob) {
+  }
+  <!-- Beside the error, not instead of it: a refused save must not take what was typed with it. -->
+  @if (!loading() && job(); as currentJob) {
     <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div class="space-y-4">
         <section class="rounded-2xl border border-border-base bg-surface-card p-4">

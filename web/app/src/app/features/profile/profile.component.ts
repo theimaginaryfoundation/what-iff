@@ -277,9 +277,9 @@ export class ProfileComponent implements OnInit {
   }
 
   private loadPersonalities(): void {
-    this.personalityService.listPersonalities().subscribe({
-      next: response => {
-        this.personalities.set(response.results);
+    this.personalityService.listAllPersonalities().subscribe({
+      next: personalities => {
+        this.personalities.set(personalities);
       },
       error: (error: any) => {
         console.error('Failed to load personalities:', error);
@@ -290,13 +290,20 @@ export class ProfileComponent implements OnInit {
 
   passwordMatchValidator(form: FormGroup) {
     const newPassword = form.get('new_password')?.value;
-    const confirmPassword = form.get('confirm_password')?.value;
+    const confirmControl = form.get('confirm_password');
+    const confirmPassword = confirmControl?.value;
 
     if (newPassword && confirmPassword && newPassword !== confirmPassword) {
-      form.get('confirm_password')?.setErrors({ passwordMismatch: true });
+      const existingErrors = confirmControl?.errors ?? {};
+      confirmControl?.setErrors({ ...existingErrors, passwordMismatch: true });
       return { passwordMismatch: true };
     }
 
+    // The error sits on the confirm field, so correcting the other field has to clear it here.
+    if (confirmControl?.errors?.['passwordMismatch']) {
+      const { passwordMismatch, ...rest } = confirmControl.errors;
+      confirmControl.setErrors(Object.keys(rest).length > 0 ? rest : null);
+    }
     return null;
   }
 
@@ -312,8 +319,8 @@ export class ProfileComponent implements OnInit {
       const timezoneValue = (this.profileForm.value.timezone ?? '').trim();
       const updateData: UpdateUserRequest = {
         email: (this.profileForm.value.email ?? '').trim(),
-        first_name: firstNameValue || undefined,
-        last_name: lastNameValue || undefined,
+        first_name: firstNameValue,
+        last_name: lastNameValue,
         timezone: timezoneValue || undefined,
       };
 

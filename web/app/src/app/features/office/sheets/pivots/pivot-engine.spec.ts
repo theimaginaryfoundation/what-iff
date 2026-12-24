@@ -36,6 +36,12 @@ describe('pivot engine', () => {
     expect(r.rowItems.map(i => i.kind)).toEqual(['item', 'item', 'item', 'grand']);
   });
 
+  it('finds the largest and smallest of more values than a call takes arguments', () => {
+    const many = Array.from({ length: 200_000 }, (_, i) => i - 50);
+    expect(aggregate('max', many)).toBe(199_949);
+    expect(aggregate('min', many)).toBe(-50);
+  });
+
   it('nests row fields with the subtotal on the parent', () => {
     const r = computePivot(base({ rows: ['Region', 'Rep'], rowGrandTotals: false }), SOURCE);
     expect(r.cells.slice(1)).toEqual([

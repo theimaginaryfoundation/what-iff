@@ -578,8 +578,8 @@ export class DiscordTabComponent implements OnInit {
 
   ngOnInit(): void {
     void this.reload();
-    this.personalities.listPersonalities(1, 100).subscribe({
-      next: page => this.personas.set(page.results ?? []),
+    this.personalities.listAllPersonalities().subscribe({
+      next: personas => this.personas.set(personas),
       error: () => this.personas.set([]),
     });
   }
@@ -741,10 +741,13 @@ export class DiscordTabComponent implements OnInit {
   async pickGuild(bot: DiscordBot, guildId: string): Promise<void> {
     this.patchForm(bot.id, { guildId, channelId: '', channels: [] });
     if (!guildId) return;
+    // Another server may have been picked while this one's channels were on their way.
+    const current = () => this.connectFor(bot.id)?.guildId === guildId;
     try {
-      this.patchForm(bot.id, { channels: await firstValueFrom(this.discord.listChannels(bot.id, guildId)) });
+      const channels = await firstValueFrom(this.discord.listChannels(bot.id, guildId));
+      if (current()) this.patchForm(bot.id, { channels });
     } catch (e) {
-      this.fail(e, 'Could not list the channels.');
+      if (current()) this.fail(e, 'Could not list the channels.');
     }
   }
 

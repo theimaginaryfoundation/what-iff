@@ -545,12 +545,12 @@ func (d *Datastore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, pro
 		update.SetEmail(profile.Email)
 	}
 
-	if profile.FirstName != "" {
-		update.SetFirstName(profile.FirstName)
+	if profile.FirstName != nil {
+		update.SetFirstName(*profile.FirstName)
 	}
 
-	if profile.LastName != "" {
-		update.SetLastName(profile.LastName)
+	if profile.LastName != nil {
+		update.SetLastName(*profile.LastName)
 	}
 
 	if profile.Timezone != "" {
@@ -661,12 +661,13 @@ func (d *Datastore) CheckUserPassword(ctx context.Context, userID uuid.UUID, pas
 	return auth.CheckPassword(password, u.PasswordHash), nil
 }
 
-// RefreshUserToken refreshes a user's token
+// RefreshUserToken trades a refresh token for a new pair. A token that is malformed, expired or
+// already used returns ErrInvalidCredentials; a client signs out on that and on nothing else.
 func (d *Datastore) RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error) {
 	// Validate refresh token
 	claims, err := auth.ValidateRefreshToken(refreshToken)
 	if err != nil {
-		return nil, err
+		return nil, ErrInvalidCredentials
 	}
 
 	// Get user and verify refresh token ID

@@ -13,7 +13,6 @@ import {
   pxToTwips,
 } from '../shared/ooxml';
 import { paragraphSegments, sdtTags, withRunExtras } from './docx-revisions';
-import { H_ALIGN, H_RELATIVE, V_ALIGN, V_RELATIVE } from './docx-body';
 import { notesPartXml, wordNoteIds } from './docx-notes';
 import {
   COMMENT_PARTS,
@@ -24,7 +23,9 @@ import {
   readWordComments,
   wordThreads,
 } from './docx-comments';
+import { WrittenDrawing, positionXml, writeKeptDrawing } from './docx-drawings';
 import { PartRels, PatchSource, SourceNumbering, readSourceNumbering } from './docx-patch';
+import { SectionSetup, headerFooterSetup, mergeKeptSection, withoutHeaderFooter } from './docx-sections';
 import {
   SECTPR_ORDER,
   TCPR_ORDER,
@@ -46,7 +47,6 @@ import {
   DocDocument,
   DocDrawing,
   DocHeaderFooter,
-  DocPageSetup,
   DocParagraph,
   DocSectionBreak,
   DocTable,
@@ -128,6 +128,9 @@ class DocxWriter {
   ) {
     const defaults = defaultNamedStyles();
     this.styles = { ...defaults, ...(doc.styles ?? {}) };
+    this.fileDrawingIds = Object.values(doc.drawings ?? {}).map(d =>
+      Number(/<wp:docPr\b[^>]*?\sid="(\d+)"/.exec(d.docxDrawing?.xml ?? '')?.[1] ?? 0),
+    );
   }
 
   async write(pkg: OoxmlPackage): Promise<void> {
@@ -168,7 +171,14 @@ class DocxWriter {
         }
       }
     }
-    const sectPr = this.sectPrXml(this.doc.documentStyle, (kind, id) => this.headerFooterPart(pkg, docRels, addRel, kind, id));
+    // Sections share headers and footers, and each part is written once.
+    const refs = new Map<string, string | null>();
+    this.headerFooterRef = (kind, id) => {
+      const key = `${kind}:${id}`;
+      if (!refs.has(key)) refs.set(key, this.headerFooterPart(pkg, docRels, addRel, kind, id));
+      return refs.get(key)!;
+    };
+    const sectPr = this.sectPrXml(this.lastSection());
     const bodyXml = this.bodyXml(this.doc.body, this.doc, pkg, docRels, addRel, mainPath, sectPr);
     const mainRoot = rootNamespaces(this.source ? await this.source.pkg.text(mainPath) : null);
     pkg.put(
@@ -392,7 +402,7 @@ class DocxWriter {
       after: new Map(),
       outerOpen: new Map(),
       outerClose: new Map(),
-      breakAt: new Map(),
+      characterAt: new Map(),
       rPrChanges: [],
       blockSdts: [],
       rowSdts: [],
@@ -405,6 +415,7 @@ class DocxWriter {
       else ctx.blockAt.set(b.startIndex, b.blockId);
     }
     for (const b of body.docxRawCustomBlocks ?? []) if (b.docxRawXml) ctx.rawRunAt.set(b.startIndex, b.docxRawXml);
+    dropBrokenFields(ctx.rawRunAt);
     for (const r of body.docxRawBlocks ?? []) ctx.rawAt.set(r.startIndex, [...(ctx.rawAt.get(r.startIndex) ?? []), r.xml]);
     this.planMarkers(ctx, body, partPath === (this.source?.mainPath ?? 'word/document.xml'));
     const out: string[] = [];
@@ -471,7 +482,7 @@ class DocxWriter {
         const next = stream[i + 1];
         const section = next === TOKEN.SECTION_BREAK ? sections.find(s => s.startIndex === i + 1) : undefined;
         const isFinal = section && i + 2 >= to && hasFinalSectPr;
-        const sectXml = section && !isFinal && i + 2 < to ? this.sectPrXml(section, () => null) : '';
+        const sectXml = section && !isFinal && i + 2 < to ? this.sectPrXml(this.midSection(section)) : '';
         openFor(paragraphStart, i);
         out.push(this.paragraphXml(ctx, paragraphStart, i, paragraph, sectXml));
         closeThrough(i);
@@ -532,13 +543,10 @@ class DocxWriter {
   private runsXml(ctx: WriteContext, from: number, to: number, baseTs: DocTextStyle, paragraphDirectTs: DocTextStyle | undefined): string {
     const stream = ctx.body.dataStream;
     const runs = (ctx.body.textRuns ?? []).filter(r => r.ed > from && r.st < to).sort((a, b) => a.st - b.st);
-    const ranges = (ctx.body.customRanges ?? [])
-      .filter(r => r.endIndex >= from && r.startIndex < to)
-      .sort((a, b) => a.startIndex - b.startIndex);
+    const flows = flowRanges(ctx.body).filter(r => r.endIndex >= from && r.startIndex < to);
     const out: string[] = [];
-    let i = from;
     const runAt = (pos: number): DocTextRun | undefined => runs.find(r => r.st <= pos && pos < r.ed);
-    const flush = (map: Map<number, string[]>, at: number) => {
+    const flush = <K>(map: Map<K, string[]>, at: K) => {
       const marks = map.get(at);
       if (marks) {
         out.push(...marks);
@@ -562,7 +570,7 @@ class DocxWriter {
         const runEnd = Math.min(end, run ? run.ed : (runs.find(r => r.st > p)?.st ?? end), nextMark(p, end));
         const text = stream.slice(p, runEnd);
         const direct = this.directTs(run, baseTs, paragraphDirectTs);
-        const rPr = rPrXml(direct, run?.sId && this.styles[run.sId] ? run.sId : undefined);
+        const rPr = rPrXml(direct, run?.sId && this.styles[run.sId] ? run.sId : undefined, run?.ts);
         out.push(open(withRunExtras(rPr, '', rPrChangeAt(p)), text, p));
         flush(ctx.after, runEnd - 1);
         p = runEnd;
@@ -578,7 +586,11 @@ class DocxWriter {
       let pos = at - 1;
       for (const ch of text) {
         pos += ch.length;
-        if (ch === TOKEN.TAB) {
+        const special = ctx.characterAt.get(pos - ch.length + 1);
+        if (special?.shown === ch) {
+          flush();
+          pieces.push(special.xml);
+        } else if (ch === TOKEN.TAB) {
           flush();
           pieces.push('<w:tab/>');
         } else if (ch === TOKEN.PAGE_BREAK) {
@@ -587,7 +599,7 @@ class DocxWriter {
         } else if (ch === TOKEN.COLUMN_BREAK) {
           flush();
           // A bare \\v is a soft line break; see BodyBuilder.lineOrColumnBreak.
-          pieces.push(ctx.breakAt.get(pos) ?? '<w:br/>');
+          pieces.push('<w:br/>');
         } else if (
           ch === TOKEN.CUSTOM_RANGE_START ||
           ch === TOKEN.CUSTOM_RANGE_END ||
@@ -602,72 +614,66 @@ class DocxWriter {
       flush();
       return pieces.length ? `<w:r>${rPr}${pieces.join('')}</w:r>` : '';
     };
-    while (i < to) {
-      const ch = stream[i];
-      if (ch === TOKEN.CUSTOM_BLOCK) {
-        flush(ctx.before, i);
-        const raw = ctx.rawRunAt.get(i);
-        const blockId = ctx.blockAt.get(i);
-        const drawing = blockId ? ctx.scope.drawings?.[blockId] : undefined;
-        if (raw) out.push(raw);
-        else if (drawing) out.push(this.drawingRunXml(ctx, drawing));
-        else this.fidelity.drop('Blocks without a drawing');
-        flush(ctx.after, i);
-        i++;
-        continue;
-      }
-      const note = ctx.noteAt.get(i);
-      if (note) {
-        flush(ctx.before, i);
-        out.push(note);
-        flush(ctx.after, i);
-        i++;
-        continue;
-      }
-      const range = ranges.find(r => r.startIndex === i && (r.rangeType === CUSTOM_RANGE.HYPERLINK || r.rangeType === CUSTOM_RANGE.FIELD));
-      if (range) {
-        const rangeEnd = Math.min(to, range.endIndex + 1);
-        flush(ctx.outerOpen, i);
-        const inner: string[] = [];
-        const saved = out.length;
-        emitText(i, rangeEnd, runXml);
-        inner.push(...out.splice(saved));
-        if (range.rangeType === CUSTOM_RANGE.HYPERLINK) {
-          const url = savedLinkUrl(range.properties);
-          const tooltip = range.properties?.['tooltip'] ? ` w:tooltip="${escapeXml(String(range.properties['tooltip']))}"` : '';
-          if (url.startsWith('#')) out.push(`<w:hyperlink w:anchor="${escapeXml(url.slice(1))}"${tooltip}>${inner.join('')}</w:hyperlink>`);
-          else {
-            const relId = ctx.addRel(ctx.rels, REL_TYPE.hyperlink, url, true);
-            out.push(`<w:hyperlink r:id="${relId}"${tooltip}>${inner.join('')}</w:hyperlink>`);
-          }
-        } else {
-          const instruction = String(range.properties?.['instruction'] ?? 'PAGE');
-          out.push(
-            `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${escapeXml(instruction)} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${inner.join('')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`,
-          );
+    /** The content of [start, end). `inside` holds the links and fields already opened around it. */
+    const emitContent = (start: number, end: number, inside: DocCustomRange[]) => {
+      let i = start;
+      while (i < end) {
+        const range = flows.find(r => r.startIndex === i && !inside.includes(r));
+        if (range) {
+          const rangeEnd = Math.min(end, range.endIndex + 1);
+          flush(ctx.outerOpen, range);
+          const at = out.length;
+          emitContent(i, rangeEnd, [...inside, range]);
+          const inner = out.splice(at).join('');
+          out.push(range.rangeType === CUSTOM_RANGE.HYPERLINK ? this.hyperlinkXml(ctx, range, inner) : fieldXml(range, inner));
+          flush(ctx.outerClose, range);
+          i = rangeEnd;
+          continue;
         }
-        flush(ctx.outerClose, rangeEnd - 1);
-        i = rangeEnd;
-        continue;
+        const note = ctx.noteAt.get(i);
+        if (note || stream[i] === TOKEN.CUSTOM_BLOCK) {
+          flush(ctx.before, i);
+          out.push(note ?? this.customBlockXml(ctx, i));
+          flush(ctx.after, i);
+          i++;
+          continue;
+        }
+        const block = stream.indexOf(TOKEN.CUSTOM_BLOCK, i);
+        const nextStop = Math.min(
+          end,
+          block === -1 ? end : block,
+          ...flows.filter(r => r.startIndex > i).map(r => r.startIndex),
+          ...[...ctx.noteAt.keys()].filter(k => k > i),
+        );
+        emitText(i, nextStop, runXml);
+        i = nextStop;
       }
-      const nextStop = Math.min(
-        to,
-        ...ranges
-          .filter(r => r.startIndex > i && (r.rangeType === CUSTOM_RANGE.HYPERLINK || r.rangeType === CUSTOM_RANGE.FIELD))
-          .map(r => r.startIndex),
-        ...[...ctx.noteAt.keys()].filter(k => k > i),
-        (() => {
-          const b = stream.indexOf(TOKEN.CUSTOM_BLOCK, i);
-          return b === -1 || b >= to ? to : b;
-        })(),
-      );
-      emitText(i, nextStop, runXml);
-      i = nextStop;
-    }
+    };
+    emitContent(from, to, []);
     // Marks on the paragraph mark itself (a collapsed bookmark at the end of a paragraph).
     flush(ctx.before, to);
     flush(ctx.after, to);
     return out.join('');
+  }
+
+  /** What a custom-block sentinel stands for: a run kept from the original, or a picture. */
+  private customBlockXml(ctx: WriteContext, at: number): string {
+    const raw = ctx.rawRunAt.get(at);
+    if (raw !== undefined) return raw;
+    const blockId = ctx.blockAt.get(at);
+    const drawing = blockId ? ctx.scope.drawings?.[blockId] : undefined;
+    if (drawing) return this.drawingRunXml(ctx, drawing);
+    this.fidelity.drop('Blocks without a drawing');
+    return '';
+  }
+
+  private hyperlinkXml(ctx: WriteContext, range: DocCustomRange, inner: string): string {
+    const url = savedLinkUrl(range.properties);
+    const tooltip = range.properties?.['tooltip'] ? ` w:tooltip="${escapeXml(String(range.properties['tooltip']))}"` : '';
+    const target = url.startsWith('#')
+      ? `w:anchor="${escapeXml(url.slice(1))}"`
+      : `r:id="${ctx.addRel(ctx.rels, REL_TYPE.hyperlink, url, true)}"`;
+    return `<w:hyperlink ${target}${tooltip}>${inner}</w:hyperlink>`;
   }
 
   /**
@@ -676,17 +682,31 @@ class DocxWriter {
    * only patch mode keeps; a fresh file drops them.
    */
   private planMarkers(ctx: WriteContext, body: DocBody, isMain: boolean): void {
-    const push = (map: Map<number, string[]>, at: number, xml: string) => map.set(at, [...(map.get(at) ?? []), xml]);
-    const pushFirst = (map: Map<number, string[]>, at: number, xml: string) => map.set(at, [xml, ...(map.get(at) ?? [])]);
-    const isFlowRange = (r: DocCustomRange) => r.rangeType === CUSTOM_RANGE.HYPERLINK || r.rangeType === CUSTOM_RANGE.FIELD;
+    const push = <K>(map: Map<K, string[]>, at: K, xml: string) => map.set(at, [...(map.get(at) ?? []), xml]);
+    const pushFirst = <K>(map: Map<K, string[]>, at: K, xml: string) => map.set(at, [xml, ...(map.get(at) ?? [])]);
+    const flows = flowRanges(body);
+    // Where two links or fields cross, runsXml ends the later one with the earlier.
+    const cutShort = (f: DocCustomRange) =>
+      flows.some(o => o.startIndex < f.startIndex && f.startIndex <= o.endIndex && o.endIndex < f.endIndex);
     /** Wraps run-level content, staying outside a hyperlink or field it holds whole so the XML nests. */
     const wrap = (start: number, end: number, open: string, close: string) => {
-      const flows = (body.customRanges ?? []).filter(isFlowRange);
-      if (flows.some(h => h.startIndex === start && h.endIndex <= end)) push(ctx.outerOpen, start, open);
+      const first = flows.find(h => h.startIndex === start && h.endIndex <= end);
+      if (first) push(ctx.outerOpen, first, open);
       else push(ctx.before, start, open);
-      if (flows.some(h => h.endIndex === end && h.startIndex >= start)) pushFirst(ctx.outerClose, end, close);
+      const last = flows.find(h => h.endIndex === end && h.startIndex >= start && !cutShort(h));
+      if (last) pushFirst(ctx.outerClose, last, close);
       else pushFirst(ctx.after, end, close);
     };
+    /** The stretches of a range that wrap() can go around: one that a link or field covers in part is cut at its edge. */
+    const segments = (range: DocCustomRange) =>
+      paragraphSegments(body.dataStream, range.startIndex, range.endIndex).flatMap(({ start, end }) => {
+        const cuts = flows.flatMap(f => [
+          ...(start < f.startIndex && f.startIndex <= end && end < f.endIndex ? [f.startIndex] : []),
+          ...(f.startIndex < start && start <= f.endIndex && f.endIndex < end ? [f.endIndex + 1] : []),
+        ]);
+        const starts = [...new Set([start, ...cuts])].sort((a, b) => a - b);
+        return starts.map((from, i) => ({ start: from, end: (starts[i + 1] ?? end + 1) - 1 }));
+      });
     // A comment thread: every comment in it is marked over the same text, as Word marks replies.
     for (const decoration of body.customDecorations ?? []) {
       const wordIds = decoration.type === CUSTOM_DECORATION_COMMENT ? this.commentWordIds.get(decoration.id) : undefined;
@@ -706,7 +726,7 @@ class DocxWriter {
           else if (placement === 'row') ctx.rowSdts.push(range);
           else if (placement === 'cell') ctx.cellSdts.push(range);
           else {
-            paragraphSegments(body.dataStream, range.startIndex, range.endIndex).forEach((segment, n) => {
+            segments(range).forEach((segment, n) => {
               const tags = sdtTags(body.dataStream, range, n === 0);
               wrap(segment.start, segment.end, tags.open, tags.close);
             });
@@ -716,15 +736,17 @@ class DocxWriter {
         case CUSTOM_RANGE.CUSTOM: {
           const props = range.properties ?? {};
           if (props['docxRevisionOpen']) {
-            for (const segment of paragraphSegments(body.dataStream, range.startIndex, range.endIndex))
+            for (const segment of segments(range))
               wrap(segment.start, segment.end, String(props['docxRevisionOpen']), String(props['docxRevisionClose']));
           } else if (props['docxRPrChange']) {
             ctx.rPrChanges.push(range);
             // A run is cut where the change's formatting starts and stops.
             push(ctx.before, range.startIndex, '');
             push(ctx.after, range.endIndex, '');
-          } else if (props['breakType'] === 'column') ctx.breakAt.set(range.startIndex, '<w:br w:type="column"/>');
-          else if (props['docxBreakXml']) ctx.breakAt.set(range.startIndex, String(props['docxBreakXml']));
+          } else if (props['breakType'] === 'column')
+            ctx.characterAt.set(range.startIndex, { shown: TOKEN.COLUMN_BREAK, xml: '<w:br w:type="column"/>' });
+          else if (props['docxCharacterXml'])
+            ctx.characterAt.set(range.startIndex, { shown: String(props['docxCharacter']), xml: String(props['docxCharacterXml']) });
           break;
         }
         case CUSTOM_RANGE.BOOKMARK: {
@@ -783,6 +805,7 @@ class DocxWriter {
       return '';
     }
     const n = ++this.mediaCount.n;
+    const drawingId = () => String((this.drawingIdCount = Math.max(this.drawingIdCount, ...this.fileDrawingIds) + 1));
     const existing = this.source?.mediaPathFor(drawing.source) ?? null;
     let relId: string;
     if (existing) {
@@ -796,31 +819,25 @@ class DocxWriter {
       relId = ctx.addRel(ctx.rels, REL_TYPE.image, `media/${name}`);
       if (this.source && !this.source.hasDefault(ext)) this.defaults.push({ extension: ext, contentType: parsed.mime });
     }
+    const kept = this.keptDrawing(ctx, drawing, relId, drawingId);
+    if (kept?.whole) return `<w:r>${kept.whole}</w:r>`;
     const { width, height } = drawing.docTransform.size;
     const cx = pxToEmu(width);
     const cy = pxToEmu(height);
     const name = escapeXml(drawing.title || `Picture ${n}`);
     const descr = escapeXml(drawing.description ?? '');
+    const id = kept ? '' : drawingId();
     const graphic =
+      kept?.graphic ??
       `<a:graphic xmlns:a="${NS.a}"><a:graphicData uri="${NS.pic}"><pic:pic xmlns:pic="${NS.pic}">` +
-      `<pic:nvPicPr><pic:cNvPr id="${n}" name="${name}" descr="${descr}"/><pic:cNvPicPr/></pic:nvPicPr>` +
-      `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
-      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
-      `</pic:pic></a:graphicData></a:graphic>`;
-    const docPr = `<wp:docPr id="${n}" name="${name}" descr="${descr}"/>`;
+        `<pic:nvPicPr><pic:cNvPr id="${id}" name="${name}" descr="${descr}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+        `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+        `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+        `</pic:pic></a:graphicData></a:graphic>`;
+    const docPr = kept?.docPr ?? `<wp:docPr id="${id}" name="${name}" descr="${descr}"/>`;
     if (drawing.layoutType === LAYOUT.inline) {
       return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${docPr}<wp:cNvGraphicFramePr/>${graphic}</wp:inline></w:drawing></w:r>`;
     }
-    const pos = (
-      p: { relativeFrom: number; posOffset?: number; align?: number },
-      relatives: Record<string, number>,
-      aligns: Record<string, number>,
-      tag: string,
-    ) => {
-      const rel = Object.entries(relatives).find(([, v]) => v === p.relativeFrom)?.[0] ?? 'column';
-      const alignName = p.align !== undefined ? Object.entries(aligns).find(([, v]) => v === p.align)?.[0] : undefined;
-      return `<wp:${tag} relativeFrom="${rel}">${alignName ? `<wp:align>${alignName}</wp:align>` : `<wp:posOffset>${pxToEmu(p.posOffset ?? 0)}</wp:posOffset>`}</wp:${tag}>`;
-    };
     const wrapText = drawing.wrapText === 1 ? 'left' : drawing.wrapText === 2 ? 'right' : drawing.wrapText === 3 ? 'largest' : 'bothSides';
     const wrap =
       drawing.layoutType === LAYOUT.none
@@ -831,10 +848,38 @@ class DocxWriter {
             ? `<wp:wrapTight wrapText="${wrapText}"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>`
             : `<wp:wrapSquare wrapText="${wrapText}"/>`;
     return (
-      `<w:r><w:drawing><wp:anchor distT="${pxToEmu(drawing.distT ?? 0)}" distB="${pxToEmu(drawing.distB ?? 0)}" distL="${pxToEmu(drawing.distL ?? 0)}" distR="${pxToEmu(drawing.distR ?? 0)}" simplePos="0" relativeHeight="${251658240 + n}" behindDoc="${drawing.behindDoc ?? 0}" locked="0" layoutInCell="1" allowOverlap="1">` +
-      `<wp:simplePos x="0" y="0"/>${pos(drawing.docTransform.positionH, H_RELATIVE, H_ALIGN, 'positionH')}${pos(drawing.docTransform.positionV, V_RELATIVE, V_ALIGN, 'positionV')}` +
+      `<w:r><w:drawing><wp:anchor distT="${pxToEmu(drawing.distT ?? 0)}" distB="${pxToEmu(drawing.distB ?? 0)}" distL="${pxToEmu(drawing.distL ?? 0)}" distR="${pxToEmu(drawing.distR ?? 0)}" simplePos="0" relativeHeight="${kept?.relativeHeight ?? 251658240 + n}" behindDoc="${drawing.behindDoc ?? 0}" locked="0" layoutInCell="1" allowOverlap="1">` +
+      `<wp:simplePos x="0" y="0"/>${positionXml('positionH', drawing.docTransform.positionH)}${positionXml('positionV', drawing.docTransform.positionV)}` +
       `<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${wrap}${docPr}<wp:cNvGraphicFramePr/>${graphic}</wp:anchor></w:drawing></w:r>`
     );
+  }
+
+  /** The ids of the file's own pictures, which new ones must not take. */
+  private readonly fileDrawingIds: number[];
+  private readonly usedDrawingIds = new Set<string>();
+  private drawingIdCount = 0;
+
+  /** The picture's own w:drawing from the file, unless it was replaced or something it links to is missing. */
+  private keptDrawing(ctx: WriteContext, drawing: DocDrawing, pictureId: string, newId: () => string): WrittenDrawing | null {
+    const kept = drawing.docxDrawing;
+    if (!kept) return null;
+    const holdsPicture = Object.values(kept.rels).some(rel => !rel.external && this.source?.isMedia(rel.target, drawing.source));
+    if (this.source && !holdsPicture) return null;
+    const written = writeKeptDrawing(drawing, {
+      pictureId,
+      relationshipId: rel => {
+        if (rel.external) return ctx.addRel(ctx.rels, rel.type, rel.target, true);
+        return this.source?.pkg.has(rel.target) ? ctx.addRel(ctx.rels, rel.type, relativeTo(ctx.partPath, rel.target)) : null;
+      },
+      // A copied picture has the id of the one it was copied from.
+      drawingId: own => {
+        const id = own && !this.usedDrawingIds.has(own) ? own : newId();
+        this.usedDrawingIds.add(id);
+        return id;
+      },
+    });
+    if (!written) this.fidelity.drop('Picture cropping, effects and links');
+    return written;
   }
 
   // --- tables --------------------------------------------------------------------------------
@@ -867,15 +912,20 @@ class DocxWriter {
     const rows: { xml: string; start: number; end: number }[] = [];
     let i = from + 1; // past TABLE_START
     let rowIndex = 0;
-    // Vertical merges: a cell with rowSpan > 1 marks the covered cells below as continuations.
-    const vMergeContinue = new Set<string>();
+    // A row holds one cell per grid column, covered ones included, so a cell's index is its column.
+    // Vertical merges: Word has a cell in every row of the merge, so the cells below one with
+    // rowSpan > 1 are written as continuations of it, as wide as it is.
+    const continues = new Map<string, DocTableCell>();
     while (i < to && stream[i] === TOKEN.TABLE_ROW_START) {
       const row = table.tableRows[rowIndex];
       i++;
       const rowStart = i - 1;
       const cells: { xml: string; start: number; end: number }[] = [];
       let cellIndex = 0;
-      let gridCol = 0;
+      // Columns the row leaves empty at its start and end (an indented row): no cell stands there.
+      let gridBefore = 0;
+      let gridAfter = 0;
+      let spanEnd = 0;
       while (i < to && stream[i] === TOKEN.TABLE_CELL_START) {
         const cellStart = i + 1;
         let depth = 0;
@@ -890,33 +940,23 @@ class DocxWriter {
         }
         const cell = row?.tableCells[cellIndex];
         const covered = cell && (cell.rowSpan === 0 || cell.columnSpan === 0);
-        if (!covered) {
-          const span = cell?.columnSpan ?? 1;
-          const continues = vMergeContinue.has(`${rowIndex}:${gridCol}`);
-          if (cell?.rowSpan && cell.rowSpan > 1) for (let r = 1; r < cell.rowSpan; r++) vMergeContinue.add(`${rowIndex + r}:${gridCol}`);
+        const owner = continues.get(`${rowIndex}:${cellIndex}`);
+        if (!covered || owner) {
+          const merged = !!cell?.rowSpan && cell.rowSpan > 1;
+          const shown = owner || merged ? { ...(owner ?? cell), ...cell?.docxMergedBorders } : cell;
+          const span = shown?.columnSpan ?? 1;
+          const width = widths.slice(cellIndex, cellIndex + span).reduce((a, b) => a + b, 0);
+          if (cell && merged) for (let r = 1; r < cell.rowSpan!; r++) continues.set(`${rowIndex + r}:${cellIndex}`, cell);
           cells.push({
             start: cellStart - 1,
             end: j,
-            xml: this.cellXml(
-              ctx,
-              cellStart,
-              j - 1,
-              cell,
-              widths.slice(gridCol, gridCol + span).reduce((a, b) => a + b, 0),
-              continues ? 'continue' : cell?.rowSpan && cell.rowSpan > 1 ? 'restart' : null,
-            ),
+            xml: this.cellXml(ctx, cellStart, owner ? cellStart : j - 1, shown, width, owner ? 'continue' : merged ? 'restart' : null),
           });
-          gridCol += span;
-        } else if (vMergeContinue.has(`${rowIndex}:${gridCol}`)) {
-          // The covered cell under a vertical merge is written as a continuation cell.
-          cells.push({
-            start: cellStart - 1,
-            end: j,
-            xml: this.cellXml(ctx, cellStart, cellStart, cell, widths[gridCol] ?? 0, 'continue'),
-          });
-          gridCol += 1;
-        } else {
-          gridCol += 1;
+          spanEnd = cellIndex + span;
+          gridAfter = 0;
+        } else if (cellIndex >= spanEnd) {
+          if (cells.length) gridAfter++;
+          else gridBefore++;
         }
         cellIndex++;
         i = j + 1;
@@ -929,6 +969,8 @@ class DocxWriter {
           name: 'trHeight',
           xml: `<w:trHeight w:val="${pxToTwips(row.trHeight.val.v)}" w:hRule="${row.trHeight.hRule === 2 ? 'exact' : 'atLeast'}"/>`,
         });
+      if (gridBefore) trPr.push({ name: 'gridBefore', xml: `<w:gridBefore w:val="${gridBefore}"/>` });
+      if (gridAfter) trPr.push({ name: 'gridAfter', xml: `<w:gridAfter w:val="${gridAfter}"/>` });
       if (row?.cantSplit) trPr.push({ name: 'cantSplit', xml: '<w:cantSplit/>' });
       if (row?.repeatHeaderRow) trPr.push({ name: 'tblHeader', xml: '<w:tblHeader/>' });
       const trPrXml = orderedProperties(trPr, row?.docxTrPr, TRPR_ORDER);
@@ -985,14 +1027,34 @@ class DocxWriter {
 
   // --- sections ------------------------------------------------------------------------------
 
-  private sectPrXml(
-    setup: DocPageSetup & Partial<Pick<DocSectionBreak, 'sectionType' | 'columnProperties' | 'columnSeparatorType'>>,
-    refFor: (kind: 'header' | 'footer', id: string) => string | null,
-  ): string {
+  /** The relationship id of a header or footer part, written on first use. */
+  private headerFooterRef: (kind: 'header' | 'footer', id: string) => string | null = () => null;
+
+  /** The breaks between the document's sections, in order; the last section has none, and a table cell's are not sections. */
+  private sectionsBeforeLast(): DocSectionBreak[] {
+    const { sectionBreaks = [], dataStream } = this.doc.body;
+    return sectionBreaks
+      .filter(s => s.startIndex < dataStream.length - 1 && dataStream[s.startIndex + 1] !== TOKEN.TABLE_CELL_END)
+      .sort((a, b) => a.startIndex - b.startIndex);
+  }
+
+  /** The headers and footers on the document style are the first section's (docx-import.ts). */
+  private midSection(section: DocSectionBreak): SectionSetup {
+    return section === this.sectionsBeforeLast()[0] ? { ...headerFooterSetup(this.doc.documentStyle), ...section } : section;
+  }
+
+  private lastSection(): SectionSetup {
+    const { documentStyle, body } = this.doc;
+    const end = (body.sectionBreaks ?? []).find(s => s.startIndex === body.dataStream.length - 1);
+    const own = headerFooterSetup(end);
+    return this.sectionsBeforeLast().length ? { ...withoutHeaderFooter(documentStyle), ...own } : { ...documentStyle, ...own };
+  }
+
+  private sectPrXml(setup: SectionSetup): string {
     const parts: string[] = [];
     const ref = (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', id: string | undefined) => {
       if (!id) return;
-      const relId = refFor(kind, id);
+      const relId = this.headerFooterRef(kind, id);
       if (relId) parts.push(`<w:${kind}Reference w:type="${type}" r:id="${relId}"/>`);
     };
     ref('header', 'default', setup.defaultHeaderId);
@@ -1018,8 +1080,7 @@ class DocxWriter {
         `<w:cols w:num="${setup.columnProperties.length}" w:space="${pxToTwips(setup.columnProperties[0].paddingEnd)}"${setup.columnSeparatorType === 2 ? ' w:sep="1"' : ''}/>`,
       );
     if (setup.useFirstPageHeaderFooter) parts.push('<w:titlePg/>');
-    if (!setup.docxSectPr) return `<w:sectPr>${parts.join('')}</w:sectPr>`;
-    return `<w:sectPr>${orderedProperties(splitTop(parts.join('')), setup.docxSectPr, SECTPR_ORDER)}</w:sectPr>`;
+    return `<w:sectPr>${orderedProperties(mergeKeptSection(splitTop(parts.join('')), setup), undefined, SECTPR_ORDER)}</w:sectPr>`;
   }
 
   private settingsXml(): string {
@@ -1039,7 +1100,10 @@ class DocxWriter {
  * (an edit took them away) is left out: the content stays, the control goes.
  */
 function wrapControls(stream: string, items: { xml: string; start: number; end: number }[], controls: DocCustomRange[]): void {
+  // Innermost first; of two around the same items, the outer one comes first in `controls`.
   const here = controls
+    .slice()
+    .reverse()
     .filter(r => items.some(it => it.start === r.startIndex) && items.some(it => it.end === r.endIndex))
     .sort((a, b) => a.endIndex - a.startIndex - (b.endIndex - b.startIndex));
   for (const range of here) {
@@ -1069,15 +1133,63 @@ interface WriteContext {
   /** Marks (bookmarks, comment ranges) emitted before the character at a position, and after it. */
   before: Map<number, string[]>;
   after: Map<number, string[]>;
-  /** Tags that go outside a hyperlink or field starting or ending here. */
-  outerOpen: Map<number, string[]>;
-  outerClose: Map<number, string[]>;
-  /** The XML of a line or column break that is not a plain `<w:br/>`. */
-  breakAt: Map<number, string>;
+  /** Tags that go around a hyperlink or field, by its range. */
+  outerOpen: Map<DocCustomRange, string[]>;
+  outerClose: Map<DocCustomRange, string[]>;
+  /** Characters that stand for an element of their own (a column break, a symbol, an alignment tab). */
+  characterAt: Map<number, { shown: string; xml: string }>;
   rPrChanges: DocCustomRange[];
   blockSdts: DocCustomRange[];
   rowSdts: DocCustomRange[];
   cellSdts: DocCustomRange[];
+}
+
+/**
+ * The hyperlinks and fields of a body, outermost first where several start together. A link inside
+ * a link is left out: Word follows only the outer one.
+ */
+function flowRanges(body: DocBody): DocCustomRange[] {
+  const isLink = (r: DocCustomRange) => r.rangeType === CUSTOM_RANGE.HYPERLINK;
+  const flows = (body.customRanges ?? [])
+    .filter(r => isLink(r) || r.rangeType === CUSTOM_RANGE.FIELD)
+    .sort((a, b) => a.startIndex - b.startIndex || b.endIndex - a.endIndex || a.rangeType - b.rangeType);
+  let linkEnd = -1;
+  return flows.filter(r => {
+    if (!isLink(r)) return true;
+    if (r.startIndex <= linkEnd) return false;
+    linkEnd = r.endIndex;
+    return true;
+  });
+}
+
+/**
+ * Blanks field markup that an edit left without its other end. A field with a start and no end would
+ * take in the rest of the document in Word; its result is ordinary text and stays.
+ */
+function dropBrokenFields(runs: Map<number, string>): void {
+  const count = (xml: string, type: string) => xml.split(`w:fldCharType="${type}"`).length - 1;
+  const open: number[][] = [];
+  for (const at of [...runs.keys()].sort((a, b) => a - b)) {
+    const xml = runs.get(at)!;
+    if (!/^<w:r\b/.test(xml)) continue;
+    const begins = count(xml, 'begin');
+    const ends = count(xml, 'end');
+    if (begins > ends) open.push([at]);
+    else if (ends > begins) {
+      if (!open.pop()) runs.set(at, '');
+    } else if (!begins && /<w:(?:fldChar|instrText)\b/.test(xml)) {
+      // An instruction that runs on into another paragraph.
+      if (open.length) open[open.length - 1].push(at);
+      else runs.set(at, '');
+    }
+  }
+  for (const at of open.flat()) runs.set(at, '');
+}
+
+function fieldXml(range: DocCustomRange, inner: string): string {
+  const instruction = String(range.properties?.['instruction'] ?? 'PAGE');
+  const mark = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  return `${mark('begin')}<w:r><w:instrText xml:space="preserve"> ${escapeXml(instruction)} </w:instrText></w:r>${mark('separate')}${inner}${mark('end')}`;
 }
 
 function dirOf(path: string): string {
@@ -1139,7 +1251,7 @@ function cellBorderXml(name: string, b: DocTableCellBorder | undefined): string 
   // saved file looks the same in Word, where an unset side has none.
   if (!b) return `<w:${name} w:val="single" w:sz="4" w:space="0" w:color="C7C9CC"/>`;
   if (isNoBorder(b)) return `<w:${name} w:val="nil"/>`;
-  const val = b.dashStyle === 2 ? 'dotted' : b.dashStyle === 3 ? 'dashed' : 'single';
+  const val = escapeXml(b.docxVal ?? '') || (b.dashStyle === 2 ? 'dotted' : b.dashStyle === 3 ? 'dashed' : 'single');
   return `<w:${name} w:val="${val}" w:sz="${pxToEighths(b.width?.v ?? 0.5)}" w:space="0" w:color="${colorHex(b.color.rgb) ?? 'auto'}"/>`;
 }
 

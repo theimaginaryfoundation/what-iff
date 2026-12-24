@@ -7,12 +7,13 @@ import { AuthService } from '../../../../core/services/auth.service';
 
 describe('LoginComponent', () => {
   let authService: { login: ReturnType<typeof vi.fn> };
-  let router: { navigate: ReturnType<typeof vi.fn> };
+  let activatedRoute: { snapshot: { queryParams: Record<string, string> } };
+  let router: { navigate: ReturnType<typeof vi.fn>; navigateByUrl: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     authService = { login: vi.fn().mockName('AuthService.login') };
-    router = { navigate: vi.fn().mockName('Router.navigate') };
-    const activatedRoute = { snapshot: { queryParams: {} } };
+    router = { navigate: vi.fn().mockName('Router.navigate'), navigateByUrl: vi.fn().mockName('Router.navigateByUrl') };
+    activatedRoute = { snapshot: { queryParams: {} } };
 
     await TestBed.configureTestingModule({
       imports: [LoginComponent],
@@ -34,6 +35,19 @@ describe('LoginComponent', () => {
     expect(authService.login).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['/gallery?file=f-1&comment=c-1', '/gallery?file=f-1&comment=c-1'],
+    ['//elsewhere.example', '/chat'],
+    ['https://elsewhere.example', '/chat'],
+  ])('returns to %s as %s', async (returnUrl, expected) => {
+    authService.login.mockResolvedValue(undefined);
+    activatedRoute.snapshot.queryParams = { returnUrl };
+    const component = TestBed.createComponent(LoginComponent).componentInstance;
+    component.loginForm.setValue({ username: 'gori', password: 'password1', remember: false });
+    await component.onSubmit();
+    expect(router.navigateByUrl).toHaveBeenCalledWith(expected);
+  });
+
   it('logs in with the local provider and navigates to the return url', async () => {
     authService.login.mockResolvedValue(undefined);
     const fixture = TestBed.createComponent(LoginComponent);
@@ -43,7 +57,7 @@ describe('LoginComponent', () => {
     await component.onSubmit();
 
     expect(authService.login).toHaveBeenCalledWith({ username: 'gori', password: 'password1' }, 'local');
-    expect(router.navigate).toHaveBeenCalledWith(['/chat']);
+    expect(router.navigateByUrl).toHaveBeenCalledWith('/chat');
   });
 
   it('shows an error message when login fails', async () => {
@@ -55,7 +69,7 @@ describe('LoginComponent', () => {
     await component.onSubmit();
 
     expect(component.errorMessage()).toBe('Incorrect username or password');
-    expect(router.navigate).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
     expect(component.isLoading()).toBe(false);
   });
 

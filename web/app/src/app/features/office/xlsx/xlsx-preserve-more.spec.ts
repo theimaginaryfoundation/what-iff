@@ -164,14 +164,15 @@ describe('xlsx preservation of tables, shapes, links, macros and document parts'
     expect(readResource<Record<string, UniverDrawingsForSheet>>(workbook, RESOURCE_DRAWINGS)).toBeNull();
     const data = workbook.sheets[workbook.sheetOrder[0]];
     expect(data.zoomRatio).toBe(0.85);
-    expect(preserved?.extras?.sheets['Data']).toMatchObject({
+    const extras = preserved?.extras?.sheets[workbook.sheetOrder[0]];
+    expect(extras).toMatchObject({
       pageSetup: { orientation: 'landscape', fitToWidth: 1 },
       headerFooter: { oddHeader: '&CQuarterly' },
       view: { showRowColHeaders: false },
       rowOutline: { 2: { level: 1 }, 3: { level: 1 } },
       columnOutline: { 2: { level: 1 } },
     });
-    expect(preserved?.extras?.sheets['Data'].sheetProtection).toMatchObject({ sheet: true });
+    expect(extras?.sheetProtection).toMatchObject({ sheet: true });
     expect(preserved?.extras?.document).toMatchObject({ creator: 'Pat', title: 'Rich book' });
     expect(preserved?.extras?.themes?.['theme1']).toContain('<a:theme');
   });
@@ -241,6 +242,44 @@ describe('xlsx preservation of tables, shapes, links, macros and document parts'
     const again = await OoxmlPackage.open((await workbookToXlsx(second.workbook, second.preserved)).bytes);
     expect(again.paths()).toEqual(expect.arrayContaining(['xl/drawings/drawingP1.xml', 'xl/tables/table1.xml', 'xl/vbaProject.bin']));
     expect(again.paths().filter(p => /drawingP/.test(p))).toEqual(['xl/drawings/drawingP1.xml']);
+  });
+
+  describe('a sheet renamed in the editor', () => {
+    async function protectedAndOpen() {
+      const wb = new ExcelJS.Workbook();
+      const locked = wb.addWorksheet('Locked', { pageSetup: { orientation: 'landscape' }, headerFooter: { oddFooter: '&CPrivate' } });
+      locked.getCell('A1').value = 'locked';
+      await locked.protect('', {});
+      wb.addWorksheet('Open').getCell('A1').value = 'open';
+      return xlsxToWorkbook((await wb.xlsx.writeBuffer()) as ArrayBuffer, { id: 'wb', name: 'b.xlsx' });
+    }
+    async function saved({ workbook, preserved }: Awaited<ReturnType<typeof protectedAndOpen>>) {
+      const excel = new ExcelJS.Workbook();
+      await excel.xlsx.load((await workbookToXlsx(workbook, preserved)).bytes as never);
+      return excel;
+    }
+    const isProtected = (ws: ExcelJS.Worksheet) =>
+      !!(ws as unknown as { sheetProtection?: { sheet?: boolean } | null }).sheetProtection?.sheet;
+
+    it('keeps its protection, page setup and footer', async () => {
+      const book = await protectedAndOpen();
+      book.workbook.sheets[book.workbook.sheetOrder[0]].name = 'Budget';
+      const sheet = (await saved(book)).getWorksheet('Budget')!;
+      expect(isProtected(sheet)).toBe(true);
+      expect(sheet.pageSetup.orientation).toBe('landscape');
+      expect(sheet.headerFooter.oddFooter).toBe('&CPrivate');
+    });
+
+    it('stays the protected one when two sheets swap names', async () => {
+      const book = await protectedAndOpen();
+      const [a, b] = book.workbook.sheetOrder.map(id => book.workbook.sheets[id]);
+      [a.name, b.name] = [b.name, a.name];
+      const excel = await saved(book);
+      expect(excel.worksheets.map(ws => [ws.name, ws.getCell('A1').value, isProtected(ws)])).toEqual([
+        ['Open', 'locked', true],
+        ['Locked', 'open', false],
+      ]);
+    });
   });
 
   it('keeps slicers rather than dropping them', async () => {

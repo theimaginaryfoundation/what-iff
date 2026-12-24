@@ -21,6 +21,10 @@ export interface MemoryViewFilters {
   sort: MemorySort;
   provenance: MemoryProvenanceFilter;
   query: string;
+  /**
+   * Whose memories to list: blank for everyone's, {@link GLOBAL_PERSONALITY_FILTER}, one personality
+   * id, or several joined by commas. The same text is the URL's `personality_id`.
+   */
   personalityId: string;
   chatId: string;
   minDate: string;
@@ -39,6 +43,15 @@ export const DEFAULT_MEMORY_VIEW_FILTERS: MemoryViewFilters = {
   minDate: '',
   maxDate: '',
 };
+
+/** The personalities a filter picks out; empty for everyone's memories and for the global ones. */
+export function filteredPersonalityIds(filters: Pick<MemoryViewFilters, 'personalityId'>): string[] {
+  if (filters.personalityId === GLOBAL_PERSONALITY_FILTER) return [];
+  return filters.personalityId
+    .split(',')
+    .map(id => id.trim())
+    .filter(id => id.length > 0);
+}
 
 export function parseQueryParams(params: Params): MemoryViewFilters {
   const scope = normalizeScope(params['scope']);
@@ -92,10 +105,11 @@ export function toApiFilters(filters: MemoryViewFilters): MemoryFilters {
   if (filters.query.trim()) api.query = filters.query.trim();
   api.sort = filters.sort;
   if (filters.provenance !== 'all') api.provenance = filters.provenance;
+  const personalityIds = filteredPersonalityIds(filters);
   if (filters.personalityId === GLOBAL_PERSONALITY_FILTER) {
     api.global_only = true;
-  } else if (filters.personalityId.trim()) {
-    api.pinned_personality_ids = [filters.personalityId.trim()];
+  } else if (personalityIds.length > 0) {
+    api.pinned_personality_ids = personalityIds;
   }
   if (filters.chatId.trim()) api.chat_id = filters.chatId.trim();
 

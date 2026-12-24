@@ -6,6 +6,7 @@ import { of, throwError } from 'rxjs';
 import { ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY, AccountExportService } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { ThreadListService } from '../../core/services/thread-list.service';
 import { AccountArchiveService } from './account-archive.service';
 import { DataPortabilityPageComponent } from './data-portability-page.component';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
@@ -13,7 +14,8 @@ import { ExportDeliveryService } from '../../extensions/export-delivery.service'
 describe('DataPortabilityPageComponent', () => {
   let router: { navigate: ReturnType<typeof vi.fn> };
   let confirmation: { confirm: ReturnType<typeof vi.fn> };
-  let personalities: { invalidate: ReturnType<typeof vi.fn>; listPersonalities: ReturnType<typeof vi.fn> };
+  let personalities: { invalidate: ReturnType<typeof vi.fn>; listAllPersonalities: ReturnType<typeof vi.fn> };
+  let threadList: { refresh: ReturnType<typeof vi.fn> };
   let accountExport: {
     getActivity: ReturnType<typeof vi.fn>;
     getImportStatus: ReturnType<typeof vi.fn>;
@@ -27,8 +29,9 @@ describe('DataPortabilityPageComponent', () => {
     confirmation = { confirm: vi.fn().mockResolvedValue(false) };
     personalities = {
       invalidate: vi.fn().mockName('PersonalityService.invalidate'),
-      listPersonalities: vi.fn().mockReturnValue(of({ results: [{ id: 'p-1', name: 'Nova' }] })),
+      listAllPersonalities: vi.fn().mockReturnValue(of([{ id: 'p-1', name: 'Nova' }])),
     };
+    threadList = { refresh: vi.fn().mockResolvedValue(undefined) };
     accountExport = {
       getActivity: vi.fn().mockReturnValue(of([])),
       getImportStatus: vi.fn().mockReturnValue(of({ status: 'complete', progress: '{"message":"Import complete."}' })),
@@ -43,6 +46,7 @@ describe('DataPortabilityPageComponent', () => {
         { provide: Router, useValue: router },
         { provide: ConfirmationService, useValue: confirmation },
         { provide: PersonalityService, useValue: personalities },
+        { provide: ThreadListService, useValue: threadList },
         { provide: AccountArchiveService, useValue: { inspect: vi.fn() } },
         { provide: AccountExportService, useValue: accountExport },
         {
@@ -63,6 +67,16 @@ describe('DataPortabilityPageComponent', () => {
 
   afterEach(() => sessionStorage.clear());
 
+  it('refreshes the activity log and the thread list after a chat import', () => {
+    const page = TestBed.createComponent(DataPortabilityPageComponent).componentInstance;
+    accountExport.getActivity.mockClear();
+
+    page.onChatsImported();
+
+    expect(accountExport.getActivity).toHaveBeenCalledTimes(1);
+    expect(threadList.refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('opens the CSV memory import with the personalities its rows may name', () => {
     const fixture = TestBed.createComponent(DataPortabilityPageComponent);
     const page = fixture.componentInstance;
@@ -70,13 +84,12 @@ describe('DataPortabilityPageComponent', () => {
 
     page.openMemoryImport();
 
-    expect(personalities.listPersonalities).toHaveBeenCalledWith(1, 200);
     expect(page.memoryPersonalities()).toEqual([{ id: 'p-1', label: 'Nova' }]);
     expect(page.memoryImportOpen()).toBe(true);
   });
 
   it('still opens the CSV memory import when personalities fail to load', () => {
-    personalities.listPersonalities.mockReturnValue(throwError(() => new Error('offline')));
+    personalities.listAllPersonalities.mockReturnValue(throwError(() => new Error('offline')));
     const fixture = TestBed.createComponent(DataPortabilityPageComponent);
 
     fixture.componentInstance.openMemoryImport();
@@ -135,6 +148,19 @@ describe('DataPortabilityPageComponent', () => {
 
     expect(fixture.componentInstance.activityFailed(failedEntry)).toBe(true);
     expect(fixture.componentInstance.activityDetail(failedEntry)).toBe('Account export completed — success: false, exported count: 2');
+  });
+
+  it('keeps watching an import when one read of its status fails', async () => {
+    accountExport.getImportStatus
+      .mockReturnValueOnce(throwError(() => new Error('Bad gateway')))
+      .mockReturnValue(of({ status: 'complete', progress: '{"message":"Import complete."}' }));
+    accountExport.activeImportJobId.set('import-job-1');
+    const component = TestBed.createComponent(DataPortabilityPageComponent).componentInstance;
+    TestBed.tick();
+    await vi.waitFor(() => expect(component.importMessage()).toBe('Reconnecting…'));
+    expect(component.importing()).toBe(true);
+    expect(component.importError()).toBeNull();
+    await vi.waitFor(() => expect(component.importPhase()).toBe('complete'), { timeout: 4000 });
   });
 
   it('resumes an active account import after returning to the page', async () => {

@@ -8544,6 +8544,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: The chat no longer uses the scratchpad the text was edited from (it changed personality or left its sandbox). Nothing was saved; read the context again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /chat/{id}/mark-read:
     post:
@@ -13372,6 +13378,7 @@ components:
 
     UpdateUserRequest:
       type: object
+      description: A field left out is kept. An empty name is cleared; an empty email or timezone is kept.
       properties:
         email:
           type: string
@@ -14507,6 +14514,14 @@ components:
         chat_id:
           type: string
           format: uuid
+        personality_id:
+          type: string
+          format: uuid
+          description: The personality whose scratchpad this is. Absent when the chat has no personality.
+        context_scope:
+          type: string
+          enum: [account, sandbox]
+          description: '`sandbox` when `active_scratchpad` is the sandboxed thread''s own; `account` when it is the personality''s.'
         active_scratchpad:
           type: string
           description: Latest scratchpad tied to the active personality.
@@ -14515,12 +14530,21 @@ components:
           description: Latest checkpoint summary for the chat.
       required:
         - chat_id
+        - context_scope
         - active_scratchpad
         - summary
 
     PatchChatContextRequest:
       type: object
       properties:
+        personality_id:
+          type: string
+          format: uuid
+          description: The `personality_id` the edited text was read with. When sent, the save is refused (409) if the chat has since moved to another personality.
+        context_scope:
+          type: string
+          enum: [account, sandbox]
+          description: The `context_scope` the edited text was read with. When sent, the save is refused (409) if the chat has since left its sandbox.
         active_scratchpad:
           type: string
           description: Scratchpad text to persist for the active personality.

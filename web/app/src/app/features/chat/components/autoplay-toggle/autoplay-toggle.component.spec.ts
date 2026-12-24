@@ -63,4 +63,16 @@ describe('AutoplayToggleComponent', () => {
     await c.pick('default');
     expect(c.open()).toBe(false);
   });
+
+  it('closes on a click the page does not let through to the document, like one on the message box', () => {
+    const { fixture } = render(true);
+    const messageBox = document.body.appendChild(document.createElement('textarea'));
+    messageBox.addEventListener('click', event => event.stopPropagation());
+    fixture.componentInstance.toggle();
+
+    messageBox.click();
+
+    expect(fixture.componentInstance.open()).toBe(false);
+    messageBox.remove();
+  });
 });

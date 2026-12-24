@@ -170,10 +170,12 @@ export class GalleryPageComponent implements OnInit {
     if (!selected) return null;
     return toGalleryTileVm(selected, this.galleryService.getImageUrl.bind(this.galleryService), this.personalityNames(), this.previewUrl);
   });
+  /** The images in the grid's order, which Prev / Next in the image popup step through. */
+  readonly imagesInView = computed(() => this.sortedImages().filter(row => isImageAttachment(row)));
   readonly selectedIndex = computed(() => {
     const selectedId = this.view.selectedImageId();
     if (!selectedId) return -1;
-    return this.view.filteredImages().findIndex(row => row.id === selectedId);
+    return this.imagesInView().findIndex(row => row.id === selectedId);
   });
   /** The non-image files in the grid's order, which Prev / Next in the viewer step through. */
   readonly filesInView = computed(() => this.sortedImages().filter(row => !isImageAttachment(row)));
@@ -184,7 +186,7 @@ export class GalleryPageComponent implements OnInit {
   readonly hasPrevFile = computed(() => this.openFileIndex() > 0);
   readonly hasNextFile = computed(() => this.openFileIndex() >= 0 && this.openFileIndex() < this.filesInView().length - 1);
   readonly hasPrev = computed(() => this.selectedIndex() > 0);
-  readonly hasNext = computed(() => this.selectedIndex() >= 0 && this.selectedIndex() < this.view.filteredImages().length - 1);
+  readonly hasNext = computed(() => this.selectedIndex() >= 0 && this.selectedIndex() < this.imagesInView().length - 1);
   readonly selectedPersonalityFilterIds = computed(() => this.view.selectedPersonalityIds());
   readonly filteredExpressionPersonalities = computed(() => {
     const selected = this.selectedPersonalityFilterIds();
@@ -232,22 +234,31 @@ export class GalleryPageComponent implements OnInit {
     this.view.loadFolders();
     this.loadPersonalities();
     this.refreshWhenImageJobsFinish();
+    // Opening or closing a file or image changes the URL too, so each of these applies only when its
+    // own value changes: a filter or mode chosen on the page since is then kept.
+    let applied: { mode: string | null; personalityId: string | null; imageId: string | null } = {
+      mode: null,
+      personalityId: null,
+      imageId: null,
+    };
     this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
+      const last = applied;
       const mode = params.get('mode');
-      if (mode === 'gallery' || mode === 'expressions') {
+      const personalityId = params.get('personality_id') || params.get('personalityId');
+      const imageId = params.get('image');
+      applied = { mode, personalityId, imageId };
+      if (mode !== last.mode && (mode === 'gallery' || mode === 'expressions')) {
         this.setMode(mode);
       }
-
-      const personalityId = params.get('personality_id') || params.get('personalityId');
-      if (personalityId) {
+      if (personalityId && personalityId !== last.personalityId) {
         this.view.setSelectedPersonalityIds([personalityId]);
       }
       // A link to a comment opens its file at the thread, with or without a personality filter.
       this.workspace.followCommentLink(params.get('file'), params.get('comment'));
 
-      const imageId = params.get('image');
-      if (imageId) {
-        this.view.openDetail(imageId);
+      if (imageId !== last.imageId) {
+        if (imageId) this.view.openDetail(imageId);
+        else this.view.closeDetail();
       }
 
       this.showFile(params.get('file'));
@@ -425,8 +436,7 @@ export class GalleryPageComponent implements OnInit {
     if (!confirmed) {
       return;
     }
-    this.galleryService.deleteImage(imageId).subscribe({
-      next: () => this.view.removeImage(imageId),
+    this.view.removeAfter(imageId, this.galleryService.deleteImage(imageId)).subscribe({
       error: async () => {
         await this.confirmationService.alert({
           title: 'Delete failed',
@@ -451,6 +461,12 @@ export class GalleryPageComponent implements OnInit {
     }
   }
 
+  stepImage(delta: -1 | 1): void {
+    const index = this.selectedIndex();
+    const target = index < 0 ? undefined : this.imagesInView()[index + delta];
+    if (target) this.view.openDetail(target.id);
+  }
+
   async onDeleteFile(file: FileAttachment): Promise<void> {
     const personality = file.personality_id
       ? (this.personalityNames()[file.personality_id] ?? file.personalities?.[0]?.name ?? 'its personality')
@@ -467,9 +483,8 @@ export class GalleryPageComponent implements OnInit {
     if (!confirmed) {
       return;
     }
-    this.fileAttachmentService.deleteFileAttachment(file.id).subscribe({
+    this.view.removeAfter(file.id, this.fileAttachmentService.deleteFileAttachment(file.id)).subscribe({
       next: () => {
-        this.view.removeImage(file.id);
         this.view.loadFolders();
         if (this.openFileId() === file.id) {
           this.closeFile();
@@ -692,9 +707,8 @@ export class GalleryPageComponent implements OnInit {
   }
 
   private loadPersonalities(): void {
-    this.personalityService.listPersonalities(1, 200).subscribe({
-      next: response => {
-        const rows = response.results ?? [];
+    this.personalityService.listAllPersonalities().subscribe({
+      next: rows => {
         this.personalities.set(rows);
         const knownIds = new Set(rows.map(row => row.id));
         this.expressionsByPersonality.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => knownIds.has(id))));

@@ -174,6 +174,93 @@ describe('MessageListComponent', () => {
     expect(scrollSpy).not.toHaveBeenCalled();
   });
 
+  describe('keeping the reading position while older messages load', () => {
+    /** Where each message sits on screen; the list keeps the anchored one still by scrolling. */
+    let tops: Record<string, number>;
+    let log: HTMLElement;
+
+    const show = (loading: boolean, ...ids: string[]) => {
+      fixture.componentRef.setInput(
+        'groups',
+        ids.map(id => messageGroup(id)),
+      );
+      fixture.componentRef.setInput('loadingOlder', loading);
+      fixture.detectChanges();
+    };
+
+    beforeEach(async () => {
+      tops = { b: 40, c: 200 };
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { top: tops[this.dataset['messageId'] ?? ''] ?? 0 } as DOMRect;
+      });
+      fixture.componentRef.setInput('hasMoreOlder', true);
+      show(false, 'b', 'c');
+      await flushDoubleRaf();
+      log = fixture.nativeElement.querySelector('[role="log"]') as HTMLElement;
+      vi.spyOn(log, 'scrollTo').mockReturnValue(undefined);
+      log.scrollTop = 100;
+      fixture.componentInstance.requestLoadOlder();
+      show(true, 'b', 'c');
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('moves with the message being read when an older page lands above it', () => {
+      tops['b'] = 540;
+      show(false, 'a', 'b', 'c');
+      expect(log.scrollTop).toBe(600);
+    });
+
+    it('still does when a reply arrives at the end during the load', () => {
+      show(true, 'b', 'c', 'd');
+      tops['b'] = 540;
+      show(false, 'a', 'b', 'c', 'd');
+      expect(log.scrollTop).toBe(600);
+    });
+
+    it('does not jump back on the next message after a load failed', async () => {
+      show(false, 'b', 'c');
+      tops['b'] = -300;
+      show(false, 'b', 'c', 'd');
+      await flushDoubleRaf();
+      expect(log.scrollTop).toBe(100);
+    });
+  });
+
+  it('follows the last lines of a streamed reply that came too soon after the previous scroll', async () => {
+    let text = 'one';
+    fixture.componentRef.setInput('displayResolver', () => text);
+    fixture.componentRef.setInput('groups', [messageGroup('a')]);
+    fixture.detectChanges();
+    const log = fixture.nativeElement.querySelector('[role="log"]') as HTMLElement;
+    const scrollSpy = vi.spyOn(log, 'scrollTo').mockReturnValue(undefined);
+    await flushDoubleRaf();
+    scrollSpy.mockClear();
+
+    text = 'one two three';
+    fixture.componentRef.setInput('displayRevision', 1);
+    fixture.detectChanges();
+
+    await vi.waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+  });
+
+  it('lets a jump win over the scroll to the bottom of a list that just loaded', async () => {
+    fixture.componentRef.setInput('groups', [messageGroup('a'), messageGroup('b')]);
+    fixture.detectChanges();
+    const log = fixture.nativeElement.querySelector('[role="log"]') as HTMLElement;
+    const scrollSpy = vi.spyOn(log, 'scrollTo').mockReturnValue(undefined);
+    const target = log.querySelector('[data-message-id="a"]') as HTMLElement;
+    target.scrollIntoView = vi.fn();
+
+    fixture.componentInstance.beginJump();
+    expect(await fixture.componentInstance.scrollToMessage('a')).toBe(true);
+    fixture.componentInstance.endJump();
+    await flushDoubleRaf();
+
+    expect(target.scrollIntoView).toHaveBeenCalled();
+    expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
   it('keeps a wide table scrolled when the saved reply takes the place of the streamed one', async () => {
     let layOut: () => void = () => undefined;
     vi.stubGlobal(

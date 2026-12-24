@@ -173,7 +173,7 @@ export class FileWorkspacePanelComponent {
     const file = new File([payload.blob], payload.name, { type: payload.blob.type });
     this.files.uploadChatFileAttachment(chatId, file, payload.folder).subscribe({
       next: created => {
-        this.contextPanel.requestComposerAttachment(created);
+        this.contextPanel.requestComposerAttachment(created, chatId);
         this.workspace.requestOpen(created.id);
       },
       error: async () => {

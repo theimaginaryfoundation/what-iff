@@ -7,8 +7,8 @@ import {
   child,
   children,
   elementChildren,
-  emuToPx,
   eighthsToPx,
+  escapeXml,
   hexColor,
   num,
   serializeXml,
@@ -19,6 +19,7 @@ import {
 import {
   CUSTOM_RANGE,
   DocBody,
+  DocCellBorders,
   DocCustomBlock,
   DocCustomRange,
   DocDrawing,
@@ -32,15 +33,16 @@ import {
   DocTableRow,
   DocTextRun,
   DocTextStyle,
-  LAYOUT,
   NOTE_REFERENCE,
   TOKEN,
   NO_BORDER,
 } from './univer-doc-types';
-import { TableStyles, tableBordersFor } from './docx-table-styles';
+import { drawingGeometry, hasHiddenFormatting, keepDrawing } from './docx-drawings';
+import { CellBorders, TableStyles, tableBordersFor } from './docx-table-styles';
 import {
   BOUND_CONTROLS_NOTICE,
   CONTROLS_NOTICE,
+  FIELDS_NOTICE,
   REVISIONS_NOTICE,
   fragment,
   isBound,
@@ -51,6 +53,7 @@ import {
 } from './docx-revisions';
 import {
   ParagraphProps,
+  keptRunProperties,
   listTypeForNum,
   paragraphPropsFromPPr,
   resolveTextStyle,
@@ -141,6 +144,7 @@ export class BodyBuilder {
   private readonly openBookmarks = new Map<string, { name: string; start: number }>();
   private readonly openComments = new Map<string, number>();
   private readonly closedComments = new Set<string>();
+  private readonly keptRPr = new Map<string, string | undefined>();
 
   constructor(private readonly ctx: BodyContext) {}
 
@@ -219,9 +223,12 @@ export class BodyBuilder {
     const out: DocBody = { dataStream: b.dataStream, textRuns: b.textRuns, paragraphs: b.paragraphs, sectionBreaks: b.sectionBreaks };
     if (b.customBlocks?.length) out.customBlocks = b.customBlocks;
     if (b.docxRawCustomBlocks?.length) out.docxRawCustomBlocks = b.docxRawCustomBlocks;
-    // Outermost first at each position, the order Univer writes them in.
+    // Outermost first at each position, the order Univer writes them in. Of two over the same text, the outer one ends later.
     if (b.customRanges?.length)
-      out.customRanges = b.customRanges.slice().sort((x, y) => x.startIndex - y.startIndex || y.endIndex - x.endIndex);
+      out.customRanges = b.customRanges
+        .slice()
+        .reverse()
+        .sort((x, y) => x.startIndex - y.startIndex || y.endIndex - x.endIndex);
     if (b.tables?.length) out.tables = b.tables;
     if (b.docxRawBlocks?.length) out.docxRawBlocks = b.docxRawBlocks;
     return out;
@@ -232,9 +239,13 @@ export class BodyBuilder {
   private paragraph(p: Element): void {
     const pPr = child(p, NS.w, 'pPr');
     const props = paragraphPropsFromPPr(pPr);
+    const markRPr = this.keptRunProperties(child(pPr, NS.w, 'rPr'));
+    if (markRPr) props.markTextStyle = { ...props.markTextStyle, docxRPr: markRPr };
     const baseTs = this.paragraphBaseTextStyle(props);
     this.inlineContent(p, baseTs);
-    this.endParagraph(props, extrasXml(pPr, MODELLED_PPR), markExtras(pPr));
+    // Numbering switched off is no list to Univer, so it is kept with the extras; a list applied here replaces it.
+    const modelled = props.numberingOff ? new Set([...MODELLED_PPR].filter(name => name !== 'numPr')) : MODELLED_PPR;
+    this.endParagraph(props, extrasXml(pPr, modelled), markExtras(pPr));
     if (props.sectPr) this.ctx.onSection?.(props.sectPr, this.length);
   }
 
@@ -259,7 +270,8 @@ export class BodyBuilder {
       if (base) style.textStyle = base;
     }
     if (props.markTextStyle) style.paragraphMarkTextStyle = props.markTextStyle;
-    const numbering = props.numbering ?? (props.styleId ? this.ctx.styleNumbering.get(props.styleId) : undefined);
+    const fromStyle = props.styleId && !props.numberingOff ? this.ctx.styleNumbering.get(props.styleId) : undefined;
+    const numbering = props.numbering ?? fromStyle;
     if (numbering) {
       const listType = listTypeForNum(numbering.numId);
       if (this.ctx.knownLists.has(listType)) paragraph.bullet = { listType, listId: listType, nestingLevel: numbering.level };
@@ -337,12 +349,12 @@ export class BodyBuilder {
     const rPr = child(r, NS.w, 'rPr');
     const sId = wval(child(rPr, NS.w, 'rStyle')) ?? undefined;
     const charStyle = sId ? resolveTextStyle(this.ctx.styles, sId) : {};
-    const direct = textStyleFromRPr(rPr);
-    const ts = mergeTs(baseTs, charStyle, direct);
+    const ts = mergeTs(baseTs, charStyle, textStyleFromRPr(rPr), { docxRPr: this.keptRunProperties(rPr) });
     // An opaque child (a shape, an object, an equation) is kept as a run of its own, with this run's formatting.
     const runStart = this.length;
     const rawRun = (el: Element, what: string) => this.rawInline(`<w:r>${rPr ? serializeXml(rPr) : ''}${serializeXml(el)}</w:r>`, what);
     for (const el of elementChildren(r)) {
+      if (el !== rPr && this.fieldMarkup(el, r, rPr)) continue;
       if (el.namespaceURI === NS.mc && el.localName === 'AlternateContent') {
         if (hasPicture(el))
           for (const c of elementChildren(child(el, NS.mc, 'Choice') ?? child(el, NS.mc, 'Fallback')!)) this.runChild(c, ts, sId, rawRun);
@@ -373,6 +385,14 @@ export class BodyBuilder {
     }
   }
 
+  /** keptRunProperties, worked out once for each distinct w:rPr: most runs of a document share a few. */
+  private keptRunProperties(rPr: Element | null): string | undefined {
+    if (!rPr) return undefined;
+    const key = serializeXml(rPr);
+    if (!this.keptRPr.has(key)) this.keptRPr.set(key, keptRunProperties(rPr));
+    return this.keptRPr.get(key);
+  }
+
   private runChild(el: Element, ts: DocTextStyle | undefined, sId: string | undefined, rawRun: (el: Element, what: string) => void): void {
     switch (el.localName) {
       case 't':
@@ -380,8 +400,10 @@ export class BodyBuilder {
         this.text(el.textContent ?? '', ts, sId);
         break;
       case 'tab':
-      case 'ptab':
         this.text(TOKEN.TAB, ts, sId);
+        break;
+      case 'ptab':
+        this.character(TOKEN.TAB, el, ts, sId);
         break;
       case 'br':
       case 'cr':
@@ -390,7 +412,8 @@ export class BodyBuilder {
       case 'sym': {
         const code = attr(el, NS.w, 'char');
         const n = code ? parseInt(code, 16) : NaN;
-        if (!Number.isNaN(n)) this.text(String.fromCodePoint(n >= 0xf000 ? n - 0xf000 : n), ts, sId);
+        if (Number.isNaN(n)) break;
+        this.character(symbolText(attr(el, NS.w, 'font'), n >= 0xf000 ? n - 0xf000 : n), el, ts, sId);
         break;
       }
       case 'noBreakHyphen':
@@ -420,7 +443,7 @@ export class BodyBuilder {
         this.fieldChar(attr(el, NS.w, 'fldCharType'));
         break;
       case 'instrText':
-        if (this.field) this.field.instruction += el.textContent ?? '';
+        if (this.fields.length) this.fields[this.fields.length - 1].instruction += el.textContent ?? '';
         break;
       default:
         break;
@@ -437,14 +460,22 @@ export class BodyBuilder {
       this.text(TOKEN.PAGE_BREAK, ts, sId);
       return;
     }
-    this.text(TOKEN.COLUMN_BREAK, ts, sId);
-    const at = this.length - 1;
-    if (type === 'column') this.breakRange(at, { breakType: 'column' });
     // w:cr and a clearing w:br draw the same line break, and go back as what they were.
-    else if (el.localName === 'cr' || attr(el, NS.w, 'clear')) this.breakRange(at, { docxBreakXml: fragment(el), textColorMode: 'text' });
+    if (type !== 'column' && (el.localName === 'cr' || attr(el, NS.w, 'clear'))) {
+      this.character(TOKEN.COLUMN_BREAK, el, ts, sId);
+      return;
+    }
+    this.text(TOKEN.COLUMN_BREAK, ts, sId);
+    if (type === 'column') this.characterRange(this.length - 1, { breakType: 'column' });
   }
 
-  private breakRange(at: number, properties: Record<string, unknown>): void {
+  /** One character that stands for an element saying more than it (a symbol's font, a tab's alignment), which goes back in its place. */
+  private character(shown: string, el: Element, ts: DocTextStyle | undefined, sId: string | undefined): void {
+    this.text(shown, ts, sId);
+    this.characterRange(this.length - 1, { docxCharacter: shown, docxCharacterXml: fragment(el), textColorMode: 'text' });
+  }
+
+  private characterRange(at: number, properties: Record<string, unknown>): void {
     this.range({
       startIndex: at,
       endIndex: at,
@@ -504,7 +535,8 @@ export class BodyBuilder {
 
   // --- fields ------------------------------------------------------------------------------------
 
-  private field: { instruction: string; start: number; inResult: boolean } | null = null;
+  /** The complex fields open here, innermost last. One can hold others: each entry of a table of contents holds a page reference. */
+  private readonly fields: OpenField[] = [];
 
   private simpleField(el: Element, baseTs: DocTextStyle | undefined): void {
     const instruction = attr(el, NS.w, 'instr')?.trim() ?? '';
@@ -516,36 +548,80 @@ export class BodyBuilder {
   private fieldChar(type: string | null): void {
     if (type === 'begin') {
       this.flushRun();
-      this.field = { instruction: '', start: this.length, inResult: false };
-    } else if (type === 'separate') {
-      if (this.field) this.field.inResult = true;
-    } else if (type === 'end' && this.field) {
-      const { instruction, start } = this.field;
-      this.field = null;
-      this.finishField(instruction.trim(), start);
+      this.fields.push({ instruction: '', start: this.length });
+    } else if (type === 'end') {
+      const field = this.fields.pop();
+      if (field) this.finishField(field.instruction.trim(), field.start);
     }
+  }
+
+  /**
+   * Fields that one range of text cannot stand for (see needsMarkup) keep their markup as opaque
+   * runs on either side of the result, which stays text. True when `el` was part of such markup.
+   */
+  private fieldMarkup(el: Element, r: Element, rPr: Element | null): boolean {
+    const type = el.namespaceURI === NS.w && el.localName === 'fldChar' ? attr(el, NS.w, 'fldCharType') : null;
+    const open = this.fields[this.fields.length - 1]?.markup;
+    if (open && !open.inResult) {
+      this.markupRun(open, el, r, rPr);
+      if (type === 'begin') open.nested++;
+      else if (type === 'separate' && !open.nested) open.inResult = true;
+      else if (type === 'end' && open.nested) open.nested--;
+      else if (type === 'end') this.fields.pop();
+      return true;
+    }
+    if (type === 'begin' && needsMarkup(el)) {
+      const markup: FieldMarkup = { nested: 0, inResult: false, last: null };
+      this.fields.push({ instruction: '', start: this.length, markup });
+      this.ctx.fidelity.warn(FIELDS_NOTICE, this.ctx.where);
+      this.markupRun(markup, el, r, rPr);
+      return true;
+    }
+    if (type === 'end' && open) {
+      this.fields.pop();
+      this.markupRun(open, el, r, rPr);
+      return true;
+    }
+    return false;
+  }
+
+  /** Markup up to the result is one opaque run where it can be, so an edit cannot come between its pieces. */
+  private markupRun(markup: FieldMarkup, el: Element, r: Element, rPr: Element | null): void {
+    const xml = `<w:r>${rPr ? serializeXml(rPr) : ''}${serializeXml(el)}</w:r>`;
+    const last = markup.inResult ? null : markup.last;
+    if (last && last.block.startIndex === this.length - 1 && last.parent === r.parentElement) {
+      last.block.docxRawXml += stripRootNamespaces(xml);
+      return;
+    }
+    this.rawRun(xml);
+    const blocks = this.body.docxRawCustomBlocks!;
+    markup.last = { block: blocks[blocks.length - 1], parent: r.parentElement };
   }
 
   /** The cached result stays as text; the instruction rides along as a field range. */
   private finishField(instruction: string, start: number): void {
     if (!instruction) return;
     const fieldType = instruction.split(/\s+/)[0]?.toUpperCase() ?? '';
-    if (fieldType === 'HYPERLINK') {
-      const m = /HYPERLINK\s+"([^"]+)"/.exec(instruction);
-      if (m && this.length > start)
-        this.range({
-          startIndex: start,
-          endIndex: this.length - 1,
-          rangeId: this.ctx.nextId('link'),
-          rangeType: CUSTOM_RANGE.HYPERLINK,
-          properties: linkProperties(m[1]),
-        });
+    const link = fieldType === 'HYPERLINK' ? hyperlinkOfField(instruction) : null;
+    if (link && this.length > start) {
+      this.range({
+        startIndex: start,
+        endIndex: this.length - 1,
+        rangeId: this.ctx.nextId('link'),
+        rangeType: CUSTOM_RANGE.HYPERLINK,
+        properties: { ...linkProperties(link.target), ...(link.tooltip ? { tooltip: link.tooltip } : {}) },
+      });
       return;
     }
     if (this.length === start) {
-      // No cached result: show the field name so the reader sees something and the exporter can rebuild it.
-      this.text(fieldType === 'PAGE' ? '1' : fieldType === 'NUMPAGES' ? '1' : '', undefined, undefined);
-      if (this.length === start) return;
+      if (fieldType !== 'PAGE' && fieldType !== 'NUMPAGES') {
+        // Nothing to show, as for an index entry.
+        const mark = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+        this.rawRun(`${mark('begin')}<w:r><w:instrText xml:space="preserve"> ${escapeXml(instruction)} </w:instrText></w:r>${mark('end')}`);
+        return;
+      }
+      // Show a number, so the reader sees something and the exporter can rebuild the field.
+      this.text('1', undefined, undefined);
     }
     this.range({
       startIndex: start,
@@ -555,7 +631,7 @@ export class BodyBuilder {
       properties: { instruction, fieldType, sourceKind: 'simple', cachedResult: this.body.dataStream.slice(start) },
     });
     if (fieldType !== 'PAGE' && fieldType !== 'NUMPAGES' && fieldType !== 'DATE' && fieldType !== 'TIME')
-      this.ctx.fidelity.drop('Fields (kept as their last result)', this.ctx.where);
+      this.ctx.fidelity.warn(FIELDS_NOTICE, this.ctx.where);
   }
 
   // --- drawings ----------------------------------------------------------------------------------
@@ -570,11 +646,10 @@ export class BodyBuilder {
     const relId = blip ? attr(blip, NS.r, 'embed') : null;
     const source = relId ? this.ctx.media(relId) : null;
     if (!source) return false;
-    const extent = child(holder, NS.wp, 'extent');
-    const width = emuToPx(num(extent?.getAttribute('cx')) ?? 914400);
-    const height = emuToPx(num(extent?.getAttribute('cy')) ?? 914400);
+    const { width, height, positionH, positionV, ...frame } = drawingGeometry(holder);
     const docPr = child(holder, NS.wp, 'docPr');
     const drawingId = this.ctx.nextId('img');
+    if (hasHiddenFormatting(el)) this.ctx.fidelity.warn('Kept but not shown: picture cropping, rotation or shape', this.ctx.where);
     const drawing: DocDrawing = {
       unitId: this.ctx.unitId,
       subUnitId: this.ctx.unitId,
@@ -584,42 +659,11 @@ export class BodyBuilder {
       source,
       title: docPr?.getAttribute('name') ?? '',
       description: docPr?.getAttribute('descr') ?? '',
-      docTransform: {
-        size: { width, height },
-        positionH: { relativeFrom: 1, posOffset: 0 },
-        positionV: { relativeFrom: 1, posOffset: 0 },
-        angle: 0,
-      },
-      transform: { left: 0, top: 0, width, height, angle: 0 },
-      layoutType: LAYOUT.inline,
-      behindDoc: 0,
-      wrapText: 0,
-      distT: 0,
-      distB: 0,
-      distL: 0,
-      distR: 0,
+      docTransform: { size: { width, height }, positionH, positionV, angle: 0 },
+      transform: { left: positionH.posOffset ?? 0, top: positionV.posOffset ?? 0, width, height, angle: 0 },
+      ...frame,
+      docxDrawing: keepDrawing(el, this.ctx.rels, this.ctx.partPath),
     };
-    if (anchor) {
-      drawing.layoutType = anchorLayout(anchor);
-      drawing.behindDoc = anchor.getAttribute('behindDoc') === '1' ? 1 : 0;
-      drawing.distT = emuToPx(num(anchor.getAttribute('distT')) ?? 0);
-      drawing.distB = emuToPx(num(anchor.getAttribute('distB')) ?? 0);
-      drawing.distL = emuToPx(num(anchor.getAttribute('distL')) ?? 0);
-      drawing.distR = emuToPx(num(anchor.getAttribute('distR')) ?? 0);
-      drawing.docTransform.positionH = objectPosition(child(anchor, NS.wp, 'positionH'), H_RELATIVE, H_ALIGN);
-      drawing.docTransform.positionV = objectPosition(child(anchor, NS.wp, 'positionV'), V_RELATIVE, V_ALIGN);
-      const wrap =
-        children(anchor, NS.wp, 'wrapSquare')[0] ?? children(anchor, NS.wp, 'wrapTight')[0] ?? children(anchor, NS.wp, 'wrapThrough')[0];
-      const wrapText = wrap?.getAttribute('wrapText');
-      drawing.wrapText = wrapText === 'left' ? 1 : wrapText === 'right' ? 2 : wrapText === 'largest' ? 3 : 0;
-      drawing.transform = {
-        left: drawing.docTransform.positionH.posOffset ?? 0,
-        top: drawing.docTransform.positionV.posOffset ?? 0,
-        width,
-        height,
-        angle: 0,
-      };
-    }
     if (this.ctx.headerFooter) {
       drawing.isMultiTransform = 1;
       drawing.transforms = drawing.transform ? [drawing.transform] : [];
@@ -875,18 +919,25 @@ export class BodyBuilder {
         const span = Math.max(1, num(wval(child(tcPr, NS.w, 'gridSpan'))) ?? 1);
         const vMerge = child(tcPr, NS.w, 'vMerge');
         const vMergeVal = vMerge ? (wval(vMerge) ?? 'continue') : null;
-        if (vMergeVal === 'continue') {
-          const owner = pendingVMerge.get(col);
-          if (owner) owner.rowSpan = (owner.rowSpan ?? 1) + 1;
-          for (let i = 0; i < span && col < columnCount; i++, col++) this.coveredCell(row);
-          continue;
-        }
         const isLastRow = rowIndex === rowsEl.length - 1;
         const isFirstRow = rowIndex === 0;
         const isFirstCol = col === 0;
         const isLastCol = col + span >= columnCount;
+        const lines = cellBorders(tcPr, borders.forCell({ isFirstRow, isLastRow, isFirstCol, isLastCol }));
+        if (vMergeVal === 'continue') {
+          const owner = pendingVMerge.get(col);
+          const first = row.tableCells.length;
+          for (let i = 0; i < span && col < columnCount; i++, col++) this.coveredCell(row);
+          if (owner) {
+            owner.rowSpan = (owner.rowSpan ?? 1) + 1;
+            owner.docxMergedBorders ??= { borderBottom: owner.borderBottom };
+            owner.borderBottom = lines.borderBottom;
+            row.tableCells[first].docxMergedBorders = lines;
+          }
+          continue;
+        }
         const cellStart = this.length;
-        const cell = this.cell(tc, tcPr, span, borders.forCell({ isFirstRow, isLastRow, isFirstCol, isLastCol }), table.cellMargin!);
+        const cell = this.cell(tc, tcPr, span, lines, table.cellMargin!);
         cellSdts.note(tc, tr, cellStart, this.length - 1);
         if (vMergeVal === 'restart') pendingVMerge.set(col, cell);
         else pendingVMerge.delete(col);
@@ -926,28 +977,16 @@ export class BodyBuilder {
     tc: Element,
     tcPr: Element | null,
     span: number,
-    borders: Record<'top' | 'bottom' | 'left' | 'right', DocTableCellBorder | undefined>,
+    borders: DocCellBorders,
     margin: NonNullable<DocTable['cellMargin']>,
   ): DocTableCell {
-    const cell: DocTableCell = { margin: { ...margin } };
+    const cell: DocTableCell = { margin: { ...margin }, ...borders };
     if (span > 1) cell.columnSpan = span;
     const tcW = child(tcPr, NS.w, 'tcW');
     const w = num(attr(tcW, NS.w, 'w'));
     if (attr(tcW, NS.w, 'type') === 'dxa' && w) cell.size = { type: 1, width: { v: twipsToPx(w) } };
     const shd = hexColor(attr(child(tcPr, NS.w, 'shd'), NS.w, 'fill'));
     if (shd) cell.backgroundColor = { rgb: shd };
-    const tcBorders = child(tcPr, NS.w, 'tcBorders');
-    const own = (name: 'top' | 'bottom' | 'left' | 'right') =>
-      tcBorders && child(tcBorders, NS.w, name) ? cellBorder(child(tcBorders, NS.w, name)) : borders[name];
-    const bt = own('top'),
-      bb = own('bottom'),
-      bl = own('left'),
-      br = own('right');
-    // Every side is stated: a side with no border data would draw Univer's default gray line.
-    cell.borderTop = bt ?? NO_BORDER;
-    cell.borderBottom = bb ?? NO_BORDER;
-    cell.borderLeft = bl ?? NO_BORDER;
-    cell.borderRight = br ?? NO_BORDER;
     const tcMar = child(tcPr, NS.w, 'tcMar');
     if (tcMar) {
       const m = (name: string, fallback: { v: number }) => {
@@ -991,11 +1030,101 @@ export class BodyBuilder {
   }
 }
 
+interface OpenField {
+  instruction: string;
+  /** Where the result starts. */
+  start: number;
+  /** Set for a field kept as markup. */
+  markup?: FieldMarkup;
+}
+
+interface FieldMarkup {
+  /** Fields open inside the instruction. */
+  nested: number;
+  inResult: boolean;
+  /** The opaque run holding the markup read so far. */
+  last: { block: DocCustomBlock; parent: Element | null } | null;
+}
+
+/**
+ * Whether the field starting here is more than an instruction with a result in one paragraph: a
+ * table of contents spans paragraphs, an IF can hold fields in its instruction, and a form field
+ * and a locked field have settings.
+ */
+function needsMarkup(begin: Element): boolean {
+  if (elementChildren(begin).length || attr(begin, NS.w, 'fldLock')) return true;
+  const paragraph = enclosing(begin, ['p']);
+  if (!paragraph) return true;
+  const marks = Array.from(paragraph.getElementsByTagNameNS(NS.w, 'fldChar')).filter(
+    el => enclosing(el, ['p']) === paragraph && !enclosing(el, ['del', 'moveFrom']),
+  );
+  let depth = 0;
+  let inResult = false;
+  for (const mark of marks.slice(marks.indexOf(begin) + 1)) {
+    const type = attr(mark, NS.w, 'fldCharType');
+    if (type === 'begin') {
+      if (!depth && !inResult) return true;
+      depth++;
+    } else if (type === 'separate') inResult ||= !depth;
+    else if (type === 'end' && !depth--) return false;
+  }
+  return true;
+}
+
+/** The nearest element around `el` with one of these names. */
+function enclosing(el: Element, names: string[]): Element | null {
+  let p = el.parentElement;
+  while (p && !(p.namespaceURI === NS.w && names.includes(p.localName))) p = p.parentElement;
+  return p;
+}
+
+/** The target of a HYPERLINK field: a URL, a bookmark (`\\l`), or a place in another document (both). */
+function hyperlinkOfField(instruction: string): { target: string; tooltip: string } | null {
+  const [, ...tokens] = instruction.match(/"[^"]*"|\S+/g) ?? [];
+  const found = { url: '', anchor: '', tooltip: '' };
+  const value = (token: string | undefined) => (token ?? '').replace(/^"|"$/g, '');
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].toLowerCase();
+    if (token === '\\l') found.anchor = value(tokens[++i]);
+    else if (token === '\\o') found.tooltip = value(tokens[++i]);
+    else if (token === '\\t') i++;
+    else if (!token.startsWith('\\')) found.url ||= value(tokens[i]);
+  }
+  const target = found.anchor ? `${found.url}#${found.anchor}` : found.url;
+  return target ? { target, tooltip: found.tooltip } : null;
+}
+
 export function mergeTs(...layers: (DocTextStyle | undefined)[]): DocTextStyle | undefined {
   const out: DocTextStyle = {};
   for (const layer of layers) if (layer) Object.assign(out, layer);
   for (const k of Object.keys(out) as (keyof DocTextStyle)[]) if (out[k] === undefined) delete out[k];
   return Object.keys(out).length ? out : undefined;
+}
+
+/** Characters of the symbol fonts Word uses for tick boxes and arrows, which the page has no such font to draw. */
+const SYMBOLS: Record<string, Record<number, string>> = {
+  Wingdings: {
+    0x6c: '●',
+    0x6e: '■',
+    0x6f: '□',
+    0x71: '❑',
+    0x76: '❖',
+    0xa7: '▪',
+    0xa8: '◻',
+    0xd8: '➢',
+    0xdf: '←',
+    0xe0: '→',
+    0xfb: '✗',
+    0xfc: '✓',
+    0xfd: '☒',
+    0xfe: '☑',
+  },
+  'Wingdings 2': { 0x4f: '✗', 0x50: '✓', 0x51: '☒', 0x52: '☑', 0xa3: '□' },
+  Symbol: { 0xb7: '•', 0xae: '→', 0xb0: '°', 0xb1: '±', 0xb3: '≥', 0xa3: '≤', 0xb9: '≠' },
+};
+
+function symbolText(font: string | null, code: number): string {
+  return SYMBOLS[font ?? '']?.[code] ?? (code < 0x20 ? '□' : String.fromCodePoint(code));
 }
 
 function sameTs(a: DocTextStyle | undefined, b: DocTextStyle | undefined): boolean {
@@ -1046,6 +1175,14 @@ function coveredCellOf(margin: DocTable['cellMargin'] | undefined): DocTableCell
   return { margin: margin ? { ...margin } : { start: { v: 7.2 }, end: { v: 7.2 }, top: { v: 0 }, bottom: { v: 0 } } };
 }
 
+/** A cell's lines: its own, else those its place in the table gives it. */
+function cellBorders(tcPr: Element | null, inherited: CellBorders): DocCellBorders {
+  const tcBorders = child(tcPr, NS.w, 'tcBorders');
+  // Every side is stated: a side with no border data would draw Univer's default gray line.
+  const side = (name: keyof CellBorders) => cellBorder(child(tcBorders, NS.w, name)) ?? inherited[name] ?? NO_BORDER;
+  return { borderTop: side('top'), borderBottom: side('bottom'), borderLeft: side('left'), borderRight: side('right') };
+}
+
 const BORDER_DASH: Record<string, number> = { dotted: 2, dashed: 3, dashSmallGap: 3, dotDash: 3, dotDotDash: 3 };
 
 export function cellBorder(el: Element | null): DocTableCellBorder | undefined {
@@ -1056,42 +1193,8 @@ export function cellBorder(el: Element | null): DocTableCellBorder | undefined {
     color: { rgb: hexColor(attr(el, NS.w, 'color')) ?? '#000000' },
     width: { v: eighthsToPx(num(attr(el, NS.w, 'sz')) ?? 4) },
     dashStyle: BORDER_DASH[val] ?? 1,
+    ...(['single', 'dotted', 'dashed'].includes(val) ? {} : { docxVal: val }),
   };
-}
-
-const H_RELATIVE: Record<string, number> = {
-  page: 0,
-  column: 1,
-  character: 2,
-  margin: 3,
-  insideMargin: 4,
-  outsideMargin: 5,
-  leftMargin: 6,
-  rightMargin: 7,
-};
-const V_RELATIVE: Record<string, number> = {
-  page: 0,
-  paragraph: 1,
-  line: 2,
-  margin: 3,
-  topMargin: 4,
-  bottomMargin: 5,
-  insideMargin: 6,
-  outsideMargin: 7,
-};
-const H_ALIGN: Record<string, number> = { center: 0, inside: 1, left: 2, outside: 3, right: 4 };
-const V_ALIGN: Record<string, number> = { bottom: 0, center: 1, inside: 2, outside: 3, top: 4 };
-
-function objectPosition(
-  el: Element | null,
-  relatives: Record<string, number>,
-  aligns: Record<string, number>,
-): { relativeFrom: number; posOffset?: number; align?: number } {
-  const relativeFrom = relatives[el?.getAttribute('relativeFrom') ?? ''] ?? 1;
-  const offset = child(el, NS.wp, 'posOffset');
-  const align = child(el, NS.wp, 'align');
-  if (align?.textContent && aligns[align.textContent] !== undefined) return { relativeFrom, align: aligns[align.textContent] };
-  return { relativeFrom, posOffset: emuToPx(num(offset?.textContent) ?? 0) };
 }
 
 /** Whether an mc:AlternateContent holds a picture we read (anything else stays raw). */
@@ -1110,14 +1213,3 @@ function drawingKind(drawing: Element): string {
   if (uri.includes('picture')) return 'linked picture';
   return 'drawing';
 }
-
-function anchorLayout(anchor: Element): number {
-  if (child(anchor, NS.wp, 'wrapNone')) return LAYOUT.none;
-  if (child(anchor, NS.wp, 'wrapSquare')) return LAYOUT.square;
-  if (child(anchor, NS.wp, 'wrapTight')) return LAYOUT.tight;
-  if (child(anchor, NS.wp, 'wrapThrough')) return LAYOUT.through;
-  if (child(anchor, NS.wp, 'wrapTopAndBottom')) return LAYOUT.topAndBottom;
-  return LAYOUT.square;
-}
-
-export { H_RELATIVE, V_RELATIVE, H_ALIGN, V_ALIGN };

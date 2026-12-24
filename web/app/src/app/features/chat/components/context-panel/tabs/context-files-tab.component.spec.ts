@@ -105,6 +105,32 @@ describe('ContextFilesTabComponent', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('[role="alert"]')).not.toBeNull();
   });
 
+  it("does not list the last thread's files while the next thread loads, but keeps them on a reload", async () => {
+    const el = await render('c-1');
+    const next = new Subject<ChatContextFilesResponse>();
+    list.mockReturnValue(next);
+    panel.refreshFiles();
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.files-tab__row').length).toBe(3);
+
+    await render('c-2');
+    expect(el.querySelectorAll('.files-tab__row').length).toBe(0);
+    expect(el.textContent).toContain('Loading files');
+  });
+
+  it('puts an upload on the thread it was made for, even after switching threads', async () => {
+    const uploaded = new Subject<FileAttachment>();
+    upload.mockReturnValue(uploaded);
+    const el = await render('c-1');
+    const input = el.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'notes.txt', { type: 'text/plain' })], configurable: true });
+    input.dispatchEvent(new Event('change'));
+    await render('c-2');
+    uploaded.next(file('f-up', 'notes.txt'));
+
+    expect(panel.consumeComposerAttachments()).toEqual([{ chatId: 'c-1', attachment: file('f-up', 'notes.txt') }]);
+  });
+
   it('uploads a picked file and hands it to the composer; refuses unsupported types', async () => {
     const el = await render();
     const input = el.querySelector('input[type="file"]') as HTMLInputElement;

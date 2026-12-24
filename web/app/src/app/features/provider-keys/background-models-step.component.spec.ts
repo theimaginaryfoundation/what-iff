@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, NEVER, of, throwError } from 'rxjs';
 
 import { Model } from '../../core/models/model.model';
 import { UtilityModels } from '../../core/models/utility-model.model';
@@ -76,6 +76,32 @@ describe('BackgroundModelsStepComponent', () => {
     }
     expect(Array.from(select('memory').options).map(o => o.textContent?.trim())).toEqual(['GPT-5.6 Luna', 'GPT-5.4 mini', 'Off']);
     expect(el().textContent).toContain('Background work can use a smaller, cheaper model.');
+  });
+
+  it('saves nothing, and shows no rows, while the models are loading', async () => {
+    const models$ = new BehaviorSubject<Model[]>([]);
+    fixture.destroy();
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [HostComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: UtilityModelsService, useValue: service },
+        { provide: ModelService, useValue: { models$, getModels: () => NEVER } },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(HostComponent);
+    fixture.detectChanges();
+    expect(select('memory')).toBeNull();
+    expect(el().textContent).toContain('Loading your models');
+    await step().save();
+    expect(service.switchOff).not.toHaveBeenCalled();
+
+    models$.next(MODELS);
+    fixture.detectChanges();
+    expect(select('memory').value).toBe('luna');
+    await step().save();
+    expect(service.choose).toHaveBeenCalled();
   });
 
   it('shows only the roles still to choose', async () => {

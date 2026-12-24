@@ -52,6 +52,22 @@ describe('DeleteAccountSectionComponent', () => {
     fixture.detectChanges();
   });
 
+  it('offers another try, and a way out, when the status cannot be read', async () => {
+    service.status.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await click('delete-account-start');
+    expect(el().textContent).not.toContain('Loading…');
+    expect(q('delete-account-error')?.textContent).toContain('Could not load');
+
+    await click('delete-account-close');
+    expect(q('delete-account-start')).not.toBeNull();
+
+    await click('delete-account-start');
+    service.status.mockReturnValue(of(base));
+    await click('delete-account-retry');
+    expect(q('delete-account-send-code')).not.toBeNull();
+    expect(q('delete-account-error')).toBeNull();
+  });
+
   it('explains, emails a code, and schedules the deletion with it', async () => {
     const scheduled = vi.fn();
     fixture.componentInstance.scheduled.subscribe(scheduled);

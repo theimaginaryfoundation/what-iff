@@ -128,10 +128,17 @@ export interface PatchChatRequest {
 
 export interface ChatContext {
   chat_id: string;
+  /** Whose scratchpad `active_scratchpad` is; absent when the chat has no personality. */
+  personality_id?: string;
+  /** `sandbox` when it is the sandboxed thread's own scratchpad. */
+  context_scope?: ContextScope;
   active_scratchpad: string;
   summary: string;
 }
 
 export interface PatchChatContextRequest {
+  /** The `personality_id` and `context_scope` the text was read with: the save is refused if the chat uses another scratchpad. */
+  personality_id?: string;
+  context_scope?: ContextScope;
   active_scratchpad: string;
 }

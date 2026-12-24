@@ -83,6 +83,7 @@ func TestAccountRoutesAnswerStoreErrors(t *testing.T) {
 		{"login", (*Handler).Login, login, unexpected, http.StatusInternalServerError, "Error during login"},
 		{"login", (*Handler).Login, "{", nil, http.StatusBadRequest, "Invalid request payload"},
 
+		// The web app signs out when a refresh is rejected and keeps the session on a server error.
 		{"refresh", (*Handler).RefreshToken, refresh, nil, http.StatusOK, ""},
 		{"refresh", (*Handler).RefreshToken, refresh, datastore.ErrInvalidCredentials, http.StatusUnauthorized, "Invalid refresh token"},
 		{"refresh", (*Handler).RefreshToken, refresh, datastore.ErrUserNotFound, http.StatusUnauthorized, "Invalid refresh token"},

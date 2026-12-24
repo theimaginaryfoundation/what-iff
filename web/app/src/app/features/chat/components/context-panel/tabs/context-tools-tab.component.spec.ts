@@ -265,6 +265,88 @@ describe('ContextToolsTabComponent', () => {
       const second = chatService.patchChat.mock.calls[1][1] as { disabled_tools: string[] };
       expect([...second.disabled_tools].sort()).toEqual(['update_scratchpad', 'web_search']);
     });
+
+    it('hands the saved chat to the session, and clears the error of an earlier save', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      chatService.patchChat.mockReturnValueOnce(throwError(() => new Error('offline')));
+      await fixture.componentInstance.toggleTool('web_search', false);
+      expect(fixture.componentInstance.error()).toBe('offline');
+
+      TestBed.inject(ContextPanelService).setActiveChat(fixture.componentInstance.chat());
+      await fixture.componentInstance.toggleTool('web_search', false);
+      expect(TestBed.inject(ContextPanelService).threadUpdate()?.disabled_tools).toEqual(['web_search']);
+      expect(fixture.componentInstance.error()).toBeNull();
+    });
+
+    it('keeps another setting of the thread that changed while the tools were saving', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      const context = TestBed.inject(ContextPanelService);
+      const answer = new Subject<unknown>();
+      chatService.patchChat.mockReturnValueOnce(answer);
+      const chat = fixture.componentInstance.chat()!;
+      context.setActiveChat({ ...chat, context_depth: null });
+      const saved = fixture.componentInstance.toggleTool('web_search', false);
+      await new Promise(resolve => setTimeout(resolve));
+      context.setActiveChat({ ...chat, context_depth: 'extended' });
+      answer.next({ ...chat, context_depth: null, disabled_tools: ['web_search'] });
+      answer.complete();
+      await saved;
+
+      expect(context.threadUpdate()).toMatchObject({ context_depth: 'extended', disabled_tools: ['web_search'] });
+    });
+
+    it('hands over a save that finishes after the tab closed, unless another thread is open', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      const context = TestBed.inject(ContextPanelService);
+      const answers = [new Subject<unknown>(), new Subject<unknown>()];
+      chatService.patchChat.mockReturnValueOnce(answers[0]).mockReturnValueOnce(answers[1]);
+      const chat = fixture.componentInstance.chat()!;
+      context.setActiveChat(chat);
+      const first = fixture.componentInstance.toggleTool('web_search', false);
+      await new Promise(resolve => setTimeout(resolve));
+      const second = fixture.componentInstance.toggleTool('update_scratchpad', false);
+      fixture.destroy();
+      answers[0].next({ ...chat, disabled_tools: ['web_search'] });
+      answers[0].complete();
+      await first;
+      expect(context.threadUpdate()?.disabled_tools).toEqual(['web_search']);
+
+      context.setActiveChat({ ...chat, id: 'chat-2' });
+      await new Promise(resolve => setTimeout(resolve));
+      answers[1].next({ ...chat, disabled_tools: ['web_search', 'update_scratchpad'] });
+      answers[1].complete();
+      await second;
+      expect(context.activeChat()?.id).toBe('chat-2');
+      expect(context.threadUpdate()?.disabled_tools).toEqual(['web_search']);
+    });
+
+    it('still sends a change that was waiting when the person moved to another thread', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      const first = new Subject<unknown>();
+      chatService.patchChat.mockReturnValueOnce(first);
+      const saved = fixture.componentInstance.toggleTool('update_scratchpad', false);
+      await new Promise(resolve => setTimeout(resolve));
+      const waiting = fixture.componentInstance.toggleTool('web_search', false);
+
+      fixture.componentRef.setInput('chat', {
+        id: 'chat-2',
+        user_id: 'u',
+        name: 'Other',
+        disabled_tools: [],
+        created_at: '',
+        updated_at: '',
+      });
+      fixture.detectChanges();
+      first.next({ id: 'chat-1', disabled_tools: ['update_scratchpad'] });
+      first.complete();
+      await saved;
+      await waiting;
+
+      expect(chatService.patchChat).toHaveBeenCalledTimes(2);
+      expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { disabled_tools: ['update_scratchpad', 'web_search'] });
+      expect(fixture.componentInstance.isToolEnabled('web_search')).toBe(true);
+      expect(TestBed.inject(ContextPanelService).threadUpdate()).toBeNull();
+    });
   });
 
   it('asks for the tools of the thread it shows', () => {

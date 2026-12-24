@@ -129,6 +129,24 @@ describe('ExpressionCandidatesCardComponent', () => {
     expect(host.querySelector('[data-testid="expression-candidates-save"]')).toBeNull();
   });
 
+  it('keeps choices made while it was still checking the images', async () => {
+    const checks = new Map(KEYS.map((_, i) => [img(i), new Subject<unknown>()]));
+    gallery.getFileInfo.mockImplementation((id: string) => checks.get(id)!);
+    await setup(readyOutput());
+    component.choose(img(0), 'keep');
+    component.choose(img(1), 'discard');
+    checks.forEach((check, id) => {
+      if (id === img(1)) check.error({ status: 404 });
+      else check.next({ id });
+      check.complete();
+    });
+
+    const stateOf = (i: number) => component.candidates().find(c => c.imageId === img(i))?.state;
+    expect(stateOf(0)).toBe('keep');
+    expect(stateOf(1)).toBe('gone');
+    expect(stateOf(2)).toBe('undecided');
+  });
+
   it('saves keepers through the expression upsert and deletes discards', async () => {
     await setup(readyOutput());
     component.choose(img(0), 'keep');

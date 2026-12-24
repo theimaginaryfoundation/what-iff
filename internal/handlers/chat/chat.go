@@ -87,8 +87,21 @@ type markChatReadResponse struct {
 	UpdatedCount int `json:"updated_count"`
 }
 
+// patchChatContextRequest carries the new scratchpad text and, optionally, the personality and scope
+// of the scratchpad it was edited from (as GET answered them).
 type patchChatContextRequest struct {
-	ActiveScratchpad *string `json:"active_scratchpad"`
+	ActiveScratchpad *string              `json:"active_scratchpad"`
+	PersonalityID    *uuid.UUID           `json:"personality_id"`
+	ContextScope     *models.ContextScope `json:"context_scope"`
+}
+
+// editsScratchpadOf reports whether the text was edited from the scratchpad chat uses. A request
+// that does not say where its text came from is taken at its word.
+func (r patchChatContextRequest) editsScratchpadOf(chat *models.Chat) bool {
+	if r.PersonalityID != nil && *r.PersonalityID != chat.PersonalityID {
+		return false
+	}
+	return r.ContextScope == nil || r.ContextScope.OrDefault() == chat.ContextScope.OrDefault()
 }
 
 // CreateChat creates a new chat session
@@ -424,7 +437,8 @@ func (h *Handler) GetChatContext(w http.ResponseWriter, r *http.Request) {
 }
 
 // PatchChatContext updates the active scratchpad for the chat's active personality.
-// v1 semantics are last-write-wins.
+// v1 semantics are last-write-wins, except that text edited from a scratchpad the chat no longer
+// uses is refused with 409.
 func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -469,6 +483,10 @@ func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 	}
 	if chat.PersonalityID == uuid.Nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat personality not found", datastore.ErrPersonalityNotFound)
+		return
+	}
+	if !req.editsScratchpadOf(chat) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "This thread uses a different scratchpad than the one you edited; reload its context", nil)
 		return
 	}
 

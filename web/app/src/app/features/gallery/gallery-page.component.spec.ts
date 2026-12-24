@@ -60,7 +60,7 @@ describe('GalleryPageComponent refreshing', () => {
         { provide: FileAttachmentService, useValue: {} },
         { provide: ConfirmationService, useValue: {} },
         { provide: ImageGalleryService, useValue: { getImageUrl: () => '' } },
-        { provide: PersonalityService, useValue: { listPersonalities: () => of({ results: [] }), listExpressions: () => of([]) } },
+        { provide: PersonalityService, useValue: { listAllPersonalities: () => of([]), listExpressions: () => of([]) } },
         { provide: ActivatedRoute, useValue: { queryParamMap: of(convertToParamMap({})) } },
         { provide: Router, useValue: {} },
         { provide: PersonalityMediaJobService, useValue: { activeJob$: activeJob, refreshActiveJob: () => of(activeJob.value) } },
@@ -121,25 +121,27 @@ describe('GalleryPageComponent refreshing', () => {
 describe('GalleryPageComponent file viewer', () => {
   const doc = (id: string, created_at: string) =>
     ({ id, user_id: 'u', name: `${id}.md`, file_type: 'text/markdown', created_at }) as FileAttachment;
-  const picture = {
-    id: 'pic',
-    user_id: 'u',
-    name: 'pic.png',
-    file_type: 'image/png',
-    created_at: '2026-02-15T00:00:00Z',
-  } as FileAttachment;
+  const image = (id: string, created_at: string) =>
+    ({ id, user_id: 'u', name: `${id}.png`, file_type: 'image/png', created_at }) as FileAttachment;
+  const picture = image('pic', '2026-02-15T00:00:00Z');
   const rows = [doc('a', '2026-03-01T00:00:00Z'), picture, doc('b', '2026-02-01T00:00:00Z'), doc('c', '2026-01-01T00:00:00Z')];
 
   let params: BehaviorSubject<ParamMap>;
   let navigate: ReturnType<typeof vi.fn>;
   let getFileInfo: ReturnType<typeof vi.fn>;
   type Move = { ids: ReadonlySet<string>; folder: string } | null;
-  let view: Record<string, unknown> & { openDetail: ReturnType<typeof vi.fn>; lastMove: WritableSignal<Move> };
+  let view: Record<string, unknown> & {
+    openDetail: ReturnType<typeof vi.fn>;
+    lastMove: WritableSignal<Move>;
+    filteredImages: WritableSignal<FileAttachment[]>;
+  };
+  let selectedImageId: WritableSignal<string | null>;
   let component: GalleryPageComponent;
 
   beforeEach(() => {
     params = new BehaviorSubject(convertToParamMap({}));
     navigate = vi.fn().mockResolvedValue(true);
+    selectedImageId = signal<string | null>(null);
     getFileInfo = vi.fn((id: string) => of({ ...rows.find(row => row.id === id)!, chat_id: 'chat-1' }));
     view = {
       importRequestTick: signal(0),
@@ -150,7 +152,9 @@ describe('GalleryPageComponent file viewer', () => {
       loadInitial: vi.fn(),
       loadFolders: vi.fn(),
       refresh: vi.fn(),
-      openDetail: vi.fn(),
+      selectedImageId,
+      openDetail: vi.fn((id: string) => selectedImageId.set(id)),
+      closeDetail: vi.fn(() => selectedImageId.set(null)),
       disableGlobalAssociations: vi.fn(),
       setSelectedPersonalityIds: vi.fn(),
     };
@@ -165,7 +169,7 @@ describe('GalleryPageComponent file viewer', () => {
         { provide: FileAttachmentService, useValue: {} },
         { provide: ConfirmationService, useValue: {} },
         { provide: ImageGalleryService, useValue: { getImageUrl: () => '', getFileInfo } },
-        { provide: PersonalityService, useValue: { listPersonalities: () => of({ results: [] }), listExpressions: () => of([]) } },
+        { provide: PersonalityService, useValue: { listAllPersonalities: () => of([]), listExpressions: () => of([]) } },
         { provide: ActivatedRoute, useValue: { queryParamMap: params } },
         { provide: Router, useValue: { navigate } },
         { provide: PersonalityMediaJobService, useValue: { activeJob$: new BehaviorSubject(null), refreshActiveJob: () => of(null) } },
@@ -228,6 +232,49 @@ describe('GalleryPageComponent file viewer', () => {
     expect(component.hasNextFile()).toBe(false);
   });
 
+  describe('the image popup', () => {
+    beforeEach(() => {
+      view.filteredImages.set([
+        doc('doc', '2026-02-15T00:00:00Z'),
+        image('newest', '2026-03-01T00:00:00Z'),
+        image('middle', '2026-02-01T00:00:00Z'),
+        image('oldest', '2026-01-01T00:00:00Z'),
+      ]);
+    });
+
+    it('steps through the images in grid order, skipping other files', () => {
+      component.setSort('created'); // oldest first
+      params.next(convertToParamMap({ image: 'oldest' }));
+      expect(component.hasPrev()).toBe(false);
+      component.stepImage(1);
+      expect(selectedImageId()).toBe('middle');
+      component.stepImage(1);
+      expect(selectedImageId()).toBe('newest');
+      expect(component.hasNext()).toBe(false);
+      component.stepImage(1);
+      expect(selectedImageId()).toBe('newest');
+    });
+
+    it('closes when the parameter goes, as Back does', () => {
+      params.next(convertToParamMap({ image: 'middle' }));
+      params.next(convertToParamMap({}));
+      expect(selectedImageId()).toBeNull();
+    });
+  });
+
+  it('keeps the filter and mode chosen on the page when only the file changes', () => {
+    params.next(convertToParamMap({ personality_id: 'p-1', mode: 'expressions' }));
+    expect(view['setSelectedPersonalityIds']).toHaveBeenCalledTimes(1);
+    component.setMode('gallery');
+
+    params.next(convertToParamMap({ personality_id: 'p-1', mode: 'expressions', file: 'a' }));
+    expect(view['setSelectedPersonalityIds']).toHaveBeenCalledTimes(1);
+    expect(component.mode()).toBe('gallery');
+
+    params.next(convertToParamMap({ personality_id: 'p-2' }));
+    expect(view['setSelectedPersonalityIds']).toHaveBeenLastCalledWith(['p-2']);
+  });
+
   it('closes by dropping the parameter', () => {
     params.next(convertToParamMap({ file: 'a' }));
     component.closeFile();
@@ -275,7 +322,7 @@ describe('GalleryPageComponent layout toggle', () => {
             listFolders: () => of([]),
           },
         },
-        { provide: PersonalityService, useValue: { listPersonalities: () => of({ results: [] }), listExpressions: () => of([]) } },
+        { provide: PersonalityService, useValue: { listAllPersonalities: () => of([]), listExpressions: () => of([]) } },
         { provide: ActivatedRoute, useValue: { queryParamMap: of(convertToParamMap({})) } },
         { provide: PersonalityMediaJobService, useValue: { activeJob$: new BehaviorSubject(null), refreshActiveJob: () => of(null) } },
       ],

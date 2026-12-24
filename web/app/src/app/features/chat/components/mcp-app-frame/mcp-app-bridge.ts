@@ -1,6 +1,8 @@
+import { apiErrorMessage } from '../../../../core/utils/api-error.helpers';
+
 /**
  * The host side of the MCP Apps postMessage protocol (SEP-1865, spec 2026-01-26; ADR 0x042): JSON-RPC
- * between a view in a sandboxed frame and the chat. Kept free of Angular and the DOM so it can be
+ * between a view in a sandboxed frame and the chat. Kept free of components and the DOM so it can be
  * tested on its own; McpAppFrameComponent wires it to the frame.
  *
  * Supported: ui/initialize, ui/notifications/initialized (then tool-input and tool-result are
@@ -102,7 +104,7 @@ export class McpAppBridge {
       if (isRequest) this.deps.post({ jsonrpc: '2.0', id: raw.id, result: result ?? {} });
     } catch (err) {
       if (!isRequest) return;
-      const error = err instanceof RpcFailure ? err : new RpcFailure(-32000, errorText(err));
+      const error = err instanceof RpcFailure ? err : new RpcFailure(-32000, apiErrorMessage(err, 'The tool call failed'));
       this.deps.post({ jsonrpc: '2.0', id: raw.id, error: { code: error.code, message: error.message } });
     }
   }
@@ -270,12 +272,4 @@ function messageText(content: unknown): string {
     .filter(Boolean)
     .join('\n')
     .trim();
-}
-
-function errorText(err: unknown): string {
-  if (err && typeof err === 'object') {
-    const e = err as { error?: { error?: string; message?: string }; message?: string };
-    return e.error?.error || e.error?.message || e.message || 'The tool call failed';
-  }
-  return 'The tool call failed';
 }

@@ -7,6 +7,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { Memory } from '../models/memory.model';
 import { MemoryService } from './memory.service';
 import { MemoryViewService } from './memory-view.service';
+import { DEFAULT_MEMORY_VIEW_FILTERS, GLOBAL_PERSONALITY_FILTER } from '../../features/memory/helpers/memory-filter.helpers';
 
 describe('MemoryViewService', () => {
   let service: MemoryViewService;
@@ -165,6 +166,31 @@ describe('MemoryViewService', () => {
     service.setSelectedPersonalityIds(['p-1', 'p-2']);
     const filters = vi.mocked(memoryApi.getMemories).mock.lastCall?.[2];
     expect(filters?.pinned_personality_ids).toEqual(['p-1', 'p-2']);
+  });
+
+  it('asks for the personality a link names', () => {
+    service.applyFilters({ ...DEFAULT_MEMORY_VIEW_FILTERS, personalityId: 'p-1' });
+    expect(vi.mocked(memoryApi.getMemories).mock.lastCall?.[2]?.pinned_personality_ids).toEqual(['p-1']);
+    expect(service.associationFilterMode()).toBe('personality');
+    expect(service.selectedPersonalityIds()).toEqual(['p-1']);
+
+    service.applyFilters({ ...DEFAULT_MEMORY_VIEW_FILTERS, personalityId: GLOBAL_PERSONALITY_FILTER });
+    expect(vi.mocked(memoryApi.getMemories).mock.lastCall?.[2]?.global_only).toBe(true);
+    expect(service.associationFilterMode()).toBe('global');
+  });
+
+  it('drops the personality filter on clear', () => {
+    service.setSelectedPersonalityIds(['p-1']);
+    service.clearFilters();
+    const filters = vi.mocked(memoryApi.getMemories).mock.lastCall?.[2];
+    expect(filters?.pinned_personality_ids).toBeUndefined();
+    expect(service.associationFilterMode()).toBe('all');
+  });
+
+  it('keeps the personality filter when another filter changes', () => {
+    service.setSelectedPersonalityIds(['p-1', 'p-2']);
+    service.setFilters({ sort: 'updated_desc' });
+    expect(vi.mocked(memoryApi.getMemories).mock.lastCall?.[2]?.pinned_personality_ids).toEqual(['p-1', 'p-2']);
   });
 
   it('deleteSelected short-circuits without calling the API when nothing is selected', () => {
