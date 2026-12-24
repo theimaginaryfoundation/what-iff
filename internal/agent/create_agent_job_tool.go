@@ -118,6 +118,15 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		})
 	}
 
+	var scope *turnSkills // the turn's skills, so one can be named by its slug
+	if c := turnChatContextFrom(ctx); c != nil {
+		scope = c.skills
+	}
+	jobSkills, err := a.skillsByRef(ctx, chat.UserID, scope, toolArgs.SkillIDs)
+	if err != nil {
+		return marshalAgentJobToolResult(createAgentJobToolResult{Success: false, Error: err.Error()})
+	}
+
 	tz := "UTC"
 	if clientTZ, ok := middleware.GetClientTimezoneFromContext(ctx); ok {
 		if s := strings.TrimSpace(clientTZ); s != "" {
@@ -194,16 +203,24 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		})
 	}
 
-	// Attach any requested skills to the newly created job so they are loaded at run time.
-	skillUUIDs := parseSkillIDs(toolArgs.SkillIDs)
-	for _, skillID := range skillUUIDs {
-		if attachErr := a.ds.AddAgentJobRitual(ctx, chat.UserID, created.ID, skillID); attachErr != nil {
+	// Attach the skills to the new job so they are loaded at run time. The job exists by now, so a
+	// failure is reported in the result's note rather than as a failed call.
+	var notes, unattached []string
+	for _, skill := range jobSkills {
+		if attachErr := a.ds.AddAgentJobRitual(ctx, chat.UserID, created.ID, skill.ID); attachErr != nil {
 			a.logger.Warn("failed to attach skill to agent job",
 				zap.String("job_id", created.ID.String()),
-				zap.String("skill_id", skillID.String()),
+				zap.String("skill_id", skill.ID.String()),
 				zap.Error(attachErr),
 			)
+			unattached = append(unattached, skillSlug(skill))
 		}
+	}
+	if len(unattached) > 0 {
+		notes = append(notes, "The job was created without these skills, which could not be attached: "+strings.Join(unattached, ", ")+". Set them with update_agent_job (skill_ids).")
+	}
+	if note := missingParamsNote(created.MissingParameters); note != "" {
+		notes = append(notes, note)
 	}
 
 	result := createAgentJobToolResult{
@@ -222,7 +239,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		RepeatMaxRuns:         created.RepeatMaxRuns,
 
 		MissingParameters: created.MissingParameters,
-		Note:              missingParamsNote(created.MissingParameters),
+		Note:              strings.Join(notes, " "),
 	}
 	if created.ChatID != nil {
 		result.ThreadID = created.ChatID.String()

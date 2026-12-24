@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,6 +97,66 @@ func (s *turnSkills) recomputeActive(preloaded []*models.Ritual) {
 	}
 	sortRitualsBySlug(out)
 	s.active = out
+}
+
+// errSkillsUnreadable is a tool call whose skills could not be read. The cause is logged.
+var errSkillsUnreadable = errors.New("the skills could not be read; try again")
+
+// skillsByRef resolves the skill_ids of a tool call, in order and without repeats. Each is a
+// skill's id or, for a skill in s (the turn's skills, may be nil), its slug, which is what the
+// skills index calls it. A reference that names no skill fails the call: carrying on without the
+// skill would look to the model like carrying on with it. The errors are worded for the model.
+func (a *Agent) skillsByRef(ctx context.Context, userID uuid.UUID, s *turnSkills, refs []string) ([]*models.Ritual, error) {
+	type skillRef struct {
+		raw string
+		id  uuid.UUID
+	}
+	var wanted []skillRef
+	var ids []uuid.UUID
+	for _, raw := range refs {
+		ref := skillRef{raw: strings.TrimSpace(raw)}
+		if ref.raw == "" {
+			continue
+		}
+		if id, err := uuid.Parse(ref.raw); err == nil {
+			ref.id = id
+		} else if s != nil {
+			if r, ok := s.bySlug[strings.ToLower(ref.raw)]; ok {
+				ref.id = r.ID
+			}
+		}
+		if ref.id != uuid.Nil {
+			ids = append(ids, ref.id)
+		}
+		wanted = append(wanted, ref)
+	}
+	byID := map[uuid.UUID]*models.Ritual{}
+	if len(ids) > 0 {
+		found, err := a.ds.GetRitualsByIDs(ctx, userID, ids)
+		if err != nil {
+			a.logger.Error("skills: failed to read the skills a tool call named", zap.Error(err))
+			return nil, errSkillsUnreadable
+		}
+		for _, r := range found {
+			byID[r.ID] = r
+		}
+	}
+	var out []*models.Ritual
+	var unknown []string
+	seen := map[uuid.UUID]bool{}
+	for _, ref := range wanted {
+		switch r := byID[ref.id]; {
+		case r == nil:
+			unknown = append(unknown, strconv.Quote(ref.raw))
+		case !seen[r.ID]:
+			seen[r.ID] = true
+			out = append(out, r)
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("skill_ids names no skill of the user's: %s; use %s (kind=\"skills\") for the ids", strings.Join(unknown, ", "), agenttools.ListToolSpec.Name)
+	}
+	return out, nil
 }
 
 func sortRitualsBySlug(rs []*models.Ritual) {

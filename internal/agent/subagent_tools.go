@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -191,20 +193,19 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	scratchpad = subagentScratchpad(chatCtx.chat, scratchpad)
 
 	// Enrich message with any requested ritual content and collect ritual IDs for MCP loading.
-	ritualUUIDs := parseSkillIDs(toolArgs.RitualIDs)
-	if len(ritualUUIDs) > 0 {
-		rituals, fetchErr := a.ds.GetRitualsByIDs(ctx, chatCtx.chat.UserID, ritualUUIDs)
-		if fetchErr != nil {
-			rituals = nil
-		}
-		rituals = subagentInvocableSkills(chatCtx, rituals)
-		ritualUUIDs = ritualUUIDs[:0]
-		for _, r := range rituals {
-			ritualUUIDs = append(ritualUUIDs, r.ID)
-		}
-		if len(rituals) > 0 {
-			message += FormatRituals(rituals)
-		}
+	rituals, err := a.subagentSkills(ctx, chatCtx, toolArgs.RitualIDs)
+	if err != nil {
+		return marshalSubagentToolResult(runSubagentToolResult{
+			Success: false,
+			Error:   err.Error(),
+		})
+	}
+	var ritualUUIDs []uuid.UUID
+	for _, r := range rituals {
+		ritualUUIDs = append(ritualUUIDs, r.ID)
+	}
+	if len(rituals) > 0 {
+		message += FormatRituals(rituals)
 	}
 
 	subModelTier := ""
@@ -588,18 +589,6 @@ func (a *Agent) runSubagentChatCompletions(ctx context.Context, userID uuid.UUID
 	return finishedSubagent(adapter, final)
 }
 
-// parseSkillIDs converts a slice of raw skill-ID strings (UUIDs) into []uuid.UUID,
-// silently dropping any entries that are blank or fail to parse.
-func parseSkillIDs(raw []string) []uuid.UUID {
-	out := make([]uuid.UUID, 0, len(raw))
-	for _, s := range raw {
-		if id, err := uuid.Parse(strings.TrimSpace(s)); err == nil {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
 func optionalUUIDString(id uuid.UUID) string {
 	if id == uuid.Nil {
 		return ""
@@ -627,6 +616,26 @@ func marshalSubagentToolResult(result any) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// subagentSkills are the skills a run_subagent call named (skillsByRef). One the model may not
+// start fails the call, naming it.
+func (a *Agent) subagentSkills(ctx context.Context, chatCtx *chatContext, refs []string) ([]*models.Ritual, error) {
+	named, err := a.skillsByRef(ctx, chatCtx.chat.UserID, chatCtx.skills, refs)
+	if err != nil {
+		return nil, err
+	}
+	usable := subagentInvocableSkills(chatCtx, named)
+	if len(usable) == len(named) {
+		return usable, nil
+	}
+	var refused []string
+	for _, r := range named {
+		if !slices.Contains(usable, r) {
+			refused = append(refused, strconv.Quote(skillSlug(r)))
+		}
+	}
+	return nil, fmt.Errorf("only the user can start these skills: %s; ask them to, or leave the skills out", strings.Join(refused, ", "))
 }
 
 // subagentInvocableSkills keeps the skills the model may hand to a sub-agent: those it could load
