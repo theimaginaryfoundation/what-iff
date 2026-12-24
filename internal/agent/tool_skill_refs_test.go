@@ -117,6 +117,37 @@ func TestRunSubagentTool_SaysWhyAModelWasNotResolved(t *testing.T) {
 	}
 }
 
+// change_mode says why its model was not taken, and leaves the mode alone.
+func TestChangeMoodTool_SaysWhyAModelWasNotResolved(t *testing.T) {
+	a, chatCtx, _, _, _ := newSkillRefsFixture(t)
+	ctx := context.Background()
+	for _, m := range []models.CreateModelRequest{
+		{Name: "gpt-9-large", Provider: "openai"},
+		{Name: "gpt-9-small", Provider: "openai"},
+	} {
+		m.DisplayName = m.Name
+		_, err := a.ds.AdminCreateModel(ctx, m)
+		require.NoError(t, err)
+	}
+	mood, err := a.ds.CreateMood(ctx, chatCtx.userID, models.CreateMoodRequest{Name: "Focus", PromptSnippet: "Be brief."})
+	require.NoError(t, err)
+
+	for ref, want := range map[string]string{
+		"gpt-9": "ambiguous (2 prefix matches)",
+		"nope":  `model "nope" not found`,
+	} {
+		raw, err := json.Marshal(changeMoodArgs{ModeID: mood.ID.String(), ModelOverride: ref})
+		require.NoError(t, err)
+		out, err := a.changeMoodTool(ctx, chatCtx, raw)
+		require.NoError(t, err)
+		var res changeMoodResult
+		require.NoError(t, json.Unmarshal([]byte(out), &res))
+		require.False(t, res.Success, ref)
+		require.Contains(t, res.Error, want)
+		require.Nil(t, chatCtx.activeMood, "the mode did not change")
+	}
+}
+
 // The skills index in the prompt names skills by slug, so a slug works as well as an id.
 func TestRunSubagentTool_TakesASkillBySlug(t *testing.T) {
 	a, chatCtx, open, _, bodies := newSkillRefsFixture(t)
