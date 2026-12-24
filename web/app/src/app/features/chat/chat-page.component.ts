@@ -70,6 +70,7 @@ import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSe
 import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
 import { ExpressionRunsService } from '../../core/services/expression-runs.service';
 import { ExpressionRunsTracker } from './expression-runs-tracker';
+import { PerChatList } from './helpers/per-chat-list';
 import { contextTurns } from './helpers/context-history.helpers';
 import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
 import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
@@ -367,7 +368,9 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly threadNameDraft = signal('');
   readonly threadSummary = signal('');
   readonly summaryModalOpen = signal(false);
-  readonly pendingAttachments = signal<PendingFileAttachment[]>([]);
+  private readonly attachmentsByChat = new PerChatList<PendingFileAttachment>();
+  /** Files on the message being written in the open thread. */
+  readonly pendingAttachments = computed(() => this.attachmentsByChat.for(this.session.thread()?.id));
   private readonly pendingGalleryImageId = signal<string | null>(null);
   private readonly pendingWelcomeChatId = signal<string | null>(null);
   private galleryAttachInFlight = false;
@@ -375,7 +378,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   /** Prevents the gallery-attach effect from starting duplicate reference calls. */
   private galleryAttachScheduled = false;
   /** Rituals (skills) to attach to the next outgoing user message. */
-  readonly pendingRituals = signal<Ritual[]>([]);
+  readonly pendingRituals = computed(() => this.ritualsByChat.for(this.session.thread()?.id));
+  private readonly ritualsByChat = new PerChatList<Ritual>();
   readonly hotkeyRituals = signal<Ritual[]>([]);
   private clearCopyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Coalesces the focus/visibility/online refresh triggers, which often fire together. */
@@ -406,7 +410,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly adoptContextPanelAttachment = effect(() => {
     if (this.contextPanel.composerAttachments().length === 0) return;
     untracked(() => {
-      for (const attachment of this.contextPanel.consumeComposerAttachments()) this.onGalleryAttachment(attachment);
+      for (const { chatId, attachment } of this.contextPanel.consumeComposerAttachments()) this.addAttachment(chatId, attachment);
     });
   });
   private readonly publishPendingAttachments = effect(() => {
@@ -575,7 +579,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       .pipe(take(1))
       .subscribe({
         next: attachment => {
-          this.onGalleryAttachment(attachment);
+          this.addAttachment(thread.id, attachment);
           this.pendingGalleryImageId.set(null);
           this.galleryAttachInFlight = false;
           this.galleryAttachScheduled = false;
@@ -853,6 +857,7 @@ ${text}`
     if (this.sendGate.blocked()) {
       return;
     }
+    const chatId = this.session.thread()?.id;
     const attachments = this.pendingAttachments();
     if (attachments.some(attachment => attachment.isUploading)) {
       this.session.draft.set(text);
@@ -867,14 +872,14 @@ ${text}`
       this.sendGate.handleSendError(sendResult.error);
       return;
     }
-    if (!isChatSendSucceeded(sendResult)) {
+    if (!chatId || !isChatSendSucceeded(sendResult)) {
       return;
     }
     this.sendGate.sendSucceeded();
     this.contextPanel.refreshFiles();
     // Only drop what went out: files attached while the POST was in flight belong to the next message.
-    this.pendingAttachments.update(current => current.filter(attachment => !attachments.includes(attachment)));
-    this.pendingRituals.set([]);
+    this.attachmentsByChat.update(chatId, current => current.filter(attachment => !attachments.includes(attachment)));
+    this.ritualsByChat.update(chatId, () => []);
     this.contextPanel.clearComposerThreadReferences();
   }
 
@@ -901,7 +906,8 @@ ${text}`
   }
 
   onPendingRitualsChange(next: readonly Ritual[]): void {
-    this.pendingRituals.set([...next]);
+    const chatId = this.session.thread()?.id;
+    if (chatId) this.ritualsByChat.update(chatId, () => [...next]);
   }
 
   onRetryGeneration(): void {
@@ -924,20 +930,20 @@ ${text}`
     if (!chat || files.length === 0) return;
 
     const pending: PendingFileAttachment[] = files.map(file => createPendingFileAttachment({ file, isUploading: true }));
-    this.pendingAttachments.update(current => [...current, ...pending]);
+    this.attachmentsByChat.update(chat.id, current => [...current, ...pending]);
 
     for (const item of pending) {
       if (!item.file) continue;
       this.subscriptions.add(
         this.fileAttachmentService.uploadChatFileAttachment(chat.id, item.file).subscribe({
           next: attachment => {
-            this.pendingAttachments.update(current =>
+            this.attachmentsByChat.update(chat.id, current =>
               current.map(existing => (existing === item ? { ...existing, attachment, isUploading: false } : existing)),
             );
           },
           error: error => {
             const message = error?.message ?? 'Upload failed';
-            this.pendingAttachments.update(current =>
+            this.attachmentsByChat.update(chat.id, current =>
               current.map(existing => (existing === item ? { ...existing, isUploading: false, uploadError: message } : existing)),
             );
           },
@@ -947,18 +953,25 @@ ${text}`
   }
 
   onGalleryAttachment(attachment: FileAttachment): void {
+    const chatId = this.session.thread()?.id;
+    if (chatId) this.addAttachment(chatId, attachment);
+  }
+
+  /** Puts a file on the message being written in `chatId`, which may not be the thread on screen any more. */
+  private addAttachment(chatId: string, attachment: FileAttachment): void {
     // Already on the message (the same file added twice from the Files tab or gallery).
-    if (this.pendingAttachments().some(item => item.attachment?.id === attachment.id)) return;
+    if (this.attachmentsByChat.for(chatId).some(item => item.attachment?.id === attachment.id)) return;
     const pending = createPendingFileAttachment({
       clientKey: `attachment:${attachment.id}`,
       attachment,
       isUploading: false,
     });
-    this.pendingAttachments.update(current => [...current, pending]);
+    this.attachmentsByChat.update(chatId, current => [...current, pending]);
   }
 
   onAttachmentRemoved(key: string): void {
-    this.pendingAttachments.update(current => current.filter(item => pendingAttachmentKey(item) !== key));
+    const chatId = this.session.thread()?.id;
+    if (chatId) this.attachmentsByChat.update(chatId, current => current.filter(item => pendingAttachmentKey(item) !== key));
   }
 
   async copyMessage(message: ChatMessage | Event): Promise<void> {
@@ -1363,7 +1376,9 @@ ${text}`
   }
 
   private addRitualViaHotkey(ritual: Ritual): void {
-    this.pendingRituals.update(current => {
+    const chatId = this.session.thread()?.id;
+    if (!chatId) return;
+    this.ritualsByChat.update(chatId, current => {
       if (current.some(r => r.id === ritual.id)) {
         return current;
       }
