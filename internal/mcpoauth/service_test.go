@@ -34,7 +34,7 @@ type fakeStore struct {
 func (f *fakeStore) GetMCPServer(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
 	return f.server, nil
 }
-func (f *fakeStore) CreateMCPOAuthSession(_ context.Context, _ uuid.UUID, _ uuid.UUID, state, codeVerifier, redirectAfter string, _ time.Time) (*models.MCPOAuthSession, error) {
+func (f *fakeStore) CreateMCPOAuthSession(_ context.Context, _ uuid.UUID, _ models.MCPServer, state, codeVerifier, redirectAfter string, _ time.Time) (*models.MCPOAuthSession, error) {
 	f.createdState = state
 	f.createdVerifier = codeVerifier
 	f.createdRedirect = redirectAfter

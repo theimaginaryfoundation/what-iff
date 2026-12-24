@@ -23,7 +23,9 @@ func newMCPOAuthSessionTest(t *testing.T) (*Datastore, uuid.UUID, *models.MCPSer
 	require.NoError(t, err)
 	return ds, userID, created, func(state string, expires time.Time) {
 		t.Helper()
-		_, err := ds.CreateMCPOAuthSession(context.Background(), userID, created.ID, state, "verifier", "https://app.example.com/chat", expires)
+		connector, err := ds.GetMCPServer(context.Background(), userID, created.ID)
+		require.NoError(t, err)
+		_, err = ds.CreateMCPOAuthSession(context.Background(), userID, *connector, state, "verifier", "https://app.example.com/chat", expires)
 		require.NoError(t, err)
 	}
 }
@@ -103,6 +105,25 @@ func TestConsumeMCPOAuthSession_RequestsAtTheSameTime(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, taken)
+}
+
+// The provider's address was taken from the copy that was read, so the session must be for that one too.
+func TestCreateMCPOAuthSession_RefusesAConnectorThatMovedSinceItWasRead(t *testing.T) {
+	ds, userID, server, _ := newMCPOAuthSessionTest(t)
+	ctx := context.Background()
+	read, err := ds.GetMCPServer(ctx, userID, server.ID)
+	require.NoError(t, err)
+	moved := *read
+	moved.OAuthTokenURL = "https://elsewhere.example.com/token"
+	_, err = ds.UpdateMCPServer(ctx, userID, moved, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+	require.NoError(t, err)
+
+	_, err = ds.CreateMCPOAuthSession(ctx, userID, *read, "state", "verifier", "", time.Now().Add(time.Minute))
+	require.ErrorIs(t, err, ErrMCPOAuthConnectorNotReady)
+	_, err = ds.MCPOAuthSessionRedirect(ctx, "state")
+	require.ErrorIs(t, err, ErrMCPOAuthSessionNotFound)
+	_, err = ds.CreateMCPOAuthSession(ctx, uuid.New(), *read, "state", "verifier", "", time.Now().Add(time.Minute))
+	require.ErrorIs(t, err, ErrMCPServerNotFound)
 }
 
 // A sign-in under way is for the connector as it was: neither it nor its tokens carry over to another

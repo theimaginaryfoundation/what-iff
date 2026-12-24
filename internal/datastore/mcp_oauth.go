@@ -15,7 +15,10 @@ import (
 	"go.uber.org/zap"
 )
 
-func (d *Datastore) CreateMCPOAuthSession(ctx context.Context, userID, mcpServerID uuid.UUID, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error) {
+// CreateMCPOAuthSession starts a sign-in of connector, as the caller read it. One that was moved to
+// another client or server since is refused with ErrMCPOAuthConnectorNotReady: the caller sends the
+// person to the old provider, whose answer must not go to the new one.
+func (d *Datastore) CreateMCPOAuthSession(ctx context.Context, userID uuid.UUID, connector models.MCPServer, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		return nil, err
@@ -27,21 +30,26 @@ func (d *Datastore) CreateMCPOAuthSession(ctx context.Context, userID, mcpServer
 		}
 	}()
 
-	exists, err := tx.MCPServer.Query().
-		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
+	// Locked, so an update that moves the connector ends this sign-in, or this sees where it moved.
+	current, err := tx.MCPServer.Query().
+		Where(entmcp.ID(connector.ID), entmcp.HasOwnerWith(user.ID(userID))).
+		Modify(lockRowForUpdate).
+		Only(ctx)
 	if err != nil {
 		_ = tx.Rollback()
+		if ent.IsNotFound(err) {
+			return nil, ErrMCPServerNotFound
+		}
 		return nil, err
 	}
-	if !exists {
+	if oauthClientChanged(current, connector) {
 		_ = tx.Rollback()
-		return nil, ErrMCPServerNotFound
+		return nil, ErrMCPOAuthConnectorNotReady
 	}
 
 	s, err := tx.MCPOAuthSession.Create().
 		SetOwnerID(userID).
-		SetMcpServerID(mcpServerID).
+		SetMcpServerID(connector.ID).
 		SetState(strings.TrimSpace(state)).
 		SetCodeVerifier(strings.TrimSpace(codeVerifier)).
 		SetRedirectAfter(strings.TrimSpace(redirectAfter)).
@@ -58,7 +66,7 @@ func (d *Datastore) CreateMCPOAuthSession(ctx context.Context, userID, mcpServer
 	return &models.MCPOAuthSession{
 		ID:            s.ID,
 		UserID:        userID,
-		MCPServerID:   mcpServerID,
+		MCPServerID:   connector.ID,
 		State:         s.State,
 		CodeVerifier:  s.CodeVerifier,
 		ExpiresAt:     s.ExpiresAt,

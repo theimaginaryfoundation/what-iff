@@ -26,7 +26,7 @@ import (
 
 type Store interface {
 	GetMCPServer(ctx context.Context, userID, id uuid.UUID) (*models.MCPServer, error)
-	CreateMCPOAuthSession(ctx context.Context, userID, mcpServerID uuid.UUID, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
+	CreateMCPOAuthSession(ctx context.Context, userID uuid.UUID, connector models.MCPServer, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
 	MCPOAuthSessionRedirect(ctx context.Context, state string) (string, error)
 	ConsumeMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
 	TakenMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
@@ -178,7 +178,7 @@ func (s *Service) StartAuth(ctx context.Context, userID, connectorID uuid.UUID, 
 		}
 		challenge = pkceS256Challenge(codeVerifier)
 	}
-	if _, err := s.store.CreateMCPOAuthSession(ctx, userID, connectorID, state, codeVerifier, normalizedRedirectAfter, time.Now().UTC().Add(10*time.Minute)); err != nil {
+	if _, err := s.store.CreateMCPOAuthSession(ctx, userID, *server, state, codeVerifier, normalizedRedirectAfter, time.Now().UTC().Add(10*time.Minute)); err != nil {
 		return "", err
 	}
 
