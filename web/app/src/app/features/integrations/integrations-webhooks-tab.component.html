@@ -34,7 +34,12 @@
       @if (webhookTokensLoading()) {
         <div class="p-6 text-sm text-gray-600 dark:text-gray-400">Loading webhook tokens...</div>
       }
-      @if (!webhookTokensLoading() && webhookTokens().length === 0) {
+      @if (loadError()) {
+        <div class="flex flex-wrap items-center gap-3 p-6 text-sm text-red-700 dark:text-red-300" role="alert">
+          {{ loadError() }}
+          <button type="button" class="font-medium underline" (click)="loadWebhookTokens()">Try again</button>
+        </div>
+      } @else if (!webhookTokensLoading() && webhookTokens().length === 0) {
         <div class="p-6 text-sm text-gray-600 dark:text-gray-400">No webhook API tokens created yet.</div>
       }
 

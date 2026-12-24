@@ -292,8 +292,8 @@ export class ProfileSettingsModalComponent {
     const lastName = (this.profileForm.value.last_name ?? '').trim();
     const updateData: UpdateUserRequest = {
       email: (this.profileForm.value.email ?? '').trim(),
-      first_name: firstName || undefined,
-      last_name: lastName || undefined,
+      first_name: firstName,
+      last_name: lastName,
       timezone: (this.profileForm.value.timezone ?? '').trim() || undefined,
     };
     try {
@@ -356,7 +356,7 @@ export class ProfileSettingsModalComponent {
         firstValueFrom(this.authService.getUserProfile()),
         firstValueFrom(this.preferencesService.getUserPreferences()),
         firstValueFrom(this.modelService.getModels()),
-        this.loadAllPersonalities(),
+        firstValueFrom(this.personalityService.listAllPersonalities()),
       ]);
       this.currentUser.set(user);
       this.preferences.set(preferences);
@@ -383,20 +383,6 @@ export class ProfileSettingsModalComponent {
   private includeTimezoneOptions(...zones: string[]): void {
     const missing = zones.filter(zone => zone && !this.timezones().includes(zone));
     if (missing.length > 0) this.timezones.update(list => [...list, ...missing].sort());
-  }
-
-  private async loadAllPersonalities(): Promise<readonly Personality[]> {
-    const limit = 100;
-    const firstPage = await firstValueFrom(this.personalityService.listPersonalities(1, limit));
-    const personalities = [...firstPage.results];
-
-    for (let page = 2; personalities.length < firstPage.total_count; page++) {
-      const nextPage = await firstValueFrom(this.personalityService.listPersonalities(page, limit));
-      personalities.push(...nextPage.results);
-      if (nextPage.results.length === 0) break;
-    }
-
-    return personalities;
   }
 
   private async savePreferences(

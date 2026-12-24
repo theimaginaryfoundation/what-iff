@@ -28,7 +28,7 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     preferences$: Subject<UserPreferences | null>;
   };
   let personalityService: {
-    listPersonalities: ReturnType<typeof vi.fn>;
+    listAllPersonalities: ReturnType<typeof vi.fn>;
   };
   let router: { navigate: ReturnType<typeof vi.fn> };
   let authService: {
@@ -114,13 +114,7 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
       getAudioModels: vi.fn().mockReturnValue(of([])),
     };
     personalityService = {
-      listPersonalities: vi.fn().mockReturnValue(
-        of({
-          results: [{ id: 'personality-1', name: 'Vera' }],
-          total_count: 1,
-          page: 1,
-        }),
-      ),
+      listAllPersonalities: vi.fn().mockReturnValue(of([{ id: 'personality-1', name: 'Vera' }])),
     };
     router = { navigate: vi.fn().mockName('Router.navigate') };
     providerAccess = signal<ProviderAccess | null>({
@@ -400,29 +394,15 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     expect(JSON.stringify(update)).not.toContain('default_personality_id');
   });
 
-  it('loads every personality page for the default selector', async () => {
-    personalityService.listPersonalities.mockImplementation((page: number) =>
-      of(
-        page === 1
-          ? {
-              results: Array.from({ length: 100 }, (_, index) => ({ id: `personality-${index}`, name: `Personality ${index}` })),
-              total_count: 101,
-              page: 1,
-            }
-          : {
-              results: [{ id: 'personality-100', name: 'Personality 100' }],
-              total_count: 101,
-              page: 2,
-            },
-      ),
+  it('offers every personality in the default selector', async () => {
+    personalityService.listAllPersonalities.mockReturnValue(
+      of(Array.from({ length: 101 }, (_, index) => ({ id: `personality-${index}`, name: `Personality ${index}` }))),
     );
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     const component = fixture.componentInstance;
 
     await openAndWaitForProfile(fixture);
 
-    expect(personalityService.listPersonalities).toHaveBeenNthCalledWith(1, 1, 100);
-    expect(personalityService.listPersonalities).toHaveBeenNthCalledWith(2, 2, 100);
     expect(component.personalities()).toHaveLength(101);
   });
 
@@ -628,6 +608,17 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
       await component.saveProfile();
 
       expect(authService.updateProfile).toHaveBeenCalledWith(expect.objectContaining({ first_name: 'Ada', timezone: 'America/New_York' }));
+    });
+
+    it('sends an emptied name, so it is cleared', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      const component = fixture.componentInstance;
+      await openAndWaitForProfile(fixture);
+
+      component.profileForm.patchValue({ first_name: '', last_name: '' });
+      await component.saveProfile();
+
+      expect(authService.updateProfile).toHaveBeenCalledWith(expect.objectContaining({ first_name: '', last_name: '' }));
     });
 
     it('offers nothing when the browser reports an unusable zone', async () => {

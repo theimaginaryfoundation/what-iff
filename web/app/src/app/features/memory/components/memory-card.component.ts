@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import {
@@ -44,6 +44,8 @@ export class MemoryCardComponent {
   readonly memory = input.required<MemoryCardVm>();
   readonly personalities = input<MemoryPersonalityOption[]>([]);
   readonly pinUpdating = input(false);
+  /** The host is saving this card's edit; it closes the editor once saved. */
+  readonly saving = input(false);
   readonly selected = input(false);
   readonly focused = input(false);
   readonly isArchivedView = input(false);
@@ -66,7 +68,8 @@ export class MemoryCardComponent {
 
   readonly editing = signal(false);
   readonly draft = signal('');
-  readonly pinDraft = signal<string | null>(null);
+  /** The pin picked here; the stored one again whenever the memory is read anew, so a refused pick does not stay. */
+  readonly pinDraft = linkedSignal<string | null>(() => this.memory().pinnedPersonalityId);
   readonly menuOpen = signal(false);
   readonly canSave = computed(() => this.draft().trim().length > 0);
   readonly showPinControl = computed(() => isUserScopedMemoryLevel(this.memory().level));
@@ -99,6 +102,7 @@ export class MemoryCardComponent {
     this.pinChange.emit({ id: this.memory().id, pinnedPersonalityId: personalityId });
   }
 
+  /** Asks the host to save. The editor stays open, so a refused save keeps the text. */
   submitEdit(event?: Event): void {
     event?.stopPropagation();
     const content = this.draft().trim();
@@ -106,7 +110,6 @@ export class MemoryCardComponent {
       return;
     }
     this.save.emit({ id: this.memory().id, content });
-    this.editing.set(false);
   }
 
   toggleMenu(event?: Event): void {

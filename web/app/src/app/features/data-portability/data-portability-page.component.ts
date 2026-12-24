@@ -110,11 +110,11 @@ export class DataPortabilityPageComponent {
   /** Opens the CSV memory import, with the personalities its rows may name. */
   openMemoryImport(): void {
     this.personalityService
-      .listPersonalities(1, 200)
+      .listAllPersonalities()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: result => {
-          this.memoryPersonalities.set((result.results ?? []).map(item => ({ id: item.id, label: item.name })));
+        next: personalities => {
+          this.memoryPersonalities.set(personalities.map(item => ({ id: item.id, label: item.name })));
           this.memoryImportOpen.set(true);
         },
         // Without the list, rows naming a personality are flagged in review; the rest still import.
@@ -270,7 +270,11 @@ export class DataPortabilityPageComponent {
   // ================= polling =================
 
   private pollAccountExport(jobID: string): void {
-    pollJobUntilTerminal(() => this.accountExportService.getStatus(jobID), 1500)
+    pollJobUntilTerminal(
+      () => this.accountExportService.getStatus(jobID),
+      1500,
+      () => this.exportMessage.set('Reconnecting…'),
+    )
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
@@ -300,7 +304,11 @@ export class DataPortabilityPageComponent {
   }
 
   private pollAccountImport(jobID: string): void {
-    pollJobUntilTerminal(() => this.accountExportService.getImportStatus(jobID), 1500)
+    pollJobUntilTerminal(
+      () => this.accountExportService.getImportStatus(jobID),
+      1500,
+      () => this.importMessage.set('Reconnecting…'),
+    )
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {

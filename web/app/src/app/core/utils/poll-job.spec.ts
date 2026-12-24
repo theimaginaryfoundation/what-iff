@@ -13,14 +13,15 @@ describe('pollJobUntilTerminal', () => {
 
   /** Polls every 100 ms; each check gives the next answer, and the last one repeats. */
   function poll(...answers: Observable<Job>[]) {
+    const onRetry = vi.fn();
     const check = vi.fn(() => answers[Math.min(check.mock.calls.length, answers.length) - 1]);
     const seen: string[] = [];
-    pollJobUntilTerminal(check, 100).subscribe({
+    pollJobUntilTerminal(check, 100, onRetry).subscribe({
       next: j => seen.push(j.status),
       error: () => seen.push('error'),
       complete: () => seen.push('done'),
     });
-    return { check, seen };
+    return { check, onRetry, seen };
   }
 
   it.each(['complete', 'failed', 'cancelled'] as const)('ends after a %s job', status => {
@@ -37,26 +38,29 @@ describe('pollJobUntilTerminal', () => {
     expect(check).toHaveBeenCalledTimes(1);
   });
 
-  it.each([0, 500, 502])('goes on after a check that fails with %i', status => {
-    const { seen } = poll(failWith(status), of(job('complete')));
+  it.each([0, 408, 429, 500, 502])('says it is trying again after a check that fails with %i, and goes on', status => {
+    const { onRetry, seen } = poll(failWith(status), of(job('complete')));
     vi.advanceTimersByTime(1000);
     expect(seen).toEqual(['complete', 'done']);
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it.each([401, 403, 404])('gives up at once on a %i, also as the cause of an Error', status => {
+  it.each([400, 401, 403, 404])('gives up at once on a %i, also as the cause of an Error', status => {
     const cause = new HttpErrorResponse({ status });
     for (const error of [cause, new Error('mapped', { cause })]) {
-      const { check, seen } = poll(throwError(() => error));
+      const { check, onRetry, seen } = poll(throwError(() => error));
       vi.advanceTimersByTime(1000);
       expect(seen).toEqual(['error']);
       expect(check).toHaveBeenCalledTimes(1);
+      expect(onRetry).not.toHaveBeenCalled();
     }
   });
 
   it('gives up when the server keeps failing', () => {
-    const { check, seen } = poll(failWith(503));
+    const { check, onRetry, seen } = poll(failWith(503));
     vi.advanceTimersByTime(60_000);
     expect(seen).toEqual(['error']);
     expect(check).toHaveBeenCalledTimes(30);
+    expect(onRetry).toHaveBeenCalledTimes(29);
   });
 });

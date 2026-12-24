@@ -35,7 +35,7 @@ describe('JobsPageComponent', () => {
       deleteOne: vi.fn().mockName('deleteOne'),
     };
     const confirmation = {
-      confirm: vi.fn().mockName('ConfirmationService.confirm'),
+      confirm: vi.fn().mockName('ConfirmationService.confirm').mockResolvedValue(true),
     };
     const router = {
       navigate: vi.fn().mockName('Router.navigate'),
@@ -124,6 +124,17 @@ describe('JobsPageComponent', () => {
     view.totalPages.set(1);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('footer')).toBeNull();
+  });
+
+  it('says why a pause or a delete failed', async () => {
+    const page = fixture.componentInstance;
+    view.updateStatus.mockReturnValue(throwError(() => new Error('The scheduler is busy')));
+    await page.onTogglePauseResume({ id: 'job-1', nextStatus: 'paused' });
+    expect(page.runNowError()).toBe('The scheduler is busy');
+
+    view.deleteOne.mockReturnValue(throwError(() => new Error('')));
+    await page.onDelete('job-1');
+    expect(page.runNowError()).toBe('Failed to delete the job');
   });
 
   it('shows why Run now failed and lets it be dismissed', () => {

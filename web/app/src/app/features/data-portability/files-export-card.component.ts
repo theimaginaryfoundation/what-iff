@@ -85,7 +85,11 @@ export class FilesExportCardComponent {
   }
 
   private poll(jobID: string): void {
-    pollJobUntilTerminal(() => this.accountExportService.getFilesExportStatus(jobID), 2000)
+    pollJobUntilTerminal(
+      () => this.accountExportService.getFilesExportStatus(jobID),
+      2000,
+      () => this.message.set('Reconnecting…'),
+    )
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {

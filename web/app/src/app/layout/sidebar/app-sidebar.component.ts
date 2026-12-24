@@ -37,6 +37,7 @@ import { thumbnailCircleToCirclePreviewTransform } from '../../shared/ui/avatar/
 import { personalityAccent, personalityAccentSurface } from '../../features/personality/helpers/personality-vm.helpers';
 import { AvatarComponent } from '../../shared/ui/avatar/avatar.component';
 import { PersonaAccentScopeComponent } from '../../features/personality/picker/persona-accent-scope.component';
+import { serializeFilters } from '../../features/memory/helpers/memory-filter.helpers';
 import { AppSidebarHeaderComponent } from './app-sidebar-header.component';
 import { ThreadRowMenuComponent } from './thread-row-menu.component';
 import { AppSidebarProfileComponent } from './app-sidebar-profile.component';
@@ -864,6 +865,20 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   clearMemoryPersonalityFilters(): void {
     this.memoryView.setFilters({ level: 'all' });
     this.memoryView.selectAllAssociations();
+    this.writeMemoryFilterToUrl();
+  }
+
+  /**
+   * The Memories page reads its filters back from the URL on every sort, page or tab change, so a
+   * personality picked here has to be there too. The page number belongs to the old filter.
+   */
+  private writeMemoryFilterToUrl(): void {
+    const params = serializeFilters(this.memoryView.filters());
+    void this.router.navigate([], {
+      queryParams: { personality_id: params['personality_id'] ?? null, level: params['level'] ?? null, page: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   }
 
   onMemoryPersonalityQueryChange(value: string): void {
@@ -885,6 +900,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     const current = this.memorySelectedPersonalityIds();
     const next = current.includes(personalityId) ? current.filter(id => id !== personalityId) : [...current, personalityId];
     this.memoryView.setSelectedPersonalityIds(next);
+    this.writeMemoryFilterToUrl();
     this.memoryPersonalityQuery.set('');
     this.memoryPersonalityDropdownOpen.set(true);
   }
@@ -892,11 +908,13 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   selectGlobalMemoryFilter(): void {
     this.memoryView.setFilters({ level: 'all' });
     this.memoryView.selectGlobalAssociations();
+    this.writeMemoryFilterToUrl();
   }
 
   removeMemoryPersonalityFilter(personalityId: string): void {
     const next = this.memorySelectedPersonalityIds().filter(id => id !== personalityId);
     this.memoryView.setSelectedPersonalityIds(next);
+    this.writeMemoryFilterToUrl();
   }
 
   openAddMemory(): void {

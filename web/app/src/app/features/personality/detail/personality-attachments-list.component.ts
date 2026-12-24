@@ -3,7 +3,12 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, OnChanges,
 import { RouterLink } from '@angular/router';
 
 import { ConfirmationService } from '../../../core/services/confirmation.service';
-import { FileAttachment, PendingFileAttachment } from '../../../core/models/file-attachment.model';
+import {
+  createPendingFileAttachment,
+  FileAttachment,
+  PendingFileAttachment,
+  pendingAttachmentKey,
+} from '../../../core/models/file-attachment.model';
 import { FileAttachmentService } from '../../../core/services/file-attachment.service';
 import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
@@ -134,7 +139,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
               </div>
             </li>
           }
-          @for (item of pending(); track $index) {
+          @for (item of pending(); track pendingKey(item)) {
             <li class="flex items-center justify-between gap-3 py-2">
               <div class="min-w-0">
                 <p class="truncate text-sm text-(--color-text-primary)" [title]="$safeNavigationMigration(item.file?.name)">
@@ -153,7 +158,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
                   <button
                     type="button"
                     class="rounded-lg border border-border-base px-2 py-1 text-xs text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
-                    (click)="onRetry($index)"
+                    (click)="onRetry(item)"
                   >
                     Retry
                   </button>
@@ -161,7 +166,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
                     type="button"
                     class="rounded-lg p-1.5 text-(--color-text-secondary) hover:text-red-600"
                     [attr.aria-label]="'Discard ' + item.file?.name"
-                    (click)="onRemovePending($index)"
+                    (click)="onRemovePending(item)"
                   >
                     ✕
                   </button>
@@ -187,6 +192,7 @@ export class PersonalityAttachmentsListComponent implements OnChanges {
   readonly isLoading = signal(false);
   readonly errorMessage = signal<string | null>(null);
 
+  protected readonly pendingKey = pendingAttachmentKey;
   readonly maxFiles = MAX_FILES;
   readonly remaining = computed(() => this.maxFiles - (this.attachments().length + this.pending().length));
   readonly canAddMoreFiles = computed(() => this.remaining() > 0);
@@ -210,11 +216,13 @@ export class PersonalityAttachmentsListComponent implements OnChanges {
     this.isLoading.set(true);
     this.fileAttachmentService.listFileAttachments(1, this.maxFiles, { personality_id: personalityId, docs_only: true }).subscribe({
       next: response => {
+        if (personalityId !== this.personalityId()) return;
         this.attachments.set(response.results);
         this.isLoading.set(false);
       },
       error: err => {
         console.error('Failed to load attachments', err);
+        if (personalityId !== this.personalityId()) return;
         this.isLoading.set(false);
         this.flashError('Failed to load attachments. Please try again.');
       },
@@ -248,40 +256,47 @@ export class PersonalityAttachmentsListComponent implements OnChanges {
       return;
     }
 
-    const startIndex = this.pending().length;
-    const newPending: PendingFileAttachment[] = valid.map(file => ({ file, isUploading: true }));
-    this.pending.update(current => [...current, ...newPending]);
-    valid.forEach((file, offset) => this.uploadFile(personalityId, file, startIndex + offset));
+    const newPending = valid.map(file => ({ file, item: createPendingFileAttachment({ file, isUploading: true }) }));
+    this.pending.update(current => [...current, ...newPending.map(({ item }) => item)]);
+    newPending.forEach(({ file, item }) => this.uploadFile(personalityId, file, pendingAttachmentKey(item)));
   }
 
-  private uploadFile(personalityId: string, file: File, pendingIndex: number): void {
+  /**
+   * Uploads run side by side and finish in any order, so a row is found by its key, never by its
+   * position. An answer for a personality no longer shown leaves this list alone.
+   */
+  private uploadFile(personalityId: string, file: File, key: string): void {
     this.fileAttachmentService.uploadPersonalityFileAttachment(personalityId, file).subscribe({
       next: attachment => {
-        this.pending.update(current => current.filter((_, i) => i !== pendingIndex));
-        this.attachments.update(current => [...current, attachment]);
+        if (personalityId !== this.personalityId()) return;
+        this.pending.update(current => current.filter(p => pendingAttachmentKey(p) !== key));
+        this.attachments.update(current => [...current.filter(a => a.id !== attachment.id), attachment]);
       },
       error: err => {
         console.error('Failed to upload', err);
+        if (personalityId !== this.personalityId()) return;
         const message = apiErrorMessage(err, 'Upload failed');
         this.pending.update(current =>
-          current.map((p, i) => (i === pendingIndex ? { ...p, isUploading: false, uploadError: message } : p)),
+          current.map(p => (pendingAttachmentKey(p) === key ? { ...p, isUploading: false, uploadError: message } : p)),
         );
         this.flashError(`Failed to upload "${file.name}": ${message}`);
       },
     });
   }
 
-  onRetry(index: number): void {
+  onRetry(item: PendingFileAttachment): void {
     const personalityId = this.personalityId();
-    if (!personalityId) return;
-    const item = this.pending()[index];
-    if (!item || !item.file || item.isUploading) return;
-    this.pending.update(current => current.map((p, i) => (i === index ? { ...p, isUploading: true, uploadError: undefined } : p)));
-    this.uploadFile(personalityId, item.file, index);
+    if (!personalityId || !item.file || item.isUploading) return;
+    const key = pendingAttachmentKey(item);
+    this.pending.update(current =>
+      current.map(p => (pendingAttachmentKey(p) === key ? { ...p, isUploading: true, uploadError: undefined } : p)),
+    );
+    this.uploadFile(personalityId, item.file, key);
   }
 
-  onRemovePending(index: number): void {
-    this.pending.update(current => current.filter((_, i) => i !== index));
+  onRemovePending(item: PendingFileAttachment): void {
+    const key = pendingAttachmentKey(item);
+    this.pending.update(current => current.filter(p => pendingAttachmentKey(p) !== key));
   }
 
   async onDelete(attachment: FileAttachment): Promise<void> {

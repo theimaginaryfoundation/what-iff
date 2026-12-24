@@ -154,6 +154,11 @@ export const routes: Routes = [
             path: '',
             loadComponent: () => import('./features/ritual/rituals-page.component').then(m => m.RitualsPageComponent),
           },
+          // Skills are created in the list's editor; without this, ":id" would look for a skill called "new".
+          {
+            path: 'new',
+            redirectTo: '/skills?create=1',
+          },
           {
             path: ':id',
             loadComponent: () => import('./features/ritual/ritual-detail-page.component').then(m => m.RitualDetailPageComponent),

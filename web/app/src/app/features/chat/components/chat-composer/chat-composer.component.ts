@@ -29,6 +29,8 @@ import {
   isImageAttachment,
 } from '../../../../core/models/file-attachment.model';
 import { fileBadge } from '../../../gallery/helpers/file-preview.helpers';
+import { GalleryPickerMoreComponent } from '../../../gallery/components/gallery-picker-more.component';
+import { GalleryPickerStore } from '../../../gallery/gallery-picker.store';
 import { Chat } from '../../../../core/models/chat.model';
 import { Model } from '../../../../core/models/model.model';
 import { Personality } from '../../../../core/models/personality.model';
@@ -37,6 +39,7 @@ import { Ritual } from '../../../../core/models/ritual.model';
 import { RitualService } from '../../../../core/services/ritual.service';
 import { MoodService } from '../../../../core/services/mood.service';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
+import { apiErrorMessage } from '../../../../core/utils/api-error.helpers';
 import { Mood } from '../../../../core/models/mood.model';
 import { AgentLoop, InheritedTurnSettings, ReasoningEffort } from '../../../../core/models/turn-settings.model';
 import { ContextDepth } from '../../../../core/models/context-depth.model';
@@ -126,6 +129,7 @@ let nextPreviewId = 0;
     EyeOffIconComponent,
     PlusIconComponent,
     ModalComponent,
+    GalleryPickerMoreComponent,
     TooltipDirective,
   ],
   template: `
@@ -525,13 +529,13 @@ let nextPreviewId = 0;
               }
               @if (galleryOpen()) {
                 <div class="composer__gallery-popover" role="dialog" aria-label="Pick from gallery">
-                  @if (galleryLoading()) {
+                  @if (picker.loading()) {
                     <p class="composer__gallery-status">Loading gallery…</p>
-                  } @else if (galleryImages().length === 0) {
+                  } @else if (picker.images().length === 0 && !picker.failed()) {
                     <p class="composer__gallery-status">Nothing in your gallery yet.</p>
                   } @else {
                     <div class="composer__gallery-grid">
-                      @for (image of galleryImages(); track image.id) {
+                      @for (image of picker.images(); track image.id) {
                         @if (isImageAttachment(image)) {
                           <button
                             type="button"
@@ -560,6 +564,10 @@ let nextPreviewId = 0;
                         }
                       }
                     </div>
+                    <app-gallery-picker-more [picker]="picker" />
+                  }
+                  @if (galleryError(); as message) {
+                    <p class="composer__gallery-status composer__gallery-status--inline" role="alert">{{ message }}</p>
                   }
                   @if (galleryBusy()) {
                     <p class="composer__gallery-status composer__gallery-status--inline">Adding…</p>
@@ -1655,9 +1663,10 @@ export class ChatComposerComponent {
   readonly skillOptions = signal<Ritual[]>([]);
   readonly skillFilter = signal('');
   readonly galleryOpen = signal(false);
-  readonly galleryLoading = signal(false);
+  readonly picker = new GalleryPickerStore(30);
   readonly galleryBusy = signal(false);
-  readonly galleryImages = signal<FileAttachment[]>([]);
+  /** Why the file picked could not be added. */
+  readonly galleryError = signal<string | null>(null);
   readonly modePickerOpen = signal(false);
   readonly modeLoading = signal(false);
   readonly modeLoadError = signal<string | null>(null);
@@ -2048,24 +2057,15 @@ export class ChatComposerComponent {
     this.threadPickerOpen.set(false);
     this.modePickerOpen.set(false);
     this.galleryOpen.set(true);
-    this.galleryLoading.set(true);
     this.galleryBusy.set(false);
-    this.galleryImages.set([]);
-    this.imageGallery
-      .listImages(1, 30, { kind: 'all' })
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        finalize(() => this.galleryLoading.set(false)),
-      )
-      .subscribe({
-        next: res => this.galleryImages.set(res.results ?? []),
-        error: () => this.galleryImages.set([]),
-      });
+    this.galleryError.set(null);
+    this.picker.reset({ kind: 'all' });
   }
 
   selectGalleryImage(image: FileAttachment): void {
     if (this.galleryBusy()) return;
     this.galleryBusy.set(true);
+    this.galleryError.set(null);
     this.imageGallery
       .referenceImage(image.id)
       .pipe(
@@ -2077,7 +2077,7 @@ export class ChatComposerComponent {
           this.galleryOpen.set(false);
           this.galleryAttachment.emit(attachment);
         },
-        error: () => {},
+        error: err => this.galleryError.set(apiErrorMessage(err, `Could not add ${image.name || 'this image'}.`)),
       });
   }
 

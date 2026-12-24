@@ -18405,6 +18405,7 @@ export interface components {
             new_password: string;
         };
         /**
+         * @description A field left out is kept. An empty name is cleared; an empty email or timezone is kept.
          * @example {
          *       "email": "newemail@example.com",
          *       "first_name": "John",

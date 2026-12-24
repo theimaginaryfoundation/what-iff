@@ -50,6 +50,38 @@ describe('RitualFormComponent', () => {
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('keeps typed text while a save runs, when it is refused, and when option lists arrive late', () => {
+    fixture.componentRef.setInput('creating', true);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.name.set('New skill');
+    component.content.set('Long instructions');
+    component.toggleTool('web_search', true);
+
+    fixture.componentRef.setInput('saving', true);
+    fixture.detectChanges();
+    fixture.componentRef.setInput('saving', false);
+    fixture.componentRef.setInput('error', 'That slug is taken');
+    fixture.detectChanges();
+    fixture.componentRef.setInput('tools', [{ id: 'web_search', label: 'web_search' }]);
+    fixture.componentRef.setInput('mcpServers', [{ id: 'mcp-1', label: 'Grafana' }]);
+    fixture.componentRef.setInput('personalities', [{ id: 'personality-1', label: 'Ada' }]);
+    fixture.detectChanges();
+
+    expect(component.name()).toBe('New skill');
+    expect(component.content()).toBe('Long instructions');
+    expect(component.allowedTools()).toEqual(['web_search']);
+  });
+
+  it('refills the form when a different or updated skill is handed in', () => {
+    fixture.componentRef.setInput('ritual', ritual);
+    fixture.detectChanges();
+    fixture.componentInstance.name.set('Half-typed');
+    fixture.componentRef.setInput('ritual', { ...ritual, name: 'Imported name' });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.name()).toBe('Imported name');
+  });
+
   it('hydrates an existing ritual and renders every personality option', () => {
     fixture.componentRef.setInput('ritual', ritual);
     fixture.componentRef.setInput('personalities', [

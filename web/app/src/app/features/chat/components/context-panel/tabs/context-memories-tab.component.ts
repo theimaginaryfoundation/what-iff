@@ -442,10 +442,10 @@ export class ContextMemoriesTabComponent implements OnChanges {
   goToMemoryList(): void {
     const queryParams: Record<string, string> = {};
     if (this.chatId()) {
-      queryParams['chat_id'] = this.chatId()!;
-      queryParams['level'] = 'thread';
-    }
-    if (this.personalityId()) {
+      // A thread's own memories are never pinned to a personality, so the two filters are not combined.
+      queryParams['chat'] = this.chatId()!;
+      queryParams['scope'] = 'chat';
+    } else if (this.personalityId()) {
       queryParams['personality_id'] = this.personalityId()!;
     }
     void this.router.navigate(['/memories'], {

@@ -5,7 +5,7 @@ import { Subject, of, throwError } from 'rxjs';
 
 import { RitualService } from './ritual.service';
 import { RitualViewService } from './ritual-view.service';
-import { Ritual, RITUAL_SKILL_FIELD_DEFAULTS } from '../models/ritual.model';
+import { PaginatedRitualResponse, Ritual, RITUAL_SKILL_FIELD_DEFAULTS } from '../models/ritual.model';
 import { PaginatedResponse } from '../models/common.model';
 
 describe('RitualViewService', () => {
@@ -67,6 +67,24 @@ describe('RitualViewService', () => {
     service.load();
     expect(service.error()).toBe('boom');
     expect(service.rituals()).toEqual([]);
+  });
+
+  it('ignores an answer that arrives after a newer search', () => {
+    const [first, second] = [new Subject<PaginatedRitualResponse>(), new Subject<PaginatedRitualResponse>()];
+    ritualService.listRituals.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    service.setFilters({ query: 'a' });
+    service.setFilters({ query: 'abc' });
+
+    first.next({ results: [{ ...ritual, id: 'stale' }], total_count: 9, page: 1 });
+    first.complete();
+    expect(service.loading()).toBe(true);
+    expect(service.rituals()).toEqual([]);
+
+    second.next({ results: [ritual], total_count: 1, page: 1 });
+    second.complete();
+    expect(service.loading()).toBe(false);
+    expect(service.rituals()).toEqual([ritual]);
+    expect(service.totalCount()).toBe(1);
   });
 
   it('updates filters and reloads first page', () => {

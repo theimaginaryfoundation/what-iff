@@ -285,26 +285,6 @@ export class GalleryViewService {
     this.selectedImageId.set(null);
   }
 
-  nextDetail(): void {
-    const selected = this.selectedImageId();
-    if (!selected) return;
-    const list = this.filteredImages();
-    const index = list.findIndex(row => row.id === selected);
-    if (index >= 0 && index < list.length - 1) {
-      this.selectedImageId.set(list[index + 1].id);
-    }
-  }
-
-  previousDetail(): void {
-    const selected = this.selectedImageId();
-    if (!selected) return;
-    const list = this.filteredImages();
-    const index = list.findIndex(row => row.id === selected);
-    if (index > 0) {
-      this.selectedImageId.set(list[index - 1].id);
-    }
-  }
-
   /**
    * Switches between the grid and the list. The selection and grid select mode start fresh, since
    * the grid only shows a selection while in select mode.

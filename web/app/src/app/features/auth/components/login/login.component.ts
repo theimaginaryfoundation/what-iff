@@ -48,8 +48,10 @@ export class LoginComponent {
 
     try {
       await this.authService.login(loginData, 'local');
-      const returnUrl = this.route.snapshot.queryParams['returnUrl'] || '/chat';
-      this.router.navigate([returnUrl]);
+      // By URL, since the page asked for can carry a query string. Only a path in this app is followed.
+      const returnUrl: unknown = this.route.snapshot.queryParams['returnUrl'];
+      const target = typeof returnUrl === 'string' && /^\/(?!\/)/.test(returnUrl) ? returnUrl : '/chat';
+      void this.router.navigateByUrl(target);
     } catch (error: any) {
       this.errorMessage.set(error?.message || 'Login failed. Please try again.');
     } finally {
