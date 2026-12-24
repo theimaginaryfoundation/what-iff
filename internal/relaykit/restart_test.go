@@ -354,6 +354,34 @@ func TestRecoveryGoesOnAfterAMessageThatPanics(t *testing.T) {
 	assert.NoError(t, ctx.Err(), "nothing is left running")
 }
 
+func TestRecoveryGoesOnAfterANoticeThatPanics(t *testing.T) {
+	at, bad, good := time.Now().Add(-time.Hour), uuid.New(), uuid.New()
+	told := 0
+	stopping := &Stopping{}
+	Recovery[leftover]{
+		Unanswered: func(context.Context, time.Time) ([]leftover, error) {
+			return []leftover{{"good", &good, at}, {"bad", &bad, at}}, nil
+		},
+		Of: func(l leftover) (*uuid.UUID, time.Time, bool) { return l.turn, l.at, false },
+		Job: func(context.Context, uuid.UUID) (*models.Job, error) {
+			return &models.Job{Status: models.JobStatusFailed}, nil
+		},
+		Tell: func(_ context.Context, from []leftover, _ *Told) {
+			if from[0].name == "bad" {
+				panic("oh")
+			}
+			told++
+		},
+		Stopping: stopping, Logger: zap.NewNop(), RecoveryTiming: RecoveryTiming{Every: 5 * time.Millisecond, Stale: 20 * time.Millisecond},
+	}.Run(t.Context(), make(chan struct{}))
+	assert.Positive(t, told)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopping.Drain(ctx, func(context.Context) {})
+	assert.NoError(t, ctx.Err(), "nothing is left running")
+}
+
 func TestAPanicWhenLeadingBeginsLeavesTheConnectionsOpen(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
 	s := &Supervisor[uuid.UUID]{
