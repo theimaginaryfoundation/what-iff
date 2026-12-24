@@ -117,8 +117,6 @@ var requestBodies = map[string]string{
 	"PUT /agent-job/{id}/status":                                 `{"status":"paused"}`,
 	"PUT /chat/{id}":                                             `{"name":"new"}`,
 	"PUT /file-attachment/{id}/comments":                         `{"content_version":1,"threads":[]}`,
-	"PUT /job/{id}/result":                                       `{"result_id":"<message>"}`,
-	"PUT /job/{id}/status":                                       `{"status":"complete"}`,
 	"PUT /mood/{id}":                                             `{"name":"new"}`,
 	"PUT /personality/{id}":                                      `{"name":"new","system_prompt":"new"}`,
 	"PUT /personality/{id}/expressions/{expression_key}":         `{"label":"new"}`,

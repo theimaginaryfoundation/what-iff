@@ -2,56 +2,28 @@ package role
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
-	"entgo.io/ent/dialect"
-	entsql "entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
-	"github.com/gorilla/mux"
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entrole "github.com/theimaginaryfoundation/what-iff/ent/role"
-	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
-	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 )
 
 // newRoleTestServer serves the role routes to an admin, over a database holding the given roles.
 // It returns the roles' ids by name.
 func newRoleTestServer(t *testing.T, names ...string) (func(method, path, body string) *httptest.ResponseRecorder, map[string]uuid.UUID, *ent.Client) {
 	t.Helper()
-	db, err := sql.Open("sqlite3", "file:"+uuid.NewString()+"?mode=memory&cache=shared&_fk=1")
-	require.NoError(t, err)
-	for _, ddl := range []string{
-		`CREATE TABLE roles (id uuid PRIMARY KEY, created_at datetime NOT NULL, updated_at datetime NOT NULL, name text NOT NULL UNIQUE, description text)`,
-		`CREATE TABLE user_roles (user_id uuid NOT NULL, role_id uuid NOT NULL, PRIMARY KEY (user_id, role_id))`,
-	} {
-		_, err := db.Exec(ddl)
-		require.NoError(t, err)
-	}
-	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, db)))
-	t.Cleanup(func() { _ = client.Close() })
-	ds, err := datastore.NewDatastore(client, db, zap.NewNop(), "12345678901234567890123456789012", nil)
-	require.NoError(t, err)
-
+	send, client := roleRoutes(t)
 	ids := map[string]uuid.UUID{}
 	for _, name := range names {
 		ids[name] = client.Role.Create().SetName(name).SaveX(context.Background()).ID
 	}
-	router := mux.NewRouter()
-	NewHandler(ds, zap.NewNop()).RegisterRoutes(router)
 	return func(method, path, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		r = r.WithContext(context.WithValue(r.Context(), middleware.UserRoleKey, "admin"))
-		rr := httptest.NewRecorder()
-		router.ServeHTTP(rr, r)
-		return rr
+		return send("admin", method, path, body)
 	}, ids, client
 }
 
