@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -528,25 +529,11 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 		}
 	}()
 
-	personalityQuery := tx.Personality.Query().
-		Where(
-			personality.ID(personalityModel.ID),
-			personality.HasUserWith(
-				user.ID(userID),
-			),
-		)
-
-	currentPersonality, err := personalityQuery.Only(ctx)
+	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if errors.Is(err, ErrPersonalityNotFound) {
 			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrPersonalityNotFound
 		}
-
-		d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
@@ -665,25 +652,11 @@ func (d *Datastore) UpdatePersonalityScratchpad(ctx context.Context, userID uuid
 		}
 	}()
 
-	personalityQuery := tx.Personality.Query().
-		Where(
-			personality.ID(personalityModel.ID),
-			personality.HasUserWith(
-				user.ID(userID),
-			),
-		)
-
-	currentPersonality, err := personalityQuery.Only(ctx)
+	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if errors.Is(err, ErrPersonalityNotFound) {
 			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrPersonalityNotFound
 		}
-
-		d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}

@@ -90,9 +90,12 @@ A write that links a row to an id from a request checks first that the id is the
     `FileAttachmentFilters.Kind` narrows a list to images (`image/*`) or to every other file; empty or `all` does not narrow.
     `toFileAttachmentModel` derives **`Source`** (`generated`/`imported`, empty when the chat-message edge was not loaded): linked message origin decides (Assistant ⇒ generated, User ⇒ imported); unlinked rows are generated only for the pipelines' fixed names (`expression-*.png`, `personality-portrait.png`).
     `fileattachment_objects.go` backs object-store cleanup: `List{Chat,Personality,User}FileAttachmentObjectRefs` read the rows a cascade is about to delete, `ReferencedFileAttachmentKeys` reports which keys any remaining row (of any owner) still uses, since reference copies share one.
+    `ImagesInUse` (`fileattachment_uses.go`) reports which images something shows (an expression, a cover, a mode, a personality draft, a share link, a chat copy); those references are cleared when a file is deleted, so an automatic clean-up asks first.
     **`FileAttachmentFilters.ExcludeReferenceCopies`** (image gallery) drops `CreateFileAttachmentReference` clones in SQL — keeps the earliest row per `(owner, s3_key)`, backed by an `(s3_key, owner)` index — so counts/pagination and classification follow the original row.
   - Personalities & rituals: `personality.go`, `personality_gen_flow.go`, `ritual.go`.
     A personality update replaces the prompt and scratchpad unless `KeepSystemPrompt` / `KeepScratchpad` is set.
+    A personality save, a scratchpad save, a prompt revert and an agent's append or rewrite read the row under a lock first (`lockOwnedPersonalityTx`), so a note an agent appends at the same moment is kept in the history.
+    Reverting a checkpoint's scratchpad snapshot (`RevertCheckpointSnapshot`) overwrites it without the lock or a history entry.
     A ritual's mode and job links are many-to-many (`mood_rituals`, `agent_job_rituals` join tables, ADR 0x035 §11), so one skill can sit on any number of modes and jobs; before that the edges were FK columns on `rituals` and a second attach silently detached the first.
     Rituals carry the Agent Skills fields (ADR 0x035 §1): `slug` (unique per owner through a partial index that lets pre-migration rows share `""` until `database.BackfillRitualSlugs` names them), `license`, `compatibility`, `metadata`, `allowed_tools`, `disable_model_invocation`, `user_invocable`.
     `CreateRitual` derives a missing slug and returns `ErrRitualSlugTaken` on a clash; `UpdateRitual` keeps the stored slug and pointer fields when the request omits them.
@@ -211,7 +214,7 @@ A write that links a row to an id from a request checks first that the id is the
 - **Job metrics:** `CreateJob` counts `whatiff.jobs.enqueued` by `job_type`.
   Status writers (`UpdateJob`, `UpdateJobStatus`, `SetJobResult`, the partial-response finalizers and `MarkChatJobCancelled`) record `whatiff.job.age_at_status` (time since creation) by `job_type` and `status`, only when the status actually changes, so a repeated write of the same status never counts twice.
   To tell, the writers read the prior status in place of the old existence check (no extra round trip); `MarkChatJobCancelled` does one extra read (type and `created_at`) only when it cancelled something.
-  The startup bulk `FailInterruptedJobs` is not recorded.
+  The bulk `FailInterruptedJobs` is not recorded.
 - **Job backlog gauges:** `job_backlog.go`'s `JobBacklog` groups unfinished jobs by type and status (one grouped count on the indexed `status` column, plus one oldest-row read per group), and `RegisterJobBacklogGauges` samples it into `whatiff.jobs.backlog` and `whatiff.jobs.oldest_age` once per metrics export.
   Every API instance reports the same database-wide values, so dashboards take the max across instances, not the sum.
 - **Scheduler lock:** `scheduler_lock.go` supports single active scheduler instance in multi-replica deployments (see `internal/server` config flags).
@@ -246,9 +249,11 @@ A write that links a row to an id from a request checks first that the id is the
   `MarkChatJobCancelled` only moves a non-terminal turn job to cancelled; a terminal job is left alone.
   It keeps the drafts, so a worker on another instance still saves its partial reply as it winds down (the finalizers take a draft off an already-terminal job that has no result yet).
   Only a job without a write for `TurnJobStaleAfter`, whose worker is taken as dead, loses its streamed text with the cancel.
-  `FailInterruptedJobs` also runs for `chat_message` and `agent_job_run` at startup (30m staleness bound), so a turn orphaned by a restart is failed instead of resumed forever.
+  `FailInterruptedJobs` also runs for `chat_message` and `agent_job_run` (30m staleness bound), so a turn orphaned by a crash is failed instead of resumed forever.
+- **Running personality jobs:** `FindActivePersonalityMediaJob`, `FindActivePersonalityGenerationJob` and `ResetFlow` count a job as running only while it is unfinished and written within `PersonalityMediaJobStaleAfter` (2m, `livePersonalityJob`), so one whose server stopped does not hold the user's slot.
+  `CreatePersonalityMediaJob` checks the slot and creates the job in one transaction under a per-user lock (`lockUserScopeTx`), and returns the running job instead when there is one.
 - **Per-chat turn order:** `ListPendingTurnJobsForChat` lists a chat's pending and processing turn jobs, oldest first, leaving out the asking job; the agent's turn gate polls it (read-only, no lock).
-  The cutoff is the gate's stale bound: crash orphans past `inference_complete` are never reaped at startup, and without it they could fill the row limit and hide a live turn.
+  The cutoff is the gate's stale bound: crash orphans past `inference_complete` are never reaped, and without it they could fill the row limit and hide a live turn.
   It filters on the status index (`StatusIn`), the owner foreign key column directly, and selects only the gate's fields, so the common case (no other live turn for the user) is one cheap query; the chat-message lookup runs only for message-keyed candidates.
   `TouchJob` is the turn heartbeat (refreshes `updated_at`).
   `FinishTurnJobIfActive` finishes a turn job its worker left non-terminal, deciding from the row (complete when the caller saw its reply, the row has a `result_id`, or its status is past `inference_complete`; failed otherwise) with writes conditional on the job still being non-terminal, so it never overwrites a status another instance wrote.
@@ -346,7 +351,7 @@ A write that links a row to an id from a request checks first that the id is the
   `UpdateChat` writes the chat's values only when `SetReasoningEffort` / `SetAgentLoop` is true, like the scope.
   `UpdateUserPreferences` leaves an omitted value alone and clears on `""`; personality and mood updates replace both (their handlers fill an omitted value from the stored one).
   `ChatMessage.agent_run` holds a saved Advanced run; an Advanced run in progress keeps its steps on `Job.draft_agent_run` (`UpdateJobDraftAgentRun`, `job_agent_run.go`) and its finished tool calls as ToolCall rows linked to the job (`CreateJobDraftToolCall`, `ToolCall.draft_job`).
-  Saving the reply moves those rows onto it (`createToolCallsBulk`, `models.ToolCall.JobDraft`); the partial-finalize paths turn the draft into the partial message with them (`consumeDraftAgentRunToMessageTx`), including the idempotent path after another instance cancelled the job (`MarkChatJobCancelled` keeps the draft), `FinalizeAdvancedDraft` (shutdown, agent-job runs) and the startup reaper's `FailInterruptedAdvancedJobs`; rows no message took are dropped with the draft.
+  Saving the reply moves those rows onto it (`createToolCallsBulk`, `models.ToolCall.JobDraft`); the partial-finalize paths turn the draft into the partial message with them (`consumeDraftAgentRunToMessageTx`), including the idempotent path after another instance cancelled the job (`MarkChatJobCancelled` keeps the draft), `FinalizeAdvancedDraft` (shutdown, agent-job runs) and the interrupted-job check's `FailInterruptedAdvancedJobs`; rows no message took are dropped with the draft.
   `GetJob` reads every column except `draft_agent_run` (`jobReadColumns`): the client polls it.
   `ChatMessage.job_run` and `Job.job_run` record the agent job a scheduled run is for, with its prompt (ADR 0x040): `CreateJob` and `CreateChatMessage` save it, and a partial reply from an Advanced draft takes the ticket's (`consumeDraftAgentRunToMessageTx`).
   `CreateChat` honours `Chat.DisabledTools`, and gives a chat created sandboxed with no list of its own the registered sandbox defaults (`models.SandboxDefaultDisabledTools`), so every creation path starts a sandbox the same way.

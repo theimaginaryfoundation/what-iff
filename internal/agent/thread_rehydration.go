@@ -211,9 +211,7 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 func (a *Agent) trackRehydration(ctx context.Context, job *models.Job, chatID uuid.UUID) (stop func()) {
 	a.rehydrations.add(job.ID, job.UserID, chatID)
 	ctx, cancel := context.WithCancel(ctx)
-	if g := a.chatTurnGate(); g != nil {
-		go g.heartbeat(ctx, job)
-	}
+	go heartbeatJob(ctx, a.ds, a.logger, chatTurnHeartbeatInterval, job)
 	return func() {
 		cancel()
 		a.rehydrations.remove(job.ID)

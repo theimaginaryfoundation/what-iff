@@ -24,7 +24,7 @@ import (
 // the rows when it is saved (createToolCallsBulk); a run that fails, is stopped, or dies with the
 // server still becomes a partial assistant message with its notes, plan and tool calls
 // (consumeDraftAgentRunToMessageTx, from the partial-finalize paths, FinalizeAdvancedDraft and the
-// startup reaper's FailInterruptedAdvancedJobs).
+// reaper's FailInterruptedAdvancedJobs).
 // Rows no message took are dropped with the draft.
 
 // UpdateJobDraftAgentRun replaces the job's Advanced-run draft.
@@ -248,7 +248,7 @@ func (d *Datastore) chatOfTurnJob(ctx context.Context, userID uuid.UUID, referen
 
 // FailInterruptedAdvancedJobs finalizes, as failed with a partial reply, the interrupted turn
 // jobs (pending or processing, not updated since olderThan) that hold an Advanced draft. The
-// startup reaper calls it before FailInterruptedJobs, so a run killed by a crash or OOM keeps its
+// reaper calls it before FailInterruptedJobs, so a run killed by a crash or OOM keeps its
 // work. It returns how many it finalized.
 func (d *Datastore) FailInterruptedAdvancedJobs(ctx context.Context, jobTypes []string, olderThan time.Time, message string) (int, error) {
 	if d == nil || d.dbClient == nil || len(jobTypes) == 0 {

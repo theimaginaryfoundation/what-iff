@@ -12,6 +12,7 @@ import { PersonalityMediaJobService } from '../../../core/services/personality-m
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { DEFAULT_THREAD_NAME } from '../../../core/models/chat.model';
+import { ActivePersonalityMediaJob } from '../../../core/models/personality-media-job.model';
 import { ChatService } from '../../../core/services/chat.service';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
@@ -264,11 +265,7 @@ export class PersonalityGenerateComponent implements OnInit {
         this.isManualNameMode.set(false);
         this.manualName.set('');
         this.isLoading.set(false);
-        if (flow.status === 'generated') {
-          this.maybeStartPortrait();
-        } else {
-          this.resumeGenerationPolling(flow.id);
-        }
+        this.resumeGenerationPolling(flow.id);
       },
       error: error => {
         console.error('Failed to load generation flow:', error);
@@ -395,20 +392,14 @@ export class PersonalityGenerateComponent implements OnInit {
         ...(refIdForGen ? { reference_image_id: refIdForGen } : {}),
       })
       .subscribe({
-        next: () => {
+        next: updated => {
+          // Saving clears a generated draft, so the old one must not come back if the run can't start.
+          this.flow.set(updated);
           this.genFlowService.completeFlow(f.id).subscribe({
             next: enqueued => {
               this.pollGenerationJob(f.id, enqueued.job_id);
             },
-            error: err => {
-              if (err?.status === 409 && err?.error?.active?.job_id) {
-                this.pollGenerationJob(f.id, err.error.active.job_id);
-                return;
-              }
-              console.error('Generation failed:', err);
-              this.errorMessage.set('AI generation failed. Please try again.');
-              this.isGenerating.set(false);
-            },
+            error: err => this.handleGenerationStartError(f.id, err),
           });
         },
         error: err => {
@@ -450,22 +441,13 @@ export class PersonalityGenerateComponent implements OnInit {
     this.errorMessage.set(null);
     this.errorNeedsKey.set(false);
     this.errorNeedsBackgroundModel.set(false);
-    this.selectedNameIndex.set(0);
-    this.resetPortraitJob();
 
+    // The draft on screen (its name choice and portrait too) stays until a new one is loaded.
     this.genFlowService.regenerateFlow(f.id).subscribe({
       next: enqueued => {
         this.pollGenerationJob(f.id, enqueued.job_id);
       },
-      error: err => {
-        if (err?.status === 409 && err?.error?.active?.job_id) {
-          this.pollGenerationJob(f.id, err.error.active.job_id);
-          return;
-        }
-        console.error('Regeneration failed:', err);
-        this.errorMessage.set('AI generation failed. Please try again.');
-        this.isGenerating.set(false);
-      },
+      error: err => this.handleGenerationStartError(f.id, err),
     });
   }
 
@@ -651,16 +633,26 @@ export class PersonalityGenerateComponent implements OnInit {
       .subscribe({
         next: enqueued => this.pollPortraitJob(enqueued.job_id),
         error: err => {
-          if (err?.status === 409 && err?.error?.active?.job_id) {
-            this.pollPortraitJob(err.error.active.job_id);
+          // The 409 names whichever job is running, and only this draft's own portrait has the cover.
+          const active: Partial<ActivePersonalityMediaJob> | undefined = err?.status === 409 ? err.error?.active : undefined;
+          const ownJob = active?.flow_id === f.id ? active : undefined;
+          if (ownJob?.job_id && ownJob.job_type === 'personality_portrait') {
+            this.pollPortraitJob(ownJob.job_id);
             return;
           }
           this.portraitGenerating.set(false);
           this.portraitJobStarted = false;
+          if (ownJob?.job_id && ownJob.job_type === 'personality_generation') {
+            this.pollGenerationJob(f.id, ownJob.job_id);
+          }
         },
       });
   }
 
+  /**
+   * Picks up a generation that is still running. A flow that already has a draft can have one too (a
+   * regenerate); its portrait waits for the new text, and starts here when nothing is running.
+   */
   private resumeGenerationPolling(flowId: string): void {
     this.genFlowService
       .getActiveGenerationJob(flowId)
@@ -669,12 +661,32 @@ export class PersonalityGenerateComponent implements OnInit {
         next: active => {
           if (active?.job_type === 'personality_generation') {
             this.pollGenerationJob(flowId, active.job_id);
+          } else {
+            this.maybeStartPortrait();
           }
         },
-        error: () => {
-          // Non-blocking: the wizard can still function even if resume lookup fails.
-        },
+        // Non-blocking: the wizard can still function even if resume lookup fails.
+        error: () => this.maybeStartPortrait(),
       });
+  }
+
+  /** Only one generation or image job runs at a time; a 409 names the one that is running. */
+  private handleGenerationStartError(
+    flowId: string,
+    err: { status?: number; error?: { active?: Partial<ActivePersonalityMediaJob> } } | null,
+  ): void {
+    const active = err?.status === 409 ? err.error?.active : undefined;
+    if (active?.job_id && active.job_type === 'personality_generation' && (!active.flow_id || active.flow_id === flowId)) {
+      this.pollGenerationJob(flowId, active.job_id);
+      return;
+    }
+    console.error('Generation failed to start:', err);
+    this.errorMessage.set(
+      active?.job_id
+        ? 'Another personality job, such as an image, is still running. Please try again when it has finished.'
+        : 'AI generation failed. Please try again.',
+    );
+    this.isGenerating.set(false);
   }
 
   private pollGenerationJob(flowId: string, jobId: string): void {
@@ -715,6 +727,7 @@ export class PersonalityGenerateComponent implements OnInit {
         this.isEditingAnswers.set(false);
         this.isManualNameMode.set(false);
         this.manualName.set('');
+        this.selectedNameIndex.set(0);
         this.isGenerating.set(false);
         this.resetPortraitJob();
         this.maybeStartPortrait();
