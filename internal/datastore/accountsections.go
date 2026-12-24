@@ -63,7 +63,10 @@ func mappedIDs(ids []uuid.UUID, refs map[uuid.UUID]uuid.UUID) []uuid.UUID {
 	var out []uuid.UUID
 	for _, id := range ids {
 		dest, ok := refs[id]
-		if _, dup := seen[dest]; !ok || dup {
+		if !ok {
+			continue
+		}
+		if _, dup := seen[dest]; dup {
 			continue
 		}
 		seen[dest] = struct{}{}
