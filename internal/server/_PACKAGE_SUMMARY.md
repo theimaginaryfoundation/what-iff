@@ -61,6 +61,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - **Interrupted jobs (`interrupted_jobs.go`):** imports, exports, chat turns and personality media jobs run in detached goroutines, so a job whose process stops is left unfinished.
   `reconcileInterruptedJobs` marks those not written for a while as failed, at startup and then every minute.
   The bound per group (1 hour for imports and exports, 30 minutes for turns, 2 minutes for personality media jobs) is longer than a live job of that group goes without a write, because another instance may be running it.
+  Thread rehydration jobs are not covered: failing the job alone would leave the chat's `rehydration_state` pending.
   A pass at startup alone would miss the jobs that restart cut off, which were written moments before.
 - **Scheduler:** `EnableAgentJobsScheduler`, `AgentJobsSchedulerDistributed`, advisory lock key and retry tuning — only one leader should run scheduled jobs in multi-instance deployments.
 - **Route ordering:** Comments in `server.go` document mux precedence (specific paths before `/{id}` patterns).
@@ -69,7 +70,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 ## Testing
 
 - `config_test.go` — configuration parsing behavior, including explicit-ENV/`LLM_BACKEND` gating cases.
-- `interrupted_jobs_test.go` — every detached job type is covered with its bound, Advanced drafts are saved first, and the passes repeat until the server stops.
+- `interrupted_jobs_test.go` — each listed job type is checked with its bound, Advanced drafts are saved first, and the passes repeat until the server stops.
 - `server_test.go` — the request metric's route template and status class (`telemetry.HTTPStatusClass`), route normalization / `metricHTTPRoute`.
 - `plugin_turns_test.go` — the turn starter's and attachment ingester's guards, and the mapping of a rejected upload to the plugin-facing errors.
 - `plugin_attachments_test.go` — the ingester end to end over fakes: size limit, chat lookup, save, unsupported type, provider and object-store failures.

@@ -35,7 +35,7 @@ func (f *fakeInterruptedJobStore) FailInterruptedJobs(_ context.Context, types [
 	return 0, errors.New("one group failing must not stop the others")
 }
 
-func TestReconcileInterruptedJobs_CoversEveryDetachedJobType(t *testing.T) {
+func TestReconcileInterruptedJobs_BoundPerJobType(t *testing.T) {
 	store := &fakeInterruptedJobStore{calls: make(chan reapCall, 16)}
 	reconcileInterruptedJobs(context.Background(), store, zap.NewNop())
 	close(store.calls)
