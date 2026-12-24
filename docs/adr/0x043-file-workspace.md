@@ -158,6 +158,7 @@ A sheet's protection, page setup, headers and footers and views go by its id in 
 The chart, pivot and slicer panels read the sheet through `SheetGrid`, a small interface over Univer's facade, so their logic is tested against an in-memory grid.
 
 **Charts.** Univer's open-source packages have no charts, so ours are pictures Univer can move and resize, drawn by `shared/chart-svg.ts` from a chart model parsed out of the chart XML.
+Negative values go on the other side of a zero line, except in pies and radar charts, which draw them as zero.
 They redraw from live cells, and leave out hidden rows when the chart does.
 The panel edits type, grouping, title, legend, axis titles, series references and colours, and adds and deletes charts.
 An untouched chart stays byte-identical, a chart whose cells changed gets new caches only, and an edit patches the original XML, keeping its style parts, formatting and `extLst`.
