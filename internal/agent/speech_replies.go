@@ -64,7 +64,8 @@ func (v voice) key() string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// resolveVoice is pv as it can be used now, or ErrVoiceUnavailable saying why not.
+// resolveVoice is pv as it can be used now, or ErrVoiceUnavailable saying why not. Any other error
+// is a read that failed, which says nothing about the voice.
 func (a *Agent) resolveVoice(ctx context.Context, userID uuid.UUID, pv models.PersonalityVoice) (voice, error) {
 	// The checks a personality's voice passed when it was set, again now: a voice model the
 	// account can use (not another account's, not retired, opted into if experimental).
@@ -85,6 +86,9 @@ func (a *Agent) resolveVoice(ctx context.Context, userID uuid.UUID, pv models.Pe
 		return voice{}, fmt.Errorf("%w: %s no longer offers that voice", ErrVoiceUnavailable, m.DisplayName)
 	}
 	conn, err := a.connectionFor(ctx, userID, m)
+	if errors.Is(err, ErrConnectionUnread) {
+		return voice{}, err
+	}
 	if err != nil {
 		return voice{}, fmt.Errorf("%w: %w", ErrVoiceUnavailable, err)
 	}
@@ -504,7 +508,8 @@ func (a *Agent) SpeechTrack(ctx context.Context, userID, trackID uuid.UUID) (*mo
 }
 
 // resumeSpeechTrack starts a worker on an open track that has none, in the track's own
-// voice; a track that can't go on (its reply or voice gone) is failed instead.
+// voice; a track that can't go on (its reply or voice gone) is failed instead. When the reply or
+// voice can't be read just now, the track stays open for the next poll.
 func (a *Agent) resumeSpeechTrack(ctx context.Context, userID uuid.UUID, track *models.SpeechTrack) {
 	fail := func(code string) {
 		if err := a.ds.FinishSpeechTrack(ctx, track.ID, uuid.Nil, models.SpeechTrackFailed, code); err == nil {
@@ -512,13 +517,21 @@ func (a *Agent) resumeSpeechTrack(ctx context.Context, userID uuid.UUID, track *
 		}
 	}
 	msg, err := a.ds.GetChatMessage(ctx, userID, *track.MessageID)
-	if err != nil {
+	if errors.Is(err, datastore.ErrChatMessageNotFound) {
 		fail("message_gone")
 		return
 	}
-	v, err := a.resolveVoice(ctx, userID, models.PersonalityVoice{ModelID: track.ModelID, Voice: track.Voice, Style: track.Style})
 	if err != nil {
+		a.logger.Warn("couldn't read the reply of a speech track", zap.String("track_id", track.ID.String()), zap.Error(err))
+		return
+	}
+	v, err := a.resolveVoice(ctx, userID, models.PersonalityVoice{ModelID: track.ModelID, Voice: track.Voice, Style: track.Style})
+	if errors.Is(err, ErrVoiceUnavailable) {
 		fail(models.ErrCodeVoiceUnavailable)
+		return
+	}
+	if err != nil {
+		a.logger.Warn("couldn't read the voice of a speech track", zap.String("track_id", track.ID.String()), zap.Error(err))
 		return
 	}
 	a.startSpeechWorker(userID, track.ID, v, speechtext.Spoken(msg.Message, msg.FinalRoundOffset))
