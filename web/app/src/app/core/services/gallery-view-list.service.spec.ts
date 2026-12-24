@@ -136,7 +136,7 @@ describe('GalleryViewService list view and bulk actions', () => {
     });
 
     it('keeps what the server could not delete shown and selected, naming it', async () => {
-      api.deleteFiles.mockReturnValue(of({ deleted: ['a', 'c'], failed: [{ id: 'b', error: 'could not delete the stored image' }] }));
+      api.deleteFiles.mockReturnValue(of({ deleted: ['a', 'c'], failed: [{ id: 'b', error: 'could not delete the file' }] }));
       service.selectAllShown();
 
       const deleted = await service.deleteFiles(['a', 'b', 'c']);

@@ -16,7 +16,7 @@ export const GALLERY_BATCH_LIMIT = 500;
 /** What POST /image-gallery/delete did with each id. */
 export interface GalleryDeleteResult {
   deleted: string[];
-  /** Ids not deleted, with a reason safe to show ("not found", "could not delete the stored image", …). */
+  /** Ids not deleted, with a reason safe to show ("not found", "could not delete the file", …). */
   failed: { id: string; error: string }[];
 }
 

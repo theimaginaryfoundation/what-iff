@@ -53,15 +53,21 @@ func (h *Handler) ListFileAttachments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if chatMessageIDStr != "" {
-		if chatMessageID, err := uuid.Parse(chatMessageIDStr); err == nil {
-			filters.ChatMessageID = &chatMessageID
+		chatMessageID, err := uuid.Parse(chatMessageIDStr)
+		if err != nil {
+			h.badFilter(w, "chat_message_id must be a UUID", err)
+			return
 		}
+		filters.ChatMessageID = &chatMessageID
 	}
 
 	if personalityIDStr != "" {
-		if personalityID, err := uuid.Parse(personalityIDStr); err == nil {
-			filters.PersonalityID = &personalityID
+		personalityID, err := uuid.Parse(personalityIDStr)
+		if err != nil {
+			h.badFilter(w, "personality_id must be a UUID", err)
+			return
 		}
+		filters.PersonalityID = &personalityID
 	}
 
 	if docsOnlyStr != "" {
@@ -75,16 +81,20 @@ func (h *Handler) ListFileAttachments(w http.ResponseWriter, r *http.Request) {
 
 	if minDateStr != "" {
 		minDate, err := time.Parse(time.RFC3339, minDateStr)
-		if err == nil {
-			filters.MinDate = &minDate
+		if err != nil {
+			h.badFilter(w, "min_date must be an RFC 3339 date and time", err)
+			return
 		}
+		filters.MinDate = &minDate
 	}
 
 	if maxDateStr != "" {
 		maxDate, err := time.Parse(time.RFC3339, maxDateStr)
-		if err == nil {
-			filters.MaxDate = &maxDate
+		if err != nil {
+			h.badFilter(w, "max_date must be an RFC 3339 date and time", err)
+			return
 		}
+		filters.MaxDate = &maxDate
 	}
 
 	// Get paginated file attachments
@@ -98,6 +108,12 @@ func (h *Handler) ListFileAttachments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, fileAttachmentsPage)
+}
+
+// badFilter refuses a list filter that cannot be read: listing without it would show files that do
+// not match as if they did.
+func (h *Handler) badFilter(w http.ResponseWriter, message string, err error) {
+	handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, message, err)
 }
 
 // DeleteFileAttachment deletes any of the caller's attachments: the row, then the stored objects
@@ -198,8 +214,7 @@ func (h *Handler) GetFileAttachmentContent(w http.ResponseWriter, r *http.Reques
 		filename = attachment.ID.String()
 	}
 
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	handlerutils.SetAttachmentHeaders(w, filename, contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)

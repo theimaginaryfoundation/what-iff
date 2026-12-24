@@ -331,37 +331,12 @@ func (a *Agent) uploadExpressionCellAttachment(ctx context.Context, userID, pers
 	}
 
 	s3Key := storage.FileKeyForPersonality(userID, personalityID, created.ID, name)
-	if err := a.fileStore.UploadFile(ctx, s3Key, pngBytes, "image/png"); err != nil {
-		_ = a.ds.DeleteFileAttachment(ctx, userID, created.ID)
-		return uuid.Nil, fmt.Errorf("upload full image: %w", err)
+	if err := storage.SaveAttachmentObject(ctx, a.logger, a.fileStore, a.ds, userID, created.ID, s3Key, func() error {
+		return a.fileStore.UploadFile(ctx, s3Key, pngBytes, "image/png")
+	}); err != nil {
+		return uuid.Nil, fmt.Errorf("save expression image: %w", err)
 	}
-	if err := a.ds.SetFileAttachmentS3Key(ctx, userID, created.ID, s3Key); err != nil {
-		if delErr := a.fileStore.DeleteFile(ctx, s3Key); delErr != nil {
-			a.logger.Warn("expression grid: failed to delete s3 object after persist key failure",
-				zap.String("attachment_id", created.ID.String()),
-				zap.String("s3_key", s3Key),
-				zap.Error(delErr))
-		}
-		if delErr := a.ds.DeleteFileAttachment(ctx, userID, created.ID); delErr != nil {
-			a.logger.Warn("expression grid: failed to delete attachment row after persist key failure",
-				zap.String("attachment_id", created.ID.String()),
-				zap.Error(delErr))
-		}
-		return uuid.Nil, fmt.Errorf("persist file attachment s3 key: %w", err)
-	}
-	thumb, err := imageutil.GenerateThumbnail(pngBytes, imageutil.DefaultThumbnailMaxPx)
-	if err == nil && len(thumb) > 0 {
-		thumbKey := storage.FileKeyForImageThumbnail(userID, created.ID)
-		if err := a.fileStore.UploadFile(ctx, thumbKey, thumb, "image/jpeg"); err != nil {
-			a.logger.Warn("expression grid: thumbnail upload failed",
-				zap.String("attachment_id", created.ID.String()),
-				zap.Error(err))
-		}
-	} else if err != nil {
-		a.logger.Warn("expression grid: thumbnail generation failed",
-			zap.String("attachment_id", created.ID.String()),
-			zap.Error(err))
-	}
+	imageutil.UploadThumbnail(ctx, a.fileStore, a.logger, userID, created.ID, pngBytes, nil)
 
 	return created.ID, nil
 }

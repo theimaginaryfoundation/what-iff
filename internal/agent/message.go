@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1748,7 +1747,8 @@ func (a *Agent) generateAssistantForMessageOpenAI(ctx context.Context, userID uu
 		// metadata to SaveMessageAttachments.
 		afterSave: func(ctx context.Context, agentMessage *models.ChatMessage) {
 			if rawResp := adapter.LastRawResponse(); rawResp != nil {
-				a.OpenAIProvider.SaveMessageAttachments(ctx, userID, agentMessage.ID, rawResp)
+				unsaved := a.OpenAIProvider.SaveMessageAttachments(ctx, userID, agentMessage.ID, rawResp)
+				a.noteUnsavedFiles(ctx, userID, agentMessage.ID, unsaved)
 			}
 		},
 	}
@@ -3149,6 +3149,8 @@ func isTruncationStopReason(stopReason string) bool {
 // agentRun is the structured record of an Advanced turn (nil on Standard turns, whose reasoning is
 // result.Reasoning).
 // excludeFromMemory flags the reply of a turn kept out of memory (chatContext.memorySaveOff).
+// A generated file that cannot be stored does not fail the turn, whose text is already saved: the
+// reply is given a note about it instead (noteUnsavedFiles).
 func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID, result *provider.GenerateResponse, toolCalls []*models.ToolCall, generatedAttachments []*models.FileAttachment, generationModel string, generationPersonality string, generationMoodID *uuid.UUID, agentRun *models.AgentRun, excludeFromMemory bool) (*models.ChatMessage, error) {
 	agentMessage, err := a.ds.CreateChatMessage(ctx, userID, models.ChatMessage{
 		ChatID:           chatID,
@@ -3176,9 +3178,7 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 	}
 
 	// Persist any tool-generated attachments, attaching them to this message.
-	persistAttempts := 0
-	persistSuccesses := 0
-	var persistFirstErr error
+	unsaved := 0
 	shownForContext := map[uuid.UUID]bool{}
 	for _, a0 := range generatedAttachments {
 		if a0 == nil {
@@ -3188,85 +3188,22 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 			a.linkContextAttachment(ctx, userID, agentMessage.ID, a0, shownForContext)
 			continue
 		}
-		content := strings.TrimSpace(a0.FileContent)
-		if content == "" {
+		if strings.TrimSpace(a0.FileContent) == "" {
 			a.logger.Warn("skipping empty tool-generated attachment",
 				zap.String("chat_message_id", agentMessage.ID.String()),
 			)
 			continue
 		}
-		name := strings.TrimSpace(a0.Name)
-		if name == "" {
-			name = fmt.Sprintf("image_%s.png", uuid.NewString())
-		}
-		fileType := strings.TrimSpace(a0.FileType)
-		if fileType == "" {
-			fileType = "image/png"
-		}
-		persistAttempts++
-		created, err := a.ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
-			Name:          name,
-			FileType:      fileType,
-			Folder:        a0.Folder, // already normalized by the tool that set it
-			ChatMessageID: &agentMessage.ID,
-		})
-		if err != nil {
-			if persistFirstErr == nil {
-				persistFirstErr = err
-			}
-			a.logger.Error("failed to persist tool-generated attachment",
+		if err := a.saveGeneratedFile(ctx, userID, agentMessage, a0); err != nil {
+			unsaved++
+			a.logger.Error("failed to save tool-generated attachment",
 				zap.String("chat_message_id", agentMessage.ID.String()),
-				zap.String("name", name),
+				zap.String("name", a0.Name),
 				zap.Error(err),
 			)
-			continue
-		}
-		persistSuccesses++
-
-		rawBytes, decodeErr := base64.StdEncoding.DecodeString(content)
-		if decodeErr != nil || len(rawBytes) == 0 {
-			a.logger.Warn("failed to decode tool-generated attachment content",
-				zap.String("chat_message_id", agentMessage.ID.String()),
-				zap.String("attachment_id", created.ID.String()),
-				zap.String("name", name),
-				zap.Error(decodeErr),
-			)
-			continue
-		}
-
-		var s3Key string
-		if strings.HasPrefix(fileType, models.ImageMIMEPrefix) {
-			// Every tool image (generate_image, MCP tools, …) is stored as a compact PNG
-			// when it is one (ADR 0x047 §9). The thumbnail the tool made is kept: it was
-			// what the model saw, and looks the same.
-			if fileType == "image/png" {
-				rawBytes = imageutil.CompactPNGForStorage(rawBytes)
-			}
-			// Keep generated images on the canonical gallery path (full-size + thumb).
-			imageutil.UploadBytesToGalleryPath(ctx, a.fileStore, a.logger, userID, created.ID, name, fileType, rawBytes, a0.Thumbnail)
-			s3Key = storage.FileKeyForImage(userID, created.ID, name)
-		} else {
-			chatIDRef := agentMessage.ChatID
-			s3Key = storage.FileKeyForAttachment(userID, created.ID, name, fileType, &chatIDRef, nil)
-			if uploadErr := a.fileStore.UploadFile(ctx, s3Key, rawBytes, fileType); uploadErr != nil {
-				a.logger.Error("failed to upload tool-generated attachment",
-					zap.String("chat_message_id", agentMessage.ID.String()),
-					zap.String("attachment_id", created.ID.String()),
-					zap.String("name", name),
-					zap.String("s3_key", s3Key),
-					zap.Error(uploadErr),
-				)
-				continue
-			}
-		}
-
-		if err := a.ds.SetFileAttachmentS3Key(ctx, userID, created.ID, s3Key); err != nil {
-			a.logger.Warn("failed to persist attachment s3_key after tool-generated attachment save",
-				zap.String("attachment_id", created.ID.String()),
-				zap.String("s3_key", s3Key),
-				zap.Error(err))
 		}
 	}
+	a.noteUnsavedFiles(ctx, userID, agentMessage.ID, unsaved)
 
 	// Reload message so returned model includes attachments created post-save.
 	if refreshed, err := a.ds.GetChatMessage(ctx, userID, agentMessage.ID); err == nil && refreshed != nil {
@@ -3278,10 +3215,6 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		)
 	}
 
-	// Surface complete attachment failure so callers can react (e.g., mark job failed / retry).
-	if persistAttempts > 0 && persistSuccesses == 0 {
-		return agentMessage, fmt.Errorf("failed to persist all tool-generated attachments: %w", persistFirstErr)
-	}
 	return agentMessage, nil
 }
 

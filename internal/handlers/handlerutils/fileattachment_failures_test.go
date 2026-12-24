@@ -98,15 +98,38 @@ func TestProcessUploadRejectsAnImageThatCannotBeDecoded(t *testing.T) {
 	require.Equal(t, "Invalid image", ue.Message)
 }
 
-func TestStoreChatAttachmentSucceedsWhenTheS3KeyCannotBePersisted(t *testing.T) {
+// Without its key a file may not be found again, so it counts as not saved.
+func TestStoreChatAttachmentRollsBackWhenTheS3KeyCannotBeRecorded(t *testing.T) {
+	tm := telemetrytest.UseGlobal(t)
 	records, files := &fakeRecords{s3KeyErr: errors.New("db hiccup")}, &recordingFileStore{}
 	attachment, tempPath := prepared(t, "notes.txt", []byte("hi"))
 
-	created, err := StoreChatAttachment(context.Background(), zap.NewNop(), AttachmentStorage{Records: records, Files: files}, uuid.New(), uuid.New(), attachment, tempPath)
+	_, err := StoreChatAttachment(context.Background(), zap.NewNop(), AttachmentStorage{Records: records, Files: files}, uuid.New(), uuid.New(), attachment, tempPath)
 
-	require.NoError(t, err, "the key is a convenience for rename/delete; the file is already saved")
-	require.NotEqual(t, uuid.Nil, created.ID)
-	require.Len(t, files.uploaded, 1)
+	var ue *UploadError
+	require.ErrorAs(t, err, &ue)
+	require.Equal(t, "Error saving file — please retry", ue.Message)
+	require.Len(t, records.deleted, 1)
+	require.Empty(t, files.uploaded)
+	requireRemoved(t, tempPath)
+	require.Equal(t, int64(1), uploadCount(tm, t, "text", telemetry.FileUploadFailure))
+}
+
+// The client going away mid-upload is what makes many uploads fail; its record must go too.
+func TestStoreAttachmentRollsBackWhenTheRequestIsCancelledDuringTheUpload(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	records := &fakeRecords{}
+	files := &recordingFileStore{err: context.Canceled, onUpload: cancel}
+	attachment, tempPath := prepared(t, "notes.txt", []byte("hi"))
+
+	_, err := StoreAttachment(ctx, zap.NewNop(), AttachmentStorage{Records: records, Files: files}, uuid.New(), attachment, tempPath,
+		func(id uuid.UUID) string { return "files/" + id.String() })
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, records.created, 1)
+	require.Len(t, records.deleted, 1)
+	requireRemoved(t, tempPath)
 }
 
 // tempUpload writes a file the way ProcessUpload leaves one for TriggerAsyncFileChunking.

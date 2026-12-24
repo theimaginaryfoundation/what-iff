@@ -74,10 +74,29 @@ func (s *s3FileStore) UploadStream(ctx context.Context, key string, r io.Reader,
 	return nil
 }
 
+// fillPart reads r until buf is full or the stream ends, which it reports as io.EOF along with the
+// bytes of the last, short part. Any other error means the source broke off. io.ReadFull cannot
+// tell the two apart when the source's own error is io.ErrUnexpectedEOF, as for a cut-off download,
+// and errors.Is would take a wrapped io.EOF for the end, so the comparison is exact.
+func fillPart(r io.Reader, buf []byte) (int, error) {
+	n := 0
+	for n < len(buf) {
+		read, err := r.Read(buf[n:])
+		n += read
+		if err == io.EOF && n == len(buf) {
+			return n, nil // the next call reports the end
+		}
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
 func streamToS3(ctx context.Context, api s3StreamAPI, bucket, key string, r io.Reader, contentType string, partSize int) (err error) {
 	buf := make([]byte, partSize)
-	n, readErr := io.ReadFull(r, buf)
-	if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+	n, readErr := fillPart(r, buf)
+	if readErr == io.EOF {
 		_, err := api.PutObject(ctx, &s3.PutObjectInput{
 			Bucket:      aws.String(bucket),
 			Key:         aws.String(key),
@@ -137,11 +156,11 @@ func streamToS3(ctx context.Context, api s3StreamAPI, bucket, key string, r io.R
 		if readErr != nil { // that was the short final part
 			break
 		}
-		n, readErr = io.ReadFull(r, buf)
-		if errors.Is(readErr, io.EOF) {
+		n, readErr = fillPart(r, buf)
+		if readErr == io.EOF && n == 0 {
 			break
 		}
-		if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		if readErr != nil && readErr != io.EOF {
 			return fmt.Errorf("read stream for part %d: %w", partNumber+1, readErr)
 		}
 	}

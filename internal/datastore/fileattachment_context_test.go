@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -57,4 +58,34 @@ func TestContextReferenceIsShownOnTheReplyButNeverListed(t *testing.T) {
 	moved, err := f.ds.MoveFileAttachmentsToFolder(ctx, f.user, []uuid.UUID{ref.ID}, "x")
 	require.NoError(t, err)
 	assert.Zero(t, moved, "a context reference is not a gallery file to move")
+}
+
+// A file fetched into a reply, reused in a chat, then deleted: the chat copy is the file from then
+// on, so the older context-only row must not keep it out of the gallery.
+func TestExcludeReferenceCopies_AContextRowNeverHidesTheSurvivingCopy(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createFATestUser(t, ds)
+	chatID := createFATestChat(t, ds, userID, createFATestModel(t, ds))
+	reply := createFATestChatMessageWithOrigin(t, ds, chatID, "Assistant")
+
+	original, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
+		Name: "chart.png", FileType: "image/png", S3Key: "users/u/images/chart.png",
+	})
+	require.NoError(t, err)
+	fetched, err := ds.CreateContextReference(ctx, userID, original.ID, reply)
+	require.NoError(t, err)
+	reused, err := ds.CreateFileAttachmentReference(ctx, userID, original.ID)
+	require.NoError(t, err)
+	for id, age := range map[uuid.UUID]time.Duration{original.ID: 3 * time.Hour, fetched.ID: 2 * time.Hour, reused.ID: time.Hour} {
+		_, err = ds.sqlDB.Exec(`UPDATE file_attachments SET created_at = ? WHERE id = ?`, time.Now().Add(-age), id.String())
+		require.NoError(t, err)
+	}
+	require.NoError(t, ds.DeleteFileAttachment(ctx, userID, original.ID))
+
+	page, err := ds.ListFileAttachments(ctx, userID, 1, 10, models.FileAttachmentFilters{ExcludeReferenceCopies: true})
+	require.NoError(t, err)
+	require.Equal(t, 1, page.TotalCount)
+	assert.Equal(t, reused.ID, page.Results[0].(*models.FileAttachment).ID)
 }

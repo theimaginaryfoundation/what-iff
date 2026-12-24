@@ -397,8 +397,9 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - **Prior-turn expression continuity:** When history/carry-over loads **`generation_expression`** on the latest assistant message, **`appendPriorTurnExpressionContinuity`** (`message_context_builder.go`) adds developer-oriented user/context segments (`The previous *assistant* message was classified with the expression: "<key>"` plus optional **`(usage hint: …)`** and **` Rationale: …`** when classifier reasoning was saved) **after** memories and mood in the segment list so the main model aligns with the last portrait choice while keeping a durable cache prefix for Claude.
 - **Expression images are filed in a folder:** `uploadExpressionCellAttachment` saves each generated expression cell (the default grid and the custom candidates) in `models.ExpressionFolder(personality name)`, so they land in `expressions/<name>` rather than the top level of the gallery.
   Personalities that share a name share a folder, and the folder is only a label; assigning an existing gallery image to an expression does not move it.
-- **Tool-generated attachments** are saved with their message in `message.go`, and carry the `Folder` the tool chose (`generate_image`'s optional `folder`), so generated images can land in a gallery folder.
+- **Tool-generated attachments** are saved with their message (`saveGeneratedFile`, `generated_file_save.go`), and carry the `Folder` the tool chose (`generate_image`'s optional `folder`), so generated images can land in a gallery folder.
   A PNG among them is stored compacted (`imageutil.CompactPNGForStorage`, ADR 0x047 §9): near-lossless, about a third of a vendor's size; other formats are kept as sent.
+  A file that cannot be stored leaves no attachment, and does not fail the turn: the reply's text gets a closing note saying so (`noteUnsavedFiles`), also for images from OpenAI's own image tool (`provider.SaveMessageAttachments`).
   Personality portraits and expression-grid cells are stored the same way.
 - **Default expression grid:** `GenerateDefaultExpressionGrid` (`expression_grid_generation.go`) — nano likeness from `SystemPrompt` + one medium `gpt-image-2.5-flare` 3×3 grid, splice **nine** cells (`SlicePNGGrid3x3`: after outer trim, width/height need not be multiples of 3; remainder pixels go on the last column/row so cells may differ by 1px), gallery upload + `UpsertPersonalityExpression` for `ExpressionGridKeys`.
   When the personality has a cover image, it is the direct reference for both the likeness pass and the image model (edit endpoint), as on the candidates path; without one the grid is prompt-only.
@@ -435,7 +436,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   That is how the agent learns what the person chose on the card.
   `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
   Untagged modal runs from before tagging are never swept.
-  A run is marked `swept_at` only when every delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
+  A run is marked `swept_at` only when every row delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
+  The stored image is released afterwards (`storage.ReleaseAttachmentObjects`), because a chat may hold a copy of the candidate that still uses it.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.
   On failure or unknown key, **no** portrait is selected (no default first slot).
   **`generation_expression_reasoning`** is persisted when set; continuity echoes it.

@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/filechange"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
 
@@ -45,12 +46,34 @@ func (f *fakeStore) SwapFileObject(_ context.Context, userID, id uuid.UUID, oldK
 	row.S3Key, row.ContentVersion, row.ContentSHA256 = newKey, row.ContentVersion+1, opts.SHA256
 	size := opts.SizeBytes
 	row.SizeBytes = &size
+	if opts.MoveSharedRows {
+		for _, other := range f.rows {
+			if other.S3Key == oldKey && !other.ContextOnly {
+				other.S3Key = newKey
+			}
+		}
+	}
 	return true, nil
 }
 
-func (f *fakeStore) ClearFileChunks(_ context.Context, id uuid.UUID) error {
+func (f *fakeStore) FileAttachmentsAtKey(_ context.Context, userID uuid.UUID, s3Key string) ([]*models.FileAttachment, error) {
+	var rows []*models.FileAttachment
+	for _, row := range f.rows {
+		if row.UserID == userID && row.S3Key == s3Key && !row.ContextOnly {
+			cp := *row
+			rows = append(rows, &cp)
+		}
+	}
+	return rows, nil
+}
+
+func (f *fakeStore) ClearFileChunks(_ context.Context, id uuid.UUID, s3Key string) (bool, error) {
+	if f.rows[id].S3Key != s3Key {
+		return false, nil
+	}
 	f.cleared = append(f.cleared, id)
-	return nil
+	f.rows[id].ChunkStatus = "pending"
+	return true, nil
 }
 
 func (f *fakeStore) ExistingFileAttachmentIDs(context.Context, []uuid.UUID) (map[uuid.UUID]bool, error) {
@@ -89,10 +112,15 @@ func (f *fakeFiles) DeleteFile(_ context.Context, key string) error {
 	return nil
 }
 
-type fakeChunker struct{ calls []string }
+type fakeChunker struct {
+	calls, keys []string
+	ids         [][]uuid.UUID
+}
 
-func (c *fakeChunker) ProcessAndStore(_ context.Context, _ uuid.UUID, content []byte, name, _ string) error {
+func (c *fakeChunker) Reindex(_ context.Context, ids []uuid.UUID, s3Key string, content []byte, name, _ string) error {
 	c.calls = append(c.calls, name+"="+string(content))
+	c.keys = append(c.keys, s3Key)
+	c.ids = append(c.ids, ids)
 	return nil
 }
 
@@ -135,6 +163,7 @@ func TestReplace_SwapsReleasesReindexesAndNotifies(t *testing.T) {
 	require.True(t, st.swaps[0].MoveSharedRows)
 	require.Equal(t, []uuid.UUID{row.ID}, st.cleared)
 	require.Equal(t, []string{"notes.md=new text"}, ch.calls)
+	require.Equal(t, []string{got.S3Key}, ch.keys, "indexed as the version just saved")
 	require.Len(t, events, 1)
 	require.Equal(t, filechange.KindContent, events[0].Kind)
 	require.Equal(t, "users/u/chats/c/old.md", events[0].OldKey)
@@ -212,6 +241,80 @@ func TestReplace_IndexesADocumentThatNeverWas(t *testing.T) {
 	require.Equal(t, []string{"lease.docx=v2"}, ch.calls)
 }
 
+// Chunks belong to a row, and a chat copy usually has none: saving through the copy has to update
+// the original's, or search keeps finding the text that was saved over.
+func TestReplace_ThroughACopyReindexesTheOriginal(t *testing.T) {
+	userID := uuid.New()
+	original := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "notes.md", FileType: "text/markdown", S3Key: "k0", ChunkStatus: "chunked"}
+	chatCopy := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "notes.md", FileType: "text/markdown", S3Key: "k0", OriginalID: &original.ID}
+	s, st, _, ch := newService(t, original, chatCopy)
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: chatCopy.ID, Content: []byte("v2")})
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{original.ID}, st.cleared)
+	require.Equal(t, []string{"notes.md=v2"}, ch.calls)
+	require.Equal(t, [][]uuid.UUID{{original.ID}}, ch.ids, "a copy that was never indexed stays out of search")
+
+	// Rows that both have chunks are updated together.
+	chatCopy.ChunkStatus = "chunked"
+	_, err = s.Replace(context.Background(), userID, Request{ID: original.ID, Content: []byte("v3")})
+	require.NoError(t, err)
+	require.Len(t, ch.calls, 2, "the content is embedded once for both")
+	require.ElementsMatch(t, []uuid.UUID{original.ID, chatCopy.ID}, ch.ids[1])
+}
+
+// An upload has no chunk status until its background indexing ends. A save before that marks the
+// row, which makes the upload's run leave it alone, and indexes the saved text.
+func TestReplace_BeforeTheUploadIsIndexedIndexesTheSavedText(t *testing.T) {
+	userID := uuid.New()
+	row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "a.md", FileType: "text/markdown", S3Key: "k0"}
+	s, st, _, ch := newService(t, row)
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte("v2")})
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{row.ID}, st.cleared)
+	require.Equal(t, "pending", row.ChunkStatus)
+	require.Equal(t, []string{"a.md=v2"}, ch.calls)
+}
+
+// The background runs of quick saves may start in any order: only the newest content is indexed,
+// and the later save is indexed even though the earlier one left the file waiting.
+func TestReplace_QuickSavesIndexOnlyTheNewestContent(t *testing.T) {
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		userID := uuid.New()
+		row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "a.txt", FileType: "text/plain", S3Key: "k0", ChunkStatus: "chunked"}
+		s, st, _, ch := newService(t, row)
+		var runs []func()
+		s.rechunk = func(fn func()) { runs = append(runs, fn) }
+		for _, content := range []string{"v1", "v2"} {
+			_, err := s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte(content)})
+			require.NoError(t, err)
+		}
+		require.Len(t, runs, 2)
+		for _, i := range order {
+			runs[i]()
+		}
+		require.Equal(t, []string{"a.txt=v2"}, ch.calls)
+		require.Equal(t, []uuid.UUID{row.ID}, st.cleared)
+	}
+}
+
+func TestReplace_ContentTooLargeToIndexDropsTheOldIndex(t *testing.T) {
+	userID := uuid.New()
+	row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "a.txt", FileType: "text/plain", S3Key: "k0", ChunkStatus: "chunked"}
+	s, st, _, ch := newService(t, row)
+	s.MaxChunkBytes = 4
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte("too long")})
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{row.ID}, st.cleared, "search must not return the old text")
+	require.Empty(t, ch.calls)
+
+	_, err = s.Replace(context.Background(), userID, Request{ID: row.ID, Content: []byte("ok")})
+	require.NoError(t, err)
+	require.Equal(t, []string{"a.txt=ok"}, ch.calls, "a smaller version is indexed again")
+}
+
 func TestReplace_ImageGetsAThumbnailAndStaysInTheImageStore(t *testing.T) {
 	userID := uuid.New()
 	row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: "users/u/images/old.png", ContentVersion: 1}
@@ -222,6 +325,26 @@ func TestReplace_ImageGetsAThumbnailAndStaysInTheImageStore(t *testing.T) {
 	thumbKey := "users/" + userID.String() + "/images/thumbs/" + row.ID.String() + ".jpg"
 	require.NotEmpty(t, files.objects[thumbKey])
 	require.Equal(t, "image/jpeg", files.types[thumbKey])
+}
+
+func TestReplace_ImageCopiesGetTheNewThumbnailToo(t *testing.T) {
+	userID := uuid.New()
+	const key = "users/u/images/shared.png"
+	original := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: key}
+	reused := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: key, OriginalID: &original.ID}
+	onReply := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: key, ContextOnly: true}
+	s, _, files, _ := newService(t, original, reused, onReply)
+	for _, row := range []*models.FileAttachment{original, reused, onReply} {
+		files.objects[storage.FileKeyForImageThumbnail(userID, row.ID)] = []byte("old")
+	}
+
+	_, err := s.Replace(context.Background(), userID, Request{ID: reused.ID, Content: tinyPNG(t)})
+	require.NoError(t, err)
+
+	saved := files.objects[storage.FileKeyForImageThumbnail(userID, reused.ID)]
+	require.NotEqual(t, []byte("old"), saved)
+	require.Equal(t, saved, files.objects[storage.FileKeyForImageThumbnail(userID, original.ID)])
+	require.Equal(t, []byte("old"), files.objects[storage.FileKeyForImageThumbnail(userID, onReply.ID)], "a reply keeps the picture it showed")
 }
 
 func TestReplace_StoreErrorsPassThrough(t *testing.T) {

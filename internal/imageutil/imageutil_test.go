@@ -189,7 +189,7 @@ func (s *recordingStore) DownloadFile(context.Context, string) ([]byte, error) {
 func (s *recordingStore) DeleteFile(context.Context, string) error             { return nil }
 
 // A thumbnail the caller already made is stored as is; without one, it is generated.
-func TestUploadBytesToGalleryPathUsesTheGivenThumbnail(t *testing.T) {
+func TestUploadThumbnailUsesTheGivenThumbnail(t *testing.T) {
 	t.Parallel()
 
 	var pic bytes.Buffer
@@ -198,13 +198,35 @@ func TestUploadBytesToGalleryPathUsesTheGivenThumbnail(t *testing.T) {
 	thumbKey := storage.FileKeyForImageThumbnail(userID, attID)
 
 	store := &recordingStore{files: map[string][]byte{}}
-	UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), []byte("premade"))
+	UploadThumbnail(t.Context(), store, zap.NewNop(), userID, attID, pic.Bytes(), []byte("premade"))
 	require.Equal(t, []byte("premade"), store.files[thumbKey])
-	require.Equal(t, pic.Bytes(), store.files[storage.FileKeyForImage(userID, attID, "a.png")])
 
 	store = &recordingStore{files: map[string][]byte{}}
-	UploadBytesToGalleryPath(t.Context(), store, zap.NewNop(), userID, attID, "a.png", "image/png", pic.Bytes(), nil)
+	UploadThumbnail(t.Context(), store, zap.NewNop(), userID, attID, pic.Bytes(), nil)
 	_, format, err := image.Decode(bytes.NewReader(store.files[thumbKey]))
 	require.NoError(t, err)
 	require.Equal(t, "jpeg", format)
+}
+
+// A thumbnail is a JPEG, which has no transparency: what was transparent must not come out black,
+// or dark line art would vanish, nor white, for the same reason.
+func TestGenerateThumbnailPutsTransparencyOnANeutralBackground(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 600, 300))
+	draw.Draw(src, image.Rect(0, 0, 100, 300), image.NewUniform(color.Black), image.Point{}, draw.Src)
+	draw.Draw(src, image.Rect(500, 0, 600, 300), image.NewUniform(color.White), image.Point{}, draw.Src)
+	var input bytes.Buffer
+	require.NoError(t, png.Encode(&input, src))
+
+	out, err := GenerateThumbnail(input.Bytes(), DefaultThumbnailMaxPx)
+	require.NoError(t, err)
+	thumb, err := jpeg.Decode(bytes.NewReader(out))
+	require.NoError(t, err)
+	gray := func(x int) float64 {
+		return float64(color.GrayModel.Convert(thumb.At(x, thumb.Bounds().Dy()/2)).(color.Gray).Y)
+	}
+	require.InDelta(t, 0, gray(10), 12, "black stays black")
+	require.InDelta(t, 255, gray(245), 12, "white stays white")
+	require.InDelta(t, float64(thumbnailBackground.Y), gray(128), 12)
+	require.Greater(t, gray(128)-gray(10), 60.0)
+	require.Greater(t, gray(245)-gray(128), 60.0)
 }

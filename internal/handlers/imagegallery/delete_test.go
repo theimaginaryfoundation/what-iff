@@ -29,6 +29,8 @@ type fakeDeleteStore struct {
 	owner   uuid.UUID
 	rows    map[uuid.UUID]models.FileAttachment
 	deleted []uuid.UUID
+	// failID is a row that will not delete.
+	failID uuid.UUID
 }
 
 func (f *fakeDeleteStore) GetFileAttachment(_ context.Context, userID, id uuid.UUID) (*models.FileAttachment, error) {
@@ -44,6 +46,9 @@ func (f *fakeDeleteStore) GetFileAttachment(_ context.Context, userID, id uuid.U
 func (f *fakeDeleteStore) DeleteFileAttachment(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failID != uuid.Nil && id == f.failID {
+		return errors.New("db down")
+	}
 	delete(f.rows, id)
 	f.deleted = append(f.deleted, id)
 	return nil
@@ -93,8 +98,8 @@ func TestDeleteFilesReportsEachID(t *testing.T) {
 	img := models.FileAttachment{ID: uuid.New(), FileType: "image/png", S3Key: "users/u/a.png"}
 	doc := models.FileAttachment{ID: uuid.New(), FileType: "text/markdown", S3Key: "users/u/b.md"}
 	stuck := models.FileAttachment{ID: uuid.New(), FileType: "image/png", S3Key: "users/u/stuck.png"}
-	store := &fakeDeleteStore{owner: user, rows: map[uuid.UUID]models.FileAttachment{img.ID: img, doc.ID: doc, stuck.ID: stuck}}
-	files := &failingFileStore{failKey: "users/u/stuck.png"}
+	store := &fakeDeleteStore{owner: user, rows: map[uuid.UUID]models.FileAttachment{img.ID: img, doc.ID: doc, stuck.ID: stuck}, failID: stuck.ID}
+	files := &failingFileStore{}
 	stranger := uuid.New()
 
 	body, _ := json.Marshal(map[string]any{"ids": []uuid.UUID{img.ID, stranger, doc.ID, stuck.ID}})
@@ -105,7 +110,7 @@ func TestDeleteFilesReportsEachID(t *testing.T) {
 		"deleted": ["`+img.ID.String()+`", "`+doc.ID.String()+`"],
 		"failed": [
 			{"id": "`+stranger.String()+`", "error": "not found"},
-			{"id": "`+stuck.ID.String()+`", "error": "could not delete the stored image"}
+			{"id": "`+stuck.ID.String()+`", "error": "could not delete the file"}
 		]
 	}`, rr.Body.String())
 	assert.ElementsMatch(t, []uuid.UUID{img.ID, doc.ID}, store.deleted)
@@ -160,6 +165,7 @@ func TestDeleteImageStatuses(t *testing.T) {
 	user := uuid.New()
 	img := models.FileAttachment{ID: uuid.New(), FileType: "image/png", S3Key: "users/u/a.png"}
 	stuck := models.FileAttachment{ID: uuid.New(), FileType: "image/png", S3Key: "users/u/stuck.png"}
+	orphan := models.FileAttachment{ID: uuid.New(), FileType: "image/png", S3Key: "users/u/orphan.png"}
 	doc := models.FileAttachment{ID: uuid.New(), FileType: "application/pdf"}
 	tests := []struct {
 		name string
@@ -169,13 +175,14 @@ func TestDeleteImageStatuses(t *testing.T) {
 		{"deletes an image", img.ID.String(), http.StatusNoContent},
 		{"not the caller's or missing", uuid.NewString(), http.StatusNotFound},
 		{"not an image", doc.ID.String(), http.StatusBadRequest},
-		{"stored object will not delete", stuck.ID.String(), http.StatusInternalServerError},
+		{"row will not delete", stuck.ID.String(), http.StatusInternalServerError},
+		{"stored object will not delete", orphan.ID.String(), http.StatusNoContent},
 		{"bad id", "not-a-uuid", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := &fakeDeleteStore{owner: user, rows: map[uuid.UUID]models.FileAttachment{img.ID: img, stuck.ID: stuck, doc.ID: doc}}
-			rr := serveAs(t, user, store, &failingFileStore{failKey: "users/u/stuck.png"}, http.MethodDelete, "/image-gallery/"+tt.id, "")
+			store := &fakeDeleteStore{owner: user, rows: map[uuid.UUID]models.FileAttachment{img.ID: img, stuck.ID: stuck, orphan.ID: orphan, doc.ID: doc}, failID: stuck.ID}
+			rr := serveAs(t, user, store, &failingFileStore{failKey: "users/u/orphan.png"}, http.MethodDelete, "/image-gallery/"+tt.id, "")
 			assert.Equal(t, tt.want, rr.Code)
 		})
 	}
