@@ -223,9 +223,12 @@ export class BodyBuilder {
     const out: DocBody = { dataStream: b.dataStream, textRuns: b.textRuns, paragraphs: b.paragraphs, sectionBreaks: b.sectionBreaks };
     if (b.customBlocks?.length) out.customBlocks = b.customBlocks;
     if (b.docxRawCustomBlocks?.length) out.docxRawCustomBlocks = b.docxRawCustomBlocks;
-    // Outermost first at each position, the order Univer writes them in.
+    // Outermost first at each position, the order Univer writes them in. Of two over the same text, the outer one ends later.
     if (b.customRanges?.length)
-      out.customRanges = b.customRanges.slice().sort((x, y) => x.startIndex - y.startIndex || y.endIndex - x.endIndex);
+      out.customRanges = b.customRanges
+        .slice()
+        .reverse()
+        .sort((x, y) => x.startIndex - y.startIndex || y.endIndex - x.endIndex);
     if (b.tables?.length) out.tables = b.tables;
     if (b.docxRawBlocks?.length) out.docxRawBlocks = b.docxRawBlocks;
     return out;
@@ -1046,10 +1049,10 @@ interface FieldMarkup {
 /**
  * Whether the field starting here is more than an instruction with a result in one paragraph: a
  * table of contents spans paragraphs, an IF can hold fields in its instruction, and a form field
- * has settings.
+ * and a locked field have settings.
  */
 function needsMarkup(begin: Element): boolean {
-  if (elementChildren(begin).length) return true;
+  if (elementChildren(begin).length || attr(begin, NS.w, 'fldLock')) return true;
   const paragraph = enclosing(begin, ['p']);
   if (!paragraph) return true;
   const marks = Array.from(paragraph.getElementsByTagNameNS(NS.w, 'fldChar')).filter(

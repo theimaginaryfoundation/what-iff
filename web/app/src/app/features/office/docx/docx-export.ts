@@ -685,15 +685,28 @@ class DocxWriter {
     const push = <K>(map: Map<K, string[]>, at: K, xml: string) => map.set(at, [...(map.get(at) ?? []), xml]);
     const pushFirst = <K>(map: Map<K, string[]>, at: K, xml: string) => map.set(at, [xml, ...(map.get(at) ?? [])]);
     const flows = flowRanges(body);
+    // Where two links or fields cross, runsXml ends the later one with the earlier.
+    const cutShort = (f: DocCustomRange) =>
+      flows.some(o => o.startIndex < f.startIndex && f.startIndex <= o.endIndex && o.endIndex < f.endIndex);
     /** Wraps run-level content, staying outside a hyperlink or field it holds whole so the XML nests. */
     const wrap = (start: number, end: number, open: string, close: string) => {
       const first = flows.find(h => h.startIndex === start && h.endIndex <= end);
       if (first) push(ctx.outerOpen, first, open);
       else push(ctx.before, start, open);
-      const last = flows.find(h => h.endIndex === end && h.startIndex >= start);
+      const last = flows.find(h => h.endIndex === end && h.startIndex >= start && !cutShort(h));
       if (last) pushFirst(ctx.outerClose, last, close);
       else pushFirst(ctx.after, end, close);
     };
+    /** The stretches of a range that wrap() can go around: one that a link or field covers in part is cut at its edge. */
+    const segments = (range: DocCustomRange) =>
+      paragraphSegments(body.dataStream, range.startIndex, range.endIndex).flatMap(({ start, end }) => {
+        const cuts = flows.flatMap(f => [
+          ...(start < f.startIndex && f.startIndex <= end && end < f.endIndex ? [f.startIndex] : []),
+          ...(f.startIndex < start && start <= f.endIndex && f.endIndex < end ? [f.endIndex + 1] : []),
+        ]);
+        const starts = [...new Set([start, ...cuts])].sort((a, b) => a - b);
+        return starts.map((from, i) => ({ start: from, end: (starts[i + 1] ?? end + 1) - 1 }));
+      });
     // A comment thread: every comment in it is marked over the same text, as Word marks replies.
     for (const decoration of body.customDecorations ?? []) {
       const wordIds = decoration.type === CUSTOM_DECORATION_COMMENT ? this.commentWordIds.get(decoration.id) : undefined;
@@ -713,7 +726,7 @@ class DocxWriter {
           else if (placement === 'row') ctx.rowSdts.push(range);
           else if (placement === 'cell') ctx.cellSdts.push(range);
           else {
-            paragraphSegments(body.dataStream, range.startIndex, range.endIndex).forEach((segment, n) => {
+            segments(range).forEach((segment, n) => {
               const tags = sdtTags(body.dataStream, range, n === 0);
               wrap(segment.start, segment.end, tags.open, tags.close);
             });
@@ -723,7 +736,7 @@ class DocxWriter {
         case CUSTOM_RANGE.CUSTOM: {
           const props = range.properties ?? {};
           if (props['docxRevisionOpen']) {
-            for (const segment of paragraphSegments(body.dataStream, range.startIndex, range.endIndex))
+            for (const segment of segments(range))
               wrap(segment.start, segment.end, String(props['docxRevisionOpen']), String(props['docxRevisionClose']));
           } else if (props['docxRPrChange']) {
             ctx.rPrChanges.push(range);
@@ -1087,7 +1100,10 @@ class DocxWriter {
  * (an edit took them away) is left out: the content stays, the control goes.
  */
 function wrapControls(stream: string, items: { xml: string; start: number; end: number }[], controls: DocCustomRange[]): void {
+  // Innermost first; of two around the same items, the outer one comes first in `controls`.
   const here = controls
+    .slice()
+    .reverse()
     .filter(r => items.some(it => it.start === r.startIndex) && items.some(it => it.end === r.endIndex))
     .sort((a, b) => a.endIndex - a.startIndex - (b.endIndex - b.startIndex));
   for (const range of here) {

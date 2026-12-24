@@ -167,6 +167,8 @@ export function writeKeptDrawing(drawing: DocDrawing, writer: DrawingWriter): Wr
   const blip = holder.getElementsByTagNameNS(NS.a, 'blip')[0];
   for (const e of withDescendants(el)) {
     for (const a of relationshipAttributes(e)) {
+      // A click action can have an empty id: it links to nothing.
+      if (!a.value) continue;
       const rel = kept.rels[a.value];
       const id = e === blip && a.localName === 'embed' ? writer.pictureId : rel && writer.relationshipId(rel);
       if (!id) return null;

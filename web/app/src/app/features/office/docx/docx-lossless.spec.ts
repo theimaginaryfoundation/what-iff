@@ -6,7 +6,7 @@ import { CUSTOM_RANGE, DocDocument, DocDrawing, LAYOUT, TOKEN } from './univer-d
 /**
  * Saving never loses what the editor does not model (ADR 0x043 section 6). Each fixture is a small
  * piece of Word content that is opened and saved with no edit: every element and attribute in it
- * must still be in the saved file. Add a fixture for any content found to be lost.
+ * must still be in the saved file, as often as before. Add a fixture for any content found to be lost.
  */
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -106,14 +106,15 @@ const REWRITTEN = new Set(['proofErr', 'lastRenderedPageBreak', 'body', 'p', 'r'
 /** Relationship ids may be renumbered; that they still resolve is checked where it matters. */
 const isRelationship = (name: string) => name.startsWith('r:');
 
-/** Every element and attribute under `root`, as text such as `a:srcRect@l=25000`. */
-function facts(root: Element): Set<string> {
-  const out = new Set<string>();
+/** Every element and attribute under `root`, as text such as `a:srcRect@l=25000`, with how often it is there. */
+function facts(root: Element): Map<string, number> {
+  const out = new Map<string, number>();
+  const add = (fact: string) => out.set(fact, (out.get(fact) ?? 0) + 1);
   for (const el of Array.from(root.getElementsByTagName('*'))) {
-    if (!REWRITTEN.has(el.localName)) out.add(el.tagName);
+    if (!REWRITTEN.has(el.localName)) add(el.tagName);
     for (const a of Array.from(el.attributes)) {
       if (a.name.startsWith('xmlns') || a.name.startsWith('xml:') || a.localName.startsWith('rsid')) continue;
-      out.add(isRelationship(a.name) ? `${el.tagName}@${a.name}` : `${el.tagName}@${a.name}=${a.value}`);
+      add(isRelationship(a.name) ? `${el.tagName}@${a.name}` : `${el.tagName}@${a.name}=${a.value}`);
     }
   }
   return out;
@@ -168,6 +169,10 @@ const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
   { name: 'a picture in a field', body: P(FIELD('INCLUDEPICTURE "x.png"', picture())) },
   { name: 'a cropped, rotated, round, outlined, linked picture', body: P(STYLED_PICTURE) },
   {
+    name: 'a cropped picture with an action that links nowhere',
+    body: P(picture({ crop: '<a:srcRect l="50000"/>', docPr: '<a:hlinkClick r:id="" action="ppaction://noaction"/>' })),
+  },
+  {
     name: 'headers, footers and page numbers of each section',
     body:
       P(
@@ -212,6 +217,10 @@ const FIXTURES: { name: string; body: string; sectPr?: string }[] = [
       `<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="Check1"/><w:checkBox><w:default w:val="1"/></w:checkBox></w:ffData></w:fldChar></w:r>${INSTR('FORMCHECKBOX')}${FLD('end')}`,
     ),
   },
+  {
+    name: 'a locked field',
+    body: P(`<w:r><w:fldChar w:fldCharType="begin" w:fldLock="1"/></w:r>${INSTR('PAGE')}${FLD('separate')}${T('3')}${FLD('end')}`),
+  },
   { name: 'an index entry', body: P(`${T('Term')}${FLD('begin')}${INSTR('XE "Term"')}${FLD('end')}${T(' here')}`) },
   { name: 'symbols', body: P(`<w:r><w:sym w:font="Wingdings" w:char="F0FE"/><w:t xml:space="preserve"> done</w:t></w:r>`) },
   {
@@ -245,7 +254,7 @@ describe('saving a Word file with no edit', () => {
     it(`keeps ${name}`, async () => {
       const { before, after, report, saved, again, document, pkg } = await save(body, { sectPr });
       const kept = facts(await after);
-      expect([...facts(await before)].filter(fact => !kept.has(fact))).toEqual([]);
+      expect([...facts(await before)].filter(([fact, times]) => (kept.get(fact) ?? 0) < times)).toEqual([]);
       expect((await after).textContent).toBe((await before).textContent);
       expect(again.body.dataStream).toBe(document.body.dataStream);
       expect(report.dropped).toEqual([]);
@@ -253,7 +262,7 @@ describe('saving a Word file with no edit', () => {
       const rels = await pkg.rels('word/document.xml');
       for (const el of Array.from((await after).getElementsByTagName('*')))
         for (const a of Array.from(el.attributes))
-          if (a.namespaceURI === R) expect(rels.has(a.value), `${el.tagName} ${a.value}`).toBe(true);
+          if (a.namespaceURI === R && a.value) expect(rels.has(a.value), `${el.tagName} ${a.value}`).toBe(true);
     });
   }
 });
@@ -304,6 +313,80 @@ describe('links and fields in a saved Word file', () => {
     expect(inserted).toHaveLength(1);
     expect(inserted[0].parentElement?.tagName).toBe('w:hyperlink');
     expect(within(inserted[0], 'w:fldChar')).toHaveLength(3);
+  });
+
+  it('nest with a tracked insertion or a content control that they cover in part', async () => {
+    const ins = `<w:ins w:id="5" w:author="A">${T('bbbb')}</w:ins>`;
+    const sdt = `<w:sdt><w:sdtPr><w:id w:val="9"/><w:text/></w:sdtPr><w:sdtContent>${T('bbbb')}</w:sdtContent></w:sdt>`;
+    for (const [wrapped, tag] of [
+      [ins, 'w:ins'],
+      [sdt, 'w:sdt'],
+    ])
+      for (const [startIndex, endIndex, linked] of [
+        [4, 7, 'bbcc'],
+        [0, 3, 'aabb'],
+        [3, 4, 'bb'],
+      ] as [number, number, string][]) {
+        const { after, again, document } = await save(P(T('aa') + wrapped + T('cc')), {
+          edit: doc =>
+            doc.body.customRanges!.push({
+              startIndex,
+              endIndex,
+              rangeId: 'new',
+              rangeType: CUSTOM_RANGE.HYPERLINK,
+              properties: { url: 'https://example.com/' },
+            }),
+        });
+        const root = await after;
+        expect(root.textContent).toBe('aabbbbcc');
+        expect(within(root, 'w:hyperlink').map(link => link.textContent)).toEqual([linked]);
+        const covered = within(root, tag);
+        expect(covered.map(el => el.textContent).join('')).toBe('bbbb');
+        expect(within(root, 'w:id').length).toBeLessThan(2);
+        expect(again.body.dataStream).toBe(document.body.dataStream);
+      }
+  });
+
+  it('nest when a link is added over part of a field in a tracked insertion', async () => {
+    const { after } = await save(P(`<w:ins w:id="5" w:author="A">${T('aa') + FIELD('REF there', T('bbbb'))}</w:ins>`), {
+      edit: doc =>
+        doc.body.customRanges!.push({
+          startIndex: 1,
+          endIndex: 3,
+          rangeId: 'new',
+          rangeType: CUSTOM_RANGE.HYPERLINK,
+          properties: { url: 'https://example.com/' },
+        }),
+    });
+    const root = await after;
+    expect(
+      within(root, 'w:hyperlink').map(link =>
+        within(link, 'w:t')
+          .map(t => t.textContent)
+          .join(''),
+      ),
+    ).toEqual(['abb']);
+    expect(
+      within(root, 'w:ins').map(el =>
+        within(el, 'w:t')
+          .map(t => t.textContent)
+          .join(''),
+      ),
+    ).toEqual(['aabbbb']);
+  });
+
+  it('stay inside one another in the same order when they cover the same text', async () => {
+    const { after } = await save(P(FIELD('REF outer', FIELD('REF middle', FIELD('REF inner', T('x'))))));
+    expect(within(await after, 'w:instrText').map(el => el.textContent?.trim())).toEqual(['REF outer', 'REF middle', 'REF inner']);
+    const control = (id: string, inner: string) =>
+      `<w:sdt><w:sdtPr><w:id w:val="${id}"/></w:sdtPr><w:sdtContent>${inner}</w:sdtContent></w:sdt>`;
+    const row = `<w:tr>${TC('A') + TC('B', '', 2000) + TC('C', '', 3000)}</w:tr>`;
+    for (const body of [
+      P(control('1', control('2', T('x')))),
+      control('1', control('2', P(T('x')))),
+      TABLE([]).replace('</w:tbl>', `${control('1', control('2', row))}</w:tbl>`),
+    ])
+      expect(within(await (await save(body)).after, 'w:id').map(el => el.getAttribute('w:val'))).toEqual(['1', '2']);
   });
 
   it('read a HYPERLINK field to a bookmark, with its tip', async () => {
