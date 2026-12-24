@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -23,6 +24,20 @@ import (
 
 // referencedKeysChunk bounds the IN list per query, well under every driver's parameter limit.
 const referencedKeysChunk = 500
+
+// distinctChunks splits the distinct values into runs of at most referencedKeysChunk, one IN list
+// each, keeping their first-seen order.
+func distinctChunks[T comparable](values []T) [][]T {
+	seen := make(map[T]struct{}, len(values))
+	distinct := make([]T, 0, len(values))
+	for _, v := range values {
+		if _, dup := seen[v]; !dup {
+			seen[v] = struct{}{}
+			distinct = append(distinct, v)
+		}
+	}
+	return slices.Collect(slices.Chunk(distinct, referencedKeysChunk))
+}
 
 // ReferencedFileAttachmentKeys returns the subset of keys that at least one FileAttachment row
 // (of any owner) stores as its s3_key. Reference copies share an s3_key with their source row, so

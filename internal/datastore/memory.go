@@ -2131,22 +2131,19 @@ func logInvalidMemoryImportRecord(logger *zap.Logger, entry string, line int, re
 
 func (d *Datastore) existingAnyMemoryIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]struct{}, error) {
 	set := make(map[uuid.UUID]struct{})
-	if len(ids) == 0 {
-		return set, nil
-	}
+	for _, chunk := range distinctChunks(ids) {
+		existing, err := d.dbClient.Memory.Query().
+			Where(memory.IDIn(chunk...)).
+			Select(memory.FieldID).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
 
-	existing, err := d.dbClient.Memory.Query().
-		Where(memory.IDIn(ids...)).
-		Select(memory.FieldID).
-		All(ctx)
-	if err != nil {
-		return nil, err
+		for _, m := range existing {
+			set[m.ID] = struct{}{}
+		}
 	}
-
-	for _, m := range existing {
-		set[m.ID] = struct{}{}
-	}
-
 	return set, nil
 }
 
@@ -2156,63 +2153,60 @@ func (d *Datastore) existingAnyMemoryIDs(ctx context.Context, ids []uuid.UUID) (
 // duplicate) or belongs elsewhere (namespace the id to avoid a cross-account primary-key collision).
 func (d *Datastore) MemoryIDsOwnedByUser(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]struct{}, error) {
 	set := make(map[uuid.UUID]struct{})
-	if len(ids) == 0 {
-		return set, nil
-	}
-	existing, err := d.dbClient.Memory.Query().
-		Where(
-			memory.IDIn(ids...),
-			memory.HasOwnerWith(user.ID(userID)),
-		).
-		Select(memory.FieldID).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range existing {
-		set[m.ID] = struct{}{}
+	for _, chunk := range distinctChunks(ids) {
+		existing, err := d.dbClient.Memory.Query().
+			Where(
+				memory.IDIn(chunk...),
+				memory.HasOwnerWith(user.ID(userID)),
+			).
+			Select(memory.FieldID).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range existing {
+			set[m.ID] = struct{}{}
+		}
 	}
 	return set, nil
 }
 
 func (d *Datastore) existingChatIDs(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]struct{}, error) {
 	set := make(map[uuid.UUID]struct{})
-	if len(ids) == 0 {
-		return set, nil
-	}
-	chats, err := d.dbClient.Chat.Query().
-		Where(
-			entchat.IDIn(ids...),
-			entchat.HasOwnerWith(user.ID(userID)),
-		).
-		Select(entchat.FieldID).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range chats {
-		set[c.ID] = struct{}{}
+	for _, chunk := range distinctChunks(ids) {
+		chats, err := d.dbClient.Chat.Query().
+			Where(
+				entchat.IDIn(chunk...),
+				entchat.HasOwnerWith(user.ID(userID)),
+			).
+			Select(entchat.FieldID).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range chats {
+			set[c.ID] = struct{}{}
+		}
 	}
 	return set, nil
 }
 
 func (d *Datastore) existingPersonalityIDs(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]struct{}, error) {
 	set := make(map[uuid.UUID]struct{})
-	if len(ids) == 0 {
-		return set, nil
-	}
-	ps, err := d.dbClient.Personality.Query().
-		Where(
-			entpersonality.IDIn(ids...),
-			entpersonality.HasUserWith(user.ID(userID)),
-		).
-		Select(entpersonality.FieldID).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range ps {
-		set[p.ID] = struct{}{}
+	for _, chunk := range distinctChunks(ids) {
+		ps, err := d.dbClient.Personality.Query().
+			Where(
+				entpersonality.IDIn(chunk...),
+				entpersonality.HasUserWith(user.ID(userID)),
+			).
+			Select(entpersonality.FieldID).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range ps {
+			set[p.ID] = struct{}{}
+		}
 	}
 	return set, nil
 }
