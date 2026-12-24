@@ -128,8 +128,33 @@ func (r *REST) session(token string) (*discordgo.Session, error) {
 	if r.Client != nil {
 		s.Client = r.Client
 	}
+	client := *s.Client
+	client.Transport = onTime{next: client.Transport}
+	s.Client = &client
 	r.sessions[token] = s
 	return s, nil
+}
+
+// errNotSent marks a request given up on before it left.
+var errNotSent = errors.New("not sent")
+
+// onTime refuses a request whose context has already ended. discordgo waits out a rate limit
+// whatever the context says and tries again after it, and without the mark that attempt would look
+// like a post cut off while Discord was taking it.
+type onTime struct{ next http.RoundTripper }
+
+func (t onTime) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := req.Context().Err(); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, fmt.Errorf("%w: %w", errNotSent, err)
+	}
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	return next.RoundTrip(req)
 }
 
 // Forget drops the cached session for a token (after it was replaced or revoked).
@@ -228,7 +253,7 @@ func notTaken(err error) bool {
 	if errors.As(err, &rest) && rest.Response != nil {
 		return rest.Response.StatusCode < http.StatusInternalServerError
 	}
-	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) || relaykit.NeverSent(err)
+	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) || errors.Is(err, errNotSent) || relaykit.NeverSent(err)
 }
 
 // sendMessage is discordgo's ChannelMessageSendComplex for a messageSend. discordgo's own retry of

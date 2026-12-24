@@ -131,9 +131,13 @@ func apply(d plugins.Deps) {
 
 		ReconcileEvery: out.reconcileEvery,
 		RetryEvery:     out.retryLockEvery,
+		OnLead:         svc.Recover,
 	}
 	svc.Connected = func(botID uuid.UUID) bool { return slices.Contains(sup.Connected(), botID) }
 	active.Store(svc)
+	if d.OnShutdown != nil {
+		d.OnShutdown(func(ctx context.Context) { svc.Drain(ctx, sup.Stop) })
+	}
 	go sup.Run(d.Lifecycle)
 	logger.Info("discord relay: routes registered, gateway supervisor started")
 }

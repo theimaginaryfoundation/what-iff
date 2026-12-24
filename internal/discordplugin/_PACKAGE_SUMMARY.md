@@ -9,6 +9,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 - **`init`:** registers the reply hook (which does nothing until the plugin is applied) and the plugin.
 - **`apply`:** reads `DISCORD_RELAY_ENABLED` (off for `false`, `0` or `off`; read here rather than at init so a value from `.env` counts), mounts the routes on the authenticated router, builds the `discordrelay.Service` with the turn policy from the environment (`relaykit.PolicyFromEnv`, ADR 0x031), and starts the gateway supervisor on the server's lifecycle context.
+  The supervisor runs the service's `Recover` when it starts leading, and the server's shutdown runs its `Drain` (`plugins.Deps.OnShutdown`), which stops the supervisor.
   The gateway sink forwards messages, channel renames (`ChannelRenamed`) and each server's channels at connect (`ChannelsSeen`) to the service, the last two run off the event goroutine.
   Listing a server's channels (`listChannels`) also records the current names of the bot's bound channels among them (`discordrelay.SyncChannelNames`, what-iff#353).
 - **`Handler` (`handlers.go`):** bots (add with token validation, update, pause, remove, sync profile, start an owner DM link with `/bots/{id}/dm-link` (409 while the DMs are linked), list servers and channels), bindings (create, update with `answer_agents`, `answer_name`, `listen` and `listen_daily_checks` (1 to 500), and `post_without_asking`, remove), a thread's Discord state, and the composer toggle (`/chats/{chatId}/pending/{bindingId}`).

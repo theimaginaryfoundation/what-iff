@@ -46,6 +46,9 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   Whoever creates the outbound link sends the reply (`StartOutboundDiscordLink` is the claim), and every part carries the same `nonce` on each attempt with `enforce_nonce` (`postNonce`), so a part whose answer was lost is not posted twice.
   A failed post that certainly left nothing in Discord (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed (`relaykit.Unconfirmed`).
   Narration the app folds away is left out (`relaykit.ReplyText`).
+- **Restarts (`restart.go`, ADR 0x025 §2):** `Drain` ends the relay's work when the server stops: posts in progress finish, and whoever's turn was cut off or whose tag was waiting gets `NoticeRestarted` once per thread, never a bot.
+  `Recover` runs when an instance starts leading: it posts the replies an ended server saved but did not post, and gives the notice for turns that ended without one.
+  Someone whose message was only overheard is not told: the saved turn's note says whether the persona joined by itself or was tagged (`askersOfTurn`).
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
 - **Tagging (`mentions.go`):** turns `@name` in a reply from the binding's own relay thread into a Discord mention (`resolveMentions`), for the people who spoke to the persona there in the last 7 days (`RecentDiscordSpeakers`) and, where the binding answers bots, the other personas' bots that would answer it (`DiscordPeerBots`).
@@ -101,5 +104,6 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 - `post_once_test.go` posts through the real `REST` client to a stand-in for Discord that takes a message and loses the answer (what-iff#694), and races two sends of one reply.
 - `post_again_test.go` fails posts in ways that did and did not leave a message, then runs the hook again.
+- `restart_test.go` covers who is told when the server stops and by the next leader, among tags, bots and overheard talk.
 - `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `edits_test.go` covers edits and deletes, and `mentions_test.go` tagging (two personas tagging each other until the guard stops them, too), through the same fakes; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
   The DM tests in `service_test.go` cover linking, strangers and unlinked DMs, and a link that cannot be saved.

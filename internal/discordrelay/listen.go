@@ -79,9 +79,12 @@ const listenNote = "(Relay note: nobody tagged you. These are the channel's late
 
 // listenTagNote opens a turn where someone addressed the persona after a conversation it
 // overheard; %d is the number of messages.
-const listenTagNote = "(Relay note: %d messages. The last one addressed you, and so may others that tag or name you; the rest are the channel's " +
+const listenTagNote = "(Relay note: %d messages. " + listenTagMark + "the channel's " +
 	"conversation since you last spoke, which nobody addressed to you. Write one reply, mainly to the last message, using the conversation for context. " +
 	"It is posted as a reply to the last message, so address anyone else by name.)"
+
+// listenTagMark is how a saved turn shows that it opened with listenTagNote (askersOfTurn).
+const listenTagMark = "The last one addressed you, and so may others that tag or name you; the rest are "
 
 // listenPlace is one place's conversation: a bound channel, or a Discord thread inside it.
 type listenPlace struct {

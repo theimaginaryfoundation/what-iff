@@ -29,6 +29,12 @@ type Store interface {
 	// the binding answered since a time, and the other personas' bots that would answer a tag there.
 	RecentDiscordSpeakers(ctx context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error)
 	DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error)
+	// UnansweredDiscordLinks, ClaimDiscordNotice, ReleaseDiscordNotice and LatestTurnJob are for the
+	// messages a restart left without an answer (restart.go).
+	UnansweredDiscordLinks(ctx context.Context, since time.Time) ([]models.DiscordMessageLink, error)
+	ClaimDiscordNotice(ctx context.Context, linkID uuid.UUID) (bool, error)
+	ReleaseDiscordNotice(ctx context.Context, linkID uuid.UUID) error
+	LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error)
 	StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error)
 	FinishOutboundDiscordLink(ctx context.Context, linkID uuid.UUID, postedIDs []string, postErr error) error
 	ConsumeDiscordPendingPosts(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
@@ -74,6 +80,8 @@ type Store interface {
 const (
 	NoticeFailed = "Sorry, I couldn't reply to that just now."
 	NoticeBusy   = "I'm getting a lot of messages at once, so I skipped some. Tag me again if I missed yours."
+	// NoticeRestarted is for a tag a restart of the server left without an answer.
+	NoticeRestarted = "I was restarted before I could answer. Please ask me again."
 )
 
 // UnrestrictedWarning is recorded on a binding (its last_error, shown in the app,
@@ -143,6 +151,10 @@ type Service struct {
 	// Policy paces turns: how many tags may wait as the next batch, and the agent-to-agent
 	// loop guard (relaykit.Policy; zero fields take the defaults).
 	Policy relaykit.Policy
+	// Stopping is how the relay ends its work when the server stops (Drain), and Recovery how it
+	// looks for what an earlier server left (Recover).
+	Stopping relaykit.Stopping
+	Recovery relaykit.RecoveryTiming
 	// PostRetries is how many times a failed post is retried (transient errors only).
 	PostRetries int
 	// RetryBackoff is the wait before the first retry; it doubles each time.
@@ -168,6 +180,8 @@ type Service struct {
 	spoke          map[string]time.Time
 	// edits holds edits and deletes not yet delivered (edits.go).
 	edits editState
+	// told is who got NoticeRestarted while this server stops.
+	told relaykit.Told
 }
 
 type inboundWork struct {
@@ -223,6 +237,12 @@ func (s *Service) setDefaults() {
 // with the other tags of its place to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
 	s.defaults()
+	// ctx stays the connection's: turns and listening timers started from here outlive this call.
+	_, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	reason, ok := s.trigger(ctx, botID, botUserID, msg)
 	if !ok {
 		// Nobody addressed the bot: where it listens, the message is part of the conversation.
@@ -281,6 +301,10 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	queued := s.queueTogether(ctx, key, works, works)
 	s.listenMu.Unlock()
 	if queued {
+		return
+	}
+	if s.turns.Closed() {
+		s.leave(ctx, []inboundWork{{target: *target, msg: msg, reason: reason}}) // the server is stopping
 		return
 	}
 	s.Logger.Warn("discord relay: queue full; dropping tag",
@@ -386,6 +410,11 @@ func (s *Service) release(id uuid.UUID) { s.replies.Release(id) }
 // for the chat (by the composer toggle or the post_to_discord tool).
 func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 	s.defaults()
+	ctx, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		return // the next server posts it (Recover)
+	}
+	defer end()
 	postedTo := map[uuid.UUID]bool{}
 
 	if ev.TriggerMessageID != nil {
@@ -472,7 +501,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 	reply, err := s.Store.GetChatMessage(ctx, bot.OwnerID, messageID)
 	if err != nil {
 		log.Error("discord relay: read reply", zap.Error(err))
-		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, err)
+		record, cancel := relaykit.RecordContext(ctx)
+		defer cancel()
+		_ = s.Store.FinishOutboundDiscordLink(record, link.ID, ids, err)
 		return
 	}
 	parts, mentions := SplitForDiscord(relaykit.ReplyText(reply)), []string(nil)
@@ -528,7 +559,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 			replyTo = "" // the first part already went out as the reply
 		}
 	}
-	if ferr := s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, relaykit.Unconfirmed(err, unsure)); ferr != nil {
+	record, cancel := relaykit.RecordContext(ctx)
+	defer cancel()
+	if ferr := s.Store.FinishOutboundDiscordLink(record, link.ID, ids, relaykit.Unconfirmed(err, unsure)); ferr != nil {
 		log.Error("discord relay: finish outbound", zap.Error(ferr))
 	}
 	switch {
@@ -554,6 +587,10 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 // postInboundReply posts a finished reply back to the channel (or Discord thread) its inbound
 // link came from, and records the binding it went to.
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
+	if !s.replies.Answer(*ev.TriggerMessageID) {
+		postedTo[inbound.BindingID] = true // whoever asked was told to ask again (cutOff)
+		return
+	}
 	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err == nil {
 		replyTo := ""
 		// A conversation the persona joined is answered with an ordinary message: a reply would
@@ -590,11 +627,14 @@ func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 	return s.replies.TakeOrphan(messageID)
 }
 
-// notice posts a short reply to the triggering message; failures are ignored.
-func (s *Service) notice(ctx context.Context, token, channelID, replyTo, text string) {
-	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, []string{postNonce("notice", channelID, replyTo, text)}, nil, nil); err != nil {
+// notice posts a short reply to the triggering message; a failure is not retried. It reports
+// whether the notice is there, or may be.
+func (s *Service) notice(ctx context.Context, token, channelID, replyTo, text string) bool {
+	_, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, []string{postNonce("notice", channelID, replyTo, text)}, nil, nil)
+	if err != nil {
 		s.Logger.Debug("discord relay: notice failed", zap.Error(err))
 	}
+	return err == nil || !notTaken(err)
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) bool { return relaykit.SleepCtx(ctx, d) }

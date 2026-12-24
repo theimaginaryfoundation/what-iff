@@ -6,8 +6,8 @@ Holds one Discord Gateway (websocket) connection per active bot, on exactly one 
 
 ## Responsibilities
 
-- **`Supervisor.Run`:** the Discord face of `relaykit.Supervisor` (shared with the Buzz and Slack gateways): while it holds the leader lock, reconciles the open connections with `BotSource.ActiveBots` about every 30 s (open new bots, reopen on a new token or intents, close removed ones); followers retry the lock about every 15 s.
-  On shutdown or a lost lock it closes every connection and releases the lock.
+- **`Supervisor.Run`:** the Discord face of `relaykit.Supervisor` (shared with the Buzz and Slack gateways): while it holds the leader lock, reconciles the open connections with `BotSource.ActiveBots` about every 30 s (open new bots, reopen on a new token or intents, close removed ones); followers retry the lock about every 5 s.
+  On shutdown (`Stop`) or a lost lock it closes every connection and releases the lock; `OnLead` runs while it leads.
 - **Refused connections:** a Gateway close Discord repeats on every retry is recorded on the bot through `Supervisor.Status` (`SetDiscordBotStatus`).
   Close 4004 (authentication failed) marks it `invalid_token` and 4014 (disallowed intents: Message Content switched off in the Developer Portal) marks it `intent_disabled`, each with the reason the owner is shown.
   Either takes the bot off the active list, so it is not redialled every reconcile; other dial errors leave it active for the next one.

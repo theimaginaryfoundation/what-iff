@@ -1,0 +1,165 @@
+package discordrelay
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+)
+
+// The restart half of the store: links are kept as the datastore keeps them, and no job is known.
+
+func (f *fakeStore) UnansweredDiscordLinks(context.Context, time.Time) ([]models.DiscordMessageLink, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	told := map[uuid.UUID]bool{} // turns someone was told about, which are dealt with
+	for _, l := range f.links {
+		if l.ChatMessageID != nil && l.Status == models.DiscordLinkFailed {
+			told[*l.ChatMessageID] = true
+		}
+	}
+	var out []models.DiscordMessageLink
+	for _, l := range f.links {
+		if l.Direction == "inbound" && l.Status == models.DiscordLinkReceived && (l.ChatMessageID == nil || !told[*l.ChatMessageID]) {
+			out = append(out, *l)
+		}
+	}
+	slices.SortFunc(out, func(a, b models.DiscordMessageLink) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out, nil
+}
+
+func (f *fakeStore) ClaimDiscordNotice(_ context.Context, id uuid.UUID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.ID == id && l.Status == models.DiscordLinkReceived {
+			l.Status = models.DiscordLinkFailed
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeStore) ReleaseDiscordNotice(_ context.Context, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.ID == id {
+			l.Status = models.DiscordLinkReceived
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) LatestTurnJob(context.Context, uuid.UUID) (*models.Job, error) {
+	return f.job, nil
+}
+
+// stop drains the relay as a stopping server does, with hardly any time for running turns.
+func (h *harness) stop(t *testing.T) {
+	t.Helper()
+	h.svc.Stopping.Grace = 20 * time.Millisecond
+	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancel()
+	disconnected := false
+	h.svc.Drain(ctx, func(context.Context) { disconnected = true })
+	assert.True(t, disconnected)
+	require.NoError(t, ctx.Err(), "the drain ended by itself")
+}
+
+func TestARestartIsToldOnceToEachPersonWhoTaggedTheBot(t *testing.T) {
+	h := newHarness(t)
+	h.listening(t, "WAIT")
+	h.svc.TurnTimeout = time.Minute
+	h.target.Binding.AnswerAgents = true
+	say := func(m InboundMessage) { h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, m) }
+	say(h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	say(h.chatter("m2", "333", "I was only talking"))
+	say(h.tag("m3"))
+	bob := h.tag("m4")
+	bob.AuthorID, bob.AuthorName = "444", "bob"
+	say(bob)
+	nova := h.tag("m5")
+	nova.AuthorID, nova.AuthorIsBot = "555", true
+	say(nova)
+	inThread := h.tag("m6")
+	inThread.ChannelID, inThread.ParentChannelID = "thread", "c"
+	say(inThread)
+
+	h.stop(t)
+
+	var told []string
+	for _, p := range h.discord.allPosts() {
+		assert.Equal(t, []string{NoticeRestarted}, p.parts)
+		told = append(told, p.replyTo)
+	}
+	assert.ElementsMatch(t, []string{"m3", "m4", "m6"}, told)
+	assert.Len(t, h.turns.started(), 1, "no turn starts on a stopping server")
+}
+
+func TestANewLeaderTellsOnlyThoseWhoAskedThePersona(t *testing.T) {
+	for _, tt := range []struct {
+		name, turn string // turn is the saved user message; "" is one that never began
+		listen     bool
+		depth      int // of the newest message
+		want       []string
+	}{
+		{name: "tags", turn: "alice: one\nbob: two", want: []string{"m2", "m1"}},
+		{name: "a conversation it joined", turn: listenNote + "\nalice: one\nbob: two"},
+		{name: "a tag after talk it overheard", turn: "(a note)\n" + fmt.Sprintf(listenTagNote, 2) + "\nalice: one\nbob: two", want: []string{"m2"}},
+		{name: "another bot", turn: "alice: one\nnova: two", depth: 1, want: []string{"m1"}},
+		{name: "tags whose turn never began", want: []string{"m2", "m1"}},
+		{name: "messages of a listening channel whose turn never began", listen: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.target.Binding.Listen = tt.listen
+			h.store.job = &models.Job{ID: uuid.New(), Status: models.JobStatusFailed}
+			turn := uuid.New()
+			h.store.messages[turn] = &models.ChatMessage{ID: turn, Message: tt.turn}
+			for i, author := range []string{"222", "444"} {
+				at := time.Now().Add(time.Duration(i-600) * time.Second)
+				id, name := uuid.New(), fmt.Sprint("m", i+1)
+				l := &models.DiscordMessageLink{ID: id, BindingID: h.target.Binding.ID, Direction: "inbound", DiscordMessageID: &name,
+					DiscordChannelID: "c", AuthorID: author, Status: models.DiscordLinkReceived, CreatedAt: at}
+				if tt.turn != "" {
+					l.ChatMessageID = &turn
+				}
+				if i == 1 {
+					l.AgentDepth = tt.depth
+				}
+				h.store.links[id] = l
+			}
+			h.svc.Recovery.Every, h.svc.Recovery.Stale = 5*time.Millisecond, time.Millisecond
+			h.svc.Recover(h.ctx, make(chan struct{})) // ends by itself
+
+			var told []string
+			for _, p := range h.discord.allPosts() {
+				assert.Equal(t, []string{NoticeRestarted}, p.parts)
+				told = append(told, p.replyTo)
+			}
+			assert.ElementsMatch(t, tt.want, told)
+		})
+	}
+}
+
+// A bot paused since, or one whose connection is not up yet, stays quiet.
+func TestANewLeaderPostsNothingForABotThatIsNotConnected(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Connected = func(uuid.UUID) bool { return false }
+	h.store.job = &models.Job{ID: uuid.New(), Status: models.JobStatusFailed}
+	turn, id, name := uuid.New(), uuid.New(), "m1"
+	h.store.messages[turn] = &models.ChatMessage{ID: turn, Message: "alice: one"}
+	h.store.links[id] = &models.DiscordMessageLink{ID: id, BindingID: h.target.Binding.ID, Direction: "inbound", ChatMessageID: &turn,
+		DiscordMessageID: &name, DiscordChannelID: "c", AuthorID: "222", Status: models.DiscordLinkReceived, CreatedAt: time.Now().Add(-time.Minute)}
+	h.svc.Recovery.Every, h.svc.Recovery.Stale = 5*time.Millisecond, time.Millisecond
+	h.svc.Recover(h.ctx, make(chan struct{}))
+	assert.Empty(t, h.discord.allPosts())
+}
