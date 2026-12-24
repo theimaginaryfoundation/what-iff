@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -35,6 +36,8 @@ type Store interface {
 	GetBuzzCommunity(ctx context.Context, userID, id uuid.UUID) (*models.BuzzCommunity, error)
 	GetBuzzConnection(ctx context.Context, userID, id uuid.UUID) (*models.BuzzConnection, error)
 	UpdateBuzzCommunity(ctx context.Context, userID, id uuid.UUID, p models.BuzzCommunityPatch) (*models.BuzzCommunity, error)
+	// SetBuzzCommunityState records how the connection stands, unless the owner paused the community.
+	SetBuzzCommunityState(ctx context.Context, id uuid.UUID, status models.BuzzCommunityStatus, lastError string) error
 	DeleteBuzzCommunity(ctx context.Context, userID, id uuid.UUID) error
 
 	CreateBuzzBinding(ctx context.Context, userID, communityID uuid.UUID, in models.BuzzBindingCreate) (*models.BuzzBinding, error)
@@ -385,7 +388,7 @@ func (h *Handler) addCommunity(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err, "Failed to save the community")
 		return
 	}
-	community = h.recheck(r.Context(), userID, community.ID, true)
+	community = h.recheck(r.Context(), userID, community, true)
 	h.changed()
 	h.Logger.Info("buzz community added", zap.String("community_id", community.ID.String()), zap.String("status", string(community.Status)))
 	handlerutils.RespondWithJSON(w, h.Logger, http.StatusCreated, community)
@@ -497,12 +500,16 @@ func communityName(info *buzzrelay.RelayInfo, ep buzzrelay.Endpoint) string {
 
 // recheck publishes the persona's profile and probes whether the community lets it in,
 // recording the result on the community. The gateway keeps the state current afterwards;
-// this gives the owner an answer straight away. withProfile publishes the profile first.
-func (h *Handler) recheck(ctx context.Context, userID, communityID uuid.UUID, withProfile bool) *models.BuzzCommunity {
-	conn, err := h.Store.GetBuzzConnection(ctx, userID, communityID)
+// this gives the owner an answer straight away. withProfile publishes the profile first. It
+// returns the community as it then is, or community itself when that cannot be read, and carries on
+// when the owner closes the page meanwhile.
+func (h *Handler) recheck(ctx context.Context, userID uuid.UUID, community *models.BuzzCommunity, withProfile bool) *models.BuzzCommunity {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	defer cancel()
+	conn, err := h.Store.GetBuzzConnection(ctx, userID, community.ID)
 	if err != nil {
-		c, _ := h.Store.GetBuzzCommunity(ctx, userID, communityID)
-		return c
+		h.Logger.Warn("buzz community recheck", zap.String("community_id", community.ID.String()), zap.Error(err))
+		return community
 	}
 	status, detail := h.probe(ctx, conn)
 	if withProfile && status == models.BuzzCommunityActive {
@@ -510,13 +517,24 @@ func (h *Handler) recheck(ctx context.Context, userID, communityID uuid.UUID, wi
 			h.Logger.Warn("buzz profile publish failed", zap.Error(err))
 		}
 	}
-	patch := models.BuzzCommunityPatch{Status: &status, LastError: &detail, ConnectedNow: status == models.BuzzCommunityActive}
-	if c, err := h.Store.UpdateBuzzCommunity(ctx, userID, communityID, patch); err == nil {
+	// The probe may have used up its time; its result is still recorded.
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancelRecord()
+	if err := h.Store.SetBuzzCommunityState(recordCtx, community.ID, status, detail); err != nil {
+		h.Logger.Warn("buzz community recheck: record the result", zap.String("community_id", community.ID.String()), zap.Error(err))
+	}
+	if c, err := h.Store.GetBuzzCommunity(recordCtx, userID, community.ID); err == nil && c != nil {
 		return c
 	}
-	c, _ := h.Store.GetBuzzCommunity(ctx, userID, communityID)
-	return c
+	return community
 }
+
+// recheckTimeout bounds asking a community and publishing the profile there; recordTimeout,
+// saving what came of it.
+const (
+	recheckTimeout = 45 * time.Second
+	recordTimeout  = 5 * time.Second
+)
 
 // probe asks the community something only members may read (the persona's own profile).
 func (h *Handler) probe(ctx context.Context, conn *models.BuzzConnection) (models.BuzzCommunityStatus, string) {
@@ -688,7 +706,7 @@ func (h *Handler) updateCommunity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if community.Status != models.BuzzCommunityDisabled && (req.Recheck || req.Invite != "" || req.Attestation != nil || req.Enabled != nil) {
-		community = h.recheck(r.Context(), userID, id, true)
+		community = h.recheck(r.Context(), userID, community, true)
 	}
 	h.changed()
 	handlerutils.RespondWithJSON(w, h.Logger, http.StatusOK, community)

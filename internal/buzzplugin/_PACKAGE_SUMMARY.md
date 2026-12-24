@@ -15,6 +15,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
   The datastore clears a binding's mark in the write that pauses or breaks it; the work list is also wrapped (`gateway.list`) so a binding that drops out of it loses its mark in memory (and on its row, retried until it succeeds), and `note` ignores bindings not being listened to, so a closing session cannot bring a mark back.
 - **`Handler` (`handlers.go`):** identities (generate the persona's key, pause, remove, publish the profile), communities (join by open relay, invite with join terms, or an admin adding the npub; optional owner attestation; check again; pause), channels (list, join a public one), bindings (create with a sandboxed relay thread or an acknowledged existing one), a thread's Buzz state and the composer toggle.
   After a change it kicks the supervisor so the gateway reconciles at once.
+  A community is saved before it is checked (`recheck`); the check finishes and is recorded when the owner leaves the page, and never resumes a community paused meanwhile.
   Moving a binding whose thread was deleted (`buzzrelay.ThreadDeletedError`) to another thread (`chat_id` on update) also reactivates it (#492); one broken for another reason stays broken.
 
 ## Key types and entry points

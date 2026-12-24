@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,6 +32,8 @@ type fakeStore struct {
 	chats     map[uuid.UUID]*models.Chat
 	persona   *models.Personality
 	createdCh []models.Chat
+	// readErr fails reading a saved community.
+	readErr error
 }
 
 func newFakeStore(owner uuid.UUID) *fakeStore {
@@ -86,6 +89,9 @@ func (f *fakeStore) GetBuzzConnection(_ context.Context, user, id uuid.UUID) (*m
 	if !ok || !f.mine(user) {
 		return nil, datastore.ErrBuzzCommunityNotFound
 	}
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
 	return c, nil
 }
 
@@ -112,6 +118,17 @@ func (f *fakeStore) UpdateBuzzCommunity(_ context.Context, user, id uuid.UUID, p
 		c.Community.PolicyVersion = p.PolicyVersion
 	}
 	return &c.Community, nil
+}
+
+// SetBuzzCommunityState leaves a paused community paused, as the datastore does.
+func (f *fakeStore) SetBuzzCommunityState(ctx context.Context, id uuid.UUID, status models.BuzzCommunityStatus, lastError string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if c := f.comms[id]; c != nil && c.Community.Status != models.BuzzCommunityDisabled {
+		c.Community.Status, c.Community.LastError = status, &lastError
+	}
+	return nil
 }
 
 func (f *fakeStore) GetPersonality(context.Context, uuid.UUID, uuid.UUID) (*models.Personality, error) {
@@ -187,6 +204,8 @@ type fakeRelay struct {
 	confirmed []bool
 	member    bool
 	published []nostr.Event
+	// during runs while the community is being asked.
+	during func()
 }
 
 func (r *fakeRelay) Info(context.Context, buzzrelay.Endpoint) (*buzzrelay.RelayInfo, error) {
@@ -204,7 +223,13 @@ func (r *fakeRelay) ClaimInvite(_ context.Context, _ buzzrelay.Endpoint, _ buzzr
 	return false, nil
 }
 
-func (r *fakeRelay) Query(_ context.Context, _ buzzrelay.Endpoint, s buzzrelay.Signer, _ ...buzzrelay.Filter) ([]nostr.Event, error) {
+func (r *fakeRelay) Query(ctx context.Context, _ buzzrelay.Endpoint, s buzzrelay.Signer, _ ...buzzrelay.Filter) ([]nostr.Event, error) {
+	if r.during != nil {
+		r.during()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !r.member && s.Attestation == nil {
 		return nil, buzzrelay.ErrNoAccess
 	}
@@ -238,9 +263,14 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) do(method, path string, body any) (int, map[string]any) {
 	r.t.Helper()
+	return r.doCtx(context.Background(), method, path, body)
+}
+
+func (r *rig) doCtx(ctx context.Context, method, path string, body any) (int, map[string]any) {
+	r.t.Helper()
 	raw, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, r.user))
+	req = req.WithContext(context.WithValue(ctx, middleware.UserIDKey, r.user))
 	rec := httptest.NewRecorder()
 	r.router.ServeHTTP(rec, req)
 	var out map[string]any
@@ -320,6 +350,47 @@ func TestAddCommunityWithoutAccessNeedsAccess(t *testing.T) {
 
 	code, _ = r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "http://localhost:3000"})
 	assert.Equal(t, http.StatusBadRequest, code, "plain http is refused outside development")
+}
+
+// The community is saved by then, so the owner sees it and the gateway takes it up.
+func TestACommunityThatCannotBeCheckedIsStillAdded(t *testing.T) {
+	r := newRig(t)
+	r.createAgent()
+	r.store.readErr = errors.New("database is busy")
+
+	code, out := r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
+
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, "wss://acme.example", out["relay_url"])
+	assert.Equal(t, 1, r.kicks, "the gateway is told")
+}
+
+func TestAPauseWhileACommunityIsCheckedStays(t *testing.T) {
+	r := newRig(t)
+	r.createAgent()
+	r.relay.during = func() {
+		for _, c := range r.store.comms {
+			c.Community.Status = models.BuzzCommunityDisabled
+		}
+	}
+
+	code, out := r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
+
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, "disabled", out["status"])
+}
+
+func TestACheckGoesOnWhenTheOwnerLeavesThePage(t *testing.T) {
+	r := newRig(t)
+	r.createAgent()
+	r.relay.member = true
+	ctx, leave := context.WithCancel(context.Background())
+	r.relay.during = leave
+
+	code, out := r.doCtx(ctx, http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
+
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, "active", out["status"], "a member is not shown as out of reach")
 }
 
 func TestAttestationsMustBeSignedForThePersona(t *testing.T) {
