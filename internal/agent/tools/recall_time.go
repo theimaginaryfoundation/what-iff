@@ -40,7 +40,7 @@ var (
 //	"last 7 days" / "last 3 hours" / "last 2 weeks" / "last 6 months"
 //	"before 2025-01-01"
 //	"after 2025-06-01" (also "since ...")
-//	"between 2025-01-01 and 2025-03-01"
+//	"between 2025-01-01 and 2025-03-01" (the last day included)
 //	a bare date ("2025-06-01") — treated as after that date
 //
 // An empty scope returns a zero window (no filtering) and no error. `now` is injected
@@ -69,9 +69,15 @@ func parseTimeScope(scope string, now time.Time) (timeWindow, error) {
 		if err != nil {
 			return timeWindow{}, err
 		}
+		endText := m[2]
 		// Normalize order so callers never see Min > Max.
 		if start.After(end) {
-			start, end = end, start
+			start, end, endText = end, start, m[1]
+		}
+		// A range that ends on a bare date includes that day, up to the last microsecond, which is
+		// as fine as the database's timestamps are.
+		if !strings.Contains(endText, ":") {
+			end = end.AddDate(0, 0, 1).Add(-time.Microsecond)
 		}
 		return timeWindow{Min: &start, Max: &end}, nil
 	}

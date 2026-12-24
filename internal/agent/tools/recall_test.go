@@ -76,6 +76,28 @@ func TestParseTimeScope(t *testing.T) {
 		}
 	})
 
+	at := func(s string) time.Time {
+		d, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, tc := range []struct{ name, scope, min, max string }{
+		{"between includes its last day", "between 2025-06-02 and 2025-06-06", "2025-06-02T00:00:00Z", "2025-06-06T23:59:59.999999Z"},
+		{"one day", "between 2025-06-05 and 2025-06-05", "2025-06-05T00:00:00Z", "2025-06-05T23:59:59.999999Z"},
+		{"the later day is the last, whichever comes first", "between 2025/06/06 and 2025/06/02", "2025-06-02T00:00:00Z", "2025-06-06T23:59:59.999999Z"},
+		{"a time is used as given", "between 2025-06-05 and 2025-06-05T12:00:00", "2025-06-05T00:00:00Z", "2025-06-05T12:00:00Z"},
+		{"so is midnight", "between 2025-06-04 and 2025-06-05T00:00:00Z", "2025-06-04T00:00:00Z", "2025-06-05T00:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, err := parseTimeScope(tc.scope, now)
+			if err != nil || w.Min == nil || w.Max == nil || !w.Min.Equal(at(tc.min)) || !w.Max.Equal(at(tc.max)) {
+				t.Fatalf("got %v to %v, err=%v", w.Min, w.Max, err)
+			}
+		})
+	}
+
 	t.Run("bare date treated as after", func(t *testing.T) {
 		w, err := parseTimeScope("2025-06-01", now)
 		if err != nil || w.Min == nil {

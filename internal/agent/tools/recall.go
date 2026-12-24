@@ -101,7 +101,7 @@ Modes:
 - lifecycle_events (alias: merge_history): paginated audit list of memory lifecycle events (fold/link, archive_memory archives with their reason, and related merge-audit rows — not semantic search). Filter with query (content substring), target (a survivor memory ID), and time_scope. Responses include page, total_count, has_more, and next_page_token when more pages exist.
 - digest: what happened in the other conversations since you last talked here (or in time_scope) -> each active one, newest first, with its message count and the last message from each side, cut short. Read one in full with conversation.
 
-Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B"), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, lifecycle_events, and digest), max_chunks (depth; origin defaults to 5 turns; digest defaults to 10 conversations; lifecycle_events defaults to 20 events per page).
+Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B", B included), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, lifecycle_events, and digest), max_chunks (depth; origin defaults to 5 turns; digest defaults to 10 conversations; lifecycle_events defaults to 20 events per page).
 
 Don't use find_context for information already in your context window, or for general world knowledge.`
 
