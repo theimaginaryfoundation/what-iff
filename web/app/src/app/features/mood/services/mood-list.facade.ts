@@ -18,6 +18,7 @@ import { MoodService } from '../../../core/services/mood.service';
 import { PersonalityService } from '../../../core/services/personality.service';
 import { RitualService } from '../../../core/services/ritual.service';
 import { loadAllPages } from '../../../core/utils/load-all-pages';
+import { initials } from '../../../shared/ui/helpers/initials.helpers';
 import { personalityCoverUrl } from '../../personality/helpers/cover-image.helpers';
 import { personalityAccent } from '../../personality/helpers/personality-vm.helpers';
 import { ModeEditModalState } from '../components/mode-edit-modal.component';
@@ -28,7 +29,6 @@ import {
   ModePersonalityVm,
   filterAssociationOptions,
   filterMoodsBySelectedPersonalities,
-  initialsForName,
   mcpServerCountLabel,
   moodSkillsChipText,
 } from '../helpers/mode-vm.helpers';
@@ -729,7 +729,7 @@ export class MoodListFacade {
       name: personality.name,
       accentColor: personalityAccent(personality),
       coverUrl: personalityCoverUrl(personality, [], this.galleryService.getImageUrl.bind(this.galleryService)),
-      initials: initialsForName(personality.name),
+      initials: initials(personality.name, 2),
     };
   }
 }
