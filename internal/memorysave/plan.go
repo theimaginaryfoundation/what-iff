@@ -319,10 +319,26 @@ func linkNames(text string) []string {
 	return out
 }
 
-// containsFold reports whether body contains needle, ignoring case and runs of whitespace.
+// containsFold reports whether body contains needle as whole words, ignoring case and runs of
+// whitespace: "is 3" is not in "is 35". The body is searched as one text, not line by line, because
+// a fact may span several lines.
 func containsFold(body, needle string) bool {
-	n := squash(stripLinks(needle))
-	return n != "" && strings.Contains(squash(stripLinks(body)), n)
+	b, n := squash(stripLinks(body)), squash(stripLinks(needle))
+	if n == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(b[from:], n)
+		if i < 0 {
+			return false
+		}
+		start := from + i
+		if wordBoundary(b, start, start+len(n)) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(b[start:])
+		from = start + size
+	}
 }
 
 func squash(s string) string {

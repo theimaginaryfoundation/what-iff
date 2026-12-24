@@ -50,6 +50,24 @@ func TestPlan_Routing(t *testing.T) {
 			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionUnchanged, Reason: ReasonAlreadyThere}},
 		},
 		{
+			name: "a longer number on the page is not the same fact",
+			in: PlanInput{Content: "Dana Lee is 3", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee is 35")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionAppend, Body: "- Dana Lee is 3"}},
+		},
+		{
+			name: "a fact is found after a place that only looks like it",
+			in: PlanInput{Content: "Dana Lee is 3", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee is 35\n- Dana Lee is 3, says Alex")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionUnchanged, Reason: ReasonAlreadyThere}},
+		},
+		{
+			name: "a fact of several lines is found again",
+			in: PlanInput{Content: "Dana Lee likes:\n- tea\n- rain", Scope: ScopeUser, About: []string{"Dana Lee"},
+				Pages: map[string]PageState{"dana lee": agentPage("- Dana Lee likes:\n- tea\n- rain\n- Lives in Lisbon")}},
+			want: []SubjectPlan{{Name: "Dana Lee", Action: ActionUnchanged, Reason: ReasonAlreadyThere}},
+		},
+		{
 			name: "page would go over the cap",
 			in: PlanInput{Content: "Dana Lee moved to Lisbon", Scope: ScopeUser, About: []string{"Dana Lee"},
 				Pages: map[string]PageState{"dana lee": agentPage(full)}},
