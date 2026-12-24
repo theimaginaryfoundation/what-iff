@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -275,8 +276,11 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 		Save(ctx)
 
 	if err != nil {
-		d.logger.Warn(i18n.T("user.last_login_update_failed"), zap.Error(err))
-		// Continue even if this fails as the user was created successfully
+		d.logger.Error(i18n.T("user.last_login_update_failed"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, nil, err
 	}
 
 	// Commit transaction
@@ -338,29 +342,39 @@ func (d *Datastore) GetUserByCredentials(ctx context.Context, credentials models
 		return nil, nil, err
 	}
 
-	// Generate tokens
-	tokenPair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
+	now := time.Now()
+	tokens, err := d.newSession(ctx, u, func(update *ent.UserUpdate) { update.SetLastLogin(now).SetUpdatedAt(now) })
 	if err != nil {
-		d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
 		return nil, nil, err
 	}
+	return toUserModel(u), tokens, nil
+}
 
-	// Update last login time and refresh token ID
-	_, err = d.dbClient.User.UpdateOneID(u.ID).
-		SetLastLogin(time.Now()).
-		SetRefreshTokenID(refreshTokenID).
-		SetUpdatedAt(time.Now()).
-		Save(ctx)
-
+// newSession issues a token pair for u and stores its refresh token id, which replaces the
+// account's earlier one. touch sets what else the update records.
+//
+// The pair is returned only when it was stored, and it is stored only while u still has the
+// password it was read with, so a request that overlaps a password change cannot start a session
+// the change should have ended.
+func (d *Datastore) newSession(ctx context.Context, u *ent.User, touch func(*ent.UserUpdate)) (*models.TokenPair, error) {
+	pair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
 	if err != nil {
-		d.logger.Warn(i18n.T("user.last_login_update_failed"), zap.Error(err))
-		// Continue even if this fails
+		d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
+		return nil, err
 	}
-
-	return toUserModel(u), &models.TokenPair{
-		AccessToken:  tokenPair.AccessToken,
-		RefreshToken: tokenPair.RefreshToken,
-	}, nil
+	update := d.dbClient.User.Update().
+		Where(user.ID(u.ID), user.PasswordHash(u.PasswordHash)).
+		SetRefreshTokenID(refreshTokenID)
+	touch(update)
+	stored, err := update.Save(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("user.refresh_token_update_failed"), zap.Error(err))
+		return nil, err
+	}
+	if stored == 0 {
+		return nil, ErrInvalidCredentials
+	}
+	return &models.TokenPair{AccessToken: pair.AccessToken, RefreshToken: pair.RefreshToken}, nil
 }
 
 // GetUserByID gets a user by ID
@@ -670,12 +684,14 @@ func (d *Datastore) CheckUserPassword(ctx context.Context, userID uuid.UUID, pas
 	return auth.CheckPassword(password, u.PasswordHash), nil
 }
 
-// RefreshUserToken refreshes a user's token
+// RefreshUserToken refreshes a user's token. A token that cannot be used (malformed, expired,
+// replaced by a later sign-in, or for an account an identity provider manages) is
+// ErrInvalidCredentials; its account being gone is ErrUserNotFound.
 func (d *Datastore) RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error) {
 	// Validate refresh token
 	claims, err := auth.ValidateRefreshToken(refreshToken)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrInvalidCredentials, err)
 	}
 
 	// Get user and verify refresh token ID
@@ -692,29 +708,13 @@ func (d *Datastore) RefreshUserToken(ctx context.Context, refreshToken string) (
 	if u.RefreshTokenID == "" || u.RefreshTokenID != claims.TokenID {
 		return nil, ErrInvalidCredentials
 	}
-
-	// Generate new token pair
-	tokenPair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
-	if err != nil {
-		d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
-		return nil, err
+	// These tokens belong to local sign-in. An account that has since moved to an identity provider
+	// signs in there, so a session from before the move ends here.
+	if u.PasswordHash == auth.ExternalAuthPasswordPlaceholder {
+		return nil, ErrInvalidCredentials
 	}
 
-	// Update refresh token ID
-	_, err = d.dbClient.User.UpdateOneID(u.ID).
-		SetRefreshTokenID(refreshTokenID).
-		SetLastSeen(time.Now()).
-		Save(ctx)
-
-	if err != nil {
-		d.logger.Warn(i18n.T("user.refresh_token_update_failed"), zap.Error(err))
-		// Continue even if this fails
-	}
-
-	return &models.TokenPair{
-		AccessToken:  tokenPair.AccessToken,
-		RefreshToken: tokenPair.RefreshToken,
-	}, nil
+	return d.newSession(ctx, u, func(update *ent.UserUpdate) { update.SetLastSeen(time.Now()) })
 }
 
 // getOrCreateExternalUser, when non-nil, provisions or links a user from an
