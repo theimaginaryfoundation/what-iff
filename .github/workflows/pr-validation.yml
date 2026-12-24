@@ -2,7 +2,7 @@ name: PR Validation
 
 on:
   pull_request:
-    # `labeled` is required so adding the run-integration label actually
+    # `labeled` is required so adding the run-local-model label actually
     # triggers a run (default types are opened/synchronize/reopened only).
     types: [opened, synchronize, reopened, labeled]
     branches: [main]
@@ -120,8 +120,7 @@ jobs:
 
       # Hermetic gate: mock LLM, dummy keys, race detector. No provider secret
       # is available to this job by design — the default suite must pass with
-      # no real key. Real-provider tests live behind //go:build integration and
-      # run only in a separate, secret-gated job.
+      # no real key. No CI job calls a real provider.
       #
       # Intentionally NOT `make test` (what `make pre-commit` runs locally):
       # `make pre-commit` verifies the suite passes at all, while this job is
@@ -161,7 +160,7 @@ jobs:
   # Postgres via docker compose, real register/login/chat/job pipeline
   # against the mock LLM. A separate job (not a step in `validate`) so this
   # doesn't lengthen that job's critical path — they run in parallel.
-  # Not opt-in like local-model-smoke/integration below: with carryforward,
+  # Not opt-in like local-model-smoke below: with carryforward,
   # a backend PR that skipped this would show the *previous* commit's
   # mock-e2e coverage for code the suite never actually ran against.
   mock-e2e:
@@ -261,8 +260,8 @@ jobs:
           fi
 
   # Real-inference smoke test against a tiny local model served by Ollama.
-  # Opt-in via the 'run-local-model' label (like 'integration' below) rather
-  # than running on every push: real-inference jobs are more failure-prone
+  # Opt-in via the 'run-local-model' label rather than running on every
+  # push: real-inference jobs are more failure-prone
   # (model-pull timeouts, nondeterministic output) than the hermetic mock
   # gate above, and installing/pulling a model on every commit is wasteful.
   # continue-on-error stays true even when triggered, since a flaky pull
@@ -298,32 +297,3 @@ jobs:
 
       - name: Run local-model smoke test
         run: make test-ci-local
-
-  # Opt-in real-provider integration tests. Runs only when the repository has
-  # an OPENAI_API_KEY secret configured AND the PR carries the
-  # 'run-integration' label — never by default, never with mock keys.
-  integration:
-    name: Integration Tests (real providers, opt-in)
-    runs-on: ubuntu-latest
-    if: contains(github.event.pull_request.labels.*.name, 'run-integration')
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      # validate's build cache, restored only: these opt-in jobs run on pull
-      # requests, which never save.
-      - name: Setup Go
-        uses: ./.github/actions/setup-go-cached
-        with:
-          name: validate
-
-      - name: Run integration-tagged tests
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          if [ -z "$OPENAI_API_KEY" ]; then
-            echo "OPENAI_API_KEY secret not configured; skipping"
-            exit 0
-          fi
-          go test -tags integration ./internal/gate/... -v

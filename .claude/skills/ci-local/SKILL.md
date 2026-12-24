@@ -23,7 +23,7 @@ on the developer machine.
 
 Not replayed: Codecov upload/validation, the visual-regression project
 (baselines only match the CI container renderer), other browser shards, and
-the label-gated real-provider jobs (`run-integration`, `run-local-model`).
+the label-gated local-model job (`run-local-model`).
 The report footer says so.
 
 ## Commands
