@@ -34,7 +34,8 @@ import (
 )
 
 const (
-	gracefulShutdownTimeout = 15 * time.Second
+	gracefulShutdownTimeout  = 15 * time.Second
+	telemetryShutdownTimeout = 5 * time.Second
 )
 
 var (
@@ -287,6 +288,8 @@ func main() {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 	sig := <-c
+	// A second signal ends the process at once, for someone who does not want to wait.
+	signal.Stop(c)
 	logger.Info("Received signal, shutting down server", zap.String("signal", sig.String()))
 
 	// Create a deadline to wait for
@@ -294,16 +297,18 @@ func main() {
 	defer cancel()
 
 	// Gracefully shutdown the server
-	if err := srv.Shutdown(ctx); err != nil {
-		logger.Fatal("Server forced to shutdown", zap.Error(err))
+	serverErr := srv.Shutdown(ctx)
+
+	// Send the telemetry recorded since the last export. It has its own time budget, so it is
+	// still sent when requests used up all of the server's.
+	telCtx, cancelTel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+	defer cancelTel()
+	if err := tel.Shutdown(telCtx); err != nil {
+		logger.Error("Failed to shutdown telemetry", zap.Error(err))
 	}
 
-	// Shutdown telemetry
-	if tel != nil {
-		if err := tel.Shutdown(ctx); err != nil {
-			logger.Error("Failed to shutdown telemetry", zap.Error(err))
-		}
+	if serverErr != nil {
+		logger.Fatal("Server forced to shutdown", zap.Error(serverErr))
 	}
-
 	logger.Info("Server gracefully stopped")
 }

@@ -238,7 +238,7 @@ func (h *Handler) PatchMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if patch.Content != nil {
-		h.embedMemories(r.Context(), userID, memoryIDs(result.Results))
+		h.embedMemories(r.Context(), w, userID, memoryIDs(result.Results))
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, result)

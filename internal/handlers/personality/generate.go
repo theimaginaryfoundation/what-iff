@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -399,7 +398,6 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	handlerutils.RefreshResponseWriteDeadline(w, 60*time.Second)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, personality)
 }
 

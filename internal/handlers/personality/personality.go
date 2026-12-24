@@ -59,7 +59,6 @@ func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
 		h.makeDefault(r.Context(), userID, personality)
 	}
 
-	handlerutils.RefreshResponseWriteDeadline(w, 60*time.Second)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, personality)
 }
 
