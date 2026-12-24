@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -118,11 +119,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		})
 	}
 
-	var scope *turnSkills // the turn's skills, so one can be named by its slug
-	if c := turnChatContextFrom(ctx); c != nil {
-		scope = c.skills
-	}
-	jobSkills, err := a.skillsByRef(ctx, chat.UserID, scope, toolArgs.SkillIDs)
+	jobSkills, err := a.jobSkillsByRef(ctx, chat.UserID, toolArgs.SkillIDs)
 	if err != nil {
 		return marshalAgentJobToolResult(createAgentJobToolResult{Success: false, Error: err.Error()})
 	}
@@ -213,7 +210,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 				zap.String("skill_id", skill.ID.String()),
 				zap.Error(attachErr),
 			)
-			unattached = append(unattached, skillSlug(skill))
+			unattached = append(unattached, fmt.Sprintf("%s (%s)", skillSlug(skill), skill.ID))
 		}
 	}
 	if len(unattached) > 0 {
@@ -246,6 +243,16 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	}
 
 	return marshalAgentJobToolResult(result)
+}
+
+// jobSkillsByRef is skillsByRef for a job tool, which gets the turn's skills from ctx, so a skill can
+// be named by its slug.
+func (a *Agent) jobSkillsByRef(ctx context.Context, userID uuid.UUID, refs []string) ([]*models.Ritual, error) {
+	var scope *turnSkills
+	if c := turnChatContextFrom(ctx); c != nil {
+		scope = c.skills
+	}
+	return a.skillsByRef(ctx, userID, scope, refs)
 }
 
 func marshalAgentJobToolResult(result createAgentJobToolResult) (string, error) {

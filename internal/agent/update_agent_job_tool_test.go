@@ -269,6 +269,17 @@ func newJobUpdateFixture(t *testing.T) *jobUpdateFixture {
 			}
 			return uuid.Nil, modelReferenceError("model \"gpt\" is ambiguous (2 prefix matches)")
 		},
+		resolveSkills: func(_ context.Context, refs []string) ([]uuid.UUID, error) {
+			var ids []uuid.UUID
+			for _, ref := range refs {
+				id, err := uuid.Parse(ref)
+				if err != nil {
+					return nil, fmt.Errorf("skill_ids names no skill of the user's: %q", ref)
+				}
+				ids = append(ids, id)
+			}
+			return ids, nil
+		},
 		logger: zap.NewNop(),
 	}
 	return f

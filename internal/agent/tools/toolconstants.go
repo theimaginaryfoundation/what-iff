@@ -342,7 +342,7 @@ Notes:
 - thread_id: "current" for this conversation, the id of another conversation (from list kind="conversations"; not a sandboxed one), or "new" for a dedicated thread made on the next run.
 - schedule_input is re-read in natural language, like when creating. A new schedule reactivates a finished one-off job.
 - model_override: a model name or id; "" goes back to the default model.
-- skill_ids replaces the job's skills with exactly this list; [] removes them all.
+- skill_ids replaces the job's skills with exactly this list of skill ids, or slugs from the skills index; [] removes them all.
 - status: "paused" stops the job from running until it is set back to "active".
 - follow_user_timezone: set only when the user asks for a job to follow them (or stop following them) when they travel.
 - parameters replaces the job's parameter definitions. parameter_values sets the named values and keeps the others; an empty value clears one.
@@ -379,7 +379,7 @@ var UpdateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"skill_ids": map[string]interface{}{
 			"type":        "array",
-			"description": "The job's skills, replacing the current ones (from list kind=\"skills\"); [] removes them all.",
+			"description": "The job's skills, replacing the current ones: skill UUIDs, or slugs from the skills index (from list kind=\"skills\"); [] removes them all.",
 			"items":       map[string]interface{}{"type": "string"},
 		},
 		"status": map[string]interface{}{

@@ -161,7 +161,7 @@ func TestRunSubagentTool_TakesASkillBySlug(t *testing.T) {
 
 // create_agent_job checks the skills before it creates the job, so a bad id leaves no job behind.
 func TestCreateAgentJobTool_RefusesUnknownSkillsAndTakesSlugs(t *testing.T) {
-	a, chatCtx, open, _, _ := newSkillRefsFixture(t)
+	a, chatCtx, open, userOnly, _ := newSkillRefsFixture(t)
 	ctx := withTurnChatContext(withTestUtilityModels(context.Background()), chatCtx)
 	// The schedule is read by the utility model.
 	parsed, err := json.Marshal(`{"schedule_type":"cron","schedule":"0 0 9 ? * *","run_at":"","timezone":"UTC","human_summary":"Daily at 9","interval_minutes":0,"max_runs":0,"error_message":""}`)
@@ -188,6 +188,30 @@ func TestCreateAgentJobTool_RefusesUnknownSkillsAndTakesSlugs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, job.Rituals, 1)
 	require.Equal(t, open.ID, job.Rituals[0].ID)
+
+	// update_agent_job names skills the same way, and a bad one leaves the job as it is.
+	update := func(skillIDs ...string) updateAgentJobToolResult {
+		raw, err := json.Marshal(map[string]any{"job_id": job.ID, "prompt": "changed", "skill_ids": skillIDs})
+		require.NoError(t, err)
+		out, err := a.updateAgentJobTool(ctx, chatCtx.chat, raw)
+		require.NoError(t, err)
+		var res updateAgentJobToolResult
+		require.NoError(t, json.Unmarshal([]byte(out), &res))
+		return res
+	}
+	for _, bad := range []string{"no-such-skill", uuid.NewString()} {
+		updated := update("release-notes", bad)
+		require.False(t, updated.Success)
+		require.Contains(t, updated.Error, bad)
+	}
+	require.False(t, update(" ").Success, "a blank entry does not remove the job's skills")
+	job, err = a.ds.GetAgentJob(ctx, chatCtx.userID, job.ID)
+	require.NoError(t, err)
+	require.Equal(t, "go", job.Prompt)
+	require.Len(t, job.Rituals, 1)
+	updated := update("mine-only", "Release-Notes", open.ID.String())
+	require.True(t, updated.Success, updated.Error)
+	require.ElementsMatch(t, []string{open.ID.String(), userOnly.ID.String()}, updated.SkillIDs)
 
 	res = create("no-such-model")
 	require.False(t, res.Success)
