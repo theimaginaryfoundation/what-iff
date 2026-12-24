@@ -66,6 +66,39 @@ func TestSignInToAServerWhose401SaysNothing(t *testing.T) {
 	assert.Equal(t, "found bugs", tn.shown(1).Text)
 }
 
+// Whoever has the provider's answer still has to be the person who started the sign-in, and only once.
+func TestSignInIsFinishedByWhoStartedIt(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	answer := tracker.approve()
+	assert.False(t, tracker.saved().OAuthHasAccessToken, "the callback alone connects nothing")
+
+	person := r.userID
+	r.userID = r.db.User.Create().SetUsername("other").SetEmail("other@example.com").SetPasswordHash("x").SaveX(t.Context()).ID
+	assert.Equal(t, http.StatusForbidden, r.request("POST", "/mcp-servers/oauth/finish", answer, nil))
+	r.userID = person
+	assert.False(t, tracker.saved().OAuthHasAccessToken)
+
+	r.must("POST", "/mcp-servers/oauth/finish", answer, nil)
+	assert.True(t, tracker.saved().OAuthHasAccessToken)
+	assert.Equal(t, http.StatusBadRequest, r.request("POST", "/mcp-servers/oauth/finish", answer, nil))
+}
+
+// An address change during a sign-in ends it: the answer was for the old server.
+func TestSignInEndsWhenTheConnectorMoves(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	answer := tracker.approve()
+
+	r.must("PATCH", tracker.path(), map[string]any{"server_url": r.server(mcptest.Options{Auth: auth}, searchTool()).URL}, nil)
+	assert.Equal(t, http.StatusBadRequest, r.request("POST", "/mcp-servers/oauth/finish", answer, nil))
+	assert.False(t, tracker.saved().OAuthHasAccessToken)
+}
+
 func TestTurnBeforeSignInAsksForIt(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)
@@ -463,6 +496,7 @@ func TestConnectionTestOfUnsavedSettings(t *testing.T) {
 		assert.Zero(t, tracker.saved().ToolCount)
 	}
 	stillBroken(map[string]any{"authentication": "Bearer right"})
+	assert.False(t, tracker.test(map[string]any{"server_url": open.URL}), "the saved key is not for another server")
 	stillBroken(map[string]any{"server_url": open.URL, "authentication": nil})
 	srv.Set(func(o *mcptest.Options) { o.Headers = map[string]string{"X-Workspace": "web"} })
 	stillBroken(map[string]any{"custom_headers": []map[string]any{{"name": "X-Workspace", "value": "web"}}})
@@ -510,6 +544,7 @@ func TestConnectorWithAKeyMovedToAnotherServer(t *testing.T) {
 	r.say("get ready", tracker.loads("search"), says("Ready."))
 
 	next := r.server(opts, mcptest.Tool{Name: "list_boards", Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("two boards") }})
+	assert.Equal(t, http.StatusBadRequest, r.request("PATCH", tracker.path(), map[string]any{"server_url": next.URL}, nil), "the saved key stays behind")
 	r.must("PATCH", tracker.path(), map[string]any{"server_url": next.URL, "authentication": "Bearer key"}, nil)
 
 	tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))

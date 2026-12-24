@@ -64,6 +64,10 @@ type MCPServer struct {
 	// means the connector sends nothing extra.
 	FixedArguments map[string]any `json:"fixed_arguments,omitempty"`
 
+	// SavedFor is where the connector's saved secrets belonged when the store read it. Leave it as it is
+	// when editing: UpdateMCPServer refuses a copy whose connector has been moved since.
+	SavedFor MCPServerAddresses `json:"-"`
+
 	// OAuthRefreshRetries counts the token refreshes in a row that got no usable answer.
 	OAuthRefreshRetries int `json:"-"`
 
@@ -135,6 +139,13 @@ type MCPServerAuthTokenUpdate struct {
 	Value    string
 }
 
+// MCPServerAddresses are the addresses a connector's saved secrets belong to: the header token and
+// custom header values to ServerURL, the OAuth client secret to OAuthTokenURL.
+type MCPServerAddresses struct {
+	ServerURL     string
+	OAuthTokenURL string
+}
+
 // MCPOAuthSecretUpdate controls tri-state updates for encrypted OAuth client secret.
 // - Provided=false: no change
 // - Provided=true, Clear=true: clear existing secret
@@ -155,6 +166,10 @@ type MCPOAuthTokenSet struct {
 	// Replaces is the sign-in these tokens renew. The save is refused when the connector has another
 	// one by then, so its newer tokens stay. Nil for a sign-in, which replaces whatever is there.
 	Replaces *MCPOAuthSignIn
+	// IssuedFor is the connector as it was when a sign-in asked for these tokens. The save is refused
+	// when it has another server or OAuth client by then, which must not be sent them. Nil for a
+	// refresh, whose sign-in (Replaces) is gone once the connector moves.
+	IssuedFor *MCPServer
 }
 
 // MCPOAuthSignIn tells one sign-in of a connector from another. The refresh token alone does not: a

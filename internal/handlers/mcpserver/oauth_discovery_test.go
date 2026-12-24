@@ -216,21 +216,20 @@ func TestRenamingADiscoveredConnectorKeepsItsSignIn(t *testing.T) {
 	assert.False(t, provider.secretUpdate.Provided)
 }
 
-func TestTheCallbackPassesIssAndListsToolsAfterSignIn(t *testing.T) {
-	userID, connectorID := uuid.New(), uuid.New()
+func TestFinishingASignInListsTheConnectorsTools(t *testing.T) {
+	connectorID := uuid.New()
 	provider := &fakeProvider{getFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
 		s := discoveredConnector(connectorID)
 		s.OAuthAccessToken = "at"
 		return s, nil
 	}}
 	prober := &fakeProber{toolCount: 7}
-	oauth := &fakeOAuthService{callbackURL: "http://localhost:4200/integrations?oauth_status=success", callbackUserID: userID, callbackConnectorID: connectorID}
+	oauth := &fakeOAuthService{finish: mcpoauth.SignInResult{Success: true, ConnectorID: connectorID}}
 	rr := httptest.NewRecorder()
-	oauthRouter(provider, prober, oauth).ServeHTTP(rr, httptest.NewRequest(http.MethodGet,
-		"/mcp-servers/oauth/callback?state=s&code=c&iss=https%3A%2F%2Fauth.example.com", nil))
+	oauthRouter(provider, prober, oauth).ServeHTTP(rr, newAuthedRequest(t, http.MethodPost, "/mcp-servers/oauth/finish",
+		[]byte(`{"state":"s","code":"c"}`)))
 
-	require.Equal(t, http.StatusFound, rr.Code)
-	assert.Equal(t, "https://auth.example.com", oauth.lastCallback.Iss)
+	require.Equal(t, http.StatusOK, rr.Code)
 	require.Equal(t, 1, prober.calls)
 	assert.Equal(t, "at", prober.last.OAuthAccessToken)
 	require.Len(t, provider.runtimeUpdates, 1)
@@ -239,37 +238,37 @@ func TestTheCallbackPassesIssAndListsToolsAfterSignIn(t *testing.T) {
 }
 
 func TestAFailedToolListingAfterSignInIsReportedNotFatal(t *testing.T) {
-	userID, connectorID := uuid.New(), uuid.New()
+	connectorID := uuid.New()
 	provider := &fakeProvider{getFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
 		return discoveredConnector(connectorID), nil
 	}}
 	prober := &fakeProber{err: errors.New("403 insufficient_scope")}
-	oauth := &fakeOAuthService{callbackURL: "http://localhost:4200/integrations?oauth_status=success", callbackUserID: userID, callbackConnectorID: connectorID}
+	oauth := &fakeOAuthService{finish: mcpoauth.SignInResult{Success: true, ConnectorID: connectorID}}
 	rr := httptest.NewRecorder()
-	oauthRouter(provider, prober, oauth).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/mcp-servers/oauth/callback?state=s&code=c", nil))
+	oauthRouter(provider, prober, oauth).ServeHTTP(rr, newAuthedRequest(t, http.MethodPost, "/mcp-servers/oauth/finish", []byte(`{"state":"s","code":"c"}`)))
 
-	require.Equal(t, http.StatusFound, rr.Code, "the person is still sent back")
+	require.Equal(t, http.StatusOK, rr.Code, "the sign-in itself worked")
 	require.Len(t, provider.runtimeUpdates, 1)
 	assert.Contains(t, provider.runtimeUpdates[0].Reason, "insufficient_scope")
 }
 
-func TestASlowToolListingDoesntHoldTheCallback(t *testing.T) {
+func TestASlowToolListingDoesntHoldTheAnswer(t *testing.T) {
 	old := signInListingWait
 	signInListingWait = 20 * time.Millisecond
 	t.Cleanup(func() { signInListingWait = old })
 
-	userID, connectorID := uuid.New(), uuid.New()
+	connectorID := uuid.New()
 	provider := &fakeProvider{getFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
 		return discoveredConnector(connectorID), nil
 	}}
 	prober := &fakeProber{block: make(chan struct{})}
 	defer close(prober.block)
-	oauth := &fakeOAuthService{callbackURL: "http://localhost:4200/integrations?oauth_status=success", callbackUserID: userID, callbackConnectorID: connectorID}
+	oauth := &fakeOAuthService{finish: mcpoauth.SignInResult{Success: true, ConnectorID: connectorID}}
 	rr := httptest.NewRecorder()
 	start := time.Now()
-	oauthRouter(provider, prober, oauth).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/mcp-servers/oauth/callback?state=s&code=c", nil))
+	oauthRouter(provider, prober, oauth).ServeHTTP(rr, newAuthedRequest(t, http.MethodPost, "/mcp-servers/oauth/finish", []byte(`{"state":"s","code":"c"}`)))
 
-	require.Equal(t, http.StatusFound, rr.Code, "sent back while the listing carries on")
+	require.Equal(t, http.StatusOK, rr.Code, "answered while the listing carries on")
 	assert.Less(t, time.Since(start), 2*time.Second)
 }
 

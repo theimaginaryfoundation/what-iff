@@ -291,7 +291,7 @@ func TestCreateBindingWithoutAChatCreatesARelayThreadForThePersona(t *testing.T)
 
 	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bindings", map[string]any{
 		"bot_id": botID, "guild_id": "g", "guild_name": "Home", "channel_id": "c", "channel_name": "#general",
-		"allow_user_ids": []string{" 123 ", "123", "not-an-id", ""},
+		"allow_user_ids": []string{" 123 ", "123", ""},
 	})
 
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -306,6 +306,29 @@ func TestCreateBindingWithoutAChatCreatesARelayThreadForThePersona(t *testing.T)
 	assert.True(t, store.bindings[0].InboundEnabled, "inbound defaults on")
 	assert.Equal(t, []string{"123"}, store.bindings[0].AllowUserIDs)
 	assert.False(t, store.bindings[0].AnswerAgents, "other bots are not answered unless asked for")
+}
+
+func TestBindingListsRefuseWhatIsNoUserID(t *testing.T) {
+	botID := uuid.New()
+	for _, list := range []string{"allow_user_ids", "deny_user_ids"} {
+		for _, ids := range [][]string{{"alice"}, {"123", "12a4"}} {
+			store := &stubStore{bots: map[uuid.UUID]*models.DiscordBotCredentials{botID: {ID: botID}}}
+			for _, call := range []struct {
+				method, path string
+				body         map[string]any
+			}{
+				{http.MethodPost, "/bindings", map[string]any{"bot_id": botID, "guild_id": "g", "channel_id": "c", list: ids}},
+				{http.MethodPatch, "/bindings/" + uuid.NewString(), map[string]any{list: ids}},
+			} {
+				rec := serve(t, newHandler(store, &stubDiscord{}), call.method, call.path, call.body)
+				require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), "Not a Discord user id: "+ids[len(ids)-1])
+			}
+			assert.Empty(t, store.bindings)
+			assert.Empty(t, store.chats, "nor is a thread left behind")
+			assert.Empty(t, store.patched)
+		}
+	}
 }
 
 func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {

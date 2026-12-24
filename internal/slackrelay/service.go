@@ -186,6 +186,7 @@ func (s *Service) setDefaults() {
 	// A thread's mentions batch together, and so do the channel's top-level ones (thread "").
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + w.msg.ThreadTS }
 	s.turns.Run = s.runInbound
+	s.turns.Logger = s.Logger
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
 	s.busy.Every = busyNoticeEvery
@@ -278,7 +279,9 @@ func (s *Service) handleMessage(ctx context.Context, app models.SlackAppCredenti
 		zap.String("binding_id", target.Binding.ID.String()), zap.String("ts", m.TS))
 	// Never to an agent: a notice it answers would feed the flood.
 	if !agent && s.busy.Due(target.Binding.ID) {
-		go s.notice(context.WithoutCancel(ctx), target.Binding.ID, m.ThreadRoot(), NoticeBusy)
+		relaykit.Go(s.Logger, "a Slack notice", func() {
+			s.notice(context.WithoutCancel(ctx), target.Binding.ID, m.ThreadRoot(), NoticeBusy)
+		})
 	}
 }
 

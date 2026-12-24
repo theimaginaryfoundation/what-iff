@@ -26,6 +26,9 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   It remembers a release that came before its waiter, and keeps a reply whose inbound link is not attached yet (an orphan) until the relay can post it.
   `Answer` and `Leave` settle whether a turn's message gets its reply or the restart notice, never both.
 - **`LogUnreadBinding`:** logs a reply that was not posted because its channel's connection could not be read; one the owner removed is not logged.
+- **`Recover`, `Go` (`goroutines.go`):** a panic while handling what someone posted is logged and ends that piece of work only, not the server.
+  Every goroutine that handles events uses them, and `TurnQueue` does for each turn.
+  `Slots` bounds how many run at once and makes the caller wait for a free one.
 - **`Throttle`:** at most one action per key per interval (the "busy" notice).
 - **`Stopping` (`stopping.go`):** a relay's orderly end when its server stops (ADR 0x025 §2).
   `Begin` counts a turn or post, and `Drain` waits for them: `Cut` tells running turns to end after `Grace`, and what still runs near the deadline has its context cancelled in time to record how it ended (`RecordContext`).
@@ -68,6 +71,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
 - **Stopping cancels nothing at first.**
   `Supervisor.Stop` closes the connections and hands the lock over but leaves the context of what they delivered alone, so running turns and posts end through `Stopping` instead.
 - **Recovery leaves a turn alone while it shows life**, since the server that ran it may still be draining; it also ignores messages newer than its own start, which this server is answering.
+  A panic over one turn is logged, and the others are still looked at.
 - **An agents-only batch counts as its deepest message** (`Batch`'s `turnDepth`), so the wrap-up hint counts from where the chain will stand after the turn.
 
 ## Testing

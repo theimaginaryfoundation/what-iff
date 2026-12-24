@@ -8,6 +8,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 	"github.com/gorilla/websocket"
 	"github.com/theimaginaryfoundation/what-iff/internal/discordrelay"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"go.uber.org/zap"
 )
 
@@ -35,7 +36,9 @@ func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dial
 		for _, f := range setup {
 			f(session)
 		}
+		// discordgo runs each event on a goroutine of its own.
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
+			defer relaykit.Recover(logger, "a Discord event")
 			if m == nil || m.Message == nil || !Answerable(m.Message) {
 				return
 			}
@@ -44,12 +47,14 @@ func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dial
 		// An edit. Discord also sends updates that only add a link preview: those carry no edit
 		// time and are not edits.
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageUpdate) {
+			defer relaykit.Recover(logger, "a Discord event")
 			if m == nil || m.Message == nil || m.EditedTimestamp == nil || on.Edited == nil {
 				return
 			}
 			on.Edited(ToInbound(s, m.Message))
 		})
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageDelete) {
+			defer relaykit.Recover(logger, "a Discord event")
 			if m == nil || m.Message == nil || on.Deleted == nil {
 				return
 			}
@@ -57,6 +62,7 @@ func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dial
 		})
 		// A moderator's purge.
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageDeleteBulk) {
+			defer relaykit.Recover(logger, "a Discord event")
 			if m == nil || len(m.Messages) == 0 || on.Deleted == nil {
 				return
 			}
@@ -65,6 +71,7 @@ func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dial
 		// A renamed channel: discordgo's state cache already holds the new name for the next
 		// message (BindingChannelName); this records it on the binding right away.
 		session.AddHandler(func(_ *discordgo.Session, c *discordgo.ChannelUpdate) {
+			defer relaykit.Recover(logger, "a Discord event")
 			if c == nil || c.Channel == nil || on.ChannelRenamed == nil || c.IsThread() {
 				return
 			}
@@ -76,6 +83,7 @@ func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dial
 		// The bot was renamed (from the Discord tab, or in the developer portal): its old name must
 		// stop starting turns now, not at the next reconnect.
 		session.AddHandler(func(s *discordgo.Session, u *discordgo.UserUpdate) {
+			defer relaykit.Recover(logger, "a Discord event")
 			if u != nil {
 				recordBotUser(s.State, u.User)
 			}
@@ -84,6 +92,7 @@ func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dial
 		// while it was closed (a deploy, an outage) are recorded here rather than waiting for the
 		// next tag in that channel.
 		session.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildCreate) {
+			defer relaykit.Recover(logger, "a Discord event")
 			if g == nil || g.Guild == nil || on.ChannelsSeen == nil {
 				return
 			}

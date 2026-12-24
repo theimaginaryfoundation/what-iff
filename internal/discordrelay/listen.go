@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"go.uber.org/zap"
 )
 
@@ -295,7 +296,10 @@ func (s *Service) setListenTimer(ctx context.Context, key string, p *listenPlace
 	}
 	p.seq++
 	seq := p.seq
-	p.timer = time.AfterFunc(after, func() { s.checkListen(ctx, key, p, seq) })
+	p.timer = time.AfterFunc(after, func() {
+		defer relaykit.Recover(s.Logger, "a Discord listening check")
+		s.checkListen(ctx, key, p, seq)
+	})
 }
 
 // checkListen runs when a place's timer fires: a check of whether the persona joins its
@@ -361,6 +365,8 @@ func (s *Service) checkListen(ctx context.Context, key string, p *listenPlace, s
 // decideListen checks the binding and thread as they are now, takes one of the day's checks and
 // asks the simple background model. It returns the conversation to answer on JOIN, else nil.
 func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inboundWork {
+	// Here too, not only in the timer: the place has to be told that its check is over.
+	defer relaykit.Recover(s.Logger, "a Discord listening decision")
 	newest := heard[len(heard)-1]
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()))
 	fresh, err := s.Store.GetDiscordBindingTarget(ctx, newest.target.Binding.ID)

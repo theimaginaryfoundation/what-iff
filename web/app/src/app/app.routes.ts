@@ -39,6 +39,12 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
   },
+  {
+    // Where a connector's provider sends people back to. No guard: the tab may have no session, and
+    // the page then finishes the sign-in through the tab it was started in.
+    path: 'connector-sign-in',
+    loadComponent: () => import('./features/connector-sign-in/connector-sign-in-page.component').then(m => m.ConnectorSignInPageComponent),
+  },
   // Dev builds only: opens the real app over sample data (see features/dev-preview).
   ...(isDevMode()
     ? [

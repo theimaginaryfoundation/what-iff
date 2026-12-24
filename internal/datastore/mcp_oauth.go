@@ -69,47 +69,58 @@ func (d *Datastore) CreateMCPOAuthSession(ctx context.Context, userID, mcpServer
 	}, nil
 }
 
-func (d *Datastore) ConsumeMCPOAuthSessionByState(ctx context.Context, state string) (*models.MCPOAuthSession, *models.MCPServer, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	raw, err := tx.MCPOAuthSession.Query().
+// pendingMCPOAuthSession reads the sign-in session of state, with its owner and connector. It returns
+// an error when the session was finished already or ran out of time.
+func pendingMCPOAuthSession(ctx context.Context, sessions *ent.MCPOAuthSessionClient, state string) (*ent.MCPOAuthSession, error) {
+	s, err := sessions.Query().
 		Where(entoauth.StateEQ(strings.TrimSpace(state))).
 		WithOwner().
 		WithMcpServer(func(q *ent.MCPServerQuery) { q.WithOwner() }).
 		Only(ctx)
+	switch {
+	case ent.IsNotFound(err):
+		return nil, ErrMCPOAuthSessionNotFound
+	case err != nil:
+		return nil, err
+	case s.ConsumedAt != nil:
+		return nil, ErrMCPOAuthSessionConsumed
+	case time.Now().UTC().After(s.ExpiresAt):
+		return nil, ErrMCPOAuthSessionExpired
+	}
+	return s, nil
+}
+
+// MCPOAuthSessionRedirect returns where the person of an unfinished sign-in asked to return to. It
+// takes no user: whoever arrives from the provider only has the state so far.
+func (d *Datastore) MCPOAuthSessionRedirect(ctx context.Context, state string) (string, error) {
+	s, err := pendingMCPOAuthSession(ctx, d.dbClient.MCPOAuthSession, state)
 	if err != nil {
-		_ = tx.Rollback()
-		if ent.IsNotFound(err) {
-			return nil, nil, ErrMCPOAuthSessionNotFound
-		}
+		return "", err
+	}
+	return s.RedirectAfter, nil
+}
+
+// ConsumeMCPOAuthSession takes the sign-in session of state, once, for the person who started it.
+// For anyone else it returns ErrMCPOAuthSessionOtherUser and leaves the session as it is.
+func (d *Datastore) ConsumeMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error) {
+	raw, err := pendingMCPOAuthSession(ctx, d.dbClient.MCPOAuthSession, state)
+	if err != nil {
 		return nil, nil, err
 	}
-	if raw.ConsumedAt != nil {
-		_ = tx.Rollback()
-		return nil, nil, ErrMCPOAuthSessionConsumed
+	if raw.Edges.Owner.ID != userID {
+		return nil, nil, ErrMCPOAuthSessionOtherUser
 	}
-	if time.Now().UTC().After(raw.ExpiresAt) {
-		_ = tx.Rollback()
-		return nil, nil, ErrMCPOAuthSessionExpired
-	}
-
 	now := time.Now().UTC()
-	if _, err := tx.MCPOAuthSession.UpdateOneID(raw.ID).SetConsumedAt(now).Save(ctx); err != nil {
-		_ = tx.Rollback()
+	// The condition makes it once: of two requests that both read the session, one updates it.
+	n, err := d.dbClient.MCPOAuthSession.Update().
+		Where(entoauth.ID(raw.ID), entoauth.ConsumedAtIsNil()).
+		SetConsumedAt(now).
+		Save(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, nil, err
+	if n == 0 {
+		return nil, nil, ErrMCPOAuthSessionConsumed
 	}
 
 	session := &models.MCPOAuthSession{
@@ -132,8 +143,10 @@ func (d *Datastore) ConsumeMCPOAuthSessionByState(ctx context.Context, state str
 // With signIn set, both the check here and the update itself apply only while the connector still has
 // that sign-in; the caller's update then changes no row when it was replaced in between.
 func (d *Datastore) oauthTokensUpdate(ctx context.Context, tx *ent.Tx, userID, mcpServerID uuid.UUID, signIn *models.MCPOAuthSignIn) (*ent.MCPServer, *ent.MCPServerUpdate, error) {
+	// Locked, so an update that moves the connector waits for this one, or this one for that.
 	current, err := tx.MCPServer.Query().
 		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
+		Modify(lockRowForUpdate).
 		Only(ctx)
 	if ent.IsNotFound(err) {
 		return nil, nil, ErrMCPServerNotFound
@@ -192,6 +205,10 @@ func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpSer
 	if err != nil {
 		_ = tx.Rollback()
 		return err
+	}
+	if set.IssuedFor != nil && oauthClientChanged(current, *set.IssuedFor) {
+		_ = tx.Rollback()
+		return ErrMCPOAuthTokensReplaced
 	}
 	hasAccessToken := strings.TrimSpace(set.AccessToken) != ""
 	if hasAccessToken {

@@ -3,6 +3,24 @@ import { LocationStrategy } from '@angular/common';
 import { InjectionToken, inject } from '@angular/core';
 import { AuthService } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
+import { CONNECTOR_SIGN_IN_PATH, keptSignInAnswer } from '../utils/connector-sign-in-answer';
+
+/** Whether this tab is signed in, locally or with an external provider. */
+export async function hasSession(authService: AuthService, externalAuth: ExternalAuthProvider): Promise<boolean> {
+  if (authService.isLoggedIn()) return true;
+  if (!externalAuth.available) return false;
+  try {
+    const tokens = await externalAuth.fetchSession();
+    if (!tokens?.accessToken) return false;
+    // checkAuthState loads the profile only for a stored token, and sessionStorage starts
+    // empty in a new tab.
+    authService.syncExternalTokens(tokens, 'while looking for a session');
+    authService.checkAuthState();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Loads a page of the app from the start, as typing its address does. */
 export const LOAD_PAGE = new InjectionToken<(url: string) => void>('LOAD_PAGE', {
@@ -19,31 +37,16 @@ export const authGuard: CanActivateFn = async (route, state) => {
   const router = inject(Router);
   const loadPage = inject(LOAD_PAGE);
 
-  let isAuthenticated = authService.isLoggedIn();
-
-  // If not authenticated locally, check for an external provider session.
-  if (!isAuthenticated && externalAuth.available) {
-    try {
-      const tokens = await externalAuth.fetchSession();
-      isAuthenticated = !!tokens?.accessToken;
-      if (isAuthenticated) {
-        // checkAuthState loads the profile only for a stored token, and sessionStorage starts
-        // empty in a new tab.
-        authService.syncExternalTokens(tokens, 'in the route guard');
-        authService.checkAuthState();
-      }
-    } catch {
-      isAuthenticated = false;
-    }
-  }
-
-  if (isAuthenticated) {
-    // Signed in again on a page that still holds what it loaded for the last session.
+  if (await hasSession(authService, externalAuth)) {
+    // Signed in again on a page that still holds what it loaded for the last session. A kept
+    // connector sign-in outlasts the loading, and is picked up below on the fresh page.
     if (authService.needsFreshPage()) {
       loadPage(state.url);
       return false;
     }
-    return true;
+    // Not every sign-in screen returns to the address it was opened from, so a connector sign-in
+    // that waited for this session is finished from wherever the person landed.
+    return keptSignInAnswer() ? router.parseUrl(CONNECTOR_SIGN_IN_PATH) : true;
   }
 
   // Redirect to login page with return url
