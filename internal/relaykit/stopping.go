@@ -152,7 +152,7 @@ type toldPerson struct {
 	// expected is the message the notice will be for, while that is not on its way yet.
 	expected string
 	// owed take the messages without a notice of their own, once a notice does arrive.
-	owed []func() bool
+	owed []func()
 }
 
 // person is who's record. The caller holds the lock.
@@ -185,29 +185,42 @@ func (t *Told) Drop(who, message string) {
 	}
 }
 
-// leaves reports whether the notice is for another message, still to come. That notice then covers
-// this one too, which claim takes; if it never arrives, the next server finds both.
-func (t *Told) leaves(who, message string, claim func() bool) bool {
+// covered reports whether message needs no notice of its own: who was told already, or will be under
+// another message, still to come. cover takes it, at once or when that notice arrives; if it never
+// does, the next server finds both.
+func (t *Told) covered(who, message string, cover func()) bool {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	p := t.person(who)
-	if p.expected == "" || p.expected == message {
-		return false
+	told, waits := p.told, p.expected != "" && p.expected != message
+	if !told && waits {
+		p.owed = append(p.owed, cover)
 	}
-	p.owed = append(p.owed, claim)
-	return true
+	t.mu.Unlock()
+	if told {
+		cover()
+	}
+	return told || waits
 }
 
-// Tell posts the notice to who (a person in a thread) for one unanswered message, unless a newer
-// one is expected to get it (Expect). claim takes the message, so that no other server gives a
-// notice for it; false leaves it alone. post reports whether the notice may have arrived. When it
-// certainly did not, release gives the message back for a later attempt, by this server or the next.
-// A notice for another message of theirs that arrives meanwhile covers it.
-func (t *Told) Tell(who, message string, claim, post func() bool, release func()) {
-	if t.leaves(who, message, claim) {
+// Tell posts the notice to who (a person in a thread) for one unanswered message, unless they were
+// told already or a newer message is expected to get it (Expect). claim takes the message, so that no
+// other server gives a notice for it; false leaves it alone. post reports whether the notice may have
+// arrived. When it certainly did not, release gives the message back for a later attempt, by this
+// server or the next. A notice for another message of theirs that arrives meanwhile covers it.
+//
+// The claim before a post runs under ctx: a relay that was given up on must not take a message it
+// cannot tell anybody about. A message another notice covers is taken under a RecordContext, since
+// that notice can arrive after this message's own turn, and ctx with it, has ended.
+func (t *Told) Tell(ctx context.Context, who, message string, claim func(context.Context) bool, post func() bool, release func(context.Context)) {
+	cover := func() {
+		record, cancel := RecordContext(ctx)
+		defer cancel()
+		claim(record)
+	}
+	if t.covered(who, message, cover) {
 		return
 	}
-	if !claim() {
+	if !claim(ctx) {
 		t.Drop(who, message)
 		return
 	}
@@ -221,14 +234,16 @@ func (t *Told) Tell(who, message string, claim, post func() bool, release func()
 	}
 	arrived := post()
 	if !arrived {
-		release()
+		record, cancel := RecordContext(ctx)
+		release(record)
+		cancel()
 	}
 	t.mu.Lock()
-	var owed []func() bool
+	var owed []func()
 	if arrived {
 		owed, p.owed = p.owed, nil
 	} else {
-		p.told, p.owed = false, append(p.owed, claim)
+		p.told, p.owed = false, append(p.owed, cover)
 	}
 	t.mu.Unlock()
 	for _, take := range owed {

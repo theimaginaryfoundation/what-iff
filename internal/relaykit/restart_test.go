@@ -130,7 +130,7 @@ func TestAPersonIsToldOnceAndAgainOnlyIfItNeverArrived(t *testing.T) {
 	var told Told
 	claims, posts, releases := 0, 0, 0
 	tell := func(who string, arrives bool) {
-		told.Tell(who, "m", func() bool { claims++; return true }, func() bool { posts++; return arrives }, func() { releases++ })
+		told.Tell(t.Context(), who, "m", func(context.Context) bool { claims++; return true }, func() bool { posts++; return arrives }, func(context.Context) { releases++ })
 	}
 	tell("alice", false)
 	assert.Equal(t, []int{1, 1, 1}, []int{claims, posts, releases})
@@ -139,7 +139,7 @@ func TestAPersonIsToldOnceAndAgainOnlyIfItNeverArrived(t *testing.T) {
 	tell("bob", true)
 	assert.Equal(t, []int{5, 3, 1}, []int{claims, posts, releases}, "her other messages are claimed all the same, the one given back once more")
 
-	told.Tell("carol", "m", func() bool { return false }, func() bool { t.Error("another server has it"); return true }, func() {})
+	told.Tell(t.Context(), "carol", "m", func(context.Context) bool { return false }, func() bool { t.Error("another server has it"); return true }, func(context.Context) {})
 }
 
 // Two messages of hers got no notice before one did. That one covers them, so nobody else tells her
@@ -148,8 +148,8 @@ func TestANoticeThatArrivesCoversTheMessagesGivenBackBefore(t *testing.T) {
 	var told Told
 	free := map[string]bool{"one": true, "two": true, "three": true}
 	tell := func(message string, arrives bool) {
-		told.Tell("alice", message, func() bool { was := free[message]; free[message] = false; return was },
-			func() bool { return arrives }, func() { free[message] = true })
+		told.Tell(t.Context(), "alice", message, func(context.Context) bool { was := free[message]; free[message] = false; return was },
+			func() bool { return arrives }, func(context.Context) { free[message] = true })
 	}
 	tell("three", false)
 	tell("two", false)
@@ -179,8 +179,8 @@ func TestANoticeGoesUnderTheNewestMessage(t *testing.T) {
 			var posted []string
 			free := map[string]bool{"one": true, "two": !tt.taken}
 			tell := func(message string) {
-				told.Tell("alice", message, func() bool { was := free[message]; free[message] = false; return was },
-					func() bool { posted = append(posted, message); return tt.arrives }, func() { free[message] = true })
+				told.Tell(t.Context(), "alice", message, func(context.Context) bool { was := free[message]; free[message] = false; return was },
+					func() bool { posted = append(posted, message); return tt.arrives }, func(context.Context) { free[message] = true })
 			}
 			told.Expect("alice", "one")
 			told.Expect("alice", "two")
@@ -200,6 +200,39 @@ func TestANoticeGoesUnderTheNewestMessage(t *testing.T) {
 			assert.Equal(t, tt.free, free)
 		})
 	}
+}
+
+// A turn's context ends with it, which can be before the notice that covers its message arrives, or
+// while that notice is still being posted.
+func TestAMessageIsCoveredAfterItsOwnTurnEnded(t *testing.T) {
+	ended, end := context.WithCancel(t.Context())
+	end()
+	var told Told
+	free := map[string]bool{"one": true, "two": true, "three": true}
+	tell := func(ctx context.Context, message string) {
+		told.Tell(ctx, "alice", message, func(ctx context.Context) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			was := free[message]
+			free[message] = false
+			return was
+		}, func() bool { return true }, func(context.Context) { t.Error("the notice arrived") })
+	}
+	told.Expect("alice", "three")
+	tell(ended, "one")
+	tell(t.Context(), "three")
+	tell(ended, "two")
+	assert.Equal(t, map[string]bool{"one": false, "two": false, "three": false}, free)
+}
+
+// A relay that was given up on cannot post, so it leaves the message to the next server.
+func TestNothingIsTakenForANoticeOnceTheRelayWasGivenUpOn(t *testing.T) {
+	ended, end := context.WithCancel(t.Context())
+	end()
+	var told Told
+	told.Tell(ended, "alice", "one", func(ctx context.Context) bool { return ctx.Err() == nil },
+		func() bool { t.Error("it cannot be posted"); return false }, func(context.Context) { t.Error("it was not taken") })
 }
 
 func TestAReplyAndARestartNoticeExcludeEachOther(t *testing.T) {

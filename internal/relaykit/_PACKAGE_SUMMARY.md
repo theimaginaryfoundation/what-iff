@@ -31,6 +31,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   `Begin` counts a turn or post, and `Drain` waits for them: `Cut` tells running turns to end after `Grace`, and what still runs near the deadline has its context cancelled in time to record how it ended (`RecordContext`).
   `Told` gives each person one restart notice per thread, under their newest message there: `TurnQueue.Left` lets a relay name the waiting one (`Expect`) before a running turn is cut off.
   A message given back because its notice was refused is taken once another one arrives.
+  One that a newer message's notice covers is taken when that notice arrives, even if its own turn has ended by then.
 - **`Recovery[L]` (`recovery.go`):** what a new leader does about the recent messages an ended server left without an answer: post the reply that was saved, or tell the person to ask again.
   Once anyone in a turn was told, the rest are told too rather than sent the reply.
 - **`Supervisor[T]`:** one long-lived connection per target while holding a leader lock; it re-lists targets, reconnects on a changed fingerprint, and closes everything and releases the lock when it stops leading.

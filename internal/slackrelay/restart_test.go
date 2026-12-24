@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 )
 
@@ -28,7 +29,11 @@ func (f *fakeStore) UnansweredSlackLinks(context.Context, time.Time) ([]models.S
 	return out, nil
 }
 
-func (f *fakeStore) ClaimSlackNotice(_ context.Context, id uuid.UUID) (bool, error) {
+func (f *fakeStore) ClaimSlackNotice(ctx context.Context, id uuid.UUID) (bool, error) {
+	time.Sleep(f.claimTakes)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, l := range f.links {
@@ -40,7 +45,10 @@ func (f *fakeStore) ClaimSlackNotice(_ context.Context, id uuid.UUID) (bool, err
 	return false, nil
 }
 
-func (f *fakeStore) ReleaseSlackNotice(_ context.Context, id uuid.UUID) error {
+func (f *fakeStore) ReleaseSlackNotice(ctx context.Context, id uuid.UUID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, l := range f.links {
@@ -112,6 +120,28 @@ func TestARestartIsToldOnceToEachPersonInAThread(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{later.TS, bob.TS, "100.000001"}, told, "never the app, nor Alice twice in the channel")
 	assert.Equal(t, 1, h.turns.count(), "no turn starts on a stopping server")
+}
+
+// The older message's turn has ended, and its context with it, by the time the notice arrives that
+// covers both.
+func TestARestartNoticeCoversATurnThatEndedBeforeIt(t *testing.T) {
+	h := newHarness(t)
+	h.store.claimTakes = 30 * time.Millisecond
+	h.deliver(t, h.msg("UALICE", "<@UVIX> one"))
+	h.waitTurns(t, 1)
+	h.deliver(t, h.msg("UALICE", "<@UVIX> two"))
+
+	h.stop(t)
+
+	assert.Equal(t, []string{NoticeRestarted}, h.said())
+	left, err := h.store.UnansweredSlackLinks(h.ctx, time.Time{})
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	h.store.job = &models.Job{ID: uuid.New(), Status: models.JobStatusFailed}
+	next := &Service{Store: h.store, Slack: h.slack, Turns: h.turns, Logger: h.svc.Logger,
+		Recovery: relaykit.RecoveryTiming{Every: 5 * time.Millisecond, Stale: time.Millisecond}}
+	next.Recover(h.ctx, make(chan struct{})) // ends by itself
+	assert.Equal(t, []string{NoticeRestarted}, h.said(), "the next server has nobody to tell")
 }
 
 // The reply hook can come after the notice: whoever was told to ask again does not get both.

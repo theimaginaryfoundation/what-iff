@@ -25,7 +25,8 @@ import (
 // fakeStore is an in-memory Store for one owner.
 type fakeStore struct {
 	mu         sync.Mutex
-	job        *models.Job // the newest of every turn (LatestTurnJob)
+	job        *models.Job   // the newest of every turn (LatestTurnJob)
+	claimTakes time.Duration // how long taking a message for a notice takes
 	owner      uuid.UUID
 	targets    map[uuid.UUID]*models.DiscordBindingTarget // by binding id
 	links      map[uuid.UUID]*models.DiscordMessageLink

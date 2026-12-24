@@ -110,13 +110,11 @@ func (s *Service) tellRestarted(ctx context.Context, links []models.BuzzMessageL
 		if place == thread.Parent {
 			place = ""
 		}
-		told.Tell(noticeKey(l.BindingID, place, l.AuthorPubKey), thread.Parent,
-			func() bool { return s.claimNotice(ctx, l.ID) },
+		told.Tell(ctx, noticeKey(l.BindingID, place, l.AuthorPubKey), thread.Parent,
+			func(ctx context.Context) bool { return s.claimNotice(ctx, l.ID) },
 			func() bool { return s.noticeIn(ctx, l.BindingID, *thread, NoticeRestarted) },
-			func() {
-				record, cancel := relaykit.RecordContext(ctx)
-				defer cancel()
-				if err := s.Store.ReleaseBuzzNotice(record, l.ID); err != nil {
+			func(ctx context.Context) {
+				if err := s.Store.ReleaseBuzzNotice(ctx, l.ID); err != nil {
 					s.Logger.Warn("buzz relay: release a restart notice", zap.Error(err))
 				}
 			})
