@@ -2,12 +2,13 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
 import { provideMarkdown } from 'ngx-markdown';
 
 import { ChatPageComponent } from './chat-page.component';
+import { MessageListComponent } from './components/message-list/message-list.component';
 import { ChatService } from '../../core/services/chat.service';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { ChatStreamingService } from '../../core/services/chat-streaming.service';
@@ -20,10 +21,14 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { makeTestPersonality } from '../../core/models/personality.test-fixtures';
 import { Chat } from '../../core/models/chat.model';
 import { FileAttachment } from '../../core/models/file-attachment.model';
+import { PaginatedResponse } from '../../core/models/common.model';
+import { ChatMessage, ChatMessageResponse, MessageBookmark } from '../../core/models/message.model';
+import { Ritual } from '../../core/models/ritual.model';
 import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { ContextPanelService, DESKTOP_OPEN_STORAGE_KEY } from './services/context-panel.service';
+import { ScratchpadService } from './services/scratchpad.service';
 import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { ChatSendGate, NoopChatSendGate } from './services/chat-send-gate';
 import { IntroChatService } from './intro/intro-chat.service';
@@ -61,6 +66,7 @@ describe('ChatPageComponent', () => {
   let imageGallery: ImageGalleryServiceMock;
   let fileAttachmentService: FileAttachmentServiceMock;
   let messageService: MessageServiceMock;
+  let messages$: BehaviorSubject<ChatMessage[]>;
   let router: RouterMock;
   let introChat: {
     openIntroChat: ReturnType<typeof vi.fn>;
@@ -98,14 +104,16 @@ describe('ChatPageComponent', () => {
       markChatRead: vi.fn().mockName('ChatService.markChatRead'),
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
     } as unknown as ChatServiceMock;
+    messages$ = new BehaviorSubject<ChatMessage[]>([]);
     messageService = {
+      reconcileLatestPage: vi.fn().mockName('MessageService.reconcileLatestPage').mockReturnValue(EMPTY),
       clearMessages: vi.fn().mockName('MessageService.clearMessages'),
       listMessages: vi.fn().mockName('MessageService.listMessages'),
       listBookmarks: vi.fn().mockName('MessageService.listBookmarks'),
       sendMessage: vi.fn().mockName('MessageService.sendMessage'),
       setCurrentChatId: vi.fn().mockName('MessageService.setCurrentChatId'),
       markAssistantMessagesRead: vi.fn().mockName('MessageService.markAssistantMessagesRead'),
-      messages$: new BehaviorSubject([]).asObservable(),
+      messages$: messages$.asObservable(),
     } as unknown as MessageServiceMock;
     const streamingService = {
       appendServerChunks: vi.fn().mockName('ChatStreamingService.appendServerChunks'),
@@ -446,6 +454,21 @@ describe('ChatPageComponent', () => {
     expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { name: "Heaven's Gate Research" });
   });
 
+  it('does not rename on the Enter that accepts an input-method candidate', () => {
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.chat-page__thread-name-trigger') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('.chat-page__thread-name-input') as HTMLInputElement;
+    input.value = 'New name';
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }));
+    expect(chatService.patchChat).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.editingThreadName()).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { name: 'New name' });
+  });
+
   it('does not rename when title edit blurs with empty value', () => {
     fixture.detectChanges();
     chatService.patchChat.mockClear();
@@ -623,6 +646,21 @@ describe('ChatPageComponent', () => {
     expect(fixture.componentInstance.pendingAttachments()[0].uploadError).toBe('Upload failed');
   });
 
+  it('keeps the text and the file when an upload failed, instead of sending without the file', async () => {
+    fixture.detectChanges();
+    fileAttachmentService.uploadChatFileAttachment.mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 502, url: 'https://api.example/files', error: '<html>' })),
+    );
+    fixture.componentInstance.onFilesSelected([new File(['hello'], 'notes.txt', { type: 'text/plain' })]);
+    expect(fixture.componentInstance.pendingAttachments()[0].uploadError).toBe('Upload failed');
+
+    await fixture.componentInstance.send('Use this file');
+
+    expect(messageService.sendMessage).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.session.draft()).toBe('Use this file');
+    expect(fixture.componentInstance.pendingAttachments().length).toBe(1);
+  });
+
   it('keeps files attached while a send was in flight for the next message', async () => {
     fixture.detectChanges();
     const first = new File(['a'], 'first.txt', { type: 'text/plain' });
@@ -647,6 +685,256 @@ describe('ChatPageComponent', () => {
       }),
     );
     expect(fixture.componentInstance.pendingAttachments().map(a => a.attachment?.id)).toEqual(['att-second.txt']);
+  });
+
+  describe('moving between threads', () => {
+    const skill = { id: 'skill-1', name: 'Plan', hotkeys: '' } as Ritual;
+    const attachedNames = () => fixture.componentInstance.pendingAttachments().map(item => item.file?.name ?? item.attachment?.name);
+    const open = (id: string) => params$.next(convertToParamMap({ id }));
+
+    beforeEach(() => {
+      chatService.getChat.mockImplementation((id: string) => of({ ...chat, id }));
+      fixture.detectChanges();
+    });
+
+    it('leaves files and skills with the thread they were added to, even one still uploading', async () => {
+      const uploading = new Subject<FileAttachment>();
+      fileAttachmentService.uploadChatFileAttachment.mockReturnValue(uploading);
+      const page = fixture.componentInstance;
+      page.onFilesSelected([new File(['a'], 'a.txt', { type: 'text/plain' })]);
+      page.onPendingRitualsChange([skill]);
+
+      open('chat-2');
+      uploading.next(fileAttachment());
+      await page.send('hello');
+
+      const sent = messageService.sendMessage.mock.calls[0];
+      expect(sent[0]).toBe('chat-2');
+      expect(sent[1].attachments).toBeUndefined();
+      expect(sent[1].rituals).toBeUndefined();
+
+      open('chat-1');
+      expect(attachedNames()).toEqual(['a.txt']);
+      expect(page.pendingAttachments()[0].isUploading).toBe(false);
+      expect(page.pendingRituals()).toEqual([skill]);
+    });
+
+    it("clears what a send took from its own thread, not what the next thread's message holds", async () => {
+      const post$ = new Subject<ChatMessageResponse>();
+      messageService.sendMessage.mockReturnValue(post$);
+      const page = fixture.componentInstance;
+      const contextPanel = TestBed.inject(ContextPanelService);
+      page.onPendingRitualsChange([skill]);
+      const sending = page.send('hello');
+
+      open('chat-2');
+      fixture.detectChanges();
+      page.onPendingRitualsChange([skill]);
+      contextPanel.toggleComposerThreadReference({ ...chat, id: 'chat-3' });
+      post$.next({ id: 'msg-1', job_id: '', type: 'message' });
+      post$.complete();
+      await sending;
+
+      expect(page.pendingRituals()).toEqual([skill]);
+      expect(contextPanel.composerThreadReferences().map(thread => thread.id)).toEqual(['chat-3']);
+      open('chat-1');
+      expect(page.pendingRituals()).toEqual([]);
+    });
+
+    it('attaches a file picked while the next thread is still loading to that thread', async () => {
+      chatService.getChat.mockReturnValue(new Subject<Chat>());
+      open('chat-2');
+      const file = new File(['a'], 'a.txt', { type: 'text/plain' });
+      fixture.componentInstance.onFilesSelected([file]);
+
+      expect(fileAttachmentService.uploadChatFileAttachment).toHaveBeenCalledWith('chat-2', file);
+      expect(attachedNames()).toEqual(['a.txt']);
+    });
+
+    it('drops the export status, which is about the last thread', () => {
+      fixture.componentInstance.exportActiveChat();
+      expect(fixture.componentInstance.exportFeedback()).toBe('Export started.');
+      open('chat-2');
+      expect(fixture.componentInstance.exportFeedback()).toBeNull();
+    });
+  });
+
+  it('clears the export status after a while', () => {
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      fixture.componentInstance.exportActiveChat();
+      vi.advanceTimersByTime(6000);
+      expect(fixture.componentInstance.exportFeedback()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('attaches a file that was handed over before the page opened', () => {
+    TestBed.inject(ContextPanelService).requestComposerAttachment(fileAttachment({ id: 'handed-over' }));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.pendingAttachments().map(item => item.attachment?.id)).toEqual(['handed-over']);
+  });
+
+  it('adds the scratchpad copy after the text already typed', () => {
+    fixture.detectChanges();
+    fixture.componentInstance.session.draft.set('half a message');
+
+    TestBed.inject(ContextPanelService).requestComposerInsert('scratchpad notes');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.session.draft()).toBe('half a message\n\nscratchpad notes');
+  });
+
+  describe('a compaction log link to a checkpoint', () => {
+    const loadOlderUntil = () => vi.spyOn(fixture.componentInstance.session, 'loadOlderMessagesUntil');
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('waits for the thread, then loads older messages until the checkpoint is there, once', async () => {
+      const firstPage = new Subject<PaginatedResponse<ChatMessage>>();
+      messageService.listMessages.mockReturnValue(firstPage);
+      const scrollTo = vi.spyOn(MessageListComponent.prototype, 'scrollToMessage').mockResolvedValue(true);
+      const load = loadOlderUntil().mockResolvedValue(true);
+      queryParams$.next(convertToParamMap({ checkpoint: 'reply-7' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(load).not.toHaveBeenCalled();
+
+      firstPage.next({ results: [], page: 1, total_count: 0, next_cursor: 'older' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.componentInstance.session.syncActiveThread(true);
+      fixture.detectChanges();
+
+      expect(load).toHaveBeenCalledExactlyOnceWith('reply-7');
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith('reply-7');
+      await vi.waitFor(() => expect(fixture.componentInstance.bookmarkJumpStatus()).toBeNull());
+    });
+
+    it('ends quietly when the user goes to another thread during the search', async () => {
+      let finish: (found: boolean) => void = () => undefined;
+      loadOlderUntil().mockReturnValue(new Promise(resolve => (finish = resolve)));
+      queryParams$.next(convertToParamMap({ checkpoint: 'reply-7' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(fixture.componentInstance.bookmarkJumpStatus()).toContain('Jumping');
+
+      params$.next(convertToParamMap({ id: 'chat-2' }));
+      finish(false);
+      await vi.waitFor(() => expect(fixture.componentInstance.bookmarkJumpPending()).toBe(false));
+      expect(fixture.componentInstance.bookmarkJumpStatus()).toBeNull();
+    });
+
+    it('leaves the next thread following its newest message, and a jump there undisturbed', async () => {
+      const finish: ((found: boolean) => void)[] = [];
+      loadOlderUntil().mockImplementation(() => new Promise(resolve => finish.push(resolve)));
+      const endJump = vi.spyOn(MessageListComponent.prototype, 'endJump');
+      const page = fixture.componentInstance;
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const first = page.jumpToBookmark({ id: 'old-1' } as MessageBookmark);
+
+      params$.next(convertToParamMap({ id: 'chat-2' }));
+      expect(endJump).toHaveBeenCalledTimes(1);
+      expect(page.bookmarkJumpStatus()).toBeNull();
+
+      const second = page.jumpToBookmark({ id: 'old-2' } as MessageBookmark);
+      finish[0](true);
+      await first;
+      expect(endJump).toHaveBeenCalledTimes(1);
+      expect(page.bookmarkJumpPending()).toBe(true);
+
+      finish[1](false);
+      await second;
+      expect(endJump).toHaveBeenCalledTimes(2);
+    });
+
+    it('says so when the checkpoint is not in the thread', async () => {
+      loadOlderUntil().mockResolvedValue(false);
+      queryParams$.next(convertToParamMap({ checkpoint: 'gone' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.chat-page__jump-toast')?.textContent).toContain('Could not find that message');
+    });
+  });
+
+  it('syncs the thread once for the events that fire together on a return to the app', () => {
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      const sync = vi.spyOn(fixture.componentInstance.session, 'syncActiveThread');
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      expect(sync).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(1000);
+      window.dispatchEvent(new Event('online'));
+      expect(sync).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not reload the scratchpad after each of its own saves once a checkpoint has run', async () => {
+    fixture.detectChanges();
+    const scratchpad = TestBed.inject(ScratchpadService);
+    await scratchpad.load('chat-1', true);
+    messages$.next([{ id: 'reply-1', origin: 'Assistant', message: 'hi', checkpoint_completed_at: '2026-01-01T00:00:00Z' } as ChatMessage]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    chatService.getChatContext.mockClear();
+
+    scratchpad.status.set('saving');
+    fixture.detectChanges();
+    scratchpad.status.set('saved');
+    fixture.detectChanges();
+
+    expect(chatService.getChatContext).not.toHaveBeenCalled();
+  });
+
+  describe('what the page loads for a thread', () => {
+    const skill = { id: 'skill-1', name: 'Plan', hotkeys: 'Ctrl+J' } as Ritual;
+    const listExpressions = vi.fn();
+    const skillRequests = () => TestBed.inject(HttpTestingController).match(request => request.params.get('has_hotkeys') === 'true');
+
+    beforeEach(() => {
+      listExpressions.mockReset().mockReturnValue(of([]));
+      Object.assign(personalityService, { listExpressions, getPersonality: () => of(makeTestPersonality({ id: 'riven' })) });
+      chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'riven' }));
+      chatService.patchChat.mockImplementation((_id, patch) => of({ ...chat, personality_id: 'riven', ...patch } as Chat));
+      fixture.detectChanges();
+    });
+
+    it('is not loaded again when only a setting changes', () => {
+      expect(skillRequests().length).toBe(1);
+      fixture.componentInstance.session.setReasoningEffort('high');
+      fixture.detectChanges();
+
+      expect(skillRequests()).toEqual([]);
+      expect(listExpressions).toHaveBeenCalledTimes(1);
+    });
+
+    it('is refreshed after a turn, with the skill hotkeys working meanwhile', () => {
+      skillRequests()[0].flush({ results: [skill], page: 1, total_count: 1 });
+      fixture.componentInstance.session.settledTurns.set(1);
+      fixture.detectChanges();
+      expect(skillRequests().length).toBe(1);
+      expect(listExpressions).toHaveBeenCalledTimes(2);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true }));
+      expect(fixture.componentInstance.pendingRituals()).toEqual([skill]);
+    });
+  });
+
+  it('says why a thread could not be opened, above the thread list', () => {
+    chatService.getChat.mockReturnValue(throwError(() => new Error('Chat not found')));
+    fixture.detectChanges();
+
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('app-thread-list-panel')).not.toBeNull();
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain('Chat not found');
   });
 
   it('leaves the composer textarea editable while a reply is in flight, with sending and other controls locked', async () => {

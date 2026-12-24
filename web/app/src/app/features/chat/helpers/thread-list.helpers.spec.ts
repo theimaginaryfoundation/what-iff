@@ -78,6 +78,25 @@ describe('thread-list.helpers', () => {
     expect(groups[1].id).toBe('today');
   });
 
+  describe('around a clock change', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it.each([
+      ['forward', '2026-03-09T12:00:00-04:00', '2026-03-08T09:00:00-04:00', '2026-03-02T09:00:00-05:00'],
+      ['back', '2026-11-02T12:00:00-05:00', '2026-11-01T09:00:00-05:00', '2026-10-26T09:00:00-04:00'],
+    ])("keeps yesterday's threads out of Today when the clocks go %s", (_direction, now, yesterday, weekAgo) => {
+      vi.stubEnv('TZ', 'America/New_York');
+      const chats = [makeChat({ id: 'yesterday', updated_at: yesterday }), makeChat({ id: 'week-ago', updated_at: weekAgo })];
+
+      const bucketOf = Object.fromEntries(
+        buildThreadGroups(chats, new Date(now)).flatMap(group => group.threads.map(thread => [thread.id, group.id])),
+      );
+
+      expect(bucketOf['yesterday']).toBe('yesterday');
+      expect(bucketOf['week-ago']).not.toBe('this-week');
+    });
+  });
+
   it('filters by sidebar personality selection', () => {
     const chats = [makeChat({ id: 'a', personality_id: 'p-1', name: 'One' }), makeChat({ id: 'b', personality_id: 'p-2', name: 'Two' })];
     const result = applyThreadFilters(chats, {

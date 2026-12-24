@@ -46,6 +46,15 @@ export class MessageService {
   }
 
   /**
+   * Whether a response for chatId may still change the list. A slow request can be answered after
+   * the user opened another chat, whose messages it must not touch. True with no chat set, for
+   * callers that never name one.
+   */
+  private isShownChat(chatId: string): boolean {
+    return !this.currentChatId || this.currentChatId === chatId;
+  }
+
+  /**
    * List a page of a chat's messages (newest-first). Pass `cursor` (a `next_cursor` from a prior
    * response) to keyset-paginate strictly older messages instead of by page number — this
    * decouples the batch size from a fixed page size, so scroll-back and jump-to-bookmark can
@@ -79,6 +88,7 @@ export class MessageService {
     const isInitial = !cursor && page === 1;
     return this.http.get<PaginatedResponse<ChatMessage>>(`${this.apiUrl}/${chatId}/chat-message`, { params }).pipe(
       tap(response => {
+        if (!this.isShownChat(chatId)) return;
         if (isInitial) {
           // Replace message list on the initial (newest) page
           this.messagesSubject.next(response.results.reverse()); // Reverse to show newest at bottom
@@ -110,6 +120,7 @@ export class MessageService {
     const params = { page: '1', limit: limit.toString(), include_total: 'false' };
     return this.http.get<PaginatedResponse<ChatMessage>>(`${this.apiUrl}/${chatId}/chat-message`, { params }).pipe(
       map(response => {
+        if (!this.isShownChat(chatId)) return { appended: 0, gap: false };
         const fresh = [...response.results].reverse(); // oldest-first
         const current = this.messagesSubject.getValue();
         if (current.length === 0) {

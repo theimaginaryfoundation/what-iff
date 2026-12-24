@@ -186,4 +186,96 @@ describe('MessageService', () => {
 
     expect(service.getMessages().map(m => m.id)).toEqual(['msg-1', 'msg-2', 'msg-3']);
   });
+
+  describe('a page answered after another chat was opened', () => {
+    const lateMessage = () => makeMessage({ id: 'late', chat_id: 'chat-1' });
+    const shown = () => makeMessage({ id: 'shown', chat_id: 'chat-2' });
+
+    beforeEach(() => service.setCurrentChatId('chat-1'));
+
+    function openOtherChatThenAnswer(messages: ChatMessage[]): void {
+      const req = httpMock.expectOne(r => r.url.endsWith('/chat-1/chat-message'));
+      service.setCurrentChatId('chat-2');
+      service.clearMessages();
+      if (messages.length > 0) service.addMessageToList(messages[0]);
+      req.flush({ results: [lateMessage()], page: 1, next_cursor: 'cursor-older' });
+    }
+
+    it('does not replace the open chat with the first page of the last one', () => {
+      const answered = vi.fn();
+      service.listMessages('chat-1', 1, 50).subscribe(answered);
+      openOtherChatThenAnswer([shown()]);
+
+      expect(service.getMessages().map(m => m.id)).toEqual(['shown']);
+      expect(answered).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not prepend an older page of the last chat', () => {
+      service.listMessages('chat-1', 1, 50, undefined, 'cursor').subscribe();
+      openOtherChatThenAnswer([shown()]);
+
+      expect(service.getMessages().map(m => m.id)).toEqual(['shown']);
+    });
+
+    it('does not reconcile the last chat into the list the open one just cleared', () => {
+      const answered = vi.fn();
+      service.reconcileLatestPage('chat-1', 50).subscribe(answered);
+      openOtherChatThenAnswer([]);
+
+      expect(service.getMessages()).toEqual([]);
+      expect(answered).toHaveBeenCalledWith({ appended: 0, gap: false });
+    });
+  });
+
+  describe('reconcileLatestPage', () => {
+    const load = (...ids: string[]) => ids.forEach(id => service.addMessageToList(makeMessage({ id })));
+    const reconcile = (...newestFirst: ChatMessage[]) => {
+      const answered = vi.fn();
+      service.reconcileLatestPage('chat-1', 50).subscribe(answered);
+      httpMock.expectOne(r => r.url.endsWith('/chat-1/chat-message')).flush({ results: newestFirst, page: 1 });
+      return answered;
+    };
+
+    it('updates loaded messages in place and appends new ones, keeping older pages', () => {
+      load('old', 'msg-1');
+      const answered = reconcile(makeMessage({ id: 'msg-2' }), makeMessage({ id: 'msg-1', message: 'Final text' }));
+
+      expect(service.getMessages().map(m => m.id)).toEqual(['old', 'msg-1', 'msg-2']);
+      expect(service.getMessages()[1].message).toBe('Final text');
+      expect(answered).toHaveBeenCalledWith({ appended: 1, gap: false });
+    });
+
+    it('reports a gap and leaves the list alone when nothing loaded is on the newest page', () => {
+      load('old');
+      const answered = reconcile(makeMessage({ id: 'msg-9' }));
+
+      expect(service.getMessages().map(m => m.id)).toEqual(['old']);
+      expect(answered).toHaveBeenCalledWith({ appended: 0, gap: true });
+    });
+  });
+
+  describe('setBookmark', () => {
+    const bookmarked = () => service.getMessages()[0].bookmarked;
+    const requests = () => httpMock.match(r => r.url.endsWith('/chat-1/chat-message/msg-1/bookmark'));
+
+    beforeEach(() => service.addMessageToList(makeMessage({ bookmarked: false })));
+
+    it('shows the bookmark at once and takes it back when saving fails', () => {
+      service.setBookmark('chat-1', 'msg-1', true).subscribe({ error: () => undefined });
+      expect(bookmarked()).toBe(true);
+
+      requests()[0].flush('no', { status: 500, statusText: 'Server Error' });
+      expect(bookmarked()).toBe(false);
+    });
+
+    it('ignores the answer to a toggle that a newer one replaced', () => {
+      service.setBookmark('chat-1', 'msg-1', true).subscribe();
+      service.setBookmark('chat-1', 'msg-1', false).subscribe();
+      const [first, second] = requests();
+
+      second.flush(makeMessage({ bookmarked: false }));
+      first.flush(makeMessage({ bookmarked: true }));
+      expect(bookmarked()).toBe(false);
+    });
+  });
 });

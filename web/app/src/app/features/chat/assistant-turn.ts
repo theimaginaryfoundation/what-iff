@@ -208,6 +208,8 @@ export class AssistantTurn {
     this.expectingAssistantResponse = true;
     this._cancelRequestedJobId.set(null);
     this._activeChatJobId.set(AssistantTurn.PENDING_SEND_JOB_ID);
+    // The previous turn may still be in its post-reply phases; its phase says nothing about this one.
+    this._activeJobPhase.set(null);
     this._jobRun.set(null);
     // The placeholder shows from here; it must not carry the previous turn's tool rows.
     this.clearLiveProgress();
@@ -219,12 +221,13 @@ export class AssistantTurn {
     this.expectedAssistantAfterUserMessageId = null;
   }
 
-  /** The POST landed on the active thread: follow its job, honouring a stop pressed mid-POST. */
+  /** The send's or retry's POST landed on the active thread: follow its job, honouring a stop pressed mid-POST. */
   sendAccepted(chatId: string, userMessageId: string, jobId: string | undefined): void {
     this.expectedAssistantAfterUserMessageId = userMessageId;
     if (jobId) {
       this.startPolling(jobId, chatId);
       if (this._cancelRequestedJobId() === AssistantTurn.PENDING_SEND_JOB_ID) {
+        this._cancelRequestedJobId.set(jobId);
         this.requestCancelForJob(jobId);
       }
     } else {
@@ -233,14 +236,10 @@ export class AssistantTurn {
     }
   }
 
+  /** A retry's POST is in flight. Settled by sendAccepted or sendFailed, like a send. */
   beginRetry(userMessageId: string): void {
-    this.clearLiveProgress();
-    this.expectingAssistantResponse = true;
+    this.beginSend();
     this.expectedAssistantAfterUserMessageId = userMessageId;
-  }
-
-  retryFailed(): void {
-    this.expectingAssistantResponse = false;
   }
 
   cancelStreaming(): void {
@@ -266,12 +265,16 @@ export class AssistantTurn {
 
   startPolling(jobId: string, chatId: string): void {
     const { jobService, streamingService, sendGate } = this.deps;
-    if (!jobId || !this.isActiveThread(chatId) || jobService.isJobBeingPolled(jobId)) {
+    if (!jobId || !this.isActiveThread(chatId)) return;
+    if (jobService.isJobBeingPolled(jobId)) {
+      // A retry can be answered with a job already followed here: its poll takes over from the POST.
+      if (this._activeChatJobId() === AssistantTurn.PENDING_SEND_JOB_ID) this._activeChatJobId.set(jobId);
       return;
     }
     this.expectingAssistantResponse = true;
     this._activeChatJobId.set(jobId);
     this._activeJobPhase.set(null);
+    this._jobRun.set(null);
     this.clearLiveProgress();
     if (this._cancelRequestedJobId() !== jobId) {
       this._pendingAssistantDraftText.set('');
@@ -302,12 +305,13 @@ export class AssistantTurn {
               this._activeChatJobId.set(null);
               this._activeJobPhase.set(null);
               this._jobRun.set(null);
+              // Left alone when a newer turn has taken over: it is still waiting for its reply.
+              this.expectingAssistantResponse = false;
+              this.expectedAssistantAfterUserMessageId = null;
             }
             if (this._cancelRequestedJobId() === jobId) {
               this._cancelRequestedJobId.set(null);
             }
-            this.expectingAssistantResponse = false;
-            this.expectedAssistantAfterUserMessageId = null;
           }),
         )
         .subscribe({
@@ -340,6 +344,8 @@ export class AssistantTurn {
         next: active => {
           if (!this.isActiveThread(threadId) || !active?.job_id) return;
           if (isTerminalJobStatus(active.status)) return;
+          // The user sent something while the lookup was out: that turn is the one being followed.
+          if (this.replyLanding()) return;
           // Already followed by this turn (polls are per tab and torn down on a thread switch, and
           // followJobRun marks a job's run in the same step that starts its poll): nothing to do.
           if (this.deps.jobService.isJobBeingPolled(active.job_id)) return;

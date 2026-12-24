@@ -138,6 +138,20 @@ describe('ChatComposerComponent', () => {
     expect(spy).toHaveBeenCalledWith('hello');
   });
 
+  it.each([
+    ['while composing', { isComposing: true }],
+    ['just after composing, as Safari reports it', { keyCode: 229 }],
+  ])('leaves the Enter that accepts an input-method candidate alone (%s)', (_when, init) => {
+    const sent = vi.fn();
+    fixture.componentInstance.send.subscribe(sent);
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, ...init });
+
+    fixture.componentInstance.onKeydown(enter);
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(enter.defaultPrevented).toBe(false);
+  });
+
   it('keeps Shift+Enter as a newline action', () => {
     const spy = vi.fn().mockName('send');
     fixture.componentInstance.send.subscribe(spy);
@@ -234,6 +248,54 @@ describe('ChatComposerComponent', () => {
 
     const emitted = vi.mocked(filesSpy).mock.lastCall![0] as File[];
     expect(emitted[0].name).toMatch(/^pasted-file-\d+\.png$/);
+  });
+
+  describe('files that cannot be attached', () => {
+    const refused = new File(['x'], 'setup.exe');
+    const notes = new File(['x'], 'notes.txt', { type: 'text/plain' });
+    const notice = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement.querySelector('.composer__thread-notice')?.textContent;
+    };
+
+    it.each<[string, (files: File[]) => void]>([
+      ['picked', files => fixture.componentInstance.onFileInput({ target: { files, value: '' } } as unknown as Event)],
+      [
+        'dropped',
+        files =>
+          fixture.componentInstance.onDrop({
+            preventDefault: () => undefined,
+            dataTransfer: { files, getData: () => '' },
+          } as unknown as DragEvent),
+      ],
+      [
+        'pasted',
+        files =>
+          fixture.componentInstance.onPaste({
+            preventDefault: () => undefined,
+            clipboardData: { items: files.map(file => ({ kind: 'file', getAsFile: () => file })) },
+          } as unknown as ClipboardEvent),
+      ],
+    ])('are named when %s, and the others still attached', (_how, add) => {
+      const selected = vi.fn();
+      fixture.componentInstance.filesSelected.subscribe(selected);
+
+      add([refused, notes, new File(['x'], 'other.exe')]);
+
+      expect(selected).toHaveBeenCalledExactlyOnceWith([notes]);
+      expect(notice()).toContain('"setup.exe" is not a supported file type. 1 more could not be attached either.');
+    });
+
+    it('hold the send when an upload failed, rather than sending without the file', () => {
+      const sent = vi.fn();
+      fixture.componentInstance.send.subscribe(sent);
+      fixture.componentRef.setInput('attachments', [{ clientKey: 'k', file: notes, isUploading: false, uploadError: 'Upload failed' }]);
+
+      fixture.componentInstance.onKeydown(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+      expect(sent).not.toHaveBeenCalled();
+      expect(notice()).toContain('"notes.txt" did not upload.');
+    });
   });
 
   it('does not send when thread is archived', () => {
