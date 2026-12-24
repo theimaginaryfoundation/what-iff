@@ -4,18 +4,36 @@
  * Mermaid builds its drawing in the page, so a picture, a style or an HTML label with an address in
  * it is requested while it draws, before the finished SVG can be cleaned. The source is checked
  * instead. A diagram is held back when it has both something that could be an address and something
- * that loads one. Mermaid takes text apart and puts it back together in several places (escapes in
- * its YAML and JSON, entities, tags, semicolons, directives), so an encoded character counts as what
- * it might be. That holds back a few harmless diagrams, which are one click away; an address alone,
- * as in a label or a node's link, holds back none.
+ * that loads one. Mermaid takes text apart and puts it back together in several places (comments,
+ * escapes in its YAML and JSON, entities, tags, semicolons, directives), so the text is also checked
+ * put together, and an encoded character counts as what it might be. That holds back a few harmless
+ * diagrams, which are one click away; an address alone, as in a label or a node's link, holds back none.
  */
 export function mayLoadFromElsewhere(source: string): boolean {
-  const variants = [source, source.replace(/<[^>]*>|[;\s]+/g, '')];
+  const variants = readings(source);
   return variants.some(text => ADDRESS.test(text)) && variants.some(text => LOADS.test(text));
 }
 
-/** An encoded character in CSS, YAML or JSON, or a line continued on the next. `\n` in a label is not one. */
-const ENCODED = String.raw`\\(?:[0-9a-fux/\\]|\r?\n)`;
+/**
+ * The source, and what may be left of it once Mermaid and the browser have read it: without comment
+ * lines, which Mermaid cuts out of a value that spans lines; without line breaks and tabs, written
+ * out or as `\n`, which the browser drops from an address; and without tags. Each is checked beside
+ * the others, because leaving something out can also take an address with it.
+ */
+function readings(source: string): string[] {
+  const uncommented = source.replace(/\r\n?/g, '\n').replace(/^[^\S\n]*%%(?!\{)[^\n]+\n?/gm, '');
+  return [source, uncommented].flatMap(text => {
+    const joined = text.replace(/\\n|[;\s]+/g, '');
+    return [text, joined, joined.replace(/<[^<>]*>/g, '')];
+  });
+}
+
+/**
+ * An encoded character in CSS, YAML or JSON, or a line continued on the next. In CSS a backslash may
+ * stand before any character. `\n` is a line break in a label, so it does not count; it hides no
+ * letter of what loads an address, and readings() leaves it out of addresses.
+ */
+const ENCODED = String.raw`\\(?:[^n]|\r?\n)`;
 
 /** A directive inside a line: Mermaid cuts it out, which joins the text around it. */
 const JOINED = String.raw`\S%%\{`;
@@ -41,7 +59,7 @@ const LOADS = new RegExp(
     '(?:url|src|image(?:-set)?)\\(',
     '@import',
     // A node's picture (`A@{ img: … }`), and a sequence participant's.
-    '@\\{[\\s\\S]*?(?:img|icon)',
+    '@\\{(?:(?!@\\{)[\\s\\S])*?(?:img|icon)',
     'properties',
     ENCODED,
     JOINED,

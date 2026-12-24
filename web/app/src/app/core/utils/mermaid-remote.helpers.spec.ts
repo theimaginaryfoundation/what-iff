@@ -10,6 +10,18 @@ describe('mayLoadFromElsewhere', () => {
     ['an icon without a scheme', 'sequenceDiagram\n properties A: {"icon":"//other.test/1.png"}'],
     ['a style', `stateDiagram-v2\n classDef z background:url(${U}1.png)`],
     ['a style with a CSS escape', `stateDiagram-v2\n classDef z background:\\75 rl(${U}1.png)`],
+    ['a style with an escaped letter', 'stateDiagram-v2\n classDef z background:u\\rl(//other.test/1)'],
+    ['a style with its last letter escaped', 'stateDiagram-v2\n classDef z background:ur\\l(//other.test/1)'],
+    ['an image set with an escaped letter', 'stateDiagram-v2\n classDef z background:i\\mage-set("//other.test/1" 1x)'],
+    ['an address with an escaped letter', 'stateDiagram-v2\n classDef z background:url(h\\ttps:other.test/1)'],
+    ['an escaped letter in a block style', 'block-beta\n a\n style a background:u\\rl(//other.test/1)'],
+    ['an escaped letter in a C4 colour', 'C4Context\n UpdateElementStyle(a, $bgColor="u\\rl(//other.test/1)")'],
+    ['an escaped letter in its front matter', '---\nconfig:\n  c4:\n    person_bg_color: u\\rl(//other.test/1)\n---\nC4Context'],
+    ['a line break in an address', 'flowchart TD\n A@{ img: "ht\\ntp:other.test/1.png" }'],
+    ['a tab in an address', 'flowchart TD\n A@{ img: "ht\\ttp:other.test/1.png" }'],
+    ['a line break in a participant icon', 'sequenceDiagram\n properties A: {"icon":"ht\\ntp:other.test/1.png"}'],
+    ['a comment line in an address', 'flowchart TD\n A@{\n  img: |-\n   ht\n%% note\n   tp:other.test/1.png\n }'],
+    ['an address between angle brackets', 'flowchart TD\n A@{ label: "<", img: "ht\\ntp:other.test/1.png", alt: ">" }'],
     ['a style split by a semicolon', `stateDiagram-v2\n classDef z background:u;rl(${U}1.png)`],
     ['a style split by a directive', `stateDiagram-v2\n classDef z background:ur%%{a:b}%%l(${U}1.png)`],
     ['an address split by a directive', 'stateDiagram-v2\n classDef z background:url(http%%{a:b}%%s:%%{a:b}%%/x)'],
@@ -27,6 +39,8 @@ describe('mayLoadFromElsewhere', () => {
     ['an address beside plain styles', `flowchart LR\n A["${U}"]\n style A fill:#fff,stroke:#333;\n classDef x fill:rgb(1,2,3);`],
     ['a shape and an address', `flowchart TD\n A@{ shape: rect, label: "Docs ${U}" }`],
     ['a line break in a message', `sequenceDiagram\n A->>B: POST ${U}y\\nwith body`],
+    ['a line break in a label', `flowchart LR\n A["GET\\n${U}"] --> B\n style A fill:#fff`],
+    ['an address in a comment', `flowchart LR\n %% see ${U}\n A --> B\n style A fill:#fff`],
     [
       'a stereotype',
       'classDiagram\n class Shape {\n <<interface>>\n +draw(int x) List~int~\n }\n Shape <|-- Circle\n style Shape fill:#fff;',
@@ -34,5 +48,11 @@ describe('mayLoadFromElsewhere', () => {
     ['a relationship', `erDiagram\n A ||--o{ B : has\n A { string url "${U}" }`],
   ])('draws a diagram with %s', (_what, source) => {
     expect(mayLoadFromElsewhere(source)).toBe(false);
+  });
+
+  it.each(['@{', '\n', '<', '%%'])('takes little time over a long run of %j', part => {
+    const start = performance.now();
+    mayLoadFromElsewhere(U + part.repeat(25_000));
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });
