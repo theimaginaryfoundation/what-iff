@@ -24,7 +24,8 @@ CONNECTOR_RIG_ALL=1 go test ./internal/slackplugin/ -run TestSlack      # with t
 ```
 
 - `Model.On(words)` scripts the turns whose message contains the words: `Say`, `Use` (a tool call), `Fail`, or `Wait` to hold the turn until the test releases it.
-- `Settle` has the persona answer one more tag and returns its other posts. Use it to show that nothing more was posted.
+- `Settle` has the persona answer one more tag, waits until every reply has been posted or given up, and returns its other posts. Use it to show that nothing more was posted.
+- `WaitForReplies` is that wait alone. A turn counts as over before its reply is posted, so `Posts` read straight after a turn may miss one.
 - `Eventually` waits for a condition. Never sleep.
 - `Redeploy`, `RollingRedeploy`, `Stop` and `Start` replace the server as a deployment does.
 
@@ -38,8 +39,10 @@ Write the scenario first, in the words of the report, and see it fail. If a fix 
 
 1. **Write the stand-in** in `internal/connectorrig/<platform>.go`: an `httptest` server that speaks the platform's documented protocol.
    Make it as strict as the platform. It answers with the platform's own errors for what the platform refuses, and fails the test on a call, field or length the platform does not document. A lenient stand-in lets a broken connector pass.
+   Easy to forget: an event or a call the app has no permission for, private channels, a rate limit that lasts until it is over, and whom a post notifies.
    `buzz.go` is the shortest example.
 2. **Give the plugin a `newOutside` variable** holding what it talks to (client, dialer, leader lock) and its waits. The public-address guard refuses loopback, so the test replaces the client; the guard itself stays as it is.
 3. **Write `rig_test.go` in the plugin's package.** Connect a persona through the plugin's own API routes, wrap the event handler so that `Taken` counts what the relay has dealt with, and fill in a `connectorrig.Relay`.
+   If the platform wants events acknowledged, have the ways to say something wait for that too (`Slack.WaitAcknowledged`): the relay ignores a message it already has, so a missing acknowledgement shows nowhere else.
 4. **Call `connectorrig.TestRelay`**, then add the platform's own scenarios.
 5. **Break it on purpose** once: comment out the acknowledgement, or the check for the persona's own messages, and see the rig fail.

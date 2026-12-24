@@ -18,6 +18,7 @@ Only tests import it.
 - **`Discord` (`discord.go`):** a Discord server: the REST API, the Gateway (sessions that resume, intents, heartbeats) and the CDN.
 - **`Buzz` (`buzz.go`):** a Buzz community: a Nostr relay that checks every signature, its HTTP bridge and its media store.
 - **`LeaderLock` (`lock.go`):** stands in for the Postgres advisory lock, which SQLite does not have.
+  It counts how often a server was refused, which is how a scenario knows that a second server is up and waiting.
 
 ## Key types and entry points
 
@@ -37,7 +38,14 @@ Only tests import it.
 - **The Buzz community signs and checks events with the product's own `nostr` package.**
   That package is held to the standard's published vectors in its own tests, so the rig need not carry a second implementation.
 - **Nothing sleeps to synchronise.**
-  Scenarios wait on conditions with a deadline (`Eventually`), and `Taken` says when the relay has dealt with a message, so "nothing was posted" is checked after the fact.
+  Scenarios wait on conditions with a deadline (`Eventually`), and `Taken` says when the relay has dealt with a message.
+  A turn's job is complete before its reply is posted, so `Settle` also waits until the reply hooks have returned for every completed job (`World.WaitForReplies`); only then is "nothing more was posted" true.
+- **Slack's retries are an assumption.**
+  Slack documents four tries for an event: the first, one about at once, one after a minute and one after five.
+  The rig gives each event that many tries but skips the waits: an event nobody acknowledged is sent again on the app's next connection.
+  So "a tag sent while the server restarts is answered" shows that the relay copes with a retry that comes after the restart, not that Slack always sends one: after a longer outage the message is lost.
+- **Scopes and events are checked per channel type.**
+  Slack sends an app nothing its token may not read, and names the scopes and events of private channels differently, so the persona's manifest is under test too.
 - **Two servers in one process are only close to two processes.**
   A plugin's reply hook reaches the newest server, so `RollingRedeploy` checks who holds the connection and does not run turns while both are up.
 - **Scenarios do not run in parallel**, because plugins are configured from the environment and package variables.
