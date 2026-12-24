@@ -315,8 +315,19 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
     if (!load || !outlet || !blob) return;
     this.mode.set('edit');
     this.saveError.set(null);
-    const type = (await load) as Type<FileEditor>;
-    if (this.mode() !== 'edit' || this.editorRef) return;
+    const generation = this.generation;
+    let type: Type<FileEditor>;
+    try {
+      type = (await load) as Type<FileEditor>;
+    } catch (error) {
+      console.error('The editor could not be loaded', error);
+      if (generation === this.generation) {
+        this.mode.set('view');
+        this.saveError.set('The editor could not be loaded. Reload the page and try again.');
+      }
+      return;
+    }
+    if (generation !== this.generation || this.mode() !== 'edit' || this.editorRef) return;
     const ref = outlet.createComponent(type);
     ref.setInput('file', this.file());
     ref.setInput('blob', blob);
@@ -383,11 +394,23 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
   }
 
   async goPrevious(): Promise<void> {
-    if (await this.stopEdit()) this.previous.emit();
+    if (await this.readyToMove()) this.previous.emit();
   }
 
   async goNext(): Promise<void> {
-    if (await this.stopEdit()) this.next.emit();
+    if (await this.readyToMove()) this.next.emit();
+  }
+
+  /** Whether another file may take this one's place; comments still being written into it land first. */
+  private async readyToMove(): Promise<boolean> {
+    if (!(await this.stopEdit())) return false;
+    await this.settleCommentSaves();
+    return true;
+  }
+
+  /** Whether `file` is still the one open: an answer about another must not touch what is on screen. */
+  private isShown(file: FileAttachment): boolean {
+    return this.file().id === file.id;
   }
 
   /** Expanding moves the workspace to another layout, which rebuilds the editor. */
@@ -400,6 +423,7 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
     const editor = this.editorRef?.instance;
     const file = this.file();
     if (!editor || this.saving()) return;
+    const ifMatch = opts.overwrite ? null : this.loadedVersion;
     this.saving.set(true);
     this.saveError.set(null);
     let content: Blob;
@@ -408,7 +432,9 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
     } catch (error) {
       // The editor could not produce the file (a format this browser cannot encode): its reason
       // is the useful message, and nothing was sent.
-      this.saveError.set(error instanceof Error && error.message ? error.message : 'This file could not be prepared for saving.');
+      if (this.isShown(file)) {
+        this.saveError.set(error instanceof Error && error.message ? error.message : 'This file could not be prepared for saving.');
+      }
       this.saving.set(false);
       return;
     }
@@ -420,24 +446,29 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
         if (!(await this.confirmLossySave(losses))) return;
         this.saving.set(true);
       }
-      const ifMatch = opts.overwrite ? null : this.loadedVersion;
       const updated = await this.writeContent(file, content, ifMatch);
-      this.conflictVersion.set(null);
-      this.loadedVersion = updated.content_version ?? this.loadedVersion + 1;
-      this.blob.set(content);
-      editor.markSaved(content);
-      this.editorDirty.set(editor.dirty());
+      const stillOpen = () => this.editorRef?.instance === editor;
+      if (this.isShown(file)) {
+        this.conflictVersion.set(null);
+        this.loadedVersion = updated.content_version ?? this.loadedVersion + 1;
+        this.blob.set(content);
+      }
+      if (stillOpen()) {
+        editor.markSaved(content);
+        this.editorDirty.set(editor.dirty());
+      }
       const stored = { ...file, ...updated, chat_id: updated.chat_id ?? file.chat_id };
       this.fileChanged.emit(stored);
       if (editor.saved) {
         try {
           await editor.saved(stored, content);
         } catch {
-          this.saveError.set('The file was saved, but its comments were not. Save again to retry.');
+          if (stillOpen()) this.saveError.set('The file was saved, but its comments were not. Save again to retry.');
         }
-        this.editorDirty.set(editor.dirty());
+        if (stillOpen()) this.editorDirty.set(editor.dirty());
       }
     } catch (error) {
+      if (!this.isShown(file)) return;
       const current = conflictVersionOf(error);
       if (current !== null) {
         this.conflictVersion.set(current);
@@ -480,9 +511,17 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
   /** A comment save running in the viewer (saveComments), which startEdit waits for. */
   private commentSave: Promise<CommentSaveResult> | null = null;
 
+  /**
+   * The file each viewer writes its comments into. A viewer's queued save can start after another
+   * file has taken its place, and must not be written into that one.
+   */
+  private readonly commentedFile = new WeakMap<object, string>();
+
   private async writeComments(editor: Pick<FileEditor, 'content' | 'markSaved' | 'losses'>): Promise<CommentSaveResult> {
     const file = this.file();
-    if (!this.canComment() || !this.editable()) return 'failed';
+    if (!this.commentedFile.has(editor)) this.commentedFile.set(editor, file.id);
+    if (this.commentedFile.get(editor) !== file.id || !this.canComment() || !this.editable()) return 'failed';
+    const ifMatch = this.loadedVersion;
     let content: Blob;
     try {
       content = await editor.content();
@@ -492,21 +531,23 @@ export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
     const losses = editor.losses?.() ?? [];
     if (losses.length && this.lossyCommentsAccepted !== file.id) {
       if (!(await this.confirmLossySave(losses))) {
-        this.reloadContent();
+        if (this.isShown(file)) this.reloadContent();
         return 'cancelled';
       }
       this.lossyCommentsAccepted = file.id;
     }
     try {
-      const updated = await this.writeContent(file, content, this.loadedVersion);
-      this.loadedVersion = updated.content_version ?? this.loadedVersion + 1;
-      this.blob.set(content);
-      editor.markSaved(content);
+      const updated = await this.writeContent(file, content, ifMatch);
+      if (this.isShown(file)) {
+        this.loadedVersion = updated.content_version ?? this.loadedVersion + 1;
+        this.blob.set(content);
+        editor.markSaved(content);
+      }
       this.fileChanged.emit({ ...file, ...updated, chat_id: updated.chat_id ?? file.chat_id });
       return 'saved';
     } catch (error) {
       if (conflictVersionOf(error) !== null) {
-        this.reloadContent();
+        if (this.isShown(file)) this.reloadContent();
         return 'conflict';
       }
       return 'failed';
