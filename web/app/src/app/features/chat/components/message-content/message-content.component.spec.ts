@@ -6,6 +6,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
 
 import { latexMathExtension } from '../../../../core/utils/latex-math.helpers';
+import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { MessageContentComponent } from './message-content.component';
 import { of } from 'rxjs';
@@ -226,6 +227,27 @@ describe('MessageContentComponent', () => {
     expect(anchor.href).toBe('blob:file-download');
     expect(click).toHaveBeenCalled();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:file-download');
+  });
+
+  it.each([
+    { what: 'a file', attachment: () => fileAttachment('doc-1', 'notes.txt', 'text/plain'), button: '.message-attachment__download' },
+    { what: 'an image', attachment: () => imageAttachment('image-1', 'first.png'), button: '.message-images__download' },
+  ])('says so when $what cannot be downloaded', ({ attachment, button }) => {
+    const alert = vi.spyOn(TestBed.inject(ConfirmationService), 'alert').mockResolvedValue();
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview');
+    vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined);
+    fixture.componentRef.setInput('attachments', [attachment()]);
+    fixture.detectChanges();
+    httpMock.match(req => req.urlWithParams.includes('size=thumbnail')).forEach(req => req.flush(new Blob(['thumb'])));
+    createObjectURL.mockClear();
+
+    (fixture.nativeElement.querySelector(button) as HTMLButtonElement).click();
+    httpMock
+      .expectOne(req => /size=full|file-attachment/.test(req.urlWithParams))
+      .flush(new Blob([]), { status: 500, statusText: 'Error' });
+
+    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ title: 'Download failed' }));
+    expect(createObjectURL).not.toHaveBeenCalled();
   });
 
   it('treats uppercase image MIME types as image attachments', () => {
