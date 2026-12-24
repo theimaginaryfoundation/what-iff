@@ -16,6 +16,7 @@ A write that links a row to an id from a request checks first that the id is the
     Times are stored in UTC so the due and claim comparisons also hold on SQLite.
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
+    The claims and the read of their messages share one transaction, so a failed claim leaves every follow-up queued.
   - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.
   - Chat & messages: `chat.go`, `chatmessage.go`, `chat_checkpoint_claim.go` (one checkpoint at a time per chat), `chatexport.go`.
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
