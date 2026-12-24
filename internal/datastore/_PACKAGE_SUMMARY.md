@@ -91,6 +91,7 @@ A write that links a row to an id from a request checks first that the id is the
     **`FileAttachmentFilters.ExcludeReferenceCopies`** (image gallery) drops `CreateFileAttachmentReference` clones in SQL — keeps the earliest row per `(owner, s3_key)`, backed by an `(s3_key, owner)` index — so counts/pagination and classification follow the original row.
   - Personalities & rituals: `personality.go`, `personality_gen_flow.go`, `ritual.go`.
     A personality update replaces the prompt and scratchpad unless `KeepSystemPrompt` / `KeepScratchpad` is set.
+    Every write of either reads the row under a lock first (`lockOwnedPersonalityTx`), so a note an agent appends at the same moment is kept in the history.
     A ritual's mode and job links are many-to-many (`mood_rituals`, `agent_job_rituals` join tables, ADR 0x035 §11), so one skill can sit on any number of modes and jobs; before that the edges were FK columns on `rituals` and a second attach silently detached the first.
     Rituals carry the Agent Skills fields (ADR 0x035 §1): `slug` (unique per owner through a partial index that lets pre-migration rows share `""` until `database.BackfillRitualSlugs` names them), `license`, `compatibility`, `metadata`, `allowed_tools`, `disable_model_invocation`, `user_invocable`.
     `CreateRitual` derives a missing slug and returns `ErrRitualSlugTaken` on a clash; `UpdateRitual` keeps the stored slug and pointer fields when the request omits them.
