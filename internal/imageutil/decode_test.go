@@ -127,7 +127,10 @@ func TestALargePhotoIsAccepted(t *testing.T) {
 		_, _, err = NormalizeForUpload(bytes.NewReader(turned), &out, "a.jpg", DefaultUploadImageMaxPx)
 	})
 	require.NoError(t, err)
-	require.Less(t, used, int64(maxDecodedBytes))
+	if !raceEnabled {
+		// The race detector makes sync.Pool drop the scaler's working memory at random.
+		require.Less(t, used, int64(maxDecodedBytes))
+	}
 	cfg, _, err := image.DecodeConfig(&out)
 	require.NoError(t, err)
 	require.Equal(t, []int{1536, 2048}, []int{cfg.Width, cfg.Height}, "scaled, and turned upright")
