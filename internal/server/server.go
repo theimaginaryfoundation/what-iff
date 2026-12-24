@@ -435,7 +435,7 @@ func (s *Server) setupRoutes() {
 		ClientMetadataURL:   s.config.MCPOAuthClientMetadataURL,
 		AllowLocalhost:      s.config.MCPAllowLocalhostConnections,
 	})
-	go mcpoauth.NewSweeper(oauthService, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures).Run(s.lifecycleCtx)
+	go mcpoauth.NewSweeper(oauthService, dataStore, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures).Run(s.lifecycleCtx)
 	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(mcpHTTPClient, s.logger), oauthService, s.logger, mcpserver.Config{
 		AllowLocalhostConnections: s.config.MCPAllowLocalhostConnections,
 	})

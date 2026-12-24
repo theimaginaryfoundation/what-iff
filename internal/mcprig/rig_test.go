@@ -57,6 +57,7 @@ type rig struct {
 	ds     *datastore.Datastore
 	agent  *agent.Agent
 	oauth  *mcpoauth.Service
+	locks  *advisoryLocks
 	models map[string]uuid.UUID
 	model  *fakeModel
 	userID uuid.UUID
@@ -72,7 +73,7 @@ func newRig(t *testing.T, v vendor) *rig {
 	logger := appLogger()
 	files := &memoryFiles{objects: map[string][]byte{}}
 
-	r := &rig{t: t, db: client, ds: ds, model: newFakeModel(t), models: map[string]uuid.UUID{}}
+	r := &rig{t: t, db: client, ds: ds, model: newFakeModel(t), locks: &advisoryLocks{}, models: map[string]uuid.UUID{}}
 	keys := map[models.ModelProvider]string{}
 	for _, v := range vendors {
 		keys[models.ModelProvider(v.provider)] = "test"

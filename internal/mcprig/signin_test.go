@@ -2,6 +2,7 @@ package mcprig
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -19,8 +22,27 @@ const (
 )
 
 func (r *rig) sweep() {
-	r.oauth.RefreshDueConnectors(context.Background(), refreshAhead, maxFailures)
+	mcpoauth.NewSweeper(r.oauth, r.locks, 0, refreshAhead, maxFailures).Sweep(context.Background())
 }
+
+// advisoryLocks stands in for the database's advisory locks, which SQLite does not have.
+type advisoryLocks struct{ held sync.Map }
+
+func (l *advisoryLocks) TryAcquireSchedulerLeaderLock(_ context.Context, key int64) (datastore.SchedulerLeaderLock, bool, error) {
+	if _, taken := l.held.LoadOrStore(key, true); taken {
+		return nil, false, nil
+	}
+	return heldLock{l, key}, true, nil
+}
+
+type heldLock struct {
+	locks *advisoryLocks
+	key   int64
+}
+
+func (h heldLock) Key() int64                              { return h.key }
+func (h heldLock) IsHealthy(context.Context) (bool, error) { return true, nil }
+func (h heldLock) Release(context.Context) error           { h.locks.held.Delete(h.key); return nil }
 
 var viaSignIn = settings{"auth_mode": "oauth", "oauth_auto": true}
 
@@ -153,6 +175,29 @@ func TestSignInServerDownForAMomentDuringARefresh(t *testing.T) {
 	auth.Set(func(o *mcptest.AuthOptions) { o.Down = false })
 	r.sweep()
 	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status)
+}
+
+// Each copy of the app runs the sweep. While one waits for new tokens the other must not send the
+// same refresh token: only one of them would get new tokens for it, and a strict sign-in server
+// takes the second use for theft and ends the sign-in.
+func TestTwoAppInstancesRefreshAtOnce(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	var otherInstance sync.Once
+	auth := r.signInServer(mcptest.AuthOptions{TokenLifetime: 5 * time.Minute, ReuseRevokes: true, OnRefresh: func() {
+		otherInstance.Do(r.sweep)
+	}})
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	tracker.signIn()
+	auth.Set(func(o *mcptest.AuthOptions) { o.TokenLifetime = time.Hour })
+
+	r.sweep()
+
+	saved := tracker.saved()
+	assert.Equal(t, models.MCPServerStatusActive, saved.Status, "the connector has working tokens: %s", saved.StatusReason)
+	assert.Zero(t, saved.OAuthRefreshFailCount)
+	tn := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
 }
 
 // A tool that needs a scope the sign-in did not ask for: the rest keeps working, the person is told
