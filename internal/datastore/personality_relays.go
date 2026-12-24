@@ -20,6 +20,13 @@ import (
 // stopped.
 const PersonaDeletedError = "The persona was deleted, so it no longer answers here."
 
+// CheckRelayPersona is ErrPersonalityNotFound when the persona a bot, app or identity answers as no
+// longer exists. The relays ask before every turn: the owner can resume an account that
+// stopRelaysOf paused.
+func (d *Datastore) CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error {
+	return d.requireOwnedPersonality(ctx, ownerID, personalityID)
+}
+
 // stopRelaysOf pauses the Discord bot, Slack apps and Buzz identity of a persona that is being
 // deleted, and marks their channels broken. They name the persona by a plain id that no cascade
 // follows, and a relay thread without a persona gets the owner's default one: left alone, the bot

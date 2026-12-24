@@ -47,6 +47,8 @@ type Store interface {
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 }
 
 // Slack is how the service reaches Slack's Web API (*API satisfies it).
@@ -309,6 +311,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.SlackBindingTarget) b
 	chat, err := s.Store.GetChat(ctx, t.App.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.App.OwnerID, t.App.PersonalityID),
 		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.SlackBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {

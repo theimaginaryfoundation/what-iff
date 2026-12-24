@@ -256,6 +256,8 @@ func (f *fakeStore) GetJob(context.Context, uuid.UUID, uuid.UUID) (*models.Job, 
 	return &models.Job{Status: models.JobStatusProcessing}, nil
 }
 
+func (f *fakeStore) CheckRelayPersona(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+
 func (f *fakeStore) GetChat(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

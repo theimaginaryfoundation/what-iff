@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
@@ -580,6 +581,25 @@ func TestSplitTextKeepsAFenceWithItsCode(t *testing.T) {
 				require.Equal(t, strings.Count(text, string(c)), strings.Count(all, string(c)), "%d characters above the code", above)
 			}
 		}
+	}
+}
+
+func TestAThreadIsClosedWithoutItsPersona(t *testing.T) {
+	for _, tt := range []struct {
+		err    error
+		broken string
+	}{
+		{datastore.ErrPersonalityNotFound, datastore.PersonaDeletedError},
+		{errors.New("database down"), ""},
+	} {
+		broken := ""
+		open := ThreadOpen(Gate{
+			Chat:       &models.Chat{ContextScope: models.ContextScopeSandbox},
+			PersonaErr: tt.err,
+			MarkBroken: func(reason string) { broken = reason },
+		})
+		assert.False(t, open, "%v", tt.err)
+		assert.Equal(t, tt.broken, broken)
 	}
 }
 

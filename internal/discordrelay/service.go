@@ -55,6 +55,8 @@ type Store interface {
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 	// DiscordBotNames are the stored names a bot answers to for the name trigger: its persona's
 	// name and its Discord username as last synced.
 	DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error)
@@ -351,6 +353,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget)
 	chat, err := s.Store.GetChat(ctx, t.Bot.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.Bot.OwnerID, t.Bot.PersonalityID),
 		Acknowledged: b.AllowUnrestricted || b.Kind == models.DiscordBindingDM, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {

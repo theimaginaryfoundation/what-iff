@@ -46,6 +46,7 @@ There is one Gateway connection per bot, and with more than one API instance exa
 
 Persona and thread are plain UUID columns, so the `Personality` and `Chat` schemas stay unaware of the relay.
 Deleting a persona pauses its bot and marks the bot's bindings broken, with the reason: its relay threads would otherwise be answered by the owner's default persona, under the deleted one's name.
+The owner can resume the bot, so the relay also checks before every turn that the persona exists, and marks the binding broken again if it does not.
 The Slack and Buzz relays do the same.
 A deleted thread shows up as a broken binding at the next tag.
 

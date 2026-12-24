@@ -2,6 +2,7 @@ package connectorrig
 
 import (
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -291,6 +292,18 @@ var relayScenarios = []struct {
 
 		r.Tag("are you still there?")
 
+		assert.Contains(t, r.Problem(), "persona was deleted")
+
+		r.Call("PATCH", r.Account, map[string]any{"enabled": true}, nil)
+		r.Call("PATCH", r.Binding, map[string]any{"reactivate": true}, nil)
+		Eventually(t, "the resumed connection", r.Connected)
+		r.Tag("and now?")
+
+		Eventually(t, "the channel to be marked broken again", func() bool {
+			var bindings []struct{ Status string }
+			r.Call("GET", path.Dir(r.Binding), nil, &bindings)
+			return bindings[0].Status == "broken"
+		})
 		assert.Contains(t, r.Problem(), "persona was deleted")
 		assert.Empty(t, r.Posts())
 		assert.Empty(t, r.Model.Asked(), "no other persona answers in its name")

@@ -40,6 +40,8 @@ type Store interface {
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 	GetPersonality(ctx context.Context, userID, id uuid.UUID) (*models.Personality, error)
 }
 
@@ -278,6 +280,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.BuzzBindingTarget) bo
 	chat, err := s.Store.GetChat(ctx, t.Agent.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.Agent.OwnerID, t.Agent.PersonalityID),
 		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.BuzzBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {

@@ -308,6 +308,8 @@ func (f *fakeStore) SetDiscordBindingStatus(_ context.Context, id uuid.UUID, st 
 	return nil
 }
 
+func (f *fakeStore) CheckRelayPersona(context.Context, uuid.UUID, uuid.UUID) error { return nil }
+
 func (f *fakeStore) GetChat(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.Chat, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
