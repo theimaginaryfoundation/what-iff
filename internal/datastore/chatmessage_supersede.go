@@ -59,10 +59,11 @@ import (
 //
 // Lock order, to stay free of deadlocks: the user message row first, then the chat row and job
 // rows. The partial-reply transaction takes the user message lock before it writes the chat row
-// (finalizeChatJobWithPartial). On SQLite (the tests) there are no row locks (lockRowForUpdate
-// leaves the clause out); SQLite runs one write transaction at a time, and a transaction that read
-// before another committed cannot write after it (SQLITE_BUSY), so a race there ends in an error
-// rather than two runs or a live late reply.
+// (finalizeChatJobWithPartial), and then its own job row, which no other transaction holds while it
+// waits for either. On SQLite (the tests) there are no row locks (lockRowForUpdate leaves the clause
+// out); SQLite runs one write transaction at a time, and a transaction that read before another
+// committed cannot write after it (SQLITE_BUSY), so a race there ends in an error rather than two
+// runs or a live late reply.
 //
 // Steering (ADR 0x042): a message steered into a running turn has its own run, which the running
 // turn claims and which saves no reply. The reply that took the message in belongs to the run that

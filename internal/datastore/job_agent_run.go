@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -194,9 +195,10 @@ func (d *Datastore) consumeDraftAgentRunToMessageTx(
 
 // FinalizeAdvancedDraft ends a turn job that has an Advanced draft with a partial reply built
 // from it, as cancelled or failed (with failureMessage, and failureCode when the failure has a
-// stable one). handled is false, and nothing is written,
-// when the job has no Advanced draft or its whole reply is saved already: the caller then ends the
-// job as it would a Standard turn's. chatID is the job's chat; uuid.Nil resolves it from the job's
+// stable one). The job's row decides, at the moment of the write: handled is false, and nothing is
+// written, when the job has no Advanced draft or its whole reply is saved already, and the caller
+// then ends the job as it would a Standard turn's. A job already cancelled or failed keeps that
+// status and only gets its partial reply. chatID is the job's chat; uuid.Nil resolves it from the job's
 // reference (the user message it answers, or the chat itself for a scheduled run's ticket).
 func (d *Datastore) FinalizeAdvancedDraft(ctx context.Context, userID, jobID, chatID uuid.UUID, cancelled bool, failureMessage, failureCode string) (handled bool, err error) {
 	entJob, err := d.dbClient.Job.Query().
@@ -214,10 +216,13 @@ func (d *Datastore) FinalizeAdvancedDraft(ctx context.Context, userID, jobID, ch
 			return false, err
 		}
 	}
+	end := partialEnding{status: job.StatusFailed, message: failureMessage, code: failureCode, openDraftOnly: true}
 	if cancelled {
-		_, _, err = d.FinalizeCancelledChatJobWithPartial(ctx, userID, jobID, chatID, "", "", nil)
-	} else {
-		_, _, err = d.FinalizeFailedChatJobWithPartial(ctx, userID, jobID, chatID, "", "", failureMessage, failureCode, nil)
+		end = partialEnding{status: job.StatusCancelled, openDraftOnly: true}
+	}
+	_, _, err = d.finalizeChatJobWithPartial(ctx, userID, jobID, chatID, "", "", nil, end)
+	if errors.Is(err, errNoOpenDraft) {
+		return false, nil
 	}
 	if err != nil {
 		return false, err

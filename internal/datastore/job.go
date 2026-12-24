@@ -606,7 +606,8 @@ func (d *Datastore) FinalizeCancelledChatJobWithPartial(
 	generationMoodID *uuid.UUID,
 ) (*models.Job, *uuid.UUID, error) {
 	return d.finalizeChatJobWithPartial(
-		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID, job.StatusCancelled, "", "",
+		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID,
+		partialEnding{status: job.StatusCancelled},
 	)
 }
 
@@ -620,18 +621,33 @@ func (d *Datastore) FinalizeFailedChatJobWithPartial(
 	generationMoodID *uuid.UUID,
 ) (*models.Job, *uuid.UUID, error) {
 	return d.finalizeChatJobWithPartial(
-		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID, job.StatusFailed, failureMessage, failureCode,
+		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID,
+		partialEnding{status: job.StatusFailed, message: failureMessage, code: failureCode},
 	)
 }
+
+// partialEnding is how a turn job that keeps its partial reply ends: cancelled, or failed with a
+// message and, when the failure has one, a stable code.
+type partialEnding struct {
+	status        job.Status
+	message, code string
+	// openDraftOnly is for a caller that is not the turn's worker, or cannot know what became of
+	// the turn meanwhile: the job is only ended when its row still holds an Advanced draft and no
+	// reply (errNoOpenDraft otherwise), and a cancelled or failed status already there is kept.
+	openDraftOnly bool
+}
+
+// errNoOpenDraft reports that a job has no Advanced draft left to turn into a partial reply.
+var errNoOpenDraft = errors.New("job has no unanswered Advanced draft")
 
 func (d *Datastore) finalizeChatJobWithPartial(
 	ctx context.Context,
 	userID, jobID, chatID uuid.UUID,
 	generationModel, generationPersonality string,
 	generationMoodID *uuid.UUID,
-	terminalStatus job.Status,
-	failureMessage, failureCode string,
+	end partialEnding,
 ) (*models.Job, *uuid.UUID, error) {
+	terminalStatus := end.status
 	if terminalStatus != job.StatusCancelled && terminalStatus != job.StatusFailed {
 		return nil, nil, fmt.Errorf("unsupported partial-response terminal status %q", terminalStatus)
 	}
@@ -663,6 +679,22 @@ func (d *Datastore) finalizeChatJobWithPartial(
 	if _, err := lockTurnOfRunTx(ctx, tx, userID, chatID, entJob); err != nil {
 		d.rollbackTx(tx)
 		return nil, nil, err
+	}
+	// Read again under the job's own lock: the worker may have settled its reply, or a Stop ended
+	// the job, before the locks were held. Nothing changes the row from here to the commit.
+	entJob, err = d.loadOwnedJobTx(ctx, tx, userID, jobID, lockRowForUpdate)
+	if err != nil {
+		d.rollbackTx(tx)
+		return nil, nil, err
+	}
+	if end.openDraftOnly {
+		if entJob.DraftAgentRun == nil || entJob.ResultID != nil || entJob.Status == job.StatusComplete {
+			d.rollbackTx(tx)
+			return nil, nil, errNoOpenDraft
+		}
+		if entJob.Status == job.StatusCancelled || entJob.Status == job.StatusFailed {
+			terminalStatus = entJob.Status
+		}
 	}
 
 	// Phase 1: idempotency fast-path for already-terminal jobs. A draft that no message took yet
@@ -700,7 +732,7 @@ func (d *Datastore) finalizeChatJobWithPartial(
 	}
 
 	// Phase 3: mark job terminal + clear deltas.
-	if err := d.updateJobToTerminalTx(ctx, tx, userID, jobID, resultID, terminalStatus, failureMessage, failureCode); err != nil {
+	if err := d.updateJobToTerminalTx(ctx, tx, userID, jobID, resultID, terminalStatus, end.message, end.code); err != nil {
 		d.rollbackTx(tx)
 		return nil, nil, err
 	}
@@ -769,10 +801,14 @@ func (d *Datastore) ensureOwnedChatExistsTx(ctx context.Context, tx *ent.Tx, use
 	return nil
 }
 
-func (d *Datastore) loadOwnedJobTx(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID) (*ent.Job, error) {
-	entJob, err := tx.Job.Query().
-		Where(job.ID(jobID), job.HasOwnerWith(user.ID(userID))).
-		Only(ctx)
+// loadOwnedJobTx reads a job of userID, or returns ErrJobNotFound. Pass lockRowForUpdate to hold the
+// row until tx ends.
+func (d *Datastore) loadOwnedJobTx(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID, modifiers ...func(*sql.Selector)) (*ent.Job, error) {
+	q := tx.Job.Query().Where(job.ID(jobID), job.HasOwnerWith(user.ID(userID)))
+	if len(modifiers) > 0 {
+		q.Modify(modifiers...)
+	}
+	entJob, err := q.Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return nil, ErrJobNotFound
