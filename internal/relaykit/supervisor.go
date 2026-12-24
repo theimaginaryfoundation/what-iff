@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,7 +59,9 @@ type Conn interface {
 // Defaults for the supervisor's intervals when zero.
 const (
 	DefaultReconcileEvery = 30 * time.Second
-	DefaultRetryEvery     = 15 * time.Second
+	// DefaultRetryEvery is short because nobody answers between a leader stopping and the next one
+	// taking over: a deployment's new server waits for it.
+	DefaultRetryEvery = 5 * time.Second
 )
 
 // Supervisor keeps one connection per target open while it holds a leader lock, so that
@@ -82,6 +85,9 @@ type Supervisor[T any] struct {
 	// deliver what it receives on its own goroutines.
 	Dial   func(ctx context.Context, t T) (Conn, error)
 	Logger *zap.Logger
+	// OnLead, when set, runs on its own goroutine each time this instance starts leading. until is
+	// closed when it no longer leads.
+	OnLead func(ctx context.Context, until <-chan struct{})
 
 	// ReconcileEvery is how often the leader re-reads the target list and checks its lock.
 	// RetryEvery is how often a follower tries to take the lock. Both get jitter so tasks
@@ -93,11 +99,47 @@ type Supervisor[T any] struct {
 	conns map[uuid.UUID]openConn
 	kick  chan struct{}
 	once  sync.Once
+	// quit is closed by Stop, and done when a Run it ended has let go of everything.
+	quit, done         chan struct{}
+	stopOnce, doneOnce sync.Once
+	started            atomic.Bool
+}
+
+func (s *Supervisor[T]) init() {
+	s.once.Do(func() {
+		s.kick = make(chan struct{}, 1)
+		s.quit, s.done = make(chan struct{}), make(chan struct{})
+	})
 }
 
 func (s *Supervisor[T]) kicks() chan struct{} {
-	s.once.Do(func() { s.kick = make(chan struct{}, 1) })
+	s.init()
 	return s.kick
+}
+
+// Stop ends Run without ending its context: every connection is closed and the lock released, so
+// another task can lead, while what the connections already delivered goes on. It returns once that
+// is done or ctx ends.
+func (s *Supervisor[T]) Stop(ctx context.Context) {
+	s.init()
+	s.stopOnce.Do(func() { close(s.quit) })
+	if !s.started.Load() {
+		return
+	}
+	select {
+	case <-s.done:
+	case <-ctx.Done():
+	}
+}
+
+// stopped reports whether Stop was called or ctx has ended.
+func (s *Supervisor[T]) stopped(ctx context.Context) bool {
+	select {
+	case <-s.quit:
+		return true
+	default:
+		return ctx.Err() != nil
+	}
 }
 
 // Kick asks the leader to reconcile now rather than at its next interval (after the owner
@@ -116,16 +158,19 @@ type openConn struct {
 	fingerprint string
 }
 
-// Run blocks until ctx is cancelled, leading whenever it can. On return every connection is
-// closed and the lock released.
+// Run blocks until ctx is cancelled or Stop is called, leading whenever it can. On return every
+// connection is closed and the lock released.
 func (s *Supervisor[T]) Run(ctx context.Context) {
+	s.init()
+	s.started.Store(true)
+	defer s.doneOnce.Do(func() { close(s.done) })
 	if s.ReconcileEvery <= 0 {
 		s.ReconcileEvery = DefaultReconcileEvery
 	}
 	if s.RetryEvery <= 0 {
 		s.RetryEvery = DefaultRetryEvery
 	}
-	for {
+	for !s.stopped(ctx) {
 		lock, ok, err := s.Locker.TryAcquire(ctx)
 		switch {
 		case err != nil && ctx.Err() == nil:
@@ -135,9 +180,13 @@ func (s *Supervisor[T]) Run(ctx context.Context) {
 			s.lead(ctx, lock)
 			s.Logger.Info(s.Name + ": no longer leading")
 		}
-		if !SleepCtx(ctx, jitter(s.RetryEvery)) {
-			return
+		retry := time.NewTimer(jitter(s.RetryEvery))
+		select {
+		case <-ctx.Done():
+		case <-s.quit:
+		case <-retry.C:
 		}
+		retry.Stop()
 	}
 }
 
@@ -154,7 +203,12 @@ func (s *Supervisor[T]) lead(ctx context.Context, lock Lock) {
 			s.Logger.Warn(s.Name+": release leader lock", zap.Error(err))
 		}
 	}()
-	for {
+	if s.OnLead != nil {
+		until := make(chan struct{})
+		defer close(until)
+		go s.OnLead(ctx, until)
+	}
+	for !s.stopped(ctx) {
 		healthy, err := lock.IsHealthy(ctx)
 		if err != nil || !healthy {
 			if ctx.Err() == nil {
@@ -166,18 +220,18 @@ func (s *Supervisor[T]) lead(ctx context.Context, lock Lock) {
 		t := time.NewTimer(jitter(s.ReconcileEvery))
 		select {
 		case <-ctx.Done():
-			t.Stop()
-			return
+		case <-s.quit:
 		case <-t.C:
 		case <-s.kicks():
-			t.Stop()
 		}
+		t.Stop()
 	}
 }
 
 // Reconcile opens connections for new targets, reopens ones whose fingerprint changed, and
 // closes ones no longer listed. A failure to list leaves the current connections alone.
 func (s *Supervisor[T]) Reconcile(ctx context.Context) {
+	s.init()
 	targets, err := s.List(ctx)
 	if err != nil {
 		s.Logger.Warn(s.Name+": list connection targets", zap.Error(err))
@@ -211,6 +265,11 @@ func (s *Supervisor[T]) Reconcile(ctx context.Context) {
 		_ = c.Close()
 	}
 	for _, t := range toOpen {
+		select {
+		case <-s.quit:
+			return
+		default:
+		}
 		id := s.Key(t)
 		conn, err := s.Dial(ctx, t)
 		if err != nil {
@@ -240,9 +299,12 @@ func (s *Supervisor[T]) closeAll() {
 	conns := s.conns
 	s.conns = nil
 	s.mu.Unlock()
+	// At once: some take a second to close, and the lock is not given up before all are.
+	var closing sync.WaitGroup
 	for _, oc := range conns {
-		_ = oc.conn.Close()
+		closing.Go(func() { _ = oc.conn.Close() })
 	}
+	closing.Wait()
 }
 
 func jitter(d time.Duration) time.Duration {

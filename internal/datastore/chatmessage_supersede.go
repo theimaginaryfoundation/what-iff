@@ -59,10 +59,11 @@ import (
 //
 // Lock order, to stay free of deadlocks: the user message row first, then the chat row and job
 // rows. The partial-reply transaction takes the user message lock before it writes the chat row
-// (finalizeChatJobWithPartial). On SQLite (the tests) there are no row locks (lockRowForUpdate
-// leaves the clause out); SQLite runs one write transaction at a time, and a transaction that read
-// before another committed cannot write after it (SQLITE_BUSY), so a race there ends in an error
-// rather than two runs or a live late reply.
+// (finalizeChatJobWithPartial), and then its own job row, which no other transaction holds while it
+// waits for either. On SQLite (the tests) there are no row locks (lockRowForUpdate leaves the clause
+// out); SQLite runs one write transaction at a time, and a transaction that read before another
+// committed cannot write after it (SQLITE_BUSY), so a race there ends in an error rather than two
+// runs or a live late reply.
 //
 // Steering (ADR 0x042): a message steered into a running turn has its own run, which the running
 // turn claims and which saves no reply. The reply that took the message in belongs to the run that
@@ -361,17 +362,7 @@ func (d *Datastore) RegenerateTurn(ctx context.Context, userID, userMessageID uu
 		if err := update.Exec(ctx); err != nil {
 			return err
 		}
-		j, err := tx.Job.Create().
-			SetJobType("chat_message").
-			SetReference(msg.ID.String()).
-			SetStatus(job.StatusPending).
-			SetOwnerID(userID).
-			SetDraftDeltas([]string{}).
-			Save(ctx)
-		if err != nil {
-			return err
-		}
-		created, err = tx.Job.Query().Where(job.ID(j.ID)).WithOwner().Only(ctx)
+		created, err = createTurnRunTx(ctx, tx, userID, msg.ID)
 		return err
 	})
 	if err != nil {
@@ -381,6 +372,60 @@ func (d *Datastore) RegenerateTurn(ctx context.Context, userID, userMessageID uu
 		d.metrics.Add(ctx, telemetry.JobsEnqueued, 1, telemetry.AttrJobType.String(created.JobType))
 	}
 	return toJobModel(created), nil
+}
+
+// createTurnRunTx creates the pending chat_message job that answers the user message again.
+func createTurnRunTx(ctx context.Context, tx *ent.Tx, userID, userMessageID uuid.UUID) (*ent.Job, error) {
+	j, err := tx.Job.Create().
+		SetJobType("chat_message").
+		SetReference(userMessageID.String()).
+		SetStatus(job.StatusPending).
+		SetOwnerID(userID).
+		SetDraftDeltas([]string{}).
+		Save(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return tx.Job.Query().Where(job.ID(j.ID)).WithOwner().Only(ctx)
+}
+
+// RetryTurn creates the pending chat_message job that answers userMessageID again after a failure
+// or a stop, and clears the message's last error. Like RegenerateTurn it checks and creates under
+// the user message's row lock, so two retries at once start one run: when a run of the turn is
+// unfinished it is returned instead, with created false. The caller starts a created job.
+//
+// Errors: ErrChatMessageNotFound (also for a message that was taken back), ErrTurnNotUserMessage.
+func (d *Datastore) RetryTurn(ctx context.Context, userID, userMessageID uuid.UUID, now time.Time) (run *models.Job, created bool, err error) {
+	var entRun *ent.Job
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
+		msg, _, err := loadTurnUserMessage(ctx, tx.ChatMessage, userID, userMessageID, true)
+		if err != nil {
+			return err
+		}
+		if msg.SupersededAt != nil {
+			return ErrChatMessageNotFound
+		}
+		running, err := tx.Job.Query().Where(append(turnRuns(userID, msg.ID), unfinishedTurnRun(now))...).WithOwner().All(ctx)
+		if err != nil {
+			return err
+		}
+		if entRun = newestTurnRun(running); entRun != nil {
+			return nil
+		}
+		if err := tx.ChatMessage.UpdateOneID(msg.ID).ClearLastErrorMessage().ClearLastErrorCode().Exec(ctx); err != nil {
+			return err
+		}
+		created = true
+		entRun, err = createTurnRunTx(ctx, tx, userID, msg.ID)
+		return err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if created && d.metrics != nil {
+		d.metrics.Add(ctx, telemetry.JobsEnqueued, 1, telemetry.AttrJobType.String(entRun.JobType))
+	}
+	return toJobModel(entRun), created, nil
 }
 
 // SettleTurnReply settles a reply the run runID just saved for the turn userMessageID starts in chatID (see

@@ -13,7 +13,7 @@
     <p class="rounded-2xl border border-border-base bg-surface-card p-8 text-center text-sm text-text-secondary" role="status">
       Loading skill…
     </p>
-  } @else if (error() && !creating()) {
+  } @else if (!ritual()) {
     <p class="rounded-2xl border border-danger/40 bg-danger/10 p-6 text-sm text-danger" role="alert">
       {{ error() }}
     </p>
@@ -21,10 +21,8 @@
     <div class="grid gap-4 lg:grid-cols-[1fr_300px]">
       <div class="rounded-2xl border border-border-base bg-surface-card p-4">
         <div class="mb-4 flex flex-wrap items-center gap-2">
-          <h1 class="text-xl font-semibold text-text-primary">
-            {{ creating() ? "Create skill" : "Edit skill" }}
-          </h1>
-          @if (ritual() && !creating()) {
+          <h1 class="text-xl font-semibold text-text-primary">Edit skill</h1>
+          @if (ritual()) {
             <app-entity-marketplace-outlet kind="skill" [entityId]="ritual()!.id" placement="header" />
           }
         </div>
@@ -35,7 +33,6 @@
           [mcpServers]="mcpServers()"
           [saving]="saving()"
           [deleting]="deleting()"
-          [creating]="creating()"
           [error]="error()"
           (cancel)="goBack()"
           (save)="save($event)"
@@ -62,7 +59,7 @@
 
         <app-ritual-available-preview [ritualId]="ritual()?.id ?? null" [chatId]="selectedChatId()" />
 
-        @if (ritual() && !creating()) {
+        @if (ritual()) {
           <section class="rounded-2xl border border-border-base bg-surface-card p-4 text-sm">
             <h2 class="font-semibold text-text-primary">Metadata</h2>
             <dl class="mt-2 space-y-1 text-text-secondary">

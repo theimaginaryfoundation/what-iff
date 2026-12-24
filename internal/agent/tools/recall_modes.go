@@ -44,7 +44,8 @@ func withinWindow(ts time.Time, w timeWindow) bool {
 
 // gather runs semantic retrieval over the requested stores for a query, honoring time_scope and
 // current_conversation across every store (not just the conversation scan):
-//   - memories: filtered by CreatedAt (window) and, when current_conversation, to this chat's memories;
+//   - memories and summaries: created in the window and, when current_conversation, in this chat. The
+//     search applies both before its limit, so closer matches outside them don't hide the ones inside;
 //   - files: scoped to chat-only files when current_conversation, filtered by the attachment's upload time;
 //   - conversation: a keyword+time scan of the current conversation (only when current_conversation —
 //     there is no cross-conversation message vector index yet; conversation mode handles by-ID/time recall).
@@ -56,23 +57,21 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 		return r, fmt.Errorf("failed to embed query: %w", err)
 	}
 
+	filter := models.RelatedMemoryFilter{MinDate: window.Min, MaxDate: window.Max}
+	if currentConversation {
+		filter.OnlyChatID = chat.ID
+	}
+
 	if wantsMemories(src) {
-		mems, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed())
+		mems, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed(), filter)
 		if err != nil {
 			t.logger.Error("recall: memory search failed", zap.Error(err))
 			return r, fmt.Errorf("failed to search memories: %w", err)
 		}
 		for _, m := range mems {
-			if m == nil {
-				continue
+			if m != nil {
+				r.memories = append(r.memories, m)
 			}
-			if currentConversation && m.ChatID != chat.ID {
-				continue // "this conversation only" excludes user-scoped / other-chat memories
-			}
-			if !withinWindow(m.CreatedAt, window) {
-				continue
-			}
-			r.memories = append(r.memories, m)
 		}
 	}
 
@@ -123,19 +122,18 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 
 	if wantsSummaries(src) {
 		// A sandboxed chat finds only its own summary (filtered in SQL).
-		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks, sandboxChatID(chat))
+		if chat.IsSandboxed() {
+			filter.OnlyChatID = sandboxChatID(chat)
+		}
+		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks, filter)
 		if err != nil {
 			t.logger.Error("recall: summary search failed", zap.Error(err))
 			return r, fmt.Errorf("failed to search summaries: %w", err)
 		}
 		for _, m := range sums {
-			if m == nil {
-				continue
+			if m != nil {
+				r.chunks = append(r.chunks, summaryChunk(m, m.ChatID))
 			}
-			if !withinWindow(m.CreatedAt, window) {
-				continue
-			}
-			r.chunks = append(r.chunks, summaryChunk(m, m.ChatID))
 		}
 	}
 
@@ -479,9 +477,9 @@ func (t *RecallTool) fetchUnchunkedText(ctx context.Context, fa *models.FileAtta
 // fetchImage loads an image attachment's bytes and returns it as a tool-result attachment,
 // routing it through the same context-attachment path as generate_image: the agent loop turns any
 // FileAttachment with an image FileType + base64 FileContent into a vision payload
-// (toolResultImagesFromAttachments), and the Claude adapter places tool-result images on a
-// following *user* turn via AppendToolResults — Anthropic rejects image blocks on assistant/tool
-// turns, so no adapter changes are needed here as long as FileContent is set.
+// (toolResultImagesFromAttachments), and the adapters place tool-result images on a
+// following *user* turn via AppendToolResults, since assistant and tool turns cannot carry them
+// on every API, so no adapter changes are needed here as long as FileContent is set.
 func (t *RecallTool) fetchImage(ctx context.Context, userID uuid.UUID, fa *models.FileAttachment) (string, []*models.Memory, []*models.FileAttachment, error) {
 	data, contentType := storage.ResolveAttachmentImageBytes(ctx, t.logger, t.fileStore, userID, fa, false)
 	if len(data) == 0 {
@@ -545,9 +543,9 @@ func (t *RecallTool) fetchFileChunks(ctx context.Context, faID uuid.UUID, name, 
 	return t.ok(res, nil, nil)
 }
 
-// resolveFileByName returns the exact (case-insensitive) filename match. ListFileAttachments' Name
-// filter is fuzzy (also matches description / chat / personality names), so we never fall back to a
-// non-exact hit; instead we hand back the candidate names as suggestions for the model to retry.
+// resolveFileByName returns the newest file with exactly that name (case-insensitively), from any
+// folder. When there is none it hands back names the fuzzy Name filter finds (which also matches
+// description / chat / personality names) as suggestions for the model to retry, never as a match.
 func (t *RecallTool) resolveFileByName(ctx context.Context, chat *models.Chat, name string) (match *models.FileAttachment, suggestions []string, err error) {
 	var page *models.PaginatedResponse
 	if chat.IsSandboxed() {
@@ -565,7 +563,11 @@ func (t *RecallTool) resolveFileByName(ctx context.Context, chat *models.Chat, n
 		}
 		page = &models.PaginatedResponse{Results: results, TotalCount: len(results)}
 	} else {
-		page, err = t.store.ListFileAttachments(ctx, chat.UserID, 1, 10, models.FileAttachmentFilters{Name: strPtr(name)})
+		// The exact name is asked for on its own: look-alikes could fill the fuzzy page before it.
+		page, err = t.store.ListFileAttachments(ctx, chat.UserID, 1, 1, models.FileAttachmentFilters{ExactName: strPtr(name)})
+		if err == nil && (page == nil || len(page.Results) == 0) {
+			page, err = t.store.ListFileAttachments(ctx, chat.UserID, 1, 10, models.FileAttachmentFilters{Name: strPtr(name)})
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to look up file %q: %v", name, err)
 		}
@@ -601,7 +603,7 @@ func (t *RecallTool) related(ctx context.Context, chat *models.Chat, a recallArg
 	if err != nil {
 		return t.fail(recallModeRelated, fmt.Sprintf("failed to embed memory content: %v", err))
 	}
-	related, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed())
+	related, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed(), models.RelatedMemoryFilter{})
 	if err != nil {
 		return t.fail(recallModeRelated, fmt.Sprintf("failed to find related memories: %v", err))
 	}

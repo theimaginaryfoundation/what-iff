@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -168,6 +169,38 @@ func TestRunSubagentChatCompletions_QwenSendsSkillToolsWhenToolCapable(t *testin
 	require.NoError(t, err)
 	require.Equal(t, "done", out.Output)
 	require.Equal(t, []string{"weather__lookup"}, toolNames(rec.bodies[0]))
+}
+
+// A sub-agent sees the images its tools produce, when its model takes images. Not parallel: it
+// replaces the package's extra tool handlers.
+func TestRunSubagentChatCompletions_ToolImagesFollowVisionSupport(t *testing.T) {
+	prev := extraToolHandlersForChat
+	t.Cleanup(func() { extraToolHandlersForChat = prev })
+	extraToolHandlersForChat = func(*Agent, *models.Chat) map[string]ExtraToolHandler {
+		return map[string]ExtraToolHandler{"screenshot": func(context.Context, []byte) (string, []*models.FileAttachment, error) {
+			return "taken", []*models.FileAttachment{{Name: "shot.png", FileType: "image/png", FileContent: "aGk="}}, nil
+		}}
+	}
+	for _, vision := range []bool{true, false} {
+		var bodies []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(body))
+			w.Header().Set("Content-Type", "application/json")
+			if len(bodies) == 1 {
+				_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"screenshot","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(chatCompletionTextBody("done")))
+		}))
+		_, err := newSubagentChatCompletionsAgent(srv.URL).runSubagentChatCompletions(context.Background(), uuid.New(),
+			subagentModelCapabilities{Provider: "qwen", ToolSupport: true, VisionSupport: vision}, "qwen3.7-plus",
+			buildSubagentModelContext("", "", "", "look"), []agenttools.FunctionToolSpec{{Name: "screenshot"}}, nil, false)
+		srv.Close()
+		require.NoError(t, err)
+		require.Len(t, bodies, 2)
+		require.Equal(t, vision, strings.Contains(bodies[1], "data:image/png;base64,aGk="), "vision=%t", vision)
+	}
 }
 
 // A model not flagged tool_support must get a specific error instead of silently
@@ -391,4 +424,50 @@ func TestErrSubagentToolsUnsupported_IsActionable(t *testing.T) {
 	require.ErrorContains(t, err, "qwen-turbo")
 	require.ErrorContains(t, err, "3 MCP tool(s)")
 	require.ErrorContains(t, err, "tool-capable model")
+}
+
+// GLM always reasons, so a reply can use up its whole output cap on thinking: the sub-agent retries
+// once at a lower effort, as a chat turn does, and reports both calls for metering.
+func TestCallSubagentModel_ZAIRetriesAReplyCutOffBeforeAnyText(t *testing.T) {
+	t.Parallel()
+	const truncated = `{"id":"m1","type":"message","role":"assistant","model":"glm-5.2","stop_reason":"max_tokens",` +
+		`"content":[{"type":"thinking","thinking":"on and on","signature":"s"}],"usage":{"input_tokens":5,"output_tokens":100}}`
+	url, requests := toolCallingModel(t, func() string { return "" }, func(string) string { return truncated }, claudeMessageTextJSONBody("m2", "the answer"))
+	a := &Agent{logger: zap.NewNop(), ZAIProvider: newHTTPTestClaudeProvider(url)}
+
+	out, err := a.callSubagentModel(context.Background(), uuid.New(), "glm-5.2", buildSubagentModelContext("", "", "", "hi"), nil, false)
+	require.NoError(t, err)
+	require.Equal(t, "the answer", out.Output)
+	require.Len(t, out.Calls, 2, "the cut-off call was made, so it is metered")
+	require.Len(t, requests(), 2)
+	require.Contains(t, requests()[1], `"effort":"`+string(provider.ZAIFallbackReasoningEffort)+`"`)
+}
+
+// A sub-agent that answers with no text failed, whichever provider it ran on. Its calls are still
+// reported, since they were made.
+func TestCallSubagentModel_EmptyAnswerIsAnErrorWithItsUsage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		model, body string
+		use         func(a *Agent, baseURL string)
+	}{
+		"anthropic messages": {"claude-sonnet-4-6", claudeMessageTextJSONBody("m1", " "),
+			func(a *Agent, u string) { a.ClaudeProvider = newHTTPTestClaudeProvider(u) }},
+		"openai responses": {"gpt-5.1", `{"id":"r1","object":"response","status":"completed","model":"gpt-5.1","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`,
+			func(a *Agent, u string) { a.OpenAIProvider = newHTTPTestOpenAIProvider(u) }},
+		"chat completions": {"mistral-medium-3-5", chatCompletionTextBody(""),
+			func(a *Agent, u string) { a.MistralProvider = newSubagentChatCompletionsAgent(u).MistralProvider }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv, _ := bodyRecorder(t, tc.body)
+			a := &Agent{logger: zap.NewNop()}
+			tc.use(a, srv.URL)
+
+			out, err := a.callSubagentModel(context.Background(), uuid.New(), tc.model, buildSubagentModelContext("", "", "", "hi"), nil, false)
+			require.ErrorIs(t, err, errSubagentNoAnswer)
+			require.NotNil(t, out)
+			require.Len(t, out.Calls, 1)
+		})
+	}
 }

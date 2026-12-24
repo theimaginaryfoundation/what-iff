@@ -4,6 +4,10 @@
 // chat service, an archive, an audit log) registers a Hook from an init() and is
 // called once per completed reply.
 //
+// The call comes once the reply is saved, before the turn's follow-up work (the
+// expression pick, chat naming, the checkpoint). A hook can rely on the reply's text
+// and files, but not on its expression, the chat's name or a finished job.
+//
 // Like internal/plugins, the core registers nothing itself. With no hook linked,
 // the default, Fire returns immediately without starting a goroutine.
 //
@@ -19,6 +23,7 @@ import (
 	"context"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
@@ -63,6 +68,13 @@ var (
 	hooks []*registered
 )
 
+// running counts the hooks Fire has started that have not returned.
+var running atomic.Int64
+
+// Running is how many hooks are at work. Hooks run detached, so a test that checks what they did
+// (or did not do) waits for this to reach zero.
+func Running() int { return int(running.Load()) }
+
 // Register adds a hook. Call it from an init() in the feature's package; linking
 // that package (a blank import in cmd/api-server) is what activates it. It is safe
 // for concurrent use; a hook registered while a reply is firing is called from
@@ -102,8 +114,10 @@ func Fire(ctx context.Context, logger *zap.Logger, ev Event) {
 	mu.RLock()
 	snapshot := append([]*registered(nil), hooks...)
 	mu.RUnlock()
+	running.Add(int64(len(snapshot)))
 	for _, reg := range snapshot {
 		go func(h Hook) {
+			defer running.Add(-1)
 			defer func() {
 				if r := recover(); r != nil {
 					logger.Error("reply hook panicked",

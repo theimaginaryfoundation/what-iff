@@ -1,5 +1,7 @@
 import { InjectionToken } from '@angular/core';
 
+import { retryingLoader } from '../../../core/utils/retrying-loader';
+
 /**
  * Loads Univer on demand (ADR 0x043, office suite): the presets for sheets or docs, their
  * English strings, and their stylesheets, which are built as lazy global styles (angular.json
@@ -204,11 +206,11 @@ interface DocRenderComponent {
   __resolveTableCellBorder?(primary: unknown, secondary: unknown): unknown;
 }
 
-let sheetsKit: Promise<UniverSheetsKit> | null = null;
-let docsKit: Promise<UniverDocsKit> | null = null;
+let sheetsKit: (() => Promise<UniverSheetsKit>) | null = null;
+let docsKit: (() => Promise<UniverDocsKit>) | null = null;
 
 export function loadUniverSheets(document: Document): Promise<UniverSheetsKit> {
-  sheetsKit ??= (async () => {
+  sheetsKit ??= retryingLoader(async () => {
     const [
       presets,
       core,
@@ -389,12 +391,12 @@ export function loadUniverSheets(document: Document): Promise<UniverSheetsKit> {
         ],
       }),
     };
-  })();
-  return sheetsKit;
+  });
+  return sheetsKit();
 }
 
 export function loadUniverDocs(document: Document): Promise<UniverDocsKit> {
-  docsKit ??= (async () => {
+  docsKit ??= retryingLoader(async () => {
     const [presets, core, link, drawing, enUS, linkUS, drawingUS, icons] = await Promise.all([
       import('@univerjs/presets'),
       import('@univerjs/preset-docs-core'),
@@ -531,8 +533,8 @@ export function loadUniverDocs(document: Document): Promise<UniverDocsKit> {
         ],
       }),
     };
-  })();
-  return docsKit;
+  });
+  return docsKit();
 }
 
 /** For tests: forget loaded kits. */

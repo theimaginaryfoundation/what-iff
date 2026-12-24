@@ -18,10 +18,6 @@ type UserNoteAppender interface {
 // AppendUserNote adds text as a user turn after the tool results. Anthropic merges consecutive
 // user turns, as it already does for the tool-image turn appendClaudeToolResultImages adds.
 func (a *ClaudeAdapter) AppendUserNote(text string) {
-	if a.useBetaMCP {
-		a.betaParams.Messages = append(a.betaParams.Messages, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(text)))
-		return
-	}
 	a.params.Messages = append(a.params.Messages, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
 }
 

@@ -12,6 +12,7 @@ import (
 )
 
 type fakeBuzzToolStore struct {
+	listErr  error // the channels cannot be read
 	bindings []models.BuzzBinding
 	pending  []uuid.UUID
 	external bool // the chat is another relay's thread
@@ -28,7 +29,7 @@ func (f *fakeBuzzToolStore) IsExternalRelayChat(_ context.Context, _, chatID uui
 }
 
 func (f *fakeBuzzToolStore) ListBuzzBindingsForPersonality(context.Context, uuid.UUID, uuid.UUID) ([]models.BuzzBinding, error) {
-	return f.bindings, nil
+	return f.bindings, f.listErr
 }
 
 func (f *fakeBuzzToolStore) SetBuzzPendingPost(_ context.Context, _, bindingID, _ uuid.UUID, src models.BuzzPendingPostSource) error {
@@ -136,13 +137,13 @@ func TestAnotherRelaysThreadReachesNoChannelsOfThisOne(t *testing.T) {
 	require.False(t, chat.IsSandboxed())
 
 	buzz := &fakeBuzzToolStore{bindings: []models.BuzzBinding{buzzBinding("Acme", "general")}, external: true}
-	assert.Empty(t, buzzChannelsFor(context.Background(), buzz, chat))
+	assert.Empty(t, channelsRead(buzzChannelsFor(context.Background(), buzz, chat)))
 	discord := &fakeDiscordToolStore{bindings: []models.DiscordBinding{binding("Guild", "general")}, external: true}
-	assert.Empty(t, discordChannelsFor(context.Background(), discord, chat))
+	assert.Empty(t, channelsRead(discordChannelsFor(context.Background(), discord, chat)))
 
 	buzz.external, discord.external = false, false
-	assert.Len(t, buzzChannelsFor(context.Background(), buzz, chat), 1, "an ordinary chat reaches them all")
-	assert.Len(t, discordChannelsFor(context.Background(), discord, chat), 1)
+	assert.Len(t, channelsRead(buzzChannelsFor(context.Background(), buzz, chat)), 1, "an ordinary chat reaches them all")
+	assert.Len(t, channelsRead(discordChannelsFor(context.Background(), discord, chat)), 1)
 }
 
 func TestBuzzSandboxedOrRelayThreadsReachOnlyTheirOwnChannel(t *testing.T) {
@@ -151,7 +152,7 @@ func TestBuzzSandboxedOrRelayThreadsReachOnlyTheirOwnChannel(t *testing.T) {
 	own, other := buzzBinding("Acme", "general"), buzzBinding("Acme", "secret-plans")
 	own.ChatID = chat.ID
 	store := &fakeBuzzToolStore{bindings: []models.BuzzBinding{own, other}}
-	got := buzzChannelsFor(context.Background(), store, chat)
+	got := channelsRead(buzzChannelsFor(context.Background(), store, chat))
 	require.Len(t, got, 1, "a relay thread reaches only its own channel")
 	assert.Equal(t, own.ID, got[0].ID)
 
@@ -161,7 +162,7 @@ func TestBuzzSandboxedOrRelayThreadsReachOnlyTheirOwnChannel(t *testing.T) {
 
 	sandboxed := testChat()
 	sandboxed.ContextScope = models.ContextScopeSandbox
-	assert.Empty(t, buzzChannelsFor(context.Background(), store, sandboxed), "a sandboxed chat that is not a relay thread reaches none")
+	assert.Empty(t, channelsRead(buzzChannelsFor(context.Background(), store, sandboxed)), "a sandboxed chat that is not a relay thread reaches none")
 
 	_, err := buzzPost(context.Background(), store, chat, []byte(`{"channel":"#secret-plans"}`))
 	assert.Error(t, err)

@@ -339,7 +339,7 @@ func TestListFileAttachmentsCarriesTheContentVersion(t *testing.T) {
 	require.NoError(t, err)
 	swapped, err := f.ds.SwapFileObject(ctx, f.user, id, att.S3Key, att.S3Key+".v2", SwapFileObjectOptions{})
 	require.NoError(t, err)
-	require.True(t, swapped)
+	require.Len(t, swapped, 1)
 
 	page, err := f.ds.ListFileAttachments(ctx, f.user, 1, 100, models.FileAttachmentFilters{Folder: strp("")})
 	require.NoError(t, err)

@@ -28,6 +28,9 @@ type fakeAgentJobProvider struct {
 	nextRunWrites           []*time.Time
 	lastSchedule            *models.AgentJobScheduleUpdate
 	scheduleErr             error
+	checkErr                error
+	lastCheck               models.AgentJobUpdateCheck
+	writes                  int // calls that change the job, whether or not they work
 }
 
 func (f *fakeAgentJobProvider) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob) (*models.AgentJob, error) {
@@ -42,14 +45,21 @@ func (f *fakeAgentJobProvider) GetAgentJob(ctx context.Context, userID, id uuid.
 	}
 	return f.job, nil
 }
+func (f *fakeAgentJobProvider) CheckAgentJobUpdate(_ context.Context, _, _ uuid.UUID, check models.AgentJobUpdateCheck) error {
+	f.lastCheck = check
+	return f.checkErr
+}
 func (f *fakeAgentJobProvider) UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUID, title *string) (*models.AgentJob, error) {
+	f.writes++
 	return nil, errors.New("not implemented")
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error) {
+	f.writes++
 	f.updatePromptCalled = true
 	return nil, errors.New("unexpected call")
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
+	f.writes++
 	f.lastSchedule = &sched
 	if f.scheduleErr != nil {
 		return nil, f.scheduleErr
@@ -63,6 +73,7 @@ func (f *fakeAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userI
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {
+	f.writes++
 	if f.job == nil {
 		return nil, errors.New("not implemented")
 	}
@@ -71,9 +82,11 @@ func (f *fakeAgentJobProvider) UpdateAgentJobStatus(ctx context.Context, userID,
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {
+	f.writes++
 	return nil, errors.New("not implemented")
 }
 func (f *fakeAgentJobProvider) SetAgentJobFollowUserTimezone(ctx context.Context, userID, id uuid.UUID, follow bool) (*models.AgentJob, error) {
+	f.writes++
 	f.lastFollow = &follow
 	if f.job == nil {
 		return nil, errors.New("job not set")
@@ -83,12 +96,14 @@ func (f *fakeAgentJobProvider) SetAgentJobFollowUserTimezone(ctx context.Context
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error) {
+	f.writes++
 	f.nextRunWrites = append(f.nextRunWrites, nextRunAt)
 	updated := *f.job
 	updated.NextRunAt = nextRunAt
 	return &updated, nil
 }
 func (f *fakeAgentJobProvider) SetAgentJobOverrides(ctx context.Context, userID, id uuid.UUID, patch models.SetAgentJobOverridesPatch) (*models.AgentJob, error) {
+	f.writes++
 	f.lastOverridesPatch = patch
 	if f.setAgentJobOverridesErr != nil {
 		return nil, f.setAgentJobOverridesErr
@@ -268,5 +283,62 @@ func TestUpdateAgentJob_SetsFollowUserTimezone(t *testing.T) {
 	}
 	if provider.lastFollow != nil {
 		t.Fatal("expected follow_user_timezone to be left alone when omitted")
+	}
+}
+
+// A model the account has not enabled is a 403 with its reason, as on a chat.
+func TestAgentJobExperimentalModelIsForbidden(t *testing.T) {
+	t.Parallel()
+	userID, jobID := uuid.New(), uuid.New()
+	provider := &fakeAgentJobProvider{job: &models.AgentJob{ID: jobID, UserID: userID, Prompt: "p", Timezone: "UTC"}, setAgentJobOverridesErr: datastore.ErrExperimentalModelNotAllowed}
+	h := NewHandler(provider, nil, nil, zap.NewNop())
+
+	w := httptest.NewRecorder()
+	h.UpdateAgentJob(w, repeatUpdateRequest(t, userID, jobID, `{"model_id":"`+uuid.NewString()+`"}`))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+	}
+}
+
+// What only the datastore can judge is checked before the first write too, so an update refused for
+// its thread, model, personality or schedule saves none of the fields sent with it.
+func TestUpdateAgentJob_UpdateTheDatastoreRefusesSavesNothing(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	for name, tc := range map[string]struct {
+		field string
+		err   error
+		code  int
+		sent  func(models.AgentJobUpdateCheck) bool
+	}{
+		"model not enabled": {`"model_id":"` + id.String() + `"`, datastore.ErrExperimentalModelNotAllowed, http.StatusForbidden,
+			func(c models.AgentJobUpdateCheck) bool { return c.Overrides.UpdateModel && *c.Overrides.ModelID == id }},
+		"personality gone": {`"personality_id":"` + id.String() + `"`, datastore.ErrInvalidRequestBody, http.StatusBadRequest,
+			func(c models.AgentJobUpdateCheck) bool {
+				return c.Overrides.UpdatePersonality && *c.Overrides.PersonalityID == id
+			}},
+		"thread gone": {`"chat_id":"` + id.String() + `"`, datastore.ErrChatNotFound, http.StatusNotFound,
+			func(c models.AgentJobUpdateCheck) bool { return *c.ChatID == id }},
+		"series done": {`"schedule_input":"every 30 minutes, 5 times"`, &datastore.RepeatRunsDoneError{Done: 5}, http.StatusBadRequest,
+			func(c models.AgentJobUpdateCheck) bool { return *c.Schedule.RepeatMaxRuns == 5 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			userID, jobID := uuid.New(), uuid.New()
+			provider := &fakeAgentJobProvider{job: &models.AgentJob{ID: jobID, UserID: userID, Prompt: "p", Timezone: "UTC"}, checkErr: tc.err}
+			h := NewHandler(provider, repeatScheduleParser{}, nil, zap.NewNop())
+			w := httptest.NewRecorder()
+			h.UpdateAgentJob(w, repeatUpdateRequest(t, userID, jobID, `{"title":"New","prompt":"new",`+tc.field+`}`))
+
+			if w.Code != tc.code {
+				t.Fatalf("expected status %d, got %d: %s", tc.code, w.Code, w.Body.String())
+			}
+			if provider.writes != 0 {
+				t.Fatalf("expected nothing written, got %d writes", provider.writes)
+			}
+			if !tc.sent(provider.lastCheck) {
+				t.Fatalf("the refused field was not checked: %+v", provider.lastCheck)
+			}
+		})
 	}
 }

@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { finalize, forkJoin, map, Observable, of } from 'rxjs';
+import { finalize, forkJoin, map, Observable, of, Subscription } from 'rxjs';
 
 import { Ritual } from '../models/ritual.model';
 import { RitualService } from './ritual.service';
@@ -8,6 +8,7 @@ import { DEFAULT_RITUAL_VIEW_FILTERS, RitualViewFilters, toApiFilters } from '..
 @Injectable({ providedIn: 'root' })
 export class RitualViewService {
   private readonly ritualService = inject(RitualService);
+  private loadSub: Subscription | null = null;
 
   readonly pageSize = 24;
   readonly rituals = signal<Ritual[]>([]);
@@ -24,10 +25,12 @@ export class RitualViewService {
   readonly allSelected = computed(() => this.rituals().length > 0 && this.selectedIds().length === this.rituals().length);
 
   load(page: number = 1): void {
+    // Only the newest load may write its answer. Before `loading` is set, since ending the old load clears it.
+    this.loadSub?.unsubscribe();
     this.loading.set(true);
     this.error.set(null);
     this.currentPage.set(page);
-    this.ritualService
+    this.loadSub = this.ritualService
       .listRituals(page, this.pageSize, toApiFilters(this.filters()))
       .pipe(finalize(() => this.loading.set(false)))
       .subscribe({

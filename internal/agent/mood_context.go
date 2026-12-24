@@ -3,11 +3,13 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
@@ -39,6 +41,10 @@ func (a *Agent) resolveActiveMood(ctx context.Context, userID uuid.UUID, chatCtx
 		if err != nil {
 			a.logger.Warn("mood_context: failed to load active mood",
 				zap.String("mood_id", chat.ActiveMoodID.String()), zap.Error(err))
+			if !errors.Is(err, datastore.ErrMoodNotFound) {
+				// The mood may well exist: the turn runs without it, and the chat keeps it.
+				return nil
+			}
 			// Reconcile stale/invalid mood state.
 			if clearErr := a.ds.SetChatActiveMood(ctx, userID, chat.ID, nil, nil, nil); clearErr != nil {
 				a.logger.Warn("mood_context: failed to clear stale active mood",
@@ -434,6 +440,7 @@ func (a *Agent) changeMoodTool(ctx context.Context, chatCtx *chatContext, args [
 
 	// Determine the target model.
 	var modelID *uuid.UUID
+	var modelName string
 	chosenModel := strings.TrimSpace(req.ModelOverride)
 	explicitOverride := chosenModel != ""
 	if chosenModel == "" {
@@ -449,15 +456,15 @@ func (a *Agent) changeMoodTool(ctx context.Context, chatCtx *chatContext, args [
 			// A model the account can't use (an experimental one it hasn't opted into) is as good as
 			// not found: the mode still changes, on the chat's current model.
 			err = a.ds.CheckUserCanUseModel(ctx, chat.UserID, m.ID)
+			if errors.Is(err, datastore.ErrModelNotFound) || errors.Is(err, datastore.ErrExperimentalModelNotAllowed) {
+				err = modelReferenceErrorf("model %q is not available to this account", chosenModel)
+			}
 		}
 		if err == nil {
 			id := m.ID
-			modelID = &id
-			chatCtx.model = m.Name
-			chat.ModelID = m.ID
-			chat.ModelName = m.Name
+			modelID, modelName = &id, m.Name
 		} else if explicitOverride {
-			result, _ := json.Marshal(changeMoodResult{Success: false, Error: "model_override not found: " + chosenModel})
+			result, _ := json.Marshal(changeMoodResult{Success: false, Error: "model_override: " + modelReferenceMessage(a.logger, err)})
 			return string(result), nil
 		}
 	}
@@ -468,18 +475,19 @@ func (a *Agent) changeMoodTool(ctx context.Context, chatCtx *chatContext, args [
 		return string(result), nil
 	}
 
+	// The turn takes the change on only once it is saved.
 	chatCtx.activeMood = mood
 	chat.ActiveMoodID = &moodID
-
-	resultModel := chatCtx.model
 	if modelID != nil {
-		resultModel = chat.ModelName
+		chatCtx.model = modelName
+		chat.ModelID, chat.ModelName = *modelID, modelName
 	}
+
 	result, _ := json.Marshal(changeMoodResult{
 		Success: true,
 		MoodID:  moodID.String(),
 		ModeID:  moodID.String(),
-		Model:   resultModel,
+		Model:   chatCtx.model,
 	})
 	return string(result), nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/toolcall"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 // ErrToolCallNotFound: no tool call with that id on a message of the account's chat.
@@ -48,6 +49,6 @@ func (d *Datastore) SetToolCallAppModelContext(ctx context.Context, userID, chat
 		return ErrToolCallNotFound
 	}
 	app := *tc.App
-	app.ModelContext = modelContext
+	app.ModelContext = utils.StorableJSON(modelContext)
 	return d.dbClient.ToolCall.UpdateOneID(id).SetApp(&app).Exec(ctx)
 }

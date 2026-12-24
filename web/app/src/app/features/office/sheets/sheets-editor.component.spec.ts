@@ -324,6 +324,30 @@ describe('SheetsEditorComponent', () => {
       ]);
     });
 
+    it('a reply written while a save runs is still unsaved when it lands', async () => {
+      await open(attachment(), await xlsxBlob(), false);
+      const editor = fixture.componentInstance;
+      fake.state.active = { sheetId: fake.state.data!.sheetOrder[0], row: 0, col: 0 };
+      editor.startComment();
+      await editor.comments.create({ text: 'First', mentions: [] });
+      const threadId = editor.comments.threads()[0].id;
+      const blob = await editor.content();
+      editor.comments.reply({ threadId, draft: { text: 'Second', mentions: [] } });
+      editor.markSaved(blob);
+      expect(editor.dirty()).toBe(true);
+      editor.markSaved(await editor.content());
+      expect(editor.dirty()).toBe(false);
+    });
+
+    it('a chart, pivot table or slicer changed while a save runs is still unsaved when it lands', async () => {
+      await open(attachment(), await xlsxBlob(), false);
+      const editor = fixture.componentInstance;
+      const blob = await editor.content();
+      editor.markObjectsChanged();
+      editor.markSaved(blob);
+      expect(editor.dirty()).toBe(true);
+    });
+
     it('a thread whose cell was deleted is not saved', async () => {
       await open(attachment(), await xlsxBlob(), false);
       const editor = fixture.componentInstance;

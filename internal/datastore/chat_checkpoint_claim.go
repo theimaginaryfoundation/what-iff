@@ -15,15 +15,18 @@ import (
 // the chat and reports whether this caller won the claim, so only one runs per chat at a time even
 // across API instances. It fails to claim while another claim is younger than staleAfter; an older
 // one is taken over, which is how a checkpoint whose worker died stops blocking the chat's later
-// ones. The returned time identifies the claim for ReleaseChatCheckpoint. A chat that does not
-// exist or is not owned by the user is simply not claimed.
-func (d *Datastore) ClaimChatCheckpoint(ctx context.Context, userID, chatID uuid.UUID, staleAfter time.Duration) (claimedAt time.Time, claimed bool, err error) {
+// ones. checkpointCount is the chat's CheckpointUserMessageCount as the caller read it: if another
+// checkpoint has moved it since, the caller decided from old numbers and the claim fails too. The
+// returned time identifies the claim for ReleaseChatCheckpoint. A chat that does not exist or is not
+// owned by the user is simply not claimed.
+func (d *Datastore) ClaimChatCheckpoint(ctx context.Context, userID, chatID uuid.UUID, checkpointCount int, staleAfter time.Duration) (claimedAt time.Time, claimed bool, err error) {
 	// Microsecond precision so the stored value compares equal on release.
 	claimedAt = time.Now().UTC().Truncate(time.Microsecond)
 	n, err := d.dbClient.Chat.Update().
 		Where(
 			entchat.ID(chatID),
 			entchat.HasOwnerWith(user.ID(userID)),
+			entchat.CheckpointUserMessageCount(checkpointCount),
 			entchat.Or(
 				entchat.CheckpointStartedAtIsNil(),
 				entchat.CheckpointStartedAtLT(claimedAt.Add(-staleAfter)),

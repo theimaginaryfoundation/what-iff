@@ -24,16 +24,10 @@ import (
 // UploadToS3 synchronously archives the temp file to S3 under s3Key.
 // Returns nil if fileStore is nil or s3Key is empty (no-op / S3 disabled).
 // The caller is responsible for rolling back any DB state on non-nil error.
-// A failure is counted on FileUploads, because every caller abandons the upload when it fails.
-func UploadToS3(ctx context.Context, fileStore storage.FileStore, s3Key, tempFilePath, contentType string) (err error) {
+func UploadToS3(ctx context.Context, fileStore storage.FileStore, s3Key, tempFilePath, contentType string) error {
 	if fileStore == nil || s3Key == "" {
 		return nil
 	}
-	defer func() {
-		if err != nil {
-			telemetry.Global().RecordFileUpload(ctx, contentType, telemetry.FileUploadFailure)
-		}
-	}()
 	content, err := os.ReadFile(tempFilePath)
 	if err != nil {
 		return fmt.Errorf("reading temp file for S3 upload: %w", err)
@@ -51,7 +45,7 @@ const (
 )
 
 // AbandonFileAttachmentUpload cleans up after UploadFileAttachment succeeded but the attachment
-// record could not be saved: it removes the temp file and counts the upload as failed on
+// could not be saved: it removes the temp file and counts the upload as failed on
 // FileUploads, since TriggerAsyncFileChunking will not run.
 func AbandonFileAttachmentUpload(ctx context.Context, attachment models.FileAttachment, tempFilePath string) {
 	if tempFilePath != "" {
@@ -109,10 +103,16 @@ func RespondWithUploadError(w http.ResponseWriter, logger *zap.Logger, err error
 // AbandonFileAttachmentUpload instead, which counts the failure and removes the temp file.
 func UploadFileAttachment(w http.ResponseWriter, r *http.Request, logger *zap.Logger, userID uuid.UUID) (models.FileAttachment, string, error) {
 	// Validate file size
+	AllowSlowUpload(w, logger, MaxUploadBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, MaxUploadBytes)
 	if err := r.ParseMultipartForm(MaxUploadBytes); err != nil {
 		telemetry.Global().RecordFileUpload(r.Context(), "", telemetry.FileUploadFailure)
-		RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, fmt.Sprintf("File too large (max %dMB)", maxUploadMb), err)
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, fmt.Sprintf("File too large (max %dMB)", maxUploadMb), nil)
+		} else {
+			RespondWithError(w, logger, http.StatusBadRequest, CodeNotSet, "The upload could not be read. Please try again", err)
+		}
 		return models.FileAttachment{}, "", err
 	}
 
@@ -239,7 +239,7 @@ type AttachmentRecords interface {
 	SetFileAttachmentS3Key(ctx context.Context, userID, id uuid.UUID, s3Key string) error
 }
 
-// AttachmentStorage is everything StoreChatAttachment writes to. FileStore and Pipeline may be nil
+// AttachmentStorage is everything StoreAttachment writes to. FileStore and Pipeline may be nil
 // (no object store, no chunking), as UploadToS3 and TriggerAsyncFileChunking already allow.
 type AttachmentStorage struct {
 	Records  AttachmentRecords
@@ -247,8 +247,7 @@ type AttachmentStorage struct {
 	Pipeline *filechunker.FileChunkPipeline
 }
 
-// StoreChatAttachment saves an upload that ProcessUpload prepared to a chat: it creates the record,
-// archives the file to the object store, and starts chunking. It takes ownership of tempFilePath.
+// StoreChatAttachment is StoreAttachment for an upload to a chat.
 //
 // The object store is the only home of the bytes: every provider's vision input is built from it
 // at inference time. Images and non-images are routed differently:
@@ -256,47 +255,44 @@ type AttachmentStorage struct {
 //     serves from and which is read back whenever an image goes into a model's context.
 //   - Others go to the chat-scoped path (FileKeyForChat), used by the pgvector file-chunking
 //     pipeline.
-//
-// Both paths roll back the record on a primary upload failure. The error is an *UploadError.
 func StoreChatAttachment(ctx context.Context, logger *zap.Logger, st AttachmentStorage, userID, chatID uuid.UUID, fileAttachment models.FileAttachment, tempFilePath string) (*models.FileAttachment, error) {
+	return StoreAttachment(ctx, logger, st, userID, fileAttachment, tempFilePath, func(id uuid.UUID) string {
+		if isImageAttachment(fileAttachment) {
+			return storage.FileKeyForImage(userID, id, fileAttachment.Name)
+		}
+		return storage.FileKeyForChat(userID, chatID, id, fileAttachment.Name)
+	})
+}
+
+func isImageAttachment(att models.FileAttachment) bool {
+	return strings.HasPrefix(att.FileType, models.ImageMIMEPrefix)
+}
+
+// StoreAttachment saves an upload that ProcessUpload prepared: it creates the record, archives the
+// file to the object store under keyFor of the new record's id, and starts chunking. It takes
+// ownership of tempFilePath. If the file or its key cannot be saved, no record or object is left
+// behind (storage.SaveAttachmentObject). The error is an *UploadError.
+func StoreAttachment(ctx context.Context, logger *zap.Logger, st AttachmentStorage, userID uuid.UUID, fileAttachment models.FileAttachment, tempFilePath string, keyFor func(id uuid.UUID) string) (*models.FileAttachment, error) {
 	createdAttachment, err := st.Records.CreateFileAttachment(ctx, userID, fileAttachment)
 	if err != nil {
 		AbandonFileAttachmentUpload(ctx, fileAttachment, tempFilePath)
 		return nil, uploadErr(http.StatusInternalServerError, "Error creating file attachment", err)
 	}
 
-	isImage := strings.HasPrefix(fileAttachment.FileType, models.ImageMIMEPrefix)
-	var s3Key string
-	if isImage {
-		s3Key = storage.FileKeyForImage(userID, createdAttachment.ID, fileAttachment.Name)
-	} else {
-		s3Key = storage.FileKeyForChat(userID, chatID, createdAttachment.ID, fileAttachment.Name)
-	}
-	if err := UploadToS3(ctx, st.Files, s3Key, tempFilePath, fileAttachment.FileType); err != nil {
-		kind := "chat"
-		if isImage {
-			kind = "image"
-		}
-		logger.Error("S3 "+kind+" upload failed, rolling back file attachment record",
-			zap.Error(err),
-			zap.String("file_attachment_id", createdAttachment.ID.String()))
-		_ = st.Records.DeleteFileAttachment(ctx, userID, createdAttachment.ID)
-		_ = os.Remove(tempFilePath)
+	s3Key := keyFor(createdAttachment.ID)
+	err = storage.SaveAttachmentObject(ctx, logger, st.Files, st.Records, userID, createdAttachment.ID, s3Key, func() error {
+		return UploadToS3(ctx, st.Files, s3Key, tempFilePath, fileAttachment.FileType)
+	})
+	if err != nil {
+		AbandonFileAttachmentUpload(ctx, fileAttachment, tempFilePath)
 		return nil, uploadErr(http.StatusInternalServerError, "Error saving file — please retry", err)
 	}
-	// Persist the S3 key so rename/delete can use it without re-deriving it.
-	if err := st.Records.SetFileAttachmentS3Key(ctx, userID, createdAttachment.ID, s3Key); err != nil {
-		logger.Warn("failed to persist attachment s3_key",
-			zap.String("file_attachment_id", createdAttachment.ID.String()),
-			zap.String("s3_key", s3Key),
-			zap.Error(err))
-	}
-	if isImage {
+	if isImageAttachment(fileAttachment) {
 		// Thumbnail is best-effort — failure never blocks the upload response.
 		UploadThumbnailFromPath(ctx, st.Files, logger, userID, createdAttachment.ID, tempFilePath)
 	}
-	// Upload success/failure is counted in this package (ProcessUpload, UploadToS3 and
-	// TriggerAsyncFileChunking), shared by every upload path, so it isn't recorded here.
+	// Upload success/failure is counted in this package (ProcessUpload, AbandonFileAttachmentUpload
+	// and TriggerAsyncFileChunking), shared by every upload path, so it isn't recorded here.
 	TriggerAsyncFileChunking(logger, userID, st.Pipeline, createdAttachment.ID, tempFilePath, fileAttachment.Name)
 	return createdAttachment, nil
 }
@@ -311,7 +307,7 @@ func StoreChatAttachment(ctx context.Context, logger *zap.Logger, st AttachmentS
 //
 // Every upload path calls this exactly once, after the attachment is stored, so it is also where
 // a successful upload is counted on FileUploads (failures are counted by UploadFileAttachment and
-// UploadToS3).
+// AbandonFileAttachmentUpload).
 func TriggerAsyncFileChunking(
 	logger *zap.Logger,
 	userID uuid.UUID,

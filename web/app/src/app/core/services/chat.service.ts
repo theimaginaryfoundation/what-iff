@@ -1,22 +1,15 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpResponse } from '@angular/common/http';
-import { Observable, BehaviorSubject, throwError, of, forkJoin } from 'rxjs';
-import { catchError, tap, map, concatMap, mergeMap } from 'rxjs/operators';
+import { Observable, BehaviorSubject, throwError, of } from 'rxjs';
+import { catchError, tap, map, concatMap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { clearRecentOpenedThreadIds } from '../../features/chat/helpers/thread-list.helpers';
-import {
-  Chat,
-  ChatContext,
-  ChatFilters,
-  CreateChatRequest,
-  PatchChatContextRequest,
-  PatchChatRequest,
-  UpdateChatRequest,
-} from '../models/chat.model';
+import { Chat, ChatContext, ChatFilters, CreateChatRequest, PatchChatContextRequest, PatchChatRequest } from '../models/chat.model';
 import { ChatMessageResponse } from '../models/message.model';
 import { PaginatedResponse } from '../models/common.model';
 import { Job } from '../models/job.model';
 import { apiErrorMessage } from '../utils/api-error.helpers';
+import { filenameFromContentDisposition, saveBlobAsFile } from '../utils/download.helpers';
 
 interface MarkChatReadResponse {
   updated_count: number;
@@ -31,9 +24,6 @@ export interface ListAllChatsResult {
   /** True when results were cut off by {@link LIST_ALL_CHATS_MAX_TOTAL} or {@link LIST_ALL_CHATS_MAX_PAGES}. */
   truncated: boolean;
 }
-
-/** Max pages merged when {@link ChatService.listChats} loads page 1 for the sidebar (single burst). */
-const LIST_CHATS_SIDEBAR_MAX_PAGES = 500;
 
 @Injectable({
   providedIn: 'root',
@@ -54,57 +44,6 @@ export class ChatService {
     return this.http.post<Chat>(this.apiUrl, chatData).pipe(
       tap(chat => this.cacheCreatedChat(chat)),
       catchError(err => this.handleError(err)),
-    );
-  }
-
-  /**
-   * Single logical load for the sidebar when page === 1: fetches remaining HTTP pages (capped) so the
-   * list matches server totals. For page > 1, returns that page only (infinite-scroll style callers).
-   */
-  listChats(page: number = 1, limit: number = 50, filters?: ChatFilters): Observable<PaginatedResponse<Chat>> {
-    return this.fetchChatsPage(page, limit, filters).pipe(
-      mergeMap(first => {
-        if (page !== 1) {
-          return of(first);
-        }
-        const total = first.total_count ?? 0;
-        const firstRows = first.results ?? [];
-        if (firstRows.length >= total || total === 0 || limit < 1) {
-          return of(first);
-        }
-        const totalPages = Math.min(Math.ceil(total / limit) || 1, LIST_CHATS_SIDEBAR_MAX_PAGES);
-        if (totalPages <= 1) {
-          return of(first);
-        }
-        const baseParams = this.chatListParams(1, limit, filters);
-        const rest: Observable<PaginatedResponse<Chat>>[] = [];
-        for (let p = 2; p <= totalPages; p++) {
-          const paged: Record<string, string> = { ...baseParams, page: p.toString() };
-          rest.push(this.http.get<PaginatedResponse<Chat>>(this.apiUrl, { params: paged }));
-        }
-        return forkJoin(rest).pipe(
-          map(pages => {
-            const merged = [...firstRows];
-            for (const r of pages) {
-              merged.push(...(r.results ?? []));
-            }
-            return {
-              ...first,
-              results: merged,
-              page: 1,
-            };
-          }),
-        );
-      }),
-      tap(response => {
-        if (page === 1) {
-          this.chatsSubject.next(response.results);
-        } else {
-          const currentChats = this.chatsSubject.getValue();
-          this.chatsSubject.next([...currentChats, ...response.results]);
-        }
-      }),
-      catchError(this.handleError),
     );
   }
 
@@ -226,24 +165,6 @@ export class ChatService {
     );
   }
 
-  updateChat(chatId: string, chatData: UpdateChatRequest): Observable<Chat> {
-    return this.http.put<Chat>(`${this.apiUrl}/${chatId}`, chatData).pipe(
-      tap(updatedChat => {
-        // Update in local chat list
-        const currentChats = this.chatsSubject.getValue();
-        const updatedChats = currentChats.map(chat => (chat.id === chatId ? updatedChat : chat));
-        this.chatsSubject.next(updatedChats);
-
-        // Update active chat if it's the current one
-        const activeChat = this.activeChatSubject.getValue();
-        if (activeChat && activeChat.id === chatId) {
-          this.activeChatSubject.next(updatedChat);
-        }
-      }),
-      catchError(this.handleError),
-    );
-  }
-
   deleteChat(chatId: string): Observable<void> {
     return this.http.delete<void>(`${this.apiUrl}/${chatId}`).pipe(
       tap(() => {
@@ -311,28 +232,8 @@ export class ChatService {
       })
       .pipe(
         tap(response => {
-          // Extract filename from Content-Disposition header if available
-          const contentDisposition = response.headers.get('Content-Disposition');
-          let filename = 'chat-export.zip';
-
-          if (contentDisposition) {
-            const filenameMatch = contentDisposition.match(/filename="(.+)"/);
-            if (filenameMatch && filenameMatch[1]) {
-              filename = filenameMatch[1];
-            }
-          }
-
-          // Create a download link and trigger it
-          const blob = response.body;
-          if (blob) {
-            const url = window.URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = filename;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            window.URL.revokeObjectURL(url);
+          if (response.body) {
+            saveBlobAsFile(response.body, filenameFromContentDisposition(response.headers.get('Content-Disposition'), 'chat-export.zip'));
           }
         }),
         // Map to void since we're handling the download in the tap

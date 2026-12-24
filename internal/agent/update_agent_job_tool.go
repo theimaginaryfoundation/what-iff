@@ -41,6 +41,8 @@ type agentJobUpdater struct {
 	store         agentJobUpdateStore
 	parseSchedule func(ctx context.Context, userID uuid.UUID, input, timezone string, now time.Time) (*models.AgentJobSchedulePreview, error)
 	resolveModel  func(ctx context.Context, ref string) (uuid.UUID, error)
+	// resolveSkills turns the call's skill_ids into ids; its errors are worded for the model.
+	resolveSkills func(ctx context.Context, refs []string) ([]uuid.UUID, error)
 	logger        *zap.Logger
 }
 
@@ -100,6 +102,17 @@ func (a *Agent) updateAgentJobTool(ctx context.Context, chat *models.Chat, args 
 				return uuid.Nil, err
 			}
 			return m.ID, nil
+		},
+		resolveSkills: func(ctx context.Context, refs []string) ([]uuid.UUID, error) {
+			found, err := a.jobSkillsByRef(ctx, chat.UserID, refs)
+			if err != nil {
+				return nil, err
+			}
+			ids := make([]uuid.UUID, len(found))
+			for i, skill := range found {
+				ids[i] = skill.ID
+			}
+			return ids, nil
 		},
 		logger: a.logger,
 	}
@@ -183,19 +196,19 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 		if ref := strings.TrimSpace(*a.ModelOverride); ref != "" {
 			id, err := u.resolveModel(ctx, ref)
 			if err != nil {
-				return fail("model_override not found: " + ref)
+				return fail("model_override: " + modelReferenceMessage(u.logger, err))
 			}
 			overrides.ModelID = &id
 		}
 	}
 	var skillIDs []uuid.UUID
 	if a.SkillIDs != nil {
-		for _, raw := range *a.SkillIDs {
-			id, err := uuid.Parse(strings.TrimSpace(raw))
-			if err != nil {
-				return fail(fmt.Sprintf("%q is not a skill id; use list (kind=\"skills\")", raw))
-			}
-			skillIDs = append(skillIDs, id)
+		if skillIDs, err = u.resolveSkills(ctx, *a.SkillIDs); err != nil {
+			return fail(err.Error())
+		}
+		// Blank entries name nothing; only an empty list means "remove them all".
+		if len(skillIDs) == 0 && len(*a.SkillIDs) > 0 {
+			return fail("skill_ids names no skill; pass [] to remove the job's skills")
 		}
 	}
 	var preview *models.AgentJobSchedulePreview
@@ -338,31 +351,27 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	return marshalUpdateAgentJobToolResult(res)
 }
 
-// replaceSkills makes the job's attached skills exactly want: it detaches the ones not wanted and
-// attaches the new ones, leaving those in both alone.
+// replaceSkills makes the job's attached skills exactly want, whose ids are checked and distinct: it
+// attaches the new ones, then detaches the ones not wanted, leaving those in both alone. In that
+// order a write that fails leaves the job with a skill too many rather than without one it had.
 func (u *agentJobUpdater) replaceSkills(ctx context.Context, userID, jobID uuid.UUID, have []*models.Ritual, want []uuid.UUID) error {
-	wanted := make(map[uuid.UUID]bool, len(want))
-	for _, id := range want {
-		wanted[id] = true
-	}
 	attached := make(map[uuid.UUID]bool, len(have))
 	for _, r := range have {
-		if r == nil {
-			continue
-		}
-		attached[r.ID] = true
-		if !wanted[r.ID] {
-			if err := u.store.RemoveAgentJobRitual(ctx, userID, jobID, r.ID); err != nil {
-				return err
-			}
+		if r != nil {
+			attached[r.ID] = true
 		}
 	}
 	for _, id := range want {
 		if attached[id] {
+			delete(attached, id)
 			continue
 		}
-		attached[id] = true // a skill listed twice is attached once
 		if err := u.store.AddAgentJobRitual(ctx, userID, jobID, id); err != nil {
+			return err
+		}
+	}
+	for id := range attached {
+		if err := u.store.RemoveAgentJobRitual(ctx, userID, jobID, id); err != nil {
 			return err
 		}
 	}

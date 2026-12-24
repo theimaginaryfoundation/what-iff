@@ -2,16 +2,15 @@ package imagegallery
 
 import (
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/filechange"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
-	"go.uber.org/zap"
 )
 
 // ImportImage uploads a user image into the gallery without pinning it to a
@@ -53,47 +52,22 @@ func (h *Handler) ImportImage(w http.ResponseWriter, r *http.Request) {
 		fileAttachment.Folder = folder
 	}
 
-	createdAttachment, err := h.ds.CreateFileAttachment(r.Context(), userID, fileAttachment)
+	createdAttachment, err := handlerutils.StoreAttachment(r.Context(), h.logger, handlerutils.AttachmentStorage{
+		Records:  h.ds,
+		Files:    h.fileStore,
+		Pipeline: h.agent.ChunkPipeline(),
+	}, userID, fileAttachment, tempFilePath, func(id uuid.UUID) string {
+		// Images live in the image store the gallery serves from; any other file goes under files/
+		// (ADR 0x043 §3), where a save in the file workspace writes its later versions too.
+		if strings.HasPrefix(fileAttachment.FileType, models.ImageMIMEPrefix) {
+			return storage.FileKeyForImage(userID, id, fileAttachment.Name)
+		}
+		return storage.FileKeyForUserFile(userID, id, fileAttachment.Name)
+	})
 	if err != nil {
-		handlerutils.AbandonFileAttachmentUpload(r.Context(), fileAttachment, tempFilePath)
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error creating image", err)
+		handlerutils.RespondWithUploadError(w, h.logger, err)
 		return
 	}
-
-	// Images live in the image store the gallery serves from; any other file goes under files/
-	// (ADR 0x043 §3), where a save in the file workspace writes its later versions too.
-	isImage := strings.HasPrefix(fileAttachment.FileType, models.ImageMIMEPrefix)
-	s3Key := storage.FileKeyForUserFile(userID, createdAttachment.ID, fileAttachment.Name)
-	if isImage {
-		s3Key = storage.FileKeyForImage(userID, createdAttachment.ID, fileAttachment.Name)
-	}
-	if err := handlerutils.UploadToS3(r.Context(), h.fileStore, s3Key, tempFilePath, fileAttachment.FileType); err != nil {
-		h.logger.Error("image gallery import: S3 upload failed, rolling back record",
-			zap.Error(err),
-			zap.String("file_attachment_id", createdAttachment.ID.String()))
-		_ = h.ds.DeleteFileAttachment(r.Context(), userID, createdAttachment.ID)
-		_ = os.Remove(tempFilePath)
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error saving image — please retry", err)
-		return
-	}
-	if err := h.ds.SetFileAttachmentS3Key(r.Context(), userID, createdAttachment.ID, s3Key); err != nil {
-		h.logger.Warn("image gallery import: failed to persist s3 key",
-			zap.String("file_attachment_id", createdAttachment.ID.String()),
-			zap.String("s3_key", s3Key),
-			zap.Error(err))
-	}
-
-	if isImage {
-		handlerutils.UploadThumbnailFromPath(r.Context(), h.fileStore, h.logger, userID, createdAttachment.ID, tempFilePath)
-	}
-	handlerutils.TriggerAsyncFileChunking(
-		h.logger,
-		userID,
-		h.agent.ChunkPipeline(),
-		createdAttachment.ID,
-		tempFilePath,
-		fileAttachment.Name,
-	)
 
 	filechange.Notify(r.Context(), filechange.Event{Kind: filechange.KindCreate, UserID: userID, File: createdAttachment})
 

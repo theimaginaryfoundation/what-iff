@@ -136,9 +136,9 @@ func (c *captureSender) SendExportReady(_ context.Context, _ string, d email.Exp
 	return c.err
 }
 
-func newFilesHandler(t *testing.T, store *filesTestStore, ds *fakeFilesStore, sender email.Sender, lifecycle context.Context) *Handler {
+func newFilesHandler(t *testing.T, store *filesTestStore, ds *fakeFilesStore, sender email.Sender, background context.Context) *Handler {
 	t.Helper()
-	h := &Handler{logger: zap.NewNop(), fileStore: store, sender: sender, lifecycleCtx: lifecycle}
+	h := &Handler{logger: zap.NewNop(), fileStore: store, sender: sender, backgroundCtx: background}
 	h.files = newFilesExports(ds)
 	h.files.tempDir = t.TempDir()
 	h.files.timeout = time.Minute
@@ -258,8 +258,8 @@ func TestFilesExport_ShutdownMarksTheJobFailed(t *testing.T) {
 	userID := uuid.New()
 	store := newFilesTestStore(t)
 	ds := newFakeFilesStore()
-	lifecycle, shutdown := context.WithCancel(context.Background())
-	h := newFilesHandler(t, store, ds, &captureSender{}, lifecycle)
+	background, shutdown := context.WithCancel(context.Background())
+	h := newFilesHandler(t, store, ds, &captureSender{}, background)
 	h.files.slots <- struct{}{}
 
 	job := decodeJob(t, postFilesExport(t, h, userID))

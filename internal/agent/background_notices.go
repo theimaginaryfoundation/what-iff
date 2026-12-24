@@ -74,8 +74,9 @@ func (r *backgroundRun) outcome() models.BackgroundOutcome {
 }
 
 // step records how a step ended. Only a failure the account can fix is theirs to know about: at,
-// or on the way to, a provider, or no model chosen for the step's role. Anything else (the
-// database, a bug, the checkpoint running out of time or the server stopping) stays in the logs.
+// or on the way to, a provider, or no model chosen for the step's role, and extracted memories that
+// could not be stored, which are gone. Anything else (the database, a bug, the checkpoint running
+// out of time or the server stopping) stays in the logs.
 // A role switched off counts as success, so its earlier notices clear.
 func (r *backgroundRun) step(step models.BackgroundStep, err error) {
 	if err == nil {
@@ -87,7 +88,10 @@ func (r *backgroundRun) step(step models.BackgroundStep, err error) {
 		r.succeeded(step)
 		return
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	stopped := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	if stopped && !errors.Is(err, errMemoriesNotStored) {
+		// errMemoriesNotStored is only given while the checkpoint goes on, so a timeout under it is a
+		// single call's, and the memories are lost.
 		return
 	}
 	if n, ok := backgroundNoticeFor(step, err); ok {
@@ -115,6 +119,8 @@ func backgroundNoticeFor(step models.BackgroundStep, err error) (models.Backgrou
 		return models.BackgroundNotice{Step: step, Code: models.BackgroundNoticeModelUnavailable}, true
 	case errors.As(err, &call):
 		return models.BackgroundNotice{Step: step, Code: models.BackgroundNoticeProviderError, Provider: call.Provider, Model: call.Model}, true
+	case errors.Is(err, errMemoriesNotStored):
+		return models.BackgroundNotice{Step: step, Code: models.BackgroundNoticeMemoriesNotSaved}, true
 	}
 	return models.BackgroundNotice{}, false
 }

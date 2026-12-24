@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/providerconnection"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // Provisioning: managing an account's connections from code acting for the
@@ -120,13 +122,6 @@ func (p *Provisioner) Remove(ctx context.Context, userID uuid.UUID, name string)
 	if err != nil {
 		return err
 	}
-	inUse, err := p.store.defaultModelOn(ctx, userID, row.ID)
-	if err != nil {
-		return err
-	}
-	if inUse {
-		return ErrDefaultModelInUse
-	}
 	return p.store.Delete(ctx, userID, row.ID)
 }
 
@@ -134,6 +129,10 @@ func (p *Provisioner) Remove(ctx context.Context, userID uuid.UUID, name string)
 // creating it or changing its address and key, and enables spec.Models on it.
 // When it already is, Ensure writes nothing and does not call the provider, so
 // a caller can run it before every use.
+//
+// When something changed, Ensure waits for the provider's model listing, for up
+// to listTimeout. That is longer than the server gives a response, so a request
+// handler extends its deadline first (handlerutils.RefreshResponseWriteDeadline).
 //
 // Errors: *SpecError for a request to fix; ErrBuiltinNotAllowed,
 // ErrAddressNotAllowed, ErrBuiltinExists or ErrPresetChanged for a connection
@@ -305,21 +304,30 @@ func (p *Provisioner) ensureModels(ctx context.Context, userID uuid.UUID, row *e
 }
 
 // sameAsEnabled reports whether an enabled model row already is what c asks
-// for: nothing in c that is set differs from it.
+// for. A field c leaves out asks for nothing, so a blank name keeps the row's.
+// Like enableModel, it passes over what an enabled model doesn't take: another
+// kind, tools or images on a speech or transcription model, and voices on any
+// other.
 func sameAsEnabled(c ModelChoice, row *ent.Model) bool {
 	if row == nil {
 		return false
 	}
-	if c.ToolSupport != nil && *c.ToolSupport != row.ToolSupport {
+	kind := models.ModelKind(row.Kind)
+	if !kind.IsAudio() && c.ToolSupport != nil && *c.ToolSupport != row.ToolSupport {
 		return false
 	}
-	if c.VisionSupport != nil && *c.VisionSupport != (row.VisionSupport != nil && *row.VisionSupport) {
+	if !kind.IsAudio() && c.VisionSupport != nil && *c.VisionSupport != (row.VisionSupport != nil && *row.VisionSupport) {
 		return false
 	}
 	if name := strings.TrimSpace(c.DisplayName); name != "" && name != row.DisplayName {
 		return false
 	}
-	return c.Kind == "" && c.Voices == nil
+	if kind == models.ModelKindSpeech && c.Voices != nil {
+		// Voices the model can't have are a difference, so SetModels gets to refuse them.
+		voices, err := models.CheckSpeechVoices(models.ModelProvider(row.Provider), c.ID, c.Voices)
+		return err == nil && slices.Equal(voices, row.SpeechVoices)
+	}
+	return true
 }
 
 // byName returns the account's connection called name, ignoring case. Names

@@ -82,12 +82,8 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, scheduleInput, tz, time.Now())
-	if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
-		return
-	}
-	if err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to interpret schedule", err)
+	preview, ok := h.parseSchedule(w, r, userID, scheduleInput, tz, time.Now())
+	if !ok {
 		return
 	}
 
@@ -174,6 +170,10 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, datastore.ErrInvalidRequestBody) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid personality_id or model_id", nil)
+		return
+	}
+	if errors.Is(err, datastore.ErrExperimentalModelNotAllowed) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Experimental models are not enabled for this account", nil)
 		return
 	}
 	if err != nil {

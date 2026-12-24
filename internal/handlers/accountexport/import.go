@@ -79,7 +79,15 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, handlerutils.CodeNotSet, "An import was requested recently; please wait before requesting another.", nil)
 		return
 	}
+	// The cooldown is for imports, so give it back when this request never starts one.
+	started := false
+	defer func() {
+		if !started {
+			h.importLimiter.forget(userID)
+		}
+	}()
 
+	handlerutils.AllowSlowUpload(w, h.logger, maxImportBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
 	if err := r.ParseMultipartForm(importMultipartMemory); err != nil {
 		var maxErr *http.MaxBytesError
@@ -158,8 +166,8 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handedOff = true
-	go h.runAccountImport(userID, job.ID, tmpPath, selection)
+	handedOff, started = true, true
+	h.jobs.Go(func() { h.runAccountImport(userID, job.ID, tmpPath, selection) })
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
 }
 
@@ -192,6 +200,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	metrics := telemetry.Global()
 	var finishJob func(outcome string)
 	outcome := telemetry.JobOutcomeFailed
+	// restored is set once the import begins restoring; failAccountImport reads nil as "never began".
+	var restored *models.AccountImportResult
 	defer func() {
 		if finishJob != nil {
 			finishJob(outcome)
@@ -202,7 +212,7 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 			outcome = telemetry.JobOutcomePanic
 			h.logger.Error("account import: panic in background job",
 				zap.String("job_id", jobID.String()), zap.Any("panic", v), zap.ByteString("stack", debug.Stack()))
-			h.failAccountImport(context.Background(), userID, jobID, "Import failed unexpectedly", nil)
+			h.failAccountImport(context.Background(), userID, jobID, "Import failed unexpectedly", restored)
 		}
 	}()
 
@@ -278,6 +288,7 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	doneValidate(nil)
 
 	result := models.AccountImportResult{}
+	restored = &result
 	h.writeAccountImportProgress(ctx, userID, jobID, models.AccountImportProgress{Phase: "importing", Message: "Importing personalities."})
 
 	// Personalities must precede conversations and memories: account exports carry source
@@ -426,9 +437,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 var errAccountImportInvalid = errors.New("account import archive rejected")
 
 // acquireImportSlot waits for one of the per-process import slots, recording the wait on
-// JobQueueWait (the only place in the API where background work queues), and returns the
-// function that frees the slot. It gives up with ctx's error when ctx ends first; the wait is
-// recorded either way.
+// JobQueueWait, and returns the function that frees the slot. It gives up with ctx's error when ctx
+// ends first; the wait is recorded either way.
 func (h *Handler) acquireImportSlot(ctx context.Context) (release func(), err error) {
 	start := time.Now()
 	defer func() {
@@ -579,14 +589,19 @@ func (h *Handler) writeAccountImportProgress(ctx context.Context, userID, jobID 
 	}
 }
 
+// failAccountImport marks the import failed. result is what it restored, or nil when it never began
+// to: that import did none of the work the cooldown spaces out, so the user may try again at once
+// (HasRecentAccountImport reads the job the same way on other API tasks).
 func (h *Handler) failAccountImport(ctx context.Context, userID, jobID uuid.UUID, message string, result *models.AccountImportResult) {
 	if ctx.Err() != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 	}
-	progress := models.AccountImportProgress{Phase: "failed", Message: message, Result: result}
-	if result != nil {
+	progress := models.AccountImportProgress{Phase: models.AccountImportPhaseFailed, Message: message, Result: result}
+	if result == nil {
+		h.importLimiter.forget(userID)
+	} else {
 		progress.Counts = accountImportCounts(*result)
 		progress.Conversations = result.Conversations
 		progress.Memories = result.Memories
@@ -870,7 +885,8 @@ func memoryRecordIDs(data []byte) []uuid.UUID {
 // remapMemoryArchive rewrites account-export relationships to target-account IDs before the
 // generic memory importer validates ownership. Source memory IDs are rekeyed per target account
 // because Memory.ID is globally unique; chat references and personality section filenames change.
-// It rejects duplicate names, including names that collide after personality-ID remapping.
+// It rejects an archive that repeats an entry name. Personalities that were restored as one (the
+// importer matches them by name) have their entries joined under the destination's name.
 //
 // resolveNative reports which source memory ids already belong to the target user; those keep their
 // original id so the importer's id-dedup skips them (an idempotent round-trip into the origin
@@ -882,8 +898,13 @@ func remapMemoryArchive(zr *zip.Reader, targetUserID uuid.UUID, chatIDs, persona
 		data []byte
 	}
 	raw := make([]archiveEntry, 0, len(zr.File))
+	seenNames := make(map[string]struct{}, len(zr.File))
 	var allIDs []uuid.UUID
 	for _, zf := range zr.File {
+		if _, duplicate := seenNames[zf.Name]; duplicate {
+			return nil, fmt.Errorf("%w %q", errDuplicateMemoryArchiveEntry, zf.Name)
+		}
+		seenNames[zf.Name] = struct{}{}
 		data, err := readZipFile(zf, maxImportExpandedBytes)
 		if err != nil {
 			return nil, err
@@ -925,8 +946,12 @@ func remapMemoryArchive(zr *zip.Reader, targetUserID uuid.UUID, chatIDs, persona
 				}
 			}
 		}
-		if _, duplicate := entries[name]; duplicate {
-			return nil, fmt.Errorf("%w %q", errDuplicateMemoryArchiveEntry, name)
+		// Entries are one record a line, so two for the same destination join end to end.
+		if joined := entries[name]; len(joined) > 0 {
+			if joined[len(joined)-1] != '\n' {
+				joined = append(joined, '\n')
+			}
+			data = append(joined, data...)
 		}
 		entries[name] = data
 	}

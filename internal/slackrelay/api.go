@@ -485,49 +485,54 @@ func (a *API) Download(ctx context.Context, botToken, rawURL string, limit int64
 	return data, nil
 }
 
-// UploadFile shares a file in a channel (in a thread when threadTS is set), in Slack's three
-// steps: files.getUploadURLExternal, a POST of the bytes to the URL it gives, and
-// files.completeUploadExternal.
-func (a *API) UploadFile(ctx context.Context, botToken, channel, threadTS, name string, data []byte) error {
+// UploadFile gives Slack a file's bytes and returns its id: files.getUploadURLExternal, then a POST
+// to the URL it gives. Nobody sees the file until ShareFile, so an upload can be repeated.
+func (a *API) UploadFile(ctx context.Context, botToken, name string, data []byte) (string, error) {
 	var ticket struct {
 		UploadURL string `json:"upload_url"`
 		FileID    string `json:"file_id"`
 	}
 	params := url.Values{"filename": {name}, "length": {strconv.Itoa(len(data))}}
 	if err := a.call(ctx, botToken, "files.getUploadURLExternal", params, &ticket); err != nil {
-		return err
+		return "", err
 	}
 	u, err := url.Parse(ticket.UploadURL)
 	if err != nil || !a.fileURLAllowed(u) {
-		return errFileHost
+		return "", errFileHost
 	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	part, err := mw.CreateFormFile("file", name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := part.Write(data); err != nil {
-		return err
+		return "", err
 	}
 	if err := mw.Close(); err != nil {
-		return err
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), &body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("slack file upload: %w", err)
+		return "", fmt.Errorf("slack file upload: %w", err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("slack file upload: %s", resp.Status)
+		return "", fmt.Errorf("slack file upload: %s", resp.Status)
 	}
-	files, _ := json.Marshal([]map[string]string{{"id": ticket.FileID, "title": name}})
+	return ticket.FileID, nil
+}
+
+// ShareFile posts an uploaded file in a channel (in a thread when threadTS is set), with
+// files.completeUploadExternal.
+func (a *API) ShareFile(ctx context.Context, botToken, channel, threadTS, fileID, name string) error {
+	files, _ := json.Marshal([]map[string]string{{"id": fileID, "title": name}})
 	done := url.Values{"files": {string(files)}, "channel_id": {channel}}
 	if threadTS != "" {
 		done.Set("thread_ts", threadTS)

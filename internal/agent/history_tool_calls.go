@@ -55,6 +55,12 @@ func appendHistoryToolCalls(modelCtx *provider.ModelContext, msg *models.ChatMes
 	}
 }
 
+// compareToolCallOrder orders one turn's calls as they ran: by step, then time. Rows load in no
+// particular order.
+func compareToolCallOrder(a, b *models.ToolCall) int {
+	return cmp.Or(cmp.Compare(a.Step, b.Step), a.CreatedAt.Compare(b.CreatedAt))
+}
+
 // historyToolCallsNote renders calls as one line, e.g.
 //
 //	create_personality → created "Wren" (bc6a7c8b); update_scratchpad → ok ×2
@@ -75,10 +81,7 @@ func historyToolCallsNote(calls []*models.ToolCall) string {
 		return ""
 	}
 	slices.SortStableFunc(ordered, func(a, b *models.ToolCall) int {
-		if c := cmp.Compare(a.Step, b.Step); c != 0 {
-			return c
-		}
-		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+		if c := compareToolCallOrder(a, b); c != 0 {
 			return c
 		}
 		return strings.Compare(a.ID.String(), b.ID.String())

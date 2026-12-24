@@ -24,6 +24,11 @@ const (
 	defaultLimitPerTyp = 5
 	maxLimitPerType    = 25
 	descriptionMaxRune = 80
+
+	// The datastore pages by recency, not relevance, so each section ranks more rows than it shows:
+	// otherwise a few recent weak matches would hide an older exact one.
+	candidatesPerResult = 5
+	maxCandidates       = 100
 )
 
 // Handler serves the cross-resource search endpoint backing the command palette.
@@ -125,35 +130,15 @@ func (h *Handler) fetchSection(ctx context.Context, userID uuid.UUID, sectionTyp
 }
 
 func (h *Handler) searchChats(ctx context.Context, userID uuid.UUID, query string, limit int) ([]SearchResult, error) {
-	page, err := h.ds.ListChats(ctx, userID, 1, limit, models.ChatFilters{Query: &query})
+	page, err := h.ds.ListChats(ctx, userID, 1, candidateLimit(limit), models.ChatFilters{Query: &query})
 	if err != nil {
 		return nil, err
 	}
 
-	chats := make([]*models.Chat, 0, len(page.Results))
-	chatIDs := make([]uuid.UUID, 0, len(page.Results))
+	results := make([]SearchResult, 0, len(page.Results))
 	for _, raw := range page.Results {
 		chat, ok := raw.(*models.Chat)
 		if !ok || chat == nil {
-			continue
-		}
-		chats = append(chats, chat)
-		chatIDs = append(chatIDs, chat.ID)
-	}
-
-	// Best-effort snippet enrichment. A failure here should not blank chat hits.
-	snippets, snippetErr := h.ds.GetLatestMessagesForChats(ctx, userID, chatIDs)
-	if snippetErr != nil {
-		h.logger.Warn("search: failed to load chat snippets",
-			zap.String("user_id", userID.String()),
-			zap.Error(snippetErr))
-		snippets = map[uuid.UUID]string{}
-	}
-
-	results := make([]SearchResult, 0, len(chats))
-	for _, chat := range chats {
-		s := scoreFields(query, append([]string{chat.Name}, chat.Tags...)...)
-		if s == ScoreNoMatch {
 			continue
 		}
 		results = append(results, SearchResult{
@@ -162,16 +147,31 @@ func (h *Handler) searchChats(ctx context.Context, userID uuid.UUID, query strin
 			Description: chatDescription(chat),
 			Route:       routeFor(TypeChat, chat.ID),
 			IconType:    TypeChat,
-			Score:       s,
-			Snippet:     trimSnippet(snippets[chat.ID]),
+			Score:       matchScore(query, append([]string{chat.Name}, chat.Tags...)...),
 		})
 	}
-	sortResults(results)
+	results = topResults(results, limit)
+
+	chatIDs := make([]uuid.UUID, len(results))
+	for i, result := range results {
+		chatIDs[i] = uuid.MustParse(result.ID)
+	}
+	// Best-effort snippet enrichment. A failure here should not blank chat hits.
+	snippets, err := h.ds.GetLatestMessagesForChats(ctx, userID, chatIDs)
+	if err != nil {
+		h.logger.Warn("search: failed to load chat snippets",
+			zap.String("user_id", userID.String()),
+			zap.Error(err))
+		return results, nil
+	}
+	for i, id := range chatIDs {
+		results[i].Snippet = trimSnippet(snippets[id])
+	}
 	return results, nil
 }
 
 func (h *Handler) searchPersonalities(ctx context.Context, userID uuid.UUID, query string, limit int) ([]SearchResult, error) {
-	page, err := h.ds.ListPersonalities(ctx, userID, 1, limit, models.PersonalityFilters{Query: &query})
+	page, err := h.ds.ListPersonalities(ctx, userID, 1, candidateLimit(limit), models.PersonalityFilters{Query: &query})
 	if err != nil {
 		return nil, err
 	}
@@ -182,26 +182,21 @@ func (h *Handler) searchPersonalities(ctx context.Context, userID uuid.UUID, que
 		if !ok || p == nil {
 			continue
 		}
-		s := scoreFields(query, p.Name, p.SystemPrompt)
-		if s == ScoreNoMatch {
-			continue
-		}
 		results = append(results, SearchResult{
 			ID:          p.ID.String(),
 			Label:       p.Name,
 			Description: trimDescription(p.SystemPrompt),
 			Route:       routeFor(TypePersonality, p.ID),
 			IconType:    TypePersonality,
-			Score:       s,
+			Score:       matchScore(query, p.Name, p.SystemPrompt),
 			Snippet:     trimSnippet(p.SystemPrompt),
 		})
 	}
-	sortResults(results)
-	return results, nil
+	return topResults(results, limit), nil
 }
 
 func (h *Handler) searchRituals(ctx context.Context, userID uuid.UUID, query string, limit int) ([]SearchResult, error) {
-	page, err := h.ds.ListRituals(ctx, userID, 1, limit, models.RitualFilters{Query: &query})
+	page, err := h.ds.ListRituals(ctx, userID, 1, candidateLimit(limit), models.RitualFilters{Query: &query})
 	if err != nil {
 		return nil, err
 	}
@@ -212,26 +207,21 @@ func (h *Handler) searchRituals(ctx context.Context, userID uuid.UUID, query str
 		if !ok || rit == nil {
 			continue
 		}
-		s := scoreFields(query, rit.Name, rit.Description, rit.Content)
-		if s == ScoreNoMatch {
-			continue
-		}
 		results = append(results, SearchResult{
 			ID:          rit.ID.String(),
 			Label:       rit.Name,
 			Description: trimDescription(rit.Description),
 			Route:       routeFor(TypeRitual, rit.ID),
 			IconType:    TypeRitual,
-			Score:       s,
+			Score:       matchScore(query, rit.Name, rit.Description, rit.Content),
 			Snippet:     trimSnippet(rit.Content),
 		})
 	}
-	sortResults(results)
-	return results, nil
+	return topResults(results, limit), nil
 }
 
 func (h *Handler) searchMemories(ctx context.Context, userID uuid.UUID, query string, limit int) ([]SearchResult, error) {
-	page, err := h.ds.ListMemories(ctx, userID, 1, limit, models.MemoryFilters{Query: &query})
+	page, err := h.ds.ListMemories(ctx, userID, 1, candidateLimit(limit), models.MemoryFilters{Query: &query})
 	if err != nil {
 		return nil, err
 	}
@@ -242,27 +232,22 @@ func (h *Handler) searchMemories(ctx context.Context, userID uuid.UUID, query st
 		if !ok || mem == nil {
 			continue
 		}
-		s := score(mem.Content, query)
-		if s == ScoreNoMatch {
-			continue
-		}
 		results = append(results, SearchResult{
 			ID:          mem.ID.String(),
 			Label:       memoryLabel(mem),
 			Description: memoryDescription(mem),
 			Route:       routeFor(TypeMemory, mem.ID),
 			IconType:    TypeMemory,
-			Score:       s,
+			Score:       matchScore(query, mem.Content),
 			Snippet:     trimSnippet(mem.Content),
 		})
 	}
-	sortResults(results)
-	return results, nil
+	return topResults(results, limit), nil
 }
 
 func (h *Handler) searchImages(ctx context.Context, userID uuid.UUID, query string, limit int) ([]SearchResult, error) {
 	imageType := models.ImageMIMEPrefix
-	page, err := h.ds.ListFileAttachments(ctx, userID, 1, limit, models.FileAttachmentFilters{
+	page, err := h.ds.ListFileAttachments(ctx, userID, 1, candidateLimit(limit), models.FileAttachmentFilters{
 		Name:     &query,
 		FileType: &imageType,
 	})
@@ -276,21 +261,16 @@ func (h *Handler) searchImages(ctx context.Context, userID uuid.UUID, query stri
 		if !ok || att == nil {
 			continue
 		}
-		s := score(att.Name, query)
-		if s == ScoreNoMatch {
-			continue
-		}
 		results = append(results, SearchResult{
 			ID:          att.ID.String(),
 			Label:       att.Name,
 			Description: att.FileType,
 			Route:       routeFor(TypeImage, att.ID),
 			IconType:    TypeImage,
-			Score:       s,
+			Score:       matchScore(query, att.Name),
 		})
 	}
-	sortResults(results)
-	return results, nil
+	return topResults(results, limit), nil
 }
 
 // chatDescription returns a short subtitle for a chat row.
@@ -350,6 +330,20 @@ func trimDescription(text string) string {
 		return cleaned
 	}
 	return string(runes[:descriptionMaxRune]) + "…"
+}
+
+// candidateLimit is how many rows to load to rank for a section that shows limit.
+func candidateLimit(limit int) int {
+	return min(limit*candidatesPerResult, maxCandidates)
+}
+
+// topResults keeps the best limit of a section's candidates, in display order. Candidates come
+// newest first, so among equal scores the newest are the ones kept.
+func topResults(results []SearchResult, limit int) []SearchResult {
+	sort.SliceStable(results, func(i, j int) bool { return results[i].Score > results[j].Score })
+	results = results[:min(limit, len(results))]
+	sortResults(results)
+	return results
 }
 
 // sortResults orders a section: higher score first, then alphabetical label.

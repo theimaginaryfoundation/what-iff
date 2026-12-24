@@ -25,7 +25,7 @@ type BulkResult struct {
 	Failed  []Failure   `json:"failed"`
 }
 
-// DeleteMany deletes each of ids as Delete would (by kind), a few at a time. One that fails does
+// DeleteMany deletes each of ids as DeleteFile would, a few at a time. One that fails does
 // not stop the rest: ids that are not the caller's files (or do not exist) fail as not found, and
 // others fail with the step that went wrong. Duplicate ids are deleted once. Results keep the
 // order of ids.
@@ -62,7 +62,7 @@ func (s *Service) DeleteMany(ctx context.Context, userID uuid.UUID, ids []uuid.U
 // its own id and slot as arguments, so the goroutines share nothing.
 func (s *Service) deleteInto(ctx context.Context, userID, id uuid.UUID, slot *error) func() error {
 	return func() error {
-		*slot = s.Delete(ctx, userID, id)
+		*slot = s.DeleteFile(ctx, userID, id)
 		return nil
 	}
 }
@@ -77,14 +77,10 @@ func PublicMessage(err error) string {
 	case errors.Is(err, ErrNotImage):
 		return "not an image"
 	}
-	switch StageOf(err) {
-	case StageLookup:
+	if StageOf(err) == StageLookup {
 		return "could not read the file"
-	case StageStorage:
-		return "could not delete the stored image"
-	default:
-		return "could not delete the file"
 	}
+	return "could not delete the file"
 }
 
 func dedupe(ids []uuid.UUID) []uuid.UUID {

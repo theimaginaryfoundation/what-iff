@@ -82,6 +82,8 @@ It syncs when the local app is used rather than on a clock, so a connected home 
 | Authorization | Implemented | Scopes `messages:write` and `chat:read`; a missing scope is 403, checked before any lookup. Tokens from before scopes are write-only. Reads cover the token owner's data only. |
 | Unavailable, other people's, deleted | Implemented | A chat, message or job that is not yours and one that does not exist are both 404 with the same wording. There is no soft-delete or redaction state: a deleted thread is a 404. |
 | Errors | Implemented | JSON body with an `error` message. 400 for malformed input (filters are rejected, never ignored), 401, 403, 404, 500. |
+| Skills and attachments on a message | Partly | `rituals` applies the skills with those ids to the reply, in `user` and `background` modes. `attachments` is ignored in `background` mode, which saves no message to attach them to. |
+| Message size | Implemented | A `user` or `background` message has the app's limit of 25,000 characters; a longer one is a 400 with code `message_too_long`. An `assistant` message has no limit of its own. A request over 1 MB is a 413. |
 | Pagination and ordering | Implemented | Messages newest first, ordered by `sent_at` then `id`. `limit` defaults to 20, clamped to 100. Offset (`page`) or keyset (`cursor`). |
 | Consistency | Implemented | Live reads, `Cache-Control: no-store`. A message is readable once it is stored; a reply is readable once the job reports its `result_id`. |
 | Provenance | Partly | `origin`, `generation_model`, `generation_personality`. Webhook-written assistant messages are marked `none` / `webhook`. A user message posted by webhook looks the same as one typed in the app. |

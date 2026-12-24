@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +34,9 @@ type turnSkills struct {
 	byID    map[uuid.UUID]*models.Ritual
 	// loaded are the skills the agent loaded in this chat, oldest load first.
 	loaded []*models.Ritual
+	// preloaded are the mode's and this message's skills, which stay active whatever the model loads
+	// or unloads. One of them may be loaded too.
+	preloaded []*models.Ritual
 	// active is loaded ∪ the mode's skills ∪ this message's skills, deduplicated and sorted by slug.
 	active []*models.Ritual
 	// usedEarlier marks skills a message of this thread invoked, or the agent loaded before, so the
@@ -77,11 +82,11 @@ func (s *turnSkills) isLoaded(id uuid.UUID) bool {
 	return false
 }
 
-// recomputeActive rebuilds active from loaded plus the preloaded (mode and message) skills.
-func (s *turnSkills) recomputeActive(preloaded []*models.Ritual) {
+// recomputeActive rebuilds active from loaded plus preloaded.
+func (s *turnSkills) recomputeActive() {
 	seen := map[uuid.UUID]struct{}{}
 	var out []*models.Ritual
-	for _, group := range [][]*models.Ritual{s.loaded, preloaded} {
+	for _, group := range [][]*models.Ritual{s.loaded, s.preloaded} {
 		for _, r := range group {
 			if r == nil {
 				continue
@@ -95,6 +100,66 @@ func (s *turnSkills) recomputeActive(preloaded []*models.Ritual) {
 	}
 	sortRitualsBySlug(out)
 	s.active = out
+}
+
+// errSkillsUnreadable is a tool call whose skills could not be read. The cause is logged.
+var errSkillsUnreadable = errors.New("the skills could not be read; try again")
+
+// skillsByRef resolves the skill_ids of a tool call, in order and without repeats. Each is a
+// skill's id or, for a skill in s (the turn's skills, may be nil), its slug, which is what the
+// skills index calls it. A reference that names no skill fails the call: carrying on without the
+// skill would look to the model like carrying on with it. The errors are worded for the model.
+func (a *Agent) skillsByRef(ctx context.Context, userID uuid.UUID, s *turnSkills, refs []string) ([]*models.Ritual, error) {
+	type skillRef struct {
+		raw string
+		id  uuid.UUID
+	}
+	var wanted []skillRef
+	var ids []uuid.UUID
+	for _, raw := range refs {
+		ref := skillRef{raw: strings.TrimSpace(raw)}
+		if ref.raw == "" {
+			continue
+		}
+		if id, err := uuid.Parse(ref.raw); err == nil {
+			ref.id = id
+		} else if s != nil {
+			if r, ok := s.bySlug[strings.ToLower(ref.raw)]; ok {
+				ref.id = r.ID
+			}
+		}
+		if ref.id != uuid.Nil {
+			ids = append(ids, ref.id)
+		}
+		wanted = append(wanted, ref)
+	}
+	byID := map[uuid.UUID]*models.Ritual{}
+	if len(ids) > 0 {
+		found, err := a.ds.GetRitualsByIDs(ctx, userID, ids)
+		if err != nil {
+			a.logger.Error("skills: failed to read the skills a tool call named", zap.Error(err))
+			return nil, errSkillsUnreadable
+		}
+		for _, r := range found {
+			byID[r.ID] = r
+		}
+	}
+	var out []*models.Ritual
+	var unknown []string
+	seen := map[uuid.UUID]bool{}
+	for _, ref := range wanted {
+		switch r := byID[ref.id]; {
+		case r == nil:
+			unknown = append(unknown, strconv.Quote(ref.raw))
+		case !seen[r.ID]:
+			seen[r.ID] = true
+			out = append(out, r)
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("skill_ids names no skill of the user's: %s; use %s (kind=\"skills\") for the ids", strings.Join(unknown, ", "), agenttools.ListToolSpec.Name)
+	}
+	return out, nil
 }
 
 func sortRitualsBySlug(rs []*models.Ritual) {
@@ -178,8 +243,8 @@ func (a *Agent) prepareTurnSkills(ctx context.Context, userID uuid.UUID, chatCtx
 			}
 		}
 	}
-	preloaded = append(preloaded, chatCtx.activeMoodRituals...)
-	s.recomputeActive(preloaded)
+	s.preloaded = append(preloaded, chatCtx.activeMoodRituals...)
+	s.recomputeActive()
 
 	// Skills a message of this thread invoked.
 	if used, err := a.ds.ListChatMessageRitualIDs(ctx, userID, chatID); err != nil {
@@ -499,7 +564,7 @@ func (a *Agent) loadSkillTool(ctx context.Context, chatCtx *chatContext, input [
 		}
 		s.usedEarlier[r.ID] = struct{}{}
 	}
-	s.recomputeActive(append(a.messageAndMoodSkills(chatCtx), s.active...))
+	s.recomputeActive()
 
 	// Connectors: the loaded skills' connectors join the turn's scope for load_tools.
 	a.refreshMCPScope(ctx, chatCtx)
@@ -568,19 +633,6 @@ func (a *Agent) skillResourcePaths(ctx context.Context, chatCtx *chatContext, r 
 	return paths
 }
 
-// messageAndMoodSkills are the turn's preloaded skills (this message's and the mode's), which stay
-// active whatever the model loads or unloads.
-func (a *Agent) messageAndMoodSkills(chatCtx *chatContext) []*models.Ritual {
-	s := chatCtx.skills
-	var out []*models.Ritual
-	for _, r := range s.active {
-		if !s.isLoaded(r.ID) {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 func loadableSkillSlugs(s *turnSkills) []string {
 	var out []string
 	for _, r := range s.inScope {
@@ -614,13 +666,16 @@ func (a *Agent) refreshMCPScope(ctx context.Context, chatCtx *chatContext) {
 		a.logger.Warn("failed to refresh the turn's connector scope", zap.Error(err))
 		return
 	}
+	servers = chatCtx.filterConnectorSetupScope(servers)
+	chatCtx.mcpRitualIDs = ritualIDs
 	loadedByServer, err := a.ds.ListChatMCPLoadedTools(ctx, chatCtx.userID, chatCtx.chat.ID)
 	if err != nil {
+		// Not known is not "none loaded": the turn keeps the tools it has.
 		a.logger.Warn("failed to read loaded connector tools after a scope change", zap.Error(err))
-		loadedByServer = map[uuid.UUID][]string{}
+		chatCtx.mcpServers = servers
+		return
 	}
-	chatCtx.mcpRitualIDs = ritualIDs
-	chatCtx.setMCPServerCache(chatCtx.filterConnectorSetupScope(servers), loadedByServer)
+	chatCtx.setMCPServerCache(servers, loadedByServer)
 }
 
 // skillConnectorInventories lists each of the skill's connectors with its discoverable tools and
@@ -641,7 +696,7 @@ func (a *Agent) skillConnectorInventories(ctx context.Context, chatCtx *chatCont
 	var discovery map[uuid.UUID][]skillConnectorTool
 	var discoveryErrors map[uuid.UUID]string
 	if a.mcpClient != nil {
-		out, _ := a.mcpClient.DiscoverToolsWithSessionState(ctx, chatCtx.userID, servers, sessionStateFromChatContext(chatCtx))
+		out, _ := a.mcpClient.DiscoverToolsWithSessionState(ctx, servers, sessionStateFromChatContext(chatCtx))
 		discovery = map[uuid.UUID][]skillConnectorTool{}
 		for _, tool := range out.Tools {
 			discovery[tool.ConnectorID] = append(discovery[tool.ConnectorID], skillConnectorTool{
@@ -772,9 +827,8 @@ func (a *Agent) unloadSkillTool(ctx context.Context, chatCtx *chatContext, input
 			keep = append(keep, r)
 		}
 	}
-	preloaded := a.messageAndMoodSkills(chatCtx)
 	s.loaded = keep
-	s.recomputeActive(preloaded)
+	s.recomputeActive()
 	sort.Strings(res.Unloaded)
 	res.Note = "Unloaded. Their instructions are left out from the next turn; load them again if the task returns to them."
 	return marshalSkillLifecycleResult(res)
@@ -785,29 +839,30 @@ func (a *Agent) unloadSkillTool(ctx context.Context, chatCtx *chatContext, input
 // unloadSkillsUnusedInSegment is the checkpoint's skill step (ADR 0x035 §4): every skill the agent
 // loaded that the summarized segment did not use is unloaded. A skill counts as used when the
 // segment holds a load_skill call naming it, or a call to one of the built-in tools it brought in
-// (its allowed_tools); usedTools are the segment's tool names. It returns the allowed_tools of the
-// skills that stay loaded, which the tool step keeps. Failures are logged; skills stay.
-func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID uuid.UUID, segmentStart *time.Time, usedTools map[string]struct{}) (keptTools map[string]struct{}) {
+// (its allowed_tools); usedTools are the segment's tool names. It returns the tools of the skills that
+// stay loaded, which the tool step keeps: their allowed_tools, and agent_file_read for one with files
+// to read. Failures are logged; skills stay, and ok is false, since what their tools are is unknown.
+func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID uuid.UUID, segmentStart *time.Time, usedTools map[string]struct{}) (keptTools map[string]struct{}, ok bool) {
 	if a.ds == nil {
-		return nil
+		return nil, true
 	}
 	loadedIDs, err := a.ds.ListChatLoadedSkillIDs(ctx, userID, chatID)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to read the chat's loaded skills", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	if len(loadedIDs) == 0 {
-		return nil
+		return nil, true
 	}
 	loaded, err := a.ds.GetRitualsByIDs(ctx, userID, loadedIDs)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to load the chat's loaded skills", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	inputs, err := a.ds.ChatToolInputsSince(ctx, userID, chatID, segmentStart, agenttools.LoadSkillToolSpec.Name)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to read the segment's load_skill calls", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	loadedInSegment := map[string]struct{}{}
 	for _, slug := range slugsFromLoadSkillInputs(inputs) {
@@ -817,7 +872,7 @@ func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID 
 	readInputs, err := a.ds.ChatToolInputsSince(ctx, userID, chatID, segmentStart, agenttools.AgentFileReadToolSpec.Name)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to read the segment's agent_file_read calls", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return
+		return nil, false
 	}
 	for _, slug := range skillSlugsFromFileReadInputs(readInputs) {
 		loadedInSegment[slug] = struct{}{}
@@ -838,13 +893,15 @@ func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID 
 	unloaded, err := a.ds.RetainChatLoadedSkills(ctx, userID, chatID, keep)
 	if err != nil {
 		a.logger.Warn("checkpoint: failed to unload unused skills", zap.String("chat_id", chatID.String()), zap.Error(err))
-		return nil
+		return nil, false
 	}
 	// A skill that stays loaded keeps its allowed_tools loaded too, even the ones the segment did
 	// not call: they are part of what loading the skill means.
 	keptTools = map[string]struct{}{}
+	var keptIDs []uuid.UUID
 	for _, r := range loaded {
 		if _, ok := keep[r.ID]; ok {
+			keptIDs = append(keptIDs, r.ID)
 			for _, tool := range r.AllowedToolList() {
 				keptTools[tool] = struct{}{}
 			}
@@ -862,7 +919,14 @@ func (a *Agent) unloadSkillsUnusedInSegment(ctx context.Context, userID, chatID 
 		a.logger.Info("checkpoint: unloaded skills the segment did not use",
 			zap.String("chat_id", chatID.String()), zap.Strings("skills", names))
 	}
-	return keptTools
+	files, err := a.ds.CountSkillFiles(ctx, userID, keptIDs)
+	if err != nil {
+		a.logger.Warn("checkpoint: failed to count the kept skills' files", zap.String("chat_id", chatID.String()), zap.Error(err))
+	}
+	if err != nil || len(files) > 0 {
+		keptTools[agenttools.AgentFileReadToolSpec.Name] = struct{}{}
+	}
+	return keptTools, true
 }
 
 // slugsFromLoadSkillInputs extracts the slugs named by recorded load_skill inputs.

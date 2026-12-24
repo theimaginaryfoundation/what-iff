@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
@@ -72,12 +72,12 @@ describe('PersonalityAttachmentsListComponent', () => {
     expect(view!.getAttribute('href')).toBe('/gallery?file=doc-1');
   });
 
-  async function choose(file: File) {
+  async function choose(...files: File[]) {
     fixture.componentRef.setInput('personalityId', 'p-1');
     fixture.detectChanges();
     await fixture.whenStable();
     const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
     input.dispatchEvent(new Event('change'));
     await fixture.whenStable();
     fixture.detectChanges();
@@ -111,5 +111,49 @@ describe('PersonalityAttachmentsListComponent', () => {
     (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button[aria-label="Discard Other.drawio"]')!.click();
     fixture.detectChanges();
     expect(fixture.componentInstance.pending()).toEqual([]);
+  });
+
+  describe('uploading several files at once', () => {
+    function pendingUpload() {
+      const answer = new Subject<FileAttachment>();
+      upload.mockReturnValueOnce(answer);
+      return answer;
+    }
+    const rows = () => fixture.componentInstance.pending().map(p => p.file?.name);
+    const names = () => fixture.componentInstance.attachments().map(a => a.name);
+
+    it('clears each row as its own upload finishes, in any order', async () => {
+      const [a, b, c] = [pendingUpload(), pendingUpload(), pendingUpload()];
+      await choose(new File(['a'], 'a.md'), new File(['b'], 'b.md'), new File(['c'], 'c.md'));
+
+      a.next(attachment({ id: 'a', name: 'a.md' }));
+      expect(rows()).toEqual(['b.md', 'c.md']);
+      c.next(attachment({ id: 'c', name: 'c.md' }));
+      expect(rows()).toEqual(['b.md']);
+      b.next(attachment({ id: 'b', name: 'b.md' }));
+      expect(rows()).toEqual([]);
+      expect(names()).toEqual(['lore.md', 'a.md', 'c.md', 'b.md']);
+    });
+
+    it('marks the file that failed, not a neighbour that moved into its place', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const [a, b] = [pendingUpload(), pendingUpload()];
+      await choose(new File(['a'], 'a.md'), new File(['b'], 'b.md'));
+
+      a.next(attachment({ id: 'a', name: 'a.md' }));
+      b.error(new Error('too slow'));
+      expect(fixture.componentInstance.pending()).toMatchObject([{ isUploading: false, uploadError: 'too slow' }]);
+      expect(rows()).toEqual(['b.md']);
+    });
+
+    it('does not add an upload to another personality opened meanwhile', async () => {
+      const a = pendingUpload();
+      await choose(new File(['a'], 'a.md'));
+      fixture.componentRef.setInput('personalityId', 'p-2');
+      fixture.detectChanges();
+
+      a.next(attachment({ id: 'a', name: 'a.md' }));
+      expect(names()).toEqual(['lore.md']);
+    });
   });
 });

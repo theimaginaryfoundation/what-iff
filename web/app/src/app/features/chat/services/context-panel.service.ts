@@ -11,6 +11,12 @@ import { formatThreadReferences } from '../helpers/thread-reference.helpers';
 
 export type ContextPanelTab = 'scratchpad' | 'memories' | 'tools' | 'files' | 'context';
 
+/** A file waiting to join the message being written in the thread it was added for. */
+export interface ComposerAttachmentRequest {
+  chatId: string;
+  attachment: FileAttachment;
+}
+
 const TAB_STORAGE_KEY = 'contextPanel.tabsByChat.v1';
 /**
  * Whether the docked (desktop) panel was last left open or closed (#300). Only the docked panel
@@ -30,7 +36,7 @@ export class ContextPanelService {
   // Files waiting to be attached to the next message (an upload from the Files tab, a gallery pick, a
   // Save As or markup from the file workspace), consumed by the chat page into the composer's
   // pending attachments. A queue: markup adds several at once (ADR 0x047).
-  private readonly _composerAttachments = signal<readonly FileAttachment[]>([]);
+  private readonly _composerAttachments = signal<readonly ComposerAttachmentRequest[]>([]);
   // The files attached to the message being composed, published by the chat page so the Files tab
   // can show them as "next message" before they are sent.
   private readonly _composerPending = signal<readonly FileAttachment[]>([]);
@@ -60,7 +66,7 @@ export class ContextPanelService {
   readonly threadUpdate = this._threadUpdate.asReadonly();
   readonly mobileOpen = this._mobileOpen.asReadonly();
   readonly composerInsert = this._composerInsert.asReadonly();
-  readonly composerAttachments = this._composerAttachments.asReadonly();
+  readonly composerAttachments = computed<readonly FileAttachment[]>(() => this._composerAttachments().map(item => item.attachment));
   readonly filesVersion = this._filesVersion.asReadonly();
   readonly composerPending = this._composerPending.asReadonly();
   readonly galleryPickerRequests = this._galleryPickerRequests.asReadonly();
@@ -144,13 +150,16 @@ export class ContextPanelService {
     this._composerThreadReferences.set(threads.filter(thread => !!thread.id && thread.id !== activeId));
   }
 
-  /** Asks the chat page to add attachment to the message being composed (ADR 0x043 §4). */
-  requestComposerAttachment(attachment: FileAttachment): void {
-    this._composerAttachments.update(queued => [...queued, attachment]);
+  /**
+   * Asks the chat page to add attachment to the message being composed in chatId (ADR 0x043 §4).
+   * An upload can finish after the person moved to another thread, so the caller names its thread.
+   */
+  requestComposerAttachment(attachment: FileAttachment, chatId: string): void {
+    this._composerAttachments.update(queued => [...queued, { chatId, attachment }]);
   }
 
   /** Takes every queued attachment, oldest first. */
-  consumeComposerAttachments(): readonly FileAttachment[] {
+  consumeComposerAttachments(): readonly ComposerAttachmentRequest[] {
     const queued = this._composerAttachments();
     this._composerAttachments.set([]);
     return queued;

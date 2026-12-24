@@ -154,7 +154,7 @@ var JobsEnqueued = Counter{"whatiff.jobs.enqueued", "{job}", "Jobs created."}
 var JobDuration = Histogram{"whatiff.job.duration", unitSeconds, "Job run time.", BucketsJob}
 
 // JobQueueWait is time from creation until a job started running (only meaningful where work
-// actually waits, e.g. account imports and scheduled runs). Attributes: job_type.
+// actually waits, e.g. account imports and exports, and scheduled runs). Attributes: job_type.
 var JobQueueWait = Histogram{"whatiff.job.queue.wait", unitSeconds, "Time jobs waited before starting.", BucketsJob}
 
 // JobAgeAtStatus is time from job creation to each status change, e.g. how long until a chat
@@ -179,9 +179,9 @@ var ChatTurnStageDuration = Histogram{"whatiff.chat.turn.stage.duration", unitSe
 // ChatCheckpoints counts conversation checkpoints (compaction). Attributes: reason.
 var ChatCheckpoints = Counter{"whatiff.chat.checkpoints", "{checkpoint}", "Conversation checkpoints run."}
 
-// ChatCheckpointsSkipped counts checkpoints that were due but not started because one was already
-// running for the chat. Attributes: reason (the trigger that fired).
-var ChatCheckpointsSkipped = Counter{"whatiff.chat.checkpoints.skipped", "{checkpoint}", "Checkpoints skipped because one was already running for the chat."}
+// ChatCheckpointsSkipped counts checkpoints that were due but not started because another was
+// running for the chat or had finished since the turn loaded it. Attributes: reason (the trigger that fired).
+var ChatCheckpointsSkipped = Counter{"whatiff.chat.checkpoints.skipped", "{checkpoint}", "Checkpoints skipped because another was running for the chat or had finished since the turn loaded it."}
 
 // ChatCheckpointContextTokens is the estimated context size when a checkpoint runs.
 var ChatCheckpointContextTokens = Histogram{"whatiff.chat.checkpoint.context_tokens", "{token}", "Estimated context tokens when a checkpoint runs.", BucketsTokens}

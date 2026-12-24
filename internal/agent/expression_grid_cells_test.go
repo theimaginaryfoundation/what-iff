@@ -238,6 +238,7 @@ func TestTruncateExpressionGridPrompt(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "short", truncateExpressionGridPrompt("short"))
 	require.Len(t, truncateExpressionGridPrompt(strings.Repeat("a", 20000)), 16000)
+	require.Equal(t, strings.Repeat("界", 16000/3), truncateExpressionGridPrompt(strings.Repeat("界", 16000)), "no half character")
 }
 
 func TestHumanizeExpressionKey(t *testing.T) {
@@ -423,6 +424,9 @@ func TestGenerateExpressionCandidates_MidRunFailureDeletesEarlierCandidates(t *t
 	mock.ExpectQuery("SELECT .* FROM `personality_expressions`").WillReturnRows(sqlmock.NewRows([]string{"personality_expression_image"}))
 	mock.ExpectCommit()
 	expectDeleteFileAttachment(mock, first)
+	// Its object goes once the row is confirmed gone and no other row uses the key.
+	mock.ExpectQuery("SELECT .* FROM `file_attachments`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("SELECT .* FROM `file_attachments`").WillReturnRows(sqlmock.NewRows([]string{"s3_key"}))
 
 	got, err := a.GenerateExpressionCandidates(withTestUtilityModels(context.Background()), uid, pid, ExpressionGridKeys, nil)
 	require.Nil(t, got)

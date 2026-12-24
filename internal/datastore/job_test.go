@@ -897,6 +897,68 @@ func TestFinalizeChatJobWithPartial_IdempotentOnAlreadyTerminalJobWithoutResult(
 	require.Nil(t, gotResultID)
 }
 
+// A Stop handled by another instance marks the job cancelled before the worker winds down. The text
+// the user watched stream is kept: the worker's own finalize saves it, once.
+func TestMarkChatJobCancelled_KeepsStreamedTextForTheWorker(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	chatID := createJobTestChat(t, ds, userID, createJobTestModel(t, ds))
+	jobModel := baseJobModel()
+	jobModel.JobType = "chat_message"
+	jobModel.Status = models.JobStatusProcessing
+	jobModel.DraftDeltas = []string{"Hello "}
+	created, err := ds.CreateJob(ctx, userID, jobModel)
+	require.NoError(t, err)
+
+	changed, err := ds.MarkChatJobCancelled(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.True(t, changed)
+	// The worker streams a little more before its next look at the status.
+	require.NoError(t, ds.AppendJobDraftDeltas(ctx, userID, created.ID, []string{"world"}))
+
+	gotJob, resultID, err := ds.FinalizeCancelledChatJobWithPartial(ctx, userID, created.ID, chatID, "gpt-test", "", nil)
+	require.NoError(t, err)
+	require.Equal(t, models.JobStatusCancelled, gotJob.Status)
+	require.NotNil(t, resultID, "the streamed text is saved as a partial reply")
+	require.Empty(t, gotJob.DraftDeltas)
+	msg, err := ds.dbClient.ChatMessage.Get(ctx, *resultID)
+	require.NoError(t, err)
+	require.Equal(t, "Hello world", msg.Message)
+
+	_, again, err := ds.FinalizeCancelledChatJobWithPartial(ctx, userID, created.ID, chatID, "gpt-test", "", nil)
+	require.NoError(t, err)
+	require.Equal(t, *resultID, *again, "a second finalize saves nothing more")
+	require.Equal(t, 1, ds.dbClient.ChatMessage.Query().CountX(ctx))
+}
+
+// A job nobody has written for TurnJobStaleAfter has no worker left to save its draft, so the
+// cancel drops the streamed text instead of leaving it on the finished job.
+func TestMarkChatJobCancelled_DropsTheTextOfAnOrphanedJob(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	jobModel := baseJobModel()
+	jobModel.JobType = "chat_message"
+	jobModel.Status = models.JobStatusProcessing
+	jobModel.DraftDeltas = []string{"Hello"}
+	created, err := ds.CreateJob(ctx, userID, jobModel)
+	require.NoError(t, err)
+	require.NoError(t, ds.dbClient.Job.UpdateOneID(created.ID).SetUpdatedAt(time.Now().Add(-TurnJobStaleAfter-time.Minute)).Exec(ctx))
+
+	changed, err := ds.MarkChatJobCancelled(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.True(t, changed)
+	got, err := ds.GetJob(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.JobStatusCancelled, got.Status)
+	require.Empty(t, got.DraftDeltas)
+}
+
 func TestFinalizeChatJobWithPartial_ChatNotOwned(t *testing.T) {
 	ds, cleanup := newFinalizeChatJobTestDatastore(t)
 	defer cleanup()
@@ -981,7 +1043,7 @@ func TestFinalizeChatJobWithPartial_UnsupportedTerminalStatus(t *testing.T) {
 	created, err := ds.CreateJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	_, _, err = ds.finalizeChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", nil, job.StatusPending, "", "")
+	_, _, err = ds.finalizeChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", nil, partialEnding{status: job.StatusPending})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unsupported partial-response terminal status")
 }

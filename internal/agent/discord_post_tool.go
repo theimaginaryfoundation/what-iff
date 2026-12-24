@@ -157,7 +157,11 @@ func init() {
 				disabled[k] = v
 			}
 		}
-		if len(discordChannelsFor(context.Background(), discordToolStoreFor(a), chat)) == 0 {
+		channels, err := discordChannelsFor(context.Background(), discordToolStoreFor(a), chat)
+		if err != nil {
+			a.logChannelsUnread(discordPostToolName, chat, err)
+		}
+		if len(channels) == 0 {
 			disabled[discordPostToolName] = true
 		}
 		return disabled
@@ -172,7 +176,10 @@ func init() {
 			}
 		}
 		store := discordToolStoreFor(a)
-		channels := discordChannelsFor(context.Background(), store, chat)
+		channels, err := discordChannelsFor(context.Background(), store, chat)
+		if err != nil {
+			a.logChannelsUnread(discordPostToolName, chat, err)
+		}
 		if s := discordDeveloperContext(channels, chat, discordToolAvailable(chat)); s != "" {
 			parts = append(parts, s+discordTaggingContext(context.Background(), store, channels, chat))
 		}
@@ -185,14 +192,15 @@ func init() {
 // conversation) may reach every channel its persona's bot is bound to. A SANDBOXED
 // chat (which every relay thread is by default) is a sandbox for whoever can tag
 // the bot, so it may reach only the channel(s) bound to this very thread: it must not learn the names of, or
-// post into, the owner's other servers and channels.
-func discordChannelsFor(ctx context.Context, store discordToolStore, chat *models.Chat) []models.DiscordBinding {
+// post into, the owner's other servers and channels. An error is a failed read, which does not mean
+// there are none.
+func discordChannelsFor(ctx context.Context, store discordToolStore, chat *models.Chat) ([]models.DiscordBinding, error) {
 	if store == nil || chat == nil || chat.PersonalityID == uuid.Nil {
-		return nil
+		return nil, nil
 	}
 	bindings, err := store.ListDiscordBindingsForPersonality(ctx, chat.UserID, chat.PersonalityID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	ownOnly := relayScoped(ctx, store, chat)
 	var usable []models.DiscordBinding
@@ -205,7 +213,7 @@ func discordChannelsFor(ctx context.Context, store discordToolStore, chat *model
 		}
 		usable = append(usable, b)
 	}
-	return usable
+	return usable, nil
 }
 
 // discordToolAvailable reports whether the chat's tool settings leave post_to_discord on.
@@ -318,7 +326,10 @@ func resolveDiscordPost(ctx context.Context, store discordToolStore, chat *model
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Channel) == "" {
 		return relayPostTarget{}, fmt.Errorf("post_to_discord needs a channel")
 	}
-	bindings := discordChannelsFor(ctx, store, chat)
+	bindings, err := discordChannelsFor(ctx, store, chat)
+	if err != nil {
+		return relayPostTarget{}, fmt.Errorf("%w: %w", errChannelsUnread, err)
+	}
 	if len(bindings) == 0 {
 		return relayPostTarget{}, fmt.Errorf("this persona has no connected Discord channels")
 	}

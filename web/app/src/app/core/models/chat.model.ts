@@ -101,24 +101,6 @@ export interface CreateChatRequest {
   context_depth?: ContextDepth | null;
 }
 
-export interface UpdateChatRequest {
-  name: string;
-  last_message_time?: string;
-  model_id?: string;
-  personality_id?: string;
-  disabled_tools?: string[];
-  tags?: string[];
-  is_favorite?: boolean;
-  /** Only `account` is accepted on an existing thread (leaving the sandbox). */
-  context_scope?: ContextScope;
-  /** Omit to keep; `''` clears. */
-  reasoning_effort?: ReasoningEffortUpdate;
-  /** Omit to keep; `''` clears. */
-  agent_loop?: AgentLoopUpdate;
-  /** Omit to keep; `''` clears. */
-  context_depth?: ContextDepthUpdate;
-}
-
 export interface PatchChatRequest {
   name?: string;
   last_message_time?: string;
@@ -146,10 +128,17 @@ export interface PatchChatRequest {
 
 export interface ChatContext {
   chat_id: string;
+  /** Whose scratchpad `active_scratchpad` is; absent when the chat has no personality. */
+  personality_id?: string;
+  /** `sandbox` when it is the sandboxed thread's own scratchpad. */
+  context_scope?: ContextScope;
   active_scratchpad: string;
   summary: string;
 }
 
 export interface PatchChatContextRequest {
+  /** The `personality_id` and `context_scope` the text was read with: the save is refused if the chat uses another scratchpad. */
+  personality_id?: string;
+  context_scope?: ContextScope;
   active_scratchpad: string;
 }

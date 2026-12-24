@@ -152,10 +152,18 @@ func (h *Handler) UpdateMood(w http.ResponseWriter, r *http.Request) {
 	}
 	req.TurnSettingValues = req.TurnSettingValues.Normalized()
 	if !effortSent || !loopSent {
-		// PUT replaces the mode, but a setting the client did not send is kept.
-		if stored, gerr := h.ds.GetMood(r.Context(), userID, id); gerr == nil && stored != nil {
-			req.TurnSettingValues = models.KeepOmittedTurnSettings(req.TurnSettingValues, stored.TurnSettingValues, effortSent, loopSent)
+		// PUT replaces the mode, but a setting the client did not send is kept. Without the stored
+		// mode there is nothing to keep it from, so the save fails rather than clear it.
+		stored, err := h.ds.GetMood(r.Context(), userID, id)
+		if errors.Is(err, datastore.ErrMoodNotFound) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Mood not found", nil)
+			return
 		}
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update mood", err)
+			return
+		}
+		req.TurnSettingValues = models.KeepOmittedTurnSettings(req.TurnSettingValues, stored.TurnSettingValues, effortSent, loopSent)
 	}
 
 	updated, err := h.ds.UpdateMood(r.Context(), userID, id, req)

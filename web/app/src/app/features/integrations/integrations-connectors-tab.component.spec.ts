@@ -1,7 +1,7 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { By } from '@angular/platform-browser';
@@ -10,6 +10,7 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { MCPServerService } from '../../core/services/mcp-server.service';
 import { RitualService } from '../../core/services/ritual.service';
 import { IntegrationsConnectorsTabComponent } from './integrations-connectors-tab.component';
+import { replaceForTest } from '../../core/utils/replace-property.test-fixtures';
 
 describe('IntegrationsConnectorsTabComponent', () => {
   let fixture: ComponentFixture<IntegrationsConnectorsTabComponent>;
@@ -543,7 +544,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
   it('copies the redirect URI', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() }, configurable: true });
+    replaceForTest(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() } });
     component.formAuthMode.set('oauth');
     fixture.detectChanges();
 
@@ -551,6 +552,25 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
     expect(writeText).toHaveBeenCalledWith('https://api.example.com/api/mcp-servers/oauth/callback');
     expect(component.redirectUriCopied()).toBe(true);
+  });
+
+  it('copies the redirect URI on a page without the Clipboard API, and shows it for two seconds after the last press', async () => {
+    vi.useFakeTimers();
+    replaceForTest(navigator, 'clipboard', { value: undefined });
+    replaceForTest(document, 'execCommand', { value: vi.fn(() => true) });
+    try {
+      component.formAuthMode.set('oauth');
+      fixture.detectChanges();
+      await component.copyRedirectUri();
+      vi.advanceTimersByTime(1500);
+      await component.copyRedirectUri();
+      vi.advanceTimersByTime(1500);
+      expect(component.redirectUriCopied()).toBe(true);
+      vi.advanceTimersByTime(500);
+      expect(component.redirectUriCopied()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows the Bearer format as the token placeholder and links hints to the connectors guide', () => {
@@ -757,5 +777,41 @@ describe('IntegrationsConnectorsTabComponent', () => {
         }),
       );
     });
+  });
+
+  it('says so when the connectors cannot be loaded, and offers another try', () => {
+    mcpServerService.listMCPServers.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 503 })));
+    component.loadServers();
+    fixture.detectChanges();
+    const alert = fixture.nativeElement.querySelector('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).toContain('Could not load your connectors.');
+    expect(fixture.nativeElement.textContent).not.toContain('No connectors configured.');
+    alert.querySelector('button')!.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('No connectors configured.');
+  });
+
+  it('drops a sign-in check for an address since replaced', () => {
+    const late = new Subject<never>();
+    mcpServerService.discoverOAuth.mockReturnValue(late);
+    component.onServerURLChange('https://a.example/mcp');
+    component.checkOAuth();
+    component.onServerURLChange('https://b.example/mcp');
+    late.error(new HttpErrorResponse({ status: 422, error: { code: 'mcp_oauth_not_required' } }));
+    expect(component.discoveryState()).toBe('idle');
+    expect(component.discoveryError()).toBe('');
+  });
+
+  it('empties the form when the connector being edited is deleted, and only then', async () => {
+    const edited = makeServer();
+    mcpServerService.getMCPServer.mockReturnValue(of(edited));
+    mcpServerService.deleteMCPServer.mockReturnValue(of(undefined));
+    component.startEdit(edited);
+    await component.delete(makeServer({ id: 'another' }));
+    expect(component.editingServer()?.id).toBe(edited.id);
+    await component.delete(edited);
+    expect(component.editingServer()).toBeNull();
+    expect(component.formName()).toBe('');
   });
 });

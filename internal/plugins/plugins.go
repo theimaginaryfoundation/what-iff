@@ -54,10 +54,15 @@ type Deps struct {
 	// builds this over the deny-network client, and a plugin cannot opt out of
 	// that by constructing its own (ADR 0x018).
 	CreateEmbedding func(ctx context.Context, input string) ([]float32, error)
-	// Lifecycle is cancelled when the server begins shutting down. A plugin that
-	// runs background work (a poller, a long-lived connection) runs it on this
-	// context, so it stops with the server instead of being cut off mid-write.
+	// Lifecycle is cancelled when the server shuts down, after the OnShutdown functions have
+	// returned. A plugin that runs background work (a poller, a long-lived connection) runs it
+	// on this context, so it stops with the server instead of being cut off mid-write.
 	Lifecycle context.Context
+	// OnShutdown adds a function that ends a plugin's work in order when the server begins
+	// shutting down, while Lifecycle still runs. The functions run side by side, and beside the
+	// HTTP server's own shutdown; each must return by its context's deadline. Nil when the
+	// server gives no such notice; callers must check before use.
+	OnShutdown func(drain func(ctx context.Context))
 	// Turns starts agent turns on a user's behalf, for plugins that receive
 	// messages from outside the app (another chat service, say). It is nil when
 	// the server was built without an agent; callers must check before use.

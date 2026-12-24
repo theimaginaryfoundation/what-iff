@@ -3,6 +3,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { FidelityReport } from '../../shared/fidelity';
 import { OoxmlPackage, parseXml } from '../../shared/ooxml';
 import { RESOURCE_DRAWINGS, UniverCell, UniverDrawingsForSheet, UniverWorkbook, readResource } from '../../xlsx/univer-sheet-types';
 import { workbookToXlsx } from '../../xlsx/xlsx-export';
@@ -16,10 +17,19 @@ import { PivotWorkspace } from './pivot-workspace';
 
 const samplesDir = process.env['OFFICE_SAMPLES_DIR'];
 
-async function open() {
+/** The fixture opened with its grid; `filterColumns` and `hidden` are a filter the file already has on its table. */
+async function open(opts: { filterColumns?: string; hidden?: number[]; slicersOn?: Record<string, string[]> } = {}) {
   const { workbook, preserved, report } = await xlsxToWorkbook(await slicerWorkbook(), { id: 'wb', name: 's.xlsx' });
+  if (opts.filterColumns) {
+    const part = preserved!.parts['xl/tables/table1.xml'];
+    const xml = new TextDecoder().decode(part.bytes);
+    const filtered = xml.replace('<autoFilter ref="A1:C5"/>', `<autoFilter ref="A1:C5">${opts.filterColumns}</autoFilter>`);
+    preserved!.parts['xl/tables/table1.xml'] = { ...part, bytes: new Uint8Array(new TextEncoder().encode(filtered)) };
+  }
+  if (opts.slicersOn) preserved!.slicers!.sheetSlicers = opts.slicersOn;
   const pivotCells: GridValue[][] = [[], [], ['Row Labels', 'Sum of Qty'], ['East', 15], ['North', 15], ['South', 25], ['Grand Total', 55]];
   const grid = new FakeSheetGrid({ Data: SOURCE_ROWS.map(r => [...r]), Pivot: pivotCells });
+  if (opts.hidden) grid.hiddenRows.set('Data', new Set(opts.hidden));
   const pivots = new PivotWorkspace(preserved!);
   pivots.attach(grid);
   const calls: string[] = [];
@@ -51,12 +61,12 @@ function syncCells(workbook: UniverWorkbook, grid: FakeSheetGrid): void {
   }
 }
 
-async function save(ctx: Awaited<ReturnType<typeof open>>): Promise<{ pkg: OoxmlPackage; bytes: Uint8Array }> {
+async function save(ctx: Awaited<ReturnType<typeof open>>): Promise<{ pkg: OoxmlPackage; bytes: Uint8Array; report: FidelityReport }> {
   ctx.pivots.flush();
   ctx.slicers.flush();
   syncCells(ctx.workbook, ctx.grid);
-  const { bytes } = await workbookToXlsx(ctx.workbook, ctx.preserved);
-  return { pkg: await OoxmlPackage.open(new Uint8Array(bytes)), bytes };
+  const { bytes, report } = await workbookToXlsx(ctx.workbook, ctx.preserved);
+  return { pkg: await OoxmlPackage.open(new Uint8Array(bytes)), bytes, report };
 }
 
 /** Every relationship target exists, and every part has a declared content type. */
@@ -194,6 +204,102 @@ describe('pivots and slicers, opened and saved', () => {
     expect(sheet).toMatch(/<row r="2"[^>]*hidden="1"/);
     ctx.slicers.clearFilter('Year');
     expect(ctx.grid.hiddenRows.get('Data')!.size).toBe(0);
+  });
+
+  describe('in a table with a filter of its own', () => {
+    const CUSTOM = '<filterColumn colId="2"><customFilters><customFilter operator="greaterThan" val="10"/></customFilters></filterColumn>';
+    const hidden = (ctx: Awaited<ReturnType<typeof open>>) => [...ctx.grid.hiddenRows.get('Data')!].sort();
+    const filterColumns = async (ctx: Awaited<ReturnType<typeof open>>) => {
+      const xml = (await (await save(ctx)).pkg.text('xl/tables/table1.xml')) ?? '';
+      return /<autoFilter [^>]*?(?:\/>|>(.*)<\/autoFilter>)/.exec(xml)?.[1] ?? '';
+    };
+
+    it.each([
+      ['a condition', CUSTOM],
+      ['chosen dates', '<filterColumn colId="2"><filters><dateGroupItem year="2024" dateTimeGrouping="year"/></filters></filterColumn>'],
+      ['formatted values', '<filterColumn colId="2"><filters><filter val="$25"/><filter val="$15"/></filters></filterColumn>'],
+    ])('keeps the rows %s hides hidden, and keeps that filter in the file', async (_name, column) => {
+      const ctx = await open({ filterColumns: column, hidden: [1, 4] });
+      ctx.slicers.click('Year', '2025', false);
+      expect(hidden(ctx)).toEqual([1, 2, 4]);
+      expect(await filterColumns(ctx)).toBe(`<filterColumn colId="1"><filters><filter val="2025"/></filters></filterColumn>${column}`);
+      ctx.slicers.clearFilter('Year');
+      expect(hidden(ctx)).toEqual([1, 4]);
+      expect(await filterColumns(ctx)).toBe(column);
+    });
+
+    it('works out the rows a list of values hides, also where a slicer hid them too', async () => {
+      const column = '<filterColumn colId="0"><filters><filter val="North"/></filters></filterColumn>';
+      const year = '<filterColumn colId="1"><filters><filter val="2024"/></filters></filterColumn>';
+      const ctx = await open({ filterColumns: column + year, hidden: [2, 3, 4] });
+      ctx.slicers.clearFilter('Year');
+      expect(hidden(ctx)).toEqual([2, 3]);
+      expect(await filterColumns(ctx)).toBe(column);
+    });
+
+    it("takes over a column's filter with a slicer added on it", async () => {
+      const column = '<filterColumn colId="0"><filters><filter val="North"/></filters></filterColumn>';
+      const ctx = await open({ filterColumns: column + CUSTOM, hidden: [1, 2, 3, 4] });
+      const added = ctx.slicers.add('xl/tables/table1.xml', 'Region')!;
+      expect(added.excluded).toEqual(['East', 'South']);
+      ctx.slicers.clearFilter(added.name);
+      // South and East show again; the North rows are the condition's.
+      expect(hidden(ctx)).toEqual([1, 4]);
+      expect(await filterColumns(ctx)).toBe(CUSTOM);
+    });
+
+    const YEAR = '<filterColumn colId="1"><customFilters><customFilter operator="greaterThan" val="2024"/></customFilters></filterColumn>';
+
+    it('replaces a condition on its own column when an item is chosen', async () => {
+      const ctx = await open({ filterColumns: YEAR, hidden: [1, 2] });
+      ctx.slicers.click('Year', '2024', false);
+      expect(hidden(ctx)).toEqual([3, 4]);
+      expect(await filterColumns(ctx)).toBe('<filterColumn colId="1"><filters><filter val="2024"/></filters></filterColumn>');
+    });
+
+    it('shows the rows a replaced condition may have hidden when another one is left', async () => {
+      const ctx = await open({ filterColumns: YEAR + CUSTOM, hidden: [1, 2, 4] });
+      ctx.slicers.click('Year', '2024', false);
+      // Row 2 passes both filters. Row 1 fails the one on Qty, which cannot be worked out here.
+      expect(hidden(ctx)).toEqual([3, 4]);
+      ctx.slicers.clearFilter('Year');
+      expect(hidden(ctx)).toEqual([]);
+      expect(await filterColumns(ctx)).toBe(CUSTOM);
+    });
+
+    it('still hides what a list of values leaves out when a slicer replaces a condition', async () => {
+      const region = '<filterColumn colId="0"><filters><filter val="North"/></filters></filterColumn>';
+      const ctx = await open({ filterColumns: region + YEAR + CUSTOM, hidden: [1, 2, 3, 4] });
+      ctx.slicers.click('Year', '2024', false);
+      expect(hidden(ctx)).toEqual([2, 3, 4]);
+    });
+
+    it('keeps a condition nobody replaced when the slicer on its column is removed', async () => {
+      const ctx = await open({ filterColumns: YEAR, hidden: [1, 2] });
+      ctx.slicers.remove('Year');
+      expect(hidden(ctx)).toEqual([1, 2]);
+      expect(await filterColumns(ctx)).toBe(YEAR);
+    });
+  });
+
+  it("leaves no filter behind when a table's slicer is removed", async () => {
+    const ctx = await open({
+      filterColumns: '<filterColumn colId="1"><filters><filter val="2024"/></filters></filterColumn>',
+      hidden: [3, 4],
+    });
+    ctx.slicers.remove('Year');
+    expect(ctx.grid.hiddenRows.get('Data')!.size).toBe(0);
+    expect((await (await save(ctx)).pkg.text('xl/tables/table1.xml')) ?? '').not.toContain('filterColumn');
+  });
+
+  it("filters the table's own sheet from a slicer on another one", async () => {
+    const ctx = await open({ slicersOn: { Pivot: ['xl/slicers/slicer1.xml', 'xl/slicers/slicer2.xml'] } });
+    const year = ctx.slicers.entries().find(e => e.name === 'Year')!;
+    expect(year.sheet).toBe('Pivot');
+    expect(ctx.slicers.labels(year)).toEqual(['2024', '2025']);
+    ctx.slicers.click('Year', '2025', false);
+    expect([...ctx.grid.hiddenRows.get('Data')!].sort()).toEqual([1, 2]);
+    expect(ctx.grid.hiddenRows.has('Pivot')).toBe(false);
   });
 
   it('reads back a filter a table already has', async () => {
@@ -342,6 +448,29 @@ describe('pivots and slicers, opened and saved', () => {
     await expectConsistent(after.pkg);
     expect(after.pkg.has('xl/pivotTables/pivotTable2.xml')).toBe(false);
     expect(((await after.pkg.text('xl/workbook.xml')) ?? '').match(/<pivotCache /g)).toHaveLength(1);
+  });
+
+  it('leaves a new pivot without fields out of the file, says so, and writes it once it has some', async () => {
+    const ctx = await open();
+    const made = ctx.pivots.create(
+      { sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } },
+      { sheet: 'Pivot', row: 10, column: 0 },
+    );
+    if ('error' in made) throw new Error(made.error);
+    // Nor can a slicer be put on it yet.
+    expect(ctx.slicers.targets().map(t => t.label)).toEqual(['Pivot: Sales', 'Table: SalesTable']);
+    const first = await save(ctx);
+    await expectConsistent(first.pkg);
+    expect(first.pkg.paths().filter(p => /pivotTable2|pivotCacheDefinition2/.test(p))).toEqual([]);
+    expect(((await first.pkg.text('xl/workbook.xml')) ?? '').match(/<pivotCache /g)).toHaveLength(1);
+    expect(first.report.dropped).toEqual([{ feature: 'New pivot tables with no fields chosen', where: 'Pivot', count: 1 }]);
+
+    ctx.pivots.apply(made.entry.id, { ...made.entry.config, rows: ['Year'], values: [{ field: 'Qty', aggregate: 'sum' }] });
+    const second = await save(ctx);
+    await expectConsistent(second.pkg);
+    expect(second.pkg.has('xl/pivotTables/pivotTable2.xml')).toBe(true);
+    expect(second.report.dropped).toEqual([]);
+    expect(ctx.slicers.targets().map(t => t.label)).toContain(`Pivot: ${made.entry.name}`);
   });
 
   it('refuses a source without proper headers', async () => {

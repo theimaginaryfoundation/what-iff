@@ -61,6 +61,15 @@ type Handler struct {
 	// bot's avatar. Nil disables avatar sync (the name is still synced).
 	Files  storage.FileStore
 	Logger *zap.Logger
+	// Changed is told when a bot was added, changed or removed, so the gateway reconciles now
+	// instead of at its next interval. Nil does nothing.
+	Changed func()
+}
+
+func (h *Handler) changed() {
+	if h.Changed != nil {
+		h.Changed()
+	}
 }
 
 // Register mounts the routes on r (already prefixed with /discord).
@@ -147,6 +156,7 @@ func (h *Handler) createBot(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err, "Failed to save the Discord bot")
 		return
 	}
+	h.changed()
 	h.Logger.Info("discord bot added", zap.String("bot_id", bot.ID.String()), zap.String("user_id", userID.String()))
 	handlerutils.RespondWithJSON(w, h.Logger, http.StatusCreated, botResponse(*bot))
 }
@@ -204,7 +214,7 @@ func (h *Handler) updateBot(w http.ResponseWriter, r *http.Request) {
 		clear := ""
 		patch.BotUsername, patch.MessageContent = &id.Username, &id.MessageContent
 		patch.LastError = &clear
-		if h.botStatus(r.Context(), userID, botID) != models.DiscordBotDisabled {
+		if creds.Status != models.DiscordBotDisabled {
 			// A working token clears invalid_token; a bot the owner paused stays paused until
 			// they resume it (enabled: true below).
 			active := models.DiscordBotActive
@@ -226,6 +236,7 @@ func (h *Handler) updateBot(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err, "Failed to update the Discord bot")
 		return
 	}
+	h.changed()
 	handlerutils.RespondWithJSON(w, h.Logger, http.StatusOK, botResponse(*bot))
 }
 
@@ -247,6 +258,7 @@ func (h *Handler) deleteBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.forgetToken(token)
+	h.changed()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -860,6 +872,9 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That thread holds a bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
+	case errors.Is(err, datastore.ErrDiscordBindingPaused):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That channel is paused or needs attention, so nothing is posted there. Turn it back on first.", nil)
 	case errors.Is(err, datastore.ErrDiscordBindingNeedsGuild):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet,
 			"A channel connection needs its server.", nil)
@@ -908,18 +923,4 @@ func cleanIDs(ids []string) []string {
 		out = append(out, id)
 	}
 	return out
-}
-
-// botStatus is the stored status of one of the user's bots, or "" when it cannot be read.
-func (h *Handler) botStatus(ctx context.Context, userID, botID uuid.UUID) models.DiscordBotStatus {
-	bots, err := h.Store.ListDiscordBots(ctx, userID)
-	if err != nil {
-		return ""
-	}
-	for _, b := range bots {
-		if b.ID == botID {
-			return b.Status
-		}
-	}
-	return ""
 }

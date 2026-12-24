@@ -21,6 +21,14 @@ describe('html-clipboard.helpers', () => {
     expect(container.innerHTML).toBe('<ul><li>First</li><li>Second</li></ul>');
   });
 
+  it("keeps an image's description, but not the stand-in for one without", () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<p>Here: <img src="/a.png" alt="A red fox"></p><img src="/b.png" alt="Message image"><img src="/c.png">';
+    sanitizeClipboardContainer(container);
+
+    expect(container.innerHTML).toBe('<p>Here: A red fox</p>');
+  });
+
   it('converts task-list checkbox inputs to text markers', () => {
     const container = document.createElement('div');
     container.innerHTML = '<ul><li><input type="checkbox" checked> Done</li><li><input type="checkbox"> Todo</li></ul>';

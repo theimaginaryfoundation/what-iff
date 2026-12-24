@@ -3,6 +3,7 @@ package accountdeletion
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -260,7 +261,33 @@ func TestClaimIsExclusive(t *testing.T) {
 	require.ErrorIs(t, ds.ExtendAccountDeletionClaim(ctx, first.ID, "pod-a", later.Add(4*claimLease)), datastore.ErrAccountDeletionClaimLost)
 	require.ErrorIs(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-a", "boom", later.Add(4*claimLease)), datastore.ErrAccountDeletionClaimLost,
 		"a lost claim records nothing and says so")
-	require.NoError(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-b", "boom", later.Add(4*claimLease)))
+	// The stored reason is cut to length without leaving half a character, which Postgres refuses.
+	require.NoError(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-b", "b"+strings.Repeat("é", 600), later.Add(4*claimLease)))
+	require.Equal(t, "b"+strings.Repeat("é", 499), client.AccountDeletion.GetX(ctx, first.ID).LastError)
+}
+
+// Postgres refuses text that is not valid UTF-8, and SQLite does not, so this checks what is stored:
+// a long reason must not end in half a character.
+func TestFailPurge_StoresALongReasonAsValidText(t *testing.T) {
+	ctx := context.Background()
+	client, ds := newPurgeTestDB(t)
+	id := seedAccount(t, client, "long-reason")
+	svc := NewService(ds, nil, zap.NewNop(), time.Minute)
+	svc.newCode = func() (string, error) { return "111111", nil }
+	_, err := svc.SendCode(ctx, id)
+	require.NoError(t, err)
+	_, err = svc.Confirm(ctx, id, "111111")
+	require.NoError(t, err)
+	later := time.Now().Add(time.Hour)
+	claimed, err := ds.ClaimDueAccountDeletion(ctx, later, "pod-a", later.Add(claimLease))
+	require.NoError(t, err)
+
+	reason := strings.Repeat("a", 999) + "é and more"
+	require.NoError(t, ds.FailAccountDeletionPurge(ctx, claimed.ID, "pod-a", reason, later.Add(claimLease)))
+
+	stored, err := client.AccountDeletion.Get(ctx, claimed.ID)
+	require.NoError(t, err)
+	require.Equal(t, strings.Repeat("a", 999), stored.LastError)
 }
 
 func TestPurgeRenewsTheClaimBeforeEachHook(t *testing.T) {

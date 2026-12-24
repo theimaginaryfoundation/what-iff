@@ -151,7 +151,7 @@ The tools the assistant can call are listed in one provider-neutral catalog, `in
 
 The accepted types (documents, spreadsheets, code, images, archives) are the `fileTypes` map in `internal/utils/fileutils.go`.
 
-Uploads are handled in `internal/handlers/handlerutils` (`ProcessUpload`, then `StoreChatAttachment` or the equivalent in the personality and gallery handlers):
+Uploads are handled in `internal/handlers/handlerutils` (`ProcessUpload`, then `StoreAttachment`):
 
 1. Detect the file type from the name and reject unsupported ones.
 2. Buffer the upload to a temp file (30 MB cap) and normalize images (a JPEG stays JPEG at quality 90, anything else becomes a compact PNG; at most 2048 px on the long side; ADR 0x047 §9).

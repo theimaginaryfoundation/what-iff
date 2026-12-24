@@ -186,18 +186,7 @@ func (s *Store) DeleteBuiltin(ctx context.Context, userID uuid.UUID, provider mo
 	if err != nil {
 		return fmt.Errorf("read provider key: %w", err)
 	}
-	// As with removing any connection, the default model can't go with it.
-	inUse, err := s.defaultModelOn(ctx, userID, row.ID)
-	if err != nil {
-		return err
-	}
-	if inUse {
-		return ErrDefaultModelInUse
-	}
-	if err := s.client.ProviderConnection.DeleteOneID(row.ID).Exec(ctx); err != nil {
-		return fmt.Errorf("delete provider key: %w", err)
-	}
-	return nil
+	return s.Delete(ctx, userID, row.ID)
 }
 
 // BuiltinKey returns the account's decrypted key for a built-in provider, or ""
@@ -267,7 +256,7 @@ func (s *Store) get(ctx context.Context, userID, id uuid.UUID) (*ent.ProviderCon
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read provider connection: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrRead, err)
 	}
 	return row, nil
 }
@@ -349,9 +338,23 @@ func (s *Store) Update(ctx context.Context, userID, id uuid.UUID, c Changes) (Co
 	return toConnection(row), nil
 }
 
-// Delete removes one of the account's connections.
+// Delete removes one of the account's connections and, with it, its models. It
+// is refused with ErrDefaultModelInUse while the account's default is one of
+// them.
 func (s *Store) Delete(ctx context.Context, userID, id uuid.UUID) error {
-	n, err := s.client.ProviderConnection.Delete().
+	tx, err := s.client.Tx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin deleting a provider connection: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	inUse, err := lockedDefaultIsOn(ctx, tx, userID, id)
+	if err != nil {
+		return err
+	}
+	if inUse {
+		return ErrDefaultModelInUse
+	}
+	n, err := tx.ProviderConnection.Delete().
 		Where(providerconnection.ID(id), providerconnection.UserID(userID)).
 		Exec(ctx)
 	if err != nil {
@@ -359,6 +362,9 @@ func (s *Store) Delete(ctx context.Context, userID, id uuid.UUID) error {
 	}
 	if n == 0 {
 		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit deleting a provider connection: %w", err)
 	}
 	return nil
 }

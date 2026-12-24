@@ -101,7 +101,7 @@ func (d *Datastore) HasActiveJobOfType(ctx context.Context, userID uuid.UUID, jo
 }
 
 // HasRecentJobOfType reports whether the user created a job of jobType at or after since that
-// hasn't failed. It backs the export cooldowns across API instances; a failed export doesn't
+// hasn't failed. It backs the account and files export cooldowns across API instances; a failed export doesn't
 // count, so the user can retry it right away.
 func (d *Datastore) HasRecentJobOfType(ctx context.Context, userID uuid.UUID, jobType string, since time.Time) (bool, error) {
 	return d.dbClient.Job.Query().

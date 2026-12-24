@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -126,6 +127,20 @@ func (d *Datastore) StoreAccountDeletionCode(ctx context.Context, userID uuid.UU
 			SetCodeAttempts(0).
 			Exec(ctx)
 	})
+}
+
+// DiscardAccountDeletionCode drops the request awaiting the code with this hash, for a code that
+// could not be emailed: nobody can enter it, and the owner may ask for another at once. A newer
+// code, or a scheduled deletion, is left alone.
+func (d *Datastore) DiscardAccountDeletionCode(ctx context.Context, userID uuid.UUID, codeHash string) error {
+	_, err := d.dbClient.AccountDeletion.Delete().
+		Where(
+			accountdeletion.UserID(userID),
+			accountdeletion.StatusEQ(accountdeletion.StatusAwaitingVerification),
+			accountdeletion.CodeHash(codeHash),
+		).
+		Exec(ctx)
+	return err
 }
 
 // TakeAccountDeletionCodeAttempt spends one of the request's code attempts before the code is
@@ -430,7 +445,8 @@ func (d *Datastore) FinishAccountDeletionPurge(ctx context.Context, id uuid.UUID
 func (d *Datastore) FailAccountDeletionPurge(ctx context.Context, id uuid.UUID, owner, reason string, retryAt time.Time) error {
 	retryAt = retryAt.UTC()
 	if len(reason) > 1000 {
-		reason = reason[:1000]
+		// Drop a character cut in half: Postgres refuses text that is not valid UTF-8.
+		reason = strings.ToValidUTF8(reason[:1000], "")
 	}
 	n, err := d.dbClient.AccountDeletion.Update().
 		Where(accountdeletion.ID(id), accountdeletion.ClaimedBy(owner)).

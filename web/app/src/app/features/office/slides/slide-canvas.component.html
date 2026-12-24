@@ -9,6 +9,7 @@
   (pointermove)="onPointerMove($event)"
   (pointerup)="onPointerUp($event)"
   (pointercancel)="onPointerUp($event)"
+  (click)="onTextLinkClick($event)"
 >
   <div
     class="slide__surface"
@@ -156,6 +157,8 @@
                       [attr.colspan]="cell.colSpan > 1 ? cell.colSpan : null"
                       [ngStyle]="cellStyle(cell)"
                       [attr.contenteditable]="editing ? 'true' : null"
+                      [attr.data-row]="r"
+                      [attr.data-col]="c"
                       [innerHTML]="textHtml(cell.text)"
                       (blur)="onTextBlur($event, el, { row: r, col: c })"
                       (keydown)="editing ? onTextKeydown($event) : null"

@@ -15,6 +15,7 @@ import { DocCustomRange, TOKEN } from './univer-doc-types';
 
 export const REVISIONS_NOTICE = 'Tracked changes are kept; they can be accepted or rejected in Word';
 export const CONTROLS_NOTICE = 'Content controls keep their settings; their pickers open in Word';
+export const FIELDS_NOTICE = 'Fields and tables of contents show their last result; they update in Word';
 export const BOUND_CONTROLS_NOTICE =
   "Content controls bound to the document's data refresh from it in Word, so edits to them here may not stick";
 

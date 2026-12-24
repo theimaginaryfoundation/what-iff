@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -27,8 +26,7 @@ import (
 
 func TestMCPLifecycleTools_LoadAndUnloadFlow(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 
 	agent, chatCtx, mcpServerID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
@@ -62,10 +60,41 @@ func TestMCPLifecycleTools_LoadAndUnloadFlow(t *testing.T) {
 	require.Empty(t, unloadRes.Remaining)
 }
 
+// A connector that answers is healthy even when it lists no tools, so an earlier failure's status
+// does not stay on it.
+func TestMCPDiscovery_AnEmptyToolListIsHealthy(t *testing.T) {
+	ctx := context.Background()
+	srv := mcptest.NewServer(t, mcptest.Options{})
+	t.Cleanup(func() { require.Empty(t, srv.Violations()) })
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
+	defer cleanup()
+
+	discover := func(status, reason string) *models.MCPServer {
+		require.NoError(t, agent.ds.UpdateMCPServerRuntimeState(ctx, chatCtx.userID, id, status, reason, 3, nil, nil))
+		servers, err := agent.ds.ListChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID)
+		require.NoError(t, err)
+		specs, _ := agent.discoverMCPFunctionToolSpecs(ctx, chatCtx.userID, servers, mcpclient.SessionState{})
+		require.Empty(t, specs)
+		servers, err = agent.ds.ListChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID)
+		require.NoError(t, err)
+		require.Len(t, servers, 1)
+		return servers[0]
+	}
+
+	got := discover(models.MCPServerStatusRefreshError, "server returned 503")
+	require.Equal(t, models.MCPServerStatusActive, got.Status)
+	require.Empty(t, got.StatusReason)
+	require.Zero(t, got.ToolCount)
+	require.NotNil(t, got.LastHealthyAt)
+
+	got = discover(models.MCPServerStatusNeedsMoreAccess, "sign in again")
+	require.Equal(t, models.MCPServerStatusNeedsMoreAccess, got.Status, "more access is still needed until a sign-in")
+	require.Equal(t, "sign in again", got.StatusReason)
+}
+
 func TestMCPLifecycleTools_UnloadAllWithoutServerID(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 
 	agent, chatCtx, mcpServerID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
@@ -86,8 +115,7 @@ func TestMCPLifecycleTools_UnloadAllWithoutServerID(t *testing.T) {
 
 func TestLoadMCPToolsTool_ServerNotConnected(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 
 	agent, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
@@ -134,8 +162,7 @@ func mcpToolNames(specs []agenttools.FunctionToolSpec) []string {
 // so it must also show up in list, be loadable, and be callable.
 func TestMCPLifecycleTools_SkillOnlyConnectorListLoadCall(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 
 	agent, chatCtx, threadServerID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
@@ -180,8 +207,7 @@ func TestMCPLifecycleTools_SkillOnlyConnectorListLoadCall(t *testing.T) {
 // skill brings the still-loaded tools back.
 func TestMCPLifecycleTools_SkillConnectorOutOfScopeAfterModeSwitch(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 
 	agent, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
@@ -227,8 +253,7 @@ func TestMCPLifecycleTools_SkillConnectorOutOfScopeAfterModeSwitch(t *testing.T)
 // brought the connector is no longer active.
 func TestDispatchMCPToolUse_CacheMissRefusalReasonFollowsResolvedScope(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 
 	agent, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
@@ -259,8 +284,7 @@ func TestDispatchMCPToolUse_CacheMissRefusalReasonFollowsResolvedScope(t *testin
 // A failure to resolve the in-scope connectors is reported, not treated as "no connectors".
 func TestDispatchMCPToolUse_ScopeResolveFailureIsReported(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 
 	agent, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	cleanup() // closes the database, so reading the thread's connectors fails
@@ -368,6 +392,8 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 			oauth_authenticated_at datetime,
 			oauth_last_refresh_at datetime,
 			oauth_refresh_fail_count integer NOT NULL DEFAULT 0,
+			oauth_refresh_retries integer NOT NULL DEFAULT 0,
+			oauth_refresh_retry_at datetime NULL,
 			status text NOT NULL DEFAULT 'active',
 			status_reason text NOT NULL DEFAULT '',
 			last_checked_at datetime,
@@ -469,42 +495,18 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 	}
 }
 
-func newTestMCPRPCServer() *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer r.Body.Close()
-		var req map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		method, _ := req["method"].(string)
-		switch method {
-		case "initialize", "notifications/initialized":
-			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{}})
-		case "tools/list":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req["id"],
-				"result": map[string]any{
-					"tools": []map[string]any{
-						{
-							"name":        "search",
-							"description": "Search issues",
-							"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
-						},
-						{
-							"name":        "get",
-							"description": "Get issue",
-							"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
-						},
-					},
-				},
-			})
-		case "tools/call":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req["id"],
-				"result":  map[string]any{"content": []map[string]any{{"type": "text", "text": "called"}}},
-			})
-		default:
-			w.WriteHeader(http.StatusBadRequest)
+// newTestMCPServer is a connector with two tools, search and get. It fails the test when the client
+// breaks the protocol with it.
+func newTestMCPServer(t *testing.T, tools ...mcptest.Tool) *mcptest.Server {
+	t.Helper()
+	if len(tools) == 0 {
+		called := func(*mcptest.Call) mcptest.Result { return mcptest.Text("called") }
+		tools = []mcptest.Tool{
+			{Name: "search", Description: "Search issues", Run: called},
+			{Name: "get", Description: "Get issue", Run: called},
 		}
-	}))
+	}
+	srv := mcptest.NewServer(t, mcptest.Options{}, tools...)
+	t.Cleanup(func() { require.Empty(t, srv.Violations()) })
+	return srv
 }

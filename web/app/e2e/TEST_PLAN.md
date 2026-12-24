@@ -16,14 +16,14 @@ what it covers and why it's a separate suite.
 
 ## Covered
 
-| Flow                                                                            | Spec                       | Notes                                                                               |
-| ------------------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------- |
-| Register with an arbitrary email (no dev-domain restriction)                    | `auth.spec.ts`             | Direct UI regression test for the removal of the hardcoded signup-domain gate |
-| Login — valid credentials                                                       | `auth.spec.ts`             |                                                                                     |
-| Login — invalid credentials                                                     | `auth.spec.ts`             | Asserts the error banner and that the user stays on `/auth/login`                   |
-| Create a personality manually → start a new chat → send a message → get a reply | `personality-chat.spec.ts` | Uses manual creation, not the AI wizard (see Constraints below)                     |
-| Returning user: resume an existing conversation found via the command palette, and carry it on | `journeys/resume-conversation.spec.ts` | Arrives by search, not by URL — a thread swap inside a live workspace rather than a cold route resolve. Mobile parked on #70 |
-| Returning user: stage a skill onto a message from the chat composer | `journeys/skill-in-conversation.spec.ts` | Starts from an account that already has a personality, a skill and a thread |
+| Flow                                                                                           | Spec                                     | Notes                                                                                                                        |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Register with an arbitrary email (no dev-domain restriction)                                   | `auth.spec.ts`                           | Direct UI regression test for the removal of the hardcoded signup-domain gate                                                |
+| Login — valid credentials                                                                      | `auth.spec.ts`                           |                                                                                                                              |
+| Login — invalid credentials                                                                    | `auth.spec.ts`                           | Asserts the error banner and that the user stays on `/auth/login`                                                            |
+| Create a personality manually → start a new chat → send a message → get a reply                | `personality-chat.spec.ts`               | Uses manual creation, not the AI wizard (see Constraints below)                                                              |
+| Returning user: resume an existing conversation found via the command palette, and carry it on | `journeys/resume-conversation.spec.ts`   | Arrives by search, not by URL — a thread swap inside a live workspace rather than a cold route resolve. Mobile parked on #70 |
+| Returning user: stage a skill onto a message from the chat composer                            | `journeys/skill-in-conversation.spec.ts` | Starts from an account that already has a personality, a skill and a thread                                                  |
 
 ## Constraints that shape what's testable hermetically
 
@@ -32,8 +32,7 @@ what it covers and why it's a separate suite.
   (`internal/agent/generate_personality.go`, and the same gate covers
   personality expression generation and the image-generation skill). Any
   test that exercises these needs a separate, explicitly-gated suite (real
-  `OPENAI_API_KEY`, opt-in like the backend's `integration` CI job) — not
-  part of the hermetic mock/local suite these specs target.
+  `OPENAI_API_KEY`, opt-in) — not part of the hermetic mock/local suite these specs target.
 - The backend must already be running (`make dev-up` or `make run-mock` /
   `make run-local`) — Playwright's `webServer` config only manages the
   Angular dev server.
@@ -118,22 +117,11 @@ password), `New Password`, `Confirm New Password`, `Update Password`.
 - [x] Change password with a correct current password, verify the new
       password logs in successfully on next login (and the old one doesn't)
       — `profile.spec.ts`
-- [x] Change password with an incorrect current password — **found a real
-      bug**: the backend correctly returns 401 ("Current password is incorrect",
-      `internal/handlers/user/user.go`), but the frontend's global
-      `auth.interceptor.ts` treats _any_ 401 (other than on `/user/login`,
-      `/user/register`, `/user/refresh`) as session expiry. It calls
-      `authService.refreshToken()`, retries the original request, and when
-      that retry also 401s (refreshing the token doesn't fix a wrong
-      password) the shared `catchError` calls `authService.logout()`. Net
-      effect: entering the wrong current password force-logs the user out
-      instead of showing an inline error. Test written as `test.fixme` in
-      `profile.spec.ts` documenting the current (wrong) behavior — flip it
-      once the wrong-current-password force-logout bug is fixed (either
-      exclude password-change-style 401s
-      from the interceptor, or have `/user/password` respond with a status
-      the interceptor doesn't treat as session-expiry, e.g. 400/403 —
-      either fix works, pick whichever the team prefers).
+- [x] Change password with an incorrect current password: the form shows
+      "Current password is incorrect" and the session survives. The API
+      answers 401, the status it also uses for an expired session, so
+      `auth.interceptor.ts` refreshes and retries once before the form gets
+      the error — `profile.spec.ts`
 
 ### 4. Billing
 

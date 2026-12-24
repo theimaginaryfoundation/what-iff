@@ -157,7 +157,7 @@ export class SheetsEditorComponent extends UniverEditorBase<UniverWorkbook, Work
 
   /** A comment change: part of the edit while editing; saved straight away while viewing. */
   private commentsChanged(): void {
-    this.setDirty(true);
+    this.contentChanged();
     if (this.readOnly()) this.autosave.request();
   }
 
@@ -171,7 +171,7 @@ export class SheetsEditorComponent extends UniverEditorBase<UniverWorkbook, Work
   }
 
   markObjectsChanged(): void {
-    this.setDirty(true);
+    this.contentChanged();
   }
   private chartStart: { specs: ChartSpec[]; baseline: Record<string, UniverDrawingsForSheet>; theme: ExcelThemeColors } | null = null;
 
@@ -284,7 +284,7 @@ export class SheetsEditorComponent extends UniverEditorBase<UniverWorkbook, Work
     if (!readOnly && this.chartStart) {
       const { specs, baseline, theme } = this.chartStart;
       const session = new ChartSession(specs, baseline, grid, new FacadeSheetDrawings(workbook as never, repaint), theme, () =>
-        this.setDirty(true),
+        this.markObjectsChanged(),
       );
       session.start();
       this.charts.set(session);

@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -16,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"go.uber.org/zap"
 )
 
 type runSubagentToolArgs struct {
@@ -72,6 +74,9 @@ type subagentCallResult struct {
 	Calls []provider.CallUsage
 }
 
+// errSubagentNoAnswer is a sub-agent whose model finished without writing any text.
+var errSubagentNoAnswer = errors.New("the sub-agent's model returned no answer")
+
 // subagentCalls is a sub-agent's per-call usage: the adapter's when it reports it, else the
 // final response's tokens as one call.
 func subagentCalls(adapter provider.AgentAdapter, final *provider.GenerateResponse) []provider.CallUsage {
@@ -84,6 +89,21 @@ func subagentCalls(adapter provider.AgentAdapter, final *provider.GenerateRespon
 		return nil
 	}
 	return []provider.CallUsage{{InputTokens: final.InputTokens, OutputTokens: final.OutputTokens}}
+}
+
+// finishedSubagent is the result of a sub-agent whose loop ended with final. A final reply with no
+// text is errSubagentNoAnswer: passed on as a success it would read as an answer that says nothing.
+// The result comes with that error too, because the calls were made and are metered.
+func finishedSubagent(adapter provider.AgentAdapter, final *provider.GenerateResponse) (*subagentCallResult, error) {
+	result := &subagentCallResult{Calls: subagentCalls(adapter, final)}
+	if final != nil {
+		result.Output = strings.TrimSpace(final.Text)
+		result.InputTokens = final.InputTokens
+	}
+	if result.Output == "" {
+		return result, errSubagentNoAnswer
+	}
+	return result, nil
 }
 
 func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args []byte) (string, error) {
@@ -122,7 +142,7 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 			if err != nil {
 				return marshalSubagentToolResult(runSubagentToolResult{
 					Success: false,
-					Error:   err.Error(),
+					Error:   modelReferenceMessage(a.logger, err),
 				})
 			}
 			overrideModel = m
@@ -131,7 +151,7 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 			if err != nil {
 				return marshalSubagentToolResult(runSubagentToolResult{
 					Success: false,
-					Error:   fmt.Sprintf("model %q not found by UUID or name: %v", modelInput, err),
+					Error:   modelReferenceMessage(a.logger, err),
 				})
 			}
 			overrideModel = m
@@ -174,20 +194,19 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	scratchpad = subagentScratchpad(chatCtx.chat, scratchpad)
 
 	// Enrich message with any requested ritual content and collect ritual IDs for MCP loading.
-	ritualUUIDs := parseSkillIDs(toolArgs.RitualIDs)
-	if len(ritualUUIDs) > 0 {
-		rituals, fetchErr := a.ds.GetRitualsByIDs(ctx, chatCtx.chat.UserID, ritualUUIDs)
-		if fetchErr != nil {
-			rituals = nil
-		}
-		rituals = subagentInvocableSkills(chatCtx, rituals)
-		ritualUUIDs = ritualUUIDs[:0]
-		for _, r := range rituals {
-			ritualUUIDs = append(ritualUUIDs, r.ID)
-		}
-		if len(rituals) > 0 {
-			message += FormatRituals(rituals)
-		}
+	rituals, err := a.subagentSkills(ctx, chatCtx, toolArgs.RitualIDs)
+	if err != nil {
+		return marshalSubagentToolResult(runSubagentToolResult{
+			Success: false,
+			Error:   err.Error(),
+		})
+	}
+	var ritualUUIDs []uuid.UUID
+	for _, r := range rituals {
+		ritualUUIDs = append(ritualUUIDs, r.ID)
+	}
+	if len(rituals) > 0 {
+		message += FormatRituals(rituals)
 	}
 
 	subModelTier := ""
@@ -209,9 +228,15 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	}
 	qd := a.meter.Check(ctx, chatCtx.chat.UserID, subModelTier, models.ActionTypeJobRun)
 	if !qd.Allowed {
+		reason := "active subscription or quota required for subagent"
+		if qd.Err != nil {
+			// The meter could not decide, which says nothing about the account's plan.
+			a.logger.Error("run_subagent: quota check failed", zap.String("user_id", chatCtx.chat.UserID.String()), zap.Error(qd.Err))
+			reason = "the account's quota could not be checked; try again"
+		}
 		return marshalSubagentToolResult(runSubagentToolResult{
 			Success: false,
-			Error:   "active subscription or quota required for subagent",
+			Error:   reason,
 		})
 	}
 
@@ -387,26 +412,21 @@ func errSubagentToolsUnsupported(provider models.ModelProvider, modelName string
 // subagentToolContext is the context a sub-agent's tool loop runs under. Its chat is a fresh
 // conversation, but it carries the PARENT chat's sandbox, so every tool the sub-agent can
 // invoke is gated exactly as it would be in the chat that started it.
+//
+// mcpServers are the skills' connectors. A sub-agent has no load_tools, so dispatch runs any of their
+// tools it was offered (chatContext.subagent). It has no prompt job either, so it is unattended
+// whatever turn started it (chatContext.attended), and a connector's unattended_writes setting limits
+// it.
 func subagentToolContext(userID uuid.UUID, modelName string, sandboxed bool, mcpServers []*models.MCPServer, offered map[string]struct{}) *chatContext {
 	c := &chatContext{
 		userID:     userID,
 		chat:       &models.Chat{ID: uuid.New(), UserID: userID, ContextScope: sandboxScope(sandboxed)},
 		mcpServers: mcpServers,
 		model:      modelName,
+		subagent:   true,
 	}
 	c.setOfferedTools(offered)
 	return c
-}
-
-// openAIFunctionToolNames lists the function-tool names in an OpenAI tool list.
-func openAIFunctionToolNames(toolParams []responses.ToolUnionParam) map[string]struct{} {
-	out := make(map[string]struct{}, len(toolParams))
-	for _, t := range toolParams {
-		if t.OfFunction != nil {
-			out[t.OfFunction.Name] = struct{}{}
-		}
-	}
-	return out
 }
 
 // sandboxed is the parent chat's sandbox: the sub-agent's tool loop inherits it.
@@ -439,29 +459,21 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 	if anthropicConnection || models.UsesAnthropicMessagesAPI(modelProvider, modelName) {
 		// z.ai GLM shares the Messages API but uses a different client, as does a
 		// provider connection.
-		claudeProvider := a.ClaudeProvider
+		claudeProvider, _, err := a.claudeProviderForModel(&chatContext{model: modelName, modelProvider: modelProvider, connection: conn})
+		if err != nil {
+			return nil, err
+		}
 		sv := models.SafetyViolationProviderAnthropic
 		if anthropicConnection {
-			claudeProvider = a.connectionClaudeProvider(conn)
 			_, sv = connectionLabels(conn.Preset)
-		} else if models.IsZAIModel(modelProvider, modelName) {
-			claudeProvider = a.ZAIProvider
 		}
-		if claudeProvider == nil {
-			if !models.IsZAIModel(modelProvider, modelName) {
-				return nil, fmt.Errorf("Claude model %q requested but ANTHROPIC_API_KEY is not configured", modelName)
-			}
-			return nil, fmt.Errorf("z.ai model %q requested but ZAI_API_KEY is not configured", modelName)
-		}
+		zai := models.IsZAIModel(modelProvider, modelName)
 		claudeParams := modelContext.BuildClaudeParams(modelName)
-		// replayThinking matters only for the MCP branch below, the one path with tool rounds: the
-		// plain path is a single Messages call with no tools, so there is no assistant turn to
-		// replay thinking into.
 		replayThinking := false
-		if models.IsZAIModel(modelProvider, modelName) {
-			if effort != "" {
-				provider.ApplyZAIReasoningEffort(&claudeParams, provider.ZAIReasoningEffortFor(effort))
-			}
+		if zai {
+			// GLM reasons whether or not an effort was selected, so its reasoning is always bounded,
+			// as on a chat turn (generateAssistantForMessageClaude).
+			provider.ApplyZAIReasoningEffort(&claudeParams, provider.ZAIReasoningEffortFor(effort))
 		} else {
 			replayThinking = provider.ApplyClaudeReasoning(&claudeParams, effort)
 		}
@@ -469,67 +481,43 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 		if len(mcpSpecs) > 0 && !caps.ToolSupport {
 			return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
 		}
-		if len(mcpSpecs) > 0 {
-			adapter := provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(mcpSpecs), false, nil, nil)
-			adapter.SetReplayThinking(replayThinking)
-			toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
-			resp, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)
-			if err != nil {
-				return &subagentCallResult{Calls: subagentCalls(adapter, nil)}, provider.WrapSafetyViolationError(sv, fmt.Errorf("Claude subagent MCP call failed: %w", err))
-			}
-			if resp != nil {
-				return &subagentCallResult{
-					Output:      strings.TrimSpace(resp.Text),
-					InputTokens: resp.InputTokens,
-					Calls:       subagentCalls(adapter, resp),
-				}, nil
-			}
+		// With no tools the loop is one call; it still goes through the adapter, which retries a z.ai
+		// reply cut off before any text and reports both calls.
+		adapter := provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(mcpSpecs), false, nil)
+		adapter.SetReplayThinking(replayThinking)
+		toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
+		toolCtx.modelVisionSupport = caps.VisionSupport
+		if zai {
+			adapter.SetTruncationFallback(a.zaiTruncationFallback(toolCtx, toolCtx.chat.ID))
 		}
-		msg, err := claudeProvider.Call(ctx, claudeParams)
+		resp, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)
 		if err != nil {
-			return nil, provider.WrapSafetyViolationError(sv, fmt.Errorf("Claude subagent call failed: %w", err))
+			return &subagentCallResult{Calls: subagentCalls(adapter, nil)}, provider.WrapSafetyViolationError(sv, fmt.Errorf("Claude subagent call failed: %w", err))
 		}
-		// ToGenerateResponse folds cached prefix tokens into InputTokens.
-		resp := claudeProvider.ToGenerateResponse(msg)
-		return &subagentCallResult{
-			Output:      strings.TrimSpace(resp.Text),
-			InputTokens: resp.InputTokens,
-			Calls:       subagentCalls(nil, resp),
-		}, nil
+		return finishedSubagent(adapter, resp)
 	}
 
-	mcpTools := a.getSubagentMCPTools(ctx, userID, ritualIDs, modelName)
-	if len(mcpTools) > 0 && !caps.ToolSupport {
-		return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpTools))
+	mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, ritualIDs)
+	if len(mcpSpecs) > 0 && !caps.ToolSupport {
+		return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
 	}
 	params := modelContext.BuildOpenAIResponseParams(provider.OpenAIResponseParamsOptions{
 		Model:             modelName,
 		SafetyUserID:      userID.String(),
 		MaxOutputTokens:   provider.DefaultMaxContentLength,
 		ParallelToolCalls: false,
-		Tools:             mcpTools,
+		Tools:             agenttools.OpenAIFunctionTools(mcpSpecs),
 		Instructions:      "",
 	})
 	provider.ApplyOpenAIReasoning(&params, effort)
 	adapter := provider.NewOpenAIAdapter(a.OpenAIProvider, params)
-	toolCtx := subagentToolContext(userID, modelName, sandboxed, nil, openAIFunctionToolNames(mcpTools))
-	if len(ritualIDs) > 0 {
-		if servers, err := a.ds.ListRitualMCPServers(ctx, userID, ritualIDs); err == nil {
-			toolCtx.mcpServers = servers
-		}
-	}
+	toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
+	toolCtx.modelVisionSupport = caps.VisionSupport
 	final, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)
 	if err != nil {
 		return &subagentCallResult{Calls: subagentCalls(adapter, nil)}, provider.WrapSafetyViolationError(models.SafetyViolationProviderOpenAI, fmt.Errorf("OpenAI subagent call failed: %w", err))
 	}
-	if final == nil {
-		return nil, fmt.Errorf("OpenAI subagent call returned no final response")
-	}
-	return &subagentCallResult{
-		Output:      strings.TrimSpace(final.Text),
-		InputTokens: final.InputTokens,
-		Calls:       subagentCalls(adapter, final),
-	}, nil
+	return finishedSubagent(adapter, final)
 }
 
 // callSubagentChatCompletions runs a subagent turn on an OpenAI-compatible Chat
@@ -596,30 +584,12 @@ func (a *Agent) runSubagentChatCompletions(ctx context.Context, userID uuid.UUID
 	toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
 	toolCtx.chat.ToolsEnabled = caps.ToolSupport
 	toolCtx.modelProvider = caps.Provider
+	toolCtx.modelVisionSupport = caps.VisionSupport
 	final, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)
 	if err != nil {
 		return &subagentCallResult{Calls: subagentCalls(adapter, nil)}, provider.WrapSafetyViolationError(sv, fmt.Errorf("%s subagent call failed: %w", providerName, err))
 	}
-	if final == nil {
-		return nil, fmt.Errorf("%s subagent call returned no final response", providerName)
-	}
-	return &subagentCallResult{
-		Output:      strings.TrimSpace(final.Text),
-		InputTokens: final.InputTokens,
-		Calls:       subagentCalls(adapter, final),
-	}, nil
-}
-
-// parseSkillIDs converts a slice of raw skill-ID strings (UUIDs) into []uuid.UUID,
-// silently dropping any entries that are blank or fail to parse.
-func parseSkillIDs(raw []string) []uuid.UUID {
-	out := make([]uuid.UUID, 0, len(raw))
-	for _, s := range raw {
-		if id, err := uuid.Parse(strings.TrimSpace(s)); err == nil {
-			out = append(out, id)
-		}
-	}
-	return out
+	return finishedSubagent(adapter, final)
 }
 
 func optionalUUIDString(id uuid.UUID) string {
@@ -649,6 +619,26 @@ func marshalSubagentToolResult(result any) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// subagentSkills are the skills a run_subagent call named (skillsByRef). One the model may not
+// start fails the call, naming it.
+func (a *Agent) subagentSkills(ctx context.Context, chatCtx *chatContext, refs []string) ([]*models.Ritual, error) {
+	named, err := a.skillsByRef(ctx, chatCtx.chat.UserID, chatCtx.skills, refs)
+	if err != nil {
+		return nil, err
+	}
+	usable := subagentInvocableSkills(chatCtx, named)
+	if len(usable) == len(named) {
+		return usable, nil
+	}
+	var refused []string
+	for _, r := range named {
+		if !slices.Contains(usable, r) {
+			refused = append(refused, strconv.Quote(skillSlug(r)))
+		}
+	}
+	return nil, fmt.Errorf("only the user can start these skills: %s; ask them to, or leave the skills out", strings.Join(refused, ", "))
 }
 
 // subagentInvocableSkills keeps the skills the model may hand to a sub-agent: those it could load

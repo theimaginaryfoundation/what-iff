@@ -13,7 +13,7 @@ Set `OTEL_METRICS_EXPORTER`:
 
 | Value | What happens |
 |---|---|
-| `otlp` | Pushes to `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC) every `OTEL_METRIC_EXPORT_INTERVAL` ms. The default when an endpoint is set. Deployed environments use this, through the ADOT collector, into Managed Prometheus. |
+| `otlp` | Pushes to `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC; `host:port`, or a URL, with `https://` for TLS) every `OTEL_METRIC_EXPORT_INTERVAL` ms. The default when an endpoint is set. Deployed environments use this, through the ADOT collector, into Managed Prometheus. |
 | `prometheus` | Serves `http://localhost:9464/metrics` (`OTEL_EXPORTER_PROMETHEUS_HOST`/`_PORT`). Handy for local work: `curl localhost:9464/metrics \| grep whatiff_`. |
 | `console` | Writes each export to stderr as JSON. |
 | `none` | The default with no endpoint. Instrumentation records to a no-op provider. |
@@ -134,7 +134,7 @@ labelling gap worth fixing.
 |---|---|---|---|
 | `whatiff.chat.turn.stage.duration` | histogram, s | slow | `stage`, `call_path` (user_chat, agent_job) |
 | `whatiff.chat.checkpoints` | counter | — | `reason` (turn_count, last_input_tokens, estimated_context_tokens) |
-| `whatiff.chat.checkpoints.skipped` | counter | — | `reason` (as above); due but not started because one was already running for the chat |
+| `whatiff.chat.checkpoints.skipped` | counter | — | `reason` (as above); due but not started because another was running for the chat or had finished since the turn loaded it |
 | `whatiff.chat.checkpoint.context_tokens` | histogram, {token} | tokens | |
 | `whatiff.chat.checkpoint.messages` | histogram | counts | |
 | `whatiff.chat.context_items.persist_failures` | counter | — | `operation` (create, update) |

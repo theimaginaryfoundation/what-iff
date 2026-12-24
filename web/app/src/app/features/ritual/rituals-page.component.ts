@@ -1,8 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, HostListener, inject, OnInit, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, HostListener, inject, OnInit, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { forkJoin } from 'rxjs';
-import { firstValueFrom } from 'rxjs';
+import { debounceTime, firstValueFrom, Subject } from 'rxjs';
 
 import { DEFAULT_THREAD_NAME } from '../../core/models/chat.model';
 import { Ritual, RitualSort } from '../../core/models/ritual.model';
@@ -16,6 +16,7 @@ import { DraftMessageService } from '../../core/services/draft-message.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ToolService } from '../../core/services/tool.service';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../core/utils/load-all-pages';
 import { filenameFromContentDisposition, saveBlobAsFile } from '../../core/utils/download.helpers';
 import { parseQueryParams, RitualViewFilters, serializeFilters } from './helpers/ritual-filter.helpers';
 import { toRitualRowVm } from './helpers/ritual-vm.helpers';
@@ -38,6 +39,8 @@ import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+/** How long typing in the search box pauses before the list loads. */
+const SEARCH_DEBOUNCE_MS = 250;
 
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
@@ -101,17 +104,16 @@ export class RitualsPageComponent implements OnInit {
   readonly personaPickerOpen = signal(false);
   readonly pendingCallRitual = signal<{ id: string; name: string } | null>(null);
   private readonly ritualForm = viewChild(RitualFormComponent);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly searchTyped = new Subject<string>();
 
   readonly personalityNameById = computed(() => new Map(this.personalities().map(personality => [personality.id, personality.label])));
   private readonly personalityById = computed(() => new Map(this.personalityRecords().map(personality => [personality.id, personality])));
   readonly visibleRows = computed(() => this.view.rituals().map(ritual => toRitualRowVm(ritual, this.personalityNameById())));
 
   ngOnInit(): void {
-    forkJoin({
-      personalities: this.personalityService.listPersonalities(1, 200),
-    }).subscribe({
-      next: result => {
-        const list = result.personalities.results ?? [];
+    this.personalityService.listAllPersonalities().subscribe({
+      next: list => {
         this.personalityRecords.set(list);
         this.personalities.set(list.map(personality => ({ id: personality.id, label: personality.name })));
       },
@@ -121,8 +123,8 @@ export class RitualsPageComponent implements OnInit {
       },
     });
 
-    this.mcpServerService.listMCPServers(1, 200).subscribe({
-      next: result => this.mcpServers.set((result.results ?? []).map(server => ({ id: server.id, label: server.name }))),
+    loadAllPages((page, limit) => this.mcpServerService.listMCPServers(page, limit)).subscribe({
+      next: list => this.mcpServers.set(list.map(server => ({ id: server.id, label: server.name }))),
       error: () => this.mcpServers.set([]),
     });
 
@@ -131,8 +133,19 @@ export class RitualsPageComponent implements OnInit {
       error: () => this.tools.set([]),
     });
 
+    this.searchTyped
+      .pipe(debounceTime(SEARCH_DEBOUNCE_MS), takeUntilDestroyed(this.destroyRef))
+      .subscribe(query => this.onFilterChanged({ query }));
+
+    let urlFilters: string | null = null;
     this.route.queryParams.subscribe(params => {
-      this.view.applyFilters(parseQueryParams(params));
+      const filters = parseQueryParams(params);
+      const key = filterKey(filters);
+      // A filter picked on the page has loaded already by the time it comes back through the URL,
+      // and a change to another parameter is no reason to load again.
+      const alreadyLoaded = urlFilters !== null && (key === urlFilters || key === filterKey(this.filters()));
+      urlFilters = key;
+      if (!alreadyLoaded) this.view.applyFilters(filters);
       if (String(params['create'] ?? '') === '1' && !this.editorOpen()) {
         this.onOpen('new');
         void this.router.navigate([], { queryParams: { create: null }, queryParamsHandling: 'merge', replaceUrl: true });
@@ -177,9 +190,7 @@ export class RitualsPageComponent implements OnInit {
         this.editorError.set(null);
         this.editorOpen.set(true);
       },
-      error: () => {
-        this.editorError.set('Failed to load skill.');
-      },
+      error: error => this.alertFailure('Could not open the skill', error),
     });
   }
 
@@ -225,7 +236,7 @@ export class RitualsPageComponent implements OnInit {
         },
         error: error => {
           this.editorSaving.set(false);
-          this.editorError.set(error instanceof Error ? error.message : 'Failed to create skill');
+          this.editorError.set(apiErrorMessage(error, 'Failed to create skill'));
         },
       });
       return;
@@ -246,7 +257,7 @@ export class RitualsPageComponent implements OnInit {
       },
       error: error => {
         this.editorSaving.set(false);
-        this.editorError.set(error instanceof Error ? error.message : 'Failed to save skill');
+        this.editorError.set(apiErrorMessage(error, 'Failed to save skill'));
       },
     });
   }
@@ -327,11 +338,12 @@ export class RitualsPageComponent implements OnInit {
 
     this.view.deleteOne(ritualId).subscribe({
       next: () => this.view.load(this.currentPage()),
+      error: error => this.alertFailure('Could not delete the skill', error),
     });
   }
 
   onSearch(query: string): void {
-    this.onFilterChanged({ query });
+    this.searchTyped.next(query);
   }
 
   onSortChanged(value: string): void {
@@ -411,8 +423,12 @@ export class RitualsPageComponent implements OnInit {
       this.chatService.setLastChatId(chat.id);
       await this.router.navigate(['/chat', chat.id]);
     } catch (error) {
-      this.editorError.set(error instanceof Error ? error.message : 'Failed to start chat with skill');
+      this.alertFailure('Could not start a thread with this skill', error);
     }
+  }
+
+  private alertFailure(title: string, error: unknown): void {
+    void this.confirmation.alert({ title, message: apiErrorMessage(error, 'Something went wrong. Please try again.'), type: 'danger' });
   }
 
   private normalizePersonalityId(id: string | null | undefined): string | null {
@@ -420,4 +436,9 @@ export class RitualsPageComponent implements OnInit {
     if (!value || value === NIL_UUID) return null;
     return value;
   }
+}
+
+/** Filters as the URL spells them, for comparing two sets. */
+function filterKey(filters: RitualViewFilters): string {
+  return JSON.stringify(serializeFilters(filters));
 }

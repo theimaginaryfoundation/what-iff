@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
@@ -592,8 +594,9 @@ func (d *Datastore) LastInboundSlackLink(ctx context.Context, bindingID uuid.UUI
 
 // SlackThreadContinues reports whether a message in a Slack thread continues a conversation
 // with the persona there, so it is answered without a mention: the persona posted in that
-// thread (a sent reply), and answered the same author there. (Slack has no reply to one message
-// inside a thread, so this stands in for Buzz's direct-reply rule.) Both are needed: a batched
+// thread, and answered the same author there. (Slack has no reply to one message inside a
+// thread, so this stands in for Buzz's direct-reply rule.) A reply still being posted counts from
+// its first part on: people answer that one while the rest goes out. Both are needed: a batched
 // turn answers several askers in one thread only, so an asker whose own thread got no reply
 // has not started a conversation there.
 func (d *Datastore) SlackThreadContinues(ctx context.Context, bindingID uuid.UUID, threadTS, author string) (bool, error) {
@@ -605,7 +608,10 @@ func (d *Datastore) SlackThreadContinues(ctx context.Context, bindingID uuid.UUI
 			slackmessagelink.HasBindingWith(slackbinding.ID(bindingID)),
 			slackmessagelink.DirectionEQ(slackmessagelink.DirectionOutbound),
 			slackmessagelink.ThreadTs(threadTS),
-			slackmessagelink.StatusEQ(slackmessagelink.StatusSent),
+			slackmessagelink.Or(
+				slackmessagelink.StatusEQ(slackmessagelink.StatusSent),
+				func(s *entsql.Selector) { s.Where(sqljson.LenGT(slackmessagelink.FieldPostedTs, 0)) },
+			),
 		).
 		Exist(ctx)
 	if err != nil || !posted {
@@ -675,6 +681,15 @@ func (d *Datastore) StartOutboundSlackLink(ctx context.Context, bindingID, chatM
 	return slackLinkModel(row, bindingID), true, nil
 }
 
+// RecordSlackPartsPosted records the parts of a reply posted so far, while the rest goes out.
+// threadTS is the thread they are in.
+func (d *Datastore) RecordSlackPartsPosted(ctx context.Context, linkID uuid.UUID, threadTS string, postedTS []string) error {
+	return d.dbClient.SlackMessageLink.UpdateOneID(linkID).
+		SetThreadTs(threadTS).
+		SetPostedTs(nonNilStrings(postedTS)).
+		Exec(ctx)
+}
+
 // FinishOutboundSlackLink records the outcome of posting a reply. threadTS, when set, is the
 // thread the reply went into (a post_to_slack reply starts one with its first message).
 func (d *Datastore) FinishOutboundSlackLink(ctx context.Context, linkID uuid.UUID, threadTS string, postedTS []string, postErr error) error {
@@ -693,6 +708,74 @@ func (d *Datastore) FinishOutboundSlackLink(ctx context.Context, linkID uuid.UUI
 		upd.SetStatus(slackmessagelink.StatusFailed).SetError(postErr.Error())
 	}
 	return upd.Exec(ctx)
+}
+
+// UnansweredSlackLinks returns the inbound links created after since whose message got neither a
+// reply (posted, or being posted) nor a notice that there is none, oldest first: what a server that
+// ended left behind (relaykit.Recovery). With them come the other links of the same turn, whose
+// status says that their author was told (unanswered).
+func (d *Datastore) UnansweredSlackLinks(ctx context.Context, since time.Time) ([]models.SlackMessageLink, error) {
+	rows, err := d.dbClient.SlackMessageLink.Query().
+		Where(
+			slackmessagelink.CreatedAtGT(since),
+			slackmessagelink.DirectionEQ(slackmessagelink.DirectionInbound),
+		).
+		WithBinding().
+		Order(ent.Asc(slackmessagelink.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent inbound slack links: %w", err)
+	}
+	replies, err := d.dbClient.SlackMessageLink.Query().
+		Where(
+			slackmessagelink.CreatedAtGT(since),
+			slackmessagelink.DirectionEQ(slackmessagelink.DirectionOutbound),
+			slackmessagelink.ReplyToLinkIDNotNil(),
+			slackmessagelink.StatusNEQ(slackmessagelink.StatusFailed),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent slack replies: %w", err)
+	}
+	answered := map[uuid.UUID]bool{}
+	for _, r := range replies {
+		answered[*r.ReplyToLinkID] = true
+	}
+	var out []models.SlackMessageLink
+	for _, r := range unanswered(rows, func(r *ent.SlackMessageLink) inboundState {
+		return inboundState{turn: r.ChatMessageID, answered: answered[r.ID], told: r.Status != slackmessagelink.StatusReceived}
+	}) {
+		out = append(out, *slackLinkModel(r, r.Edges.Binding.ID))
+	}
+	return out, nil
+}
+
+// ClaimSlackNotice takes an inbound link whose message will get no reply, for telling its author:
+// only the caller told true does. The link is failed from then on.
+func (d *Datastore) ClaimSlackNotice(ctx context.Context, linkID uuid.UUID) (bool, error) {
+	n, err := d.dbClient.SlackMessageLink.Update().
+		Where(slackmessagelink.ID(linkID), slackmessagelink.StatusEQ(slackmessagelink.StatusReceived)).
+		SetStatus(slackmessagelink.StatusFailed).
+		Save(ctx)
+	return n == 1, err
+}
+
+// ReleaseSlackNotice gives back a claim whose notice could not be posted.
+func (d *Datastore) ReleaseSlackNotice(ctx context.Context, linkID uuid.UUID) error {
+	return d.dbClient.SlackMessageLink.UpdateOneID(linkID).SetStatus(slackmessagelink.StatusReceived).Exec(ctx)
+}
+
+// SettleSlackTurn marks the inbound links of a turn (its saved user message) as dealt with, though its
+// reply was not posted: nothing is owed them any more (UnansweredSlackLinks).
+func (d *Datastore) SettleSlackTurn(ctx context.Context, turn uuid.UUID) error {
+	return d.dbClient.SlackMessageLink.Update().
+		Where(
+			slackmessagelink.ChatMessageID(turn),
+			slackmessagelink.DirectionEQ(slackmessagelink.DirectionInbound),
+			slackmessagelink.StatusEQ(slackmessagelink.StatusReceived),
+		).
+		SetStatus(slackmessagelink.StatusSent).
+		Exec(ctx)
 }
 
 // ListSlackLinksForChat returns the most recent links of one of the user's chats.
@@ -879,6 +962,11 @@ func (d *Datastore) slackSpeakerForTurn(ctx context.Context, userID, chatID, cha
 	rows, err := d.dbClient.SlackMessageLink.Query().
 		Where(
 			slackmessagelink.ChatMessageIDIsNil(),
+			// Only links of a turn that may still be starting: one that never got its message
+			// (a failed attach, a shutdown before the cleanup) must not be credited forever, nor
+			// one whose author was told that no turn will answer it.
+			slackmessagelink.StatusEQ(slackmessagelink.StatusReceived),
+			slackmessagelink.CreatedAtGT(time.Now().Add(-pendingSpeakerWindow)),
 			inbound,
 			slackmessagelink.HasBindingWith(slackbinding.ChatID(chatID)),
 			owned,

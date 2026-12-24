@@ -136,6 +136,15 @@ func (a *Agent) turnWebSearchCount(adapter provider.AgentAdapter, toolCalls []*m
 	return n
 }
 
+// countTurnWebSearches sets the turn's web search count, for metering, from what the turn ran: also
+// when it then failed or was stopped, since the searches were made.
+func (a *Agent) countTurnWebSearches(chatCtx *chatContext, adapter provider.AgentAdapter, opts generationOptions, toolCalls []*models.ToolCall) {
+	chatCtx.webSearchCount = a.turnWebSearchCount(adapter, toolCalls)
+	if opts.vendorWebSearches != nil && !a.FirstPartyWebSearch() {
+		chatCtx.webSearchCount = opts.vendorWebSearches()
+	}
+}
+
 // sumWebSearches totals provider-native web searches over a turn's adapters.
 func sumWebSearches[A interface{ WebSearchCompletedCount() int }](adapters []A) int {
 	n := 0

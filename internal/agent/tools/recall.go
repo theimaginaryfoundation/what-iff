@@ -101,7 +101,7 @@ Modes:
 - lifecycle_events (alias: merge_history): paginated audit list of memory lifecycle events (fold/link, archive_memory archives with their reason, and related merge-audit rows — not semantic search). Filter with query (content substring), target (a survivor memory ID), and time_scope. Responses include page, total_count, has_more, and next_page_token when more pages exist.
 - digest: what happened in the other conversations since you last talked here (or in time_scope) -> each active one, newest first, with its message count and the last message from each side, cut short. Read one in full with conversation.
 
-Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B"), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, lifecycle_events, and digest), max_chunks (depth; origin defaults to 5 turns; digest defaults to 10 conversations; lifecycle_events defaults to 20 events per page).
+Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B", B included), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, lifecycle_events, and digest), max_chunks (depth; origin defaults to 5 turns; digest defaults to 10 conversations; lifecycle_events defaults to 20 events per page).
 
 Don't use find_context for information already in your context window, or for general world knowledge.`
 
@@ -138,7 +138,7 @@ var RecallToolSpec = FunctionToolSpec{
 		"current_conversation": map[string]interface{}{
 			"type":        "boolean",
 			"default":     false,
-			"description": "search/investigate only: if true, scope retrieval (memories, files, and the conversation keyword scan) to the current conversation. Ignored by conversation mode, which targets a conversation ID or defaults to the current conversation.",
+			"description": "search/investigate only: if true, scope retrieval (memories, files, summaries, and the conversation keyword scan) to the current conversation. Ignored by conversation mode, which targets a conversation ID or defaults to the current conversation.",
 		},
 		"next_page_token": map[string]interface{}{
 			"type":        "string",
@@ -161,7 +161,7 @@ var RecallToolSpec = FunctionToolSpec{
 // tests inject a fake. Keeping the surface explicit documents recall's blast radius.
 type recallStore interface {
 	// GetRelatedMemories takes whether the asking chat is sandboxed and scopes in SQL.
-	GetRelatedMemories(ctx context.Context, userID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error)
+	GetRelatedMemories(ctx context.Context, userID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool, filter models.RelatedMemoryFilter) ([]*models.Memory, error)
 	GetMemory(ctx context.Context, userID, id uuid.UUID) (*models.Memory, error)
 	GetMemoryByIDPrefix(ctx context.Context, userID uuid.UUID, prefix string) (*models.Memory, error)
 	GetRelatedFileChunks(ctx context.Context, userID uuid.UUID, personalityID *uuid.UUID, chatID *uuid.UUID, queryEmbedding []float32, limit int) ([]datastore.FileChunkResult, error)
@@ -179,8 +179,8 @@ type recallStore interface {
 	// GetChatSummaryMemory and GetRelatedSummaryMemories back source_type=summaries search, fetch
 	// by conversation ID, and the conversation-mode summary attach (see ADR 0x017).
 	GetChatSummaryMemory(ctx context.Context, userID, chatID uuid.UUID) (*models.Memory, error)
-	// GetRelatedSummaryMemories takes the one chat whose summary may be searched (uuid.Nil: all).
-	GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error)
+	// GetRelatedSummaryMemories searches one chat's summary when the filter names it, else all.
+	GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, filter models.RelatedMemoryFilter) ([]*models.Memory, error)
 	// ListMemoryMergeEvents backs mode=lifecycle_events.
 	ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error)
 	// ListChatActivity, PreviousMessageTime and RelayPlatformsForChat back mode=digest.

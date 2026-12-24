@@ -259,7 +259,7 @@ export function linkLegacyComments(xml: string, threads: readonly UniverComment[
     list.push(`<author>tc=${id}</author>`);
     return `<comment${attrs.replace(/\bauthorId="\d+"/, `authorId="${list.length - 1}"`)} xr:uid="${id}">`;
   });
-  out = out.replace(/<authors>[\s\S]*?<\/authors>/, `<authors>${list.join('')}</authors>`);
+  out = out.replace(/<authors>[\s\S]*?<\/authors>/, () => `<authors>${list.join('')}</authors>`);
   if (!/xmlns:xr=/.test(out)) {
     out = out.replace(
       /<comments\b/,

@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
-	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
@@ -158,41 +157,16 @@ func (a *Agent) enqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 		}
 	}
 
-	active, err := a.ds.FindActivePersonalityMediaJob(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("find active personality media job: %w", err)
-	}
-	if active != nil {
-		return nil, &ErrPersonalityMediaJobActive{Job: active}
-	}
-
 	keys = append([]string(nil), keys...)
 	progress, err := json.Marshal(run.progress(keys, referenceImageID, nil))
 	if err != nil {
 		return nil, fmt.Errorf("encode expression candidates progress: %w", err)
 	}
 
-	newJob, err := a.ds.CreateJob(ctx, userID, models.Job{
-		JobType:   JobTypeExpressionGrid,
-		Reference: personalityID.String(),
-		Status:    models.JobStatusPending,
-		Progress:  string(progress),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create expression candidates job: %w", err)
-	}
-
-	detachedCtx, ok := middleware.CopyUserToIDContext(ctx, context.Background())
-	if !ok {
-		return nil, errors.New("user ID not found in context")
-	}
-
-	jobID := newJob.ID
-	go a.runPersonalityMediaJob(detachedCtx, newJob, func(runCtx context.Context) (uuid.UUID, error) {
+	job := models.Job{JobType: JobTypeExpressionGrid, Reference: personalityID.String(), Progress: string(progress)}
+	return a.enqueuePersonalityMediaJob(ctx, userID, job, func(runCtx context.Context, jobID uuid.UUID) (uuid.UUID, error) {
 		return a.runExpressionCandidatesJob(runCtx, userID, jobID, personalityID, keys, referenceImageID, run)
 	})
-
-	return newJob, nil
 }
 
 // runExpressionCandidatesJob is the background body of a candidate run: generate, then record the
@@ -285,8 +259,14 @@ func (a *Agent) generateExpressionCandidates(ctx context.Context, userID, person
 	return out, nil
 }
 
+// expressionCandidateCleanupTimeout bounds deleting a failed run's candidates.
+const expressionCandidateCleanupTimeout = time.Minute
+
 // deleteExpressionCandidates best-effort removes uploaded candidate images (stored objects + row).
+// It runs on past ctx's deadline: the run may have failed because its time ran out.
 func (a *Agent) deleteExpressionCandidates(ctx context.Context, userID uuid.UUID, candidates []ExpressionCandidate) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), expressionCandidateCleanupTimeout)
+	defer cancel()
 	ids := make([]uuid.UUID, 0, len(candidates))
 	for _, c := range candidates {
 		ids = append(ids, c.ImageID)
@@ -296,12 +276,14 @@ func (a *Agent) deleteExpressionCandidates(ctx context.Context, userID uuid.UUID
 	}
 }
 
-// deleteExpressionImages deletes candidate images (stored object, thumbnail and row) and reports
-// every one it could not delete. An image already gone counts as deleted. When the stored object
-// can't be deleted the row is kept, so a later attempt still finds it; when the row can't be read,
-// the row delete is still tried (the object may then be left behind) and the failure reported.
+// deleteExpressionImages deletes candidate images (row, thumbnail and stored object) and reports
+// every row it could not delete. An image already gone counts as deleted. A candidate reused in a
+// chat shares its stored object with the chat's copy, so the rows go first and then only the
+// objects no other row uses; one that can't be deleted is logged and left behind. When a row can't
+// be read, its delete is still tried (the object may then be left behind) and the failure reported.
 func (a *Agent) deleteExpressionImages(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID) error {
 	var errs []error
+	var deleted []models.FileAttachment
 	for _, id := range imageIDs {
 		att, err := a.ds.GetFileAttachment(ctx, userID, id)
 		switch {
@@ -316,19 +298,12 @@ func (a *Agent) deleteExpressionImages(ctx context.Context, userID uuid.UUID, im
 			}
 			continue
 		}
-		if a.fileStore != nil {
-			if att.S3Key != "" {
-				if err := a.fileStore.DeleteFile(ctx, att.S3Key); err != nil {
-					errs = append(errs, fmt.Errorf("delete object of %s: %w", id, err))
-					continue
-				}
-			}
-			// The thumbnail is derived and may never have been made; a miss is not a failure.
-			_ = a.fileStore.DeleteFile(ctx, storage.FileKeyForImageThumbnail(userID, id))
-		}
 		if err := a.ds.DeleteFileAttachment(ctx, userID, id); err != nil {
 			errs = append(errs, fmt.Errorf("delete %s: %w", id, err))
+			continue
 		}
+		deleted = append(deleted, *att)
 	}
+	storage.ReleaseAttachmentObjects(context.WithoutCancel(ctx), a.logger, a.fileStore, a.ds, userID, deleted)
 	return errors.Join(errs...)
 }

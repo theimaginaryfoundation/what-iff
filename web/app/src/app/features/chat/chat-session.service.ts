@@ -1,8 +1,8 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, OnDestroy, Signal, WritableSignal, computed, effect, inject, isDevMode, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { firstValueFrom, Subscription, finalize } from 'rxjs';
-import { take } from 'rxjs/operators';
+import { firstValueFrom, Subject, Subscription, finalize } from 'rxjs';
+import { filter, take } from 'rxjs/operators';
 
 import { ChatService } from '../../core/services/chat.service';
 import { ThreadListService } from '../../core/services/thread-list.service';
@@ -15,7 +15,7 @@ import { FileAttachment, PendingFileAttachment } from '../../core/models/file-at
 import { ChatMessage, CommentMessage, CommentRef } from '../../core/models/message.model';
 import { Model } from '../../core/models/model.model';
 import { Ritual } from '../../core/models/ritual.model';
-import { AgentLoop, ReasoningEffort, TurnSettingValues, TurnSettingsPatch } from '../../core/models/turn-settings.model';
+import { AgentLoop, ReasoningEffort, TurnSettingsPatch } from '../../core/models/turn-settings.model';
 import { ContextDepth } from '../../core/models/context-depth.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { AgentPromptResponse } from '../../core/models/job.model';
@@ -36,6 +36,16 @@ import { AssistantTurn } from './assistant-turn';
 
 const TURN_SETTING_KEYS = ['reasoning_effort', 'agent_loop'] as const satisfies readonly (keyof TurnSettingsPatch)[];
 
+/** One change the user made to a thread's own settings, kept until the server has saved it. */
+interface ThreadChange {
+  chatId: string;
+  patch: PatchChatRequest;
+  /** What to show before the save lands; left out where the server decides the result. */
+  optimistic?: Partial<Chat>;
+  errorText: (error: unknown) => string;
+  onSaved?: (updated: Chat) => void;
+}
+
 @Injectable()
 export class ChatSessionService implements OnDestroy {
   private readonly chatService = inject(ChatService);
@@ -49,6 +59,14 @@ export class ChatSessionService implements OnDestroy {
   private readonly document = inject(DOCUMENT);
 
   private readonly _thread = signal<Chat | null>(null);
+  /** `_thread` as the server last sent it, without the changes still being saved. */
+  private serverThread: Chat | null = null;
+  /** Changes to threads not saved yet, oldest first. */
+  private threadChanges: ThreadChange[] = [];
+  /** Threads with a change on its way to the server. */
+  private readonly savingThreads = new Set<string>();
+  /** Emits after each change is saved or refused. */
+  private readonly threadChangeSettled = new Subject<void>();
   private readonly _model = signal<Model | null>(null);
   private readonly _loading = signal(false);
   private readonly _error = signal<string | null>(null);
@@ -65,6 +83,8 @@ export class ChatSessionService implements OnDestroy {
   private lastCheckpointAt = '';
   private checkpointBaselineInitialized = false;
   private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The active thread's draft as last loaded or stored, to tell whether typing is still unsaved. */
+  private storedDraft = '';
   private readonly subscriptions = new Subscription();
   /**
    * Counts turns that fully ended on the active thread, post-processing included: a checkpoint
@@ -116,6 +136,8 @@ export class ChatSessionService implements OnDestroy {
   readonly pendingAssistantDraftReasoning = this.turn.pendingAssistantDraftReasoning;
   readonly draft: WritableSignal<string> = signal('');
   readonly model: Signal<Model | null> = this._model.asReadonly();
+  /** For effects that load something for the thread: the thread itself is replaced on every sync and setting change. */
+  readonly threadId = computed(() => this._thread()?.id ?? null);
   readonly personalityId = computed(() => this._thread()?.personality_id ?? null);
   /** True while the assistant is generating (core inference pending and/or UI streaming). */
   readonly isGenerating = this.turn.isGenerating;
@@ -171,13 +193,7 @@ export class ChatSessionService implements OnDestroy {
       if (this.autosaveTimer) {
         clearTimeout(this.autosaveTimer);
       }
-      this.autosaveTimer = setTimeout(() => {
-        if (draft.trim()) {
-          this.draftService.saveDraft(chatId, draft);
-        } else {
-          this.draftService.clearDraft(chatId);
-        }
-      }, AUTOSAVE_DEBOUNCE_MS);
+      this.autosaveTimer = setTimeout(() => this.storeDraft(chatId, draft), AUTOSAVE_DEBOUNCE_MS);
     });
 
     effect(() => {
@@ -188,6 +204,7 @@ export class ChatSessionService implements OnDestroy {
 
   setActive(threadId: string): void {
     if (threadId === this.activeThreadId) return;
+    this.flushDraft();
 
     const requestedThreadId = threadId;
     this.turn.reset();
@@ -206,21 +223,21 @@ export class ChatSessionService implements OnDestroy {
     this.messageService.setCurrentChatId(threadId);
     this.messageService.clearMessages();
 
-    const draft = this.draftService.getDraft(threadId);
-    this.draft.set(draft?.message ?? '');
+    this.storedDraft = this.draftService.getDraft(threadId)?.message ?? '';
+    this.draft.set(this.storedDraft);
 
     this.subscriptions.add(
       this.chatService.getChat(threadId).subscribe({
         next: chat => {
           if (!this.isActiveThread(requestedThreadId)) return;
-          this._thread.set(chat);
+          this.showThread(chat);
           this.threadList.rememberOpenedThread(chat);
           this.chatService.setLastChatId(chat.id);
         },
         error: error => {
           if (!this.isActiveThread(requestedThreadId)) return;
           this._error.set(error?.message ?? 'Failed to load chat');
-          this._thread.set(null);
+          this.showThread(null);
         },
       }),
     );
@@ -285,7 +302,7 @@ export class ChatSessionService implements OnDestroy {
       this.chatService.getChat(threadId).subscribe({
         next: chat => {
           if (!this.isActiveThread(threadId)) return;
-          this._thread.set(chat);
+          this.showThread(chat);
           this.threadList.rememberOpenedThread(chat);
         },
         error: () => {
@@ -427,15 +444,40 @@ export class ChatSessionService implements OnDestroy {
     });
   }
 
+  /** Stores the active thread's draft: what comes back when the thread is reopened. */
+  private storeDraft(threadId: string, draft: string): void {
+    this.storedDraft = draft;
+    if (draft.trim()) {
+      this.draftService.saveDraft(threadId, draft);
+    } else {
+      this.draftService.clearDraft(threadId);
+    }
+  }
+
+  /**
+   * Stores typing the autosave has not reached yet; call before leaving a thread. An unchanged
+   * draft is left alone, since another tab may have stored a newer one.
+   */
+  private flushDraft(): void {
+    if (this.autosaveTimer) {
+      clearTimeout(this.autosaveTimer);
+      this.autosaveTimer = null;
+    }
+    const draft = untracked(this.draft);
+    if (this.activeThreadId && draft !== this.storedDraft) this.storeDraft(this.activeThreadId, draft);
+  }
+
   clearActive(): void {
+    this.flushDraft();
     this.turn.reset();
     this.deferredSync = null;
     this.activeThreadId = null;
     this.olderCursor = null;
     this.hasMoreOlderMessages.set(false);
     this.loadingOlderMessages.set(false);
-    this._thread.set(null);
+    this.showThread(null);
     this._model.set(null);
+    this._error.set(null);
     this.messageService.setCurrentChatId(null);
     this.messageService.clearMessages();
     this.draft.set('');
@@ -478,10 +520,13 @@ export class ChatSessionService implements OnDestroy {
     }
 
     this.turn.beginSend();
+    // Cleared here rather than on success, so a setting that fails to save meanwhile still says so.
+    this._error.set(null);
     this.draft.set('');
-    this.draftService.clearDraft(chat.id);
+    this.storeDraft(chat.id, '');
 
     const ritualPayload = rituals.length ? [...rituals] : undefined;
+    if (this.hasThreadChanges(chat.id)) await this.threadChangesSettled(chat.id);
 
     let response;
     try {
@@ -518,7 +563,6 @@ export class ChatSessionService implements OnDestroy {
       // up by the turn's resume-on-entry when the user returns. Leave the active thread alone.
       return { status: 'sent' };
     }
-    this._error.set(null);
     this.turn.sendAccepted(chat.id, response.id, response.job_id);
     return { status: 'sent' };
   }
@@ -546,7 +590,11 @@ export class ChatSessionService implements OnDestroy {
       }
     }
     const steer = this.isGenerating();
-    if (!steer) this.turn.beginSend();
+    this._error.set(null);
+    if (!steer) {
+      this.turn.beginSend();
+      if (this.hasThreadChanges(chat.id)) await this.threadChangesSettled(chat.id);
+    }
     let response;
     try {
       response = await firstValueFrom(
@@ -559,7 +607,6 @@ export class ChatSessionService implements OnDestroy {
       return { status: 'failed', error };
     }
     if (!this.isActiveThread(chat.id)) return { status: 'sent' };
-    this._error.set(null);
     if (!steer) this.turn.sendAccepted(chat.id, response.id, response.job_id);
     return { status: 'sent' };
   }
@@ -571,7 +618,7 @@ export class ChatSessionService implements OnDestroy {
    */
   private async sendFollowUp(chatId: string, message: string, options: ChatSendMessageOptions): Promise<ChatSendMessageResult> {
     this.draft.set('');
-    this.draftService.clearDraft(chatId);
+    this.storeDraft(chatId, '');
     try {
       await firstValueFrom(
         this.messageService.sendMessage(chatId, {
@@ -599,14 +646,13 @@ export class ChatSessionService implements OnDestroy {
 
     this.turn.beginRetry(message.id);
     this._error.set(null);
+    if (this.hasThreadChanges(chat.id)) await this.threadChangesSettled(chat.id);
     try {
       const response = await firstValueFrom(this.messageService.retryUserMessage(chat.id, message.id));
-      if (response.job_id) {
-        this.turn.startPolling(response.job_id, chat.id);
-      }
+      if (this.isActiveThread(chat.id)) this.turn.sendAccepted(chat.id, message.id, response.job_id);
     } catch (error) {
       if (!this.isActiveThread(chat.id)) return;
-      this.turn.retryFailed();
+      this.turn.sendFailed();
       this._error.set(apiErrorMessage(error, 'Retry failed'));
     }
   }
@@ -659,7 +705,7 @@ export class ChatSessionService implements OnDestroy {
         .subscribe({
           next: chat => {
             if (!this.isActiveThread(threadId)) return;
-            this._thread.set(chat);
+            this.showThread(chat);
             this.threadList.rememberOpenedThread(chat);
           },
           error: () => {
@@ -670,57 +716,17 @@ export class ChatSessionService implements OnDestroy {
   }
 
   /**
-   * Switches the active thread's model. `_model` is only an overlay for the duration of the PATCH,
-   * so a thread refetch that lands mid-request cannot flicker the picker back; once the PATCH
-   * settles the thread's own model_id is the truth again. Keeping the overlay afterwards (as this
-   * used to) pinned the picker to the user's last pick, hiding later server-side changes such as
-   * a mode switch that moves the thread to its recommended model.
+   * Switches the active thread's model. `_model` is only an overlay for the duration of the PATCH;
+   * once it settles the thread's own model_id is the truth again, so later server-side changes
+   * (a mode switch that moves the thread to its recommended model) reach the picker.
    */
   setModel(model: Model): void {
-    const chat = this._thread();
-    if (!chat) {
-      this._model.set(model);
-      return;
-    }
-    // `_thread` still holds the previous thread until the next one's getChat resolves; a pick in
-    // that window must not be written onto the thread the user just left.
-    if (!this.isActiveThread(chat.id)) return;
-    const previousModel = this._model();
-    const previousThread = { ...chat };
-    const requestChatId = chat.id;
-    const requestModelId = model.id;
-    this._model.set(model);
-    this._thread.set({
-      ...chat,
-      model_id: model.id,
-      model_name: model.name,
+    const changed = this.changeThread({
+      patch: { model_id: model.id },
+      optimistic: { model_id: model.id, model_name: model.name },
+      errorText: () => 'Failed to update model. Please try again.',
     });
-    this.subscriptions.add(
-      this.chatService
-        .patchChat(chat.id, { model_id: model.id })
-        .pipe(take(1))
-        .subscribe({
-          next: updated => {
-            if (this._thread()?.id !== requestChatId || this._model()?.id !== requestModelId) {
-              return;
-            }
-            this._thread.set({
-              ...updated,
-              model_id: updated.model_id ?? model.id,
-              model_name: updated.model_name ?? model.name,
-            });
-            this._model.set(null);
-          },
-          error: (error: unknown) => {
-            if (this._thread()?.id !== requestChatId || this._model()?.id !== requestModelId) {
-              return;
-            }
-            this._thread.set(previousThread);
-            this._model.set(previousModel);
-            this._error.set('Failed to update model. Please try again.');
-          },
-        }),
-    );
+    if (changed && this.pendingModelChange()) this._model.set(model);
   }
 
   /** Changes the active thread's own reasoning effort; null clears it, so turns inherit it again. */
@@ -735,49 +741,18 @@ export class ChatSessionService implements OnDestroy {
 
   /**
    * Changes the active thread's own context depth (ADR 0x056); null clears it, so turns inherit
-   * the personality's again. Optimistic like setTurnSettings: a failure reverts only if nothing
-   * changed the value since.
+   * the personality's again.
    */
   setContextDepth(depth: ContextDepth | null): void {
-    const chat = this._thread();
-    if (!chat || !this.isActiveThread(chat.id)) return;
-    const previous = chat.context_depth ?? null;
-    if (previous === depth) return;
-    this._thread.set({ ...chat, context_depth: depth });
-    this.subscriptions.add(
-      this.chatService
-        .patchChat(chat.id, { context_depth: depth ?? '' })
-        .pipe(take(1))
-        .subscribe({
-          next: updated => {
-            const current = this._thread();
-            if (!current || current.id !== chat.id) return;
-            this._thread.set({
-              ...updated,
-              reasoning_effort: current.reasoning_effort ?? null,
-              agent_loop: current.agent_loop ?? null,
-              context_depth: current.context_depth ?? null,
-            });
-          },
-          error: (err: unknown) => {
-            const current = this._thread();
-            if (!current || current.id !== chat.id) return;
-            if ((current.context_depth ?? null) === depth) this._thread.set({ ...current, context_depth: previous });
-            this._error.set(apiErrorMessage(err, 'Failed to update thread settings. Please try again.'));
-          },
-        }),
-    );
+    if ((this._thread()?.context_depth ?? null) === depth) return;
+    this.changeThread({
+      patch: { context_depth: depth ?? '' },
+      optimistic: { context_depth: depth },
+      errorText: threadSettingsErrorText,
+    });
   }
 
-  /**
-   * Optimistically writes thread turn settings (ADR 0x026) and PATCHes them, like setModel.
-   *
-   * Pattern: (1) apply the values to the local thread straight away, (2) PATCH only the keys that
-   * actually changed, (3) on success adopt the server's thread but keep the local turn-setting
-   * values, which already hold this change and any sent after it, (4) on error revert only the
-   * keys whose local value still matches what this call set, so a later change is never undone
-   * by an earlier request failing.
-   */
+  /** Changes the thread's own turn settings (ADR 0x026), sending only the ones that differ. */
   private setTurnSettings(values: TurnSettingsPatch): void {
     const requested = TURN_SETTING_KEYS.filter(key => key in values);
     if (requested.length === 0) {
@@ -785,113 +760,135 @@ export class ChatSessionService implements OnDestroy {
       return;
     }
     const chat = this._thread();
-    if (!chat || !this.isActiveThread(chat.id)) return;
-    const keys = requested.filter(key => (chat[key] ?? null) !== (values[key] ?? null));
+    const keys = requested.filter(key => (chat?.[key] ?? null) !== (values[key] ?? null));
     if (keys.length === 0) return;
     const patch: PatchChatRequest = {};
-    const previous: TurnSettingValues = {};
-    const optimistic: Chat = { ...chat };
+    const optimistic: Partial<Chat> = {};
     for (const key of keys) {
       if (key === 'reasoning_effort') {
-        previous.reasoning_effort = chat.reasoning_effort ?? null;
         optimistic.reasoning_effort = values.reasoning_effort ?? null;
         patch.reasoning_effort = values.reasoning_effort ?? '';
       } else {
-        previous.agent_loop = chat.agent_loop ?? null;
         optimistic.agent_loop = values.agent_loop ?? null;
         patch.agent_loop = values.agent_loop ?? '';
       }
     }
-    this._thread.set(optimistic);
-    this.subscriptions.add(
-      this.chatService
-        .patchChat(chat.id, patch)
-        .pipe(take(1))
-        .subscribe({
-          next: updated => {
-            const current = this._thread();
-            if (!current || current.id !== chat.id) return;
-            this._thread.set({
-              ...updated,
-              reasoning_effort: current.reasoning_effort ?? null,
-              agent_loop: current.agent_loop ?? null,
-              context_depth: current.context_depth ?? null,
-            });
-          },
-          error: (err: unknown) => {
-            const current = this._thread();
-            if (!current || current.id !== chat.id) return;
-            const reverted: Chat = { ...current };
-            for (const key of keys) {
-              if ((current[key] ?? null) !== (optimistic[key] ?? null)) continue;
-              if (key === 'reasoning_effort') reverted.reasoning_effort = previous.reasoning_effort;
-              else reverted.agent_loop = previous.agent_loop;
-            }
-            this._thread.set(reverted);
-            this._error.set(apiErrorMessage(err, 'Failed to update thread settings. Please try again.'));
-          },
-        }),
-    );
+    this.changeThread({ patch, optimistic, errorText: threadSettingsErrorText });
   }
 
   setPersonality(id: string | null): void {
-    const chat = this._thread();
-    if (!chat || !this.isActiveThread(chat.id)) return;
-    this.subscriptions.add(
-      this.chatService.patchChat(chat.id, { personality_id: id ?? undefined }).subscribe({
-        next: updated => {
-          if (!this.isActiveThread(chat.id)) return;
-          this._thread.set(updated);
-        },
-        error: err => {
-          if (!this.isActiveThread(chat.id)) return;
-          this._error.set(apiErrorMessage(err, 'Failed to update personality'));
-        },
-      }),
-    );
+    this.changeThread({
+      patch: { personality_id: id ?? undefined },
+      errorText: err => apiErrorMessage(err, 'Failed to update personality'),
+    });
   }
 
   /**
    * Adopts a newer server copy of the active thread that was saved outside this service (the
-   * context panel's sandbox setting), so later optimistic updates don't start from stale state.
+   * context panel's sandbox and tool settings), so later optimistic updates don't start from stale
+   * state. That copy can hold values this service shows but has not saved yet. They are not taken
+   * for the server's, or a failed save would have nothing to go back to.
    */
   adoptThreadUpdate(updated: Chat): void {
     if (!this.isActiveThread(updated.id)) return;
-    this._thread.set(updated);
+    const saved = this.serverThread;
+    const waiting = this.threadChanges.filter(change => change.chatId === updated.id);
+    const unsaved = waiting.flatMap(change => Object.keys(change.optimistic ?? {}) as (keyof Chat)[]);
+    this.showThread({ ...updated, ...(saved && Object.fromEntries(unsaved.map(key => [key, saved[key]]))) });
   }
 
   /** Pins a generation mode on the thread, or clears to Auto when moodId is null. */
   setActiveMood(moodId: string | null): void {
-    const chat = this._thread();
-    if (!chat || !this.isActiveThread(chat.id)) return;
-    const patch = moodId === null ? { clear_active_mood: true } : { active_mood_id: moodId, is_auto_mood: false };
-    this.subscriptions.add(
-      this.chatService.patchChat(chat.id, patch).subscribe({
-        next: updated => {
-          if (!this.isActiveThread(chat.id)) return;
-          this._error.set(null);
-          this._thread.set(updated);
-        },
-        error: err => {
-          if (!this.isActiveThread(chat.id)) return;
-          this._error.set(apiErrorMessage(err, 'Failed to update mode'));
-        },
-      }),
-    );
+    this.changeThread({
+      patch: moodId === null ? { clear_active_mood: true } : { active_mood_id: moodId, is_auto_mood: false },
+      errorText: err => apiErrorMessage(err, 'Failed to update mode'),
+      onSaved: updated => {
+        if (this.isActiveThread(updated.id)) this._error.set(null);
+      },
+    });
   }
 
   setThreadName(name: string): void {
-    const chat = this._thread();
     const trimmedName = name.trim();
-    if (!chat || !this.isActiveThread(chat.id) || !trimmedName || trimmedName === chat.name) return;
-    this.subscriptions.add(
-      this.chatService.patchChat(chat.id, { name: trimmedName }).subscribe({
+    if (!trimmedName || trimmedName === this._thread()?.name) return;
+    this.changeThread({
+      patch: { name: trimmedName },
+      optimistic: { name: trimmedName },
+      errorText: err => apiErrorMessage(err, 'Failed to rename the thread'),
+      onSaved: updated => this.threadList.applyChatUpdate(updated),
+    });
+  }
+
+  /**
+   * Changes the active thread: shows the optimistic values at once and saves the patch. A thread's
+   * changes are saved one at a time, because the server writes back the whole chat it read, so
+   * two at once can undo each other. Returns whether there was a thread to change.
+   */
+  private changeThread(change: Omit<ThreadChange, 'chatId'>): boolean {
+    const chat = this._thread();
+    // `_thread` still holds the previous thread until the next one's getChat resolves; a pick in
+    // that window must not be written onto the thread the user just left.
+    if (!chat || !this.isActiveThread(chat.id)) return false;
+    this.threadChanges.push({ ...change, chatId: chat.id });
+    if (change.optimistic) this._thread.set({ ...chat, ...change.optimistic });
+    this.saveNextThreadChange(chat.id);
+    return true;
+  }
+
+  /** Not tied to `subscriptions`: a change made just before leaving the page is still saved. */
+  private saveNextThreadChange(chatId: string): void {
+    const change = this.threadChanges.find(item => item.chatId === chatId);
+    if (!change || this.savingThreads.has(chatId)) return;
+    this.savingThreads.add(chatId);
+    this.chatService
+      .patchChat(chatId, change.patch)
+      .pipe(take(1))
+      .subscribe({
         next: updated => {
-          if (!this.isActiveThread(chat.id)) return;
-          this._thread.set(updated);
+          change.onSaved?.(updated);
+          this.settleThreadChange(change, { ...updated, ...change.optimistic });
         },
-      }),
-    );
+        error: (error: unknown) => {
+          this.settleThreadChange(change, this.serverThread);
+          if (this.isActiveThread(chatId)) this._error.set(change.errorText(error));
+        },
+      });
+  }
+
+  /** Shows the thread as saved, plus the changes still waiting, and saves the next of those. */
+  private settleThreadChange(change: ThreadChange, saved: Chat | null): void {
+    this.threadChanges = this.threadChanges.filter(item => item !== change);
+    this.savingThreads.delete(change.chatId);
+    if (this.isActiveThread(change.chatId)) {
+      if (saved?.id === change.chatId) this.showThread(saved);
+      if (!this.pendingModelChange()) this._model.set(null);
+    }
+    this.saveNextThreadChange(change.chatId);
+    this.threadChangeSettled.next();
+  }
+
+  private hasThreadChanges(chatId: string): boolean {
+    return this.threadChanges.some(change => change.chatId === chatId);
+  }
+
+  /**
+   * Resolves once the thread has no change left to save. A new turn waits for this, since the
+   * server runs it with the model and settings saved on the thread at that moment.
+   */
+  private async threadChangesSettled(chatId: string): Promise<void> {
+    await firstValueFrom(this.threadChangeSettled.pipe(filter(() => !this.hasThreadChanges(chatId))));
+  }
+
+  /** Whether the active thread has a model pick that is not saved yet. */
+  private pendingModelChange(): boolean {
+    return this.threadChanges.some(change => change.chatId === this.activeThreadId && change.patch.model_id !== undefined);
+  }
+
+  /** Shows a server copy of the thread, keeping the values the user changed that it does not have yet. */
+  private showThread(saved: Chat | null): void {
+    this.serverThread = saved;
+    const pending = this.threadChanges.filter(change => change.chatId === saved?.id && change.optimistic);
+    this._thread.set(saved && pending.reduce<Chat>((chat, change) => ({ ...chat, ...change.optimistic }), saved));
   }
 
   getDisplayMessage(message: ChatMessage): string {
@@ -903,9 +900,7 @@ export class ChatSessionService implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    if (this.autosaveTimer) {
-      clearTimeout(this.autosaveTimer);
-    }
+    this.flushDraft();
     this.turn.dispose();
     this.subscriptions.unsubscribe();
     this.streamingService.destroy();
@@ -927,6 +922,10 @@ export class ChatSessionService implements OnDestroy {
   private isActiveThread(threadId: string): boolean {
     return this.activeThreadId === threadId;
   }
+}
+
+function threadSettingsErrorText(error: unknown): string {
+  return apiErrorMessage(error, 'Failed to update thread settings. Please try again.');
 }
 
 function toUploadedAttachments(attachments: readonly PendingFileAttachment[]): FileAttachment[] | undefined {

@@ -34,7 +34,7 @@ const (
 	// tasks are small, and big file loads have taken them down before. Others wait their turn.
 	maxConcurrentFilesExports = 1
 	// filesExportHeartbeat is how often a waiting or running export refreshes its job row. The
-	// startup reaper (FailInterruptedJobs) fails jobs not updated for an hour, so a live export on
+	// reaper (FailInterruptedJobs) fails jobs not updated for an hour, so a live export on
 	// another instance must stay fresher than that.
 	filesExportHeartbeat = 5 * time.Minute
 	// filesExportTick is how often a running build checks whether its heartbeat is due.
@@ -66,9 +66,8 @@ type filesExports struct {
 	limiter *cooldownLimiter
 	// slots bounds concurrent builds on this API task.
 	slots chan struct{}
-	// active guards one export per user on this task between the DB check and the job insert.
-	mu     sync.Mutex
-	active map[uuid.UUID]bool
+	// activeUsers guards one export per user on this task between the DB check and the job insert.
+	activeUsers
 	limits filesArchiveLimits
 	// timeout bounds one export (filesExportJobTimeout; tests shorten it).
 	timeout time.Duration
@@ -76,7 +75,7 @@ type filesExports struct {
 	heartbeat, tick time.Duration
 	// tempDir holds manifest spools ("" for the OS default).
 	tempDir string
-	// wg tracks running exports so tests can wait for them.
+	// wg tracks running exports for Handler.Wait.
 	wg sync.WaitGroup
 }
 
@@ -85,29 +84,11 @@ func newFilesExports(store filesExportStore) *filesExports {
 		store:     store,
 		limiter:   newCooldownLimiter(filesExportCooldown),
 		slots:     make(chan struct{}, maxConcurrentFilesExports),
-		active:    map[uuid.UUID]bool{},
 		limits:    defaultFilesArchiveLimits,
 		timeout:   filesExportJobTimeout,
 		heartbeat: filesExportHeartbeat,
 		tick:      filesExportTick,
 	}
-}
-
-// claim marks userID's export as running on this task; false when one already is.
-func (f *filesExports) claim(userID uuid.UUID) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.active[userID] {
-		return false
-	}
-	f.active[userID] = true
-	return true
-}
-
-func (f *filesExports) release(userID uuid.UUID) {
-	f.mu.Lock()
-	delete(f.active, userID)
-	f.mu.Unlock()
 }
 
 // User-facing job and error messages. They state facts only: how the links reach the user
@@ -174,6 +155,7 @@ func (h *Handler) EnqueueFilesExport(w http.ResponseWriter, r *http.Request) {
 		Progress:  string(progress),
 	})
 	if err != nil {
+		fe.limiter.forget(userID) // nothing was started
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to start files export", err)
 		return
 	}
@@ -277,7 +259,7 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 	stamp := time.Now().UTC()
 	// Progress is written from onProgress (after each file, throttled) and by the heartbeat below,
 	// which rewrites the latest progress when nothing else has for filesExportHeartbeat. A single
-	// large or slow object can take longer than that to copy, and the startup reaper fails jobs
+	// large or slow object can take longer than that to copy, and the reaper fails jobs
 	// not updated for an hour. progressMu covers both writers, so an older snapshot never lands
 	// after a newer one.
 	var (
@@ -434,30 +416,39 @@ func (h *Handler) completeFilesExport(ctx context.Context, userID, jobID uuid.UU
 	h.files.store.AuditAccountExport(ctx, userID, "files_completed", auditMsg, auditMeta)
 }
 
-// waitFilesSlot takes a build slot, refreshing the queued job while it waits. The refreshes are
-// best effort: one that fails is logged and the wait goes on (the job is not failed for it).
+// waitFilesSlot takes a build slot, refreshing the queued job while it waits.
 func (h *Handler) waitFilesSlot(ctx context.Context, userID, jobID uuid.UUID) error {
-	fe := h.files
+	return waitExportSlot(ctx, h.files.slots, models.JobTypeAccountFilesExport, func(p models.AccountExportProgress) { h.setFilesProgress(ctx, userID, jobID, p) })
+}
+
+// waitExportSlot takes one of slots, or gives up with ctx's error when ctx ends first. While it
+// waits it reports the job as queued every filesExportHeartbeat, so the job never looks abandoned.
+// The reports are best effort: one that fails is logged and the wait goes on. The wait is recorded
+// on JobQueueWait for jobType, however it ends.
+func waitExportSlot(ctx context.Context, slots chan struct{}, jobType string, report func(models.AccountExportProgress)) error {
+	start := time.Now()
+	defer func() {
+		telemetry.Global().RecordDuration(ctx, telemetry.JobQueueWait, time.Since(start), telemetry.AttrJobType.String(jobType))
+	}()
 	select {
-	case fe.slots <- struct{}{}:
+	case slots <- struct{}{}:
 		return nil
 	default:
 	}
 	tick := time.NewTicker(filesExportHeartbeat)
 	defer tick.Stop()
-	h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
+	waiting := models.AccountExportProgress{
 		Phase: models.AccountExportPhaseQueued, Message: "Waiting for another export to finish…",
-	})
+	}
+	report(waiting)
 	for {
 		select {
-		case fe.slots <- struct{}{}:
+		case slots <- struct{}{}:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
-			h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
-				Phase: models.AccountExportPhaseQueued, Message: "Waiting for another export to finish…",
-			})
+			report(waiting)
 		}
 	}
 }

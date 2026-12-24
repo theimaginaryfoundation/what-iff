@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessagecontextitem"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/personalityexpression"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -243,6 +244,25 @@ func (d *Datastore) SetChatMessageLastError(ctx context.Context, userID, message
 	return nil
 }
 
+// AppendToChatMessage adds text to the end of a user-owned message, as a paragraph of its own.
+func (d *Datastore) AppendToChatMessage(ctx context.Context, userID, messageID uuid.UUID, text string) error {
+	owned := []predicate.ChatMessage{
+		chatmessage.ID(messageID),
+		chatmessage.HasChatWith(entchat.HasOwnerWith(user.ID(userID))),
+	}
+	msg, err := d.dbClient.ChatMessage.Query().Where(owned...).Select(chatmessage.FieldMessage).Only(ctx)
+	if ent.IsNotFound(err) {
+		return ErrChatMessageNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if msg.Message != "" {
+		text = msg.Message + "\n\n" + text
+	}
+	return d.dbClient.ChatMessage.Update().Where(owned...).SetMessage(text).Exec(ctx)
+}
+
 // createContextItemsBulk inserts context items for a chat message within an existing transaction.
 // Callers must treat a non-nil error as fatal for the transaction (message row alone is not enough
 // to rebuild prefetched context on later turns).
@@ -428,8 +448,12 @@ func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, cha
 	if len(chatMessage.ToolCalls) > 0 {
 		err = d.createToolCallsBulk(ctx, tx, entChatMessage.ID, chatMessage.ToolCalls)
 		if err != nil {
-			// Log error but don't fail the transaction - we don't want to lose the chat message
+			// A reply is worth keeping without its tool calls. Postgres refuses everything after a
+			// failed statement, so this transaction is over: save the message again on its own.
 			d.logger.Error(i18n.T2("chat.message.tool_calls_create_failed", "ChatMessageID", entChatMessage.ID.String(), "ToolCallCount", len(chatMessage.ToolCalls)), zap.Error(err))
+			d.rollbackTx(tx)
+			chatMessage.ToolCalls = nil
+			return d.CreateChatMessage(ctx, userID, chatMessage)
 		}
 	}
 

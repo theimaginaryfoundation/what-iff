@@ -386,6 +386,30 @@ describe('DocsEditorComponent', () => {
     });
   });
 
+  it('leaves nothing of a file that finishes opening after another took its place', async () => {
+    const slow = new Blob([(await commentedDocx()) as BlobPart], { type: DOCX_MIME });
+    const slowBytes = await slow.arrayBuffer();
+    let read!: (bytes: ArrayBuffer) => void;
+    const reading = vi.spyOn(slow, 'arrayBuffer').mockReturnValue(new Promise(resolve => (read = resolve)));
+    fixture = TestBed.createComponent(DocsEditorComponent);
+    fixture.componentRef.setInput('file', attachment());
+    fixture.componentRef.setInput('blob', slow);
+    fixture.componentRef.setInput('readOnly', false);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+    fixture.componentRef.setInput('blob', await docxBlob());
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.state()).toBe('ready'));
+    read(slowBytes);
+    // The same work, started later, is done later.
+    await docxToDocument(slowBytes.slice(0), { id: 'x', name: 'x' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    expect(fixture.componentInstance.threads()).toEqual([]);
+    const saved = await OoxmlPackage.open(new Uint8Array(await (await fixture.componentInstance.content()).arrayBuffer()));
+    expect(saved.has('word/comments.xml')).toBe(false);
+  });
+
   it('reports bytes it cannot read', async () => {
     const el = await open(attachment(), new Blob(['nope']));
     expect(fixture.componentInstance.state()).toBe('error');

@@ -3,9 +3,10 @@ import type { MockedObject } from 'vitest';
 import { RITUAL_SKILL_FIELD_DEFAULTS } from '../../../../core/models/ritual.model';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
-import { of } from 'rxjs';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
+import { of, throwError } from 'rxjs';
 
+import { FileAttachment } from '../../../../core/models/file-attachment.model';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
 import { RitualService } from '../../../../core/services/ritual.service';
 import { MoodService } from '../../../../core/services/mood.service';
@@ -137,6 +138,20 @@ describe('ChatComposerComponent', () => {
     expect(spy).toHaveBeenCalledWith('hello');
   });
 
+  it.each([
+    ['while composing', { isComposing: true }],
+    ['just after composing, as Safari reports it', { keyCode: 229 }],
+  ])('leaves the Enter that accepts an input-method candidate alone (%s)', (_when, init) => {
+    const sent = vi.fn();
+    fixture.componentInstance.send.subscribe(sent);
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, ...init });
+
+    fixture.componentInstance.onKeydown(enter);
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(enter.defaultPrevented).toBe(false);
+  });
+
   it('keeps Shift+Enter as a newline action', () => {
     const spy = vi.fn().mockName('send');
     fixture.componentInstance.send.subscribe(spy);
@@ -233,6 +248,54 @@ describe('ChatComposerComponent', () => {
 
     const emitted = vi.mocked(filesSpy).mock.lastCall![0] as File[];
     expect(emitted[0].name).toMatch(/^pasted-file-\d+\.png$/);
+  });
+
+  describe('files that cannot be attached', () => {
+    const refused = new File(['x'], 'setup.exe');
+    const notes = new File(['x'], 'notes.txt', { type: 'text/plain' });
+    const notice = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement.querySelector('.composer__thread-notice')?.textContent;
+    };
+
+    it.each<[string, (files: File[]) => void]>([
+      ['picked', files => fixture.componentInstance.onFileInput({ target: { files, value: '' } } as unknown as Event)],
+      [
+        'dropped',
+        files =>
+          fixture.componentInstance.onDrop({
+            preventDefault: () => undefined,
+            dataTransfer: { files, getData: () => '' },
+          } as unknown as DragEvent),
+      ],
+      [
+        'pasted',
+        files =>
+          fixture.componentInstance.onPaste({
+            preventDefault: () => undefined,
+            clipboardData: { items: files.map(file => ({ kind: 'file', getAsFile: () => file })) },
+          } as unknown as ClipboardEvent),
+      ],
+    ])('are named when %s, and the others still attached', (_how, add) => {
+      const selected = vi.fn();
+      fixture.componentInstance.filesSelected.subscribe(selected);
+
+      add([refused, notes, new File(['x'], 'other.exe')]);
+
+      expect(selected).toHaveBeenCalledExactlyOnceWith([notes]);
+      expect(notice()).toContain('"setup.exe" is not a supported file type. 1 more could not be attached either.');
+    });
+
+    it('hold the send when an upload failed, rather than sending without the file', () => {
+      const sent = vi.fn();
+      fixture.componentInstance.send.subscribe(sent);
+      fixture.componentRef.setInput('attachments', [{ clientKey: 'k', file: notes, isUploading: false, uploadError: 'Upload failed' }]);
+
+      fixture.componentInstance.onKeydown(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+      expect(sent).not.toHaveBeenCalled();
+      expect(notice()).toContain('"notes.txt" did not upload.');
+    });
   });
 
   it('does not send when thread is archived', () => {
@@ -759,6 +822,28 @@ describe('ChatComposerComponent', () => {
 
     expect(imageGallery.listImages).toHaveBeenCalledWith(1, 30, { kind: 'all' });
     expect(fixture.componentInstance.galleryOpen()).toBe(true);
+  });
+
+  it('pages through the gallery, and says why a file could not be added', () => {
+    const files = Array.from({ length: 31 }, (_, i) => ({ id: `f-${i}`, name: `file-${i}.png`, file_type: 'image/png' }) as FileAttachment);
+    imageGallery.listImages.mockImplementation((page = 1, limit = 30) =>
+      of({ results: files.slice((page - 1) * limit, page * limit), total_count: files.length, page }),
+    );
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.openGalleryPicker();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.composer__gallery-thumb')).toHaveLength(30);
+
+    const more = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Load more');
+    more!.click();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.composer__gallery-thumb')).toHaveLength(31);
+
+    imageGallery.referenceImage.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+    fixture.componentInstance.selectGalleryImage(files[30]);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.galleryOpen()).toBe(true);
+    expect(host.querySelector('.composer__gallery-popover [role="alert"]')?.textContent).toContain('Could not add file-30.png.');
   });
 
   it('toggles composer expand state when the resizer is clicked', () => {

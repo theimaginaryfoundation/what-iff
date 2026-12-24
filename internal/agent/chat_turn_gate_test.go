@@ -603,15 +603,18 @@ func TestFailInFlightTurns_FinishesThisProcesssTurnJobs(t *testing.T) {
 	now := time.Now()
 	running := store.add(userID, chatID, models.JobStatusProcessing, now)
 	replied := store.add(userID, chatID, models.JobStatusCompactionComplete, now)
+	saved := store.add(userID, chatID, models.JobStatusProcessing, now) // its reply was saved a moment ago
+	store.jobs[saved.ID].ResultID = new(uuid.New())
 	stopped := store.add(userID, chatID, models.JobStatusCancelled, now)
 	elsewhere := store.add(userID, chatID, models.JobStatusProcessing, now) // another instance's
-	for _, j := range []*models.Job{running, replied, stopped} {
+	for _, j := range []*models.Job{running, replied, saved, stopped} {
 		a.turns.add(j.ID, userID, chatID)
 	}
 
 	a.FailInFlightTurns(context.Background())
 	require.Equal(t, models.JobStatusFailed, store.status(running.ID))
-	require.Equal(t, []uuid.UUID{running.ID}, store.partials, "a failed turn is offered to the Advanced-draft path first")
+	require.ElementsMatch(t, []uuid.UUID{running.ID, saved.ID}, store.partials, "a turn that may fail is offered to the Advanced-draft path first")
+	require.Equal(t, models.JobStatusComplete, store.status(saved.ID), "a saved reply is not called a failure")
 	require.Equal(t, models.JobStatusComplete, store.status(replied.ID), "a turn past its reply completes")
 	require.Equal(t, models.JobStatusCancelled, store.status(stopped.ID), "terminal jobs are left alone")
 	require.Equal(t, models.JobStatusProcessing, store.status(elsewhere.ID), "only this process's turns")

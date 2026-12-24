@@ -20,6 +20,22 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
+// runQueuedExport waits for a build slot and runs the export. The wait doesn't count towards the
+// export's timeout; every export ahead of it has that timeout, so the wait ends too.
+func (h *Handler) runQueuedExport(ctx context.Context, userID, jobID uuid.UUID) {
+	report := func(p models.AccountExportProgress) { h.setProgress(ctx, userID, jobID, p) }
+	if err := waitExportSlot(ctx, h.exports, models.JobTypeAccountExport, report); err != nil {
+		telemetry.Global().TrackJob(ctx, models.JobTypeAccountExport)(telemetry.JobOutcomeFromError(err))
+		h.logger.Warn("account export: gave up waiting for a slot", zap.String("job_id", jobID.String()), zap.Error(err))
+		h.failExport(ctx, userID, jobID, "Export was interrupted while waiting for other exports to finish; please try again")
+		return
+	}
+	defer func() { <-h.exports }()
+	ctx, cancel := context.WithTimeout(ctx, exportJobTimeout)
+	defer cancel()
+	h.runAccountExport(ctx, userID, jobID)
+}
+
 // runAccountExport streams the export ZIP into storage as it is built, presigns a link, and emails
 // it. All failures are recorded on the job and swallowed so a panic never takes down the request
 // path. The download link is emailed and never written to the job (email-only delivery is the
@@ -84,6 +100,7 @@ func (h *Handler) runAccountExport(ctx context.Context, userID, jobID uuid.UUID)
 	if err != nil {
 		h.logger.Error("account export: presign failed", zap.String("job_id", jobID.String()), zap.Error(err))
 		fail(err)
+		h.removeUndelivered(ctx, key)
 		h.failExport(ctx, userID, jobID, "Failed to prepare download link")
 		return
 	}
@@ -100,16 +117,15 @@ func (h *Handler) runAccountExport(ctx context.Context, userID, jobID uuid.UUID)
 	if err != nil {
 		h.logger.Error("account export: email send failed", zap.String("job_id", jobID.String()), zap.Error(err))
 		fail(err)
-		// The link is undeliverable, so the uploaded archive is unreachable — clean it up rather than
-		// leaving an orphan (best effort; an S3 lifecycle rule is the backstop).
-		if delErr := h.fileStore.DeleteFile(ctx, key); delErr != nil {
-			h.logger.Warn("account export: failed to remove archive after email failure", zap.String("key", key), zap.Error(delErr))
-		}
+		h.removeUndelivered(ctx, key)
 		h.failExport(ctx, userID, jobID, "Export built but the notification email could not be sent")
 		return
 	}
 
 	outcome = telemetry.JobOutcomeSuccess
+	// The link is on its way, so record that even if the server is shutting down.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobWriteTimeout)
+	defer cancel()
 	h.setProgress(ctx, userID, jobID, models.AccountExportProgress{
 		Phase:   models.AccountExportPhaseComplete,
 		Counts:  counts,
@@ -123,6 +139,17 @@ func (h *Handler) runAccountExport(ctx context.Context, userID, jobID uuid.UUID)
 		"counts": counts,
 	})
 	h.logger.Info("account export complete", zap.String("job_id", jobID.String()), zap.String("key", key))
+}
+
+// removeUndelivered deletes an uploaded archive whose link never reached the user, so nobody can
+// download it. The export's own context may have ended, which is one reason a link is not
+// delivered, so this runs on a fresh one. Best effort: the bucket's expiry rule is the backstop.
+func (h *Handler) removeUndelivered(ctx context.Context, key string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobWriteTimeout)
+	defer cancel()
+	if err := h.fileStore.DeleteFile(ctx, key); err != nil {
+		h.logger.Warn("account export: failed to remove undelivered archive", zap.String("key", key), zap.Error(err))
+	}
 }
 
 // accountExportItemKinds maps the export's section counts to FileOperationItems kinds.
@@ -272,6 +299,9 @@ func (h *Handler) failExport(ctx context.Context, userID, jobID uuid.UUID, msg s
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 	}
+	// A failed export doesn't hold the cooldown (HasRecentJobOfType skips failed jobs too), so the
+	// user can retry right away.
+	h.limiter.forget(userID)
 	h.setProgress(ctx, userID, jobID, models.AccountExportProgress{Phase: models.AccountExportPhaseFailed, Message: msg})
 	if _, err := h.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusFailed, msg); err != nil {
 		h.logger.Warn("account export: mark failed failed", zap.String("job_id", jobID.String()), zap.Error(err))

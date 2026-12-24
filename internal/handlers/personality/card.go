@@ -10,10 +10,8 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
-	"mime"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -40,6 +38,7 @@ func (h *Handler) ImportCharacterCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	handlerutils.AllowSlowUpload(w, h.logger, maxCardBytes)
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCardBytes))
 	if err != nil {
 		var tooBig *http.MaxBytesError
@@ -91,7 +90,6 @@ func (h *Handler) ImportCharacterCard(w http.ResponseWriter, r *http.Request) {
 	if warnings == nil {
 		warnings = []string{}
 	}
-	handlerutils.RefreshResponseWriteDeadline(w, 60*time.Second)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, models.PersonalityCardImportResult{
 		Personality: *created,
 		LoreFiles:   lore,
@@ -190,9 +188,9 @@ func (h *Handler) ExportCharacterCard(w http.ResponseWriter, r *http.Request) {
 		body, contentType, extension = pngBody, "image/png", ".png"
 	}
 
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": stcard.FileStem(p.Name) + extension}))
+	handlerutils.SetAttachmentHeaders(w, stcard.FileStem(p.Name)+extension, contentType)
 	w.Header().Set("Cache-Control", "no-cache")
+	handlerutils.AllowSlowDownload(w, h.logger, int64(len(body)))
 	if _, err := w.Write(body); err != nil {
 		h.logger.Warn("failed to write character card response", zap.String("personality_id", personalityID.String()), zap.Error(err))
 	}

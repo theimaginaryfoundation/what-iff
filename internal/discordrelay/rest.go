@@ -101,6 +101,10 @@ func InviteURL(applicationID string) string {
 // REST is the discordgo-backed Discord. Sessions are cached per token so each
 // bot keeps its own rate-limit buckets.
 type REST struct {
+	// Client, when set, carries the requests in place of discordgo's own (tests, whose Discord is
+	// on loopback). Set it before the first call.
+	Client *http.Client
+
 	mu       sync.Mutex
 	sessions map[string]*discordgo.Session
 }
@@ -118,11 +122,36 @@ func (r *REST) session(token string) (*discordgo.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Do not let one bot's 429 stall a request indefinitely; the caller retries.
 	s.ShouldRetryOnRateLimit = true
 	s.MaxRestRetries = 2
+	if r.Client != nil {
+		s.Client = r.Client
+	}
 	r.sessions[token] = s
 	return s, nil
+}
+
+// errNotSent marks a request given up on before it left.
+var errNotSent = errors.New("not sent")
+
+// lockBucket takes a rate-limit bucket of discordgo's once a request may go out, as its own
+// LockBucket does, but stops waiting (errNotSent) when ctx ends.
+func lockBucket(ctx context.Context, s *discordgo.Session, id string) (*discordgo.Bucket, error) {
+	bucket := s.Ratelimiter.GetBucket(id)
+	for {
+		bucket.Lock()
+		if err := ctx.Err(); err != nil {
+			bucket.Unlock()
+			return nil, fmt.Errorf("%w: %w", errNotSent, err)
+		}
+		wait := s.Ratelimiter.GetWaitTime(bucket, 1)
+		if wait <= 0 {
+			bucket.Remaining--
+			return bucket, nil
+		}
+		bucket.Unlock()
+		relaykit.SleepCtx(ctx, wait)
+	}
 }
 
 // Forget drops the cached session for a token (after it was replaced or revoked).
@@ -221,35 +250,49 @@ func notTaken(err error) bool {
 	if errors.As(err, &rest) && rest.Response != nil {
 		return rest.Response.StatusCode < http.StatusInternalServerError
 	}
-	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) || relaykit.NeverSent(err)
+	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) || errors.Is(err, errNotSent) || relaykit.NeverSent(err)
 }
 
-// sendMessage is discordgo's ChannelMessageSendComplex for a messageSend. discordgo's own retry of
-// a 502 is off: it would hide that an earlier try may have been taken, and post retries anyway.
+// sendMessage is discordgo's ChannelMessageSendComplex for a messageSend. It waits out rate limits
+// itself, since discordgo would sleep through the end of ctx and leave no time to record that the
+// message was not sent. discordgo's own retry of a 502 is off: it would hide that an earlier try may
+// have been taken, and post retries anyway.
 func sendMessage(ctx context.Context, s *discordgo.Session, channelID string, msg messageSend) (*discordgo.Message, error) {
 	endpoint := discordgo.EndpointChannelMessages(channelID)
-	options := []discordgo.RequestOption{discordgo.WithContext(ctx), discordgo.WithRestRetries(0)}
 	var (
-		body []byte
-		err  error
+		contentType = "application/json"
+		body        []byte
+		err         error
 	)
 	if len(msg.Files) > 0 {
-		contentType, form, encodeErr := discordgo.MultipartBodyWithJSON(msg, msg.Files)
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		body, err = s.RequestRaw(http.MethodPost, endpoint, contentType, form, endpoint, 0, options...)
+		contentType, body, err = discordgo.MultipartBodyWithJSON(msg, msg.Files)
 	} else {
-		body, err = s.RequestWithBucketID(http.MethodPost, endpoint, msg, endpoint, options...)
+		body, err = json.Marshal(msg)
 	}
 	if err != nil {
 		return nil, err
 	}
-	var m discordgo.Message
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, fmt.Errorf("read discord's answer: %w", err)
+	for {
+		bucket, err := lockBucket(ctx, s, endpoint)
+		if err != nil {
+			return nil, err
+		}
+		answer, err := s.RequestWithLockedBucket(http.MethodPost, endpoint, contentType, body, bucket, 0,
+			discordgo.WithContext(ctx), discordgo.WithRestRetries(0), discordgo.WithRetryOnRatelimit(false))
+		var limited *discordgo.RateLimitError
+		if errors.As(err, &limited) {
+			relaykit.SleepCtx(ctx, limited.RetryAfter)
+			continue // refused, so sending it again cannot repeat it; lockBucket sees whether ctx ended
+		}
+		if err != nil {
+			return nil, err
+		}
+		var m discordgo.Message
+		if err := json.Unmarshal(answer, &m); err != nil {
+			return nil, fmt.Errorf("read discord's answer: %w", err)
+		}
+		return &m, nil
 	}
-	return &m, nil
 }
 
 func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File, mentions []string) ([]string, error) {
@@ -300,7 +343,8 @@ func (r *REST) Typing(ctx context.Context, token, channelID string) error {
 	if err != nil {
 		return err
 	}
-	return classify(s.ChannelTyping(channelID, discordgo.WithContext(ctx)))
+	// Never waited for: a turn's watcher sends it, and the next one is due in seconds.
+	return classify(s.ChannelTyping(channelID, discordgo.WithContext(ctx), discordgo.WithRetryOnRatelimit(false)))
 }
 
 func (r *REST) SetProfile(ctx context.Context, token, username, avatarDataURI string) error {

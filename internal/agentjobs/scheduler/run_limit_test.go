@@ -30,14 +30,16 @@ import (
 
 // scriptedAgent answers every run with run's error and counts the runs that reached it.
 type scriptedAgent struct {
-	mu   sync.Mutex
-	runs int
-	run  func(n int) error // n is 1 for the first run
+	mu     sync.Mutex
+	runs   int
+	skills [][]uuid.UUID     // the skills each run was given
+	run    func(n int) error // n is 1 for the first run
 }
 
-func (a *scriptedAgent) HandleAgentJobPrompt(context.Context, uuid.UUID, string, *uuid.UUID, *uuid.UUID, []uuid.UUID, *models.Job) (*models.ChatMessage, error) {
+func (a *scriptedAgent) HandleAgentJobPrompt(_ context.Context, _ uuid.UUID, _ string, _, _ *uuid.UUID, skills []uuid.UUID, _ *models.Job) (*models.ChatMessage, error) {
 	a.mu.Lock()
 	a.runs++
+	a.skills = append(a.skills, skills)
 	n := a.runs
 	a.mu.Unlock()
 	if a.run == nil {
@@ -106,6 +108,26 @@ func (f *runLimitFixture) job(t *testing.T, cron string) *models.AgentJob {
 	return job
 }
 
+// oneOff is a one-off job with a thread, due at runAt.
+func (f *runLimitFixture) oneOff(t *testing.T, runAt time.Time) *models.AgentJob {
+	t.Helper()
+	ctx := context.Background()
+	chat := f.client.Chat.Create().SetName("thread").SetOwnerID(f.userID).SaveX(ctx)
+	job, err := f.ds.CreateAgentJob(ctx, f.userID, models.AgentJob{
+		Prompt: "remind me", ScheduleInput: "then", ScheduleType: models.AgentJobScheduleTypeAt, RunAt: &runAt, NextRunAt: &runAt,
+		Timezone: "UTC", Status: models.AgentJobStatusActive, ChatID: &chat.ID,
+	})
+	require.NoError(t, err)
+	return job
+}
+
+func (f *runLimitFixture) reload(t *testing.T, job *models.AgentJob) *models.AgentJob {
+	t.Helper()
+	got, err := f.ds.GetAgentJob(context.Background(), f.userID, job.ID)
+	require.NoError(t, err)
+	return got
+}
+
 // ran logs n earlier runs that started ago before now.
 func (f *runLimitFixture) ran(t *testing.T, n int, source models.AgentJobRunSource, ago time.Duration) {
 	t.Helper()
@@ -165,6 +187,43 @@ func TestRunLimit_DeferredRetryCountsOnlyWhenItRuns(t *testing.T) {
 	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{deferredRetryCount: 1, recurrenceHint: recurrenceBucketLong})
 	require.Equal(t, 1, f.agent.count())
 	require.Equal(t, schedulerMaxExecutionsPerWindow, f.window(t).Count(), "the retry counts once")
+}
+
+// A one-off job over the limit is tried again twice. If it still cannot run it ends as failed, rather
+// than staying active to run at whatever time the scheduler next restarts.
+func TestRunLimit_OneOffJobIsRetriedThenFails(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, sched := f.manager(zap.NewNop())
+	ctx := context.Background()
+	f.ran(t, schedulerMaxExecutionsPerWindow, models.AgentJobRunWebhook, time.Minute)
+	job := f.oneOff(t, time.Now().Add(-time.Second))
+
+	m.executeAgentJobWithOptions(ctx, f.userID, job.ID, executionOptions{})
+	m.executeAgentJobWithOptions(ctx, f.userID, job.ID, executionOptions{deferredRetryCount: 1, recurrenceHint: recurrenceBucketLong})
+	require.Equal(t, 2, sched.scheduleCalls)
+	require.Equal(t, models.AgentJobStatusActive, f.reload(t, job).Status)
+
+	m.executeAgentJobWithOptions(ctx, f.userID, job.ID, executionOptions{deferredRetryCount: 2, recurrenceHint: recurrenceBucketLong})
+	got := f.reload(t, job)
+	require.Equal(t, 2, sched.scheduleCalls)
+	require.Equal(t, models.AgentJobStatusFailed, got.Status)
+	require.Equal(t, skippedLimitReason, got.LastError)
+	require.Nil(t, got.NextRunAt)
+	require.Zero(t, f.agent.count())
+}
+
+// A retry waiting when a one-off job is moved to a later time must not run it early and use it up.
+func TestRunLimit_RetryLeavesAMovedOneOffJobAlone(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	job := f.oneOff(t, time.Now().Add(24*time.Hour))
+
+	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{deferredRetryCount: 1, recurrenceHint: recurrenceBucketLong})
+	require.Zero(t, f.agent.count())
+	require.Equal(t, models.AgentJobStatusActive, f.reload(t, job).Status)
+
+	m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{manual: true})
+	require.Equal(t, 1, f.agent.count(), "Run now does not wait for it")
 }
 
 // The same firing dispatched on two instances runs once and counts once.
@@ -317,4 +376,50 @@ func TestRunLimit_LogsWhyFewerThanTenJobRunsMeetTheLimit(t *testing.T) {
 	for _, e := range logs.All() {
 		require.NotContains(t, fmt.Sprint(e.Message, e.ContextMap()), "SECRET PROMPT")
 	}
+}
+
+// flakyRecordStore fails the first fails writes of how a run ended.
+type flakyRecordStore struct {
+	*datastore.Datastore
+	fails int
+	tries int
+}
+
+func (s *flakyRecordStore) RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error) {
+	s.tries++
+	if s.tries <= s.fails {
+		return nil, errors.New("connection reset")
+	}
+	return s.Datastore.RecordAgentJobRun(ctx, userID, run)
+}
+
+// A database that is briefly away when a one-off job finishes must not leave the job active, to run a
+// second time later.
+func TestFinishedOneOffJobIsRecordedAfterABriefDatabaseError(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	store := &flakyRecordStore{Datastore: f.ds, fails: 2}
+	m.ds, m.runRecordRetryDelays = store, []time.Duration{0, 0, 0}
+	job := f.oneOff(t, time.Now().Add(-time.Second))
+
+	m.executeAgentJob(context.Background(), f.userID, job.ID)
+
+	got := f.reload(t, job)
+	require.Equal(t, 3, store.tries)
+	require.Equal(t, models.AgentJobStatusComplete, got.Status)
+	require.Equal(t, 1, got.RunCount)
+	require.Equal(t, 1, f.agent.count())
+}
+
+// A job deleted during its run has nothing to record, however often it is tried.
+func TestRunOfADeletedJobIsRecordedOnce(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	store := &flakyRecordStore{Datastore: f.ds}
+	m.ds, m.runRecordRetryDelays = store, []time.Duration{0, 0, 0}
+	job := f.oneOff(t, time.Now().Add(-time.Second))
+	f.agent.run = func(int) error { return f.ds.DeleteAgentJob(context.Background(), f.userID, job.ID) }
+
+	m.executeAgentJob(context.Background(), f.userID, job.ID)
+	require.Equal(t, 1, store.tries)
 }

@@ -110,6 +110,24 @@ func TestWrapSafetyViolationErrorAttributesTheCallersProvider(t *testing.T) {
 	}
 }
 
+// DashScope refuses content with an error code alone. The same code from another provider is an
+// ordinary failure.
+func TestWrapSafetyViolationErrorReadsQwensRefusalCode(t *testing.T) {
+	t.Parallel()
+	refused := errors.New(`400 Bad Request: {"error":{"code":"data_inspection_failed","message":"Input data may contain inappropriate content.","type":"data_inspection_failed"}}`)
+
+	v, ok := IsSafetyViolationError(WrapSafetyViolationError(models.SafetyViolationProviderQwen, refused))
+	require.True(t, ok)
+	require.Equal(t, models.SafetyViolationProviderQwen, v.Provider)
+	require.Equal(t, "data_inspection_failed", v.ProviderCode)
+	require.Equal(t, "Input data may contain inappropriate content.", v.ProviderMessage)
+
+	_, ok = IsSafetyViolationError(WrapSafetyViolationError(models.SafetyViolationProviderMistral, refused))
+	require.False(t, ok)
+	_, ok = IsSafetyViolationError(WrapSafetyViolationError(models.SafetyViolationProviderQwen, errors.New(`400 {"error":{"code":"invalid_parameter_error"}}`)))
+	require.False(t, ok)
+}
+
 // The text-only path still exists for callers that genuinely cannot say which
 // provider refused (the image-generation path parses a raw provider error).
 // It should at least not attribute an obviously-named provider to OpenAI.

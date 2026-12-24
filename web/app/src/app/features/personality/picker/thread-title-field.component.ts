@@ -22,7 +22,7 @@ import { ChangeDetectionStrategy, Component, input, model, output } from '@angul
         class="rounded-lg border border-(--color-border-default) bg-(--color-surface-input) px-3 py-2 text-sm text-(--color-text-primary) outline-none focus:border-(--color-accent) focus:ring-2 focus:ring-(--color-accent)"
         data-testid="new-thread-title"
         data-autofocus
-        maxlength="255"
+        maxlength="200"
         autocomplete="off"
         [placeholder]="placeholder()"
         [value]="value()"

@@ -42,6 +42,7 @@ func TestResolveMentions(t *testing.T) {
 		{name: "not in inline code", in: "`@alice` ``a ` @alice`` @alice", want: "`@alice` ``a ` @alice`` <@1>", ids: []string{"1"}},
 		{name: "an unclosed backtick is text", in: "` @alice", want: "` <@1>", ids: []string{"1"}},
 		{name: "not in a code block", in: "```\n@alice\n```\n@alice", want: "```\n@alice\n```\n<@1>", ids: []string{"1"}},
+		{name: "after code on one line between fences", in: "```@alice```\n@alice", want: "```@alice```\n<@1>", ids: []string{"1"}},
 		{name: "not in a table, which is posted as code", in: "| a |\n|---|\n| @alice |\n\nhi", want: "| a |\n|---|\n| @alice |\n\nhi"},
 	}
 	for _, tt := range tests {

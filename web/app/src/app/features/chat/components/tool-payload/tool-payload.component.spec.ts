@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { ToolCall } from '../../../../core/models/toolcall.model';
 import { ToolPayloadComponent } from './tool-payload.component';
+import { replaceForTest } from '../../../../core/utils/replace-property.test-fixtures';
 
 describe('ToolPayloadComponent', () => {
   let fixture: ComponentFixture<ToolPayloadComponent>;
@@ -108,7 +109,8 @@ describe('ToolPayloadComponent', () => {
   it('shows the exact data under Raw and copies it as it was saved', async () => {
     const saved = '{"id":"m1","big":12345678901234567890,"gone":null}';
     show({ tool_input: '{"q":1}', tool_output: saved });
-    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const write = vi.fn().mockResolvedValue(undefined);
+    replaceForTest(navigator, 'clipboard', { value: { writeText: write } });
     expect(rawButton().getAttribute('aria-pressed')).toBe('false');
     rawButton().click();
     fixture.detectChanges();

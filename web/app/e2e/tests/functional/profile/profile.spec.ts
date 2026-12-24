@@ -188,29 +188,14 @@ test(
  * a local stack, but a deployed build authenticates against Cognito, so the
  * account would exist in the database and *not* in the user pool: the UI login
  * below could never succeed, and the row would be left behind with nothing to
- * clean it up. Currently fixme'd, so the body never runs — the tag is what
- * keeps that true the day someone flips the fixme, which is the explicit plan
- * once the wrong-current-password force-logout bug is fixed.
+ * clean it up.
  */
 test(
-  'changing password with the wrong current password logs the user out instead of showing an inline error',
+  'changing password with the wrong current password shows an inline error and keeps the session',
   { tag: '@needs-cognito-admin' },
   async ({ page, profileSettingsModal }) => {
-    // Real bug found via exploration: the backend correctly returns 401 for
-    // a wrong current password (internal/handlers/user/user.go), but the
-    // frontend's global auth.interceptor.ts treats ANY 401 (other than on
-    // /user/login, /user/register, /user/refresh) as session expiry — it
-    // calls authService.refreshToken(), retries the original request, and
-    // when that retry also 401s (still the wrong password, refreshing the
-    // token doesn't fix that) the shared catchError logs the user out. A
-    // wrong password on this one specific form should show an inline error,
-    // not end the session. See e2e/TEST_PLAN.md item 3.
-    test.fixme(true, 'Wrong current password force-logs-out via the global 401 interceptor — see #38');
-
-    /**
-     * Registered inline rather than via the `testUser` fixture so a fixme'd
-     * test doesn't create an account it never uses.
-     */
+    // The API answers 401 for a wrong current password, the status it also uses for an expired
+    // session, so the auth interceptor refreshes and retries once before the form gets the error.
     const { user } = await authenticateAsNewUser();
     await signInAs(page, user);
     const modal = await openProfileSettings(profileSettingsModal);

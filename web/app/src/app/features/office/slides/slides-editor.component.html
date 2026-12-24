@@ -50,7 +50,9 @@
           <div class="slides__group" aria-label="Arrange">
             <button type="button" class="slides__tool" (click)="reorder('forward')" title="Bring forward">Forward</button>
             <button type="button" class="slides__tool" (click)="reorder('backward')" title="Send backward">Backward</button>
-            <button type="button" class="slides__tool" (click)="duplicateSelected()" title="Duplicate (Ctrl+D)">Duplicate</button>
+            @if (canDuplicate()) {
+              <button type="button" class="slides__tool" (click)="duplicateSelected()" title="Duplicate (Ctrl+D)">Duplicate</button>
+            }
             <button type="button" class="slides__tool slides__tool--danger" (click)="deleteSelected()" title="Delete">Delete</button>
           </div>
           @if (el.kind === "shape") {
@@ -97,7 +99,13 @@
               </select>
               <label class="slides__color" title="Text colour">
                 A
-                <input type="color" [value]="selectedColor()" (input)="setTextColor($any($event.target).value)" aria-label="Text colour" />
+                <input
+                  type="color"
+                  [value]="selectedColor()"
+                  (input)="setTextColor($any($event.target).value)"
+                  (change)="endColorPick()"
+                  aria-label="Text colour"
+                />
               </label>
               <button
                 type="button"
@@ -139,19 +147,37 @@
             <div class="slides__group" aria-label="Shape">
               <label class="slides__color" title="Fill">
                 Fill
-                <input type="color" [value]="selectedFill()" (input)="setFill($any($event.target).value)" aria-label="Fill colour" />
+                <input
+                  type="color"
+                  [value]="selectedFill()"
+                  (input)="setFill($any($event.target).value)"
+                  (change)="endColorPick()"
+                  aria-label="Fill colour"
+                />
               </label>
               <button type="button" class="slides__tool" (click)="clearFill()">No fill</button>
               <label class="slides__color" title="Outline">
                 Line
-                <input type="color" [value]="selectedBorder()" (input)="setBorder($any($event.target).value)" aria-label="Outline colour" />
+                <input
+                  type="color"
+                  [value]="selectedBorder()"
+                  (input)="setBorder($any($event.target).value)"
+                  (change)="endColorPick()"
+                  aria-label="Outline colour"
+                />
               </label>
             </div>
           } @else if (el.kind === "line" || el.kind === "image") {
             <div class="slides__group">
               <label class="slides__color" title="Line colour">
                 Line
-                <input type="color" [value]="selectedBorder()" (input)="setBorder($any($event.target).value)" aria-label="Line colour" />
+                <input
+                  type="color"
+                  [value]="selectedBorder()"
+                  (input)="setBorder($any($event.target).value)"
+                  (change)="endColorPick()"
+                  aria-label="Line colour"
+                />
               </label>
             </div>
           }
@@ -170,6 +196,7 @@
                 type="color"
                 [value]="slideBackground()"
                 (input)="setBackground($any($event.target).value)"
+                (change)="endColorPick()"
                 aria-label="Slide background colour"
               />
             </label>
@@ -218,6 +245,7 @@
         [attr.aria-label]="'Slide ' + (slideIndex() + 1) + ' of ' + deck().slides.length"
       >
         <app-slide-canvas
+          #canvas
           class="slides__canvas"
           [slide]="slide()"
           [size]="deck().size"
@@ -227,7 +255,6 @@
           [editingId]="editingId()"
           [label]="readOnly() ? 'Slide ' + (slideIndex() + 1) : ''"
           (select)="onSelect($event)"
-          (gestureStart)="onGestureStart()"
           (geometryChange)="onGeometryChange($event)"
           (rotationChange)="onRotationChange($event)"
           (requestEdit)="onRequestEdit($event)"
@@ -328,6 +355,7 @@
         } @else {
           <label class="slides__notes-label" for="slides-notes">Speaker notes</label>
           <textarea
+            #notesInput
             id="slides-notes"
             class="slides__notes-input"
             rows="3"

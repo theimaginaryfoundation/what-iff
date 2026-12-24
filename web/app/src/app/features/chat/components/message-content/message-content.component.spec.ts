@@ -10,6 +10,7 @@ import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { MessageContentComponent } from './message-content.component';
 import { of } from 'rxjs';
 import { DiagramPictures } from '../../../diagrams/diagram-pictures.service';
+import { replaceForTest } from '../../../../core/utils/replace-property.test-fixtures';
 
 describe('MessageContentComponent', () => {
   // KaTeX is a large module the component imports on first use. Load it once up front so a cold
@@ -82,7 +83,7 @@ describe('MessageContentComponent', () => {
 
   it('adds a copy button to each code block, quote and table that copies just that block', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({ writeText, write: () => Promise.resolve() } as unknown as Clipboard);
+    replaceForTest(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() } });
     fixture.componentRef.setInput('content', 'Intro\n\n```sh\necho hi\n```\n\n> quoted *text*\n\n| A | B |\n| - | - |\n| 1 | 2 |\n');
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;

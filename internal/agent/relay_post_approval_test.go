@@ -41,6 +41,7 @@ type relayPostFixture struct {
 	bind           func(thread uuid.UUID, withoutAsking bool)
 	unbind         func()
 	posted         func() []uuid.UUID
+	failReads      func(err error)
 }
 
 func relayPostFixtures(t *testing.T) []relayPostFixture {
@@ -54,15 +55,15 @@ func relayPostFixtures(t *testing.T) []relayPostFixture {
 		{discordPostToolName, "Discord", &d.fakeRelayChats, db.ID, func(thread uuid.UUID, free bool) {
 			db.ChatID, db.PostWithoutAsking = thread, free
 			d.bindings, d.pending = []models.DiscordBinding{db}, nil
-		}, func() { d.bindings = nil }, func() []uuid.UUID { return d.pending }},
+		}, func() { d.bindings = nil }, func() []uuid.UUID { return d.pending }, func(err error) { d.listErr = err }},
 		{slackPostToolName, "Slack", &s.fakeRelayChats, sb.ID, func(thread uuid.UUID, free bool) {
 			sb.ChatID, sb.PostWithoutAsking = thread, free
 			s.bindings, s.pending = []models.SlackBinding{sb}, nil
-		}, func() { s.bindings = nil }, func() []uuid.UUID { return s.pending }},
+		}, func() { s.bindings = nil }, func() []uuid.UUID { return s.pending }, func(err error) { s.listErr = err }},
 		{buzzPostToolName, "Buzz", &b.fakeRelayChats, bb.ID, func(thread uuid.UUID, free bool) {
 			bb.ChatID, bb.PostWithoutAsking = thread, free
 			b.bindings, b.pending = []models.BuzzBinding{bb}, nil
-		}, func() { b.bindings = nil }, func() []uuid.UUID { return b.pending }},
+		}, func() { b.bindings = nil }, func() []uuid.UUID { return b.pending }, func(err error) { b.listErr = err }},
 	}
 }
 
@@ -197,6 +198,42 @@ func TestRelayPost_ApprovalDoesNotCarryOverToAChangedChannel(t *testing.T) {
 				assert.Empty(t, f.posted())
 			})
 		}
+	}
+}
+
+// channelsRead is a *ChannelsFor lookup that must not fail.
+func channelsRead[B any](channels []B, err error) []B {
+	if err != nil {
+		panic(err)
+	}
+	return channels
+}
+
+// A failed read of the channels is reported as one, before the approval card and after it: "no
+// connected channels" would have the agent tell the owner their connection is gone.
+func TestRelayPost_AFailedReadIsNotNoChannels(t *testing.T) {
+	check := func(t *testing.T, err error) {
+		t.Helper()
+		require.ErrorContains(t, err, "try again")
+		assert.NotContains(t, err.Error(), "no connected")
+		assert.NotContains(t, err.Error(), "connection refused", "the database's error is for the log")
+	}
+	for _, f := range relayPostFixtures(t) {
+		t.Run(f.tool, func(t *testing.T) {
+			h := newApprovalHarness(t, time.Minute)
+			f.bind(uuid.New(), false)
+			f.failReads(errors.New("connection refused"))
+			check(t, wait(t, h.call(t, context.Background(), f.tool, toGeneral)).err)
+			assert.Empty(t, h.prompts.created)
+
+			f.failReads(nil)
+			done := h.call(t, context.Background(), f.tool, toGeneral)
+			prompt := nextPrompt(t, h.prompts)
+			f.failReads(errors.New("connection refused"))
+			h.answer(t, prompt, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+			check(t, wait(t, done).err)
+			assert.Empty(t, f.posted())
+		})
 	}
 }
 

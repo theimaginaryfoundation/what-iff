@@ -139,7 +139,7 @@ export function injectMarkupSender(): (chatId: string, source: FileAttachment | 
     const onMessage = [...contextPanel.composerPending(), ...contextPanel.composerAttachments()];
     const attachSource = !!source && !holdsFile(onMessage, source);
     const attachments = await uploadMarkup(ops, chatId, source, result, { attachSource });
-    for (const attachment of attachments) contextPanel.requestComposerAttachment(attachment);
+    for (const attachment of attachments) contextPanel.requestComposerAttachment(attachment, chatId);
     contextPanel.refreshFiles();
   };
 }

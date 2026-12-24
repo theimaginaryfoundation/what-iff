@@ -58,8 +58,7 @@ func (h *Handler) ExportChat(w http.ResponseWriter, r *http.Request) {
 	filename := fmt.Sprintf("%s.zip", safeChatName)
 
 	// Set headers for ZIP file download
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	handlerutils.SetAttachmentHeaders(w, filename, "application/zip")
 	w.Header().Set("Cache-Control", "no-cache")
 
 	// Stream the export directly to the response writer
@@ -145,8 +144,8 @@ func sanitizeFilename(name string) string {
 
 	// Limit length to avoid issues with filesystem limits
 	if len(sanitized) > 200 {
-		sanitized = sanitized[:200]
-		// Trim any trailing incomplete words or spaces
+		// The cut may fall inside a character; what is left of it is dropped.
+		sanitized = strings.ToValidUTF8(sanitized[:200], "")
 		sanitized = strings.TrimSpace(sanitized)
 	}
 

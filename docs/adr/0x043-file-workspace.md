@@ -119,6 +119,8 @@ The gallery's rename, move, delete, previous and next actions live in the worksp
 **Each format keeps the original package and changes only what the edit touched.**
 A file nobody edited stays byte-identical part by part, or equivalent where a library must rewrite it, and anything kept but not editable is named in a notice.
 Every converter returns its data and a fidelity report: `dropped` for real losses, which make the host confirm before saving, and `warnings` for what is kept or approximated.
+The notice above an office editor lists both, from opening the file and from the last save.
+`docx-lossless.spec.ts` saves small Word files with no edit and requires every element and attribute in them to come back as often as before, so a new kind of content gets a fixture there.
 
 The editor is the viewer: one component per office format, opened read-only in view mode and always on a phone.
 Read-only is enforced twice, because Univer's workbook lock does not hold on a freshly created unit: the editor layer stops keys and double-clicks that would change content, and sets the lock again once the unit is up.
@@ -142,7 +144,8 @@ All Univer packages must be the same version: a mismatched package loads a secon
 `features/office/xlsx` converts between ExcelJS and Univer's `IWorkbookData`; `features/office/sheets` is the editor.
 Saving writes through ExcelJS, then reinjects what it cannot carry from the original package.
 ExcelJS reads a copy of the package spelled the way Excel spells it (`xlsx-exceljs-input.ts`), because it throws on valid files from other writers such as openpyxl.
-Chart sheets, and the kept objects of a sheet renamed in the editor, are lost on save and reported as dropped, so the workspace asks first.
+Chart sheets, the kept objects of a sheet renamed in the editor, and new pivot tables with no fields chosen are left out on save and reported as dropped, so the workspace asks first.
+A sheet's protection, page setup, headers and footers and views go by its id in the editor, so they stay with it through a rename.
 
 | Feature | Behaviour |
 |---|---|
@@ -157,6 +160,7 @@ Chart sheets, and the kept objects of a sheet renamed in the editor, are lost on
 The chart, pivot and slicer panels read the sheet through `SheetGrid`, a small interface over Univer's facade, so their logic is tested against an in-memory grid.
 
 **Charts.** Univer's open-source packages have no charts, so ours are pictures Univer can move and resize, drawn by `shared/chart-svg.ts` from a chart model parsed out of the chart XML.
+Negative values go on the other side of a zero line, except in pies and radar charts, which draw them as zero.
 They redraw from live cells, and leave out hidden rows when the chart does.
 The panel edits type, grouping, title, legend, axis titles, series references and colours, and adds and deletes charts.
 An untouched chart stays byte-identical, a chart whose cells changed gets new caches only, and an edit patches the original XML, keeping its style parts, formatting and `extLst`.
@@ -167,9 +171,11 @@ The panel assigns fields to Rows, Columns, Values and Filters, with 11 aggregati
 An untouched pivot stays byte-identical. An edited one regenerates its layout XML and sets `refreshOnLoad`, so Excel rebuilds it on open.
 Pivots on one cache are rewritten together, so if one of them is view-only (calculations, filters, formatting tied to items) the rest are too.
 A layout that would grow over other cells asks first, whether it comes from an edit, a refresh or a slicer; a slicer that cannot apply leaves everything as it was and says why.
+A new pivot is not written until it has been laid out: before that its parts only hold its name, and a table definition without a location is not valid. Until then it takes no slicer either.
 
 **Slicers.** Pivot-backed and table-backed slicers are read, kept and written back, and filter from the panel.
-A pivot slicer recomputes every pivot it drives; a table slicer hides rows and writes the table's `filterColumn`.
+A pivot slicer recomputes every pivot it drives; a table slicer hides rows on the table's sheet, which need not be the slicer's, and writes the `filterColumn` of its own column.
+The table's other filters stay in the file and keep their rows hidden. The editor reads only lists of values; which rows a condition, a colour or dates hide is taken from what is hidden when the file opens.
 They draw as pictures at their anchors. Univer's float DOM needs a React component, so they are not clickable on the grid.
 
 ### 9. Documents
@@ -185,9 +191,14 @@ A read-only document is a disabled snapshot rather than a permission lock, which
 
 | Feature | Behaviour |
 |---|---|
-| Table borders | Resolved as Word does: the table style and its `basedOn`, the table's `tblBorders`, first and last row and column formatting where `tblLook` turns it on, then the cell's `tcBorders`. A side with no line is stated as invisible, because Univer draws a default gray line where a cell has no border data, and saves as `nil`. |
+| Table borders | Resolved as Word does: the table style and its `basedOn`, the table's `tblBorders`, first and last row and column formatting where `tblLook` turns it on, then the cell's `tcBorders`. A side with no line is stated as invisible, because Univer draws a default gray line where a cell has no border data, and saves as `nil`. Each cell of a vertical merge keeps its own lines (`docxMergedBorders`): Word takes the bottom line from the last one, Univer from the first. |
 | Soft line breaks | Stay inside their paragraph as an unmarked `\v`, which Univer draws as a line break in a paginated document; column breaks are marked as such. |
 | Content controls | `CustomRangeType.SDT` ranges at run, block, row and cell level, with `w:sdtPr` kept. Typing over a placeholder clears `w:showingPlcHdr`. Univer enforces `w:lock`. |
+| Run formatting | A run keeps its own `w:rPr` (`docxRPr`) when that says more than Univer's text style, such as an East Asian font, right-to-left text or a theme colour. A save replaces only the properties edited since. |
+| Pictures | A picture keeps its own `w:drawing` (`docxDrawing`), with its crop, rotation, shape, outline and click link. A save changes only its size, position and description, and writes a plain picture when the image itself was replaced. |
+| Sections | Each section break keeps its headers, footers, page setup and columns, and the elements of `w:sectPr` go back as they were unless the setup they describe was edited. |
+| Fields | A field within one paragraph is a range over its result. One that spans paragraphs, holds a field in its instruction or has form settings keeps its markup as opaque runs around the result. If an edit removes one end, the save leaves out the other. |
+| Symbols, alignment tabs | One character on screen, with the element it stands for kept on it. |
 | Tracked changes | Insertions stay wrapped and show coloured on screen, with nothing added to the saved formatting. Deletions, moves and property changes ride through as they were. |
 | Footnotes, endnotes | Native Univer notes, in `snapshot.notes`. |
 | Bookmarks, comments | Ranges that move with edits; `comments.xml` is untouched. |
@@ -201,11 +212,13 @@ Selection, drag, resize and rotate use pointer events, and pure deck commands ba
 Saving patches the original package.
 Slides and shapes carry their source identity (the part path and `p:cNvPr@id`), so untouched parts are copied byte for byte, keeping masters, layouts, theme, media, charts, animations, comments, sections and fonts.
 A changed slide has only its changed shapes patched, using the original paragraph and run properties as templates.
+Formatting that is off is written as off where the text would otherwise inherit it, and a link that did not change keeps its element, so jumps between slides survive an edit to their text.
+Tables, charts and groups cannot be duplicated on their own, because the writer has no way to make new ones; duplicating the slide copies them.
 Slides added, copied, removed or reordered update the slide list, relationships, content types and sections.
 `pptxgenjs` writes a deck only when it has no original.
 
 `pptxtojson` lists slides by part number, so the importer orders them by `p:sldIdLst` itself.
-The canvas caches trusted HTML per text body, because a new `SafeHtml` on each check makes Angular set `innerHTML` again, wiping what is being typed.
+The canvas caches trusted HTML per text, because a new `SafeHtml` on each check makes Angular set `innerHTML` again, wiping what is being typed.
 
 ### 11. Notebooks
 
@@ -275,11 +288,17 @@ Python loads from jsDelivr at run time, the kernel's default, rather than self-h
   - Timelines are kept but not shown.
   - Comments anchored to drawings are not written, and new comments are authored "WhatIff user", because Univer's current user is not wired to the signed-in user.
   - Renaming a sheet orphans its kept drawing and chart references.
+  - A row that both a table slicer and a filter the editor cannot work out hide in the file shows again when the slicer is cleared, until the filter is reapplied in Excel.
+  - When a slicer replaces such a filter on its own column and the table has another one, the rows only those filters hid show, because nothing says which filter hid which row. The other filter stays in the file and hides its rows again when reapplied in Excel.
+  - Removing a slicer takes its column's filter with it, except one the editor cannot work out that no choice in the slicer has replaced: that one stays, with its rows hidden.
 - **Documents.**
   - Table borders cannot be edited here, because Univer has no command for them.
   - Shading and text formatting from table styles are not applied, including banded rows and header-row colours; only their borders are.
   - Tracked changes cannot be accepted or rejected here, new typing is not tracked, and deleted text does not show.
   - Content-control pickers open only in Word, and data-bound controls refresh from the document's data there.
+  - Pictures are shown without their crop, rotation or shape.
+  - Fields and tables of contents show their last result, and update in Word.
+  - A save loses these without a notice: a footnote's custom mark setting (`w:customMarkFollows`) and the formatting of its reference, `w:dirty` on a field within one paragraph, the lock on a `w:fldSimple`, the target frame of a link, and `w:bdo`.
   - Backspace directly after an opaque run or a deletion appears to do nothing; ArrowLeft steps past it.
 - **Slides.** Gradient and picture fills, group contents, table geometry, and video and audio are kept but not editable.
 - **Notebooks.** Formats before 4 are refused with a reason.

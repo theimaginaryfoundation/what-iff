@@ -1800,7 +1800,7 @@ export interface paths {
         get?: never;
         /**
          * Post the next reply to a channel
-         * @description Arms the composer toggle. The next reply in the thread is posted to the binding's channel; the request expires after 30 minutes.
+         * @description Arms the composer toggle. The next reply in the thread is posted to the binding's channel; the request expires after 30 minutes. A binding that is broken, or whose bot is paused, cannot be armed (409); a pause also stops a post already armed.
          */
         put: {
             parameters: {
@@ -1823,6 +1823,7 @@ export interface paths {
                 };
                 401: components["responses"]["DiscordUnauthorized"];
                 404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
                 500: components["responses"]["DiscordServerError"];
             };
         };
@@ -3854,7 +3855,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Listing the provider's models failed, and nothing was stored. `code` is `provider_unreachable`, `provider_key_rejected`, `provider_incompatible` or `provider_unavailable`; `details.preset` names the preset. */
+                /** @description Listing the provider's models failed, and nothing was stored. `code` is `provider_unreachable`, `provider_key_rejected`, `provider_incompatible`, `provider_unavailable`, or `provider_address_not_public` when the address is on a private network and this server connects to public addresses only; `details.preset` names the preset. */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -6268,7 +6269,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`), or the model is experimental and the account has not enabled those */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6279,6 +6280,15 @@ export interface paths {
                 };
                 /** @description Chat not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Schedule parsing needs a model the account can't use: `provider_not_configured` (no key for its provider, named in `details`), or `utility_model_not_set` / `utility_role_off` / `utility_model_unavailable` (the simple role has no model chosen, is switched off, or its chosen model can't be used; `details.role` names it) */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6427,7 +6437,7 @@ export interface paths {
         };
         /**
          * Update agent job
-         * @description Updates an AgentJob. The prompt, parameter definitions and parameter values are saved together and checked against each other (ADR 0x044); the status becomes `needs_values` when an active job is saved with a parameter that has no value, and `active` again once a `needs_values` job's values are all set. Parameter problems answer 400 with code job_parameters_invalid and details (AgentJobParametersError).
+         * @description Updates an AgentJob. The prompt, parameter definitions and parameter values are saved together and checked against each other (ADR 0x044); the status becomes `needs_values` when an active job is saved with a parameter that has no value, and `active` again once a `needs_values` job's values are all set. Parameter problems answer 400 with code job_parameters_invalid and details (AgentJobParametersError). An update refused for one field saves none of them.
          */
         put: {
             parameters: {
@@ -6472,7 +6482,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`), or the model is experimental and the account has not enabled those */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6481,8 +6491,17 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description AgentJob not found */
+                /** @description AgentJob not found, or no thread of yours has that chat_id */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Schedule parsing needs a model the account can't use: `provider_not_configured` (no key for its provider, named in `details`), or `utility_model_not_set` / `utility_role_off` / `utility_model_unavailable` (the simple role has no model chosen, is switched off, or its chosen model can't be used; `details.role` names it) */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -7405,7 +7424,8 @@ export interface paths {
         put?: never;
         /**
          * Restart async personality generation
-         * @description Enqueues a new background generation job for the same flow answers.
+         * @description Enqueues a new background generation job for the same flow answers. The current draft stays
+         *     in place until the job saves the new one, so it is kept if the job fails.
          */
         post: {
             parameters: {
@@ -7456,6 +7476,180 @@ export interface paths {
                     };
                 };
                 /** @description Generation job already active */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PersonalityMediaJobConflict"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personality/generate/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a personality from a generated draft
+         * @description Creates the personality the flow generated and marks the flow accepted. The user's first
+         *     personality becomes their default. Unless the flow's image style is `none`, a job starts
+         *     that draws the default expressions.
+         *
+         *     Repeating the call does not create a second personality: it returns the one the first call
+         *     made and ignores the request body.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Flow ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["AcceptFlowRequest"];
+                };
+            };
+            responses: {
+                /** @description The draft was already accepted; returns the personality made from it */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Personality"];
+                    };
+                };
+                /** @description Personality created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Personality"];
+                    };
+                };
+                /** @description Invalid flow ID or body, or the flow has not been generated yet */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Flow not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The draft was already accepted and its personality has been deleted */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personality/generate/{id}/portrait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate a portrait for a generated draft
+         * @description Starts a background job that draws a portrait in the flow's image style.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Flow ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Portrait job enqueued */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PersonalityMediaJobResponse"];
+                    };
+                };
+                /** @description Invalid flow ID, the flow has not been generated yet, its image style is `none`, or it already has a reference image */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Flow not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Another personality media job is already running */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7533,6 +7727,250 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personality/prompt-defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the default agent prompts
+         * @description Returns the built-in prompts a personality uses when it does not set its own.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The default prompts */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PromptDefaults"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personality/active-media-job": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the running personality media job
+         * @description Returns the user's running expression, portrait or personality generation job, if there is one.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The running job */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ActivePersonalityMediaJob"];
+                    };
+                };
+                /** @description No job is running */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personality/{id}/prompt-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a personality's system prompt changes
+         * @description Lists every change to the personality's system prompt, newest first.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Personality ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The changes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PersonalityPromptChange"][];
+                    };
+                };
+                /** @description Invalid personality ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Personality not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/personality/{id}/prompt-changes/{change_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo a system prompt change
+         * @description Sets the personality's system prompt back to the one the change replaced. This is recorded
+         *     as a change of its own, so it can be undone too.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Personality ID */
+                    id: string;
+                    /** @description Prompt change ID */
+                    change_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The change that restored the prompt, or the given change when the prompt was already the old one */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PersonalityPromptChange"];
+                    };
+                };
+                /** @description Invalid personality or prompt change ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Personality or prompt change not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -8253,6 +8691,366 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mood": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List moods
+         * @description Lists the user's moods, newest first.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Page number (default 1) */
+                    page?: number;
+                    /** @description Number of items per page (default 20) */
+                    limit?: number;
+                    /** @description Only moods whose name contains this text (case-insensitive) */
+                    name?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The moods */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PaginatedResponse"] & {
+                            results?: components["schemas"]["Mood"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a mood */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MoodRequest"];
+                };
+            };
+            responses: {
+                /** @description Mood created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Mood"];
+                    };
+                };
+                /** @description Invalid body, no name, or more than one image */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An image or ritual does not exist, or the image is not an image file */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mood/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a mood */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Mood ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The mood */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Mood"];
+                    };
+                };
+                /** @description Invalid mood ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Mood not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Replace a mood
+         * @description Replaces the mood's name, texts and recommended model. `image_ids`, `ritual_ids`,
+         *     `reasoning_effort` and `agent_loop` keep their stored value when left out.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Mood ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MoodRequest"];
+                };
+            };
+            responses: {
+                /** @description The updated mood */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Mood"];
+                    };
+                };
+                /** @description Invalid mood ID or body, no name, or more than one image */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Mood not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An image or ritual does not exist, or the image is not an image file */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Delete a mood */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Mood ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Mood deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid mood ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Mood not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mood/{id}/personalities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set which personalities have a mood
+         * @description Replaces the whole list. An empty list takes the mood away from every personality.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Mood ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AttachMoodToPersonalitiesRequest"];
+                };
+            };
+            responses: {
+                /** @description List replaced */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid mood ID or body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Mood or personality not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9169,7 +9967,7 @@ export interface paths {
         put?: never;
         /**
          * Patch memories in batch
-         * @description Applies the same patch to multiple memories (e.g. move / archive). Useful for bulk Move (level + pinned_personality_id) and Archive (status). When all_or_none is true, the first failure aborts remaining ids; each successful UpdateMemory is already committed (not one encompassing transaction). When all_or_none is false, missing ids are skipped; unexpected errors abort.
+         * @description Applies the same patch to multiple memories (e.g. move / archive). Useful for bulk Move (level + pinned_personality_id) and Archive (status). When all_or_none is true, the batch runs in one transaction, so if any id fails nothing is changed. When all_or_none is false, missing ids are skipped; unexpected errors abort.
          */
         post: {
             parameters: {
@@ -9471,6 +10269,80 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory/{id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pin a memory to a personality
+         * @description Pins a memory at the global or personality level to one personality, or unpins it, which
+         *     makes it global. A thread's memory cannot be pinned; move it with `POST /memory/{id}/scope`.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Memory ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UpdateMemoryPinRequest"];
+                };
+            };
+            responses: {
+                /** @description The updated memory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Memory"];
+                    };
+                };
+                /** @description Invalid memory ID, personality ID or body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Memory not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9968,7 +10840,9 @@ export interface paths {
          *     access to the app account alone cannot exfiltrate the full account, since the download also
          *     requires access to the user's mailbox.
          *
-         *     Rate limited to one export per user per 10 minutes.
+         *     At most one export per user per 10 minutes (`429`), and `409` while the user's previous one is
+         *     still waiting or running on the API instance that takes the request. A failed export can be
+         *     retried at once. Each API instance builds two at a time; others wait in the `queued` phase.
          */
         post: {
             parameters: {
@@ -9990,6 +10864,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An export is already in progress for this user */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -10262,6 +11145,9 @@ export interface paths {
          *
          *     An optional `selection` field narrows what is restored (a partial import). When omitted, the
          *     whole export is imported (backward-compatible).
+         *
+         *     Rate limited to one import per user per 10 minutes. An upload that is refused before anything
+         *     is restored (not an export ZIP, an unsupported version) can be retried at once.
          */
         post: {
             parameters: {
@@ -11270,7 +12156,7 @@ export interface paths {
          *     **Asynchronous:** Because exports can be large, the upload is staged and the
          *     actual parse + persistence run as a background job. The endpoint responds `202 Accepted` with a
          *     Job; poll `GET /job/{id}` for status (`pending`/`processing`/`complete`/`failed`) and a JSON
-         *     `progress` payload (`{phase, source, total, imported, skipped}`) to drive a progress UI.
+         *     `progress` payload (`{phase, source, total, imported, skipped, failed}`) to drive a progress UI.
          *
          *     **Chunking:** Each upload is capped at ~60 MB. The web client splits larger `conversations.json`
          *     exports at conversation boundaries and uploads them sequentially.
@@ -11285,7 +12171,9 @@ export interface paths {
          *     (unarchiving) it, so a bulk restore does not summarize every thread.
          *
          *     **Error reporting:** Per-conversation parse and persistence failures are non-fatal and logged
-         *     server-side; aggregate counts are reflected in the job's `progress`.
+         *     server-side; `failed` in the job's `progress` counts the conversations that were lost. One with
+         *     no user or assistant messages has nothing to import and is not counted. A job that imported and
+         *     skipped nothing but has failures ends as `failed`.
          *
          *     A malformed or truncated archive is a different case: once the JSON stream itself cannot be
          *     read any further, no remaining conversation can be recovered, so the job ends as `failed`
@@ -12178,6 +13066,15 @@ export interface paths {
                 };
                 /** @description Chat or personality not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The chat no longer uses the scratchpad the text was edited from (it changed personality or left its sandbox). Nothing was saved; read the context again. */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -13811,7 +14708,7 @@ export interface paths {
                         "application/json": components["schemas"]["WebhookChatMessageResponse"];
                     };
                 };
-                /** @description Invalid request data */
+                /** @description Invalid request data, or a `user` or `background` message over 25,000 characters (`message_too_long`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -13840,6 +14737,15 @@ export interface paths {
                 };
                 /** @description Chat not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request is larger than 1 MB */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -14406,6 +15312,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agent tools
+         * @description Lists the tools an agent can use and a chat can switch off. With `chat_id` it also lists the
+         *     tools only some chats have, such as posting to a connected channel.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description List the tools of this chat */
+                    chat_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The tools */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ToolMeta"][];
+                    };
+                };
+                /** @description Invalid chat ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/{chatId}/available-rituals": {
         parameters: {
             query?: never;
@@ -14753,7 +15729,8 @@ export interface paths {
         /**
          * Test MCP server connection
          * @description Tests a connector configuration by calling MCP `tools/list` using the provided unsaved form values.
-         *     This does not persist or modify connector records.
+         *     The form values are never saved. When `connector_id` is set and they equal the saved connector's,
+         *     a passing test also marks that connector active and stores its tool count.
          */
         post: {
             parameters: {
@@ -15731,6 +16708,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description chat_message_id or personality_id is not a UUID, or min_date or max_date is not an RFC 3339 date and time */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Unauthorized */
                 401: {
                     headers: {
@@ -16461,7 +17447,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description No such file */
+                /** @description No such file, or it has no stored content */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -17503,7 +18489,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an image
-         * @description Deletes one of the user's images: the stored object (unless a copy still references it), its thumbnail, then the row. Only images; other files go through `DELETE /file-attachment/{id}` or the bulk `POST /image-gallery/delete`.
+         * @description Deletes one of the user's images: the row, then its thumbnail and the stored object (unless a copy still references it). Only images; other files go through `DELETE /file-attachment/{id}` or the bulk `POST /image-gallery/delete`.
          */
         delete: {
             parameters: {
@@ -17881,7 +18867,7 @@ export interface paths {
         put?: never;
         /**
          * Delete many gallery files
-         * @description Deletes the given files (images, documents or any other upload), each with the cleanup its own route does: an image as `DELETE /image-gallery/{id}` (its stored image and thumbnail), any other file as `DELETE /file-attachment/{id}` (its stored objects, unless a chat-reuse copy still references them). One failure does not stop the rest. Ids that are not the caller's files, or do not exist, are reported in `failed` as "not found" rather than failing the request. Duplicate ids are deleted once.
+         * @description Deletes the given files (images, documents or any other upload) as `DELETE /file-attachment/{id}` does: each row, then its stored objects, unless a chat-reuse copy still references them. One failure does not stop the rest. Ids that are not the caller's files, or do not exist, are reported in `failed` as "not found" rather than failing the request. Duplicate ids are deleted once.
          */
         post: {
             parameters: {
@@ -18405,6 +19391,7 @@ export interface components {
             new_password: string;
         };
         /**
+         * @description A field left out is kept. An empty name is cleared; an empty email or timezone is kept.
          * @example {
          *       "email": "newemail@example.com",
          *       "first_name": "John",
@@ -19150,12 +20137,32 @@ export interface components {
         ChatContext: {
             /** Format: uuid */
             chat_id: string;
+            /**
+             * Format: uuid
+             * @description The personality whose scratchpad this is. Absent when the chat has no personality.
+             */
+            personality_id?: string;
+            /**
+             * @description `sandbox` when `active_scratchpad` is the sandboxed thread's own; `account` when it is the personality's.
+             * @enum {string}
+             */
+            context_scope: "account" | "sandbox";
             /** @description Latest scratchpad tied to the active personality. */
             active_scratchpad: string;
             /** @description Latest checkpoint summary for the chat. */
             summary: string;
         };
         PatchChatContextRequest: {
+            /**
+             * Format: uuid
+             * @description The `personality_id` the edited text was read with. When sent, the save is refused (409) if the chat has since moved to another personality.
+             */
+            personality_id?: string;
+            /**
+             * @description The `context_scope` the edited text was read with. When sent, the save is refused (409) if the chat has since left its sandbox.
+             * @enum {string}
+             */
+            context_scope?: "account" | "sandbox";
             /** @description Scratchpad text to persist for the active personality. */
             active_scratchpad: string;
         };
@@ -19199,7 +20206,7 @@ export interface components {
             oauth_refresh_fail_count?: number;
             oauth_has_refresh_token?: boolean;
             oauth_has_access_token?: boolean;
-            /** @description Runtime connector status (for example active, refresh_failed, needs_more_access, invalid, disabled). needs_more_access means the server asked for scopes the OAuth sign-in did not grant; the connector keeps working for the rest, and the next sign-in asks for the saved scopes plus the new ones. */
+            /** @description Runtime connector status (for example active, refresh_failed, needs_more_access, invalid, disabled). refresh_failed is a temporary problem that is retried by itself; invalid needs the owner to sign in or correct the connector. needs_more_access means the server asked for scopes the OAuth sign-in did not grant; the connector keeps working for the rest, and the next sign-in asks for the saved scopes plus the new ones. */
             status: string;
             /** @description Optional machine/user-readable reason associated with the current status. */
             status_reason?: string;
@@ -19690,10 +20697,10 @@ export interface components {
             /** @description The utility role the step runs on, so a client can show a role's notices together. Missing for a step this server doesn't know. */
             role?: components["schemas"]["UtilityRole"];
             /**
-             * @description Why. `provider_not_configured`: the account has no key for `provider` (or the deployment can't reach it at all). `provider_error`: the provider was asked and failed; background work runs again as the chat goes on. `model_unavailable`: the chosen model couldn't be used (turned off, its connection gone or unreachable, its key removed, or experimental after the account opted out); on a `fallback_<role>` step the role ran on its next choice, and on any other step it had none, so the step didn't run. `model_not_set`: no model is chosen for the role, so the step didn't run. A role switched off makes no notice.
+             * @description Why. `provider_not_configured`: the account has no key for `provider` (or the deployment can't reach it at all). `provider_error`: the provider was asked and failed; background work runs again as the chat goes on. `model_unavailable`: the chosen model couldn't be used (turned off, its connection gone or unreachable, its key removed, or experimental after the account opted out); on a `fallback_<role>` step the role ran on its next choice, and on any other step it had none, so the step didn't run. `model_not_set`: no model is chosen for the role, so the step didn't run. `memories_not_saved`: the step found memories but some could not be stored, and they are not tried again. A role switched off makes no notice.
              * @enum {string}
              */
-            code: "provider_not_configured" | "provider_error" | "model_unavailable" | "model_not_set";
+            code: "provider_not_configured" | "provider_error" | "model_unavailable" | "model_not_set" | "memories_not_saved";
             /** @description The provider the step went to, when known. */
             provider?: string;
             /** @description The model the step ran on, when known. */
@@ -20096,7 +21103,9 @@ export interface components {
             response_id?: string;
             /** @description IANA timezone name from the caller. */
             client_timezone?: string;
+            /** @description Ignored in background mode, which saves no message to attach them to. */
             attachments?: components["schemas"]["FileAttachment"][];
+            /** @description Skills for the reply, in user and background modes. Only their ids are read. */
             rituals?: components["schemas"]["Ritual"][];
         };
         WebhookChatMessageResponse: {
@@ -20139,7 +21148,7 @@ export interface components {
             failed: {
                 /** Format: uuid */
                 id: string;
-                /** @description Why, safe to show the user. One of "not found", "could not read the file", "could not delete the stored image", "could not delete the provider's copy" or "could not delete the file". */
+                /** @description Why, safe to show the user. One of "not found", "could not read the file" or "could not delete the file". */
                 error: string;
             }[];
         };
@@ -20813,6 +21822,43 @@ export interface components {
             reference_image_id?: string;
             candidates?: components["schemas"]["ExpressionCandidate"][];
         };
+        AcceptFlowRequest: {
+            /** @description The personality's name. Left out, it is the name from the answers, else the first generated one. */
+            name?: string;
+            /**
+             * Format: uuid
+             * @description The cover image. Left out, it is the flow's reference image, if it has one.
+             */
+            cover_image_id?: string;
+        };
+        PromptDefaults: {
+            /** @description Used when a personality has no `scratchpad_update_prompt` of its own. */
+            scratchpad_update_prompt: string;
+            /** @description For reference; a personality cannot override it. */
+            memory_query_prompt: string;
+            /** @description For reference; a personality cannot override it. */
+            memory_extraction_prompt: string;
+        };
+        /** @description One change to a personality's system prompt. */
+        PersonalityPromptChange: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            user_id: string;
+            /** Format: uuid */
+            personality_id: string;
+            old_prompt: string;
+            new_prompt: string;
+            /** @enum {string} */
+            action: "edit" | "revert";
+            /**
+             * Format: uuid
+             * @description For a `revert`, the change that was undone.
+             */
+            reverted_change_id?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
         PersonalityMediaJobResponse: {
             /** Format: uuid */
             job_id: string;
@@ -20849,6 +21895,69 @@ export interface components {
         PersonalityMediaJobConflict: {
             message: string;
             active: components["schemas"]["ActivePersonalityMediaJob"];
+        };
+        /** @description A named set of prompt text, an image, rituals and turn settings a personality can switch to. */
+        Mood: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description: string;
+            /** @description Text added to the system prompt while the mood is active. */
+            prompt_snippet: string;
+            /** @description The name of the model used while the mood is active. Absent when the mood leaves the thread's model alone. */
+            recommended_model?: string;
+            image_ids?: string[];
+            ritual_ids?: string[];
+            /** @description The personalities that have the mood. */
+            personality_ids?: string[];
+            /** @description A JPEG thumbnail of the image, base64-encoded. */
+            thumbnail_data?: string;
+            /** @description Overrides the thread's reasoning effort while the mood is active. Null leaves it alone. */
+            reasoning_effort: components["schemas"]["ReasoningEffort"] | null;
+            /** @description Overrides the thread's agent loop while the mood is active. Null leaves it alone. */
+            agent_loop: components["schemas"]["AgentLoop"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        MoodRequest: {
+            name: string;
+            description?: string;
+            prompt_snippet?: string;
+            /** @description A model's name. Empty uses the thread's model. */
+            recommended_model?: string;
+            image_ids?: string[];
+            ritual_ids?: string[];
+            /**
+             * @description An empty string sets none.
+             * @enum {string}
+             */
+            reasoning_effort?: "" | "off" | "low" | "medium" | "high";
+            /**
+             * @description An empty string sets none.
+             * @enum {string}
+             */
+            agent_loop?: "" | "standard" | "advanced";
+        };
+        AttachMoodToPersonalitiesRequest: {
+            personality_ids: string[];
+        };
+        ToolMeta: {
+            /** @description The name to use in a chat's `disabled_tools`. */
+            name: string;
+            description: string;
+            /** @description A short overview of what the tool can do. Absent when there is none. */
+            guide?: string;
+            /** @description The section the app lists the tool under. Absent when it has none. */
+            group?: string;
+        };
+        UpdateMemoryPinRequest: {
+            /**
+             * Format: uuid
+             * @description The personality to pin to. Null or left out unpins.
+             */
+            pinned_personality_id?: string | null;
         };
         /** @description A file of a skill's bundle (ADR 0x035 §3). */
         SkillFile: {
@@ -21725,7 +22834,7 @@ export interface components {
             ids: string[];
             patch: components["schemas"]["MemoryPatchRequest"];
             /**
-             * @description When true, stop on the first failure. Already-patched rows from earlier ids in the request are kept (per-id transactions). When false, skip missing ids; unexpected errors still fail the request.
+             * @description When true, fail the whole patch if any id fails (single transaction), so nothing is changed. When false, skip missing ids; unexpected errors still fail the request.
              * @default false
              */
             all_or_none: boolean;
@@ -22161,7 +23270,7 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "model_not_in_plan" | "job_interval_not_in_plan" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "signup_restricted" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "model_not_in_plan" | "job_interval_not_in_plan" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "signup_restricted" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "provider_address_not_public" | "custom_address_not_allowed" | "provider_connection_exists" | "job_parameters_invalid" | "job_needs_values" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
         /** @description `details` of a `content_blocked` error (ADR 0x055): what the deployment's content moderation refused. A deployment that counts no strikes sends 0 for `strikes` and `strike_limit`. */
         ContentBlockedDetails: {
             /**

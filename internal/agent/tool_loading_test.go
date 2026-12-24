@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
 
@@ -119,8 +121,7 @@ func TestDispatchRefusesUnloadedBuiltinTool(t *testing.T) {
 
 func TestBuiltinToolsLoadAndUnloadFlow(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, chatCtx, mcpServerID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	a.prepareTurnLoadableTools(ctx, chatCtx, gatedOffered("web_search", "generate_image", "recall"))
@@ -168,10 +169,50 @@ func TestBuiltinToolsLoadAndUnloadFlow(t *testing.T) {
 	require.False(t, mcpToolIsLoaded(chatCtx, mcpName))
 }
 
+// unload_tools takes the connector-local names load_tools takes. Without a connector, a name two of
+// them share is not guessed at.
+func TestUnloadTools_TakesConnectorLocalNames(t *testing.T) {
+	ctx := context.Background()
+	srv := newTestMCPServer(t)
+	a, chatCtx, serverID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
+	defer cleanup()
+	other, err := a.ds.CreateMCPServer(ctx, chatCtx.userID, models.MCPServer{Name: "wiki", Description: "test mcp", ServerURL: srv.URL})
+	require.NoError(t, err)
+	otherID := other.ID
+	load := func(server uuid.UUID, names ...string) {
+		require.NoError(t, a.ds.SetChatMCPLoadedTools(ctx, chatCtx.userID, chatCtx.chat.ID, server, names))
+	}
+	unload := func(args map[string]any) mcpToolLifecycleResult {
+		raw, err := json.Marshal(args)
+		require.NoError(t, err)
+		out, err := a.unloadMCPToolsTool(ctx, chatCtx, raw)
+		require.NoError(t, err)
+		var res mcpToolLifecycleResult
+		require.NoError(t, json.Unmarshal([]byte(out), &res))
+		return res
+	}
+
+	load(serverID, "mcp__aaaaaaaa__get_issue", "mcp__aaaaaaaa__search")
+	res := unload(map[string]any{"mcp_server_id": serverID.String(), "tools": []string{"Get-Issue", "missing"}})
+	require.Equal(t, []string{"mcp__aaaaaaaa__get_issue"}, res.Unloaded)
+	require.Equal(t, []string{"missing"}, res.NotLoaded)
+	require.Equal(t, []string{"mcp__aaaaaaaa__search"}, res.Remaining)
+
+	load(serverID, "mcp__aaaaaaaa__get_issue", "mcp__aaaaaaaa__search")
+	load(otherID, "mcp__bbbbbbbb__search")
+	res = unload(map[string]any{"tools": []string{"get_issue", "search"}})
+	require.Equal(t, []string{"mcp__aaaaaaaa__get_issue"}, res.Unloaded)
+	require.Equal(t, []string{"search"}, res.NotLoaded)
+	require.Contains(t, res.Note, "mcp__aaaaaaaa__search")
+	require.Contains(t, res.Note, "mcp__bbbbbbbb__search")
+
+	res = unload(map[string]any{"tools": []string{"mcp__bbbbbbbb__search"}})
+	require.Equal(t, []string{"mcp__bbbbbbbb__search"}, res.Unloaded, "a full name is never ambiguous")
+}
+
 func TestBuiltinToolsUnloadAllClearsBuiltinRow(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	a.prepareTurnLoadableTools(ctx, chatCtx, gatedOffered("web_search", "generate_image"))
@@ -191,8 +232,7 @@ func TestBuiltinToolsUnloadAllClearsBuiltinRow(t *testing.T) {
 // A tool loaded in one round is sent from the next round of the same turn.
 func TestHandleAgentLoop_ToolLoadedMidTurnIsSentNextRound(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	offered := gatedOffered("web_search", agenttools.LoadToolsToolSpec.Name)
@@ -231,8 +271,7 @@ func TestHandleAgentLoop_UngatedContextIsNotScoped(t *testing.T) {
 // A built-in tool loaded in one turn is still loaded, and sent, in the chat's next turn.
 func TestBuiltinToolStaysLoadedNextTurn(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	a, turn1, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
 	defer cleanup()
 	offered := gatedOffered("generate_image", agenttools.LoadToolsToolSpec.Name)

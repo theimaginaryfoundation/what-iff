@@ -21,6 +21,9 @@ type Gate struct {
 	// Chat is the bound thread as read just now, or ChatErr why it could not be read.
 	Chat    *models.Chat
 	ChatErr error
+	// PersonaErr is why the persona the bot, app or identity answers as could not be read, nil when
+	// it exists.
+	PersonaErr error
 	// Acknowledged is the binding's stored "not sandboxed is fine" acknowledgement.
 	Acknowledged bool
 	// Broken is whether the binding is already marked broken; LastError its recorded error.
@@ -42,16 +45,25 @@ type Gate struct {
 // ThreadOpen is the relays' fail-closed check that a bound thread may be driven from outside:
 // it must be sandboxed, or the owner must have acknowledged the binding. The thread's CURRENT
 // sandbox flag is used (it can be switched off in the app after binding), and any doubt
-// (thread missing, lookup failing) means closed.
+// (thread or persona missing, lookup failing) means closed.
 //
-// It also keeps the binding's record honest: a deleted thread marks the binding broken; a
-// sandboxed thread withdraws a stale acknowledgement, so switching the sandbox off later
+// The persona must exist too: a thread without one is answered by the owner's default persona,
+// under the deleted one's name.
+//
+// It also keeps the binding's record honest: a deleted thread or persona marks the binding
+// broken; a sandboxed thread withdraws a stale acknowledgement, so switching the sandbox off later
 // pauses the binding instead of silently re-opening it; and an unacknowledged thread that is
 // not sandboxed records Warning (nothing is posted to the channel).
 func ThreadOpen(g Gate) bool {
 	if g.ChatErr != nil || g.Chat == nil {
 		if errors.Is(g.ChatErr, datastore.ErrChatNotFound) && !g.Broken && g.MarkBroken != nil {
 			g.MarkBroken(g.DeletedError)
+		}
+		return false
+	}
+	if g.PersonaErr != nil {
+		if errors.Is(g.PersonaErr, datastore.ErrPersonalityNotFound) && !g.Broken && g.MarkBroken != nil {
+			g.MarkBroken(datastore.PersonaDeletedError)
 		}
 		return false
 	}

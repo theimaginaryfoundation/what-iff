@@ -56,7 +56,7 @@ export class MermaidDiagramOpener {
     if (chatId) {
       const file = await firstValueFrom(this.files.uploadChatFileAttachment(chatId, diagram));
       // As Save As in a conversation: on the message being written, so the agent sees it (ADR 0x043 §4).
-      this.contextPanel.requestComposerAttachment(file);
+      this.contextPanel.requestComposerAttachment(file, chatId);
       await this.router.navigate(['/chat', chatId], { queryParams: { file: file.id } });
       return;
     }

@@ -26,8 +26,8 @@ export class SlackTabState {
   readonly personas = signal<Personality[]>([]);
 
   async load(): Promise<void> {
-    this.personalities.listPersonalities(1, 100).subscribe({
-      next: page => this.personas.set(page.results ?? []),
+    this.personalities.listAllPersonalities().subscribe({
+      next: personas => this.personas.set(personas),
       error: () => this.personas.set([]),
     });
     this.loading.set(true);

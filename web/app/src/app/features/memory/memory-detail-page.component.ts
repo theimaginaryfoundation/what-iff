@@ -54,9 +54,9 @@ export class MemoryDetailPageComponent implements OnInit {
   readonly memoryId = computed(() => this.route.snapshot.paramMap.get('id') ?? '');
 
   ngOnInit(): void {
-    this.personalityService.listPersonalities(1, 200).subscribe({
-      next: result => {
-        this.personalities.set((result.results ?? []).map(item => ({ id: item.id, label: item.name })));
+    this.personalityService.listAllPersonalities().subscribe({
+      next: list => {
+        this.personalities.set(list.map(item => ({ id: item.id, label: item.name })));
       },
       error: () => this.personalities.set([]),
     });

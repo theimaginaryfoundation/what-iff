@@ -47,7 +47,7 @@ func TestPlanLimits_EveryModelEntryPointRefuses(t *testing.T) {
 		require.NoError(t, err)
 		m, err := f.a.ds.GetModelByName(ctx, f.catalog.Name)
 		require.NoError(t, err)
-		_, err = f.a.prepareChatContextOn(ctx, f.alice, &models.ChatMessage{ChatID: chat.ID}, nil, m)
+		_, err = f.a.prepareChatContextOn(ctx, f.alice, &models.ChatMessage{ChatID: chat.ID}, nil, m, nil)
 		require.ErrorIs(t, err, planlimits.ErrModelNotInPlan)
 		require.Equal(t, models.ErrCodeModelNotInPlan, failureCode(err))
 	})

@@ -43,12 +43,6 @@ test.describe('chat export', () => {
     /* eslint-disable-next-line playwright/no-skipped-test -- a conditional, per-project skip; the rule can't tell it from a blanket skip. */
     test.skip(testInfo.project.name !== 'chromium-desktop', 'Export is desktop-only chrome.');
 
-    // RED. The server sends the name in a bare `filename=` parameter, which is
-    // latin-1 by the letter of RFC 6266, so a browser decodes these bytes as
-    // ISO-8859-1 and the user gets mojibake. The fix is `filename*=` with
-    // UTF-8, which the client must then prefer.
-    test.fail(true, 'Content-Disposition carries no filename* parameter, so non-ASCII names arrive mojibaked');
-
     const name = `Café ☕ 日本語 ${shortId()}`;
     const thread = await seed.thread(name);
     await chatPage.navigateTo(thread.id as string);

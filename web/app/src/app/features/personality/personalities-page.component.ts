@@ -1,20 +1,16 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { catchError, firstValueFrom, of, switchMap } from 'rxjs';
+import { Subscription, catchError, firstValueFrom, of, switchMap } from 'rxjs';
 import { filter, map } from 'rxjs/operators';
 import { FormsModule } from '@angular/forms';
 
-import {
-  CreatePersonalityRequest,
-  Personality,
-  PersonalityFilters,
-  PaginatedPersonalityResponse,
-} from '../../core/models/personality.model';
+import { CreatePersonalityRequest, Personality, PersonalityFilters } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
 import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { PersonalityCardImportOutcome, PersonalityCardService } from '../../core/services/personality-card.service';
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
+import { loadAllPages } from '../../core/utils/load-all-pages';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { GeneratePersonalityModalService } from '../../core/services/generate-personality-modal.service';
@@ -30,8 +26,6 @@ import { RemoteSyncService } from '../remote-sync/remote-sync.service';
 import { PersonalityEditModalComponent } from './detail/personality-edit-modal.component';
 import { PersonalityEditorSessionService } from './services/personality-editor-session.service';
 import { TEXT_LIMIT_HARD_MAX, TEXT_LIMIT_WARNING_THRESHOLD } from '../../core/constants/text-limits.constants';
-
-const DEFAULT_PAGE_SIZE = 24;
 
 /** The server's warnings plus anything that failed to attach, or null when there is nothing to tell the user. */
 function cardImportNotes(outcome: PersonalityCardImportOutcome): string | null {
@@ -91,10 +85,10 @@ export class PersonalitiesPageComponent implements OnInit {
   readonly personalities = signal<Personality[]>([]);
   readonly totalCount = signal(0);
   readonly isLoading = signal(false);
+  readonly loadError = signal<string | null>(null);
+  private listLoad?: Subscription;
   readonly preferences = signal<UserPreferences | null>(null);
   readonly isUpdatingDefaultId = signal<string | null>(null);
-  readonly currentPage = signal(1);
-  readonly pageSize = signal(DEFAULT_PAGE_SIZE);
 
   readonly filters = signal<PersonalityFilterValue>({
     query: '',
@@ -142,7 +136,7 @@ export class PersonalitiesPageComponent implements OnInit {
 
   readonly hasResults = computed(() => this.visiblePersonalities().length > 0);
   /** First run: no personalities at all (not merely none matching the filters). */
-  readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0);
+  readonly showWelcome = computed(() => !this.isLoading() && !this.loadError() && this.personalities().length === 0);
   /**
    * The "add a personality" card was chosen: show the first-run card's start options (starter,
    * generate, create, import, Nexus) over the grid, with a way back.
@@ -216,21 +210,25 @@ export class PersonalitiesPageComponent implements OnInit {
     });
   }
 
+  /** Loads every personality, since the page sorts them itself and has no pager. A newer load replaces one still running. */
   loadPersonalities(): void {
+    this.listLoad?.unsubscribe();
     this.isLoading.set(true);
+    this.loadError.set(null);
     const filters: PersonalityFilters = {};
     const query = this.filters().query.trim();
     if (query) filters.name = query;
 
-    this.personalityService.listPersonalities(this.currentPage(), this.pageSize(), filters).subscribe({
-      next: (response: PaginatedPersonalityResponse) => {
-        this.personalities.set(response.results ?? []);
-        this.totalCount.set(response.total_count ?? 0);
+    this.listLoad = loadAllPages((page, limit) => this.personalityService.listPersonalities(page, limit, filters)).subscribe({
+      next: personalities => {
+        this.personalities.set(personalities);
+        this.totalCount.set(personalities.length);
         this.isLoading.set(false);
         this.openPendingEditor();
       },
       error: err => {
         console.error('Failed to load personalities', err);
+        this.loadError.set('Could not load your personalities.');
         this.isLoading.set(false);
       },
     });
@@ -240,7 +238,6 @@ export class PersonalitiesPageComponent implements OnInit {
     const previousQuery = this.filters().query;
     this.filters.set(value);
     if (value.query.trim() !== previousQuery.trim()) {
-      this.currentPage.set(1);
       this.loadPersonalities();
     }
   }
@@ -400,7 +397,7 @@ export class PersonalitiesPageComponent implements OnInit {
       },
       error: err => {
         this.isCreating.set(false);
-        this.createErrorMessage.set(err?.message ?? 'Failed to create personality. Please try again.');
+        this.createErrorMessage.set(apiErrorMessage(err, 'Failed to create personality. Please try again.'));
         console.error('Failed to create personality', err);
       },
     });

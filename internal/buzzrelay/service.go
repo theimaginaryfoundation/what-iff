@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/buzzrelay/nostr"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
@@ -25,6 +26,13 @@ type Store interface {
 	DeleteBuzzLink(ctx context.Context, linkID uuid.UUID) error
 	FindInboundBuzzLink(ctx context.Context, chatMessageID uuid.UUID) (*models.BuzzMessageLink, error)
 	BuzzThreadContinues(ctx context.Context, bindingID uuid.UUID, root, parent, author string) (bool, error)
+	// UnansweredBuzzLinks, ClaimBuzzNotice, ReleaseBuzzNotice, SettleBuzzTurn and LatestTurnJob are
+	// for the messages a restart left without an answer (restart.go).
+	UnansweredBuzzLinks(ctx context.Context, since time.Time) ([]models.BuzzMessageLink, error)
+	ClaimBuzzNotice(ctx context.Context, linkID uuid.UUID) (bool, error)
+	ReleaseBuzzNotice(ctx context.Context, linkID uuid.UUID) error
+	SettleBuzzTurn(ctx context.Context, turn uuid.UUID) error
+	LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error)
 	StartOutboundBuzzLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadRoot string, replyTo *uuid.UUID) (*models.BuzzMessageLink, bool, error)
 	FinishOutboundBuzzLink(ctx context.Context, linkID uuid.UUID, postedIDs []string, postErr error) error
 	ConsumeBuzzPendingPosts(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
@@ -39,6 +47,8 @@ type Store interface {
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// CheckRelayPersona is datastore.ErrPersonalityNotFound when the persona was deleted.
+	CheckRelayPersona(ctx context.Context, ownerID, personalityID uuid.UUID) error
 	GetPersonality(ctx context.Context, userID, id uuid.UUID) (*models.Personality, error)
 }
 
@@ -55,6 +65,8 @@ type Relay interface {
 const (
 	NoticeFailed = "Sorry, I couldn't reply to that just now."
 	NoticeBusy   = "I'm getting a lot of messages at once, so I skipped some. Mention me again if I missed yours."
+	// NoticeRestarted is for a mention a restart of the server left without an answer.
+	NoticeRestarted = "I was restarted before I could answer. Please ask me again."
 )
 
 // TurnSource is how the relay's turns are metered (metering.TurnSource).
@@ -97,6 +109,10 @@ type Service struct {
 	// Policy paces turns: how many mentions may wait as the next batch, and the agent-to-agent
 	// loop guard (relaykit.Policy; zero fields take the defaults).
 	Policy relaykit.Policy
+	// Stopping is how the relay ends its work when the server stops (Drain), and Recovery how it
+	// looks for what an earlier server left (Recover).
+	Stopping relaykit.Stopping
+	Recovery relaykit.RecoveryTiming
 	// PostRetries is how many times a failed publish is retried (transient errors only).
 	PostRetries int
 	// RetryBackoff is the wait before the first retry; it doubles each time.
@@ -110,6 +126,8 @@ type Service struct {
 	names   nameCache
 	// channels remembers when each binding's channel name was last checked.
 	channels channelCheck
+	// told is who got NoticeRestarted while this server stops.
+	told relaykit.Told
 }
 
 type inboundWork struct {
@@ -143,9 +161,13 @@ func (s *Service) setDefaults() {
 		s.Logger = zap.NewNop()
 	}
 	s.turns.Max = s.Policy.BatchMax
+	if s.Policy.Gather != 0 {
+		s.turns.Gather = s.Policy.Gather
+	}
 	// A thread's mentions batch together, and so do the channel's top-level ones (root "").
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + ThreadOf(w.ev).Root }
 	s.turns.Run = s.runInbound
+	s.turns.Left = s.expectNotice
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
 	s.busy.Every = busyNoticeEvery
@@ -181,6 +203,11 @@ func EndpointFor(c models.BuzzCommunity) (Endpoint, error) {
 // other mentions of its thread to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleEvent(ctx context.Context, bindingID uuid.UUID, ev nostr.Event) {
 	s.defaults()
+	_, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	target, err := s.Store.GetBuzzBindingTarget(ctx, bindingID)
 	if err != nil || target == nil {
 		return
@@ -197,6 +224,9 @@ func (s *Service) HandleEvent(ctx context.Context, bindingID uuid.UUID, ev nostr
 	}
 	if s.turns.Enqueue(ctx, target.Binding.ChatID, inboundWork{target: *target, ev: ev, agent: agent}) {
 		return
+	}
+	if s.turns.Closed() {
+		return // the server is stopping; the next one asks the community for this event again
 	}
 	s.Logger.Warn("buzz relay: queue full; dropping mention",
 		zap.String("binding_id", bindingID.String()), zap.String("event_id", ev.ID))
@@ -274,6 +304,7 @@ func (s *Service) threadOpen(ctx context.Context, t models.BuzzBindingTarget) bo
 	chat, err := s.Store.GetChat(ctx, t.Agent.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
+		PersonaErr:   s.Store.CheckRelayPersona(ctx, t.Agent.OwnerID, t.Agent.PersonalityID),
 		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.BuzzBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
@@ -299,6 +330,18 @@ func (s *Service) threadOpen(ctx context.Context, t models.BuzzBindingTarget) bo
 // toggle or the post_to_buzz tool).
 func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 	s.defaults()
+	ctx, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		// Too late to post. The next server posts a reply to someone in Buzz (Recover). A post the
+		// owner asked for is lost, but not left to go out with a later reply they did not mean.
+		record, cancel := relaykit.RecordContext(ctx)
+		defer cancel()
+		if _, err := s.Store.ConsumeBuzzPendingPosts(record, ev.UserID, ev.ChatID); err != nil {
+			s.Logger.Warn("buzz relay: drop pending posts", zap.Error(err))
+		}
+		return
+	}
+	defer end()
 	postedTo := map[uuid.UUID]bool{}
 
 	if ev.TriggerMessageID != nil {
@@ -330,7 +373,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			continue
 		}
 		target, err := s.Store.GetBuzzBindingTarget(ctx, id)
-		if err != nil || target.Agent.OwnerID != ev.UserID {
+		if err != nil {
+			relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrBuzzBindingNotFound, id, ev.MessageID)
+			continue
+		}
+		if target.Agent.OwnerID != ev.UserID {
 			continue
 		}
 		s.post(ctx, *target, ev.MessageID, nil, "", nil)
@@ -340,20 +387,38 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 // postInboundReply publishes a finished reply into the thread its inbound link came from,
 // mentioning the person who asked.
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.BuzzMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
-	if target, err := s.Store.GetBuzzBindingTarget(ctx, inbound.BindingID); err == nil {
-		var thread *ThreadRef
-		if inbound.EventID != nil {
-			root := inbound.ThreadRoot
-			if root == "" {
-				root = *inbound.EventID
+	if !s.replies.Answer(*ev.TriggerMessageID) {
+		postedTo[inbound.BindingID] = true // whoever asked was told to ask again (cutOff)
+		return
+	}
+	if target, err := s.Store.GetBuzzBindingTarget(ctx, inbound.BindingID); err != nil {
+		relaykit.LogUnreadBinding(s.Logger, err, datastore.ErrBuzzBindingNotFound, inbound.BindingID, ev.MessageID)
+	} else {
+		if !target.Live() {
+			// Kept in the app. Settled, or the next server would post it once the channel is back on.
+			if err := s.Store.SettleBuzzTurn(ctx, *ev.TriggerMessageID); err != nil {
+				s.Logger.Warn("buzz relay: settle a turn whose reply is kept back", zap.Error(err))
 			}
-			thread = &ThreadRef{Root: root, Parent: *inbound.EventID}
 		}
+		thread := linkThread(*inbound)
 		linkID := inbound.ID
 		s.post(ctx, *target, ev.MessageID, thread, inbound.AuthorPubKey, &linkID)
 		postedTo[target.Binding.ID] = true
 	}
 	s.replies.Release(*ev.TriggerMessageID)
+}
+
+// linkThread is where an answer to an inbound link's message goes: its thread, under it. Nil when
+// the link has no event.
+func linkThread(l models.BuzzMessageLink) *ThreadRef {
+	if l.EventID == nil {
+		return nil
+	}
+	root := l.ThreadRoot
+	if root == "" {
+		root = *l.EventID
+	}
+	return &ThreadRef{Root: root, Parent: *l.EventID}
 }
 
 // post publishes one saved reply to a binding's channel, at most once (the outbound link is
@@ -405,7 +470,9 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 	reply, err := s.Store.GetChatMessage(ctx, t.Agent.OwnerID, messageID)
 	if err != nil {
 		log.Error("buzz relay: read reply", zap.Error(err))
-		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, ids, err)
+		record, cancel := relaykit.RecordContext(ctx)
+		defer cancel()
+		_ = s.Store.FinishOutboundBuzzLink(record, link.ID, ids, err)
 		return
 	}
 
@@ -448,7 +515,9 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 		}
 		ids = append(ids, id)
 	}
-	if ferr := s.Store.FinishOutboundBuzzLink(ctx, link.ID, ids, err); ferr != nil {
+	record, cancel := relaykit.RecordContext(ctx)
+	defer cancel()
+	if ferr := s.Store.FinishOutboundBuzzLink(record, link.ID, ids, err); ferr != nil {
 		log.Error("buzz relay: finish outbound", zap.Error(ferr))
 	}
 	s.recordPublishError(ctx, t, err)
@@ -502,29 +571,44 @@ func (s *Service) recordPublishError(ctx context.Context, t models.BuzzBindingTa
 	}
 }
 
-// notice publishes a short reply to the triggering message; failures are ignored. The binding
-// is read again first: a notice can come long after the turn started, and nothing is posted
-// once the persona or community is paused or the binding broken.
-func (s *Service) notice(ctx context.Context, t models.BuzzBindingTarget, ev nostr.Event, text string) {
-	fresh, err := s.Store.GetBuzzBindingTarget(ctx, t.Binding.ID)
+// liveTarget is the binding as it is now, or nil when nothing may be posted through it or it cannot
+// be read.
+func (s *Service) liveTarget(ctx context.Context, bindingID uuid.UUID) *models.BuzzBindingTarget {
+	fresh, err := s.Store.GetBuzzBindingTarget(ctx, bindingID)
 	if err != nil || fresh == nil || !fresh.Live() {
-		return
+		return nil
 	}
-	t = *fresh
+	return fresh
+}
+
+// notice publishes a short reply to the triggering message.
+func (s *Service) notice(ctx context.Context, t models.BuzzBindingTarget, ev nostr.Event, text string) {
+	s.noticeIn(ctx, t.Binding.ID, ReplyThread(ev), text)
+}
+
+// noticeIn publishes a short message in a thread; a failure is not retried. It reports whether the
+// notice is there, or may be. The binding is read again first: a notice can come long after the
+// turn started, and nothing is posted once the persona or community is paused or the binding broken.
+func (s *Service) noticeIn(ctx context.Context, bindingID uuid.UUID, thread ThreadRef, text string) bool {
+	t := s.liveTarget(ctx, bindingID)
+	if t == nil {
+		return false
+	}
 	ep, err := EndpointFor(t.Community)
 	if err != nil {
-		return
+		return false
 	}
 	signer, err := SignerFor(t.Agent, t.AuthTag)
 	if err != nil {
-		return
+		return false
 	}
-	thread := ReplyThread(ev)
 	msg, err := MessageEvent(signer, t.Binding.ChannelID, text, &thread, nil, nil)
 	if err != nil {
-		return
+		return false
 	}
-	if err := s.Relay.Publish(ctx, ep, signer, msg); err != nil {
+	err = s.Relay.Publish(ctx, ep, signer, msg)
+	if err != nil {
 		s.Logger.Debug("buzz relay: notice failed", zap.Error(err))
 	}
+	return err == nil || !notTaken(err)
 }

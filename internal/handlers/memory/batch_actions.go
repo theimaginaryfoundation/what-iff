@@ -225,10 +225,6 @@ func (h *Handler) PatchMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 		AllOrNone: req.AllOrNone,
 	})
 	if err != nil {
-		if errors.Is(err, datastore.ErrMemoryNotFound) {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Memory not found", err)
-			return
-		}
 		status, message := classifyMemoryWriteError(err)
 		if status >= http.StatusInternalServerError {
 			h.logger.Error("failed to patch memory batch", zap.String("user_id", userID.String()), zap.Error(err))
@@ -238,7 +234,7 @@ func (h *Handler) PatchMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if patch.Content != nil {
-		h.embedMemories(r.Context(), userID, memoryIDs(result.Results))
+		h.embedMemories(r.Context(), w, userID, memoryIDs(result.Results))
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, result)

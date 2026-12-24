@@ -95,10 +95,11 @@ func (c *Client) ReadAppResource(ctx context.Context, server *models.MCPServer, 
 	if sessions == nil {
 		sessions = make(SessionState)
 	}
-	if err := c.initializeRPC(ctx, server, sessions); err != nil {
-		return AppResource{}, err
-	}
-	raw, err := c.rpcCall(ctx, server, "resources/read", map[string]any{"uri": uri}, sessions)
+	var raw json.RawMessage
+	err := c.inSession(ctx, server, sessions, func() (err error) {
+		raw, err = c.rpcCall(ctx, server, "resources/read", map[string]any{"uri": uri}, sessions)
+		return err
+	})
 	if err != nil {
 		return AppResource{}, err
 	}
@@ -190,10 +191,11 @@ func (c *Client) CallAppTool(ctx context.Context, server *models.MCPServer, tool
 	if sessions == nil {
 		sessions = make(SessionState)
 	}
-	meta, ok, err := c.toolMeta(ctx, server, toolName, sessions)
+	listing, err := c.discoverConnectorTools(ctx, server, sessions)
 	if err != nil {
 		return nil, err
 	}
+	meta, ok := listing.meta[toolName]
 	if !ok {
 		return nil, fmt.Errorf("unknown tool %q", toolName)
 	}
@@ -214,21 +216,6 @@ func (c *Client) callVisibleAppTool(ctx context.Context, server *models.MCPServe
 		return nil, fmt.Errorf("decode tool input: %w", err)
 	}
 	return c.rpcCallTool(ctx, server, map[string]any{"name": toolName, "arguments": args}, sessions, toolName)
-}
-
-// toolMeta looks up a tool's UI metadata on server from the discovery cache (refreshing it).
-func (c *Client) toolMeta(ctx context.Context, server *models.MCPServer, toolName string, sessions SessionState) (toolUIMeta, bool, error) {
-	if _, _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
-		return toolUIMeta{}, false, err
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	e, ok := c.cache[discoveryCacheKey(server, sessions)]
-	if !ok {
-		return toolUIMeta{}, false, nil
-	}
-	meta, ok := e.meta[toolName]
-	return meta, ok, nil
 }
 
 // AppToolDefinition is the MCP Tool that opened a view, as the view is told about it in
@@ -263,32 +250,12 @@ func (c *Client) AppToolDefinition(ctx context.Context, server *models.MCPServer
 	if sessions == nil {
 		sessions = make(SessionState)
 	}
-	if _, _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
+	listing, err := c.discoverConnectorTools(ctx, server, sessions)
+	if err != nil {
 		return AppToolDefinition{}, false, err
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	e, ok := c.cache[discoveryCacheKey(server, sessions)]
-	if !ok {
-		return AppToolDefinition{}, false, nil
-	}
-	def, ok := e.defs[toolName]
+	def, ok := listing.defs[toolName]
 	return def, ok, nil
-}
-
-// appOnlyTool reports whether the cached discovery lists name as a tool only an MCP App's view may
-// call, which the model must not reach even by guessing its name. The cache is keyed per connector
-// and per claimed client features (discoveryCacheKey), so this reads the listing made for this
-// session's features; with no such listing cached it reports false.
-func (c *Client) appOnlyTool(server *models.MCPServer, name string, sessions SessionState) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	e, ok := c.cache[discoveryCacheKey(server, sessions)]
-	if !ok {
-		return false
-	}
-	meta, ok := e.meta[name]
-	return ok && !meta.visibleTo("model")
 }
 
 // cspSourcePattern is an origin an app may declare: https or wss, a host (optionally a leading

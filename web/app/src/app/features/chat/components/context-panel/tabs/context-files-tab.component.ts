@@ -26,7 +26,7 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
 import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.directive';
 import { FileWorkspaceService } from '../../../../file-workspace/file-workspace.service';
 import { fileBadge, fileTypeLabel } from '../../../../gallery/helpers/file-preview.helpers';
-import { isMimeOrExtensionAllowedForChatUpload, MAX_FILE_SIZE_BYTES } from '../../../chat.constants';
+import { chatUploadRejection } from '../../../chat.constants';
 import { ContextPanelService } from '../../../services/context-panel.service';
 
 const REASON_LABELS: Record<string, string> = {
@@ -79,6 +79,8 @@ export class ContextFilesTabComponent {
   });
 
   private loadSubscription: Subscription | null = null;
+  /** The thread `response` is, or will be, for. */
+  private loadedChatId: string | null = null;
 
   constructor() {
     effect(() => {
@@ -151,15 +153,9 @@ export class ContextFilesTabComponent {
     input.value = '';
     const chatId = this.chatId();
     if (!file || !chatId) return;
-    if (!isMimeOrExtensionAllowedForChatUpload(file)) {
-      this.uploadError.set(`"${file.name}" is not a supported file type.`);
-      return;
-    }
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      this.uploadError.set(`"${file.name}" is over the ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB limit.`);
-      return;
-    }
-    this.uploadError.set(null);
+    const rejection = chatUploadRejection(file);
+    this.uploadError.set(rejection);
+    if (rejection) return;
     this.uploading.set(true);
     this.files
       .uploadChatFileAttachment(chatId, file)
@@ -167,7 +163,7 @@ export class ContextFilesTabComponent {
       .subscribe({
         next: attachment => {
           this.uploading.set(false);
-          this.contextPanel.requestComposerAttachment(attachment);
+          this.contextPanel.requestComposerAttachment(attachment, chatId);
         },
         error: error => {
           this.uploading.set(false);
@@ -180,8 +176,10 @@ export class ContextFilesTabComponent {
     // A newer load replaces whatever is in flight, including when there is no thread any more.
     this.loadSubscription?.unsubscribe();
     this.error.set(null);
+    // Another thread's files must not stay listed while this one's load; a plain reload keeps them.
+    if (chatId !== this.loadedChatId) this.response.set(null);
+    this.loadedChatId = chatId;
     if (!chatId) {
-      this.response.set(null);
       this.loading.set(false);
       return;
     }

@@ -4,14 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	_ "github.com/mattn/go-sqlite3"
@@ -271,6 +274,40 @@ func TestCreate_FailedListingStoresNothing(t *testing.T) {
 	require.Equal(t, models.ErrCodeProviderUnreachable, errorCode(t, rec))
 	require.Contains(t, rec.Body.String(), `"preset":"ollama"`)
 	require.Empty(t, decode[[]Connection](t, f.call(t, f.alice, http.MethodGet, "/provider-connections", nil)))
+}
+
+// deadlineRecorder records the write deadline a handler asks for.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error {
+	d.deadline = t
+	return nil
+}
+
+// A provider that never answers is reported only when the listing gives up, so the response must be
+// allowed to wait at least that long before the provider is asked.
+func TestListing_GivesTheResponseTimeToOutlastIt(t *testing.T) {
+	f := newFixture(t)
+	conn := addLocal(t, f)
+	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	var atRequest time.Time
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atRequest = rec.deadline
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(slow.Close)
+	_, err := f.db.Exec(`UPDATE provider_connections SET base_url = ?`, slow.URL+"/v1")
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/provider-connections/"+conn.ID.String()+"/models", nil)
+	started := time.Now()
+	f.router.ServeHTTP(rec, req.WithContext(middleware.ContextWithUser(req.Context(), f.alice, "")))
+
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	require.Greater(t, atRequest.Sub(started), listTimeout)
 }
 
 func TestCustomAddressesOff(t *testing.T) {
@@ -790,4 +827,60 @@ func TestSpeech_AddedByIDOnAnOpenEndedConnection(t *testing.T) {
 	rec = f.enableModels(t, f.alice, conn.ID, ModelChoice{ID: "alpha", Enabled: true, Kind: "image"})
 	require.Equal(t, http.StatusBadRequest, rec.Code, "an unknown kind, on a listed model")
 	require.Contains(t, rec.Body.String(), "kind")
+}
+
+// Name limits are in characters, so a name in a script of several bytes a
+// character gets as many as any other.
+func TestNames_AreCountedInCharacters(t *testing.T) {
+	f := newFixture(t)
+	url, _ := localServer(t)
+	create := func(name string) *httptest.ResponseRecorder {
+		return f.call(t, f.alice, http.MethodPost, "/provider-connections",
+			map[string]string{"preset": PresetCustom, "name": name, "flavor": "openai", "base_url": url, "current_password": "right"})
+	}
+	require.Equal(t, http.StatusBadRequest, create(strings.Repeat("名", maxNameLen+1)).Code)
+	rec := create(strings.Repeat("名", maxNameLen))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	conn := addLocal(t, f)
+	rec = f.call(t, f.alice, http.MethodPatch, "/provider-connections/"+conn.ID.String(), map[string]string{"name": strings.Repeat("箱", maxNameLen)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.enableModels(t, f.alice, conn.ID, ModelChoice{ID: "alpha", Enabled: true, DisplayName: strings.Repeat("声", maxModelNameLen)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// Turning a model off, or removing its connection, locks the account's
+// preferences whatever its default is: a lock taken only when the default is
+// already that model would miss one being set at the same time. Turning one on
+// takes the same lock first, so that it and a removal can't deadlock. SQLite
+// has no row locks, so this reads the SQL.
+func TestModelChanges_LockThePreferencesFirst(t *testing.T) {
+	for name, change := range map[string]func(*Store) error{
+		"turn a model off": func(s *Store) error {
+			return s.SetModels(context.Background(), uuid.New(), &ent.ProviderConnection{ID: uuid.New()}, []ModelChoice{{ID: "alpha"}})
+		},
+		"turn a model on": func(s *Store) error {
+			return s.SetModels(context.Background(), uuid.New(), &ent.ProviderConnection{ID: uuid.New()}, []ModelChoice{{ID: "alpha", Enabled: true}})
+		},
+		"remove the connection": func(s *Store) error {
+			return s.Delete(context.Background(), uuid.New(), uuid.New())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			store := NewStore(ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), prefixSealer{})
+
+			stop := errors.New("stop here")
+			mock.ExpectBegin()
+			mock.ExpectQuery(`FROM "user_preferences" WHERE [^"]*\(SELECT[^)]*\)[^m]*FOR UPDATE`).
+				WillReturnRows(sqlmock.NewRows([]string{"id", "default_model"}).AddRow(uuid.New(), uuid.New()))
+			mock.ExpectQuery(`FROM "models"`).WillReturnError(stop)
+			mock.ExpectRollback()
+
+			require.ErrorIs(t, change(store), stop)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }

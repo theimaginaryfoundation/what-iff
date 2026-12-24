@@ -18,7 +18,7 @@ import { CHAT_JOB_POLL_INTERVAL_MS, CHAT_PENDING_ASSISTANT_MESSAGE_ID, MESSAGE_J
 
 describe('ChatSessionService', () => {
   type ChatServiceMock = Pick<MockedObject<ChatService>, 'createChat' | 'getChat' | 'patchChat' | 'setLastChatId' | 'markChatRead'>;
-  type ThreadListServiceMock = Pick<MockedObject<ThreadListService>, 'clearUnreadForThread'>;
+  type ThreadListServiceMock = Pick<MockedObject<ThreadListService>, 'clearUnreadForThread' | 'applyChatUpdate'>;
   type MessageServiceMock = Pick<
     MockedObject<MessageService>,
     | 'clearMessages'
@@ -93,6 +93,7 @@ describe('ChatSessionService', () => {
     threadList = {
       clearUnreadForThread: vi.fn().mockName('ThreadListService.clearUnreadForThread'),
       rememberOpenedThread: vi.fn().mockName('ThreadListService.rememberOpenedThread'),
+      applyChatUpdate: vi.fn().mockName('ThreadListService.applyChatUpdate'),
     } as unknown as ThreadListServiceMock;
     messageService = {
       clearMessages: vi.fn().mockName('MessageService.clearMessages'),
@@ -196,6 +197,39 @@ describe('ChatSessionService', () => {
     expect(threadList.clearUnreadForThread).toHaveBeenCalledWith('chat-1');
     expect(service.thread()).toEqual(chat);
     expect(service.draft()).toBe('saved draft');
+  });
+
+  describe('leaving a thread before the draft autosave runs', () => {
+    beforeEach(() => {
+      service.setActive('chat-1');
+      draftService.saveDraft.mockClear();
+      draftService.clearDraft.mockClear();
+      service.draft.set('half a thought');
+      TestBed.tick();
+    });
+
+    it.each([
+      ['switching threads', () => service.setActive('chat-2')],
+      ['closing the thread', () => service.clearActive()],
+      ['leaving the page', () => service.ngOnDestroy()],
+    ])('keeps the text when %s', (_how, leave) => {
+      leave();
+      expect(draftService.saveDraft.mock.calls).toEqual([['chat-1', 'half a thought']]);
+    });
+
+    it('does not bring a sent message back as a draft', async () => {
+      await service.sendMessage('half a thought');
+      service.setActive('chat-2');
+      expect(draftService.saveDraft).not.toHaveBeenCalled();
+      expect(draftService.clearDraft).toHaveBeenCalledWith('chat-1');
+    });
+  });
+
+  it('leaves the stored draft alone when nothing was typed', () => {
+    draftService.getDraft.mockReturnValue({ chatId: 'chat-1', message: 'stored', timestamp: 1 });
+    service.setActive('chat-1');
+    service.setActive('chat-2');
+    expect(draftService.saveDraft).not.toHaveBeenCalled();
   });
 
   it('refreshes the send gate when a chat job finishes', async () => {
@@ -707,13 +741,15 @@ describe('ChatSessionService', () => {
     expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { reasoning_effort: 'high' });
     expect(service.thread()?.reasoning_effort).toBe('high');
 
-    // A second change while the first PATCH is in flight survives the first response.
+    // A second change while the first PATCH is in flight survives the first response, and is sent after it.
     service.setAgentLoop('advanced');
-    expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { agent_loop: 'advanced' });
+    expect(chatService.patchChat).toHaveBeenCalledTimes(1);
     patch$.next({ ...chat, reasoning_effort: 'high', agent_loop: null });
+    expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { agent_loop: 'advanced' });
     expect(service.thread()?.agent_loop).toBe('advanced');
 
     service.setReasoningEffort(null);
+    patch$.next({ ...chat, reasoning_effort: 'high', agent_loop: 'advanced' });
     expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { reasoning_effort: '' });
     expect(service.thread()?.reasoning_effort).toBeNull();
   });
@@ -740,6 +776,122 @@ describe('ChatSessionService', () => {
 
     expect(service.thread()?.reasoning_effort).toBe('low');
     expect(service.error()).toBeTruthy();
+  });
+
+  describe('changing two settings of a thread at once', () => {
+    const model = { id: 'model-1', name: 'm', display_name: 'Model', description: '', tool_support: true };
+    let answers: Subject<Chat>[];
+
+    beforeEach(() => {
+      answers = [];
+      chatService.patchChat.mockImplementation(() => {
+        const answer = new Subject<Chat>();
+        answers.push(answer);
+        return answer;
+      });
+      service.setActive('chat-1');
+    });
+
+    it('sends the second once the first is saved, and shows both throughout', () => {
+      service.setModel(model);
+      service.setReasoningEffort('high');
+      expect(answers.length).toBe(1);
+
+      answers[0].next({ ...chat, model_id: 'model-1', model_name: 'm', reasoning_effort: 'low' });
+      expect(service.thread()).toMatchObject({ model_id: 'model-1', reasoning_effort: 'high' });
+
+      answers[1].next({ ...chat, model_id: 'model-1', model_name: 'm', reasoning_effort: 'high' });
+      expect(service.thread()).toMatchObject({ model_id: 'model-1', reasoning_effort: 'high' });
+      expect(service.model()).toBeNull();
+    });
+
+    it('takes back only the change that failed', () => {
+      service.setReasoningEffort('high');
+      service.setModel(model);
+      service.setReasoningEffort('low');
+
+      answers[0].next({ ...chat, reasoning_effort: 'high' });
+      answers[1].error(new Error('no such model'));
+      expect(service.thread()).toMatchObject({ reasoning_effort: 'low' });
+      expect(service.thread()?.model_id).toBeUndefined();
+
+      answers[2].error(new Error('offline'));
+      expect(service.thread()?.reasoning_effort).toBe('high');
+    });
+
+    it("adopts what the server changed along with a setting, such as a new personality's mode", () => {
+      service.setPersonality('riven');
+      service.setAgentLoop('advanced');
+      answers[0].next({ ...chat, personality_id: 'riven', active_mood_id: null, is_auto_mood: true });
+      expect(service.thread()).toMatchObject({ personality_id: 'riven', is_auto_mood: true, agent_loop: 'advanced' });
+    });
+
+    it('keeps an unsaved pick when the thread is refetched meanwhile', () => {
+      service.setReasoningEffort('high');
+      service.syncActiveThread(true);
+      expect(service.thread()?.reasoning_effort).toBe('high');
+    });
+
+    it.each([
+      ['a message', () => service.sendMessage('hi'), () => messageService.sendMessage],
+      ['a retry', () => service.retryUserMessage(message('user-msg', 'User')), () => messageService.retryUserMessage],
+    ])('sends %s only once the changes made before it are saved', async (_what, send, request) => {
+      service.setReasoningEffort('high');
+      service.setModel(model);
+      const sending = send();
+      expect(service.isGenerating()).toBe(true);
+
+      answers[0].next({ ...chat, reasoning_effort: 'high' });
+      await Promise.resolve();
+      expect(request()).not.toHaveBeenCalled();
+
+      answers[1].error(new Error('no such model'));
+      await sending;
+      expect(request()).toHaveBeenCalledTimes(1);
+      expect(service.error()).toBe('Failed to update model. Please try again.');
+    });
+
+    it('still saves a waiting change after the user moved on', () => {
+      chatService.getChat.mockImplementation(id => of(id === 'chat-2' ? secondChat : chat));
+      service.setModel(model);
+      service.setReasoningEffort('high');
+      service.setActive('chat-2');
+      service.ngOnDestroy();
+
+      answers[0].next({ ...chat, model_id: 'model-1' });
+
+      expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { reasoning_effort: 'high' });
+      expect(service.thread()).toEqual(secondChat);
+    });
+  });
+
+  describe('renaming a thread', () => {
+    it('shows the new name in the sidebar once saved, even if another thread is open by then', () => {
+      const saving = new Subject<Chat>();
+      chatService.patchChat.mockReturnValue(saving);
+      chatService.getChat.mockImplementation(id => of(id === 'chat-2' ? secondChat : chat));
+      service.setActive('chat-1');
+      service.setThreadName(' Garden plans ');
+      expect(service.thread()?.name).toBe('Garden plans');
+      expect(threadList.applyChatUpdate).not.toHaveBeenCalled();
+
+      service.setActive('chat-2');
+      const saved = { ...chat, name: 'Garden plans' };
+      saving.next(saved);
+
+      expect(threadList.applyChatUpdate).toHaveBeenCalledWith(saved);
+      expect(service.thread()).toEqual(secondChat);
+    });
+
+    it('puts the old name back and says so when it could not be saved', () => {
+      chatService.patchChat.mockReturnValue(throwError(() => new Error('name is taken')));
+      service.setActive('chat-1');
+      service.setThreadName('Garden plans');
+
+      expect(service.thread()?.name).toBe(chat.name);
+      expect(service.error()).toBe('name is taken');
+      expect(threadList.applyChatUpdate).not.toHaveBeenCalled();
+    });
   });
 
   it('ignores an empty turn-settings patch', () => {
@@ -775,6 +927,7 @@ describe('ChatSessionService', () => {
     expect(service.thread()?.context_depth).toBe('extended');
 
     service.setContextDepth(null);
+    patch$.next({ ...chat, agent_loop: 'advanced', context_depth: 'extended' });
     expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { context_depth: '' });
     expect(service.thread()?.context_depth).toBeNull();
   });
@@ -823,6 +976,20 @@ describe('ChatSessionService', () => {
       service.adoptThreadUpdate({ ...chat, context_scope: 'sandbox' });
 
       expect(service.thread()?.context_scope).toBe('sandbox');
+    });
+
+    it('can still undo a setting that was waiting to be saved when the update came', () => {
+      const saving = new Subject<Chat>();
+      chatService.patchChat.mockReturnValue(saving);
+      service.setActive('chat-1');
+      service.setContextDepth('extended');
+
+      service.adoptThreadUpdate({ ...service.thread()!, disabled_tools: ['web_search'] });
+      expect(service.thread()).toMatchObject({ context_depth: 'extended', disabled_tools: ['web_search'] });
+
+      saving.error(new Error('offline'));
+      expect(service.thread()?.context_depth ?? null).toBeNull();
+      expect(service.thread()?.disabled_tools).toEqual(['web_search']);
     });
 
     it('ignores an update for a thread that is no longer active', () => {

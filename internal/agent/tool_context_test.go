@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -160,6 +163,17 @@ func TestSelectPersistedToolResults_TruncatesLargeOutput(t *testing.T) {
 	require.Contains(t, got[0], toolResultTruncatedNote)
 }
 
+func TestSelectPersistedToolResults_CutsBetweenCharacters(t *testing.T) {
+	t.Parallel()
+	got := selectPersistedToolResults([]*models.ChatMessage{assistantWithTools(&models.ToolCall{
+		ToolName:   tools.RecallToolSpec.Name,
+		ToolOutput: strings.Repeat("界", maxToolResultChars),
+	})})
+	require.Len(t, got, 1)
+	require.Contains(t, got[0], toolResultTruncatedNote)
+	require.True(t, utf8.ValidString(got[0]))
+}
+
 func TestBuildAttachmentContextHint_ImagesAndDocs(t *testing.T) {
 	t.Parallel()
 
@@ -280,4 +294,46 @@ func TestSelectPersistedToolResults_FailedRelayPostIsNotReplayed(t *testing.T) {
 		assistantWithTools(&models.ToolCall{ToolName: discordPostToolName, ToolInput: `{"channel":"#nope"}`, ToolError: "unknown channel"}),
 	})
 	require.Empty(t, got)
+}
+
+func TestToolContextPolicyFor_ConnectorNamesWithLiveInside(t *testing.T) {
+	t.Parallel()
+	for name, persist := range map[string]bool{
+		"mcp__shop__get_delivery":       true,
+		"mcp__shop__listdeliveries":     true,
+		"mcp__mail__deliver_report":     true,
+		"mcp__sports__get_live_scores":  false,
+		"mcp__sports__getlivescore":     false,
+		"mcp__sports__live":             false,
+		"mcp__shop__live_delivery_feed": false,
+	} {
+		require.Equal(t, persist, toolContextPolicyFor(name).persist, name)
+	}
+}
+
+// Calls of one turn are carried in the order they ran, however the rows were loaded, and when they
+// do not all fit it is the first ones that go.
+func TestSelectPersistedToolResults_OrderWithinATurn(t *testing.T) {
+	t.Parallel()
+	base := time.Now()
+	call := func(step int, at time.Duration, output string) *models.ToolCall {
+		return &models.ToolCall{ID: uuid.New(), Step: step, CreatedAt: base.Add(at), ToolName: tools.RunSubagentToolSpec.Name, ToolOutput: output}
+	}
+	turn := assistantWithTools(call(1, 2*time.Second, "second"), call(2, 0, "third"), call(1, time.Second, "first"))
+	got := strings.Join(selectPersistedToolResults([]*models.ChatMessage{turn, assistantWithTools(call(0, 0, "newest"))}), "\n")
+	last := -1
+	for _, want := range []string{"first", "second", "third", "newest"} {
+		i := strings.Index(got, want)
+		require.Greater(t, i, last, want)
+		last = i
+	}
+
+	n := maxToolResultTotalChars/maxToolResultChars + 2
+	var calls []*models.ToolCall
+	for i := range n {
+		calls = append(calls, call(0, time.Duration(i)*time.Second, fmt.Sprintf("result-%d ", i)+strings.Repeat("x", maxToolResultChars)))
+	}
+	kept := strings.Join(selectPersistedToolResults([]*models.ChatMessage{assistantWithTools(calls...)}), "\n")
+	require.Contains(t, kept, fmt.Sprintf("result-%d ", n-1), "the last result is kept")
+	require.NotContains(t, kept, "result-0 ", "the first is dropped")
 }

@@ -53,6 +53,10 @@ type executionOptions struct {
 	claimRelease func()
 }
 
+// oneOffEarlySlack is how far ahead of its time a one-off job may still run, so a trigger that fires
+// a moment early is not taken for one that is out of date.
+const oneOffEarlySlack = time.Minute
+
 func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 	m.mu.RLock()
 	s := m.sched
@@ -65,13 +69,43 @@ func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID, agentJobID uuid.UUID, runAt time.Time, runTZ string, nextRunAt *time.Time, errText string, statusUpdate *models.AgentJobStatus) {
-	if _, err := m.ds.RecordAgentJobRun(ctx, userID, agentJobID, runAt, runTZ, nextRunAt, errText, statusUpdate); err != nil {
-		m.logger.Error("failed to record agent job run",
-			zap.String("agent_job_id", agentJobID.String()),
+// recordAgentJobRunAttempt stores how a run ended. A job that is then no longer active (a finished
+// one-off job, one paused because its schedule cannot be computed) leaves the scheduler at once;
+// reconcile would take it out later.
+//
+// A write that fails is tried again (runRecordRetryDelays). The run is over by now, and a finished
+// one-off job left active would run a second time when the scheduler next starts.
+func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) error {
+	delays := m.runRecordRetryDelays
+	if delays == nil {
+		delays = runRecordRetryDelays
+	}
+	stored, err := m.ds.RecordAgentJobRun(ctx, userID, run)
+	for _, delay := range delays {
+		if err == nil || errors.Is(err, datastore.ErrAgentJobNotFound) || ctx.Err() != nil {
+			break
+		}
+		m.logger.Warn("failed to record agent job run; trying again",
+			zap.String("agent_job_id", run.Job.ID.String()),
 			zap.Error(err),
 		)
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+			stored, err = m.ds.RecordAgentJobRun(ctx, userID, run)
+		}
 	}
+	if err != nil {
+		m.logger.Error("failed to record agent job run",
+			zap.String("agent_job_id", run.Job.ID.String()),
+			zap.Error(err),
+		)
+		return err
+	}
+	if stored != nil && stored.Status != models.AgentJobStatusActive {
+		m.cleanupScheduledAgentJob(stored.ID)
+	}
+	return nil
 }
 
 func (m *Manager) resolveAgentJobChat(ctx context.Context, userID, agentJobID uuid.UUID, job *models.AgentJob) (*uuid.UUID, *models.AgentJob, error) {
@@ -93,11 +127,13 @@ func (m *Manager) resolveAgentJobChat(ctx context.Context, userID, agentJobID uu
 		return nil, job, fmt.Errorf("failed to create chat for agent job: %w", err)
 	}
 
-	updated, err := m.ds.SetAgentJobChat(ctx, userID, agentJobID, &newChat.ID)
-	if err != nil {
+	if _, err := m.ds.SetAgentJobChat(ctx, userID, agentJobID, &newChat.ID); err != nil {
 		return nil, job, fmt.Errorf("failed to set agent job chat: %w", err)
 	}
-	return &newChat.ID, updated, nil
+	// Only the thread changed. The run keeps the job it loaded, with its skills.
+	linked := *job
+	linked.ChatID = &newChat.ID
+	return &newChat.ID, &linked, nil
 }
 
 // ScheduleErrorMarker prefixes the last_error of a recurring job the scheduler paused because it
@@ -302,6 +338,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		recordRun(ctx, runOutcomeSkippedInactive)
 		return
 	}
+	// A one-off job moved ahead after this run was set up (by a deferred retry, or a trigger that
+	// reconcile has yet to replace) runs at its new time instead.
+	if !opts.manual && job.ScheduleType == models.AgentJobScheduleTypeAt && job.RunAt != nil && job.RunAt.After(time.Now().Add(oneOffEarlySlack)) {
+		recordRun(ctx, runOutcomeSkippedInactive)
+		return
+	}
 	// An account scheduled for deletion is locked (internal/accountdeletion): its jobs pause,
 	// without recording a failed run, and pick up again if the owner restores the account.
 	if owner, err := m.ds.GetUserByID(ctx, userID); err == nil && owner != nil && owner.DeletionScheduledFor != nil {
@@ -343,16 +385,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		recordRun(ctx, runOutcomeChatResolveFailed)
 		nextRunAt, scheduleErrText = m.recordedNextRun(*job, nextRunAt, scheduleErrText, time.Now())
 		statusUpdate, errText := deriveStatusAndErrorText(job, chatErr, scheduleErrText)
-		m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
-
-		// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-		if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
-			m.cleanupScheduledAgentJob(agentJobID)
-		}
-		// For terminal one-off outcomes, clear from scheduler quickly (reconcile will also handle).
-		if statusUpdate != nil && (*statusUpdate == models.AgentJobStatusComplete || *statusUpdate == models.AgentJobStatusFailed) {
-			m.cleanupScheduledAgentJob(agentJobID)
-		}
+		_ = m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+			Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), NextRunAt: nextRunAt, Error: errText, Status: statusUpdate,
+		})
 		return
 	}
 
@@ -436,17 +471,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 			m.notifyOnce(ctx, userID, *chatID, job, errText)
 		}
 	}
-	m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
-
-	// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-	if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
-		m.cleanupScheduledAgentJob(agentJobID)
-	}
-
-	// For terminal one-off outcomes, clear from scheduler quickly (reconcile will also handle).
-	if statusUpdate != nil && (*statusUpdate == models.AgentJobStatusComplete || *statusUpdate == models.AgentJobStatusFailed) {
-		m.cleanupScheduledAgentJob(agentJobID)
-	}
+	_ = m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+		Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), NextRunAt: nextRunAt, Error: errText, Status: statusUpdate,
+	})
 }
 
 // handleSchedulerCongestion enforces per-user sliding-window execution limits. A run that may go
@@ -456,8 +483,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 // Behavior when the window limit is hit:
 //   - short recurrence (<=10m): skip immediately and post a system skip message.
 //   - medium recurrence (>10m && <=20m): allow one deferred retry (+5m), then skip.
-//   - long recurrence (>20m): allow two deferred retries (+5m each), then skip.
+//   - long recurrence (>20m), or a one-off job: allow two deferred retries (+5m each), then skip.
 //   - manual run (RunAgentJobNow): skip immediately, whatever the recurrence.
+//
+// A one-off job whose run is skipped has no later run to wait for, so it ends as failed
+// (failSkippedOneOff). It is deferred the same way when the limit cannot be read (deferOneOff), and
+// left to the next leader when this instance has stopped being one (skipForSchedulerError).
 //
 // It returns true when the current execution should stop (either deferred or skipped).
 func (m *Manager) handleSchedulerCongestion(
@@ -475,8 +506,8 @@ func (m *Manager) handleSchedulerCongestion(
 		StartedAt:  runAt,
 	}, schedulerMaxExecutionsPerWindow, schedulerExecutionWindow)
 	if err != nil {
-		recordRun(ctx, runOutcomeSkippedCongestion)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			recordRun(ctx, runOutcomeSkippedCongestion)
 			m.logger.Debug("scheduler congestion check cancelled", zap.String("user_id", userID.String()))
 			return uuid.Nil, true
 		}
@@ -484,7 +515,11 @@ func (m *Manager) handleSchedulerCongestion(
 			zap.String("user_id", userID.String()),
 			zap.Error(err),
 		)
-		m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
+		if err := m.deferOneOff(userID, job, opts); err != nil {
+			m.skipForSchedulerError(ctx, userID, chatID, job, runAt, opts, err)
+			return uuid.Nil, true
+		}
+		recordRun(ctx, runOutcomeDeferred)
 		return uuid.Nil, true
 	}
 	if runID != uuid.Nil {
@@ -527,8 +562,7 @@ func (m *Manager) handleSchedulerCongestion(
 				zap.Error(err),
 			)
 			m.logRunLimit(ctx, runLimitSkipped, userID, agentJobID, source, used)
-			recordRun(ctx, runOutcomeSkippedCongestion)
-			m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
+			m.skipForSchedulerError(ctx, userID, chatID, job, runAt, opts, err)
 			return uuid.Nil, true
 		} else {
 			m.logger.Info("deferred agent job execution due to scheduler congestion",
@@ -545,7 +579,48 @@ func (m *Manager) handleSchedulerCongestion(
 	recordRun(ctx, runOutcomeSkippedCongestion)
 	m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipMessage)
 	m.passOverSkippedRepeatRun(ctx, job, runAt)
+	m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedLimitReason)
 	return uuid.Nil, true
+}
+
+// errNoRetryLeft is deferOneOff's answer for a run that is not to be tried again.
+var errNoRetryLeft = errors.New("no retry left for this run")
+
+// deferOneOff puts off a scheduled run of a one-off job, with the same retries as a run over the
+// limit. It returns an error when the run has no retry coming.
+func (m *Manager) deferOneOff(userID uuid.UUID, job *models.AgentJob, opts executionOptions) error {
+	if job == nil || opts.manual || job.ScheduleType != models.AgentJobScheduleTypeAt || opts.deferredRetryCount >= schedulerLongRecurrenceRetryLimit {
+		return errNoRetryLeft
+	}
+	return m.scheduleDeferredRetry(job.ID, userID, opts.deferredRetryCount+1, recurrenceBucketLong)
+}
+
+// skipForSchedulerError skips a run that could be neither made nor deferred, says so in its thread
+// and ends a one-off job as failed. The exception is a one-off job whose instance has just stopped
+// being the leader: it is overdue and still active, so the next leader runs it.
+func (m *Manager) skipForSchedulerError(ctx context.Context, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time, opts executionOptions, deferErr error) {
+	recordRun(ctx, runOutcomeSkippedCongestion)
+	if errors.Is(deferErr, ErrSchedulerNotActive) && job != nil && job.ScheduleType == models.AgentJobScheduleTypeAt {
+		return
+	}
+	m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
+	m.failSkippedOneOff(ctx, userID, job, runAt, opts, skippedInfraReason)
+}
+
+// failSkippedOneOff ends a one-off job whose scheduled run was skipped, with the reason. Left
+// active, it would never run on this instance (its trigger is used up) and then run at some later
+// restart, long after its time. Skipping a run made by hand leaves the job as it is.
+func (m *Manager) failSkippedOneOff(ctx context.Context, userID uuid.UUID, job *models.AgentJob, runAt time.Time, opts executionOptions, reason string) {
+	if job == nil || opts.manual || job.ScheduleType != models.AgentJobScheduleTypeAt {
+		return
+	}
+	status, errText := deriveStatusAndErrorText(job, errors.New(reason), "")
+	if err := m.recordAgentJobRunAttempt(ctx, userID, models.AgentJobRunRecord{
+		Job: *job, RunAt: runAt, Timezone: job.ScheduleTimezone(), Error: errText, Status: status,
+	}); err != nil {
+		// Not stored, so the job is still active: let reconcile schedule it again.
+		m.cleanupScheduledAgentJob(job.ID)
+	}
 }
 
 // passOverSkippedRepeatRun moves a repeat job's stored next run past a scheduled run the run limit
@@ -611,6 +686,9 @@ func classifyRecurrenceBucket(job *models.AgentJob, after time.Time) (recurrence
 	}
 	var interval time.Duration
 	switch job.ScheduleType {
+	case models.AgentJobScheduleTypeAt:
+		// No other run makes up for a skipped one, so it is worth waiting for as long as any.
+		return recurrenceBucketLong, nil
 	case models.AgentJobScheduleTypeRepeat:
 		interval = job.RepeatInterval()
 	case models.AgentJobScheduleTypeCron:

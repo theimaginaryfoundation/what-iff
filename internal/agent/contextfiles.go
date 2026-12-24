@@ -101,20 +101,13 @@ func (a *Agent) ContextFilesForChat(ctx context.Context, chat *models.Chat) ([]C
 				c.add(att, "", ContextReasonRecalled)
 			}
 		}
-		recent, err := a.listChatMessagesForContext(ctx, chat, nil)
+		recent, err := a.recentUserMessages(ctx, chat)
 		if err != nil {
 			return nil, err
 		}
-		userSeen := 0
 		for _, msg := range recent {
-			if msg == nil || msg.Origin != models.MessageOriginUser {
-				continue
-			}
 			for _, att := range msg.Attachments {
 				c.add(att, "", ContextReasonAttachedRecent)
-			}
-			if userSeen++; userSeen >= recentUserMessagesInContext {
-				break
 			}
 		}
 		agentFiles, err := a.ds.ListAgentFilesCreatedInChat(ctx, chat.UserID, chat.ID)
@@ -204,6 +197,30 @@ func (a *Agent) recalledAttachments(ctx context.Context, chat *models.Chat, msg 
 	return out
 }
 
+// recentUserMessages are the chat's last recentUserMessagesInContext user messages.
+func (a *Agent) recentUserMessages(ctx context.Context, chat *models.Chat) ([]*models.ChatMessage, error) {
+	origin := models.MessageOriginUser
+	rows, err := a.ds.ListChatMessages(ctx, chat.UserID, chat.ID, 1, recentUserMessagesInContext,
+		models.ChatMessageFilters{Origin: &origin, SkipTotal: true})
+	if err != nil {
+		return nil, err
+	}
+	return chatMessagesOf(rows), nil
+}
+
+func chatMessagesOf(rows *models.PaginatedResponse) []*models.ChatMessage {
+	if rows == nil {
+		return nil
+	}
+	out := make([]*models.ChatMessage, 0, len(rows.Results))
+	for _, item := range rows.Results {
+		if msg, ok := item.(*models.ChatMessage); ok && msg != nil {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
 // listChatMessagesForContext pages through the chat's messages (newest first) from minDate.
 func (a *Agent) listChatMessagesForContext(ctx context.Context, chat *models.Chat, minDate *time.Time) ([]*models.ChatMessage, error) {
 	const pageSize = 100
@@ -218,11 +235,7 @@ func (a *Agent) listChatMessagesForContext(ctx context.Context, chat *models.Cha
 		if rows == nil || len(rows.Results) == 0 {
 			break
 		}
-		for _, item := range rows.Results {
-			if msg, ok := item.(*models.ChatMessage); ok && msg != nil {
-				out = append(out, msg)
-			}
-		}
+		out = append(out, chatMessagesOf(rows)...)
 		if len(rows.Results) < pageSize {
 			break
 		}

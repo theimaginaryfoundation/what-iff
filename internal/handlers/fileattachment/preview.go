@@ -48,6 +48,11 @@ func (h *Handler) PutFilePreview(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Only diagrams and web pages have a preview", nil)
 		return
 	}
+	if att.S3Key == "" {
+		// The preview's key is derived from the object's, so without one it would not be this file's.
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "This file has no stored content to preview", nil)
+		return
+	}
 	version, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("version")))
 	if err != nil || version < 1 {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "version must be the content_version the preview shows", err)
@@ -63,6 +68,7 @@ func (h *Handler) PutFilePreview(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "sources must be id:version pairs separated by commas", err)
 		return
 	}
+	handlerutils.AllowSlowUpload(w, h.logger, maxPreviewBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxPreviewBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -163,6 +169,7 @@ func (h *Handler) GetFilePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	handlerutils.AllowSlowDownload(w, h.logger, int64(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

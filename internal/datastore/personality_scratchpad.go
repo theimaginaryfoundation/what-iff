@@ -141,7 +141,8 @@ func rewrittenKeepingLateNotes(stored, base, rewritten string) string {
 }
 
 // lockOwnedPersonalityTx loads userID's personality inside tx, locking the row on dialects that
-// support it so a read-modify-write of the scratchpad is atomic.
+// support it, so that writes derived from what it reads (the scratchpad and its history, the prompt
+// and its change log) cannot lose one made in between.
 func (d *Datastore) lockOwnedPersonalityTx(ctx context.Context, tx *ent.Tx, userID, personalityID uuid.UUID) (*ent.Personality, error) {
 	p, err := tx.Personality.Query().
 		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).

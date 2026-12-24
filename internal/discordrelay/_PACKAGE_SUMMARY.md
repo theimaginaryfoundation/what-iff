@@ -42,10 +42,16 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   A tag added by an edit goes without the copy overheard before it, which would be recorded in its place.
   Where the binding has `answer_name`, naming the bot counts as tagging it in both (`Service.trigger`, which `HandleInbound` uses too).
 - **Attachments in (`attachments_in.go`):** fetches files posted with a tag (a batched turn shares one per-message budget) from Discord's CDN only (`CDNFetcher`: HTTPS, an allow-listed host, public addresses checked after DNS on every connection) and saves them through `plugins.AttachmentIngester`.
+  The budget counts downloads tried, so failures cannot hold a thread's queue.
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
   Whoever creates the outbound link sends the reply (`StartOutboundDiscordLink` is the claim), and every part carries the same `nonce` on each attempt with `enforce_nonce` (`postNonce`), so a part whose answer was lost is not posted twice.
   A failed post that certainly left nothing in Discord (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed (`relaykit.Unconfirmed`).
   Narration the app folds away is left out (`relaykit.ReplyText`).
+  Nothing is answered or posted while the bot is paused or the binding broken: `HandleInbound`, `runInbound`, `post`, the failure notices and the typing indicator check `DiscordBindingTarget.Live`, so a pause also stops queued tags, a running turn's reply and an armed post.
+- **Restarts (`restart.go`, ADR 0x025 §2):** `Drain` ends the relay's work when the server stops: posts in progress finish, and whoever's turn was cut off or whose tag was waiting gets `NoticeRestarted` once per thread, never a bot.
+  `Recover` runs when an instance starts leading: it posts the replies an ended server saved but did not post, and gives the notice for turns that ended without one.
+  `sendMessage` waits out Discord's rate limits itself, since discordgo's wait does not end with its context and would outlast the drain.
+  Someone whose message was only overheard is not told: the saved turn's note says whether the persona joined by itself or was tagged (`askersOfTurn`).
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
 - **Tagging (`mentions.go`):** turns `@name` in a reply from the binding's own relay thread into a Discord mention (`resolveMentions`), for the people who spoke to the persona there in the last 7 days (`RecentDiscordSpeakers`) and, where the binding answers bots, the other personas' bots that would answer it (`DiscordPeerBots`).
@@ -58,7 +64,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 ## Key types and entry points
 
 - `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`; with `Background` and `Listening`), `ListenTiming`, `InboundMessage` (with `DirectMessage` and `BotNames`), `DeletedMessages`, `Triggered`, `NamedBy`, `TriggerListen`, `Allowed`, `PromptText`, `SplitForDiscord`.
-- `Discord` and `REST` (`NewREST`), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
+- `Discord` and `REST` (`NewREST`; `Client` sends its requests through another HTTP client, for tests), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
 - `RegisterRelayThreadDisabledTool` (forwarding), `TurnSource`, `ThreadDeletedError`.
 - Subpackage `gateway`: the Gateway connections (see its summary).
 
@@ -101,5 +107,6 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 - `post_once_test.go` posts through the real `REST` client to a stand-in for Discord that takes a message and loses the answer (what-iff#694), and races two sends of one reply.
 - `post_again_test.go` fails posts in ways that did and did not leave a message, then runs the hook again.
+- `restart_test.go` covers who is told when the server stops and by the next leader, among tags, bots and overheard talk, and what a stopping server does with a tag, a turn or a post at each point.
 - `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `edits_test.go` covers edits and deletes, and `mentions_test.go` tagging (two personas tagging each other until the guard stops them, too), through the same fakes; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
   The DM tests in `service_test.go` cover linking, strangers and unlinked DMs, and a link that cannot be saved.
