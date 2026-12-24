@@ -38,12 +38,20 @@ const ENCODED = String.raw`\\(?:[^n]|\r?\n)`;
 /** A directive inside a line: Mermaid cuts it out, which joins the text around it. */
 const JOINED = String.raw`\S%%\{`;
 
+/**
+ * Mermaid's own stand-in for the `&` of an entity, U+FB02 and U+00B0. Mermaid writes it while it
+ * parses and turns it into `&` later, also where the source holds the two characters itself or
+ * entities for them.
+ */
+const PLACEHOLDER = String.raw`(?:\ufb02|[&#]#?(?:fllig|0*64258|x0*fb02));?(?:\u00b0|[&#]#?(?:deg|0*176|x0*b0))`;
+
 const ADDRESS = new RegExp(
   [
     '[\\\\/]{2}',
     'https?:',
     ENCODED,
     JOINED,
+    PLACEHOLDER,
     // A slash, colon or backslash as an entity, in HTML's form or Mermaid's (`#47;`), or a tab or line
     // break, which the browser drops from an address.
     '[&#]#?(?:0*(?:47|58|92)|x0*(?:2f|3a|5c)|sol|colon|bsol|tab|newline)\\b',
@@ -68,6 +76,7 @@ const LOADS = new RegExp(
     'properties',
     ENCODED,
     JOINED,
+    PLACEHOLDER,
   ].join('|'),
   'i',
 );

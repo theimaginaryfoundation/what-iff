@@ -33,6 +33,21 @@ describe('mayLoadFromElsewhere', () => {
       `an HTML label whose address starts with ${start}`,
       `classDiagram\n class A["$$x$$ <img src='${start}other.test/1.png'>"]`,
     ]),
+    // Mermaid's stand-ins for `&#`, `&` and `;`, as themselves and as entities.
+    ...[
+      '\ufb02°°104¶ßttps:',
+      '\ufb02°°104ttps:',
+      '/\ufb02°Tab¶ß/',
+      '/\ufb02°°9¶ß/',
+      '/\ufb02°sol¶ß',
+      'https\ufb02°colon¶ß',
+      '/&fllig;&deg;sol&para;&szlig;',
+      '/\ufb02&deg;sol¶ß',
+      '/&fllig;°sol¶ß',
+    ].map(start => [
+      `an HTML label whose address starts with ${start}`,
+      `classDiagram\n class A["$$x$$ <img src='${start}other.test/1.png'>"]`,
+    ]),
   ])('holds back a diagram with %s', (_what, source) => {
     expect(mayLoadFromElsewhere(source)).toBe(true);
   });
@@ -50,6 +65,7 @@ describe('mayLoadFromElsewhere', () => {
       'classDiagram\n class Shape {\n <<interface>>\n +draw(int x) List~int~\n }\n Shape <|-- Circle\n style Shape fill:#fff;',
     ],
     ['an icon and grey colours', 'flowchart TD\n A@{ icon: "fa:bell", label: "Bell" }\n style A fill:#333;stroke:#ccc;'],
+    ['a ligature and degrees', `flowchart LR\n A["Work\ufb02ow at 20°C, ${U}"] --> B\n style A fill:#fff`],
     ['a relationship', `erDiagram\n A ||--o{ B : has\n A { string url "${U}" }`],
   ])('draws a diagram with %s', (_what, source) => {
     expect(mayLoadFromElsewhere(source)).toBe(false);
