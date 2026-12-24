@@ -272,9 +272,35 @@ describe('ContextToolsTabComponent', () => {
       await fixture.componentInstance.toggleTool('web_search', false);
       expect(fixture.componentInstance.error()).toBe('offline');
 
+      TestBed.inject(ContextPanelService).setActiveChat(fixture.componentInstance.chat());
       await fixture.componentInstance.toggleTool('web_search', false);
       expect(TestBed.inject(ContextPanelService).threadUpdate()?.disabled_tools).toEqual(['web_search']);
       expect(fixture.componentInstance.error()).toBeNull();
+    });
+
+    it('hands over a save that finishes after the tab closed, unless another thread is open', async () => {
+      const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+      const context = TestBed.inject(ContextPanelService);
+      const answers = [new Subject<unknown>(), new Subject<unknown>()];
+      chatService.patchChat.mockReturnValueOnce(answers[0]).mockReturnValueOnce(answers[1]);
+      const chat = fixture.componentInstance.chat()!;
+      context.setActiveChat(chat);
+      const first = fixture.componentInstance.toggleTool('web_search', false);
+      await new Promise(resolve => setTimeout(resolve));
+      const second = fixture.componentInstance.toggleTool('update_scratchpad', false);
+      fixture.destroy();
+      answers[0].next({ ...chat, disabled_tools: ['web_search'] });
+      answers[0].complete();
+      await first;
+      expect(context.threadUpdate()?.disabled_tools).toEqual(['web_search']);
+
+      context.setActiveChat({ ...chat, id: 'chat-2' });
+      await new Promise(resolve => setTimeout(resolve));
+      answers[1].next({ ...chat, disabled_tools: ['web_search', 'update_scratchpad'] });
+      answers[1].complete();
+      await second;
+      expect(context.activeChat()?.id).toBe('chat-2');
+      expect(context.threadUpdate()?.disabled_tools).toEqual(['web_search']);
     });
 
     it('still sends a change that was waiting when the person moved to another thread', async () => {

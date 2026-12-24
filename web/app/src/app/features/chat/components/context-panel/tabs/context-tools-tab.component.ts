@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, OnChanges, SimpleChanges, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnChanges, SimpleChanges, computed, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
@@ -563,8 +563,6 @@ export class ContextToolsTabComponent implements OnChanges {
   private readonly chatService = inject(ChatService);
   private readonly contextPanel = inject(ContextPanelService);
   private readonly router = inject(Router);
-  /** A save can finish after the tab closed, when another thread may be on screen. */
-  private destroyed = false;
 
   readonly toolsLoading = signal(false);
   readonly mcpLoading = signal(false);
@@ -624,10 +622,6 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!this.searchText()) return;
     event.preventDefault();
     this.searchText.set('');
-  }
-
-  constructor() {
-    inject(DestroyRef).onDestroy(() => (this.destroyed = true));
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -721,11 +715,10 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!wanted) return;
     try {
       const updated = await firstValueFrom(this.chatService.patchChat(chatId, { disabled_tools: [...wanted] }));
-      if (this.isShown(chatId)) {
-        // The session owns the chat: without this its older copy would come back and undo the change.
-        this.contextPanel.publishThreadUpdate(updated);
-        this.error.set(null);
-      }
+      // The session owns the chat: without this its older copy would come back and undo the change. The
+      // panel's thread decides, since this tab may have closed while the save was under way.
+      if (this.contextPanel.activeChat()?.id === chatId) this.contextPanel.publishThreadUpdate(updated);
+      if (this.isShown(chatId)) this.error.set(null);
       if (this.pendingDisabled().get(chatId) === wanted) this.setPendingDisabled(chatId, null);
     } catch (error) {
       this.setPendingDisabled(chatId, null);
@@ -787,7 +780,7 @@ export class ContextToolsTabComponent implements OnChanges {
 
   /** Whether the thread is still the one shown; an answer for one the person has left is dropped. */
   private isShown(chatId: string | undefined): boolean {
-    return !this.destroyed && this.chat()?.id === chatId;
+    return this.chat()?.id === chatId;
   }
 
   private async loadSkills(chatId: string | undefined): Promise<void> {
