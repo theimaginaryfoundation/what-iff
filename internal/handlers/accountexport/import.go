@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -286,6 +287,10 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	personalityCounts, personalityIDs := h.importPersonalities(ctx, userID, zr, selection)
 	donePersonalities(nil) // a personality that fails is logged and left out; the phase goes on
 	result.Personalities = personalityCounts
+	refs := datastore.AccountImportRefs{Personalities: personalityIDs}
+	if selection == nil || selection.IncludeSetup {
+		h.importSetup(ctx, userID, zr, &refs, &result)
+	}
 	h.writeAccountImportProgress(ctx, userID, jobID, progressForAccountImport("importing", "Importing conversations.", result))
 
 	// Conversations — reuse the same importer as /chat/import, with Whatiff's additional state.
@@ -301,7 +306,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 			if selection != nil {
 				parsed = filterSelectedConversations(parsed, selection.ConversationIDs)
 			}
-			convs := toImportConversations(parsed, personalityIDs)
+			refs.Models = h.importModels(ctx, userID, parsed)
+			convs := toImportConversations(parsed, refs)
 			doneConversations := metrics.TimeFileStage(ctx, telemetry.FileOpAccountImport, telemetry.FileStageConversations)
 			res, ierr := h.ds.ImportChats(ctx, userID, convs, nil)
 			doneConversations(ierr)
@@ -340,6 +346,17 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 		}
 	} else {
 		result.Warnings = append(result.Warnings, "The export did not contain conversations.")
+	}
+
+	// Entity pages and jobs only link to rows this import mapped. They need no embeddings, so they
+	// come before the memories: they are restored where memories can't be, and aren't lost when
+	// embedding a large account runs out of time.
+	refs.Conversations = chatIDs
+	if selection == nil || selection.IncludeMemories {
+		h.importEntities(ctx, userID, zr, refs, &result)
+	}
+	if selection == nil || selection.IncludeSetup {
+		h.importJobs(ctx, userID, zr, refs, &result)
 	}
 
 	// Memories — nested memories.zip through the existing memory importer (needs embeddings).
@@ -417,6 +434,10 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 		"conversations_imported": result.Conversations.Imported,
 		"memories_imported":      result.Memories.ImportedCount,
 		"personalities_created":  result.Personalities.Created,
+		"entities_created":       result.Entities.Created,
+		"skills_created":         result.Skills.Created,
+		"modes_created":          result.Modes.Created,
+		"jobs_created":           result.Jobs.Created,
 		"warnings":               len(result.Warnings),
 	})
 }
@@ -469,6 +490,14 @@ func accountImportCounts(result models.AccountImportResult) map[string]int {
 		"personalities_skipped":  result.Personalities.Skipped,
 		"memories_imported":      result.Memories.ImportedCount,
 		"memories_skipped":       result.Memories.DuplicateCount,
+		"entities_created":       result.Entities.Created,
+		"entities_skipped":       result.Entities.Skipped,
+		"skills_created":         result.Skills.Created,
+		"skills_skipped":         result.Skills.Skipped,
+		"modes_created":          result.Modes.Created,
+		"modes_skipped":          result.Modes.Skipped,
+		"jobs_created":           result.Jobs.Created,
+		"jobs_skipped":           result.Jobs.Skipped,
 	}
 }
 
@@ -674,7 +703,7 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 			continue
 		}
 
-		created, err := h.ds.CreatePersonality(ctx, userID, restoredPersonality(name, pf))
+		created, err := h.ds.CreateImportedPersonality(ctx, userID, restoredPersonality(name, pf), pf.Voice)
 		if err != nil {
 			h.logger.Warn("account import: create personality failed", zap.String("name", name), zap.Error(err))
 			counts.Skipped++
@@ -689,18 +718,15 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 	return counts, ids
 }
 
-// restoredPersonality is the personality to create from an exported personality.json. The archive
-// doesn't carry expressions_enabled, so a restored personality gets the default, on.
+// restoredPersonality is the personality to create from an exported personality.json.
 func restoredPersonality(name string, pf exporter.PersonalityFile) models.Personality {
-	return models.Personality{
-		Name:               name,
-		SystemPrompt:       pf.SystemPrompt,
-		Scratchpad:         pf.Scratchpad,
-		AutoPinMemories:    pf.AutoPinMemories,
-		ExpressionsEnabled: true,
-		CharacterCard:      restoredCard(pf),
-		TurnSettingValues:  models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop),
-	}
+	p := restoredSettings(pf)
+	p.Name = name
+	p.SystemPrompt = pf.SystemPrompt
+	p.Scratchpad = pf.Scratchpad
+	p.CharacterCard = restoredCard(pf)
+	p.TurnSettingValues = models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop)
+	return p
 }
 
 // restoredCard rebuilds the character-card passthrough from an exported personality.json, or nil
@@ -733,8 +759,9 @@ func filterSelectedConversations(parsed []exporter.ParsedConversation, ids []uui
 }
 
 // toImportConversations maps decoded conversations.json entries to the datastore import model,
-// computing the dedup hash from the exported uuid (matches the /chat/import convention).
-func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs map[uuid.UUID]uuid.UUID) []models.ImportConversation {
+// computing the dedup hash from the exported uuid (matches the /chat/import convention). refs maps
+// the personalities, modes and models it names; one that isn't there is left off the thread.
+func toImportConversations(parsed []exporter.ParsedConversation, refs datastore.AccountImportRefs) []models.ImportConversation {
 	now := time.Now().UTC()
 	out := make([]models.ImportConversation, 0, len(parsed))
 	for _, c := range parsed {
@@ -756,6 +783,14 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 				Origin:     origin,
 				ReadStatus: models.MessageReadStatusRead,
 				SentAt:     sentAt.UTC(),
+
+				ExcludeFromMemory:     m.ExcludeFromMemory,
+				Bookmarked:            m.Bookmarked,
+				GenerationModel:       m.Model,
+				GenerationPersonality: m.Personality,
+				GenerationMoodID:      mappedID(m.ModeID, refs.Modes),
+				FinalRoundOffset:      validRoundOffset(m.FinalRoundOffset, m.Text),
+				PreambleCommentary:    m.PreambleCommentary,
 			})
 		}
 		if len(msgs) == 0 {
@@ -769,17 +804,15 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 		if strings.TrimSpace(title) == "" {
 			title = "Imported chat " + createdAt.Format("2006-01-02 15:04")
 		}
-		var personalityID *uuid.UUID
-		if c.WhatiffPersonalityID != nil {
-			if destinationID, found := personalityIDs[*c.WhatiffPersonalityID]; found {
-				personalityID = &destinationID
-			}
+		var modelID *uuid.UUID
+		if id, found := refs.Models[c.WhatiffModel]; found {
+			modelID = &id
 		}
 		// A sandboxed thread's own scratchpads follow their personalities to the destination;
 		// one whose personality was not imported has nobody to belong to and is dropped.
 		var sandboxScratchpads map[uuid.UUID]string
 		for _, sp := range c.WhatiffSandboxScratchpads {
-			if destinationID, found := personalityIDs[sp.PersonalityID]; found && sp.Content != "" {
+			if destinationID, found := refs.Personalities[sp.PersonalityID]; found && sp.Content != "" {
 				if sandboxScratchpads == nil {
 					sandboxScratchpads = make(map[uuid.UUID]string)
 				}
@@ -800,7 +833,7 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 			ImportHash:                 models.ConversationImportHash(c.UUID),
 			SourceID:                   sourceID,
 			Messages:                   msgs,
-			PersonalityID:              personalityID,
+			PersonalityID:              mappedID(c.WhatiffPersonalityID, refs.Personalities),
 			CheckpointSummary:          c.WhatiffCheckpointSummary,
 			CheckpointUserMessageCount: c.WhatiffCheckpointUserMessageCnt,
 			LastCheckpointAt:           c.WhatiffLastCheckpointAt,
@@ -811,8 +844,17 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 			ContextScope:               models.ContextScope(c.WhatiffContextScope),
 			SandboxScratchpads:         sandboxScratchpads,
 			TurnSettings:               models.TurnSettingValuesFromStrings(c.WhatiffReasoningEffort, c.WhatiffAgentLoop),
+			Archived:                   c.WhatiffArchived,
+			VoiceAutoplay:              c.WhatiffVoiceAutoplay,
+			ContextDepth:               parsedContextDepth(c.WhatiffContextDepth),
+			ModelID:                    modelID,
+			ActiveMoodID:               mappedID(c.WhatiffActiveModeID, refs.Modes),
 			AccountExport:              true,
-			RestoreReady:               strings.TrimSpace(c.WhatiffCheckpointSummary) != "",
+			// A thread that never reached a summary is short enough to be read whole, unless it was
+			// itself imported and still waits for one. Exports from before that was recorded
+			// (WhatiffArchived is nil) can't tell, so theirs get one made on first use.
+			RestoreReady: strings.TrimSpace(c.WhatiffCheckpointSummary) != "" ||
+				(c.WhatiffArchived != nil && !c.WhatiffNeedsSummary),
 		})
 	}
 	return out

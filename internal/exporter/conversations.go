@@ -41,6 +41,19 @@ type ConversationInput struct {
 	AgentLoop       string
 	// SandboxScratchpads are a sandboxed chat's own scratchpads, one per personality it ran as.
 	SandboxScratchpads []SandboxScratchpadInput
+	// Archived is whether the thread is in the archive.
+	Archived bool
+	// NeedsSummary marks a thread that was itself imported and has not had its first-use summary
+	// made, so the account it is imported into still has to make one.
+	NeedsSummary bool
+	// VoiceAutoplay is the thread's own read-aloud choice; nil follows the personality.
+	VoiceAutoplay *bool
+	// ContextDepth is the thread's own context depth (ADR 0x056); empty follows the personality.
+	ContextDepth string
+	// Model is the name of the thread's model; empty when it has none.
+	Model string
+	// ActiveModeID is the mode the thread is in.
+	ActiveModeID *uuid.UUID
 }
 
 // SandboxScratchpadInput is the scratchpad a personality keeps inside one sandboxed chat.
@@ -60,6 +73,22 @@ type MessageInput struct {
 	Origin models.MessageOrigin
 	Text   string
 	SentAt time.Time
+	MessageExtras
+}
+
+// MessageExtras are the fields of a message the Anthropic shape has no place for. Each is omitted
+// when it has its default, so an ordinary message exports as it always did.
+type MessageExtras struct {
+	// ExcludeFromMemory marks a message of a turn sent with memory saving off.
+	ExcludeFromMemory bool `json:"whatiff_exclude_from_memory,omitempty"`
+	Bookmarked        bool `json:"whatiff_bookmarked,omitempty"`
+	// Model, Personality and ModeID are what the reply was written with (the first two by name).
+	Model       string     `json:"whatiff_model,omitempty"`
+	Personality string     `json:"whatiff_personality,omitempty"`
+	ModeID      *uuid.UUID `json:"whatiff_mode_id,omitempty"`
+	// FinalRoundOffset and PreambleCommentary are as on models.ChatMessage.
+	FinalRoundOffset   int  `json:"whatiff_final_round_offset,omitempty"`
+	PreambleCommentary bool `json:"whatiff_preamble_commentary,omitempty"`
 }
 
 // exportConversation mirrors an Anthropic conversations.json entry (the subset our importer reads).
@@ -84,12 +113,21 @@ type exportConversation struct {
 	WhatiffAgentLoop       string `json:"whatiff_agent_loop,omitempty"`
 	// A sandboxed thread's own scratchpads (one per personality); omitted when it has none.
 	WhatiffSandboxScratchpads []exportSandboxScratchpad `json:"whatiff_sandbox_scratchpads,omitempty"`
+	// Always written: an export from before it existed has none, and its threads without a summary
+	// are imported archived.
+	WhatiffArchived      *bool      `json:"whatiff_archived,omitempty"`
+	WhatiffNeedsSummary  bool       `json:"whatiff_needs_summary,omitempty"`
+	WhatiffVoiceAutoplay *bool      `json:"whatiff_voice_autoplay,omitempty"`
+	WhatiffContextDepth  string     `json:"whatiff_context_depth,omitempty"`
+	WhatiffModel         string     `json:"whatiff_model,omitempty"`
+	WhatiffActiveModeID  *uuid.UUID `json:"whatiff_active_mode_id,omitempty"`
 }
 
 type exportChatMessage struct {
 	Sender    string    `json:"sender"` // "human" | "assistant"
 	Text      string    `json:"text"`
 	CreatedAt time.Time `json:"created_at"`
+	MessageExtras
 }
 
 // senderForOrigin maps our MessageOrigin to the Anthropic export sender vocabulary. ok=false drops
@@ -137,6 +175,13 @@ type ParsedConversation struct {
 	WhatiffReasoningEffort          string
 	WhatiffAgentLoop                string
 	WhatiffSandboxScratchpads       []SandboxScratchpadInput
+	// WhatiffArchived is nil in an export from before it was written.
+	WhatiffArchived      *bool
+	WhatiffNeedsSummary  bool
+	WhatiffVoiceAutoplay *bool
+	WhatiffContextDepth  string
+	WhatiffModel         string
+	WhatiffActiveModeID  *uuid.UUID
 }
 
 // ParsedMessage is one decoded message; Sender is "human" or "assistant".
@@ -144,6 +189,7 @@ type ParsedMessage struct {
 	Sender    string
 	Text      string
 	CreatedAt time.Time
+	MessageExtras
 }
 
 // ParseConversations decodes conversations.json (the exporter's own output) for re-import.
@@ -156,7 +202,7 @@ func ParseConversations(data []byte) ([]ParsedConversation, error) {
 	for _, c := range raw {
 		msgs := make([]ParsedMessage, 0, len(c.ChatMessages))
 		for _, m := range c.ChatMessages {
-			msgs = append(msgs, ParsedMessage{Sender: m.Sender, Text: m.Text, CreatedAt: m.CreatedAt})
+			msgs = append(msgs, ParsedMessage{Sender: m.Sender, Text: m.Text, CreatedAt: m.CreatedAt, MessageExtras: m.MessageExtras})
 		}
 		out = append(out, ParsedConversation{
 			UUID:                            c.UUID,
@@ -175,6 +221,12 @@ func ParseConversations(data []byte) ([]ParsedConversation, error) {
 			WhatiffReasoningEffort:          c.WhatiffReasoningEffort,
 			WhatiffAgentLoop:                c.WhatiffAgentLoop,
 			WhatiffSandboxScratchpads:       parsedSandboxScratchpads(c.WhatiffSandboxScratchpads),
+			WhatiffArchived:                 c.WhatiffArchived,
+			WhatiffNeedsSummary:             c.WhatiffNeedsSummary,
+			WhatiffVoiceAutoplay:            c.WhatiffVoiceAutoplay,
+			WhatiffContextDepth:             c.WhatiffContextDepth,
+			WhatiffModel:                    c.WhatiffModel,
+			WhatiffActiveModeID:             c.WhatiffActiveModeID,
 		})
 	}
 	return out, nil
@@ -275,9 +327,10 @@ func projectConversation(c ConversationInput) (exportConversation, bool) {
 			continue
 		}
 		msgs = append(msgs, exportChatMessage{
-			Sender:    sender,
-			Text:      m.Text,
-			CreatedAt: m.SentAt.UTC(),
+			Sender:        sender,
+			Text:          m.Text,
+			CreatedAt:     m.SentAt.UTC(),
+			MessageExtras: m.MessageExtras,
 		})
 	}
 	if len(msgs) == 0 {
@@ -300,6 +353,12 @@ func projectConversation(c ConversationInput) (exportConversation, bool) {
 		WhatiffReasoningEffort:          c.ReasoningEffort,
 		WhatiffAgentLoop:                c.AgentLoop,
 		WhatiffSandboxScratchpads:       exportedSandboxScratchpads(c.SandboxScratchpads),
+		WhatiffArchived:                 &c.Archived,
+		WhatiffNeedsSummary:             c.NeedsSummary,
+		WhatiffVoiceAutoplay:            c.VoiceAutoplay,
+		WhatiffContextDepth:             c.ContextDepth,
+		WhatiffModel:                    c.Model,
+		WhatiffActiveModeID:             c.ActiveModeID,
 	}, true
 }
 

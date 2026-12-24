@@ -14,8 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // newAccountExportTestDatastore is the shared SQLite fixture plus the chat_messages table and chat
@@ -212,4 +214,13 @@ func TestExportMemoriesNestedInOuterZipRoundTrips(t *testing.T) {
 	res, err := dst.ImportMemories(ctx, dstUserID, nr, func(context.Context, string) ([]float32, error) { return []float32{1}, nil })
 	require.NoError(t, err)
 	require.Equal(t, 3, res.ImportedCount)
+}
+
+func TestImportedConfidenceFallsBackToTheDefault(t *testing.T) {
+	high, unset, over, under := 0.9, 0.0, 1.5, -0.1
+	require.Equal(t, 0.9, importedConfidence(&high))
+	for _, v := range []*float64{nil, &unset, &over, &under} {
+		require.Equal(t, models.DefaultMemoryConfidence, importedConfidence(v))
+	}
+	require.Nil(t, toMemoryRecord(&ent.Memory{Confidence: 0}).Confidence, "a 0 stored by the old save is not exported either")
 }

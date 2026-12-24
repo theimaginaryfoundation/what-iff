@@ -145,6 +145,10 @@ type accountExportSource interface {
 	ForEachExportConversation(ctx context.Context, userID uuid.UUID, fn func(exporter.ConversationInput) error) error
 	ExportPersonalityInputs(ctx context.Context, userID uuid.UUID) ([]exporter.PersonalityInput, error)
 	ExportMemories(ctx context.Context, userID uuid.UUID, w io.Writer) error
+	ExportEntities(ctx context.Context, userID uuid.UUID) ([]exporter.Entity, error)
+	ExportSkills(ctx context.Context, userID uuid.UUID) ([]exporter.Skill, error)
+	ExportModes(ctx context.Context, userID uuid.UUID) ([]exporter.Mode, error)
+	ExportJobs(ctx context.Context, userID uuid.UUID) ([]exporter.Job, error)
 }
 
 // streamAccountZip builds the export archive straight into a streaming upload of key (see
@@ -210,6 +214,11 @@ func (h *Handler) writeAccountZip(ctx context.Context, src accountExportSource, 
 		return nil, fmt.Errorf("memories: %w", err)
 	}
 
+	counts, err := writeSections(ctx, src, tree, userID)
+	if err != nil {
+		return nil, fmt.Errorf("sections: %w", err)
+	}
+
 	filesPrefix := path.Join("users", userID.String()) + "/"
 	fileObjs, err := h.listUserFiles(ctx, filesPrefix)
 	if err != nil {
@@ -219,12 +228,10 @@ func (h *Handler) writeAccountZip(ctx context.Context, src accountExportSource, 
 		return nil, err
 	}
 
-	counts := map[string]int{
-		// What conversations.json holds: chats with no exportable message are omitted from it.
-		"conversations": conversations.Written(),
-		"personalities": len(personas),
-		"files":         len(fileObjs),
-	}
+	// What conversations.json holds: chats with no exportable message are omitted from it.
+	counts["conversations"] = conversations.Written()
+	counts["personalities"] = len(personas)
+	counts["files"] = len(fileObjs)
 	if err := exporter.WriteManifest(tree, exporter.Manifest{
 		ExportedAt: time.Now().UTC(),
 		Account:    exporter.ManifestAccount{UserID: userID.String(), Email: userEmail, Username: username},

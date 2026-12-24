@@ -247,6 +247,9 @@ type MemoryRecord struct {
 	Provenance     MemoryProvenance `json:"provenance,omitempty"`
 	SourceSpeaker  *string          `json:"source_speaker,omitempty"`
 	SourcePlatform *string          `json:"source_platform,omitempty"`
+	// Starred and Confidence are absent in old exports: not starred, and the default confidence.
+	Starred    bool     `json:"starred,omitempty"`
+	Confidence *float64 `json:"confidence,omitempty"`
 }
 
 // MemoryImportResult reports import execution stats for a ZIP upload.

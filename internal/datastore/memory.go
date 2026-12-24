@@ -1852,7 +1852,8 @@ func (d *Datastore) importPreparedMemories(ctx context.Context, userID uuid.UUID
 			SetContent(p.candidate.record.Content).
 			SetScope(p.candidate.scope).
 			SetStatus(memory.StatusActive).
-			SetConfidence(models.DefaultMemoryConfidence).
+			SetConfidence(importedConfidence(p.candidate.record.Confidence)).
+			SetStarred(p.candidate.record.Starred).
 			SetProvenance(memory.Provenance(p.candidate.record.Provenance.OrDefault())).
 			SetNillableSourceSpeaker(models.OriginFrom(p.candidate.record.Provenance, p.candidate.record.SourceSpeaker, p.candidate.record.SourcePlatform).SpeakerPtr()).
 			SetNillableSourcePlatform(models.OriginFrom(p.candidate.record.Provenance, p.candidate.record.SourceSpeaker, p.candidate.record.SourcePlatform).PlatformPtr()).
@@ -1897,6 +1898,15 @@ func (d *Datastore) importPreparedMemories(ctx context.Context, userID uuid.UUID
 	}
 
 	return len(toInsert), duplicates, nil
+}
+
+// importedConfidence is a memory record's confidence, or the default when it has none in range. A 0
+// is a memory saved without one: nobody can choose it, the lowest choice is stored as 0.3.
+func importedConfidence(v *float64) float64 {
+	if v == nil || *v <= 0 || *v > 1 {
+		return models.DefaultMemoryConfidence
+	}
+	return *v
 }
 
 func buildImportEmbeddingsBatch(
@@ -2398,6 +2408,10 @@ func toMemoryRecord(m *ent.Memory) models.MemoryRecord {
 		ID:        m.ID,
 		Content:   m.Content,
 		CreatedAt: m.CreatedAt,
+		Starred:   m.Starred,
+	}
+	if confidence := m.Confidence; importedConfidence(&confidence) != models.DefaultMemoryConfidence {
+		rec.Confidence = &confidence
 	}
 	// The user default is omitted, so exports of ordinary memories look as they did before.
 	if origin := models.OriginFrom(models.MemoryProvenance(m.Provenance), m.SourceSpeaker, m.SourcePlatform); origin.External() {

@@ -5,11 +5,11 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 
 ## Responsibilities
 - Enqueue and track asynchronous, email-only account exports and staged account imports.
-- Build an id-stripped ZIP containing conversations, personalities, memories, and a file inventory.
+- Build an id-stripped ZIP containing conversations, personalities, memories, entity pages, skills, modes, jobs, and a file inventory.
 - Build the files export: the bytes of every stored file, streamed into one or more ZIP parts with a manifest per part, delivered like the account export.
 - Validate bounded account-import ZIPs and restore the supported sections.
 - Restore all of an export, or a caller-selected subset (an optional `selection` field on
-  `/account/import` lists which personalities/conversations to restore, plus a memories on/off toggle).
+  `/account/import` lists which personalities/conversations to restore, plus on/off toggles for memories with entity pages, and for skills, modes and jobs).
 
 ## Key types and entry points
 - `Handler` — registers `/api/account/export`, `/api/account/files-export`, `/api/account/import`, and `/api/account/activity`, and (public, `RegisterPublicRoutes`) `/api/export-download/{token}` and `/api/export-download/{token}/file`.
@@ -17,6 +17,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - `DownloadExport` (`download.go`) — the file behind that page (`…/file`): verifies the `exportlink` token, then redirects to a 15-minute presigned URL, or serves the ZIP from a local store.
 - `EnqueueExport`, `GetExport`, `EnqueueFilesExport`, `GetFilesExport`, `ImportAccount`, `GetImport`, `GetActivity` — HTTP entry points.
 - `filesArchiver` (`files_archive.go`) streams file rows' objects into ZIP parts; `runFilesExport` (`files_export.go`) runs the job around it.
+- `sections.go` — writes and restores `entities.json`, `skills.json`, `modes.json` and `jobs.json`, and turns the names of models into this deployment's ids.
 - `pipedUpload` (`upload.go`) is the pipe from an archive writer into `storage.UploadStream`, shared by both exports.
 - `GetActivity` returns the user's recent import/export audit rows (`ListAccountActivity`) for the
   screen's activity log — account exports (`account_export`), account restores (`account_import`),
@@ -77,14 +78,30 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   A failed build or upload aborts the partial upload, and the failure is attributed to whichever side failed first.
 - `conversations.json` remains Anthropic-compatible but carries `whatiff_*` state for account round-trips.
   Personality IDs are source references only; import maps them to fresh destination IDs before restoring chats.
-- Import order is personalities → chats → memories.
+- **Every schema column has a decision (`inventory_test.go`).**
+  It says whether an export followed by an import gives a column back, or why not, and fails for a new column or table until someone decides.
+  A build that adds tables lists its own in `inventory_ext_test.go`.
+- **What an import never brings.**
+  Credentials, connectors, relays, share links, approvals and billing are not in the archive.
+  Jobs that could run come in paused and their schedules are checked like new ones; a sandboxed chat stays sandboxed, and a context scope this server doesn't know fails that conversation instead of becoming an ordinary one.
+- **References are resolved, not trusted.**
+  Every id in the archive is looked up in the maps built while importing, so a crafted file can only link rows the import made or matched.
+  A skill, entity page or job whose personality was not imported is skipped, never widened to the whole account.
+  A skill whose slug is taken links to the account's own skill only when that one is offered to the same personality, and a mode with the name and prompt of one the account has is that one only when it also has the links; otherwise it is created beside it.
+- **A personality is created whole.**
+  A retry matches personalities by name and leaves them alone, so one is written with all its settings in one transaction: an interrupted import leaves nothing half-made that a retry would skip.
+- **Additive format.**
+  New `whatiff_*` fields and section files are ignored by an older server, and a field missing from an older export leaves the default, so the manifest's schema version is unchanged.
+  Skills, modes and jobs need `include_setup` in a `selection`, so a client that doesn't know the field imports what it always did.
+- Import order is personalities → skills → modes → chats → entity pages → jobs → memories.
+  Memories are last because their embeddings can use up the import's time.
   The nested memory ZIP is rewritten to destination chat/personality IDs before the normal memory importer regenerates embeddings in bounded OpenAI batches.
 - **Round-trip is idempotent against native data.**
   Importing an export back into the account it came from does not duplicate threads or memories: each conversation carries its source chat id (`ImportConversation.SourceID`), and the chat dedup skips when a chat with that id already exists for the user even though the native chat has no `import_hash`.
   Memories the target user already owns keep their original id (via `MemoryIDsOwnedByUser`) so the importer's id-dedup skips them; memories owned elsewhere are still namespaced to `uuid.NewSHA1(targetUser, sourceID)` to keep cross-account restores free of primary-key collisions.
 - Duplicate names in the nested memory ZIP (including names that collide after personality-ID remapping) are rejected instead of being merged.
 - Memory-import progress includes content-free invalid-record reasons; detailed logs identify ZIP entry, line, reason, and a parsed ID when available.
-- Exported checkpoint summaries make threads immediately resumable (`ready` and unarchived) and are best-effort indexed as internal Summary-scope memories for `find_context`; summary-less threads stay archived for lazy rehydration.
+- Exported checkpoint summaries make threads immediately resumable (`ready`, and unarchived unless the export says otherwise) and are best-effort indexed as internal Summary-scope memories for `find_context`; summary-less threads from an export without `whatiff_archived` stay archived for lazy rehydration.
   Summary embeddings are generated in **bounded batches** (not one OpenAI request per conversation) and **capped** at `maxSummariesIndexed`, and the pass stops cleanly on cancellation — so a large restore cannot spend the import window on summary indexing.
   `indexSummaryMemories` takes the embed/upsert as injected dependencies so this is unit-testable.
 - The optional `selection` is **size- and cardinality-bounded** (`maxSelectionBytes`, `maxSelectionIDs`) via `parseImportSelection` before the archive is even validated, so a caller can't force large allocations/UUID parsing up front.
@@ -98,6 +115,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - Account-import uploads are staged to temporary files, restored by a bounded detached worker, and deleted regardless of terminal outcome; `AccountImportProgress` carries phases and the terminal result for polling.
 
 ## Testing
+- `roundtrip_test.go` exports an account in which every carried column has a value of its own, imports it on another server and compares column by column; it also covers a repeated import, a crafted archive naming another account's rows, older exports, and an archive scan for secrets.
 - `import_test.go` covers bounded ZIP reads, archive-entry limits, duplicate nested-memory entries, reference remapping, and best-effort Summary-scope indexing candidates.
 - `files_archive_test.go` covers the files export's bounded memory, every category and manifest field, part splitting, the part limit, read and upload failures (no parts left behind), and open retries.
 - `files_export_test.go` covers the files-export job: the email lists every part, one per user, the cooldown, the per-instance slot, shutdown, failures and panics.

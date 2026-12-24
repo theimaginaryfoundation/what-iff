@@ -122,6 +122,18 @@ Jobs enable a lot of exciting use cases where your personality can think without
 
 > **Anchor to a real routine.** The best first job mirrors something you already do on a calendar — a morning briefing, a weekly review, a standup summary.
 
+## <a id="account-export"></a>Taking It All to Another Account
+
+**Import & Export** makes a ZIP of your account that you can import into another one, or into your own server. It holds your threads, personalities, memories, [entities](agent-files-and-entities.md), skills, modes and jobs, with their settings. After you choose the ZIP, tick what you want to bring in. An import only adds: anything you already have by the same name is kept as it is, and importing the same file twice doesn't make copies. A mode comes in beside yours of the same name if yours is set up for different personalities or skills.
+
+Some things work differently afterwards:
+
+- **Jobs come in paused.** Nothing runs until you resume a job from the Jobs page.
+- **Sandboxed threads stay sandboxed.**
+- **Connections stay behind.** Connectors, API keys, webhook tokens, chat relays, share links and any approvals you gave an agent are never in the file. Set them up again in the new account.
+- **Images and files aren't in this ZIP.** The files export has them, including personality portraits and skill files. There's no import for those yet, so add the ones you want again by hand.
+- **Your account settings aren't changed.** Preferences and default models stay as they are in the account you import into.
+
 ## Subagents
 
 Subagents let your main assistant delegate focused tasks. They run with minimal delegated context — system prompt, scratchpad, and the delegated message — not full chat history. Results return to the main thread for orchestration.
