@@ -76,6 +76,7 @@ type TurnQueue[W any] struct {
 
 	mu      sync.Mutex
 	threads map[uuid.UUID]*threadTurns[W]
+	closed  bool
 }
 
 // threadTurns is one thread's state: whether a turn is running and the batches waiting.
@@ -123,7 +124,7 @@ func (q *TurnQueue[W]) gather() time.Duration {
 }
 
 // Enqueue adds w to the thread's turns, starting its worker on first use, and reports false
-// when Max messages are already waiting. It joins the waiting batch of its place, or opens one.
+// when Max messages are already waiting or the queue is closed. It joins the waiting batch of its place, or opens one.
 // Everything happens under the lock the worker takes before it retires, so a message can
 // never land in a thread whose worker has just exited.
 func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool {
@@ -133,14 +134,17 @@ func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool 
 // EnqueueTogether adds ws, oldest first and all of one place (the first one's), to the thread's
 // turns as one group, so they are answered in one turn: on an idle thread they run at once,
 // together; on a busy one they join their place's waiting batch. It reports false, adding none,
-// when ws is empty or the items that take room (Counts) would take the thread past Max. Enqueue is
-// EnqueueTogether with one message.
+// when ws is empty, the items that take room (Counts) would take the thread past Max, or the queue
+// is closed. Enqueue is EnqueueTogether with one message.
 func (q *TurnQueue[W]) EnqueueTogether(ctx context.Context, chatID uuid.UUID, ws []W) bool {
 	if len(ws) == 0 {
 		return false
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.closed {
+		return false
+	}
 	if q.threads == nil {
 		q.threads = map[uuid.UUID]*threadTurns[W]{}
 	}
@@ -178,6 +182,29 @@ func (q *TurnQueue[W]) EnqueueTogether(ctx context.Context, chatID uuid.UUID, ws
 	default:
 	}
 	return true
+}
+
+// Close refuses every message from now on and returns the ones waiting, each thread's oldest first.
+// Turns already running are left to end.
+func (q *TurnQueue[W]) Close() []W {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.closed = true
+	var waiting []W
+	for _, t := range q.threads {
+		for _, b := range t.batches {
+			waiting = append(waiting, b.items...)
+		}
+		t.batches, t.waiting = nil, 0
+	}
+	return waiting
+}
+
+// Closed reports whether Close was called.
+func (q *TurnQueue[W]) Closed() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.closed
 }
 
 // counted is how many of ws take room under Max (Counts).

@@ -1,0 +1,232 @@
+package relaykit
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
+)
+
+func TestAClosedQueueGivesBackWhatWaitsAndTakesNoMore(t *testing.T) {
+	started, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	q := &TurnQueue[string]{Run: func(_ context.Context, batch []string) {
+		assert.Equal(t, []string{"running"}, batch)
+		close(started)
+		<-release
+		close(ended)
+	}}
+	chat := uuid.New()
+	require.True(t, q.Enqueue(t.Context(), chat, "running"))
+	<-started
+	require.True(t, q.Enqueue(t.Context(), chat, "one"))
+	require.True(t, q.Enqueue(t.Context(), chat, "two"))
+
+	assert.False(t, q.Closed())
+	assert.Equal(t, []string{"one", "two"}, q.Close())
+	assert.True(t, q.Closed())
+	assert.False(t, q.Enqueue(t.Context(), chat, "three"))
+	assert.False(t, q.Enqueue(t.Context(), uuid.New(), "elsewhere"))
+	close(release)
+	<-ended
+}
+
+// slowConn takes until release to close.
+type slowConn struct {
+	closing chan<- struct{}
+	release <-chan struct{}
+}
+
+func (c slowConn) Close() error { c.closing <- struct{}{}; <-c.release; return nil }
+
+type countedLocker struct{ held atomic.Int32 }
+
+func (l *countedLocker) TryAcquire(context.Context) (Lock, bool, error) {
+	l.held.Add(1)
+	return countedLock{l}, true, nil
+}
+
+type countedLock struct{ l *countedLocker }
+
+func (countedLock) IsHealthy(context.Context) (bool, error) { return true, nil }
+func (c countedLock) Release(context.Context) error         { c.l.held.Add(-1); return nil }
+
+// The lock goes to the next server only once every connection is closed, and what the connections
+// delivered keeps its context.
+func TestStoppingASupervisorHandsTheLockOverAndCancelsNothing(t *testing.T) {
+	closing, release := make(chan struct{}), make(chan struct{})
+	locker := &countedLocker{}
+	var handed context.Context
+	led, noLonger := make(chan struct{}), make(chan struct{})
+	s := &Supervisor[uuid.UUID]{
+		Name: "test", Locker: locker, Logger: zap.NewNop(),
+		List:        func(context.Context) ([]uuid.UUID, error) { return []uuid.UUID{{1}, {2}}, nil },
+		Key:         func(id uuid.UUID) uuid.UUID { return id },
+		Fingerprint: func(uuid.UUID) string { return "" },
+		Dial: func(ctx context.Context, _ uuid.UUID) (Conn, error) {
+			handed = ctx
+			return slowConn{closing, release}, nil
+		},
+		OnLead: func(_ context.Context, until <-chan struct{}) { close(led); <-until; close(noLonger) },
+	}
+	go s.Run(t.Context())
+	<-led
+	require.Eventually(t, func() bool { return len(s.Connected()) == 2 }, time.Second, time.Millisecond)
+
+	stopped := make(chan struct{})
+	go func() { s.Stop(t.Context()); close(stopped) }()
+	<-closing
+	<-closing // both at once: neither has finished
+	assert.EqualValues(t, 1, locker.held.Load())
+	close(release)
+	<-stopped
+	<-noLonger
+	assert.EqualValues(t, 0, locker.held.Load())
+	assert.NoError(t, handed.Err())
+
+	s.Run(t.Context()) // returns: a stopped supervisor never leads again
+	assert.EqualValues(t, 0, locker.held.Load())
+}
+
+func TestADrainWaitsForWorkCutsTurnsAndThenGivesUp(t *testing.T) {
+	s := &Stopping{Grace: 10 * time.Millisecond}
+	turn, turnEnds, ok := s.Begin(t.Context())
+	require.True(t, ok)
+	post, postEnds, ok := s.Begin(t.Context())
+	require.True(t, ok)
+	go func() {
+		<-s.Cut()
+		assert.NoError(t, turn.Err(), "a turn that is cut off still has to tell people")
+		turnEnds()
+		<-post.Done()
+		postEnds()
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), recordMargin+50*time.Millisecond)
+	defer cancel()
+	first := false
+	s.Drain(ctx, func(context.Context) { first = true })
+
+	assert.True(t, first)
+	assert.NoError(t, ctx.Err(), "what was given up on had time left to record that")
+	_, _, ok = s.Begin(t.Context())
+	assert.False(t, ok, "nothing begins after a drain")
+}
+
+func TestAnIdleRelayDrainsAtOnce(t *testing.T) {
+	s := &Stopping{Grace: time.Hour}
+	s.Drain(t.Context(), func(context.Context) {})
+}
+
+func TestAPersonIsToldOnceAndAgainOnlyIfItNeverArrived(t *testing.T) {
+	var told Told
+	claims, posts, releases := 0, 0, 0
+	tell := func(who string, arrives bool) {
+		told.Tell(who, func() bool { claims++; return true }, func() bool { posts++; return arrives }, func() { releases++ })
+	}
+	tell("alice", false)
+	assert.Equal(t, []int{1, 1, 1}, []int{claims, posts, releases})
+	tell("alice", true)
+	tell("alice", true)
+	tell("bob", true)
+	assert.Equal(t, []int{4, 3, 1}, []int{claims, posts, releases}, "her other messages are claimed all the same")
+
+	told.Tell("carol", func() bool { return false }, func() bool { t.Error("another server has it"); return true }, func() {})
+}
+
+func TestAReplyAndARestartNoticeExcludeEachOther(t *testing.T) {
+	r := Replies{TTL: time.Minute}
+	answered, left := uuid.New(), uuid.New()
+	assert.True(t, r.Answer(answered))
+	assert.True(t, r.Answer(answered), "a later attempt at the same reply")
+	assert.False(t, r.Leave(answered))
+	assert.True(t, r.Leave(left))
+	assert.False(t, r.Answer(left))
+}
+
+type leftover struct {
+	name string
+	turn *uuid.UUID
+	at   time.Time
+}
+
+func TestRecoveryPostsTellsOrLeavesAloneByHowTheTurnEnded(t *testing.T) {
+	now, reply := time.Now(), uuid.New()
+	fresh, stale := now, now.Add(-time.Hour)
+	for _, tt := range []struct {
+		name string
+		job  *models.Job
+		// began is false for a message whose turn never started; at is when it came.
+		began bool
+		at    time.Time
+		want  string
+	}{
+		{"a saved reply", &models.Job{Status: models.JobStatusComplete, ResultID: &reply}, true, stale, "post"},
+		{"a reply saved before the turn's last steps", &models.Job{Status: models.JobStatusInferenceComplete, ResultID: &reply}, true, stale, "post"},
+		{"a failed turn", &models.Job{Status: models.JobStatusFailed}, true, stale, "tell"},
+		{"a failed turn with part of a reply", &models.Job{Status: models.JobStatusFailed, ResultID: &reply}, true, stale, "tell"},
+		{"a turn gone quiet", &models.Job{Status: models.JobStatusProcessing, UpdatedAt: stale}, true, stale, "tell"},
+		{"a turn another server runs", &models.Job{Status: models.JobStatusProcessing, UpdatedAt: now.Add(time.Hour)}, true, stale, ""},
+		{"a turn the owner stopped", &models.Job{Status: models.JobStatusCancelled}, true, stale, ""},
+		{"a turn that never began", nil, false, stale, "tell"},
+		{"a turn about to begin", nil, false, fresh, ""},
+		{"a message that came since", &models.Job{Status: models.JobStatusFailed}, true, now.Add(time.Hour), ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l := leftover{name: "m", at: tt.at}
+			if tt.began {
+				id := uuid.New()
+				l.turn = &id
+			}
+			var mu sync.Mutex
+			did := ""
+			looks := 0
+			until := make(chan struct{})
+			Recovery[leftover]{
+				Unanswered: func(context.Context, time.Time) ([]leftover, error) {
+					if looks++; looks == 2 {
+						close(until)
+					}
+					return []leftover{l}, nil
+				},
+				Of:  func(l leftover) (*uuid.UUID, time.Time) { return l.turn, l.at },
+				Job: func(context.Context, uuid.UUID) (*models.Job, error) { return tt.job, nil },
+				Post: func(_ context.Context, _ []leftover, _ *models.Job, id uuid.UUID) bool {
+					mu.Lock()
+					defer mu.Unlock()
+					assert.Equal(t, reply, id)
+					did += "post"
+					return true
+				},
+				Tell:     func(context.Context, []leftover, *Told) { mu.Lock(); defer mu.Unlock(); did += "tell" },
+				Stopping: &Stopping{}, Logger: zap.NewNop(), RecoveryTiming: RecoveryTiming{Every: 5 * time.Millisecond, Stale: time.Minute},
+			}.Run(t.Context(), until)
+			assert.Equal(t, tt.want, did)
+		})
+	}
+}
+
+func TestRecoveryTakesATurnsMessagesTogetherAndEnds(t *testing.T) {
+	at, turn, reply := time.Now().Add(-time.Hour), uuid.New(), uuid.New()
+	var posts [][]leftover
+	links := []leftover{{"one", &turn, at}, {"two", &turn, at}}
+	Recovery[leftover]{
+		Unanswered: func(context.Context, time.Time) ([]leftover, error) { return links, nil },
+		Of:         func(l leftover) (*uuid.UUID, time.Time) { return l.turn, l.at },
+		Job: func(context.Context, uuid.UUID) (*models.Job, error) {
+			return &models.Job{Status: models.JobStatusComplete, ResultID: &reply}, nil
+		},
+		Post: func(_ context.Context, from []leftover, _ *models.Job, _ uuid.UUID) bool {
+			posts = append(posts, from)
+			return len(posts) == 2 // the first time the platform is not connected yet
+		},
+		Tell:     func(context.Context, []leftover, *Told) { t.Error("there is a reply") },
+		Stopping: &Stopping{}, Logger: zap.NewNop(), RecoveryTiming: RecoveryTiming{Every: 5 * time.Millisecond, Stale: 20 * time.Millisecond},
+	}.Run(t.Context(), make(chan struct{}))
+	assert.Equal(t, [][]leftover{links, links}, posts)
+}
