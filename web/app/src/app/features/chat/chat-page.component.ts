@@ -275,7 +275,18 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     return null;
   });
   readonly selectedToolCall = signal<ToolCall | null>(null);
-  readonly checkpointMessageId = signal<string | null>(null);
+  /** The message a link from the compaction log points at (`?checkpoint=`), wherever it is in the thread. */
+  private readonly checkpointMessageId = signal<string | null>(null);
+  private handledCheckpointId: string | null = null;
+  private readonly jumpToLinkedCheckpoint = effect(() => {
+    const messageId = this.checkpointMessageId();
+    const threadId = this.session.thread()?.id;
+    // Older pages can only be walked once the first page is in, and this page may still show the last thread.
+    const ready = !this.session.loading() && !!threadId && threadId === this.routeThreadId() && !!this.messageList();
+    if (messageId && (!ready || messageId === this.handledCheckpointId)) return;
+    this.handledCheckpointId = messageId;
+    if (messageId) untracked(() => void this.jumpToMessage(messageId));
+  });
   readonly personalityExpressions = signal<readonly PersonalityExpression[]>([]);
   readonly copyFeedback = signal<string | null>(null);
   readonly personaPickerOpen = signal(false);
@@ -369,7 +380,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     return map;
   });
   readonly exportFeedback = signal<string | null>(null);
-  /** Transient status while locating/loading a bookmark target (shown as a floating toast). */
+  /** Transient status while locating/loading a jump's target message (shown as a floating toast). */
   readonly bookmarkJumpStatus = signal<string | null>(null);
   /** True while a jump is still loading/scrolling (drives the toast spinner). */
   readonly bookmarkJumpPending = signal(false);
@@ -1108,29 +1119,33 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     );
   }
 
-  // Jump to a bookmark from the navigator: load older batches until it's present, then scroll to
-  // it. The floating toast communicates progress and only clears once the target is actually
+  jumpToBookmark(bookmark: MessageBookmark): Promise<void> {
+    return this.jumpToMessage(bookmark.id);
+  }
+
+  // Jump to a message (a bookmark, a linked checkpoint): load older batches until it's present,
+  // then scroll to it. The floating toast communicates progress and only clears once the target is actually
   // scrolled into view (not merely loaded) — a far-back jump prepends hundreds of bubbles, so the
   // scroll has to wait for them to render. Failures are reported so the click never looks dead.
-  async jumpToBookmark(bookmark: MessageBookmark): Promise<void> {
+  private async jumpToMessage(messageId: string): Promise<void> {
     if (this.clearBookmarkJumpStatusTimer) {
       clearTimeout(this.clearBookmarkJumpStatusTimer);
       this.clearBookmarkJumpStatusTimer = null;
     }
     this.bookmarkJumpPending.set(true);
-    this.bookmarkJumpStatus.set('Jumping to bookmark…');
+    this.bookmarkJumpStatus.set('Jumping to the message…');
     // Stop following the tail for the whole jump (load + scroll), not just the scroll: the older
     // batches prepend while the reader sits at the bottom, and without this they'd snap the view
     // back down before we reach the target.
     const list = this.messageList();
     list?.beginJump();
     try {
-      const found = await this.session.loadOlderMessagesUntil(bookmark.id);
+      const found = await this.session.loadOlderMessagesUntil(messageId);
       if (!found) {
         this.failBookmarkJump();
         return;
       }
-      const scrolled = (await list?.scrollToMessage(bookmark.id)) ?? false;
+      const scrolled = (await list?.scrollToMessage(messageId)) ?? false;
       if (!scrolled) {
         this.failBookmarkJump();
         return;
@@ -1146,7 +1161,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
   private failBookmarkJump(): void {
     this.bookmarkJumpPending.set(false);
-    this.bookmarkJumpStatus.set('Could not locate that bookmark.');
+    this.bookmarkJumpStatus.set('Could not find that message in this thread.');
     if (this.clearBookmarkJumpStatusTimer) {
       clearTimeout(this.clearBookmarkJumpStatusTimer);
     }

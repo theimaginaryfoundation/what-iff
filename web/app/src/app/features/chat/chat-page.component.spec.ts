@@ -8,6 +8,7 @@ import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
 import { provideMarkdown } from 'ngx-markdown';
 
 import { ChatPageComponent } from './chat-page.component';
+import { MessageListComponent } from './components/message-list/message-list.component';
 import { ChatService } from '../../core/services/chat.service';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { ChatStreamingService } from '../../core/services/chat-streaming.service';
@@ -20,7 +21,8 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { makeTestPersonality } from '../../core/models/personality.test-fixtures';
 import { Chat } from '../../core/models/chat.model';
 import { FileAttachment } from '../../core/models/file-attachment.model';
-import { ChatMessageResponse } from '../../core/models/message.model';
+import { PaginatedResponse } from '../../core/models/common.model';
+import { ChatMessage, ChatMessageResponse } from '../../core/models/message.model';
 import { Ritual } from '../../core/models/ritual.model';
 import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
@@ -103,6 +105,7 @@ describe('ChatPageComponent', () => {
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
     } as unknown as ChatServiceMock;
     messageService = {
+      reconcileLatestPage: vi.fn().mockName('MessageService.reconcileLatestPage').mockReturnValue(EMPTY),
       clearMessages: vi.fn().mockName('MessageService.clearMessages'),
       listMessages: vi.fn().mockName('MessageService.listMessages'),
       listBookmarks: vi.fn().mockName('MessageService.listBookmarks'),
@@ -746,6 +749,42 @@ describe('ChatPageComponent', () => {
     TestBed.inject(ContextPanelService).requestComposerInsert('scratchpad notes');
     fixture.detectChanges();
     expect(fixture.componentInstance.session.draft()).toBe('half a message\n\nscratchpad notes');
+  });
+
+  describe('a compaction log link to a checkpoint', () => {
+    const loadOlderUntil = () => vi.spyOn(fixture.componentInstance.session, 'loadOlderMessagesUntil');
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('waits for the thread, then loads older messages until the checkpoint is there, once', async () => {
+      const firstPage = new Subject<PaginatedResponse<ChatMessage>>();
+      messageService.listMessages.mockReturnValue(firstPage);
+      const scrollTo = vi.spyOn(MessageListComponent.prototype, 'scrollToMessage').mockResolvedValue(true);
+      const load = loadOlderUntil().mockResolvedValue(true);
+      queryParams$.next(convertToParamMap({ checkpoint: 'reply-7' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(load).not.toHaveBeenCalled();
+
+      firstPage.next({ results: [], page: 1, total_count: 0, next_cursor: 'older' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.componentInstance.session.syncActiveThread(true);
+      fixture.detectChanges();
+
+      expect(load).toHaveBeenCalledExactlyOnceWith('reply-7');
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith('reply-7');
+      await vi.waitFor(() => expect(fixture.componentInstance.bookmarkJumpStatus()).toBeNull());
+    });
+
+    it('says so when the checkpoint is not in the thread', async () => {
+      loadOlderUntil().mockResolvedValue(false);
+      queryParams$.next(convertToParamMap({ checkpoint: 'gone' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.chat-page__jump-toast')?.textContent).toContain('Could not find that message');
+    });
   });
 
   it('says why a thread could not be opened, above the thread list', () => {

@@ -239,7 +239,6 @@
           <app-message-list
             [conversationId]="session.thread()?.id ?? null"
             [groups]="groups()"
-            [checkpointMessageId]="checkpointMessageId()"
             [hasMoreOlder]="session.hasMoreOlderMessages()"
             [loadingOlder]="session.loadingOlderMessages()"
             [assistantAvatarUrl]="selectedPersonalityAvatarUrl()"

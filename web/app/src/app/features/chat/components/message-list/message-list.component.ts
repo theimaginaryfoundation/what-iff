@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   Injector,
   afterNextRender,
@@ -223,7 +224,6 @@ export class MessageListComponent {
   readonly displayRevision = input(0);
   readonly hasMoreOlder = input(false);
   readonly loadingOlder = input(false);
-  readonly checkpointMessageId = input<string | null>(null);
   readonly loadOlder = output<void>();
   readonly copy = output<ChatMessage>();
   readonly showContext = output<ChatMessage>();
@@ -254,8 +254,11 @@ export class MessageListComponent {
   private prependInFlight = false;
   // Last observed scrollTop, to detect scroll direction (only auto-load older when going up).
   private lastScrollTop = 0;
-  private lastCheckpointMessageId: string | null = null;
-  private readonly groupsLengthForScrollRestore = computed(() => this.groups().length);
+  private lastFirstMessageId: string | null = null;
+  /** Catches up with a streamed tail whose last change fell inside the throttle interval. */
+  private trailingScrollTimer: ReturnType<typeof setTimeout> | null = null;
+  private tailScrollFrame: number | null = null;
+  private readonly firstMessageId = computed(() => firstMessageInGroups(this.groups())?.id ?? null);
   private readonly injector = inject(Injector);
   // True while an explicit jump (e.g. to a bookmark) is loading + scrolling. Suppresses the
   // auto-scroll-to-bottom: a jump prepends older batches, which grows the group count and would
@@ -281,64 +284,49 @@ export class MessageListComponent {
       // the target. The signal deps above are still read, so normal tail auto-scroll resumes after.
       if (this.isJumping) return;
       if (digest === this.lastAppliedScrollDigest) return;
-      const tail = lastMessageInGroups(this.groups());
-      const tailId = tail?.id ?? null;
-      const now = Date.now();
+      const tailId = lastMessageInGroups(this.groups())?.id ?? null;
+      const sinceLastScroll = Date.now() - this.lastAutoScrollAtMs;
       const isStreamingTailUpdate = tailId !== null && tailId === this.lastAutoScrollTailId;
-      if (isStreamingTailUpdate && now - this.lastAutoScrollAtMs < STREAM_FOLLOW_SCROLL_MIN_INTERVAL_MS) {
+      if (isStreamingTailUpdate && sinceLastScroll < STREAM_FOLLOW_SCROLL_MIN_INTERVAL_MS) {
+        this.trailingScrollTimer ??= setTimeout(() => {
+          this.trailingScrollTimer = null;
+          if (this.stickyToBottom() && !this.isJumping) this.followTail();
+        }, STREAM_FOLLOW_SCROLL_MIN_INTERVAL_MS - sinceLastScroll);
         return;
       }
 
-      this.lastAppliedScrollDigest = digest;
-      this.lastAutoScrollTailId = tailId;
-      this.lastAutoScrollAtMs = now;
-      this.scheduleScrollToBottom();
+      this.followTail();
+    });
+    inject(DestroyRef).onDestroy(() => {
+      if (this.trailingScrollTimer) clearTimeout(this.trailingScrollTimer);
     });
 
     // Preserve the reading position when older messages prepend. Anchoring to a specific
     // element (not a raw scrollHeight delta) survives asynchronously-sized content above the
     // fold (avatars, expression portraits) that would otherwise shove the view as it loads.
+    //
+    // Only a new first message means older ones arrived: a reply landing at the tail during the
+    // load must not use the anchor up. The list and the loading flag change in the same turn, so
+    // one effect reads both, and a load that ends without a new first message drops the anchor.
     effect(() => {
-      const length = this.groupsLengthForScrollRestore();
-      void length;
+      const firstId = this.firstMessageId();
+      const loading = this.loadingOlder();
+      const prepended = firstId !== this.lastFirstMessageId;
+      this.lastFirstMessageId = firstId;
+      if (!loading) this.prependInFlight = false;
       const anchor = this.pendingPrependAnchor;
-      if (!anchor) return;
+      if (!anchor || (loading && !prepended)) return;
       this.pendingPrependAnchor = null;
-      this.restoreToAnchor(anchor);
+      if (prepended) this.restoreToAnchor(anchor);
     });
+  }
 
-    // Release the in-flight guard once the parent finishes loading an older page.
-    effect(() => {
-      if (!this.loadingOlder()) {
-        this.prependInFlight = false;
-      }
-    });
-
-    effect(() => {
-      const checkpointMessageId = this.checkpointMessageId();
-      const groups = this.groups();
-      if (!checkpointMessageId) {
-        this.lastCheckpointMessageId = null;
-        return;
-      }
-      // Only mark success after the target is in the DOM. If the checkpoint is on an older
-      // page, leave lastCheckpointMessageId unset so a later groups() update can retry.
-      if (checkpointMessageId === this.lastCheckpointMessageId || groups.length === 0) {
-        return;
-      }
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          const container = this.scrollContainer()?.nativeElement;
-          const target = container?.querySelector<HTMLElement>(`[data-message-id="${checkpointMessageId}"]`);
-          if (!container || !target) {
-            return;
-          }
-          this.lastCheckpointMessageId = checkpointMessageId;
-          this.stickyToBottom.set(false);
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        });
-      });
-    });
+  /** Scrolls to the tail as it is now and records it, so the same tail does not scroll again. */
+  private followTail(): void {
+    this.lastAppliedScrollDigest = this.tailScrollDigest();
+    this.lastAutoScrollTailId = lastMessageInGroups(this.groups())?.id ?? null;
+    this.lastAutoScrollAtMs = Date.now();
+    this.scheduleScrollToBottom();
   }
 
   /**
@@ -422,13 +410,15 @@ export class MessageListComponent {
   }
 
   /**
-   * Bracket an explicit jump (e.g. to a bookmark). `beginJump` stops following the tail so the
-   * older batches the jump loads can't snap the view back to the bottom; `endJump` re-enables
+   * Bracket an explicit jump (e.g. to a bookmark). `beginJump` stops following the tail, including
+   * a scroll to the bottom already scheduled for a list that just loaded, so the older batches the
+   * jump loads can't snap the view back to the bottom; `endJump` re-enables
    * normal tail-following once we've landed (or the jump failed). Always pair them.
    */
   beginJump(): void {
     this.isJumping = true;
     this.stickyToBottom.set(false);
+    if (this.tailScrollFrame !== null) cancelAnimationFrame(this.tailScrollFrame);
   }
 
   endJump(): void {
@@ -530,8 +520,11 @@ export class MessageListComponent {
 
   /** Run after layout so scrollHeight reflects new messages (send / assistant / stream). */
   private scheduleScrollToBottom(): void {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => this.scrollToBottom('auto', false));
+    this.tailScrollFrame = requestAnimationFrame(() => {
+      this.tailScrollFrame = requestAnimationFrame(() => {
+        this.tailScrollFrame = null;
+        this.scrollToBottom('auto', false);
+      });
     });
   }
 
@@ -577,6 +570,14 @@ function digestForTailScroll(
   // Streamed reasoning grows the pending bubble before any reply text exists.
   const reasoningLength = tail.model_reasoning?.length ?? 0;
   return `${groups.length}:${tail.id}:${displayLength}:${reasoningLength}`;
+}
+
+function firstMessageInGroups(groups: readonly GroupedItem[]): ChatMessage | null {
+  for (const item of groups) {
+    if (item.kind === 'message-group' && item.messages.length > 0) return item.messages[0]!;
+    if (item.kind === 'tool-call-group' || item.kind === 'system-message') return item.message;
+  }
+  return null;
 }
 
 function lastMessageInGroups(groups: readonly GroupedItem[]): ChatMessage | null {
