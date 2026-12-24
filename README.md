@@ -155,6 +155,7 @@ Configuration is via environment variables. The essentials:
 | `TOKEN_ENCRYPTION_SECRET` | Encryption key for at-rest secrets (≥32 chars). Generated automatically under Docker Compose |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection |
 | `SERVER_HOST`, `SERVER_PORT` | API bind address (default `localhost:8080`) |
+| `CLIENT_IP_HEADER` | Behind a reverse proxy: the header it sets to the visitor's address. `none` when visitors connect to the API directly. Limits on failed sign-ins and registrations are off until it is set, and limits on share-link passcodes need it behind a proxy |
 | `ENV` | `development` \| `staging` \| `production` |
 | `AUTO_MIGRATE` | Run migrations on boot. Off when unset; Docker Compose turns it on |
 | `LOCAL_SERVER_HOST` | The name a model server on this computer is reached by: `localhost` by default, `host.docker.internal` in the container image |

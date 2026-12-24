@@ -63,6 +63,8 @@ type Handler struct {
 	// immediateDeletionOff refuses DeleteUser: outside test and regression deployments an
 	// account is deleted only through the verified flow under /account/deletion.
 	immediateDeletionOff bool
+	// limits holds the sign-in and registration limits. Nil limits nothing.
+	limits *attemptLimits
 }
 
 // NewHandler creates a new Handler instance.
@@ -165,6 +167,10 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.allowRegistration(w, r) {
+		return
+	}
+
 	// Create user using datastore
 	// The address is typed, not confirmed.
 	user, tokenPair, err := h.store.CreateUser(signuprequest.With(r.Context(), r, false), req)
@@ -210,8 +216,16 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	notFailed, ok := h.beginSignIn(w, r, req.Username)
+	if !ok {
+		return
+	}
+
 	// Authenticate user using datastore
 	user, tokenPair, err := h.store.GetUserByCredentials(r.Context(), req)
+	if !errors.Is(err, datastore.ErrInvalidCredentials) {
+		notFailed()
+	}
 	if err != nil {
 		if err == datastore.ErrInvalidCredentials {
 			handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Invalid credentials", nil)

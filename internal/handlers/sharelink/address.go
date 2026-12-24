@@ -15,6 +15,35 @@ import (
 // came through it, so the address header it set can be trusted (Config.ProxySecret).
 const ProxySecretHeader = "X-Client-IP-Proxy-Secret"
 
+// sharedAddresses (RFC 6598) are used inside carrier and overlay networks. Like the private ranges,
+// they are not a visitor's own address.
+var sharedAddresses = netip.MustParsePrefix("100.64.0.0/10")
+
+// SignInVisitor names where a request comes from, for limits on requests made before sign-in. ok is
+// false when the address may be one that many visitors share, as one person could then use up the
+// limit for all of them. A proxy or a content network can have any address, so the connection's
+// counts only when the deployment has said how visitors reach it, and never when it is private.
+func (c Config) SignInVisitor(r *http.Request) (address string, ok bool) {
+	switch {
+	case c.ClientIPHeader == "" && !c.DirectConnections:
+		return "", false
+	case c.ClientIPHeader != "" && c.ProxySecret == "":
+		// Without the header the connection's address is probably the proxy's own.
+		if _, ok := parseAddress(r.Header.Get(c.ClientIPHeader)); !ok {
+			return "", false
+		}
+	}
+	prefix, ok := visitorAddress(r, c.ClientIPHeader, c.ProxySecret)
+	if !ok {
+		return "", false
+	}
+	if remote, isRemote := parseAddress(r.RemoteAddr); isRemote && prefixOf(remote) == prefix &&
+		(remote.IsPrivate() || remote.IsLoopback() || remote.IsLinkLocalUnicast() || sharedAddresses.Contains(remote)) {
+		return "", false
+	}
+	return prefix.String(), true
+}
+
 // visitorAddress is the address a request comes from (ADR 0x051 §4): the value of header, when
 // the deployment names one its proxy sets and a visitor cannot (CloudFront-Viewer-Address) and the
 // request proves it came through that proxy (secret, when set), else the connection's. An IPv6
