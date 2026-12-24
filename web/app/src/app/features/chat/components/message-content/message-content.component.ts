@@ -16,7 +16,7 @@ import { TableScrollDirective } from '../../../../shared/ui/table-scroll/table-s
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { addBlockCopyButtons } from '../../helpers/block-copy.helpers';
 import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
-import { extractImages } from '../../helpers/message-content.helpers';
+import { bareImageUrls } from '../../helpers/message-content.helpers';
 import { MessageImageAttachmentsComponent } from './message-image-attachments.component';
 
 @Component({
@@ -35,8 +35,8 @@ import { MessageImageAttachmentsComponent } from './message-image-attachments.co
 
     @if (images().length) {
       <div class="mt-3 grid gap-2 sm:grid-cols-2">
-        @for (image of images(); track image.src) {
-          <img class="max-h-72 rounded-xl border border-border-base object-cover" [src]="image.src" [alt]="image.alt || 'Message image'" />
+        @for (image of images(); track image) {
+          <img class="max-h-72 rounded-xl border border-border-base object-cover" [src]="image" alt="Message image" />
         }
       </div>
     }
@@ -128,6 +128,12 @@ import { MessageImageAttachmentsComponent } from './message-image-attachments.co
       :host ::ng-deep .message-content__markdown blockquote {
         overflow-wrap: anywhere;
         word-break: break-word;
+      }
+
+      :host ::ng-deep .message-content__markdown img {
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.75rem;
+        max-height: 18rem;
       }
 
       :host ::ng-deep .message-content__markdown--preserve-breaks p {
@@ -259,7 +265,7 @@ export class MessageContentComponent {
   readonly preserveLineBreaks = input(false);
   /** Variant used for image attachments; user turns pass 'full' so the picture isn't an upscaled thumbnail. */
   readonly imageSize = input<'thumbnail' | 'full'>('thumbnail');
-  readonly images = computed(() => extractImages(this.content()));
+  readonly images = computed(() => bareImageUrls(this.content()));
   readonly imageAttachments = computed(() => this.attachments().filter(isImageAttachment));
   /** draw.io diagrams, shown by their picture as images are, where the app has a diagram editor (ADR 0x049 §8). */
   readonly diagramAttachments = computed(() => (this.diagramsSite ? this.attachments().filter(isDiagramAttachment) : []));

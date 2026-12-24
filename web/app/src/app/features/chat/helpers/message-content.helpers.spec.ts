@@ -1,16 +1,15 @@
-import { detectModelChange, extractImages, splitInlineCode } from './message-content.helpers';
+import { bareImageUrls, detectModelChange, splitInlineCode } from './message-content.helpers';
 
 describe('message-content helpers', () => {
-  describe('extractImages', () => {
-    it('extracts markdown images and bare image urls', () => {
-      expect(extractImages('![Alt](https://example.com/a.png) https://example.com/b.webp')).toEqual([
-        { alt: 'Alt', src: 'https://example.com/a.png' },
-        { alt: '', src: 'https://example.com/b.webp' },
+  describe('bareImageUrls', () => {
+    it('finds image addresses in text, each once, and leaves Markdown images to the renderer', () => {
+      expect(bareImageUrls('![Alt](https://example.com/a.png) https://example.com/b.webp and https://example.com/b.webp')).toEqual([
+        'https://example.com/b.webp',
       ]);
     });
 
-    it('does not duplicate urls already present as markdown images', () => {
-      expect(extractImages('![Alt](https://example.com/a.png)')).toEqual([{ alt: 'Alt', src: 'https://example.com/a.png' }]);
+    it('leaves out addresses in code', () => {
+      expect(bareImageUrls('`https://example.com/a.png`\n\n```sh\ncurl https://example.com/b.png\n```\n')).toEqual([]);
     });
   });
 

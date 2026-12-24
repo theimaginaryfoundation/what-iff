@@ -45,12 +45,13 @@ describe('MessageContentComponent', () => {
     httpMock.verify();
   });
 
-  it('renders extracted images from message content', () => {
+  it('draws a Markdown image once', async () => {
     fixture.componentRef.setInput('content', '![Alt](https://example.com/a.png)');
     fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.nativeElement.querySelector('markdown img')).not.toBeNull());
 
-    const img = fixture.nativeElement.querySelector('img') as HTMLImageElement;
-    expect(img.alt).toBe('Alt');
+    const images = [...fixture.nativeElement.querySelectorAll('img')] as HTMLImageElement[];
+    expect(images.map(img => [img.alt, img.src])).toEqual([['Alt', 'https://example.com/a.png']]);
   });
 
   it('sanitizes hostile markdown html', async () => {

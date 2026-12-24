@@ -3,33 +3,13 @@ export interface InlineCodePart {
   readonly value: string;
 }
 
-export interface ExtractedImage {
-  readonly alt: string;
-  readonly src: string;
-}
+/** Code (fenced and inline), and Markdown images, which the Markdown renderer draws itself. */
+const NOT_BARE_RE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|`[^`\n]*`|!\[[^\]]*\]\([^)]*\)/g;
+const IMAGE_URL_RE = /https?:\/\/[^\s)]+?\.(?:png|jpe?g|gif|webp|svg)(?:\?[^\s)]*)?/gi;
 
-const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(([^)]+)\)/g;
-const IMAGE_URL_RE = /(https?:\/\/[^\s)]+?\.(?:png|jpe?g|gif|webp|svg)(?:\?[^\s)]*)?)/gi;
-
-export function extractImages(content: string): ExtractedImage[] {
-  const images: ExtractedImage[] = [];
-  const markdownMatches = content.matchAll(MARKDOWN_IMAGE_RE);
-  const markdownSources = new Set<string>();
-
-  for (const match of markdownMatches) {
-    const src = match[2]?.trim();
-    if (!src) continue;
-    markdownSources.add(src);
-    images.push({ alt: match[1] ?? '', src });
-  }
-
-  for (const match of content.matchAll(IMAGE_URL_RE)) {
-    const src = match[1]?.trim();
-    if (!src || markdownSources.has(src)) continue;
-    images.push({ alt: '', src });
-  }
-
-  return images;
+/** The image addresses written out in a message's text, each once. */
+export function bareImageUrls(content: string): string[] {
+  return [...new Set(content.replace(NOT_BARE_RE, ' ').match(IMAGE_URL_RE) ?? [])];
 }
 
 export function splitInlineCode(text: string): InlineCodePart[] {
