@@ -120,7 +120,7 @@ The gallery's rename, move, delete, previous and next actions live in the worksp
 A file nobody edited stays byte-identical part by part, or equivalent where a library must rewrite it, and anything kept but not editable is named in a notice.
 Every converter returns its data and a fidelity report: `dropped` for real losses, which make the host confirm before saving, and `warnings` for what is kept or approximated.
 The notice above an office editor lists both, from opening the file and from the last save.
-`docx-lossless.spec.ts` saves small Word files with no edit and requires every element and attribute to come back, so a new kind of content gets a fixture there.
+`docx-lossless.spec.ts` saves small Word files with no edit and requires every element and attribute in them to come back as often as before, so a new kind of content gets a fixture there.
 
 The editor is the viewer: one component per office format, opened read-only in view mode and always on a phone.
 Read-only is enforced twice, because Univer's workbook lock does not hold on a freshly created unit: the editor layer stops keys and double-clicks that would change content, and sets the lock again once the unit is up.
@@ -187,7 +187,7 @@ A read-only document is a disabled snapshot rather than a permission lock, which
 
 | Feature | Behaviour |
 |---|---|
-| Table borders | Resolved as Word does: the table style and its `basedOn`, the table's `tblBorders`, first and last row and column formatting where `tblLook` turns it on, then the cell's `tcBorders`. A side with no line is stated as invisible, because Univer draws a default gray line where a cell has no border data, and saves as `nil`. |
+| Table borders | Resolved as Word does: the table style and its `basedOn`, the table's `tblBorders`, first and last row and column formatting where `tblLook` turns it on, then the cell's `tcBorders`. A side with no line is stated as invisible, because Univer draws a default gray line where a cell has no border data, and saves as `nil`. Each cell of a vertical merge keeps its own lines (`docxMergedBorders`): Word takes the bottom line from the last one, Univer from the first. |
 | Soft line breaks | Stay inside their paragraph as an unmarked `\v`, which Univer draws as a line break in a paginated document; column breaks are marked as such. |
 | Content controls | `CustomRangeType.SDT` ranges at run, block, row and cell level, with `w:sdtPr` kept. Typing over a placeholder clears `w:showingPlcHdr`. Univer enforces `w:lock`. |
 | Run formatting | A run keeps its own `w:rPr` (`docxRPr`) when that says more than Univer's text style, such as an East Asian font, right-to-left text or a theme colour. A save replaces only the properties edited since. |
@@ -291,6 +291,7 @@ Python loads from jsDelivr at run time, the kernel's default, rather than self-h
   - Content-control pickers open only in Word, and data-bound controls refresh from the document's data there.
   - Pictures are shown without their crop, rotation or shape.
   - Fields and tables of contents show their last result, and update in Word.
+  - A save loses these without a notice: a footnote's custom mark setting (`w:customMarkFollows`) and the formatting of its reference, `w:dirty` on a field within one paragraph, the lock on a `w:fldSimple`, the target frame of a link, and `w:bdo`.
   - Backspace directly after an opaque run or a deletion appears to do nothing; ArrowLeft steps past it.
 - **Slides.** Gradient and picture fills, group contents, table geometry, and video and audio are kept but not editable.
 - **Notebooks.** Formats before 4 are refused with a reason.
