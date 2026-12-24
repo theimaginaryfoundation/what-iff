@@ -2,7 +2,8 @@ name: Docker images
 
 # Builds both images and starts the stack the README tells people to run. The
 # other workflows run the API as a plain binary, so this is the only check of
-# the Dockerfiles, nginx.conf, the generated secrets and docker-compose.yml.
+# the Dockerfiles, nginx.conf and its headers, the generated secrets and
+# docker-compose.yml. The stack has no share site, so its image is built apart.
 #
 # Building the web image is slow, so a pull request runs this only when it
 # changes one of those files. The nightly run catches the rest: a change in the
@@ -19,6 +20,7 @@ on:
       - 'web/app/Dockerfile'
       - 'web/app/.dockerignore'
       - 'web/app/nginx.conf'
+      - 'web/app/nginx-headers*.conf'
       - 'web/app/src/environments/environment.docker.ts'
       - 'scripts/compose-smoke.sh'
       - '.github/workflows/docker-images.yml'
@@ -40,3 +42,8 @@ jobs:
 
       - name: Build, start, register and restart
         run: make compose-smoke
+
+      - name: Build the share site's image and check its nginx settings
+        run: |
+          docker build --target share --build-arg PREVIEW_URL=https://apps.example.com/ -t share-image-check web/app
+          docker run --rm share-image-check nginx -t
