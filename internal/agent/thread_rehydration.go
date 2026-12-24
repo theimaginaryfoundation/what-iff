@@ -120,6 +120,11 @@ func (a *Agent) WaitForThreadRehydration(ctx context.Context, userID, chatID uui
 					zap.String("chat_id", chatID.String()), zap.String("state", state))
 				return
 			}
+			// A worker that died moments before this turn only shows as dead once its job has gone
+			// unwritten for long enough, which can be during the wait.
+			if a.releaseDeadRehydration(ctx, userID, chatID, info).NeedsRehydration() {
+				a.EnqueueThreadRehydration(ctx, userID, chatID, true)
+			}
 			if time.Now().After(deadline) {
 				a.logger.Warn("rehydration gate: timed out waiting for summary; proceeding degraded",
 					zap.String("chat_id", chatID.String()))
@@ -131,7 +136,8 @@ func (a *Agent) WaitForThreadRehydration(ctx context.Context, userID, chatID uui
 
 // releaseDeadRehydration frees an in-flight chat whose summary worker is gone (its process stopped),
 // so this turn can start the summary again instead of waiting for a run that will never end. It
-// returns the chat's rehydration info as it then stands. Best effort: on an error the turn waits.
+// returns the chat's rehydration info as it then stands, or info itself when nothing was released.
+// Best effort: on an error the turn waits.
 func (a *Agent) releaseDeadRehydration(ctx context.Context, userID, chatID uuid.UUID, info datastore.ChatRehydrationInfo) datastore.ChatRehydrationInfo {
 	released, err := a.ds.ReleaseDeadChatRehydration(ctx, userID, chatID, rehydrationStaleAfter)
 	if err != nil {

@@ -106,13 +106,16 @@ func TestReleaseDeadRehydrations_ReleasesOnlyDeadRuns(t *testing.T) {
 	userA, userB := createJobTestUser(t, ds), createJobTestUser(t, ds)
 	deadA := rehydratingChat(t, ds, userA, models.RehydrationStateProcessing, "", time.Hour, 0)
 	deadB := rehydratingChat(t, ds, userB, models.RehydrationStatePending, "", time.Hour, 0)
-	live := rehydratingChat(t, ds, userA, models.RehydrationStateProcessing, "", 0, 0)
+	live := rehydratingChat(t, ds, userA, models.RehydrationStateProcessing, "", 0, time.Hour)
+	jobless := rehydratingChat(t, ds, userB, models.RehydrationStatePending, "", -1, time.Hour)
+	justClaimed := rehydratingChat(t, ds, userB, models.RehydrationStatePending, "", -1, 0)
 
 	n, err := ds.ReleaseDeadRehydrations(ctx, rehydrationTestStaleAfter)
 	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	require.Equal(t, 3, n)
 	for chatID, want := range map[uuid.UUID]string{
 		deadA: models.RehydrationStateFailed, deadB: models.RehydrationStateFailed, live: models.RehydrationStateProcessing,
+		jobless: models.RehydrationStateFailed, justClaimed: models.RehydrationStatePending,
 	} {
 		require.Equal(t, want, ds.dbClient.Chat.GetX(ctx, chatID).RehydrationState)
 	}

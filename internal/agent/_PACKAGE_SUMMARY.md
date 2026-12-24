@@ -239,7 +239,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   Provenance is on the row (`chat_id` = source thread, whose `source` is the import origin; `pinned_personality_id` = the scope decision) and the per-run log reports the personality and pinned count.
   This runs for both the summarized and short-thread paths so an import leaves the user with ~10-20 memories per rehydrated thread.
   **`WaitForThreadRehydration`** is the inference gate: `handleUserMessage`/`handleEphemeralPrompt` call it to stall a turn (bounded by `rehydrationWaitTimeout`, graceful degrade on timeout) until an in-flight summary settles.
-  A running summary heartbeats its job (`trackRehydration`), so the gate can tell a dead one: a job with no write for `rehydrationStaleAfter` is failed and its thread released (`ReleaseDeadChatRehydration`), and the turn starts the summary again.
+  A running summary heartbeats its job (`trackRehydration`), so the gate can tell a dead one: a job with no write for `rehydrationStaleAfter` is failed and its thread released (`ReleaseDeadChatRehydration`), and the turn starts the summary again; the gate checks while it waits too, for a worker that died shortly before the turn.
   On shutdown, `InterruptInFlightRehydrations` releases the threads this process was summarizing.
 - **Per-chat turn serialization (`chat_turn_gate.go`, #254):** turns in one chat run one at a time, in job order, across API instances.
   `handleUserMessage` and `handleEphemeralPrompt` call the gate (`awaitUserChatTurn` / `beginEphemeralChatTurn`) after the job is marked processing and before the rehydration gate and `prepareChatContext`, so a queued turn builds its context on the earlier turn's reply.

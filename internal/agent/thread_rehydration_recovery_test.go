@@ -43,6 +43,23 @@ func TestWaitForThreadRehydration_TakesOverARunWhoseWorkerDied(t *testing.T) {
 	require.Eventually(t, func() bool { return len(a.rehydrations.snapshot()) == 0 }, 5*time.Second, 10*time.Millisecond)
 }
 
+// A worker that died just before the turn is not known to be dead yet. The turn notices during its wait.
+func TestWaitForThreadRehydration_TakesOverARunFoundDeadWhileWaiting(t *testing.T) {
+	a, ds, client, userID, chat := newSkillsAgentFixture(t)
+	a.mockLLM = true
+	dead := processingRehydration(t, a, client, userID, chat.ID, rehydrationStaleAfter-1500*time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	a.WaitForThreadRehydration(ctx, userID, chat.ID)
+
+	state, err := ds.GetChatRehydrationState(context.Background(), userID, chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.RehydrationStateReady, state)
+	require.Equal(t, job.StatusFailed, client.Job.GetX(context.Background(), dead.ID).Status)
+	require.Eventually(t, func() bool { return len(a.rehydrations.snapshot()) == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
 func TestInterruptInFlightRehydrations_ReleasesThisProcesssRuns(t *testing.T) {
 	a, ds, client, userID, chat := newSkillsAgentFixture(t)
 	ctx := context.Background()

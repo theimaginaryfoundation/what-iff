@@ -26,7 +26,9 @@ const threadRehydrationJobType = "thread_rehydration"
 // ReleaseDeadChatRehydration releases a chat whose summary run has died and reports whether it did,
 // so the next claim can start another. The run is dead when its job has gone staleAfter without a
 // write. A chat with no unfinished job at all is released once the chat itself has gone that long
-// without one: a claim is made just before its job is created. The dead jobs are marked failed.
+// without one: a claim is made just before its job is created. A message sent in the chat is such a
+// write, so for a chat without a job this mostly takes effect at startup (ReleaseDeadRehydrations).
+// The dead jobs are marked failed.
 func (d *Datastore) ReleaseDeadChatRehydration(ctx context.Context, userID, chatID uuid.UUID, staleAfter time.Duration) (released bool, err error) {
 	cutoff := time.Now().Add(-staleAfter)
 	err = d.withRehydrationTx(ctx, func(tx *ent.Tx) error {
@@ -64,15 +66,17 @@ func (d *Datastore) InterruptChatRehydration(ctx context.Context, userID, chatID
 	})
 }
 
-// ReleaseDeadRehydrations runs ReleaseDeadChatRehydration for every chat whose summary job has gone
-// staleAfter without a write, and returns how many chats it released. One that fails does not stop
-// the others.
+// ReleaseDeadRehydrations runs ReleaseDeadChatRehydration for every chat whose summary job, or whose
+// own row while it waits for a summary, has gone staleAfter without a write, and returns how many
+// chats it released. One that fails does not stop the others.
 func (d *Datastore) ReleaseDeadRehydrations(ctx context.Context, staleAfter time.Duration) (int, error) {
+	cutoff := time.Now().Add(-staleAfter)
+	owners := map[uuid.UUID]uuid.UUID{} // chat id to its owner's
 	jobs, err := d.dbClient.Job.Query().
 		Where(
 			job.JobType(threadRehydrationJobType),
 			job.StatusIn(job.StatusPending, job.StatusProcessing),
-			job.UpdatedAtLT(time.Now().Add(-staleAfter)),
+			job.UpdatedAtLT(cutoff),
 		).
 		Select(job.FieldID, job.FieldReference).
 		WithOwner(func(q *ent.UserQuery) { q.Select(user.FieldID) }).
@@ -80,14 +84,33 @@ func (d *Datastore) ReleaseDeadRehydrations(ctx context.Context, staleAfter time
 	if err != nil {
 		return 0, err
 	}
+	for _, j := range jobs {
+		if chatID, err := uuid.Parse(j.Reference); err == nil && j.Edges.Owner != nil {
+			owners[chatID] = j.Edges.Owner.ID
+		}
+	}
+	// A process that stopped between the claim and its job left no job to find the chat by.
+	chats, err := d.dbClient.Chat.Query().
+		Where(
+			entchat.RehydrationStateIn(models.RehydrationStatePending, models.RehydrationStateProcessing),
+			entchat.UpdatedAtLT(cutoff),
+		).
+		Select(entchat.FieldID).
+		WithOwner(func(q *ent.UserQuery) { q.Select(user.FieldID) }).
+		All(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, c := range chats {
+		if c.Edges.Owner != nil {
+			owners[c.ID] = c.Edges.Owner.ID
+		}
+	}
+
 	released := 0
 	var errs []error
-	for _, j := range jobs {
-		chatID, err := uuid.Parse(j.Reference)
-		if err != nil || j.Edges.Owner == nil {
-			continue
-		}
-		ok, err := d.ReleaseDeadChatRehydration(ctx, j.Edges.Owner.ID, chatID, staleAfter)
+	for chatID, ownerID := range owners {
+		ok, err := d.ReleaseDeadChatRehydration(ctx, ownerID, chatID, staleAfter)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("release chat %s: %w", chatID, err))
 		} else if ok {
