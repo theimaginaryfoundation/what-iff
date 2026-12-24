@@ -17,6 +17,7 @@ import (
 	entmodel "github.com/theimaginaryfoundation/what-iff/ent/model"
 	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/ent/userpreference"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
@@ -666,6 +667,24 @@ func (d *Datastore) GetChatContext(ctx context.Context, userID, chatID uuid.UUID
 	}, nil
 }
 
+// chatTagMatches keeps the chats with a tag that condition holds for. condition writes a SQL test on
+// tag, the expression for one lowercased tag; values must go through b.Arg.
+//
+// Tags are stored as JSON, not a native Postgres array. Some rows hold a scalar, which
+// jsonb_array_elements_text rejects, so anything but an array counts as no tags.
+func chatTagMatches(condition func(b *sql.Builder, tag string)) predicate.Chat {
+	return func(selector *sql.Selector) {
+		// sql.P with b.Arg gives Postgres its $n placeholders; ExprP would leave a literal "?".
+		selector.Where(sql.P(func(b *sql.Builder) {
+			tags := "COALESCE(" + selector.C(entchat.FieldTags) + "::jsonb, '[]'::jsonb)"
+			b.WriteString("EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(" + tags +
+				") = 'array' THEN " + tags + " ELSE '[]'::jsonb END) AS _chat_tags(tag_value) WHERE ")
+			condition(b, "lower(_chat_tags.tag_value)")
+			b.WriteString(")")
+		}))
+	}
+}
+
 // ListChats returns a paginated list of chats for a user that match optional filter criteria
 func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.ChatFilters) (*models.PaginatedResponse, error) {
 	// Start transaction
@@ -699,24 +718,13 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 	if filters.Query != nil && *filters.Query != "" {
 		queryValue := strings.ToLower(strings.TrimSpace(*filters.Query))
 		if queryValue != "" {
-			likeQuery := "%" + queryValue + "%"
-			// Tags are stored as JSON (not a native PG array). Legacy rows can contain a
-			// scalar, which jsonb_array_elements_text rejects, so normalize non-arrays to [].
-			// Use sql.P + b.Arg so Postgres gets $n placeholders (ExprP leaves literal "?" in the string).
 			query = query.Where(entchat.Or(
 				entchat.NameContainsFold(queryValue),
 				entchat.CheckpointSummaryContainsFold(queryValue),
-				func(selector *sql.Selector) {
-					selector.Where(sql.P(func(b *sql.Builder) {
-						b.WriteString("EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(COALESCE(")
-						b.WriteString(selector.C(entchat.FieldTags))
-						b.WriteString("::jsonb, '[]'::jsonb)) = 'array' THEN COALESCE(")
-						b.WriteString(selector.C(entchat.FieldTags))
-						b.WriteString("::jsonb, '[]'::jsonb) ELSE '[]'::jsonb END) AS _chat_tags(tag_value) WHERE lower(_chat_tags.tag_value) LIKE ")
-						b.Arg(likeQuery)
-						b.WriteString(")")
-					}))
-				},
+				chatTagMatches(func(b *sql.Builder, tag string) {
+					// strpos rather than LIKE, so % and _ in the search are plain characters.
+					b.WriteString("strpos(" + tag + ", ").Arg(queryValue).WriteString(") > 0")
+				}),
 			))
 		}
 	}
@@ -724,17 +732,9 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 	if filters.Tag != nil && *filters.Tag != "" {
 		exactTag := strings.ToLower(strings.TrimSpace(*filters.Tag))
 		if exactTag != "" {
-			query = query.Where(func(selector *sql.Selector) {
-				selector.Where(sql.P(func(b *sql.Builder) {
-					b.WriteString("EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(COALESCE(")
-					b.WriteString(selector.C(entchat.FieldTags))
-					b.WriteString("::jsonb, '[]'::jsonb)) = 'array' THEN COALESCE(")
-					b.WriteString(selector.C(entchat.FieldTags))
-					b.WriteString("::jsonb, '[]'::jsonb) ELSE '[]'::jsonb END) AS _chat_tags(tag_value) WHERE lower(_chat_tags.tag_value) = ")
-					b.Arg(exactTag)
-					b.WriteString(")")
-				}))
-			})
+			query = query.Where(chatTagMatches(func(b *sql.Builder, tag string) {
+				b.WriteString(tag + " = ").Arg(exactTag)
+			}))
 		}
 	}
 
