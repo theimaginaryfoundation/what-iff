@@ -185,9 +185,11 @@ export class GalleryViewService {
       .subscribe({
         next: response => {
           const nextRows = response.results ?? [];
-          this.images.update(existing => [...existing, ...nextRows]);
+          // Rows may have moved between pages since the last one was read: keep each once, where it is shown.
+          this.images.update(existing => [...new Map([...existing, ...nextRows].map(row => [row.id, row])).values()]);
           this.totalCount.set(response.total_count ?? this.totalCount());
-          this.currentPage.set(nextPage);
+          // A file that left the list while this page loaded has set currentPage back.
+          this.currentPage.update(page => (page === nextPage - 1 ? nextPage : this.fullPagesShown()));
         },
         error: () => {
           this.error.set('Failed to load more of the gallery.');
@@ -352,9 +354,22 @@ export class GalleryViewService {
     return deleted.length;
   }
 
+  /**
+   * When files leave the list, the server moves later ones up into pages already read. "Load more"
+   * then has to start again after the last page still shown in full.
+   */
+  private rereadShiftedPages(): void {
+    this.currentPage.update(page => Math.min(page, this.fullPagesShown()));
+  }
+
+  private fullPagesShown(): number {
+    return Math.floor(this.images().length / this.pageSize);
+  }
+
   removeImage(id: string): void {
     this.images.update(existing => existing.filter(row => row.id !== id));
     this.totalCount.update(total => Math.max(0, total - 1));
+    this.rereadShiftedPages();
     this.selection.setAll([id], false);
     if (this.selectedImageId() === id) {
       this.selectedImageId.set(null);
@@ -479,6 +494,7 @@ export class GalleryViewService {
         const before = this.images().length;
         this.images.update(rows => rows.filter(row => !moved.has(row.id)));
         this.totalCount.update(total => Math.max(0, total - (before - this.images().length)));
+        this.rereadShiftedPages();
       }
     } else {
       this.images.update(rows => rows.map(row => (moved.has(row.id) ? { ...row, folder: folder || undefined } : row)));

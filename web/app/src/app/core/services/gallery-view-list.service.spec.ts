@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import type { MockedObject } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { FileAttachment } from '../models/file-attachment.model';
 import { PaginatedResponse } from '../models/common.model';
@@ -219,6 +219,57 @@ describe('GalleryViewService list view and bulk actions', () => {
       expect([...service.selectedIds()]).toEqual(['m500', 'm501', 'm502']);
       expect(service.folderError()).toBe('Too many files in one move');
       expect(service.lastMove()?.ids.size).toBe(GALLERY_BATCH_LIMIT);
+    });
+  });
+
+  describe('loading more after files left the list', () => {
+    let stored: FileAttachment[];
+    const remove = (ids: readonly string[]) => (stored = stored.filter(row => !ids.includes(row.id)));
+    const shown = () => service.images().map(row => row.id);
+
+    /** Fills the server with `count` files, listed a page at a time, and loads the first page. */
+    const createWith = (count: number) => {
+      stored = Array.from({ length: count }, (_, i) => file(`f${i}`));
+      api.listImages.mockImplementation((pageNumber, limit) =>
+        of(page(stored.slice((pageNumber! - 1) * limit!, pageNumber! * limit!), stored.length)),
+      );
+      api.moveImages.mockImplementation(ids => {
+        remove(ids);
+        return of(ids.length);
+      });
+      create();
+    };
+    const firstTen = Array.from({ length: 10 }, (_, i) => `f${i}`);
+
+    it.each([
+      ['deleted', () => (remove(firstTen), firstTen.forEach(id => service.removeImage(id)))],
+      ['moved', () => service.moveImages(firstTen, 'elsewhere')],
+    ])('shows every remaining file once, in order, after some were %s', async (_how, leave) => {
+      createWith(100);
+      await leave();
+      for (let presses = 0; service.hasMore() && presses < 5; presses++) service.loadNextPage();
+      expect(shown()).toEqual(stored.map(row => row.id));
+    });
+
+    it('does so too when they were deleted while a page was loading', () => {
+      createWith(130);
+      const answer = page(stored.slice(40, 80), 130);
+      const loading = new Subject<PaginatedResponse<FileAttachment>>();
+      api.listImages.mockReturnValueOnce(loading);
+      service.loadNextPage();
+      remove(firstTen);
+      firstTen.forEach(id => service.removeImage(id));
+      loading.next(answer);
+      loading.complete();
+      for (let presses = 0; service.hasMore() && presses < 5; presses++) service.loadNextPage();
+      expect(shown()).toEqual(stored.map(row => row.id));
+    });
+
+    it('lists a file once when an upload pushed it onto the next page', () => {
+      createWith(60);
+      stored = [file('new'), ...stored];
+      service.loadNextPage();
+      expect(new Set(shown()).size).toBe(shown().length);
     });
   });
 });
