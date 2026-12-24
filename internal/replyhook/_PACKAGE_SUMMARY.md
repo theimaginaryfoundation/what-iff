@@ -16,7 +16,7 @@ The Discord relay (`internal/discordplugin`, linked by default) registers one to
 
 ## Dependencies
 
-- **Inbound:** `internal/agent` fires it (`fireReplyHook` in `reply_hook.go`) at the end of `runUserChatPostInferencePhases` and `handleEphemeralPrompt`, after the job reaches `complete`.
+- **Inbound:** `internal/agent` fires it (`fireReplyHook` in `reply_hook.go`) from `runUserChatPostInferencePhases` and `handleEphemeralPrompt` as soon as the reply is saved, before the expression pick and the checkpoint.
   `internal/discordplugin` registers a hook.
 - **Outbound:** `internal/telemetry` (for `CallPath`), `zap`.
 
