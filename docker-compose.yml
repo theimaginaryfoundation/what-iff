@@ -124,9 +124,9 @@ services:
       - local-files:/tmp/chat-app-files
       - secrets:/run/whatiff-secrets:ro
     # Time to finish running requests, record stopped turns, exports and imports,
-    # and send the last telemetry before Docker kills the server, which may take
-    # 30s. Docker's default is 10s.
-    stop_grace_period: 40s
+    # save refreshed connector tokens, and send the last telemetry before Docker
+    # kills the server. That may take 35s; Docker's default is 10s.
+    stop_grace_period: 45s
 
   web:
     build:

@@ -92,7 +92,6 @@ func NewConnectionClaudeProvider(key, baseURL, dependency string, tel *telemetry
 	client := anthropic.Client{
 		Options:  opts,
 		Messages: anthropic.NewMessageService(opts...),
-		Beta:     anthropic.NewBetaService(opts...),
 	}
 	return &ClaudeProvider{client: &client, tokenCounter: NewTokenCounter(), tel: tel, providerName: dependency}
 }

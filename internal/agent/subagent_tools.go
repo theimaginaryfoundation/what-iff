@@ -413,25 +413,18 @@ func errSubagentToolsUnsupported(provider models.ModelProvider, modelName string
 // conversation, but it carries the PARENT chat's sandbox, so every tool the sub-agent can
 // invoke is gated exactly as it would be in the chat that started it.
 //
-// mcpServers are the skills' connectors. A sub-agent has no load_tools, so every connector tool it
-// is offered counts as loaded: dispatch refuses a connector tool that is not. It has no prompt job
-// either, so it is unattended whatever turn started it (chatContext.attended), and a connector's
-// unattended_writes setting limits it.
+// mcpServers are the skills' connectors. A sub-agent has no load_tools, so dispatch runs any of their
+// tools it was offered (chatContext.subagent). It has no prompt job either, so it is unattended
+// whatever turn started it (chatContext.attended), and a connector's unattended_writes setting limits
+// it.
 func subagentToolContext(userID uuid.UUID, modelName string, sandboxed bool, mcpServers []*models.MCPServer, offered map[string]struct{}) *chatContext {
 	c := &chatContext{
-		userID: userID,
-		chat:   &models.Chat{ID: uuid.New(), UserID: userID, ContextScope: sandboxScope(sandboxed)},
-		model:  modelName,
+		userID:     userID,
+		chat:       &models.Chat{ID: uuid.New(), UserID: userID, ContextScope: sandboxScope(sandboxed)},
+		mcpServers: mcpServers,
+		model:      modelName,
+		subagent:   true,
 	}
-	// A full tool name carries its connector, so the same list under each connector is enough.
-	loaded := make(map[uuid.UUID][]string, len(mcpServers))
-	names := setToSortedSlice(offered)
-	for _, server := range mcpServers {
-		if server != nil {
-			loaded[server.ID] = names
-		}
-	}
-	c.setMCPServerCache(mcpServers, loaded)
 	c.setOfferedTools(offered)
 	return c
 }
@@ -490,7 +483,7 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 		}
 		// With no tools the loop is one call; it still goes through the adapter, which retries a z.ai
 		// reply cut off before any text and reports both calls.
-		adapter := provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(mcpSpecs), false, nil, nil)
+		adapter := provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(mcpSpecs), false, nil)
 		adapter.SetReplayThinking(replayThinking)
 		toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
 		toolCtx.modelVisionSupport = caps.VisionSupport

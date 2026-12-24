@@ -60,7 +60,7 @@ func (a *Agent) loadMCPToolsTool(ctx context.Context, chatCtx *chatContext, inpu
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{ServerID: serverID.String(), Error: err.Error()})
 	}
 	sessions := sessionStateFromChatContext(chatCtx)
-	discovery, err := a.mcpClient.DiscoverToolsWithSessionState(ctx, chatCtx.userID, []*models.MCPServer{server}, sessions)
+	discovery, err := a.mcpClient.DiscoverToolsWithSessionState(ctx, []*models.MCPServer{server}, sessions)
 	if err != nil && len(discovery.Tools) == 0 {
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{
 			ServerID: serverID.String(),

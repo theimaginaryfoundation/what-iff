@@ -164,16 +164,13 @@ func TestClaudeStreaming_SingleRetryLayer(t *testing.T) {
 		telemetry.AttrReason.String(retryReasonServerError)))
 }
 
-func TestClaudeBetaStreaming_RecoversAfterOverload(t *testing.T) {
+func TestClaudeStreaming_RecoversAfterOverload(t *testing.T) {
 	t.Parallel()
 	srv, requests := statusSequenceServer(t, []int{529, http.StatusOK}, "text/event-stream",
 		claudeSSE("msg_ok", nil, []string{"hi"}, "end_turn"), anthropicOverloadedBody)
 	p := NewClaudeProviderWithBaseURL("k", srv.URL, nil, nil)
 
-	msg, err := p.CallBetaWithRetryStreaming(t.Context(), anthropic.BetaMessageNewParams{
-		Model: "test-model", MaxTokens: 10,
-		Messages: []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock("hi"))},
-	}, nil)
+	msg, err := p.CallWithRetryStreaming(t.Context(), claudeTestParams(), nil)
 	require.NoError(t, err)
 	require.Equal(t, "msg_ok", msg.ID)
 	require.Equal(t, int32(2), requests.Load())

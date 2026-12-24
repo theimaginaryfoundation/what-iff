@@ -12,49 +12,26 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // recordingMCPServer lists a read-only tool ("read") and an unannotated one ("wipe"), and records
 // the names of the tools called on it.
-func recordingMCPServer(t *testing.T) (*httptest.Server, func() []string) {
+func recordingMCPServer(t *testing.T) (*mcptest.Server, func() []string) {
 	t.Helper()
-	var mu sync.Mutex
-	var called []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			ID     any    `json:"id"`
-			Method string `json:"method"`
-			Params struct {
-				Name string `json:"name"`
-			} `json:"params"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req.ID == nil {
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		result := map[string]any{}
-		switch req.Method {
-		case "tools/list":
-			schema := map[string]any{"type": "object"}
-			result["tools"] = []any{
-				map[string]any{"name": "read", "inputSchema": schema, "annotations": map[string]any{"readOnlyHint": true}},
-				map[string]any{"name": "wipe", "inputSchema": schema},
-			}
-		case "tools/call":
-			mu.Lock()
-			called = append(called, req.Params.Name)
-			mu.Unlock()
-			result["content"] = []any{map[string]any{"type": "text", "text": "called"}}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
-	}))
-	t.Cleanup(srv.Close)
+	called := func(*mcptest.Call) mcptest.Result { return mcptest.Text("called") }
+	srv := newTestMCPServer(t,
+		mcptest.Tool{Name: "read", Annotations: mcptest.ReadOnly(), Run: called},
+		mcptest.Tool{Name: "wipe", Run: called})
 	return srv, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]string(nil), called...)
+		var names []string
+		for _, tool := range []string{"read", "wipe"} {
+			for range srv.Calls(tool) {
+				names = append(names, tool)
+			}
+		}
+		return names
 	}
 }
 

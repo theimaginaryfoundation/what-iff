@@ -173,7 +173,7 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 	if a.mcpClient == nil || len(servers) == 0 {
 		return nil, nil, mcpclient.DiscoveryResult{}
 	}
-	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, userID, servers, sessions)
+	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, servers, sessions)
 	if discoverErr != nil {
 		a.logger.Warn("mcp tool discovery encountered only connector failures",
 			zap.String("user_id", userID.String()),
@@ -339,6 +339,16 @@ func discoveryFailureStatus(server *models.MCPServer, errMsg string) string {
 	if !statusEligibleForDiscovery(current) {
 		return current
 	}
+	if server.AuthMode == models.MCPServerAuthModeOAuth && server.OAuthHasAccessToken && server.OAuthAccessToken == "" {
+		// The saved token can't be read, for example because the app runs with the wrong encryption
+		// secret. The connector works again with the right one, so its status stays.
+		return current
+	}
+	if server.AuthMode == models.MCPServerAuthModeOAuth && server.OAuthHasRefreshToken && newAccessTokenMayHelp(server, errMsg) {
+		// The refresh sweep picks up refresh errors but not invalid connectors, and marks this one
+		// invalid itself when the provider refuses.
+		return models.MCPServerStatusRefreshError
+	}
 	if isPermanentDiscoveryError(errMsg) {
 		return models.MCPServerStatusInvalid
 	}
@@ -352,6 +362,21 @@ func statusEligibleForDiscovery(status string) bool {
 	default:
 		return false
 	}
+}
+
+// newAccessTokenMayHelp reports whether discovery failed because the access token ran out or was
+// refused, and a new one has not been tried since. A server can refuse every token of a sign-in (a
+// closed account) while the sign-in server goes on handing out new ones, so a connector whose last
+// check failed, and whose refreshed token is then refused as well, needs the person.
+func newAccessTokenMayHelp(server *models.MCPServer, errMsg string) bool {
+	msg := strings.ToLower(errMsg)
+	if strings.Contains(msg, "oauth access token is expired") {
+		return true
+	}
+	// A failed check leaves LastHealthyAt empty.
+	refreshedSinceFailedCheck := server.LastHealthyAt == nil && server.LastCheckedAt != nil &&
+		server.OAuthLastRefreshAt != nil && server.OAuthLastRefreshAt.After(*server.LastCheckedAt)
+	return strings.Contains(msg, "returned status 401") && !refreshedSinceFailedCheck
 }
 
 func isPermanentDiscoveryError(errMsg string) bool {

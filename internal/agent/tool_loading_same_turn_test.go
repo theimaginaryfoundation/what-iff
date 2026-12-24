@@ -67,8 +67,7 @@ func toolNamesFromBody(body map[string]any, nameOf func(tool map[string]any) str
 func sameTurnFixture(t *testing.T) (*Agent, *chatContext, string, []agenttools.FunctionToolSpec) {
 	t.Helper()
 	ctx := context.Background()
-	mcpSrv := newTestMCPRPCServer()
-	t.Cleanup(mcpSrv.Close)
+	mcpSrv := newTestMCPServer(t)
 	a, chatCtx, serverID, cleanup := newMCPLifecycleAgentFixture(t, mcpSrv.URL)
 	t.Cleanup(cleanup)
 	policy := turnToolPolicy{toolsEnabled: true, disabledTools: map[string]bool{}}
@@ -128,7 +127,7 @@ func TestToolLoadedMidTurnIsCallableNextRound_Claude(t *testing.T) {
 
 	adapter := provider.NewClaudeAdapter(provider.NewClaudeProviderWithBaseURL("test", srv.URL, nil, nil),
 		anthropic.MessageNewParams{Model: "claude-test", MaxTokens: 100, Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("search the tracker"))}},
-		claudeFunctionTools(specs), false, nil, nil)
+		claudeFunctionTools(specs), false, nil)
 	result, toolCalls, _, err := a.handleAgentLoop(context.Background(), chatCtx, adapter)
 	require.NoError(t, err)
 	require.Equal(t, "done", result.Text)

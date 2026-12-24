@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,22 +44,4 @@ func TestNoSamplingParamsInSource(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Empty(t, offenders, "provider requests must not set sampling params; leave them at the provider default")
-}
-
-func TestBuildClaudeBetaMCPParams_DropsSamplingParams(t *testing.T) {
-	t.Parallel()
-	in := anthropic.MessageNewParams{
-		Model:       "claude-sonnet-5",
-		MaxTokens:   1024,
-		Temperature: anthropic.Float(0.2),
-		TopP:        anthropic.Float(0.9),
-		TopK:        anthropic.Int(40),
-	}
-	out, err := buildClaudeBetaMCPParams(in, &ClaudeMCPConfig{})
-	require.NoError(t, err)
-	require.False(t, out.Temperature.Valid())
-	require.False(t, out.TopP.Valid())
-	require.False(t, out.TopK.Valid())
-	require.Equal(t, in.Model, out.Model)
-	require.Equal(t, in.MaxTokens, out.MaxTokens)
 }

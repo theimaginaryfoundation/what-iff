@@ -42,7 +42,7 @@ func TestRunGeneration_FailsTurnWhenToolCallIsCutOffAfterText(t *testing.T) {
 		provider.NewClaudeProviderWithBaseURL("test-key", srv.URL, nil, srv.Client()),
 		anthropic.MessageNewParams{Model: "claude-test", MaxTokens: 8192, Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock("write it")),
-		}}, nil, false, nil, nil)
+		}}, nil, false, nil)
 	a := &Agent{logger: zap.NewNop()}
 	chatCtx := &chatContext{chat: &models.Chat{ID: uuid.New(), UserID: uuid.New()}, model: "claude-test", modelProvider: "anthropic"}
 
