@@ -487,6 +487,29 @@ func TestPersonStopsTheTurnDuringARenewal(t *testing.T) {
 	assert.Equal(t, 1, auth.Refreshes())
 }
 
+// The refusal came from the old address, so it says nothing about the connector as it is now.
+func TestPersonMovesTheConnectorDuringARenewal(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	auth := r.signInServer(mcptest.AuthOptions{ReuseRevokes: true})
+	next := r.server(mcptest.Options{Auth: auth}, searchTool())
+	tracker := r.connect(r.server(mcptest.Options{Auth: auth}, searchTool()), viaSignIn)
+	tracker.signIn()
+	tracker.tokenCancelled(auth)
+	begun, release := r.holdRefreshes(auth)
+
+	job := r.send("are you there?", says("Yes."))
+	r.eventually("the refresh to begin", func() bool { return begun.Load() > 0 })
+	r.must("PATCH", tracker.path(), map[string]any{"server_url": next.URL}, nil)
+	tracker.signIn()
+	release()
+	assert.Equal(t, models.JobStatusComplete, r.finish(job).job.Status)
+
+	assert.Equal(t, models.MCPServerStatusActive, tracker.saved().Status, tracker.saved().StatusReason)
+	tn := r.say("look it up", tracker.loads("search"), tracker.searches(), says("Done."))
+	assert.Equal(t, "found bugs", tn.shown(1).Text)
+}
+
 func TestPersonSignsInAgainDuringARenewal(t *testing.T) {
 	t.Parallel()
 	for name, refused := range map[string]bool{"the refresh works": false, "the refresh is refused": true} {

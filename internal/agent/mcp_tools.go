@@ -239,8 +239,13 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {
 			status, reason := discoveryFailureStatus(s, errMsg), errMsg
-			if failed := a.failedTokenRefresh(ctx, userID, s, errMsg); failed != nil {
-				status, reason = failed.Status, failed.StatusReason
+			if saved := a.savedAfterRefusal(ctx, userID, s, errMsg); saved != nil {
+				if connectedAnew(s, saved) {
+					continue // the refusal is about the connector as it was
+				}
+				if tokenRefreshFailed(saved) {
+					status, reason = saved.Status, saved.StatusReason
+				}
 			}
 			record(status, reason, 0, nil)
 			continue
@@ -363,22 +368,38 @@ func discoveryFailureStatus(server *models.MCPServer, errMsg string) string {
 	return models.MCPServerStatusRefreshError
 }
 
-// failedTokenRefresh returns a connector whose access token was refused as it is saved now, when the
-// last try to renew the token failed as well, perhaps moments ago in this turn. What that recorded says
-// more than the refusal it led to. Otherwise it returns nil.
-func (a *Agent) failedTokenRefresh(ctx context.Context, userID uuid.UUID, server *models.MCPServer, errMsg string) *models.MCPServer {
+// savedAfterRefusal returns a connector whose access token was refused as it is saved now, since the
+// try to renew the token took a while and may have changed it. Otherwise it returns nil.
+func (a *Agent) savedAfterRefusal(ctx context.Context, userID uuid.UUID, server *models.MCPServer, errMsg string) *models.MCPServer {
 	if server.AuthMode != models.MCPServerAuthModeOAuth || !server.OAuthHasRefreshToken || !accessTokenRefused(errMsg) {
 		return nil
 	}
 	current, err := a.ds.GetMCPServer(ctx, userID, server.ID)
-	if err != nil || current.StatusReason == "" || (current.OAuthRefreshFailCount == 0 && current.OAuthRefreshRetries == 0) {
+	if err != nil {
 		return nil
 	}
-	switch current.Status {
+	return current
+}
+
+// connectedAnew reports whether the person moved a connector or signed in again after before was read.
+// A renewed token is not a new sign-in.
+func connectedAnew(before, now *models.MCPServer) bool {
+	was, is := before.OAuthAuthenticatedAt, now.OAuthAuthenticatedAt
+	signedInAgain := is != nil && (was == nil || !is.Equal(*was))
+	return signedInAgain || strings.TrimSpace(before.ServerURL) != strings.TrimSpace(now.ServerURL)
+}
+
+// tokenRefreshFailed reports whether the last try to renew a connector's token failed, perhaps moments
+// ago in this turn. What that recorded says more than the refusal it led to.
+func tokenRefreshFailed(server *models.MCPServer) bool {
+	if server.StatusReason == "" || (server.OAuthRefreshFailCount == 0 && server.OAuthRefreshRetries == 0) {
+		return false
+	}
+	switch server.Status {
 	case models.MCPServerStatusRefreshError, models.MCPServerStatusInvalid, models.MCPServerStatusNeedsMoreAccess:
-		return current
+		return true
 	default:
-		return nil
+		return false
 	}
 }
 
