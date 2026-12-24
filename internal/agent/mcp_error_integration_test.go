@@ -112,7 +112,7 @@ func assertErrorResultsClaude(t *testing.T, uses []provider.ToolUse, results []p
 		},
 	}
 	client := provider.NewClaudeProviderWithBaseURL("test-key", srv.URL, nil, srv.Client())
-	adapter := provider.NewClaudeAdapter(client, params, nil, false, nil, nil)
+	adapter := provider.NewClaudeAdapter(client, params, nil, false, nil)
 	adapter.AppendToolResults(results)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

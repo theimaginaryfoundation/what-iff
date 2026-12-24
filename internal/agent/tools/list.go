@@ -143,7 +143,7 @@ type listStore interface {
 }
 
 type listMCPDiscoverer interface {
-	DiscoverTools(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer) (mcpclient.DiscoveryResult, error)
+	DiscoverTools(ctx context.Context, servers []*models.MCPServer) (mcpclient.DiscoveryResult, error)
 }
 
 // ListTool implements the unified `list` agent tool.

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 // createMCPServerTestSchema creates the mcp_servers table plus the chat_mcp_servers and
@@ -53,6 +54,8 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 			oauth_authenticated_at datetime,
 			oauth_last_refresh_at datetime,
 			oauth_refresh_fail_count integer NOT NULL DEFAULT 0,
+			oauth_refresh_retries integer NOT NULL DEFAULT 0,
+			oauth_refresh_retry_at datetime NULL,
 			status text NOT NULL DEFAULT 'active',
 			status_reason text NOT NULL DEFAULT '',
 			last_checked_at datetime,
@@ -827,7 +830,7 @@ func TestSaveMCPServerOAuthTokens_RefreshTokenOnlyPreservesStatus(t *testing.T) 
 	created, err := ds.CreateMCPServer(ctx, userID, server)
 	require.NoError(t, err)
 
-	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, "refresh failed", false))
+	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, models.MCPOAuthRefreshFailure{Reason: "refresh failed", Refused: true}))
 
 	now := time.Now().UTC()
 	require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{
@@ -854,7 +857,7 @@ func TestSaveMCPServerOAuthTokens_AccessTokenResetsStatus(t *testing.T) {
 	created, err := ds.CreateMCPServer(ctx, userID, server)
 	require.NoError(t, err)
 
-	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, "refresh failed", false))
+	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, models.MCPOAuthRefreshFailure{Reason: "refresh failed", Refused: true}))
 
 	now := time.Now().UTC()
 	require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{
@@ -994,6 +997,41 @@ func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
 	}
 }
 
+// An invalid connector is not tried again by itself, so a change of how it connects has to revive it.
+func TestUpdateMCPServer_ChangedConnectionRevivesAnInvalidConnector(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+	created, err := ds.CreateMCPServer(ctx, userID, baseMCPServerModel())
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		change  func(*models.MCPServer)
+		token   models.MCPServerAuthTokenUpdate
+		secret  models.MCPOAuthSecretUpdate
+		revived bool
+	}{
+		"another name":    {change: func(s *models.MCPServer) { s.Name = "Renamed" }},
+		"another address": {change: func(s *models.MCPServer) { s.ServerURL = "https://elsewhere.example.com/mcp" }, revived: true},
+		"another header": {change: func(s *models.MCPServer) {
+			s.CustomHeaders = []modeltypes.MCPCustomHeader{{Name: "X-Workspace", Value: "web"}}
+		}, revived: true},
+		"another key":           {token: models.MCPServerAuthTokenUpdate{Provided: true, Value: "new"}, revived: true},
+		"another client secret": {secret: models.MCPOAuthSecretUpdate{Provided: true, Value: "new"}, revived: true},
+	} {
+		require.NoError(t, ds.UpdateMCPServerRuntimeState(ctx, userID, created.ID, models.MCPServerStatusInvalid, "refused", 0, nil, nil))
+		next, err := ds.GetMCPServer(ctx, userID, created.ID)
+		require.NoError(t, err)
+		if tc.change != nil {
+			tc.change(next)
+		}
+		got, err := ds.UpdateMCPServer(ctx, userID, *next, tc.token, tc.secret, nil)
+		require.NoError(t, err, name)
+		require.Equal(t, tc.revived, got.Status == models.MCPServerStatusActive, name)
+	}
+}
+
 func TestMCPServer_FixedArguments_RoundTripAndClear(t *testing.T) {
 	ds, cleanup := newMCPServerTestDatastore(t)
 	defer cleanup()
@@ -1036,4 +1074,122 @@ func TestCreateMCPServer_WithoutFixedArgumentsHasNone(t *testing.T) {
 	created, err := ds.CreateMCPServer(context.Background(), userID, baseMCPServerModel())
 	require.NoError(t, err)
 	require.Empty(t, created.FixedArguments)
+}
+
+// A refresh works with the tokens it read. When the person signs in meanwhile, neither its new tokens
+// nor its failure may touch the newer ones.
+func TestMCPServerOAuthRefresh_LeavesNewerTokensAlone(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+	server := baseMCPServerModel()
+	server.AuthMode = models.MCPServerAuthModeOAuth
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+	save := func(set models.MCPOAuthTokenSet) error {
+		return ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, set)
+	}
+	began := time.Now().UTC().Add(-time.Hour)
+	first := &models.MCPOAuthSignIn{RefreshToken: "rt-1", AuthenticatedAt: &began}
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-1", RefreshToken: "rt-1", AuthenticatedAt: &began}))
+
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-2", RefreshToken: "rt-2", Replaces: first}))
+	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "late", RefreshToken: "late", Replaces: first}), ErrMCPOAuthTokensReplaced)
+	require.ErrorIs(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID,
+		models.MCPOAuthRefreshFailure{Reason: "refused", Terminal: true, SignIn: first}), ErrMCPOAuthTokensReplaced)
+
+	got, err := ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "at-2", got.OAuthAccessToken)
+	require.Equal(t, "rt-2", got.OAuthRefreshToken)
+	require.Equal(t, models.MCPServerStatusActive, got.Status)
+	require.Zero(t, got.OAuthRefreshFailCount)
+
+	// A provider may leave the refresh token as it is when the person signs in again.
+	second := got.OAuthSignIn()
+	now := time.Now().UTC()
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-3", AuthenticatedAt: &now}))
+	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "late", Replaces: second}), ErrMCPOAuthTokensReplaced)
+	require.ErrorIs(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID,
+		models.MCPOAuthRefreshFailure{Reason: "refused", Terminal: true, SignIn: second}), ErrMCPOAuthTokensReplaced)
+	got, err = ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "at-3", got.OAuthAccessToken)
+	require.Equal(t, models.MCPServerStatusActive, got.Status)
+	require.NoError(t, save(models.MCPOAuthTokenSet{AccessToken: "at-4", Replaces: got.OAuthSignIn()}))
+
+	require.NoError(t, ds.DeleteMCPServer(ctx, userID, created.ID))
+	require.ErrorIs(t, save(models.MCPOAuthTokenSet{AccessToken: "at-5"}), ErrMCPServerNotFound)
+}
+
+// Tokens may also be written between the check and the update.
+func TestMCPServerOAuthTokensUpdate_ChecksAgainWhenItWrites(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+	server := baseMCPServerModel()
+	server.AuthMode = models.MCPServerAuthModeOAuth
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+
+	for _, accessToken := range []string{"at-1", "at-2"} { // from none to one, and from one to another
+		current, err := ds.GetMCPServer(ctx, userID, created.ID)
+		require.NoError(t, err)
+		tx, err := ds.dbClient.Tx(ctx)
+		require.NoError(t, err)
+		_, upd, err := ds.oauthTokensUpdate(ctx, tx, userID, created.ID, current.OAuthSignIn())
+		require.NoError(t, err)
+		cipher, err := ds.encryptTokenForWrite(accessToken)
+		require.NoError(t, err)
+		require.NoError(t, tx.MCPServer.UpdateOneID(created.ID).SetOauthAccessToken(cipher).Exec(ctx))
+
+		require.ErrorIs(t, saveOAuthTokensUpdate(ctx, upd.SetStatusReason("late"), current.OAuthSignIn()), ErrMCPOAuthTokensReplaced)
+		require.NoError(t, tx.Commit())
+	}
+}
+
+// A connector whose sign-in server is down waits for its retry time outside the list of due ones, and
+// its sign-in is not counted as refused.
+func TestListOAuthMCPServersDueForRefresh_WaitsForTheRetryTime(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+	server := baseMCPServerModel()
+	server.AuthMode = models.MCPServerAuthModeOAuth
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{
+		AccessToken: "at", RefreshToken: "rt", AccessTokenExpiresAt: &now, LastRefreshAt: &now,
+	}))
+	due := func() int {
+		servers, err := ds.ListOAuthMCPServersDueForRefresh(ctx, now.Add(time.Hour), 10)
+		require.NoError(t, err)
+		return len(servers)
+	}
+	unanswered := func(retryAt time.Time) {
+		require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID,
+			models.MCPOAuthRefreshFailure{Reason: "no answer", SignIn: &models.MCPOAuthSignIn{RefreshToken: "rt"}, RetryAt: &retryAt}))
+	}
+	require.Equal(t, 1, due())
+
+	unanswered(now.Add(time.Hour))
+	require.Zero(t, due())
+	unanswered(now.Add(-time.Second))
+	require.Equal(t, 1, due())
+	got, err := ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.MCPServerStatusRefreshError, got.Status)
+	require.Equal(t, 2, got.OAuthRefreshRetries)
+	require.Zero(t, got.OAuthRefreshFailCount)
+
+	unanswered(now.Add(time.Hour))
+	require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{AccessToken: "at-2", AccessTokenExpiresAt: &now}))
+	require.Equal(t, 1, due(), "new tokens end the wait")
+	got, err = ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Zero(t, got.OAuthRefreshRetries)
 }

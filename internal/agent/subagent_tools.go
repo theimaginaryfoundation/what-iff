@@ -393,6 +393,7 @@ func subagentToolContext(userID uuid.UUID, modelName string, sandboxed bool, mcp
 		chat:       &models.Chat{ID: uuid.New(), UserID: userID, ContextScope: sandboxScope(sandboxed)},
 		mcpServers: mcpServers,
 		model:      modelName,
+		subagent:   true,
 	}
 	c.setOfferedTools(offered)
 	return c
@@ -470,7 +471,7 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 			return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
 		}
 		if len(mcpSpecs) > 0 {
-			adapter := provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(mcpSpecs), false, nil, nil)
+			adapter := provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(mcpSpecs), false, nil)
 			adapter.SetReplayThinking(replayThinking)
 			toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
 			resp, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)

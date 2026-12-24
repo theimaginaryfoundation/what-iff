@@ -14753,7 +14753,8 @@ export interface paths {
         /**
          * Test MCP server connection
          * @description Tests a connector configuration by calling MCP `tools/list` using the provided unsaved form values.
-         *     This does not persist or modify connector records.
+         *     The form values are never saved. When `connector_id` is set and they equal the saved connector's,
+         *     a passing test also marks that connector active and stores its tool count.
          */
         post: {
             parameters: {
@@ -19199,7 +19200,7 @@ export interface components {
             oauth_refresh_fail_count?: number;
             oauth_has_refresh_token?: boolean;
             oauth_has_access_token?: boolean;
-            /** @description Runtime connector status (for example active, refresh_failed, needs_more_access, invalid, disabled). needs_more_access means the server asked for scopes the OAuth sign-in did not grant; the connector keeps working for the rest, and the next sign-in asks for the saved scopes plus the new ones. */
+            /** @description Runtime connector status (for example active, refresh_failed, needs_more_access, invalid, disabled). refresh_failed is a temporary problem that is retried by itself; invalid needs the owner to sign in or correct the connector. needs_more_access means the server asked for scopes the OAuth sign-in did not grant; the connector keeps working for the rest, and the next sign-in asks for the saved scopes plus the new ones. */
             status: string;
             /** @description Optional machine/user-readable reason associated with the current status. */
             status_reason?: string;

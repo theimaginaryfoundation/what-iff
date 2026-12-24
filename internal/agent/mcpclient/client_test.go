@@ -72,7 +72,7 @@ func TestDiscoverToolsAndCallByFullName(t *testing.T) {
 		Status:      models.MCPServerStatusActive,
 		Description: "Tracker connector",
 	}
-	out, err := client.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	out, err := client.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.NoError(t, err)
 	require.NotEmpty(t, out.Tools)
 	require.True(t, initializeCalled)
@@ -256,7 +256,7 @@ func TestCallToolByFullName_PropagatesMCPSessionHeader(t *testing.T) {
 		Status:    models.MCPServerStatusActive,
 	}
 	sessions := SessionState{}
-	out, err := client.DiscoverToolsWithSessionState(context.Background(), uuid.New(), []*models.MCPServer{server}, sessions)
+	out, err := client.DiscoverToolsWithSessionState(context.Background(), []*models.MCPServer{server}, sessions)
 	require.NoError(t, err)
 	require.Len(t, out.Tools, 1)
 	_, err = client.CallToolByFullNameWithSessionState(context.Background(), []*models.MCPServer{server}, out.Tools[0].FullName, json.RawMessage(`{}`), sessions)
@@ -311,7 +311,7 @@ func TestCallToolByFullName_DefaultFlowDoesNotReuseSessionAcrossCalls(t *testing
 		ServerURL: srv.URL,
 		Status:    models.MCPServerStatusActive,
 	}
-	out, err := client.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	out, err := client.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.NoError(t, err)
 	require.Len(t, out.Tools, 1)
 	for i := 0; i < 2; i++ {
@@ -383,7 +383,7 @@ func TestCallTool_StatefulServerWorksOnALaterTurnWithCachedTools(t *testing.T) {
 	server := &models.MCPServer{ID: uuid.New(), Name: "telekin", ServerURL: srv.URL, Status: models.MCPServerStatusActive}
 
 	turn1 := make(SessionState)
-	out, err := client.DiscoverToolsWithSessionState(context.Background(), uuid.New(), []*models.MCPServer{server}, turn1)
+	out, err := client.DiscoverToolsWithSessionState(context.Background(), []*models.MCPServer{server}, turn1)
 	require.NoError(t, err)
 	require.Len(t, out.Tools, 1)
 	_, err = client.CallToolByFullNameWithSessionState(context.Background(), []*models.MCPServer{server}, out.Tools[0].FullName, json.RawMessage(`{}`), turn1)
@@ -407,7 +407,7 @@ func TestCallTool_RestartsSessionOnNotFound(t *testing.T) {
 	server := &models.MCPServer{ID: uuid.New(), Name: "telekin", ServerURL: srv.URL, Status: models.MCPServerStatusActive}
 
 	sessions := make(SessionState)
-	out, err := client.DiscoverToolsWithSessionState(context.Background(), uuid.New(), []*models.MCPServer{server}, sessions)
+	out, err := client.DiscoverToolsWithSessionState(context.Background(), []*models.MCPServer{server}, sessions)
 	require.NoError(t, err)
 	stateful.mu.Lock()
 	stateful.live = map[string]bool{}
@@ -465,7 +465,7 @@ func TestCallToolByFullName_PreservesExplicitEmptyStringArguments(t *testing.T) 
 		ServerURL: srv.URL,
 		Status:    models.MCPServerStatusActive,
 	}
-	out, err := client.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	out, err := client.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.NoError(t, err)
 	require.Len(t, out.Tools, 1)
 	_, err = client.CallToolByFullName(
@@ -526,7 +526,7 @@ func TestCallToolByFullNameDetailed_ParsesTypedContentBlocks(t *testing.T) {
 		ServerURL: srv.URL,
 		Status:    models.MCPServerStatusActive,
 	}
-	out, err := client.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	out, err := client.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.NoError(t, err)
 	require.Len(t, out.Tools, 1)
 
@@ -577,7 +577,7 @@ func TestCallToolByFullNameDetailed_FallsBackToRawResultString(t *testing.T) {
 		ServerURL: srv.URL,
 		Status:    models.MCPServerStatusActive,
 	}
-	out, err := client.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	out, err := client.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.NoError(t, err)
 	require.Len(t, out.Tools, 1)
 
@@ -630,7 +630,7 @@ func TestDiscoverTools_ErrorWhenAllEligibleConnectorsFail(t *testing.T) {
 		ServerURL: srv.URL,
 		Status:    models.MCPServerStatusActive,
 	}
-	out, err := client.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	out, err := client.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.Error(t, err)
 	require.Empty(t, out.Tools)
 	require.NotEmpty(t, out.Errors[server.ID])
