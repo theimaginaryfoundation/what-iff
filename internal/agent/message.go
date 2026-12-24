@@ -2640,18 +2640,35 @@ func memoryToolCallsForChatContext(chatCtx *chatContext) []*models.ToolCall {
 // memoryProgress (nil-safe) shows memory retrieval in the chat job's live tool timeline; pass nil
 // when the turn has no job to report to.
 func (a *Agent) prepareChatContext(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress) (*chatContext, error) {
-	return a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, nil)
+	return a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, nil, nil)
 }
 
 // prepareChatContextOn is prepareChatContext on model instead of the chat's own,
 // when it is given: a job that names a model runs on it, so the thread's model,
-// turned off or gone, is never checked for it.
-func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model) (*chatContext, error) {
+// turned off or gone, is never checked for it. personality is the one the turn speaks as, when it is
+// not the chat's: it is set on the turn's copy of the chat before recall, so its own memories are the
+// ones recalled.
+func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model, personality *models.Personality) (*chatContext, error) {
 	defer a.timeTurnStage(ctx, turnStagePrepareContext)()
 	// Get parent chat
 	parentChat, err := a.ds.GetChat(ctx, userID, chatMessage.ChatID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get chat: %w", err)
+	}
+	if personality != nil {
+		parentChat.PersonalityID = personality.ID
+		parentChat.PersonalityName = personality.Name
+		parentChat.SystemPrompt = personality.SystemPrompt
+		parentChat.PersonalityExpressionsEnabled = personality.ExpressionsEnabled
+		parentChat.Scratchpad = personality.Scratchpad
+		if parentChat.IsSandboxed() {
+			// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
+			parentChat.Scratchpad, err = a.ds.GetSandboxScratchpad(ctx, userID, parentChat.ID, personality.ID)
+			if err != nil {
+				a.logger.Warn("failed to load sandbox scratchpad for the turn's personality", zap.Error(err))
+				parentChat.Scratchpad = ""
+			}
+		}
 	}
 
 	// Get relevant memories (only the user-name line when the turn's options turn recall off).

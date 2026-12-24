@@ -345,34 +345,31 @@ func (a *Agent) handleEphemeralPrompt(
 			return nil, err
 		}
 	}
+	// The job's personality is read before the context is prepared, whose recall reads its memories. One
+	// that is gone leaves the thread's own; any other failure ends the run, which would otherwise
+	// answer as somebody else.
+	var personality *models.Personality
+	if personalityOverrideID != nil {
+		personality, err = a.ds.GetPersonality(ctx, userID, *personalityOverrideID)
+		if errors.Is(err, datastore.ErrPersonalityNotFound) {
+			a.logger.Warn("job personality not found; using the thread's",
+				zap.String("chat_id", chatID.String()), zap.String("personality_id", personalityOverrideID.String()))
+			personality = nil
+		} else if err != nil {
+			return nil, fmt.Errorf("failed to load the job's personality: %w", err)
+		}
+	}
 	// The memory load shows live on the run's ticket, as on a user's turn.
 	// A job's context is what its parameters say: its turns retrieve at standard depth (ADR 0x056).
-	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model)
+	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model, personality)
 	if err != nil {
 		return nil, err
 	}
 
-	// Overrides below apply only to this run; the save after inference writes continuity only, so
-	// they never reach the Chat row.
+	// The job's model and personality apply only to this run; the save after inference writes
+	// continuity only, so they never reach the Chat row.
 	if model != nil {
 		runChatOnModel(chatCtx.chat, model)
-	}
-	if personalityOverrideID != nil {
-		personality, err := a.ds.GetPersonality(ctx, userID, *personalityOverrideID)
-		if err == nil && personality != nil {
-			chatCtx.chat.PersonalityID = personality.ID
-			chatCtx.chat.SystemPrompt = personality.SystemPrompt
-			if chatCtx.chat.IsSandboxed() {
-				// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
-				chatCtx.chat.Scratchpad, err = a.ds.GetSandboxScratchpad(ctx, userID, chatCtx.chat.ID, personality.ID)
-				if err != nil {
-					a.logger.Warn("failed to load sandbox scratchpad for job personality", zap.Error(err))
-					chatCtx.chat.Scratchpad = ""
-				}
-			} else {
-				chatCtx.chat.Scratchpad = personality.Scratchpad
-			}
-		}
 	}
 
 	// Reasoning effort and agent loop: the job's (on ctx), then the thread's active mode, then
