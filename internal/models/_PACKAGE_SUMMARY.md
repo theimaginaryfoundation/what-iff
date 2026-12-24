@@ -102,6 +102,7 @@
   `extraction_log.go` aliases `modeltypes.ExtractionLog` and its entries: what a checkpoint's memory extraction did (tool calls, memories touched, skips and why, entity pages changed), stored on `CompactionEvent.ExtractionLog` (ADR 0x058).
   The model tables fail closed: a model they do not list gets no reasoning control.
   `ContextWindowFor` (`context_window.go`) gives a model's context window by name prefix (`DefaultContextWindow` when unknown; a family's smallest member), for Advanced compaction.
+  `model_tables_test.go` fails when a model in `AvailableModels` is in neither the reasoning tables nor the window table, unless the test names it with a reason.
 - **Discord relay:** `discord.go` holds the relay's models (`DiscordBot`, `DiscordBinding` with its `DiscordBindingKind` of channel or dm, `DiscordMessageLink`, and the server-only `DiscordBotCredentials`, which carries the decrypted token and never leaves the server).
 - **Remote sync:** `remote_sync.go` holds the settings, run results and apply inputs and outcomes (ADR 0x033); `RemoteSyncAccount` carries the decrypted token and never leaves the server.
   `ConversationImportHash` (`chat_import.go`) is the import dedup key shared by chat import, account import and remote sync.

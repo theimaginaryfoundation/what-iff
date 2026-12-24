@@ -184,7 +184,8 @@ func (t *credentialTransport) RoundTrip(req *http.Request) (*http.Response, erro
 // or x-api-key already on the request, whether set by the SDK from the
 // environment or by the caller, is dropped. An empty answer sends nothing: the
 // request fails with *providerkeys.NotConfiguredError. The SDKs retry any
-// transport error, so that error arrives after their retries (about a second).
+// transport error, so a client built on this one needs StopFutileRetries to
+// fail at once.
 // Requests to other hosts are left untouched.
 //
 // base may be nil. When base has its own transport it is preserved — under a

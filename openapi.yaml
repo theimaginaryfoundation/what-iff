@@ -19179,6 +19179,8 @@ components:
         - provider_unavailable
         - custom_address_not_allowed
         - provider_connection_exists
+        - job_parameters_invalid
+        - job_needs_values
         - job_run_limit_reached
         - job_already_running
         - default_model_in_use

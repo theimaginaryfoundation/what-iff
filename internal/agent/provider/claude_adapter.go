@@ -19,6 +19,15 @@ var claudeUnsupportedSchemaKeys = map[string]struct{}{
 	"default":  {},
 }
 
+// schemaNameMapKeys are the schema keywords whose value maps names to schemas. The keys under
+// them are parameter or definition names, never keywords, so a parameter called "default" stays.
+var schemaNameMapKeys = map[string]struct{}{
+	"properties":        {},
+	"patternProperties": {},
+	"$defs":             {},
+	"definitions":       {},
+}
+
 // claudeToolName extracts the name from a Claude ToolUnionParam (function tools only).
 func claudeToolName(t anthropic.ToolUnionParam) string {
 	if t.OfTool != nil {
@@ -38,10 +47,6 @@ func ClaudeFunctionTool(name, description string, properties map[string]interfac
 	sanitizedProperties := sanitizeClaudeSchemaProperties(properties)
 	if strict {
 		sanitizedProperties = closeObjectSchemaProperties(sanitizedProperties)
-	}
-	if sanitizedProperties == nil {
-		// input_schema always encodes "properties": {}, never null.
-		sanitizedProperties = map[string]interface{}{}
 	}
 	if required == nil {
 		required = []string{}
@@ -63,9 +68,15 @@ func ClaudeFunctionTool(name, description string, properties map[string]interfac
 	}
 }
 
+// sanitizeClaudeSchemaProperties returns a copy of a map of names to schemas with the
+// unsupported keywords removed from each schema. It is never nil: input_schema always encodes
+// "properties": {}, not null.
 func sanitizeClaudeSchemaProperties(properties map[string]interface{}) map[string]interface{} {
-	sanitized, _ := sanitizeClaudeSchemaValue(properties).(map[string]interface{})
-	return sanitized
+	out := make(map[string]interface{}, len(properties))
+	for name, schema := range properties {
+		out[name] = sanitizeClaudeSchemaValue(schema)
+	}
+	return out
 }
 
 func sanitizeClaudeSchemaValue(v interface{}) interface{} {
@@ -75,6 +86,12 @@ func sanitizeClaudeSchemaValue(v interface{}) interface{} {
 		for k, inner := range val {
 			if _, unsupported := claudeUnsupportedSchemaKeys[k]; unsupported {
 				continue
+			}
+			if names, ok := inner.(map[string]interface{}); ok {
+				if _, isNameMap := schemaNameMapKeys[k]; isNameMap {
+					out[k] = sanitizeClaudeSchemaProperties(names)
+					continue
+				}
 			}
 			out[k] = sanitizeClaudeSchemaValue(inner)
 		}
@@ -240,7 +257,19 @@ func (a *ClaudeAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 		return nil, nil, WrapSafetyViolationError(models.SafetyViolationProviderAnthropic, fmt.Errorf("Anthropic API call failed: %w", err))
 	}
 
+	cutTool := dropCutToolCall(msg)
+	if cutTool != "" {
+		a.provider.zapLog().Warn("the output limit cut off a tool call; it was not run",
+			zap.String("model", string(msg.Model)), zap.String("tool", cutTool))
+	}
 	toolUses := extractClaudeToolUses(msg)
+	if len(toolUses) == 0 && cutTool != "" {
+		// Any text here only leads up to the call, so as a finished reply it would hide that the
+		// work was not done.
+		return nil, nil, fmt.Errorf("the reply was cut off at the length limit (%d output tokens) while calling the tool %s, "+
+			"so the tool did not run; please try again, or ask for the work in smaller parts",
+			anthropicUsageOutputTokens(msg.Usage), cutTool)
+	}
 	if len(toolUses) == 0 {
 		if msg != nil && msg.StopReason == anthropic.StopReasonToolUse {
 			// The model ended to call a tool but no tool_use block survived: the call is lost.

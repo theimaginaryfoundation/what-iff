@@ -493,6 +493,7 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 		adapter := provider.NewClaudeAdapter(claudeProvider, claudeParams, claudeFunctionTools(mcpSpecs), false, nil, nil)
 		adapter.SetReplayThinking(replayThinking)
 		toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
+		toolCtx.modelVisionSupport = caps.VisionSupport
 		if zai {
 			adapter.SetTruncationFallback(a.zaiTruncationFallback(toolCtx, toolCtx.chat.ID))
 		}
@@ -518,6 +519,7 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 	provider.ApplyOpenAIReasoning(&params, effort)
 	adapter := provider.NewOpenAIAdapter(a.OpenAIProvider, params)
 	toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
+	toolCtx.modelVisionSupport = caps.VisionSupport
 	final, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)
 	if err != nil {
 		return &subagentCallResult{Calls: subagentCalls(adapter, nil)}, provider.WrapSafetyViolationError(models.SafetyViolationProviderOpenAI, fmt.Errorf("OpenAI subagent call failed: %w", err))
@@ -589,6 +591,7 @@ func (a *Agent) runSubagentChatCompletions(ctx context.Context, userID uuid.UUID
 	toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))
 	toolCtx.chat.ToolsEnabled = caps.ToolSupport
 	toolCtx.modelProvider = caps.Provider
+	toolCtx.modelVisionSupport = caps.VisionSupport
 	final, _, _, err := a.handleAgentLoop(ctx, toolCtx, adapter)
 	if err != nil {
 		return &subagentCallResult{Calls: subagentCalls(adapter, nil)}, provider.WrapSafetyViolationError(sv, fmt.Errorf("%s subagent call failed: %w", providerName, err))

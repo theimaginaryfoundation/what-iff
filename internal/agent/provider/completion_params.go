@@ -139,12 +139,13 @@ func CutAtStop(text string, stops []string) (string, bool) {
 // CompletionFromClaude reads a Messages API reply. InputTokens counts cache reads and writes too,
 // as metering.CallUsage does.
 func CompletionFromClaude(msg *anthropic.Message) models.Completion {
+	usage := anthropicUsage(msg.Usage)
 	c := models.Completion{
 		Text:              ExtractClaudeText(msg),
-		InputTokens:       msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens,
-		CachedInputTokens: msg.Usage.CacheReadInputTokens,
-		CacheWriteTokens:  msg.Usage.CacheCreationInputTokens,
-		OutputTokens:      msg.Usage.OutputTokens,
+		InputTokens:       usage.Input,
+		CachedInputTokens: usage.CachedInput,
+		CacheWriteTokens:  usage.CacheWrite,
+		OutputTokens:      usage.Output,
 	}
 	c.FinishReason = CompletionFinishReason(string(msg.StopReason))
 	return c
@@ -166,15 +167,25 @@ func CompletionFromResponses(resp *responses.Response) models.Completion {
 	return c
 }
 
-// CompletionFromGenerate reads a Chat Completions adapter's reply, which carries no cache or
-// reasoning counts.
-func CompletionFromGenerate(resp *GenerateResponse) models.Completion {
-	return models.Completion{
-		Text:         resp.Text,
-		InputTokens:  resp.InputTokens,
-		OutputTokens: resp.OutputTokens,
-		FinishReason: CompletionFinishReason(resp.StopReason),
+// CompletionFromGenerate reads the reply a Chat Completions adapter gave to a completion. Its
+// usage is the sum of the calls the adapter reports (UsageReporter): they carry the cache and
+// reasoning counts resp lacks, and a cut-off call the adapter made again was billed too. An
+// adapter that reports none leaves only resp's own counts.
+func CompletionFromGenerate(adapter AgentAdapter, resp *GenerateResponse) models.Completion {
+	c := models.Completion{Text: resp.Text, FinishReason: CompletionFinishReason(resp.StopReason)}
+	reporter, ok := adapter.(UsageReporter)
+	if !ok {
+		c.InputTokens, c.OutputTokens = resp.InputTokens, resp.OutputTokens
+		return c
 	}
+	for _, call := range reporter.CallUsage() {
+		c.InputTokens += call.InputTokens
+		c.CachedInputTokens += call.CachedInputTokens
+		c.CacheWriteTokens += call.CacheWriteTokens
+		c.OutputTokens += call.OutputTokens
+		c.ReasoningTokens += call.ReasoningTokens
+	}
+	return c
 }
 
 // CompletionFinishReason maps a provider's own stop reason onto the Chat Completions names: a

@@ -259,6 +259,8 @@ func ProcessResponseOutput(resp *responses.Response) string {
 	return StripOpenAIFileLinks(strings.Join(dedupeParagraphs(paragraphs), "\n\n"))
 }
 
+// dedupeParagraphs drops paragraphs that repeat an earlier one apart from whitespace. The ones it
+// keeps are unchanged: leading spaces are code indentation or list nesting.
 func dedupeParagraphs(paragraphs []string) []string {
 	var uniqueParagraphs []string
 	seenContent := make(map[string]bool)
@@ -280,7 +282,7 @@ func dedupeParagraphs(paragraphs []string) []string {
 
 		// Only add if we haven't seen this content before
 		if !seenContent[contentHash] {
-			uniqueParagraphs = append(uniqueParagraphs, trimmedParagraph)
+			uniqueParagraphs = append(uniqueParagraphs, paragraph)
 			seenContent[contentHash] = true
 		}
 	}

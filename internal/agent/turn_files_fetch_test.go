@@ -50,7 +50,7 @@ func fetchUse(id, name string) provider.ToolUse {
 func TestSameTurn_GenerateImageThenFetchByName(t *testing.T) {
 	a := sameTurnFetchAgent(t)
 	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), PersonalityID: uuid.New()}
-	chatCtx := offering(&chatContext{chat: chat}, agenttools.GenerateImageToolSpec.Name, agenttools.RecallToolSpec.Name)
+	chatCtx := offering(&chatContext{chat: chat, modelVisionSupport: true}, agenttools.GenerateImageToolSpec.Name, agenttools.RecallToolSpec.Name)
 
 	results, _, made := a.executeToolUses(context.Background(), chatCtx, 0, []provider.ToolUse{{
 		ID: "gen", Name: agenttools.GenerateImageToolSpec.Name, Input: []byte(`{"prompt":"a lighthouse","filename_prefix":"lighthouse"}`),

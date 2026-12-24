@@ -222,6 +222,8 @@ var AllErrorCodes = []string{
 	ErrCodeProviderUnavailable,
 	ErrCodeCustomAddressNotAllowed,
 	ErrCodeProviderConnectionExists,
+	ErrCodeJobParametersInvalid,
+	ErrCodeJobNeedsValues,
 	ErrCodeJobRunLimitReached,
 	ErrCodeJobAlreadyRunning,
 	ErrCodeDefaultModelInUse,

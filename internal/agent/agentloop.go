@@ -183,7 +183,9 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 		// (reference_images, find_context fetch: what-iff#547).
 		chatCtx.rememberTurnFiles(generatedAttachments[i])
 		a.notifyToolUseGeneratedAttachments(chatCtx, use, generatedAttachments[i])
-		results[i].Images = append(results[i].Images, toolResultImagesFromAttachments(generatedAttachments[i])...)
+		if chatCtx != nil && chatCtx.modelVisionSupport {
+			results[i].Images = append(results[i].Images, toolResultImagesFromAttachments(generatedAttachments[i])...)
+		}
 	}
 
 	modelToolCalls := make([]*models.ToolCall, len(results))

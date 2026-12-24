@@ -3,6 +3,7 @@ package modeltypes
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -35,7 +36,7 @@ func NormalizeAndValidateChatTags(tags []string) ([]string, error) {
 		if trimmed == "" {
 			return nil, fmt.Errorf("chat tags cannot be empty")
 		}
-		if len(trimmed) > MaxChatTagLength {
+		if utf8.RuneCountInString(trimmed) > MaxChatTagLength {
 			return nil, fmt.Errorf("chat tags must be at most %d characters", MaxChatTagLength)
 		}
 		normalized[i] = trimmed
