@@ -93,11 +93,13 @@ func (m *Manager) resolveAgentJobChat(ctx context.Context, userID, agentJobID uu
 		return nil, job, fmt.Errorf("failed to create chat for agent job: %w", err)
 	}
 
-	updated, err := m.ds.SetAgentJobChat(ctx, userID, agentJobID, &newChat.ID)
-	if err != nil {
+	if _, err := m.ds.SetAgentJobChat(ctx, userID, agentJobID, &newChat.ID); err != nil {
 		return nil, job, fmt.Errorf("failed to set agent job chat: %w", err)
 	}
-	return &newChat.ID, updated, nil
+	// Only the thread changed. The run keeps the job it loaded, with its skills.
+	linked := *job
+	linked.ChatID = &newChat.ID
+	return &newChat.ID, &linked, nil
 }
 
 // ScheduleErrorMarker prefixes the last_error of a recurring job the scheduler paused because it

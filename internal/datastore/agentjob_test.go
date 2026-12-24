@@ -1008,6 +1008,40 @@ func TestAddAgentJobRitual_HappyPath(t *testing.T) {
 	require.Equal(t, ritualID, got.Rituals[0].ID)
 }
 
+// Every write returns the job with its skills: the API answers an edit with this model, and the
+// scheduler reads it.
+func TestAgentJobWritesReturnTheJobsSkills(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createAgentJobTestUser(t, ds)
+	ritualID := createAgentJobTestRitual(t, ds, userID)
+	created, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
+	require.NoError(t, err)
+	require.NoError(t, ds.AddAgentJobRitual(ctx, userID, created.ID, ritualID))
+	title, next := "Renamed", time.Now().UTC().Add(time.Hour)
+
+	for name, write := range map[string]func() (*models.AgentJob, error){
+		"chat":  func() (*models.AgentJob, error) { return ds.SetAgentJobChat(ctx, userID, created.ID, nil) },
+		"title": func() (*models.AgentJob, error) { return ds.UpdateAgentJobTitle(ctx, userID, created.ID, &title) },
+		"status": func() (*models.AgentJob, error) {
+			return ds.UpdateAgentJobStatus(ctx, userID, created.ID, models.AgentJobStatusPaused, "")
+		},
+		"next run": func() (*models.AgentJob, error) { return ds.SetAgentJobNextRunAt(ctx, userID, created.ID, &next) },
+		"overrides": func() (*models.AgentJob, error) {
+			return ds.SetAgentJobOverrides(ctx, userID, created.ID, models.SetAgentJobOverridesPatch{UpdateModel: true})
+		},
+		"schedule": func() (*models.AgentJob, error) {
+			return ds.UpdateAgentJobSchedule(ctx, userID, created.ID, repeatScheduleUpdate(30, 5, next))
+		},
+	} {
+		got, err := write()
+		require.NoError(t, err, name)
+		require.Len(t, got.Rituals, 1, name)
+		require.Equal(t, ritualID, got.Rituals[0].ID, name)
+	}
+}
+
 // A skill attached to a second job stays on the first (ADR 0x035 §11; the edge used to be a
 // FK column on rituals).
 func TestAddAgentJobRitual_SharesRitualAcrossJobs(t *testing.T) {

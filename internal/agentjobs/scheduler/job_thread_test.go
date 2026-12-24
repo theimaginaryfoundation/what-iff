@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -52,7 +53,7 @@ func TestResolveAgentJobChatMakesAThreadForAJobWithoutOne(t *testing.T) {
 	store := &threadRecordingStore{}
 	m := &Manager{ds: store, logger: zap.NewNop()}
 	title := "Morning check-in"
-	job := &models.AgentJob{ID: uuid.New(), UserID: uuid.New(), Title: &title}
+	job := &models.AgentJob{ID: uuid.New(), UserID: uuid.New(), Title: &title, Rituals: []*models.Ritual{{ID: uuid.New()}}}
 
 	got, updated, err := m.resolveAgentJobChat(context.Background(), job.UserID, job.ID, job)
 
@@ -62,4 +63,26 @@ func TestResolveAgentJobChatMakesAThreadForAJobWithoutOne(t *testing.T) {
 	require.NotNil(t, store.linked)
 	assert.Equal(t, *store.linked, *got)
 	assert.Equal(t, *got, *updated.ChatID)
+	assert.Equal(t, job.Rituals, updated.Rituals, "the run keeps the job's skills")
+}
+
+// The run that makes a job's thread sends the job's skills, like every later one.
+func TestFirstRunInANewThreadSendsTheJobsSkills(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	ctx := context.Background()
+	f.client.UserPreference.Create().SetUserID(f.userID).ExecX(ctx) // CreateChat reads them
+	runAt := time.Now().Add(-time.Second)
+	job, err := f.ds.CreateAgentJob(ctx, f.userID, models.AgentJob{
+		Prompt: "once", ScheduleInput: "now", ScheduleType: models.AgentJobScheduleTypeAt, RunAt: &runAt,
+		Timezone: "UTC", Status: models.AgentJobStatusActive,
+	})
+	require.NoError(t, err)
+	skill, err := f.ds.CreateRitual(ctx, f.userID, models.Ritual{Name: "Journal", Description: "Use when journaling.", Content: "Write it down."})
+	require.NoError(t, err)
+	require.NoError(t, f.ds.AddAgentJobRitual(ctx, f.userID, job.ID, skill.ID))
+
+	m.executeAgentJob(ctx, f.userID, job.ID)
+
+	assert.Equal(t, [][]uuid.UUID{{skill.ID}}, f.agent.skills)
 }

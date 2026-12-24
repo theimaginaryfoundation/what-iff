@@ -124,6 +124,17 @@ func toAgentJobModel(e *ent.AgentJob) *models.AgentJob {
 	}
 }
 
+// loadAgentJobTx reads a job back after a write, with every edge toAgentJobModel maps. A model
+// returned without one of them reads as a job that has none (no thread, no skills).
+func loadAgentJobTx(ctx context.Context, tx *ent.Tx, id uuid.UUID) (*ent.AgentJob, error) {
+	return tx.AgentJob.Query().
+		Where(agentjob.ID(id)).
+		WithOwner().
+		WithChat().
+		WithRituals().
+		Only(ctx)
+}
+
 // CreateAgentJob creates a new AgentJob for a user.
 func (d *Datastore) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob) (*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
@@ -235,11 +246,7 @@ func (d *Datastore) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobMod
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 
-	entJob, err = tx.AgentJob.Query().
-		Where(agentjob.ID(entJob.ID)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err = loadAgentJobTx(ctx, tx, entJob.ID)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
@@ -486,11 +493,7 @@ func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.
 		return nil, ErrAgentJobNotFound
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
@@ -564,11 +567,7 @@ func (d *Datastore) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UU
 		return nil, ErrAgentJobNotFound
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
@@ -617,11 +616,7 @@ func (d *Datastore) UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUI
 		return nil, ErrAgentJobNotFound
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
@@ -684,11 +679,7 @@ func (d *Datastore) updateAgentJobField(ctx context.Context, userID, id uuid.UUI
 		return nil, ErrAgentJobNotFound
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
@@ -760,12 +751,7 @@ func (d *Datastore) UpdateAgentJobParameters(ctx context.Context, userID, id uui
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		WithRituals().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
@@ -825,11 +811,7 @@ func (d *Datastore) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, c
 		return nil, ErrAgentJobNotFound
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
@@ -943,11 +925,7 @@ func (d *Datastore) SetAgentJobOverrides(ctx context.Context, userID, id uuid.UU
 		return nil, ErrAgentJobNotFound
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error("failed to load agent job relationships", zap.Error(err))
 		tx.Rollback()
@@ -1112,11 +1090,7 @@ func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID,
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 
-	entJob, err := tx.AgentJob.Query().
-		Where(agentjob.ID(id)).
-		WithOwner().
-		WithChat().
-		Only(ctx)
+	entJob, err := loadAgentJobTx(ctx, tx, id)
 	if err != nil {
 		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()

@@ -30,14 +30,16 @@ import (
 
 // scriptedAgent answers every run with run's error and counts the runs that reached it.
 type scriptedAgent struct {
-	mu   sync.Mutex
-	runs int
-	run  func(n int) error // n is 1 for the first run
+	mu     sync.Mutex
+	runs   int
+	skills [][]uuid.UUID     // the skills each run was given
+	run    func(n int) error // n is 1 for the first run
 }
 
-func (a *scriptedAgent) HandleAgentJobPrompt(context.Context, uuid.UUID, string, *uuid.UUID, *uuid.UUID, []uuid.UUID, *models.Job) (*models.ChatMessage, error) {
+func (a *scriptedAgent) HandleAgentJobPrompt(_ context.Context, _ uuid.UUID, _ string, _, _ *uuid.UUID, skills []uuid.UUID, _ *models.Job) (*models.ChatMessage, error) {
 	a.mu.Lock()
 	a.runs++
+	a.skills = append(a.skills, skills)
 	n := a.runs
 	a.mu.Unlock()
 	if a.run == nil {
