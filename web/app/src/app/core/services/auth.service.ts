@@ -2,7 +2,7 @@ import { Injectable, inject, signal, Injector } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { Observable, BehaviorSubject, throwError, firstValueFrom } from 'rxjs';
-import { tap, catchError } from 'rxjs/operators';
+import { tap, catchError, finalize, shareReplay } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ExternalAuthProvider, ExternalSessionTokens } from '../auth/external-auth.provider';
 import {
@@ -44,6 +44,14 @@ function resolveAuthMode(value: unknown): AuthMode {
   return 'local';
 }
 
+/**
+ * Whether a failed refresh means the refresh token is no longer good. A dropped connection or a
+ * server error says nothing about it, so the session is kept and a later request tries again.
+ */
+export function isRejectedRefresh(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && [400, 401, 403].includes(error.status);
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -61,6 +69,8 @@ export class AuthService {
   private readonly preferenceStorage = AuthService.resolvePreferenceStorage();
   private static readonly PASSWORD_POLICY_MESSAGE = getPasswordPolicyDescription(environment.passwordPolicy);
   private static readonly NEW_PASSWORD_REQUIRED = 'NEW_PASSWORD_REQUIRED';
+
+  private refreshInFlight: Observable<RefreshTokenResponse> | null = null;
 
   private currentUserSubject = new BehaviorSubject<UserResponse | null>(null);
   public currentUser$ = this.currentUserSubject.asObservable();
@@ -95,19 +105,31 @@ export class AuthService {
    * server rejects it. A request the browser cancelled (the page navigating
    * away mid-load) or a server error says nothing about the tokens; clearing
    * them then signed people out on a reload. An expired access token is
-   * refreshed by the interceptor, which signs out itself if that fails.
+   * refreshed by the interceptor first, so a 401 that arrives here is about a session the
+   * server will not take even when it is renewed.
    */
   private verifySession(): void {
     this.http.get<UserResponse>(`${this.apiUrl}/profile`).subscribe({
       next: user => this.setAuthState(user),
       error: (error: unknown) => {
-        if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
+        if (error instanceof HttpErrorResponse && error.status === 401) {
+          // A rejected refresh has signed out already.
+          if (this.getAccessToken()) this.endSession();
+        } else if (error instanceof HttpErrorResponse && error.status === 403) {
           this.clearAuthState();
         } else {
           this.logger.error('Could not load the profile; keeping the session', error);
         }
       },
     });
+  }
+
+  private endSession(): void {
+    if (this.hasExternalSession()) {
+      void this.logoutExternal();
+    } else {
+      this.logout();
+    }
   }
 
   // Public method to manually check auth state when needed
@@ -143,8 +165,18 @@ export class AuthService {
     this.router.navigate(['/auth/login']);
   }
 
+  /**
+   * Trades the refresh token for a new pair, and signs out when the server rejects it. A refresh
+   * token works once, so callers that arrive together share one request; it runs to the end even
+   * if they all leave, because the answer holds the only pair that still works.
+   */
   refreshToken(): Observable<RefreshTokenResponse> {
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
+    }
+
     if (!this.localEnabled) {
+      this.logout();
       return throwError(() => new Error('Local authentication is disabled'));
     }
 
@@ -154,16 +186,26 @@ export class AuthService {
       return throwError(() => new Error('No refresh token available'));
     }
 
+    // The user may sign out, or in again, before the answer: it then belongs to a session that is over.
+    const sessionIsCurrent = () => this.getRefreshToken() === refreshToken;
     const refreshData: RefreshTokenRequest = { refresh_token: refreshToken };
-    return this.http.post<RefreshTokenResponse>(`${this.apiUrl}/refresh`, refreshData).pipe(
+    this.refreshInFlight = this.http.post<RefreshTokenResponse>(`${this.apiUrl}/refresh`, refreshData).pipe(
       tap(response => {
+        if (!sessionIsCurrent()) {
+          throw new Error('The session ended during the refresh');
+        }
         this.storeTokens(response.access_token, response.refresh_token);
       }),
       catchError(error => {
-        this.logout();
+        if (isRejectedRefresh(error) && sessionIsCurrent()) {
+          this.logout();
+        }
         return throwError(() => error);
       }),
+      finalize(() => (this.refreshInFlight = null)),
+      shareReplay(1),
     );
+    return this.refreshInFlight;
   }
 
   getUserProfile(): Observable<UserResponse> {
