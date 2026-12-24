@@ -313,7 +313,8 @@ func linkDiscordDM(ctx context.Context, client *ent.Client, botID, chatID uuid.U
 		SetDiscordChannelID(in.DiscordChannelID).
 		SetAuthorID(in.AuthorID).
 		SetAuthorName(in.AuthorName).
-		SetStatus(discordmessagelink.StatusReceived).
+		// Dealt with: the code starts no turn, so nothing is owed an answer (UnansweredDiscordLinks).
+		SetStatus(discordmessagelink.StatusSent).
 		Exec(ctx); err != nil {
 		return nil, fmt.Errorf("record the discord dm link message: %w", err)
 	}
@@ -1019,6 +1020,60 @@ func (d *Datastore) FinishOutboundDiscordLink(ctx context.Context, linkID uuid.U
 		upd.SetStatus(discordmessagelink.StatusFailed).SetError(postErr.Error())
 	}
 	return upd.Exec(ctx)
+}
+
+// UnansweredDiscordLinks returns the inbound links created after since whose message got neither a
+// reply (posted, or being posted) nor the restart notice, oldest first: what a server that ended
+// left behind (relaykit.Recovery). The messages of a batched turn are answered, or not, together.
+func (d *Datastore) UnansweredDiscordLinks(ctx context.Context, since time.Time) ([]models.DiscordMessageLink, error) {
+	rows, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.CreatedAtGT(since),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionInbound),
+		).
+		WithBinding().
+		Order(ent.Asc(discordmessagelink.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent inbound discord links: %w", err)
+	}
+	replies, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.CreatedAtGT(since),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionOutbound),
+			discordmessagelink.ReplyToLinkIDNotNil(),
+			discordmessagelink.StatusNEQ(discordmessagelink.StatusFailed),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent discord replies: %w", err)
+	}
+	answered := map[uuid.UUID]bool{}
+	for _, r := range replies {
+		answered[*r.ReplyToLinkID] = true
+	}
+	var out []models.DiscordMessageLink
+	for _, r := range unanswered(rows, func(r *ent.DiscordMessageLink) (*uuid.UUID, bool) {
+		return r.ChatMessageID, answered[r.ID] || r.Status != discordmessagelink.StatusReceived
+	}) {
+		out = append(out, *discordLinkModel(r, r.Edges.Binding.ID))
+	}
+	return out, nil
+}
+
+// ClaimDiscordNotice takes an inbound link whose message will get no reply, for telling its author:
+// only the caller told true does. The link is failed from then on.
+func (d *Datastore) ClaimDiscordNotice(ctx context.Context, linkID uuid.UUID) (bool, error) {
+	n, err := d.dbClient.DiscordMessageLink.Update().
+		Where(discordmessagelink.ID(linkID), discordmessagelink.StatusEQ(discordmessagelink.StatusReceived)).
+		SetStatus(discordmessagelink.StatusFailed).
+		Save(ctx)
+	return n == 1, err
+}
+
+// ReleaseDiscordNotice gives back a claim whose notice could not be posted.
+func (d *Datastore) ReleaseDiscordNotice(ctx context.Context, linkID uuid.UUID) error {
+	return d.dbClient.DiscordMessageLink.UpdateOneID(linkID).SetStatus(discordmessagelink.StatusReceived).Exec(ctx)
 }
 
 // ListDiscordLinksForChat returns the most recent links of one of the user's chats,

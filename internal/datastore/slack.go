@@ -710,6 +710,60 @@ func (d *Datastore) FinishOutboundSlackLink(ctx context.Context, linkID uuid.UUI
 	return upd.Exec(ctx)
 }
 
+// UnansweredSlackLinks returns the inbound links created after since whose message got neither a
+// reply (posted, or being posted) nor the restart notice, oldest first: what a server that ended
+// left behind (relaykit.Recovery). The messages of a batched turn are answered, or not, together.
+func (d *Datastore) UnansweredSlackLinks(ctx context.Context, since time.Time) ([]models.SlackMessageLink, error) {
+	rows, err := d.dbClient.SlackMessageLink.Query().
+		Where(
+			slackmessagelink.CreatedAtGT(since),
+			slackmessagelink.DirectionEQ(slackmessagelink.DirectionInbound),
+		).
+		WithBinding().
+		Order(ent.Asc(slackmessagelink.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent inbound slack links: %w", err)
+	}
+	replies, err := d.dbClient.SlackMessageLink.Query().
+		Where(
+			slackmessagelink.CreatedAtGT(since),
+			slackmessagelink.DirectionEQ(slackmessagelink.DirectionOutbound),
+			slackmessagelink.ReplyToLinkIDNotNil(),
+			slackmessagelink.StatusNEQ(slackmessagelink.StatusFailed),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent slack replies: %w", err)
+	}
+	answered := map[uuid.UUID]bool{}
+	for _, r := range replies {
+		answered[*r.ReplyToLinkID] = true
+	}
+	var out []models.SlackMessageLink
+	for _, r := range unanswered(rows, func(r *ent.SlackMessageLink) (*uuid.UUID, bool) {
+		return r.ChatMessageID, answered[r.ID] || r.Status != slackmessagelink.StatusReceived
+	}) {
+		out = append(out, *slackLinkModel(r, r.Edges.Binding.ID))
+	}
+	return out, nil
+}
+
+// ClaimSlackNotice takes an inbound link whose message will get no reply, for telling its author:
+// only the caller told true does. The link is failed from then on.
+func (d *Datastore) ClaimSlackNotice(ctx context.Context, linkID uuid.UUID) (bool, error) {
+	n, err := d.dbClient.SlackMessageLink.Update().
+		Where(slackmessagelink.ID(linkID), slackmessagelink.StatusEQ(slackmessagelink.StatusReceived)).
+		SetStatus(slackmessagelink.StatusFailed).
+		Save(ctx)
+	return n == 1, err
+}
+
+// ReleaseSlackNotice gives back a claim whose notice could not be posted.
+func (d *Datastore) ReleaseSlackNotice(ctx context.Context, linkID uuid.UUID) error {
+	return d.dbClient.SlackMessageLink.UpdateOneID(linkID).SetStatus(slackmessagelink.StatusReceived).Exec(ctx)
+}
+
 // ListSlackLinksForChat returns the most recent links of one of the user's chats.
 func (d *Datastore) ListSlackLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.SlackMessageLink, error) {
 	if limit <= 0 || limit > 500 {

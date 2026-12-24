@@ -875,6 +875,60 @@ func (d *Datastore) FinishOutboundBuzzLink(ctx context.Context, linkID uuid.UUID
 	return upd.Exec(ctx)
 }
 
+// UnansweredBuzzLinks returns the inbound links created after since whose message got neither a
+// reply (posted, or being posted) nor the restart notice, oldest first: what a server that ended
+// left behind (relaykit.Recovery). The messages of a batched turn are answered, or not, together.
+func (d *Datastore) UnansweredBuzzLinks(ctx context.Context, since time.Time) ([]models.BuzzMessageLink, error) {
+	rows, err := d.dbClient.BuzzMessageLink.Query().
+		Where(
+			buzzmessagelink.CreatedAtGT(since),
+			buzzmessagelink.DirectionEQ(buzzmessagelink.DirectionInbound),
+		).
+		WithBinding().
+		Order(ent.Asc(buzzmessagelink.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent inbound buzz links: %w", err)
+	}
+	replies, err := d.dbClient.BuzzMessageLink.Query().
+		Where(
+			buzzmessagelink.CreatedAtGT(since),
+			buzzmessagelink.DirectionEQ(buzzmessagelink.DirectionOutbound),
+			buzzmessagelink.ReplyToLinkIDNotNil(),
+			buzzmessagelink.StatusNEQ(buzzmessagelink.StatusFailed),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent buzz replies: %w", err)
+	}
+	answered := map[uuid.UUID]bool{}
+	for _, r := range replies {
+		answered[*r.ReplyToLinkID] = true
+	}
+	var out []models.BuzzMessageLink
+	for _, r := range unanswered(rows, func(r *ent.BuzzMessageLink) (*uuid.UUID, bool) {
+		return r.ChatMessageID, answered[r.ID] || r.Status != buzzmessagelink.StatusReceived
+	}) {
+		out = append(out, *buzzLinkModel(r, r.Edges.Binding.ID))
+	}
+	return out, nil
+}
+
+// ClaimBuzzNotice takes an inbound link whose message will get no reply, for telling its author:
+// only the caller told true does. The link is failed from then on.
+func (d *Datastore) ClaimBuzzNotice(ctx context.Context, linkID uuid.UUID) (bool, error) {
+	n, err := d.dbClient.BuzzMessageLink.Update().
+		Where(buzzmessagelink.ID(linkID), buzzmessagelink.StatusEQ(buzzmessagelink.StatusReceived)).
+		SetStatus(buzzmessagelink.StatusFailed).
+		Save(ctx)
+	return n == 1, err
+}
+
+// ReleaseBuzzNotice gives back a claim whose notice could not be posted.
+func (d *Datastore) ReleaseBuzzNotice(ctx context.Context, linkID uuid.UUID) error {
+	return d.dbClient.BuzzMessageLink.UpdateOneID(linkID).SetStatus(buzzmessagelink.StatusReceived).Exec(ctx)
+}
+
 // ListBuzzLinksForChat returns the most recent links of one of the user's chats.
 func (d *Datastore) ListBuzzLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.BuzzMessageLink, error) {
 	if limit <= 0 || limit > 500 {
