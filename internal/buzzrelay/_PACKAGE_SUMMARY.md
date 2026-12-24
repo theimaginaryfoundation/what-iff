@@ -31,7 +31,7 @@ It talks to a community through `Relay` (the HTTP bridge) and the reconnecting W
 ## Key types and entry points
 
 - `Enabled`.
-- `Client`, `NewClient`, `Endpoint`, `ParseEndpoint`, `Signer`, `SignerFor`, `EndpointFor`, `Session`, `SessionConfig`.
+- `Client`, `NewClient`, `Endpoint`, `ParseEndpoint`, `Signer`, `SignerFor`, `EndpointFor`, `Session`, `SessionConfig` (its `Timing` sets the pace; tests shorten it).
 - `Service`, `Store`, `Relay`, `TurnSource`, `NoticeFailed`, `NoticeBusy`, `UnrestrictedWarning`, `ThreadDeletedError`.
 - `MessageEvent`, `ProfileEvent`, `TypingEvent`, `JoinEvent`, `ThreadOf`, `ReplyThread`, `ListChannels`, `MayConcern`, `PromptText`, `MediaOf`, `PrepareMedia`.
 - Subpackage `nostr`: keys, events, auth, attestations (see its summary).
