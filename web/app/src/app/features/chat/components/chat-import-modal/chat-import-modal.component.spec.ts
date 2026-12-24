@@ -175,6 +175,41 @@ describe('ChatImportModalComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('No new threads');
   });
 
+  it('says how many threads could not be imported, on the picker and the summary', async () => {
+    jobs.responses = [
+      jobRow(
+        'complete',
+        JSON.stringify({ phase: 'complete', source: 'openai', total: 3, imported: 2, skipped: 0, failed: 1, imported_ids: IMPORTED_IDS }),
+      ),
+    ];
+    await chooseExport();
+    await runImport();
+    expect(modal.stage()).toBe('picker');
+    expect(fixture.nativeElement.textContent).toContain('1 thread could not be imported');
+
+    modal.skipPicker();
+    fixture.detectChanges();
+    expect(modal.stage()).toBe('done');
+    expect(fixture.nativeElement.textContent).toContain('Imported 2 threads');
+    expect(fixture.nativeElement.textContent).toContain('1 thread could not be imported');
+  });
+
+  it('adds up what failed across the parts of a large export', async () => {
+    const part = (imported: number, failed: number): Job =>
+      jobRow('complete', JSON.stringify({ phase: 'complete', total: 5, imported, skipped: 5 - imported, failed }));
+    jobs.responses = [part(0, 2), part(0, 1)];
+    vi.spyOn(TestBed.inject(ConversationImportChunkService), 'splitExport').mockResolvedValue({
+      chunks: [new Blob(['[]']), new Blob(['[]'])],
+      totalConversations: 13,
+    });
+    await chooseExport();
+    await runImport();
+
+    expect(modal.stage()).toBe('done');
+    expect(modal.progress()?.failed).toBe(3);
+    expect(fixture.nativeElement.textContent).toContain('3 threads could not be imported');
+  });
+
   it('unarchives each picked thread and starts its summary right away', async () => {
     jobs.responses = [jobRow('complete', COMPLETE_PROGRESS)];
     await chooseExport();

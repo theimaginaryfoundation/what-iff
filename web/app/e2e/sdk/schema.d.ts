@@ -9968,7 +9968,9 @@ export interface paths {
          *     access to the app account alone cannot exfiltrate the full account, since the download also
          *     requires access to the user's mailbox.
          *
-         *     Rate limited to one export per user per 10 minutes.
+         *     At most one export per user per 10 minutes (`429`), and `409` while the user's previous one is
+         *     still waiting or running on the API instance that takes the request. A failed export can be
+         *     retried at once. Each API instance builds two at a time; others wait in the `queued` phase.
          */
         post: {
             parameters: {
@@ -9990,6 +9992,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An export is already in progress for this user */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -10262,6 +10273,9 @@ export interface paths {
          *
          *     An optional `selection` field narrows what is restored (a partial import). When omitted, the
          *     whole export is imported (backward-compatible).
+         *
+         *     Rate limited to one import per user per 10 minutes. An upload that is refused before anything
+         *     is restored (not an export ZIP, an unsupported version) can be retried at once.
          */
         post: {
             parameters: {
@@ -11270,7 +11284,7 @@ export interface paths {
          *     **Asynchronous:** Because exports can be large, the upload is staged and the
          *     actual parse + persistence run as a background job. The endpoint responds `202 Accepted` with a
          *     Job; poll `GET /job/{id}` for status (`pending`/`processing`/`complete`/`failed`) and a JSON
-         *     `progress` payload (`{phase, source, total, imported, skipped}`) to drive a progress UI.
+         *     `progress` payload (`{phase, source, total, imported, skipped, failed}`) to drive a progress UI.
          *
          *     **Chunking:** Each upload is capped at ~60 MB. The web client splits larger `conversations.json`
          *     exports at conversation boundaries and uploads them sequentially.
@@ -11285,7 +11299,9 @@ export interface paths {
          *     (unarchiving) it, so a bulk restore does not summarize every thread.
          *
          *     **Error reporting:** Per-conversation parse and persistence failures are non-fatal and logged
-         *     server-side; aggregate counts are reflected in the job's `progress`.
+         *     server-side; `failed` in the job's `progress` counts the conversations that were lost. One with
+         *     no user or assistant messages has nothing to import and is not counted. A job that imported and
+         *     skipped nothing but has failures ends as `failed`.
          *
          *     A malformed or truncated archive is a different case: once the JSON stream itself cannot be
          *     read any further, no remaining conversation can be recovered, so the job ends as `failed`

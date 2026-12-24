@@ -65,6 +65,9 @@ type ImportProgress struct {
 	// Imported and Skipped accumulate as conversations are persisted.
 	Imported int `json:"imported"`
 	Skipped  int `json:"skipped"`
+	// Failed is the number of conversations that could not be read or saved (known on
+	// phase=complete). Conversations with nothing to import are not counted.
+	Failed int `json:"failed"`
 	// ImportedIDs lists chat rows created in this run (present on phase=complete). Used by the
 	// post-import picker so it only offers threads from the current import, not older archives.
 	ImportedIDs []uuid.UUID `json:"imported_ids,omitempty"`

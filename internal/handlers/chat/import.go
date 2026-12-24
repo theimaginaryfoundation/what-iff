@@ -202,16 +202,24 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 	var (
 		convs       []models.ImportConversation
 		parseErrors []string
+		// failed counts conversations that were lost, first in parsing and then in saving.
+		// parseErrors is longer: it also has warnings about conversations with nothing to import.
+		failed int
 	)
 	doneParse := metrics.TimeFileStage(ctx, telemetry.FileOpChatImport, telemetry.FileStageParse)
 	switch format {
 	case importFormatAnthropic:
-		convs, parseErrors, err = parseAnthropicArchive(ctx, f, now)
+		convs, parseErrors, failed, err = parseAnthropicArchive(ctx, f, now)
 	default:
-		var raw []migration.SimplifiedConversation
-		raw, err = migration.SplitConversationArchiveFromReader(ctx, f, migration.ReaderSplitOptions{})
+		var (
+			raw       []migration.SimplifiedConversation
+			malformed []string
+		)
+		raw, malformed, err = migration.SplitConversationArchiveFromReader(ctx, f, migration.ReaderSplitOptions{})
 		if err == nil {
-			convs, parseErrors = prepareConversations(raw, now)
+			convs, parseErrors, failed = prepareConversations(raw, now)
+			parseErrors = append(malformed, parseErrors...)
+			failed += len(malformed)
 		}
 	}
 	doneParse(err)
@@ -240,7 +248,8 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 	result, err := h.ds.ImportChats(ctx, userID, convs, onProgress)
 	doneInsert(err)
 	if result != nil {
-		recordChatImportItems(ctx, metrics, result)
+		failed += len(result.Errors)
+		recordChatImportItems(ctx, metrics, result, failed)
 	}
 	if err != nil {
 		outcome = telemetry.JobOutcomeFromError(err)
@@ -261,20 +270,22 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 			zap.String("job_id", jobID.String()),
 			zap.Int("imported", result.Imported),
 			zap.Int("skipped", result.Skipped),
+			zap.Int("failed", failed),
 			zap.Int("total_errors", totalErrors),
 			zap.Strings("errors", allErrors))
 	}
 
 	// ImportChats only returns an error for a failure that aborts the whole run; a conversation
-	// that fails on its own is recorded in result.Errors and the run carries on. When that
-	// happens to every conversation, nothing was imported and nothing was deduplicated, so
-	// reporting the job complete left the client showing "Imported 0 threads" with no
-	// indication that anything had gone wrong. Treat it as the failure it is.
-	if total > 0 && result.Imported == 0 && result.Skipped == 0 {
-		h.logger.Error("chat import: every conversation failed to persist",
+	// that cannot be read or saved is counted in failed and the run carries on. When nothing was
+	// imported and nothing was deduplicated either, reporting the job complete would leave the
+	// client showing "Imported 0 threads" with no indication that anything had gone wrong. An
+	// export with nothing in it to import has no failures, and completes.
+	if failed > 0 && result.Imported == 0 && result.Skipped == 0 {
+		h.logger.Error("chat import: every conversation failed",
 			zap.String("user_id", userID.String()),
 			zap.String("job_id", jobID.String()),
 			zap.Int("total", total),
+			zap.Int("failed", failed),
 			zap.Int("total_errors", totalErrors))
 		h.failImportJob(ctx, userID, jobID, "Failed to import any conversations")
 		return
@@ -283,7 +294,7 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 	outcome = telemetry.JobOutcomeSuccess
 	h.writeImportProgress(ctx, userID, jobID, models.ImportProgress{
 		Phase: "complete", Source: format, Total: total,
-		Imported: result.Imported, Skipped: result.Skipped, ImportedIDs: result.ImportedIDs,
+		Imported: result.Imported, Skipped: result.Skipped, Failed: failed, ImportedIDs: result.ImportedIDs,
 	})
 	if _, err := h.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
 		h.logger.Error("chat import: failed to mark job complete", zap.String("job_id", jobID.String()), zap.Error(err))
@@ -292,6 +303,7 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 		"source":   format,
 		"imported": result.Imported,
 		"skipped":  result.Skipped,
+		"failed":   failed,
 		"total":    total,
 		"errors":   totalErrors,
 	})
@@ -314,11 +326,11 @@ func (h *Handler) runChatImport(ctx context.Context, userID, jobID uuid.UUID, tm
 }
 
 // recordChatImportItems records how many conversations one import run imported, skipped as
-// duplicates, and failed to persist.
-func recordChatImportItems(ctx context.Context, metrics *telemetry.Metrics, result *models.ImportResult) {
+// duplicates, and failed to read or save.
+func recordChatImportItems(ctx context.Context, metrics *telemetry.Metrics, result *models.ImportResult, failed int) {
 	metrics.RecordFileItems(ctx, telemetry.FileOpChatImport, telemetry.FileItemConversation, telemetry.FileItemImported, result.Imported)
 	metrics.RecordFileItems(ctx, telemetry.FileOpChatImport, telemetry.FileItemConversation, telemetry.FileItemSkipped, result.Skipped)
-	metrics.RecordFileItems(ctx, telemetry.FileOpChatImport, telemetry.FileItemConversation, telemetry.FileItemFailed, len(result.Errors))
+	metrics.RecordFileItems(ctx, telemetry.FileOpChatImport, telemetry.FileItemConversation, telemetry.FileItemFailed, failed)
 }
 
 // importFailureMessage is the user-safe job error for err: a timeout says so (anything already
@@ -382,12 +394,12 @@ func openaiImportOrigin(role string) (origin models.MessageOrigin, ok bool, know
 }
 
 // prepareConversations filters and maps raw parsed conversations, returning per-conversation parse
-// errors separately. now must be in UTC and is used as the fallback when create_time is absent;
+// errors separately, and how many conversations those errors lost (one with no messages to import
+// is not a loss). now must be in UTC and is used as the fallback when create_time is absent;
 // callers should inject a fixed value in tests for deterministic output.
-func prepareConversations(raw []migration.SimplifiedConversation, now time.Time) ([]models.ImportConversation, []string) {
+func prepareConversations(raw []migration.SimplifiedConversation, now time.Time) (convs []models.ImportConversation, errs []string, failed int) {
 	now = now.UTC() // normalize defensively in case caller passes a non-UTC value
-	convs := make([]models.ImportConversation, 0, len(raw))
-	var errs []string
+	convs = make([]models.ImportConversation, 0, len(raw))
 
 	for _, r := range raw {
 		ts := now
@@ -437,6 +449,7 @@ func prepareConversations(raw []migration.SimplifiedConversation, now time.Time)
 
 		if r.ConversationID == "" {
 			errs = append(errs, fmt.Sprintf("conversation %q: missing conversation ID; skipped", models.TruncateImportTitle(title)))
+			failed++
 			continue
 		}
 
@@ -454,7 +467,7 @@ func prepareConversations(raw []migration.SimplifiedConversation, now time.Time)
 		})
 	}
 
-	return convs, errs
+	return convs, errs, failed
 }
 
 // floatToTime converts a Unix float64 timestamp (as used in ChatGPT exports) to a UTC time,

@@ -31,7 +31,14 @@ type OnboardingState struct {
 	OptionID string
 	// PersonalityID is the starter that was installed; nil until the install finished.
 	PersonalityID *uuid.UUID
+	// Abandoned is true for a choice that has waited for its starter longer than any install runs,
+	// because its server stopped or could not record the outcome. RestartOnboarding accepts it.
+	Abandoned bool
 }
+
+// onboardingClaimTimeout is how long a choice may wait for its starter before it counts as
+// abandoned. Keep it well above onboarding.DefaultTimeout, so a running install is never one.
+const onboardingClaimTimeout = 2 * time.Minute
 
 // MarkOnboardingPending offers onboarding to a just-created account: it sets the status to
 // pending if the account has none yet, and reports whether it did. Accounts that already have a
@@ -53,7 +60,7 @@ func (d *Datastore) MarkOnboardingPending(ctx context.Context, userID uuid.UUID)
 func (d *Datastore) GetOnboardingState(ctx context.Context, userID uuid.UUID) (OnboardingState, error) {
 	row, err := d.dbClient.UserPreference.Query().
 		Where(userpreference.HasUserWith(user.ID(userID))).
-		Select(userpreference.FieldOnboardingStatus, userpreference.FieldStarterOptionID, userpreference.FieldStarterPersonalityID).
+		Select(userpreference.FieldOnboardingStatus, userpreference.FieldStarterOptionID, userpreference.FieldStarterPersonalityID, userpreference.FieldOnboardingUpdatedAt).
 		Only(ctx)
 	if ent.IsNotFound(err) {
 		return OnboardingState{}, nil
@@ -69,6 +76,8 @@ func (d *Datastore) GetOnboardingState(ctx context.Context, userID uuid.UUID) (O
 		st.OptionID = *row.StarterOptionID
 	}
 	st.PersonalityID = row.StarterPersonalityID
+	st.Abandoned = st.Status == OnboardingChosen && st.PersonalityID == nil &&
+		row.OnboardingUpdatedAt != nil && time.Since(*row.OnboardingUpdatedAt) > onboardingClaimTimeout
 	return st, nil
 }
 
@@ -218,7 +227,7 @@ func (d *Datastore) HasPersonality(ctx context.Context, userID uuid.UUID) (bool,
 // onboarding (chosen with its starter recorded, or skipped) and one never offered (an account made
 // before the deployment had onboarding, which has never seen the starters). It refuses while
 // onboarding is pending or a choice is still installing (chosen, no starter recorded yet): that
-// install owns the row until it records or releases it.
+// install owns the row until it records or releases it, or is old enough to be abandoned.
 func (d *Datastore) RestartOnboarding(ctx context.Context, userID uuid.UUID) error {
 	n, err := d.dbClient.UserPreference.Update().
 		Where(
@@ -228,7 +237,10 @@ func (d *Datastore) RestartOnboarding(ctx context.Context, userID uuid.UUID) err
 				userpreference.OnboardingStatusEQ(userpreference.OnboardingStatusSkipped),
 				userpreference.And(
 					userpreference.OnboardingStatusEQ(userpreference.OnboardingStatusChosen),
-					userpreference.StarterPersonalityIDNotNil(),
+					userpreference.Or(
+						userpreference.StarterPersonalityIDNotNil(),
+						userpreference.OnboardingUpdatedAtLT(time.Now().Add(-onboardingClaimTimeout)),
+					),
 				),
 			),
 		).

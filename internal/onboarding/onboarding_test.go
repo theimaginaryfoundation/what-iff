@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -65,7 +66,10 @@ func (f *fakeStore) ClaimOnboardingChoice(_ context.Context, userID uuid.UUID, o
 	return true, nil
 }
 
-func (f *fakeStore) ReleaseOnboardingChoice(_ context.Context, userID uuid.UUID, optionID string) error {
+func (f *fakeStore) ReleaseOnboardingChoice(ctx context.Context, userID uuid.UUID, optionID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.releases++
@@ -75,7 +79,10 @@ func (f *fakeStore) ReleaseOnboardingChoice(_ context.Context, userID uuid.UUID,
 	return nil
 }
 
-func (f *fakeStore) RecordOnboardingChoice(_ context.Context, rec datastore.OnboardingChoiceRecord) error {
+func (f *fakeStore) RecordOnboardingChoice(ctx context.Context, rec datastore.OnboardingChoiceRecord) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.records = append(f.records, rec)
@@ -105,7 +112,7 @@ func (f *fakeStore) RestartOnboarding(_ context.Context, userID uuid.UUID) error
 		st = &datastore.OnboardingState{}
 		f.states[userID] = st
 	}
-	if !(st.Status == "" || st.Status == datastore.OnboardingSkipped || (st.Status == datastore.OnboardingChosen && st.PersonalityID != nil)) {
+	if !(st.Status == "" || st.Status == datastore.OnboardingSkipped || (st.Status == datastore.OnboardingChosen && (st.PersonalityID != nil || st.Abandoned))) {
 		return datastore.ErrOnboardingNotRestartable
 	}
 	*st = datastore.OnboardingState{Status: datastore.OnboardingPending}
@@ -490,6 +497,68 @@ func TestChooseFailureReleasesClaim(t *testing.T) {
 	// The person can choose again.
 	if _, err := s.Choose(context.Background(), user, "pip"); err != nil {
 		t.Fatalf("second choice: %v", err)
+	}
+}
+
+// An install may use all of its time. What follows it still has to reach the account.
+func TestChooseSettlesAnInstallThatUsedAllItsTime(t *testing.T) {
+	installed := uuid.New()
+	for name, tc := range map[string]struct {
+		result Installed
+		err    error
+		status string
+	}{
+		"installed": {result: Installed{PersonalityID: installed, Name: "Basil"}, status: datastore.OnboardingChosen},
+		"failed":    {err: errors.New("too slow"), status: datastore.OnboardingPending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newFakeStore()
+			user := uuid.New()
+			store.pending(user)
+			var s *Service
+			s = service(store, Config{}, staticSource(testCatalogue()), map[string]Installer{
+				"nexus": func(context.Context, uuid.UUID, SourceRef) (Installed, error) {
+					time.Sleep(2 * s.timeout)
+					return tc.result, tc.err
+				},
+			})
+			s.timeout = 10 * time.Millisecond
+
+			_, _ = s.Choose(context.Background(), user, "basil")
+			st, _ := store.GetOnboardingState(context.Background(), user)
+			if st.Status != tc.status || len(store.records) != 1 {
+				t.Fatalf("state %+v, %d records", st, len(store.records))
+			}
+			if tc.err == nil && (st.PersonalityID == nil || *st.PersonalityID != installed) {
+				t.Fatalf("the starter was not recorded: %+v", st)
+			}
+		})
+	}
+}
+
+// A server that stops during an install leaves a choice nobody will finish.
+func TestAbandonedChoiceCanRestart(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	user := uuid.New()
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+
+	store.states[user] = &datastore.OnboardingState{Status: datastore.OnboardingChosen, OptionID: "pip"}
+	if st, _ := s.State(ctx, user); st.CanRestart {
+		t.Fatal("a choice that is still installing cannot restart")
+	}
+	store.states[user].Abandoned = true
+	if st, _ := s.State(ctx, user); !st.CanRestart {
+		t.Fatal("an abandoned choice can restart")
+	}
+	if _, err := s.Choose(ctx, user, "pip"); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("choosing does not take over an abandoned choice, got %v", err)
+	}
+	if err := s.Restart(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Choose(ctx, user, "pip"); err != nil {
+		t.Fatalf("choose after restart: %v", err)
 	}
 }
 

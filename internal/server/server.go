@@ -92,6 +92,10 @@ type Server struct {
 	// chatAgent runs chat turns; Shutdown finishes the turn jobs it still has in flight.
 	chatAgent *agent.Agent
 
+	// waitForTransfers waits for the account exports and imports in flight, which stop when
+	// lifecycleCtx is cancelled and then record how they ended.
+	waitForTransfers func(context.Context) error
+
 	lifecycleCtx    context.Context
 	lifecycleCancel context.CancelFunc
 }
@@ -428,6 +432,7 @@ func (s *Server) setupRoutes() {
 	accountDeletionHandler := accountdeletionhandler.NewHandler(accountDeletionService, s.logger)
 	go accountdeletion.NewRunner(dataStore, accountPurger, s.logger, s.config.AccountDeletionPurgeInterval).Run(s.lifecycleCtx)
 	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.lifecycleCtx)
+	s.waitForTransfers = accountExportHandler.Wait
 	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
 		RedirectURL:         s.config.MCPOAuthRedirectURL,
 		PostAuthRedirectURL: s.config.MCPOAuthPostAuthURL,
@@ -702,11 +707,24 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.chatAgent.FailInFlightTurns(turnsCtx)
 		cancel()
 	}
+	// Account exports and imports got the cancel above. Give them time to mark their jobs failed and
+	// remove what they left in storage; otherwise the jobs look unfinished until a later startup
+	// reconciles them.
+	if s.waitForTransfers != nil {
+		transfersCtx, cancel := context.WithTimeout(context.Background(), shutdownTransferWaitTimeout)
+		if werr := s.waitForTransfers(transfersCtx); werr != nil {
+			s.logger.Warn("shutdown: account exports or imports were still ending", zap.Error(werr))
+		}
+		cancel()
+	}
 	return err
 }
 
 // shutdownTurnFinishTimeout bounds marking in-flight turn jobs finished at shutdown.
 const shutdownTurnFinishTimeout = 5 * time.Second
+
+// shutdownTransferWaitTimeout bounds the wait for interrupted account exports and imports.
+const shutdownTransferWaitTimeout = 5 * time.Second
 
 // Middleware functions
 func (s *Server) isAllowedOrigin(origin string) bool {

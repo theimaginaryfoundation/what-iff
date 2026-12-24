@@ -48,6 +48,7 @@ export function parseChatImportProgress(raw: unknown): ChatImportProgress | null
   const imported = parseImportCount(value['imported']);
   const skipped = parseImportCount(value['skipped']);
   const total = parseImportCount(value['total']);
+  const failed = parseImportCount(value['failed']);
   if (imported === null || skipped === null || total === null) return null;
 
   return {
@@ -56,6 +57,7 @@ export function parseChatImportProgress(raw: unknown): ChatImportProgress | null
     imported,
     skipped,
     total,
+    ...(failed === null ? {} : { failed }),
     ...(Array.isArray(value['imported_ids']) && value['imported_ids'].every(id => typeof id === 'string')
       ? { imported_ids: value['imported_ids'] }
       : {}),
@@ -82,6 +84,15 @@ function parseImportCount(value: unknown): number | null {
       <p class="import__subtitle">Bring in your ChatGPT or Claude history. Imported chats land in your archive.</p>
     </ng-template>
 
+    <ng-template #failedTpl>
+      @if (progress()?.failed; as failed) {
+        <p class="import__failed">
+          {{ failed }} {{ failed === 1 ? 'thread' : 'threads' }} could not be imported. Keep your original export so you don't lose
+          {{ failed === 1 ? 'it' : 'them' }}.
+        </p>
+      }
+    </ng-template>
+
     <ng-template #bodyTpl>
       <div class="import">
         @switch (stage()) {
@@ -100,6 +111,7 @@ function parseImportCount(value: unknown): number | null {
                   .
                 }
               </p>
+              <ng-container [ngTemplateOutlet]="failedTpl" />
               @if (preparedCount() > 0) {
                 <p class="import__hint">
                   Preparing {{ preparedCount() }} {{ preparedCount() === 1 ? 'thread' : 'threads' }} now —
@@ -113,6 +125,7 @@ function parseImportCount(value: unknown): number | null {
             </div>
           }
           @case ('picker') {
+            <ng-container [ngTemplateOutlet]="failedTpl" />
             <app-chat-import-picker
               [candidates]="candidates()"
               [loading]="candidatesLoading()"
@@ -417,6 +430,11 @@ function parseImportCount(value: unknown): number | null {
         font-size: 0.8125rem;
         margin: 0;
       }
+      .import__failed {
+        color: var(--color-danger);
+        font-size: 0.8125rem;
+        margin: 0;
+      }
       .import__hint {
         color: var(--color-text-muted);
         font-size: 0.75rem;
@@ -642,6 +660,7 @@ export class ChatImportModalComponent implements OnInit {
   private async runChunkedImport(importRunID: number): Promise<void> {
     let aggImported = 0;
     let aggSkipped = 0;
+    let aggFailed = 0;
     const aggTotal = this.importTotalConversations;
     const importedIds: string[] = [];
 
@@ -675,6 +694,7 @@ export class ChatImportModalComponent implements OnInit {
         const skippedDelta = chunkProgress?.skipped ?? lastSkipped;
         aggImported += importedDelta;
         aggSkipped += skippedDelta;
+        aggFailed += chunkProgress?.failed ?? 0;
         if (chunkProgress?.imported_ids?.length) {
           importedIds.push(...chunkProgress.imported_ids);
         }
@@ -683,6 +703,7 @@ export class ChatImportModalComponent implements OnInit {
           source: chunkProgress?.source,
           imported: aggImported,
           skipped: aggSkipped,
+          failed: aggFailed,
           total: aggTotal > 0 ? aggTotal : Math.max(aggImported + aggSkipped, chunkProgress?.total ?? 0),
           imported_ids: importedIds,
         });

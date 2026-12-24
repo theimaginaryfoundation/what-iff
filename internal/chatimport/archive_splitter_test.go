@@ -41,7 +41,7 @@ func assertConvOne(t *testing.T, convs []SimplifiedConversation) {
 }
 
 func TestSplitFromReader_TopLevelArray(t *testing.T) {
-	convs, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader("["+convJSON+"]"), ReaderSplitOptions{})
+	convs, _, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader("["+convJSON+"]"), ReaderSplitOptions{})
 	if err != nil {
 		t.Fatalf("SplitConversationArchiveFromReader: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestSplitFromReader_TopLevelArray(t *testing.T) {
 
 func TestSplitFromReader_ObjectWrappedArray(t *testing.T) {
 	in := `{"meta": {"exported_by": "test"}, "conversations": [` + convJSON + `]}`
-	convs, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(in), ReaderSplitOptions{})
+	convs, _, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(in), ReaderSplitOptions{})
 	if err != nil {
 		t.Fatalf("SplitConversationArchiveFromReader: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestSplitFromReader_ObjectWrappedArray(t *testing.T) {
 func TestSplitFromReader_ExplicitArrayField(t *testing.T) {
 	// A decoy array first: auto-detection would pick it, ArrayField must win.
 	in := `{"decoy": [], "threads": [` + convJSON + `]}`
-	convs, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(in), ReaderSplitOptions{ArrayField: "threads"})
+	convs, _, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(in), ReaderSplitOptions{ArrayField: "threads"})
 	if err != nil {
 		t.Fatalf("SplitConversationArchiveFromReader: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestSplitFromReader_DropsImageyEmptyToolMessage(t *testing.T) {
 			"n2": {"id": "n2", "message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["done"]}}, "parent": "n1", "children": []}
 		}
 	}]`
-	convs, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(in), ReaderSplitOptions{})
+	convs, _, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(in), ReaderSplitOptions{})
 	if err != nil {
 		t.Fatalf("SplitConversationArchiveFromReader: %v", err)
 	}
@@ -85,8 +85,35 @@ func TestSplitFromReader_DropsImageyEmptyToolMessage(t *testing.T) {
 	}
 }
 
-func TestSplitFromReader_MissingID(t *testing.T) {
-	if _, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(`[{"title": "no id", "mapping": {}}]`), ReaderSplitOptions{}); err == nil {
-		t.Fatal("expected error for conversation without conversation_id/id")
+// One conversation that cannot be read must not cost the others in the archive.
+func TestSplitFromReader_SkipsConversationsItCannotRead(t *testing.T) {
+	for name, bad := range map[string]string{
+		"missing id":              `{"title": "no id", "mapping": {}}`,
+		"unexpected type":         `{"id": "bad", "mapping": []}`,
+		"not an object":           `"text"`,
+		"current node is missing": `{"id": "bad", "current_node": "x", "mapping": {"a": {"id": "a"}}}`,
+		"parent cycle":            `{"id": "bad", "current_node": "a", "mapping": {"a": {"id": "a", "parent": "b"}, "b": {"id": "b", "parent": "a"}}}`,
+		"no leaf":                 `{"id": "bad", "mapping": {"a": {"id": "a", "message": {"author": {"role": "user"}}, "children": ["a"]}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			convs, skipped, err := SplitConversationArchiveFromReader(context.Background(),
+				strings.NewReader("["+bad+","+convJSON+"]"), ReaderSplitOptions{})
+			if err != nil {
+				t.Fatalf("SplitConversationArchiveFromReader: %v", err)
+			}
+			assertConvOne(t, convs)
+			if len(skipped) != 1 || !strings.Contains(skipped[0], "entry 1:") {
+				t.Fatalf("skipped = %q, want one message naming entry 1", skipped)
+			}
+		})
+	}
+}
+
+// Nothing after corrupt JSON can be read, so it fails the whole archive.
+func TestSplitFromReader_CorruptStreamIsAnError(t *testing.T) {
+	for _, in := range []string{"[" + convJSON + `,{"id": "cut`, "[" + convJSON + ",@]"} {
+		if _, _, err := SplitConversationArchiveFromReader(context.Background(), strings.NewReader(in), ReaderSplitOptions{}); err == nil {
+			t.Fatalf("no error for %q", in[len(in)-12:])
+		}
 	}
 }
