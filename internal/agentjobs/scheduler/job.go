@@ -16,7 +16,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -122,7 +121,7 @@ func deriveStatusAndErrorText(job *models.AgentJob, runErr error, scheduleErrTex
 	case runStopped(runErr):
 		errText = StoppedRunText
 	case runErr != nil:
-		errText = providerkeys.FailureText(runErr)
+		errText = runFailureText(runErr)
 	}
 
 	// A one-off job is done once it has run. A run the user stopped ends it complete too (there is
@@ -401,10 +400,10 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	execCtx = models.WithJobRun(execCtx, models.JobRun{AgentJobID: agentJobID, Title: title, Prompt: prompt})
 	runStart := time.Now()
 	_, runErr := m.agent.HandleAgentJobPrompt(execCtx, *chatID, prompt, job.ModelID, job.PersonalityID, ritualIDs, nil)
-	if agent.RefusedByPlan(runErr) {
+	if agent.RefusedByPlan(runErr) || errors.Is(runErr, agent.ErrPromptNotChecked) {
 		m.discardRun(ctx, userID, agentJobID, runID)
 	}
-	if m.skipForPlan(ctx, userID, *chatID, job, runAt, runErr) {
+	if m.skipForPlan(ctx, userID, *chatID, job, runAt, runErr) || m.putOffUnchecked(ctx, userID, *chatID, job, runAt, opts, runErr) {
 		return
 	}
 	runOutcome := runOutcomeRan
@@ -420,13 +419,14 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	statusUpdate, errText := deriveStatusAndErrorText(job, runErr, scheduleErrText)
 
 	// A run stopped from its thread (ADR 0x039) was the user's choice; the thread already shows
-	// what it got to, and "failed: context canceled" would only mislead.
-	if runErr != nil && !runStopped(runErr) {
+	// what it got to, and "failed: context canceled" would only mislead. A prompt moderation blocks is
+	// blocked every time the job comes round, so the thread is told once.
+	if runErr != nil && !runStopped(runErr) && (opts.manual || !blockedAgain(job, runErr)) {
 		// Ensure at least one assistant message exists in the job chat.
 		_, _ = m.ds.CreateChatMessage(execCtx, userID, models.ChatMessage{
 			ChatID:  *chatID,
 			Origin:  models.MessageOriginAssistant,
-			Message: fmt.Sprintf("I tried to run your scheduled job, but it failed:\n\n%s", providerkeys.FailureText(runErr)),
+			Message: fmt.Sprintf("I tried to run your scheduled job, but it failed:\n\n%s", runFailureText(runErr)),
 		})
 	}
 

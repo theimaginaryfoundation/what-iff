@@ -517,6 +517,9 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   In every chat, dispatch refuses a tool the model was not offered that turn (`setOfferedTools`, recorded on every generation path including the sub-agent loops).
 - **Content moderation seam (`moderation_seam.go`, ADR 0x055):** `moderateTurnText`, unset here, lets another build check a turn's text and refuse the turn; nil checks nothing.
   Input is checked before anything is stored or started on a new send (`HandleUserMessage`), a retry and a regenerate (before any reply is taken back), and, for a run nothing checked first (`HandleUserMessageSync`, any later path), as the run starts (`moderateRunInput`, person's messages only; `ChatMessage.ModerationChecked` stops a second check).
+  A run that stores no user message (`handleEphemeralPrompt`) checks its prompt once it has its turn in the thread, before any provider or metered work (`moderateRunPrompt`), with the user id passed in and the run's job or queue ticket as the job.
+  The welcome message's prompt is the app's own (`ephemeralPromptOptions.appWritten`), so its check has no text.
+  `ErrPromptNotChecked` marks a run that did nothing because its prompt could not be checked, so the scheduler may run it again.
   Output is checked with the reply's final text in `finishGeneration` and the local-model path, before `saveAgentResponse`.
   A block is a `*models.ContentBlockedError` (`ErrContentBlocked`); a seam error is `ErrModerationUnavailable` (fail closed is the build's choice).
   A failed run records `content_blocked` / `moderation_unavailable` on its job (`failureCode`) and keeps no partial reply (`failsWithoutPartial`); a streamed draft may already have been read.
@@ -568,6 +571,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `message_context_builder_test.go` — builder ordering; `mergeAdditionalContextItems` dedupe.
 - `expression_generation_test.go` — expression picker JSON / markdown-fence parsing helpers.
 - `expression_grid_generation_test.go` — 3×3 PNG grid splice (`SlicePNGGrid3x3`), key-driven canvas prompt.
+- `moderation_run_test.go` — the prompt check on scheduled, synchronous, webhook background and welcome runs: blocked, held back, unavailable or stopped, with no recall or metered work and the ticket ended.
 - `no_temperature_test.go` — wire-level check that the expression picker (both branches), grid likeness and chat name requests carry no `temperature`/`top_p`.
 - `memory_coverage_test.go` — includes rebuilt-context memory extraction reaching the memory role's model for every chat kind (native Anthropic, Gemini, z.ai, an Anthropic-compatible connection), and needing that model's provider rather than the chat's.
 - `background_notices_test.go` — a missing key from the credential transport reaching the notice as `provider_not_configured` with its provider and model, through the provider's SDK; only provider failures becoming notices, and of client failures only a missing key; a step that runs out of time staying a timeout on every API (Responses, Messages, Chat Completions, Gemini) through the SDKs' retries and ours, so it is neither a notice nor a success; and fallbacks and clean resolutions recorded on the run.

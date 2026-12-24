@@ -17,6 +17,7 @@ const (
 	runOutcomeSkippedCongestion = "skipped_congestion"
 	runOutcomeSkippedNeedsValue = "skipped_needs_values" // a parameter has no value (ADR 0x044)
 	runOutcomeSkippedPlan       = "skipped_plan"         // out of credits, or not on the plan (ADR 0x062)
+	runOutcomeSkippedModeration = "skipped_moderation"   // the prompt could not be checked (ADR 0x055)
 	runOutcomeDeferred          = "deferred"
 	runOutcomeLoadFailed        = "load_failed"
 	runOutcomeChatResolveFailed = "chat_resolve_failed"

@@ -426,6 +426,8 @@ func (a *Agent) beginEphemeralChatTurn(ctx context.Context, userID, chatID uuid.
 		defer cancel()
 		if _, uerr := g.store.UpdateJobStatus(persistCtx, userID, ticket.ID, status, msg); uerr != nil {
 			a.logger.Error("failed to finish turn ticket job", zap.String("job_id", ticket.ID.String()), zap.Error(uerr))
+		} else if status == models.JobStatusFailed && failsWithoutPartial(outcome) {
+			a.recordJobFailureCode(persistCtx, userID, ticket.ID, outcome)
 		}
 	}
 	release, err := a.awaitChatTurn(ctx, ticket, chatID)

@@ -53,7 +53,7 @@ func (m *Manager) skipForPlan(ctx context.Context, userID, chatID uuid.UUID, job
 	if reason == "" || job.ScheduleType == models.AgentJobScheduleTypeAt {
 		return false
 	}
-	m.recordPlanSkip(ctx, userID, chatID, job, runAt, reason)
+	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, reason)
 	return true
 }
 
@@ -75,7 +75,7 @@ func (m *Manager) skipForPlanInterval(ctx context.Context, userID, chatID uuid.U
 	if !scheduleTooOften(limits, job, runAt) {
 		return false
 	}
-	m.recordPlanSkip(ctx, userID, chatID, job, runAt, slowedReason(limits.MinJobInterval))
+	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, slowedReason(limits.MinJobInterval))
 	return true
 }
 
@@ -117,9 +117,9 @@ func scheduleTooOften(limits planlimits.Limits, job *models.AgentJob, after time
 	return limits.CheckJobInterval(gap) != nil
 }
 
-// recordPlanSkip stores the reason and the job's next run, and tells the owner when it is new.
-func (m *Manager) recordPlanSkip(ctx context.Context, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time, reason string) {
-	recordRun(ctx, runOutcomeSkippedPlan)
+// recordSkip stores the reason and the job's next run, and tells the owner when it is new.
+func (m *Manager) recordSkip(ctx context.Context, outcome string, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time, reason string) {
+	recordRun(ctx, outcome)
 	next, scheduleErr := computeNextRunAt(*job, runAt)
 	if scheduleErr != nil {
 		next = nil

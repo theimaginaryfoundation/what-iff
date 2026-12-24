@@ -24,6 +24,8 @@ type ephemeralPromptOptions struct {
 	skipUsageRecording bool
 	// countsAsJobRun logs the turn as one of the user's agent-job runs (ADR 0x064).
 	countsAsJobRun bool
+	// appWritten marks a prompt the app wrote itself: moderation sees the turn, not the text.
+	appWritten bool
 }
 
 // HandleAgentJobPromptAsync creates a background job and processes the prompt asynchronously.
@@ -39,6 +41,7 @@ func (a *Agent) HandleWelcomeMessagePromptAsync(ctx context.Context, chatID uuid
 	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ephemeralPromptOptions{
 		skipQuotaCheck:     true,
 		skipUsageRecording: true,
+		appWritten:         true,
 	})
 }
 
@@ -137,7 +140,7 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			telemetry.CallPathAgentJob,
 			opts,
 		)
-		if RefusedByPlan(runErr) {
+		if RefusedByPlan(runErr) || errors.Is(runErr, ErrPromptNotChecked) {
 			discardRun()
 		}
 		// As on the chat path, a cancelled run context means the job was cancelled even when the
@@ -329,6 +332,12 @@ func (a *Agent) handleEphemeralPrompt(
 	draftJob := trackingJob
 	if draftJob == nil {
 		draftJob = ticket
+	}
+
+	// Checked once the turn is this run's: the check carries the run's id, the account's standing is
+	// current after a long queue, and the cleanup above ends the ticket of a refused run.
+	if err := a.moderateRunPrompt(ctx, userID, chatID, draftJob, prompt, opts.appWritten); err != nil {
+		return nil, err
 	}
 
 	// Rehydration gate: stall if this thread's import summary is still in flight (no-op otherwise).
