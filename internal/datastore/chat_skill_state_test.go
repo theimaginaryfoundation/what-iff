@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -110,6 +111,28 @@ func TestListRitualsInChatScopeAndMessageRitualIDs(t *testing.T) {
 	page, err := ds.ListRituals(ctx, userID, 1, 10, models.RitualFilters{Query: strPtr("zed-glo")})
 	require.NoError(t, err)
 	require.Equal(t, 1, page.TotalCount)
+}
+
+// Loaded tools and the agent's questions have no foreign key to the chat either.
+func TestDeleteChat_RemovesToolStatesAndAgentPrompts(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createGeneratedTestSchema)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMoodTestUser(t, ds)
+	chats := make([]uuid.UUID, 2)
+	for i := range chats {
+		chat, err := ds.dbClient.Chat.Create().SetName("c").SetOwnerID(userID).Save(ctx)
+		require.NoError(t, err)
+		chats[i] = chat.ID
+		ds.dbClient.ChatMCPToolState.Create().SetChatID(chat.ID).SetMcpServerID(uuid.New()).SetLoadedTools([]string{"t"}).SaveX(ctx)
+		_, err = ds.CreateAgentPrompt(ctx, &models.AgentPrompt{UserID: userID, ChatID: chat.ID, JobID: uuid.New(),
+			Source: models.AgentPromptSourceAgent, ExpiresAt: time.Now().Add(time.Hour)})
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, ds.DeleteChat(ctx, userID, chats[0]))
+	require.Equal(t, chats[1], ds.dbClient.ChatMCPToolState.Query().OnlyX(ctx).ChatID, "only the other chat's row is left")
+	require.Equal(t, chats[1], ds.dbClient.AgentPrompt.Query().OnlyX(ctx).ChatID, "only the other chat's row is left")
 }
 
 // Skill states have no foreign key to the chat, so DeleteChat removes them itself.
