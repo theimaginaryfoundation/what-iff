@@ -134,6 +134,8 @@ export class ChatSessionService implements OnDestroy {
   readonly pendingAssistantDraftReasoning = this.turn.pendingAssistantDraftReasoning;
   readonly draft: WritableSignal<string> = signal('');
   readonly model: Signal<Model | null> = this._model.asReadonly();
+  /** For effects that load something for the thread: the thread itself is replaced on every sync and setting change. */
+  readonly threadId = computed(() => this._thread()?.id ?? null);
   readonly personalityId = computed(() => this._thread()?.personality_id ?? null);
   /** True while the assistant is generating (core inference pending and/or UI streaming). */
   readonly isGenerating = this.turn.isGenerating;

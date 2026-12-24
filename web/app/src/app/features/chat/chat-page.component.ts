@@ -178,7 +178,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly speechPlayer = inject(SpeechPlayerService);
   private readonly speechAutoplay = inject(SpeechAutoplayService);
   /** The chat on screen, for replies read aloud as they arrive (ADR 0x052 §9). */
-  private readonly trackOpenChat = effect(() => this.speechAutoplay.setOpenChat(this.session.thread()?.id ?? null));
+  private readonly trackOpenChat = effect(() => this.speechAutoplay.setOpenChat(this.session.threadId()));
   private readonly chatService = inject(ChatService);
   private readonly fileAttachmentService = inject(FileAttachmentService);
   private readonly imageGallery = inject(ImageGalleryService);
@@ -211,7 +211,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       .join(','),
   );
   private readonly loadExpressionRuns = effect(() => {
-    const chatId = this.session.thread()?.id ?? null;
+    const chatId = this.session.threadId();
     this.session.settledTurns();
     this.liveExpressionCalls();
     untracked(() => void this.expressionRuns.load(chatId));
@@ -280,7 +280,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private handledCheckpointId: string | null = null;
   private readonly jumpToLinkedCheckpoint = effect(() => {
     const messageId = this.checkpointMessageId();
-    const threadId = this.session.thread()?.id;
+    const threadId = this.session.threadId();
     // Older pages can only be walked once the first page is in, and this page may still show the last thread.
     const ready = !this.session.loading() && !!threadId && threadId === this.routeThreadId() && !!this.messageList();
     if (messageId && (!ready || messageId === this.handledCheckpointId)) return;
@@ -483,7 +483,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly refreshContextOnCheckpoint = effect(() => {
     const token = this.session.contextCheckpointToken();
     if (token === 0) return;
-    const threadId = this.session.thread()?.id;
+    const threadId = this.session.threadId();
     if (!threadId) return;
     this.loadThreadSummary(threadId, false);
     void this.scratchpad.refresh();
@@ -499,7 +499,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   // Load the complete bookmark list whenever the active thread changes.
   private lastBookmarksThreadId: string | null = null;
   private readonly loadBookmarksOnThread = effect(() => {
-    const threadId = this.session.thread()?.id ?? null;
+    const threadId = this.session.threadId();
     if (threadId === this.lastBookmarksThreadId) return;
     this.lastBookmarksThreadId = threadId;
     this.bookmarks.set([]);
@@ -572,7 +572,9 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   });
 
   private readonly loadPersonalityExpressions = effect(onCleanup => {
-    const pid = this.session.thread()?.personality_id;
+    const pid = this.session.personalityId();
+    // The turn may have changed the personality's expressions.
+    this.session.settledTurns();
     if (!pid) {
       this.personalityExpressions.set([]);
       return;
@@ -652,20 +654,26 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       });
   });
 
+  private hotkeysThreadId: string | null = null;
   private readonly loadHotkeyRituals = effect(onCleanup => {
-    const threadId = this.session.thread()?.id;
-    this.unregisterAllHotkeys();
-    if (!threadId) {
+    const threadId = this.session.threadId();
+    // Which skills a thread offers depends on its personality, and the turn may have changed them.
+    this.session.personalityId();
+    this.session.settledTurns();
+    // A reload for the same thread keeps its hotkeys working until the new list arrives.
+    if (threadId !== this.hotkeysThreadId) {
+      this.unregisterAllHotkeys();
       this.hotkeyRituals.set([]);
-      return;
     }
+    this.hotkeysThreadId = threadId;
+    if (!threadId) return;
     const sub = this.ritualService.getAvailableRituals(threadId, 1, HOTKEY_RITUALS_LIMIT, { has_hotkeys: true }).subscribe({
       next: response => {
         this.hotkeyRituals.set(response.results ?? []);
         this.registerHotkeys();
       },
       error: () => {
-        this.hotkeyRituals.set([]);
+        // Best-effort: the thread keeps the hotkeys it has, if any.
       },
     });
     onCleanup(() => sub.unsubscribe());
@@ -680,10 +688,14 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     return row.image_url ?? null;
   });
 
+  private readonly threadVoiceAutoplay = computed(() => this.session.thread()?.voice_autoplay ?? null);
   private readonly syncActiveThreadPersonality = effect(onCleanup => {
-    const personalityId = this.session.thread()?.personality_id;
+    const personalityId = this.session.personalityId();
+    const threadId = this.session.threadId();
+    // Voice tools change this on the server, so it can arrive with a refetched thread.
+    this.threadVoiceAutoplay();
+    this.session.settledTurns();
     if (!personalityId) return;
-    const threadId = this.session.thread()?.id;
     const sub = this.personalityService.getPersonality(personalityId).subscribe({
       next: personality => {
         this.upsertPersonality(personality);
@@ -692,7 +704,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
           this.speechPlayer.setChatVoice(threadId, !!personality.voice);
           this.speechAutoplay.setChatAutoplay(threadId, {
             personality: !!personality.voice?.autoplay,
-            override: this.session.thread()?.voice_autoplay ?? null,
+            override: this.threadVoiceAutoplay(),
           });
         }
       },

@@ -2,7 +2,7 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
 import { provideMarkdown } from 'ngx-markdown';
@@ -784,6 +784,40 @@ describe('ChatPageComponent', () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('.chat-page__jump-toast')?.textContent).toContain('Could not find that message');
+    });
+  });
+
+  describe('what the page loads for a thread', () => {
+    const skill = { id: 'skill-1', name: 'Plan', hotkeys: 'Ctrl+J' } as Ritual;
+    const listExpressions = vi.fn();
+    const skillRequests = () => TestBed.inject(HttpTestingController).match(request => request.params.get('has_hotkeys') === 'true');
+
+    beforeEach(() => {
+      listExpressions.mockReset().mockReturnValue(of([]));
+      Object.assign(personalityService, { listExpressions, getPersonality: () => of(makeTestPersonality({ id: 'riven' })) });
+      chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'riven' }));
+      chatService.patchChat.mockImplementation((_id, patch) => of({ ...chat, personality_id: 'riven', ...patch } as Chat));
+      fixture.detectChanges();
+    });
+
+    it('is not loaded again when only a setting changes', () => {
+      expect(skillRequests().length).toBe(1);
+      fixture.componentInstance.session.setReasoningEffort('high');
+      fixture.detectChanges();
+
+      expect(skillRequests()).toEqual([]);
+      expect(listExpressions).toHaveBeenCalledTimes(1);
+    });
+
+    it('is refreshed after a turn, with the skill hotkeys working meanwhile', () => {
+      skillRequests()[0].flush({ results: [skill], page: 1, total_count: 1 });
+      fixture.componentInstance.session.settledTurns.set(1);
+      fixture.detectChanges();
+      expect(skillRequests().length).toBe(1);
+      expect(listExpressions).toHaveBeenCalledTimes(2);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true }));
+      expect(fixture.componentInstance.pendingRituals()).toEqual([skill]);
     });
   });
 
