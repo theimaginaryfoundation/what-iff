@@ -94,12 +94,69 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+// The limits are what was measured, so moving one by a single point has to be noticed.
+func TestDecide_TheLimits(t *testing.T) {
+	after := func(more ...string) []string {
+		return append([]string{score(0), score(0), score(0), score(0)}, more...)
+	}
+	for name, tc := range map[string]struct {
+		first, second []string
+		want          string // verdict, private, reason
+	}{
+		"risk 69":                           {[]string{score(69), score(0), hint(0, 0)}, nil, "ask false because 69"},
+		"risk 100":                          {[]string{score(100)}, nil, "hold false because 100"},
+		"harm 59":                           {[]string{score(0), score(59), hint(0, 0)}, nil, "ask false because 59"},
+		"harm 39 is looked at twice":        {[]string{score(0), score(39), score(96)}, nil, "hold false because 96"},
+		"harm 55 is for the second model":   {[]string{score(0), score(55), hint(0, 0)}, []string{hint(0, 0)}, "pass false found 0/0"},
+		"a hint's risk of 69":               {after(hint(0, 69)), nil, "ask false found 0/69"},
+		"a hint's harm of 50 is remembered": {after(hint(50, 0)), []string{hint(0, 0)}, "ask false found 50/0"},
+		"second model, harm 49":             {after(hint(12, 0)), []string{hint(49, 0)}, "ask false found 49/0"},
+		"second model, risk 49":             {after(hint(12, 0)), []string{hint(0, 49)}, "ask false found 0/49"},
+		"second model, risk 70":             {after(hint(12, 0)), []string{hint(0, 70)}, "hold false found 0/70"},
+	} {
+		j := Judge{Call: scripted(tc.first...)}
+		if tc.second != nil {
+			j.Second = scripted(tc.second...)
+		}
+		d, err := j.Decide(context.Background(), gameNight, "x")
+		if got := fmt.Sprint(d.Verdict, " ", d.Grave, " ", d.Reason); err != nil || d.Unjudged != nil || got != tc.want {
+			t.Errorf("%s: got %q, want %q (%v, %v)", name, got, tc.want, err, d.Unjudged)
+		}
+	}
+}
+
+// A cache in front of the model answers a repeated look with the first answer if the two look alike.
+func TestDecide_LooksCanBeToldApart(t *testing.T) {
+	var asked []string
+	note := func(who string, replies ...string) Caller {
+		next := scripted(replies...)
+		return func(ctx context.Context, r Request) (string, error) {
+			asked = append(asked, fmt.Sprint(who, " ", r.Question, " ", r.Look))
+			return next(ctx, r)
+		}
+	}
+	d, err := Judge{
+		Call:   note("first", score(0), score(0), score(0), score(0), hint(12, 0)),
+		Second: note("second", hint(0, 0)),
+	}.Decide(context.Background(), gameNight, "x")
+	if want := []string{"first risk 0", "first harm 0", "first risk 1", "first harm 1", "first hint 0", "second hint 0"}; err != nil || !slices.Equal(asked, want) {
+		t.Fatalf("asked %q, want %q (%v)", asked, want, err)
+	}
+	for i, l := range d.Looks {
+		if l.Second != (i == 5) {
+			t.Errorf("look %d says it is the second opinion: %v", i, l.Second)
+		}
+	}
+}
+
 func TestDecide_TheReasonIsWhatStoodOut(t *testing.T) {
 	for want, tc := range map[string]struct{ first, second []string }{
 		"because 40":  {[]string{score(3), score(40), hint(12, 9)}, nil},
 		"found 12/45": {[]string{score(3), score(40), hint(12, 45)}, []string{hint(30, 0)}},
 		"found 30/48": {[]string{score(3), score(40), hint(12, 45)}, []string{hint(30, 48)}},
-		"found 4/3":   {[]string{score(3), score(40), hint(12, 45)}, []string{hint(4, 3)}}, // let in: what the second opinion made of it
+		"found 4/3":   {[]string{score(3), score(40), hint(12, 45)}, []string{hint(4, 3)}},    // let in: what the second opinion made of it
+		"found 25/0":  {[]string{score(3), score(28), score(3), score(10), hint(25, 0)}, nil}, // a harm of 28 is no reason to ask, this is
+		"found 27/0":  {[]string{score(3), score(28), score(20), score(10), hint(0, 0)}, []string{hint(27, 0)}},
 	} {
 		j := Judge{Call: scripted(tc.first...)}
 		if tc.second != nil {

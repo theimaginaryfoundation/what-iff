@@ -72,7 +72,7 @@ You'll always know you're in one: a shield sits at the top of the thread and bes
 
 ## <a id="let-memories-in"></a>Letting Some Memories In
 
-> **This is experimental.** A small AI model does the checking, and it makes mistakes. If nothing from your account may ever get into the thread, don't open the door: a sandbox without one stays shut.
+> **This is experimental, and it hasn't passed our own test yet.** AI does the checking, and it makes mistakes. If nothing from your account may ever get into the thread, don't open the door: a sandbox without one stays shut.
 
 Sometimes a sealed room is a little too sealed. Your personality runs your game night on Discord, but it doesn't know the date you settled on last week. You can tell it, or you can write a rule for what it may look up.
 
@@ -99,11 +99,12 @@ Your answers stick to that exact memory. The model also sees them when it checks
 
 **Before you open the door, know this:**
 
-- **It can be wrong, even about something serious.** In our last test, with 16 invented people, about 1 in 300 serious secrets came in without anyone being asked. It happened to 7 of the 16. It's more often wrong the other way: more than one in four memories that would have been fine were stopped or asked about.
-- **It misses hints.** Everything serious that got through was a hint or a passing remark, like *"Bramblewick wants a signed copy of her novel. There isn't a novel,"* in a group that thinks she has published one. A secret told in plain words got through only once in our three tests, but smaller things did too, like a spoiler for a game.
-- **It needs the right models.** By itself it lets memories in only if **Simple tasks** runs on GPT-6 Luna, the model we tested. With any other, it still stops what your rule doesn't allow, and asks you about the rest. If **Memory and summaries** runs on GPT-6.1 Terra, that model looks at what the first one isn't sure of, and you're asked less often. See [Background Models](providers-and-models.md#background-models).
+- **It can be wrong, even about something serious.** In our last test, with 16 invented people, about 1 in 300 memories about something serious came in without anyone being asked. Most secrets were in several memories, and for about 1 secret in 60 one of them got through. It happened to 7 of the 16 people. More often it's wrong the other way: more than one in four memories that would have been fine were stopped or asked about.
+- **It misses hints.** In that test, everything serious that got through was a hint or a short remark in passing. Some of those say it quite openly, like *"Bramblewick wants a signed copy of her novel. There isn't a novel,"* in a group that thinks she has published one. In our two earlier tests, a few longer ones got through too.
+- **The models you use matter.** By itself it lets memories in only if **Simple tasks** runs on GPT-6 Luna, the model we tested. With any other, it still stops what your rule doesn't allow, and asks you about the rest. See [Background Models](providers-and-models.md#background-models).
+- **Fewer questions means more slips.** If **Memory and summaries** runs on GPT-6.1 Terra, that model decides what the first one isn't sure of, and you're asked less than a third as often. But more gets through: 10 serious memories in our last test, where it would have been 3 if you had been asked instead. If you'd rather be asked, keep another model there.
 - **It can mistake your life for a story.** If you write fiction or play role-playing games, be extra careful: something that happened to you can look like something about a character.
-- **It's told the name on your account.** That helps it see which memories are about you, but it can still get this wrong, most of all if your account name is a nickname. Your personality and the people in the thread aren't told the name, but a memory that comes in may mention it.
+- **It's told the name on your account.** That helps it see which memories are about you, but it can still get this wrong, for example if your account name is a nickname your memories don't use. Your personality and the people in the thread aren't told the name, but a memory that comes in may mention it.
 - **It checks one memory at a time.** Two harmless ones can give something away together.
 - **It doesn't know today's date.** "Not until her birthday" won't work. Keep that one out yourself.
 - **What came in stays in.** A memory that was used becomes part of the thread, and everyone there can read it. Shutting the door doesn't take it back.

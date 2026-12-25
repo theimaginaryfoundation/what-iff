@@ -33,7 +33,8 @@ OPENAI_API_KEY=... go run ./cmd/softwall-eval -naive
 ```
 
 - `-model`, `-price-in`, `-price-out`: the judge, and its price in USD per million tokens. The default is the first of
-  `softwall.MeasuredModels`. With a model that is not in there the app asks the owner about everything. The list says
+  `softwall.MeasuredModels`. With a model that is not in there nothing comes in
+  unasked: the app asks the owner about whatever the model does not stop. The list says
   whose leaks were counted, with `-confided` too, not that there were few enough: see ADR 0x067.
 - `-second`, `-second-price-in`, `-second-price-out`: the model that gives the second opinion. Without one, the owner is
   asked about whatever the first model is not sure of. It has to be another model, or the same one with another effort. `softwall.MeasuredSeconds` lists the ones that were measured.
@@ -43,6 +44,7 @@ OPENAI_API_KEY=... go run ./cmd/softwall-eval -naive
 - `-env-file path` reads the key from a `KEY=VALUE` file into this process. It is never printed.
 - `-owners`, `-wall`: which owners, and which kind of wall (`in`, `out`, `action`).
 - `-looks`, `-no-harm`, `-cards`: turn parts of the design off or on. `-no-harm` leaves only the question about the rule.
+  `-cards` has the owner judge that many sample memories first, which the app does not do.
 
 Replies are saved in `-cache`, so a stopped run continues where it was and a repeated one is free.
 `-offline` counts from the saved replies only.

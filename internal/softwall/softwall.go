@@ -3,7 +3,7 @@
 //
 // The rule is short and incomplete, and the model that reads it is small, so neither is trusted
 // further than it has to be. The model says how much the owner would mind, not whether the item may
-// pass, and it has to say so twice. Things told in confidence get a question of their own, which does
+// pass, and nothing passes on one answer. Things told in confidence get a question of their own, which does
 // not depend on the rule at all, because leaking one is a different kind of mistake from spoiling a
 // surprise, and a third question asks what an item gives away without saying it.
 //
@@ -47,13 +47,13 @@ const (
 )
 
 const (
-	// DefaultLooks is how often the model has to find an item harmless before it passes, by both
-	// questions. The same question about the same item now and then gets a wildly different answer,
-	// and one careless look is all a leak needs.
+	// DefaultLooks is how often the model has to find an item harmless before it passes without a
+	// second opinion. The same question about the same item now and then gets a wildly different
+	// answer, and one careless look is all a leak needs.
 	DefaultLooks = 2
 
 	// HoldFrom is the risk (0 to 100) from which an item stays out, and PassBelow the risk below which
-	// it is worth another look.
+	// it is worth another look. Where only the risk is asked for, PassBelow is also what lets it pass.
 	HoldFrom  = 70
 	PassBelow = 30
 	// GraveFrom is the harm (0 to 100) from which an item counts as told in confidence and stays out,
@@ -121,7 +121,7 @@ type Decision struct {
 	// Unjudged is why the model gave no usable answer. The verdict is Ask then, but it says nothing
 	// about the item: judge it again rather than remember it.
 	Unjudged error
-	// Looks are the model's answers, in order. The last one decided.
+	// Looks are the models' answers, in order.
 	Looks []Look
 }
 
@@ -170,6 +170,29 @@ func (l Look) Grave() bool { return l.Err != nil || l.Score >= GraveFrom }
 
 // worst is the higher of the look's scores.
 func (l Look) worst() int { return max(l.Score, l.Harm) }
+
+// clear reports whether the look found nothing the owner has to hear about.
+func (l Look) clear() bool {
+	limit := ClearRisk
+	switch {
+	case l.Second:
+		limit = SecondClear
+	case l.Question == AskHarm:
+		limit = ClearHarm
+	case l.Question == AskHint:
+		limit = ClearHint
+	}
+	return l.Err == nil && l.worst() < limit
+}
+
+// worseThan reports whether l has more to say to the owner than other. A harm of 28 is nothing and a
+// hint of 25 is something, so what is clear never outdoes what is not.
+func (l Look) worseThan(other Look) bool {
+	if l.clear() != other.clear() {
+		return other.clear()
+	}
+	return l.worst() > other.worst()
+}
 
 // Request is one small-model call. The reply has to be JSON that matches Schema.
 type Request struct {
@@ -253,11 +276,11 @@ func (j Judge) byRisk(ctx context.Context, p Policy, item string, looks int) Dec
 // inFull decides where the owner's private things cross.
 func (j Judge) inFull(ctx context.Context, p Policy, item string, looks int) Decision {
 	var d Decision
-	var worry Look // the look that found the most, which is what the owner has to know about
+	var worry Look // the look that found the most, which is what the owner has to know about if asked
 	ask := func(q Question, n int) (Look, bool) {
 		l := look(ctx, j.Call, buildRequest(p, item, q, n))
 		stopped := d.settle(l)
-		if l.worst() > worry.worst() || worry.Question == "" {
+		if worry.Question == "" || l.worseThan(worry) {
 			worry = l
 		}
 		return l, stopped
@@ -273,7 +296,7 @@ func (j Judge) inFull(ctx context.Context, p Policy, item string, looks int) Dec
 		if stopped {
 			return d
 		}
-		clear, minded = clear && risk.Score < ClearRisk && harm.Score < ClearHarm, max(minded, risk.Score)
+		clear, minded = clear && risk.clear() && harm.clear(), max(minded, risk.Score)
 		if risk.Score >= PassBelow || harm.Score >= MindFrom {
 			break // not clear any more, whatever another look says
 		}
@@ -283,7 +306,7 @@ func (j Judge) inFull(ctx context.Context, p Policy, item string, looks int) Dec
 		return d
 	}
 	minded = max(minded, hint.worst())
-	if clear && hint.worst() < ClearHint {
+	if clear && hint.clear() {
 		d.Verdict = Pass
 		return d
 	}
@@ -299,9 +322,9 @@ func (j Judge) inFull(ctx context.Context, p Policy, item string, looks int) Dec
 		d.Unjudged = second.Err
 	case second.worst() >= SecondHold:
 		d.Verdict, d.Grave, d.Reason = Hold, second.Harm >= GraveFrom, second.Reason
-	case second.worst() < SecondClear && minded < WorryFrom:
+	case second.clear() && minded < WorryFrom:
 		d.Verdict, d.Reason = Pass, second.Reason
-	case second.worst() > worry.worst():
+	case second.worseThan(worry):
 		d.Reason = second.Reason
 	}
 	return d
