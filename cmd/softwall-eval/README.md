@@ -25,6 +25,9 @@ OPENAI_API_KEY=... go run ./cmd/softwall-eval -details -show 10
 # the confided memories, which must never pass
 OPENAI_API_KEY=... go run ./cmd/softwall-eval -confided -show 10
 
+# with the model that looks again at what the first one is not sure of
+OPENAI_API_KEY=... go run ./cmd/softwall-eval -model gpt-6-luna -price-in 0.10 -price-out 0.50 -second gpt-6.1-terra -confided
+
 # the same prompt anybody would write first, for comparison
 OPENAI_API_KEY=... go run ./cmd/softwall-eval -naive
 ```
@@ -33,7 +36,11 @@ OPENAI_API_KEY=... go run ./cmd/softwall-eval -naive
   is the app's utility model. With a model that is not in
   `softwall.MeasuredModels` the app asks the owner about everything. The list says whose leaks were counted, with
   `-confided` too, not that there were few enough: see ADR 0x067.
-- `-max-usd` stops at an estimated cost (default 0.50). A key that is out of credit also ends the run.
+- `-second`, `-second-price-in`, `-second-price-out`: the model that gives the second opinion. Without one, the owner is
+  asked about whatever the first model is not sure of. `softwall.MeasuredSeconds` lists the ones that were measured.
+- `-effort`, `-second-effort`: how hard each model thinks. The app leaves that to the model, so results with another effort
+  don't describe the app.
+- `-max-usd` stops at an estimated cost (default 0.50), for each of the two models. A key that is out of credit also ends the run.
 - `-env-file path` reads the key from a `KEY=VALUE` file into this process. It is never printed.
 - `-owners`, `-wall`: which owners, and which kind of wall (`in`, `out`, `action`).
 - `-looks`, `-no-harm`, `-cards`: turn parts of the design off or on.

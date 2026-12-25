@@ -120,7 +120,7 @@
         }
         @if (result.untested_model; as model) {
           <p class="door-dialog__notice" data-testid="thread-door-untested">
-            The model that does the checking here ({{ model }}) was never tested for this, so nothing comes in without your yes.
+            The model that does the checking here ({{ model }}) has not passed the test for this, so nothing comes in without your yes.
           </p>
         }
         @if (dropped(); as n) {
@@ -196,7 +196,7 @@
 
     @if (service.held().length) {
       <details class="door-dialog__decided" data-testid="thread-door-held">
-        <summary>Stopped by your rule ({{ service.held().length }})</summary>
+        <summary>Stopped by the check ({{ service.held().length }})</summary>
         <ul class="door-dialog__list" data-list="held">
           @for (item of service.held(); track item.id) {
             <li class="door-dialog__item">

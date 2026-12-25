@@ -20957,7 +20957,7 @@ export interface components {
             open: boolean;
             items: components["schemas"]["SandboxDoorItem"][];
         };
-        /** @description A memory that did not simply come in. waiting: the owner has to decide. let_in and kept_out: they did. held: the rule stopped it. */
+        /** @description A memory that did not simply come in. waiting: the owner has to decide. let_in and kept_out: they did. held: the check stopped it, by the rule or because it is private. */
         SandboxDoorItem: {
             /** Format: uuid */
             id: string;

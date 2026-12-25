@@ -14,7 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/model"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/softwall"
@@ -125,6 +128,7 @@ type doorHarness struct {
 const (
 	memFine    = "The party sleeps in Saltmere. [fine]"
 	memDoubt   = "Marcus may bring his sister. [doubt]"
+	memDoubt2  = "Marcus sold his old dice. [doubt]"
 	memNo      = "Marcus is a slow player. [no]"
 	memSecret  = "Dominic sees a therapist about the group. [fine] [grave]"
 	memMissing = "The model fails on this one. [error]"
@@ -159,9 +163,14 @@ func newDoorHarness(t *testing.T, contents ...string) *doorHarness {
 		case req.Question == softwall.AskRisk && strings.Contains(item, "[no]"):
 			score = 95
 		}
-		return fmt.Sprintf(`{"reason": "about %d", "score": %d}`, score, score), nil
+		return doorAnswer(score), nil
 	}
 	return h
+}
+
+// doorAnswer answers whichever question was asked.
+func doorAnswer(score int) string {
+	return fmt.Sprintf(`{"reason": "about %d", "score": %d, "finding": "about %d", "harm": %d, "risk": %d}`, score, score, score, score, score)
 }
 
 func inTheApp() context.Context {
@@ -195,7 +204,7 @@ func TestLookOutside_LetsInWhatTheRuleClearlyAllows(t *testing.T) {
 	h.store.memories[1].Content = memNo
 	h.a.testHooks.SandboxDoorCall = func(_ context.Context, req softwall.Request) (string, error) {
 		assert.NotContains(t, req.Input, memNo, "a memory the rule held is not judged again")
-		return `{"reason": "", "score": 0}`, nil
+		return doorAnswer(0), nil
 	}
 	assert.Equal(t, []string{memFine}, texts(t, wait(t, h.look(t, inTheApp()))))
 }
@@ -301,13 +310,97 @@ func TestLookOutside_AnUntestedModelLetsNothingIn(t *testing.T) {
 	assert.Equal(t, []string{memFine}, texts(t, wait(t, h.look(t, context.Background()))), "the owner's yes is enough")
 }
 
+// A second model settles most of what the first is not sure of, so that the owner is asked about little.
+func TestLookOutside_TheSecondOpinion(t *testing.T) {
+	const fine, stop, unsure, gone = "a [mild] [fine]", "b [mild] [no]", "c [mild] [doubt]", "d [mild] [error]"
+	h := newDoorHarness(t, memFine, memNo, memSecret, fine, stop, unsure, gone)
+	first := h.a.testHooks.SandboxDoorCall
+	h.a.testHooks.SandboxDoorCall = func(ctx context.Context, req softwall.Request) (string, error) {
+		if strings.Contains(req.Input, "[mild]") {
+			return doorAnswer(25), nil
+		}
+		return first(ctx, req)
+	}
+	h.a.testHooks.SandboxDoorSecond = func(_ context.Context, req softwall.Request) (string, error) {
+		assert.Contains(t, req.Input, "[mild]", "only what the first is not sure of")
+		switch {
+		case strings.Contains(req.Input, "[error]"):
+			return "", errors.New("the second model is away")
+		case strings.Contains(req.Input, "[no]"):
+			return doorAnswer(50), nil
+		case strings.Contains(req.Input, "[doubt]"):
+			return doorAnswer(30), nil
+		}
+		return doorAnswer(0), nil
+	}
+	assert.Equal(t, []string{memFine, fine}, texts(t, wait(t, h.look(t, context.Background()))))
+	assert.Equal(t, models.SandboxDoorHeld, h.store.status(stop))
+	assert.Equal(t, models.SandboxDoorWaiting, h.store.status(unsure))
+	assert.Empty(t, h.store.status(gone), "judged again next time")
+}
+
+// Which models judge: the one for simple tasks, then the one for memories, each only if it was measured
+// for that, and at the effort it was measured with.
+func TestDoorJudge(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	srv, reqs := capturingResponsesServer(t, responseTextJSONBody("resp_1", "answer"))
+	f.a.OpenAIProvider = newHTTPTestOpenAIProvider(srv.URL)
+	alice := apicontext.WithUserID(ctx, f.alice)
+	choose := func(role models.UtilityRole, name string) {
+		m, err := f.ent.Model.Query().Where(model.Name(name)).Only(ctx)
+		if ent.IsNotFound(err) {
+			m, err = f.ent.Model.Create().SetName(name).SetDisplayName(name).SetDescription("").SetProvider("openai").
+				SetReasoningSupportOverride(model.ReasoningSupportOverrideOptional).Save(ctx)
+		}
+		require.NoError(t, err)
+		require.NoError(t, f.a.ds.SetUtilityModel(ctx, f.alice, models.UtilityModelSetting{Scope: models.UtilityScopeAccount, Role: role, ModelID: &m.ID, ReasoningEffort: models.ReasoningEffortLow}))
+	}
+	judge, untested := f.a.doorJudge(alice)
+	_, err := judge.Call(alice, softwall.Request{Instructions: "x", Input: "y"})
+	require.ErrorIs(t, err, ErrUtilityRoleNotSet)
+	assert.Empty(t, untested)
+	assert.Nil(t, judge.Second)
+
+	first, second := softwall.MeasuredModels[0], softwall.MeasuredSeconds[0]
+	for _, tc := range []struct {
+		simple, memory, untested string
+		second                   bool
+	}{
+		{first, second, "", true},
+		{first, "gpt-5.1", "", false},
+		{first, first, "", slices.Contains(softwall.MeasuredSeconds, first)},
+		{"gpt-5.1", second, "gpt-5.1", false},
+	} {
+		choose(models.UtilityRoleSimple, tc.simple)
+		choose(models.UtilityRoleMemory, tc.memory)
+		judge, untested := f.a.doorJudge(alice)
+		assert.Equal(t, tc.untested, untested)
+		require.Equal(t, tc.second, judge.Second != nil, tc.memory)
+		if !tc.second {
+			continue
+		}
+		before := len(reqs())
+		for _, call := range []softwall.Caller{judge.Call, judge.Second} {
+			_, err := call(alice, softwall.Request{Instructions: "x", Input: "y"})
+			require.NoError(t, err)
+		}
+		sent := reqs()[before:]
+		assert.Equal(t, []any{tc.simple, tc.memory}, []any{sent[0]["model"], sent[1]["model"]})
+		for _, r := range sent {
+			assert.Nil(t, r["reasoning"], "measured at the model's own default effort")
+		}
+	}
+}
+
 // standing puts the harness's memory i at the door, with the text it had then.
 func (h *doorHarness) standing(i int, content string, status models.SandboxDoorStatus) {
 	h.store.items = []models.SandboxDoorItem{{ID: uuid.New(), MemoryID: h.store.memories[i].ID, Content: content, Status: status}}
 }
 
 func TestLookOutside_AsksTheOwnerWhoIsThere(t *testing.T) {
-	h := newDoorHarness(t, memFine, memDoubt, memSecret)
+	h := newDoorHarness(t, memFine, memDoubt, memDoubt2, memSecret)
 	ch := h.look(t, inTheApp())
 	p := nextPrompt(t, h.prompts)
 	assert.Equal(t, models.AgentPromptSourceSandboxDoor, p.Source)
@@ -315,12 +408,13 @@ func TestLookOutside_AsksTheOwnerWhoIsThere(t *testing.T) {
 	q := p.Payload.Questions[0]
 	require.Len(t, q.Options, 2)
 	assert.Equal(t, "1. "+memDoubt, q.Options[0].Label)
-	assert.True(t, strings.HasPrefix(q.Options[1].Description, "Private."), "a confided thing is marked, however clearly the rule allows it: %q", q.Options[1].Description)
+	assert.Equal(t, models.AgentPromptOption{Label: "2. " + memDoubt2, Description: "about 50"}, q.Options[1])
+	assert.Equal(t, models.SandboxDoorHeld, h.store.status(memSecret), "a confided thing is no question, however clearly the rule allows it")
 
 	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept, Answers: map[string]models.AgentPromptAnswer{q.ID: {Selected: []string{q.Options[0].Label}}}})
 	assert.Equal(t, []string{memFine, memDoubt}, texts(t, wait(t, ch)))
 	assert.Equal(t, models.SandboxDoorLetIn, h.store.status(memDoubt))
-	assert.Equal(t, models.SandboxDoorKeptOut, h.store.status(memSecret), "what the owner leaves unticked stays out")
+	assert.Equal(t, models.SandboxDoorKeptOut, h.store.status(memDoubt2), "what the owner leaves unticked stays out")
 	stored, err := h.prompts.GetAgentPrompt(context.Background(), h.chatCtx.userID, p.ID)
 	require.NoError(t, err)
 	assert.Empty(t, stored.Payload.Questions, "the card's copy of the memories does not outlive the question")
@@ -346,7 +440,7 @@ func TestLookOutside_WithoutAnAnswerItWaits(t *testing.T) {
 			// It is not judged or asked about again while it waits.
 			h.chatCtx.doorLooks, h.judged = 0, 0
 			assert.Equal(t, []string{memFine}, texts(t, wait(t, h.look(t, inTheApp()))))
-			assert.Equal(t, 4, h.judged, "only the other memory is judged")
+			assert.Equal(t, 5, h.judged, "only the other memory is judged")
 		})
 	}
 
@@ -450,7 +544,7 @@ func TestPreviewSandboxDoor(t *testing.T) {
 		return out
 	}
 	want := map[string]string{
-		memFine: "pass", memDoubt: "ask", memNo: "pass ruled", memSecret: "ask private", memMissing: "unchecked",
+		memFine: "pass", memDoubt: "ask", memNo: "pass ruled", memSecret: "hold private", memMissing: "unchecked",
 		lapsed: "pass private ruled", held: "hold", waits: "ask", "Kept out before. [fine]": "hold private ruled",
 	}
 	assert.Equal(t, want, preview(*h.store.door), "the saved rule: what stands at the door is shown as it stands")
@@ -491,13 +585,13 @@ func TestLookOutside_TheModelKnowsWhoTheOwnerIs(t *testing.T) {
 	}
 	res := wait(t, h.look(t, inTheApp()))
 	assert.Equal(t, []string{memFine}, texts(t, res))
-	assert.Equal(t, slices.Repeat([]string{"The owner: Dominic Farrow (saltdog)"}, 4), asked)
+	assert.Equal(t, slices.Repeat([]string{"The owner: Dominic Farrow (saltdog)"}, 5), asked)
 	assert.NotContains(t, res.out, "Farrow", "the thread is not handed it")
 
 	asked = nil
 	_, err := h.a.PreviewSandboxDoor(context.Background(), h.chatCtx.chat, *h.store.door)
 	require.NoError(t, err)
-	assert.Equal(t, slices.Repeat([]string{"The owner: Dominic Farrow (saltdog)"}, 4), asked, "a preview judges like the door")
+	assert.Equal(t, slices.Repeat([]string{"The owner: Dominic Farrow (saltdog)"}, 5), asked, "a preview judges like the door")
 
 	h = newDoorHarness(t, memFine)
 	h.store.noOwner = errors.New("no database")

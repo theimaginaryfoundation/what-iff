@@ -311,12 +311,8 @@ func sandboxDoorPrompt(items []models.SandboxDoorItem) models.AgentPromptPayload
 		Optional:    true,
 	}
 	for i, it := range items {
-		reason := it.Reason
-		if it.Private {
-			reason = strings.TrimSpace("Private. " + reason)
-		}
 		// Answers name the option by its label, so the number keeps equal memories apart.
-		q.Options = append(q.Options, models.AgentPromptOption{Label: fmt.Sprintf("%d. %s", i+1, it.Content), Description: reason})
+		q.Options = append(q.Options, models.AgentPromptOption{Label: fmt.Sprintf("%d. %s", i+1, it.Content), Description: it.Reason})
 	}
 	return models.AgentPromptPayload{
 		Kind:      models.AgentPromptKindQuestions,
@@ -427,8 +423,8 @@ func doorPolicy(owner string, door models.SandboxDoor, items []models.SandboxDoo
 // is there with the same text is not judged again. The model's name is returned when the thresholds
 // were not measured on it; then nothing passes on its word.
 func (a *Agent) decideAtTheDoor(ctx context.Context, policy softwall.Policy, items []models.SandboxDoorItem, memories []*models.Memory) ([]softwall.Decision, string) {
-	call, untested := a.doorCaller(ctx)
-	judge, at := softwall.Judge{Call: call, Rulings: maxDoorRulings}, itemsByMemory(items)
+	judge, untested := a.doorJudge(ctx)
+	at := itemsByMemory(items)
 	out := make([]softwall.Decision, len(memories))
 	slots := make(chan struct{}, doorParallel)
 	var wg sync.WaitGroup
@@ -451,7 +447,7 @@ func (a *Agent) decideAtTheDoor(ctx context.Context, policy softwall.Policy, ite
 			case d.Verdict == softwall.Pass && stands && it.Status.Withheld():
 				d.Verdict, d.Reason = softwall.Ask, "It was reworded since you last saw it, and you had not let it in."
 			case d.Verdict == softwall.Pass && untested != "":
-				d.Verdict, d.Reason = softwall.Ask, fmt.Sprintf("The rule seems to allow it, but the model that checks (%s) was never tested for this.", untested)
+				d.Verdict, d.Reason = softwall.Ask, fmt.Sprintf("The rule seems to allow it, but the model that checks (%s) has not passed the test for this.", untested)
 			case d.Verdict == softwall.Hold && !d.Grave:
 				// The rule was enough to stop it. The owner can still let it in, and how long that
 				// stands depends on whether it is private, so no answer counts as private.
@@ -476,36 +472,49 @@ func (a *Agent) decideAtTheDoor(ctx context.Context, policy softwall.Policy, ite
 	return out, untested
 }
 
-// doorCaller is the model that judges: the one chosen for simple tasks. All calls of one look go to the
-// same model, whatever is chosen meanwhile. Its name is returned when it is not a measured one.
-func (a *Agent) doorCaller(ctx context.Context) (softwall.Caller, string) {
+// doorJudge judges with the model chosen for simple tasks. The one chosen for memories, which reads all
+// of them already, gives the second opinion if it is a measured one; if not, the owner is asked instead.
+// All of one look goes to the same models, whatever is chosen meanwhile. The first model's name is
+// returned when it is not a measured one.
+func (a *Agent) doorJudge(ctx context.Context) (softwall.Judge, string) {
+	judge := softwall.Judge{Rulings: maxDoorRulings}
 	if a.testHooks.SandboxDoorCall != nil {
-		return a.testHooks.SandboxDoorCall, a.testHooks.SandboxDoorUntested
+		judge.Call, judge.Second = a.testHooks.SandboxDoorCall, a.testHooks.SandboxDoorSecond
+		return judge, a.testHooks.SandboxDoorUntested
 	}
-	fail := func(err error) (softwall.Caller, string) {
-		return func(context.Context, softwall.Request) (string, error) { return "", err }, ""
+	fail := func(err error) (softwall.Judge, string) {
+		judge.Call = func(context.Context, softwall.Request) (string, error) { return "", err }
+		return judge, ""
 	}
 	if a.nonVendorLLM() {
 		return fail(errors.New("no model judges memories under LLM_BACKEND=mock/local"))
 	}
-	target, err := a.utilityTargetFor(ctx, provider.UtilityRoleSimple)
+	first, err := a.utilityTargetFor(ctx, provider.UtilityRoleSimple)
 	if err != nil {
 		return fail(err)
 	}
-	untested := ""
-	if !slices.Contains(softwall.MeasuredModels, target.name) {
-		untested = target.name
+	judge.Call = a.doorCaller(first, provider.UtilityRoleSimple)
+	if !slices.Contains(softwall.MeasuredModels, first.name) {
+		return judge, first.name
 	}
+	if second, err := a.utilityTargetFor(ctx, provider.UtilityRoleMemory); err == nil && slices.Contains(softwall.MeasuredSeconds, second.name) {
+		judge.Second = a.doorCaller(second, provider.UtilityRoleMemory)
+	}
+	return judge, ""
+}
+
+func (a *Agent) doorCaller(target utilityTarget, role provider.UtilityRole) softwall.Caller {
+	target.reasoningEffort = "" // the models were measured at their own default
 	return func(ctx context.Context, req softwall.Request) (string, error) {
 		reply, err := a.callUtilityTarget(ctx, target, provider.UtilityRequest{
-			Role:         provider.UtilityRoleSimple,
+			Role:         role,
 			CallPath:     telemetry.CallPathSandboxDoor,
 			Instructions: req.Instructions,
 			Input:        req.Input,
 			Schema:       &provider.UtilitySchema{Name: "wall_check", Description: "The answer.", Schema: req.Schema},
 		})
 		return reply.Text, err
-	}, untested
+	}
 }
 
 // doorEmbedding embeds the query; nil when this backend has no embeddings (mock and local turns,

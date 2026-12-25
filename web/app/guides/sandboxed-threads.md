@@ -88,10 +88,10 @@ Sometimes a sealed room is a little too sealed. Your personality runs your game 
 From then on, when the conversation needs something you probably told your personality elsewhere, it can look for it. Each memory it finds is checked against your rule first:
 
 - **Your rule allows it:** it comes in. Your personality can use it in front of everyone in the thread.
-- **Your rule doesn't allow it:** it stays out, and nobody in the thread is told. You'll find it under **Stopped by your rule**, where you can still let it in. Private ones are marked.
-- **Your rule doesn't settle it, or it allows something that looks private:** you decide. If you're the one talking in WhatIff, a card asks **Let these memories in?** Tick the ones that may come in; the rest stay out. If someone else is talking, for example on Discord, they aren't told. The memory waits for you in the thread's **Memories** panel, under **Waiting for you**.
+- **Your rule doesn't allow it, or it looks private:** it stays out, and nobody in the thread is told. You'll find it under **Stopped by the check**, where you can still let it in. Private ones are marked.
+- **WhatIff can't tell:** you decide. If you're the one talking in WhatIff, a card asks **Let these memories in?** Tick the ones that may come in; the rest stay out. If someone else is talking, for example on Discord, they aren't told. The memory waits for you in the thread's **Memories** panel, under **Waiting for you**.
 
-When WhatIff recognizes something as private, such as your health, your money or somebody's secret, it never comes in just because your rule seems to allow it. You're always asked first. It can miss one, though, so read on before you open the door.
+When WhatIff recognizes something as private, such as your health, your money or somebody's secret, it stays out even if your rule seems to allow it. It can miss one, though, so read on before you open the door.
 
 Your answers stick to that exact memory. The model also sees them when it checks others, but don't count on it learning from them. If a memory you kept out is reworded later, it still doesn't come in unless you say so. If it's one you let in, the new wording is checked against your rule like any other. To change your mind, open the same window and select **Take back** under **Your answers**. To shut the door again, untick **Let memories in by this rule** and save.
 

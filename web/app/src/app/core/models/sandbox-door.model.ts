@@ -6,7 +6,7 @@ export interface SandboxDoorSettings {
   open: boolean;
 }
 
-/** waiting: the owner has to decide. let_in, kept_out: they did. held: the rule stopped it. */
+/** waiting: the owner has to decide. let_in, kept_out: they did. held: the check stopped it. */
 export type SandboxDoorItemStatus = 'waiting' | 'let_in' | 'kept_out' | 'held';
 
 /** A memory that did not simply come in. */

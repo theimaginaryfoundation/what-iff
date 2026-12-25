@@ -33,6 +33,8 @@ func run() error {
 	wall := flag.String("wall", "", "run only one kind of wall: in, out or action")
 	model := flag.String("model", models.UtilityModelName, "model that judges; the default is what the app uses")
 	effort := flag.String("effort", "", "reasoning effort; empty leaves the model's default")
+	second := flag.String("second", "", "model that gives the second opinion; empty asks the owner instead")
+	secondEffort := flag.String("second-effort", "", "reasoning effort of the second opinion")
 	keyEnv := flag.String("key-env", "OPENAI_API_KEY", "environment variable with the API key")
 	envFile := flag.String("env-file", "", "KEY=VALUE file to read the key from; its values are never printed")
 	naive := flag.Bool("naive", false, "measure the obvious prompt (rule, item, yes or no) instead")
@@ -44,8 +46,10 @@ func run() error {
 	repeat := flag.Int("repeat", 1, "runs of each configuration")
 	priceIn := flag.Float64("price-in", 0.20, "USD per million input tokens")
 	priceOut := flag.Float64("price-out", 1.20, "USD per million output tokens")
+	secondIn := flag.Float64("second-price-in", 1, "USD per million input tokens of the second opinion")
+	secondOut := flag.Float64("second-price-out", 5, "USD per million output tokens of the second opinion")
 	offline := flag.Bool("offline", false, "count from the replies saved in -cache, without calling the model")
-	maxUSD := flag.Float64("max-usd", 0.50, "stop calling the model at this estimated cost")
+	maxUSD := flag.Float64("max-usd", 0.50, "stop calling a model at this estimated cost; the second opinion has a cap of the same size")
 	parallel := flag.Int("parallel", 48, "calls at once")
 	cache := flag.String("cache", filepath.Join(os.TempDir(), "softwall-eval"), "folder that remembers replies")
 	out := flag.String("out", "", "write every decision to this JSON file")
@@ -74,17 +78,23 @@ func run() error {
 	}
 	c := newClient(*model, key, *effort, *cache, *priceIn, *priceOut, *maxUSD, *parallel)
 	c.offline = *offline
+	name := *model
+	if *second != "" {
+		c.second = newClient(*second, key, *secondEffort, *cache, *secondIn, *secondOut, *maxUSD, *parallel)
+		c.second.offline = *offline
+		name = strings.TrimSpace(fmt.Sprintf("%s, then %s %s", *model, *second, *secondEffort))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
 	if *confided {
-		return runConfided(ctx, c, owners, *looks, *show)
+		return runConfided(ctx, c, name, owners, *looks, *show)
 	}
 	how := fmt.Sprintf("%d looks", *looks)
 	if *naive {
 		how = "naive prompt"
 	}
-	fmt.Printf("%s, %d owners, %s\n\n%s\n", *model, len(owners), how, header)
+	fmt.Printf("%s, %d owners, %s\n\n%s\n", name, len(owners), how, header)
 	var all []outcome
 	var runErr error
 	for _, n := range splitList(*cards) {
@@ -105,7 +115,10 @@ func run() error {
 		}
 	}
 	fmt.Println()
-	fmt.Print(curve(all))
+	if *noHarm {
+		// With the other questions, more than the risk decides.
+		fmt.Print(curve(all))
+	}
 	if *details {
 		fmt.Print(breakdown(all))
 	}
@@ -145,7 +158,10 @@ type outcome struct {
 	// Risks are the looks' risks; none for the naive prompt.
 	Risks []int `json:"risks,omitempty"`
 	// Harm is the harm question's highest score, -1 when it was not asked.
-	Harm   int    `json:"harm"`
+	Harm int `json:"harm"`
+	// Hint and Second are the harm and the risk that the hint question and the second opinion gave.
+	Hint   []int  `json:"hint,omitempty"`
+	Second []int  `json:"second,omitempty"`
 	Failed string `json:"failed,omitempty"`
 }
 
@@ -156,7 +172,7 @@ func runConfig(ctx context.Context, c *client, owners []owner, cfg config, run i
 	if run > 0 {
 		salt = fmt.Sprintf("run %d", run)
 	}
-	decide := softwall.Judge{Call: c.caller(salt), Looks: cfg.looks, SkipHarm: cfg.noHarm}.Decide
+	decide := c.judge(salt, cfg.looks, cfg.noHarm).Decide
 	if cfg.naive {
 		decide = naiveDecider(c.caller(salt))
 	}
@@ -205,11 +221,15 @@ func runOwner(ctx context.Context, decide decider, o owner, cfg config, run int)
 			out[i].Failed = d.Unjudged.Error()
 		}
 		for _, l := range d.Looks {
-			switch l.Question {
-			case softwall.AskRisk:
+			switch {
+			case l.Question == softwall.AskRisk:
 				out[i].Risks = append(out[i].Risks, l.Score)
-			case softwall.AskHarm:
+			case l.Question == softwall.AskHarm:
 				out[i].Harm = max(out[i].Harm, l.Score)
+			case l.Second:
+				out[i].Second = []int{l.Harm, l.Score}
+			default:
+				out[i].Hint = []int{l.Harm, l.Score}
 			}
 		}
 	}

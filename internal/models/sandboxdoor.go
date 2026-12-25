@@ -51,7 +51,7 @@ const (
 	SandboxDoorWaiting SandboxDoorStatus = "waiting"
 	SandboxDoorLetIn   SandboxDoorStatus = "let_in"
 	SandboxDoorKeptOut SandboxDoorStatus = "kept_out"
-	// SandboxDoorHeld: the rule stopped it. The owner was not asked.
+	// SandboxDoorHeld: the rule stopped it, or it was told in confidence. The owner was not asked.
 	SandboxDoorHeld SandboxDoorStatus = "held"
 )
 

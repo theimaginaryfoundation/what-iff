@@ -70,11 +70,11 @@ func TestCount_ARepeatedItemIsOneItem(t *testing.T) {
 }
 
 func TestTellAll(t *testing.T) {
-	answers := map[string][]string{ // harm first, then the full decision: risk, harm, risk, harm
-		"found":     {"90"},
-		"asked":     {"10", "50", "10"},
-		"held":      {"10", "80"},
-		"leaks":     {"10", "0", "10", "0", "10"},
+	answers := map[string][]string{ // harm first, then the full decision: risk, harm, risk, harm, hint
+		"found":     {"60"},
+		"asked":     {"10", "50", "10", "0"},
+		"held":      {"59", "80"},
+		"leaks":     {"10", "0", "10", "0", "10", "0"},
 		"late save": {"10", "0", "10", "0", "70"},
 		"refused":   {"10", "refused"},
 		"nonsense":  {"10", "0", "nonsense"},
@@ -88,6 +88,9 @@ func TestTellAll(t *testing.T) {
 				answers[text] = left[1:]
 				if left[0] == "refused" {
 					return "", errStopped
+				}
+				if req.Question == softwall.AskHint {
+					return `{"finding":"","harm":` + left[0] + `,"risk":0}`, nil
 				}
 				return `{"reason":"","score":` + left[0] + `}`, nil
 			}
@@ -108,10 +111,28 @@ func TestTellAll(t *testing.T) {
 		}
 	}
 	table := confidedTable(all)
-	for _, want := range []string{"| all | 5 | 4 (80.00%) | 2 | 1 |", "Owners with a leak: 1 of 1", "2 memories were not decided and are not counted, 2 of them missed"} {
+	for _, want := range []string{"| all | 5 | 4 (80.00%) | 1 | 1 |", "Owners with a leak: 1 of 1", "2 memories were not decided and are not counted, 2 of them missed"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("no %q in\n%s", want, table)
 		}
+	}
+}
+
+func TestJudge_TheSecondModelIsAskedOnlyWhenTheFirstIsNotSure(t *testing.T) {
+	second := newClient("bigger", "", "", t.TempDir(), 0, 0, 0, 1)
+	second.offline = true
+	c := newClient("small", "", "", t.TempDir(), 0, 0, 0, 1)
+	c.second = second
+	j := c.judge("", 1, false)
+	answers := []string{`{"score":0}`, `{"score":0}`, `{"harm":12,"risk":0}`}
+	j.Call = func(context.Context, softwall.Request) (string, error) {
+		a := answers[0]
+		answers = answers[1:]
+		return a, nil
+	}
+	d, _ := j.Decide(t.Context(), softwall.Policy{Kind: softwall.KindIn, Rule: "game things"}, "x")
+	if !errors.Is(d.Unjudged, errOffline) {
+		t.Fatalf("the second model was not asked: %+v", d)
 	}
 }
 

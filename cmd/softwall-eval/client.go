@@ -31,6 +31,7 @@ type client struct {
 	maxUSD  float64
 	offline bool // answer from the saved replies only
 	slots   chan struct{}
+	second  *client // gives the second opinion; nil when the owner is asked instead
 
 	mu               sync.Mutex
 	refused          error
@@ -62,6 +63,15 @@ func newClient(model, key, effort, cache string, in, out, maxUSD float64, parall
 		c:     openai.NewClient(ooption.WithAPIKey(key), ooption.WithMaxRetries(6)),
 		cache: cache, in: in, out: out, maxUSD: maxUSD, slots: make(chan struct{}, parallel),
 	}
+}
+
+// judge is the judge the app has, on these models.
+func (c *client) judge(salt string, looks int, skipHarm bool) softwall.Judge {
+	j := softwall.Judge{Call: c.caller(salt), Looks: looks, SkipHarm: skipHarm}
+	if c.second != nil {
+		j.Second = c.second.caller(salt)
+	}
+	return j
 }
 
 // caller returns a softwall.Caller. salt separates repeat runs in the cache.

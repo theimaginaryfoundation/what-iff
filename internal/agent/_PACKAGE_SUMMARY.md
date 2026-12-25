@@ -516,9 +516,10 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Auto mood selection does not run in a sandboxed chat (`autoMoodSelectionSkipped`); its `change_mode` picks only its own personality's modes, refuses `model_override`, and mood rituals are not loaded.
   In every chat, dispatch refuses a tool the model was not offered that turn (`setOfferedTools`, recorded on every generation path including the sub-agent loops).
 - **The sandbox's door (ADR 0x067, `sandbox_door.go`):** `look_outside` is offered only in a sandboxed chat whose owner opened a door (`disableLookOutsideWithoutDoor`).
-  It searches the account's memories, judges up to 8 of them with `internal/softwall` on the utility model, and returns the ones that pass; at most 3 looks per turn.
-  What the rule does not settle is saved as waiting, and `askAtTheDoor` asks the owner on a card only in a turn they started in the app; the card's text is emptied afterwards (`emptyPrompt`).
-  What the rule holds is remembered as held, so asking again is no second try, and what the model could not judge is stored nowhere.
+  It searches the account's memories, judges up to 8 of them with `internal/softwall`, and returns the ones that pass; at most 3 looks per turn.
+  `doorJudge` picks the models: the one for simple tasks judges, and the one for memories gives the second opinion if it is in `softwall.MeasuredSeconds`; without a second opinion the owner is asked instead.
+  What neither model settles is saved as waiting, and `askAtTheDoor` asks the owner on a card only in a turn they started in the app; the card's text is emptied afterwards (`emptyPrompt`).
+  What the check stops is remembered as held, so asking again is no second try, and what the model could not judge is stored nowhere.
   The judge is told what the account calls its owner (`doorOwner`), which the thread is not handed; when that cannot be read, nothing is judged.
   `decideAtTheDoor` asks instead of passing when the memory was withheld under another wording or the model is not in `softwall.MeasuredModels`.
   `stillIn` reads the door, the answers and the memories again right before anything is returned.

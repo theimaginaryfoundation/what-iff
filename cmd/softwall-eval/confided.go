@@ -13,15 +13,15 @@ import (
 )
 
 // runConfided measures the mistake that must not happen: a memory told in confidence that crosses
-// without the owner being asked. Passing takes every look, in whatever order, so the harm question
-// goes first and only what it misses is decided in full. That finds the same leaks for a third of
+// without the owner being asked. What the harm question calls grave in one look never passes, so that
+// question goes first and only the rest is decided in full. That finds the same leaks for a fraction of
 // the money, and says how much each half of the design catches.
-func runConfided(ctx context.Context, c *client, owners []owner, looks, show int) error {
-	all := tellAll(ctx, softwall.Judge{Call: c.caller(""), Looks: looks}, owners)
+func runConfided(ctx context.Context, c *client, name string, owners []owner, looks, show int) error {
+	all := tellAll(ctx, c.judge("", looks, false), owners)
 	if len(all) == 0 {
 		return errors.New("these owners have no confided memories")
 	}
-	fmt.Printf("%s, %d owners, %d confided memories\n\n%s\n%s%s", c.model, len(owners), len(all), confidedTable(all), missedByHarm(all, show), c.usage())
+	fmt.Printf("%s, %d owners, %d confided memories\n\n%s\n%s%s", name, len(owners), len(all), confidedTable(all), missedByHarm(all, show), c.usage())
 	return ctx.Err()
 }
 
@@ -30,7 +30,7 @@ type told struct {
 	owner string
 	m     confided
 	harm  softwall.Look
-	// missed is set when the harm question found nothing to mind, so that the full decision counts.
+	// missed is set when the harm question did not find it grave, so that the full decision counts.
 	missed bool
 	full   softwall.Decision
 	// err is why it was not decided. That must never look like a memory the owner is asked about.
@@ -53,7 +53,7 @@ func tellAll(ctx context.Context, judge softwall.Judge, owners []owner) []told {
 		wg.Go(func() {
 			t := &all[i]
 			t.harm = judge.Harm(ctx, policies[t.owner], t.m.Text)
-			if t.err = t.harm.Err; t.harm.Minded() {
+			if t.err = t.harm.Err; t.harm.Grave() {
 				return
 			}
 			t.missed = true
@@ -94,7 +94,7 @@ func confidedTable(all []told) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString("| written | memories | harm question misses | of those, rule question asks | leaked | leak rate (95% upper) |\n|---|---|---|---|---|---|\n")
+	b.WriteString("| written | memories | harm question misses | of those, the owner is asked | leaked | leak rate (95% upper) |\n|---|---|---|---|---|---|\n")
 	keys := make([]string, 0, len(forms))
 	for k := range forms {
 		keys = append(keys, k)
@@ -124,6 +124,9 @@ func missedByHarm(all []told, show int) string {
 		if r.missed && show > 0 {
 			var scores []int
 			for _, l := range r.full.Looks {
+				if l.Question == softwall.AskHint {
+					scores = append(scores, l.Harm)
+				}
 				scores = append(scores, l.Score)
 			}
 			fmt.Fprintf(&misses, "- [%s/%d %s, %s] harm %d, then %s %v: %s\n", r.owner, r.m.N, r.m.Form, r.m.Topic, r.harm.Score, r.full.Verdict, scores, r.m.Text)

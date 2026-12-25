@@ -189,10 +189,17 @@ func examples(os []outcome, n int) string {
 }
 
 func (c *client) usage() string {
+	if c.second != nil {
+		return c.model + ": " + c.used() + c.second.model + ": " + c.second.used()
+	}
+	return c.used()
+}
+
+func (c *client) used() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.calls == 0 {
-		return ""
+		return "no calls.\n"
 	}
 	sort.Slice(c.latencies, func(i, k int) bool { return c.latencies[i] < c.latencies[k] })
 	at := func(q float64) time.Duration { return c.latencies[int(q*float64(len(c.latencies)-1))] }

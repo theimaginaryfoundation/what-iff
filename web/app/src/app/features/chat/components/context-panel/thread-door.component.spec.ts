@@ -362,9 +362,9 @@ describe('ThreadDoorComponent', () => {
     await answer('Let in: two', 'i2', 'let_in');
     expect(document.activeElement?.id).toBe('thread-door-rule');
 
-    expect(dialog()!.textContent).toContain('Stopped by your rule (1)');
+    expect(dialog()!.textContent).toContain('Stopped by the check (1)');
     await answer('Let in: three', 'i3', 'let_in');
-    expect(dialog()!.textContent).not.toContain('Stopped by your rule');
+    expect(dialog()!.textContent).not.toContain('Stopped by the check');
     expect(dialog()!.textContent).toContain('Your answers (3)');
   });
 

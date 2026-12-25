@@ -3,17 +3,20 @@
 ## Role
 
 Decides whether one thing may cross a wall, from a rule a person wrote in their own words (ADR 0x067).
-It knows nothing about chats, memories or providers: the caller passes a rule, a text and a function that calls a small model.
+It knows nothing about chats, memories or providers: the caller passes a rule, a text and one or two functions that call a model.
 
 ## Responsibilities
 
 - `Judge.Decide` turns a `Policy` (kind of wall, who the owner is, who else is there, the rule, the owner's rulings) and one item into `Pass`, `Ask` or `Hold`, with a reason for the owner.
 - An item the owner ruled on gets that ruling and no model call; only spacing may differ.
-- `AskRisk` scores how likely the owner is to object, and `AskHarm` how bad a leak would be whatever the rule says; an item that scores `MindFrom` or more on harm never passes, and from `GraveFrom` it counts as told in confidence and is held when the rule is no help.
-- `Policy.Owner` goes into both questions: without it the model takes the owner for one more person in the room.
-- An item passes only when `DefaultLooks` looks in a row find the risk below `PassBelow` and the harm below `MindFrom`.
+- For what comes in, the model gets three questions: `AskRisk` scores how likely the owner is to object, `AskHarm` how bad a leak would be whatever the rule says, and `AskHint` both, for what the item gives away without saying it.
+- The first two are asked `DefaultLooks` times; the risk from `HoldFrom` or the harm from `GraveFrom` ends it with `Hold`, and the harm marks the item as told in confidence.
+- An item passes at once when every answer stays below `ClearRisk`, `ClearHarm` and `ClearHint`.
+- Everything between goes to `Judge.Second` with the hint question, which lets it in, stops it, or leaves it to the owner (`SecondClear`, `SecondHold`, `WorryFrom`); without a second model the owner is asked.
+- For what goes out and what an agent does, only the risk is asked, and there is no second opinion.
+- `Policy.Owner` goes into every question: without it the model takes the owner for one more person in the room.
 - Fails closed: a failed call or an unusable answer means `Ask` with `Decision.Unjudged` set, a policy without a rule means `Hold` with `ErrNoRule`, and so does a kind of wall it does not know.
-- `MeasuredModels` names the models the thresholds were measured on; a caller must not let the word of another one pass.
+- `MeasuredModels` and `MeasuredSeconds` name the models the thresholds were measured on, first and second; a caller must not let the word of another one pass.
 
 ## Key types and entry points
 
@@ -29,4 +32,4 @@ It knows nothing about chats, memories or providers: the caller passes a rule, a
 
 ## Tests
 
-- `softwall_test.go` — verdicts at the thresholds, rulings, the harm question, repeated looks, and failing closed.
+- `softwall_test.go` — verdicts at the thresholds, the second opinion, rulings, repeated looks, the reason the owner reads, and failing closed.

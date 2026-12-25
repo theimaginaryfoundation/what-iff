@@ -22,6 +22,7 @@ const (
 	// model can do them: chat naming, expression and mood selection, schedule
 	// parsing and memory queries. The sandbox door (ADR 0x067) is not low-risk: it
 	// takes the word of softwall.MeasuredModels only, and asks the owner otherwise.
+	// Its second opinion comes from UtilityRoleMemory.
 	UtilityRoleSimple UtilityRole = "simple"
 	// UtilityRolePersonality covers generating a personality.
 	UtilityRolePersonality UtilityRole = "personality"
