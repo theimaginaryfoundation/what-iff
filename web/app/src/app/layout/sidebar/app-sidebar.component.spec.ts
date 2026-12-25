@@ -235,9 +235,11 @@ describe('AppSidebarComponent', () => {
           ? 'help'
           : el.className.includes('collapse-toggle')
             ? 'collapse'
-            : el.className,
+            : el.className.includes('learn')
+              ? 'learn'
+              : el.className,
     );
-    expect(order).toEqual(['help', 'outlet', 'collapse']);
+    expect(order).toEqual(['learn', 'help', 'outlet', 'collapse']);
     const outlet = actions.querySelector('app-nav-actions-outlet') as HTMLElement;
     if (outlet.childElementCount === 0) {
       expect(getComputedStyle(outlet).display).toBe('none');

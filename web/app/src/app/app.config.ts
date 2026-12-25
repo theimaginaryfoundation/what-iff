@@ -17,6 +17,7 @@ import { planUpsellProviders } from './extensions/plan-upsell.providers';
 import { accessGateProviders } from './extensions/access-gate.providers';
 import { integrationTabProviders } from './extensions/integration-tabs.providers';
 import { threadAutomationProviders } from './extensions/thread-automations.providers';
+import { sampleSpaceInterceptors, sampleSpaceProviders } from './features/learning/sample-space/sample-interceptor';
 import { RemoteSyncWakeService } from './features/remote-sync/remote-sync-wake.service';
 import { MermaidDiagramOpener } from './features/diagrams/mermaid-to-drawio';
 
@@ -28,7 +29,13 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes, withPreloading(PreloadAllModules)),
     provideHttpClient(
       withXhr(),
-      withInterceptors([authInterceptor, accountLockInterceptor, ...extraHttpInterceptors, ...(isDevMode() ? [previewInterceptor] : [])]),
+      withInterceptors([
+        ...sampleSpaceInterceptors,
+        authInterceptor,
+        accountLockInterceptor,
+        ...extraHttpInterceptors,
+        ...(isDevMode() ? [previewInterceptor] : []),
+      ]),
     ),
     provideMarkdown({
       sanitize: { provide: SANITIZE, useValue: SecurityContext.HTML },
@@ -39,6 +46,7 @@ export const appConfig: ApplicationConfig = {
     }),
     ...(isDevMode() ? previewProviders : []),
     ...externalAuthProviders,
+    ...sampleSpaceProviders,
     ...chatSendGateProviders,
     ...planUpsellProviders,
     ...accessGateProviders,

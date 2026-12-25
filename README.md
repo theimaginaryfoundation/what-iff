@@ -189,6 +189,7 @@ what-iff/
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — overview of the code's layers and patterns; [docs/ARCHITECTURE_SUMMARY.md](docs/ARCHITECTURE_SUMMARY.md) is the detailed, current reference
 - **[openapi.yaml](openapi.yaml)** — full REST API specification
+- **Learning center** — short tours of the app over made-up data, behind the graduation cap in the sidebar; it needs no API key
 - **[User guides](web/app/guides/)** — how to use each part of the app; the same guides open in the app from its help button
 - **[Remote sync ("mullet mode")](web/app/guides/remote-sync.md)** — keep a copy of your whatiff.chat threads on your own server and continue them there
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — how to contribute

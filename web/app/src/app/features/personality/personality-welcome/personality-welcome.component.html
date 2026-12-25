@@ -67,8 +67,13 @@
     }
   </div>
 
-  <a class="welcome__guide" [href]="gettingStartedHref" target="_blank" rel="noopener noreferrer">
-    New here? Read the getting started guide
-    <span class="sr-only">(opens in a new tab)</span>
-  </a>
+  <div class="welcome__more">
+    @if (!adding()) {
+      <app-tour-link label="New here? See it in action first: a two-minute tour" />
+    }
+    <a class="welcome__guide" [href]="gettingStartedHref" target="_blank" rel="noopener noreferrer">
+      Read the getting started guide
+      <span class="sr-only">(opens in a new tab)</span>
+    </a>
+  </div>
 </section>

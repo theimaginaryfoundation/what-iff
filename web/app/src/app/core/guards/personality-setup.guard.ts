@@ -20,6 +20,8 @@ const EXEMPT_PATH_PREFIXES = [
   // Tools holds remote sync, the other way to bring history in: a fresh
   // self-hosted account may want its whatiff.chat threads before making anything.
   '/integrations',
+  // The learning center shows what the app is, so it must open before there is anything in it.
+  '/learn',
 ];
 
 function isExemptPath(url: string | undefined | null): boolean {
