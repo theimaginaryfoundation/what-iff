@@ -12,6 +12,11 @@ HTTP **middleware** for the API: authentication, role and webhook-scope checks, 
   A new account outside the deployment's sign-up policy (`internal/signup`, `SIGNUP_ALLOWED_DOMAINS`) gets 403.
 - **Account lock (`auth.go`):** an account scheduled for deletion (`users.deletion_scheduled_for`, `internal/accountdeletion`) gets `403 account_pending_deletion` on every authenticated route except `AccountLockExempt` ones: `/api/account/deletion/...`, `GET /api/user/profile`, `POST /api/user/refresh`, and the account export (`POST /api/account/export`, `GET /api/account/export/{id}`), so the owner can still take their data out.
   The check reads the user row the middleware already loads, so it costs no query; webhook-token auth refuses a locked account's tokens the same way.
+- **Accounts a build refuses (`refuseAccount`):** `Datastore.CheckAccountAccess` is asked on every authenticated request and every webhook token, before the deletion lock.
+  A refusal is 403 with the build's code and message; a check that failed is 503.
+  No route is exempt, the account deletion and export routes included: the exemptions above belong to the deletion lock.
+  A scheduled deletion still runs, and a build can schedule one for the account (`plugins.Deps.AccountDeletion`).
+  Signing in and refreshing a token are public routes and still work, but the token opens nothing.
 - **Webhook auth (`webhook_auth.go`):** `WebhookAuthMiddleware` authenticates static `wht_` bearer tokens and puts the owner, role, timezone, token id and the token's scopes (`WebhookScopesKey`) on the context.
   `RequireWebhookScope` then gates each webhook route on one scope and fails closed if no scopes are present.
 - **Roles (`auth.go`):** `RequireRole` refuses a request whose user has none of the allowed roles.
@@ -43,6 +48,7 @@ HTTP **middleware** for the API: authentication, role and webhook-scope checks, 
 
 - `auth_timezone_test.go` — timezone propagation behavior.
 - `account_lock_test.go` — the pending-deletion lock and its exempt routes.
+- `account_access_test.go` — a build's refusal and failed check for bearer, external, optional and webhook sign-in, on exempt routes too, over in-memory SQLite.
 - `context_with_user_test.go` — building a user's context outside a request.
 - `webhook_auth_test.go`, `webhook_scope_test.go` — webhook token authentication, scopes in the context, and scope enforcement including the fail-closed cases.
 

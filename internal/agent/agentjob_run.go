@@ -137,7 +137,7 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			telemetry.CallPathAgentJob,
 			opts,
 		)
-		if RefusedByPlan(runErr) {
+		if RefusedByPlan(runErr) || stoppedForAccount(runErr) {
 			discardRun()
 		}
 		// As on the chat path, a cancelled run context means the job was cancelled even when the
@@ -164,7 +164,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 				)
 				return
 			}
-			_, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, providerkeys.FailureText(runErr))
+			failText := providerkeys.FailureText(runErr)
+			if errors.Is(runErr, datastore.ErrAccountCheckFailed) {
+				failText = datastore.ErrAccountCheckFailed.Error() // the cause is only logged
+			}
+			_, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, failText)
 			if failErr == nil {
 				a.recordJobFailureCode(runCtx, userID, jobID, runErr)
 			}

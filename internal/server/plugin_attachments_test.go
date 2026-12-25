@@ -20,11 +20,16 @@ import (
 
 type fakeAttachmentDatastore struct {
 	mu        sync.Mutex
+	accessErr error
 	chatErr   error
 	createErr error
 	created   []models.FileAttachment
 	deleted   []uuid.UUID
 	s3Keys    map[uuid.UUID]string
+}
+
+func (f *fakeAttachmentDatastore) CheckAccountAccess(context.Context, uuid.UUID) error {
+	return f.accessErr
 }
 
 func (f *fakeAttachmentDatastore) GetChat(_ context.Context, _, _ uuid.UUID) (*models.Chat, error) {
@@ -111,6 +116,17 @@ func TestAgentAttachmentIngesterAcceptsAFileExactlyAtTheUploadLimit(t *testing.T
 	_, err := agentAttachmentIngester{}.IngestAttachment(context.Background(), up)
 
 	assert.ErrorIs(t, err, errAttachmentNotConfigured)
+}
+
+func TestAgentAttachmentIngesterStoresNothingForARefusedAccount(t *testing.T) {
+	refused := &datastore.AccountRefusedError{Code: "account_paused", Message: "This account is paused."}
+	ds, files := &fakeAttachmentDatastore{accessErr: refused}, &fakeAttachmentFiles{}
+
+	_, err := newTestIngester(ds, files).IngestAttachment(context.Background(), validUpload())
+
+	assert.ErrorIs(t, err, refused)
+	assert.Empty(t, ds.created)
+	assert.Empty(t, files.uploaded)
 }
 
 func TestAgentAttachmentIngesterMapsAMissingChatToThePluginSentinel(t *testing.T) {

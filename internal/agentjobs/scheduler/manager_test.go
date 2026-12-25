@@ -147,6 +147,8 @@ func (f *fakeDatastoreProvider) GetUserByID(ctx context.Context, userID uuid.UUI
 	return nil, nil
 }
 
+func (f *fakeDatastoreProvider) CheckAccountAccess(context.Context, uuid.UUID) error { return nil }
+
 func (f *fakeDatastoreProvider) CreateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error) {
 	return nil, nil
 }

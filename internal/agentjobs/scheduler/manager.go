@@ -92,6 +92,7 @@ type executionStore interface {
 	ReleaseAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID) error
 	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
+	CheckAccountAccess(ctx context.Context, userID uuid.UUID) error
 	CreateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error)
 }
 

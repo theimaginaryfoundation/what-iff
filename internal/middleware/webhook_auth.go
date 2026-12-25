@@ -54,6 +54,9 @@ func WebhookAuthMiddleware(store webhookTokenAuthenticator, logger *zap.Logger) 
 						"This token's account is scheduled for deletion", nil)
 					return
 				}
+				if handlerutils.RespondIfAccountRefused(w, logger, err) {
+					return
+				}
 				logger.Error("failed to authenticate webhook token", zap.Error(err))
 				handlerutils.RespondWithError(w, logger, http.StatusInternalServerError, handlerutils.CodeNotSet,
 					"Authentication failed. Please try again", nil)

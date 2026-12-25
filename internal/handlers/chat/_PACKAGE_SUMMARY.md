@@ -84,6 +84,7 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
 
 - `update_patch_test.go`, `mark_read_test.go`, `export_test.go` — HTTP behavior (including list `archived` query parsing and PATCH `archived`).
 - `chat_retry_test.go` covers `GetActiveChatJob`: a user turn with its message, a scheduled run with no message and its `job_run`, a chat-keyed run with no `job_run`, 204, 400 and 500.
+- `account_refused_test.go` — send, retry and welcome answering 403 or 503 (`handlerutils.RespondIfAccountRefused`) for an account the build refuses or could not check.
 - `welcome_message_test.go` covers onboarding welcome endpoint eligibility and job enqueue behavior.
 - `background_notices_test.go` — listing a chat's notices, nothing for another account's chat, dismissing (404 for another account's), and bad IDs and no account refused.
 - `import_metrics_test.go` checks the chat import job outcome (including a timed-out run), stage timings, payload size and item counts.

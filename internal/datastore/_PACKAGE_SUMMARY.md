@@ -14,6 +14,8 @@ A write that links a row to an id from a request checks first that the id is the
     `ClaimDueAccountDeletion` claims a due row with a conditional update, so of several instances exactly one purges an account.
     `ExecPurgeBatch` runs one batched DELETE the purge builds in the database's dialect, and `RefuseIfAccountPendingDeletion` is the lock check background paths use.
     Times are stored in UTC so the due and claim comparisons also hold on SQLite.
+  - `accountaccess.go`: `checkAccountAccess`, unset here, lets a build refuse an existing account.
+    `CheckAccountAccess` runs it wherever the deletion lock is checked, and returns an `*AccountRefusedError` (code and message for the owner), or `ErrAccountCheckFailed` when the hook could not find out; callers act on neither kind of account.
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
   - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.

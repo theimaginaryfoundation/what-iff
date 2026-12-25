@@ -93,7 +93,7 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 						}
 						return
 					}
-					if refuseLockedAccount(w, r, u, logger) {
+					if refuseAccount(w, r, store, u.ID, logger) || refuseLockedAccount(w, r, u, logger) {
 						return
 					}
 					next.ServeHTTP(w, r.WithContext(applyUserToContext(r.Context(), u)))
@@ -134,7 +134,7 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 					"Your session is no longer valid. Please sign in again", nil)
 				return
 			}
-			if refuseLockedAccount(w, r, u, logger) {
+			if refuseAccount(w, r, store, u.ID, logger) || refuseLockedAccount(w, r, u, logger) {
 				return
 			}
 
@@ -154,7 +154,7 @@ const AccountExportRoutePrefix = "/account/export"
 // AccountLockExempt reports whether a request is one an account scheduled for deletion may still
 // make: the deletion status and restore routes, reading its own profile (which is how the client
 // learns it is locked when it starts), and exporting its data, so an owner can still take their
-// data out before it is deleted.
+// data out before it is deleted. It says nothing about an account the build refuses (refuseAccount).
 func AccountLockExempt(r *http.Request) bool {
 	p := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
@@ -182,6 +182,15 @@ func refuseLockedAccount(w http.ResponseWriter, r *http.Request, u *ent.User, lo
 		"This account is scheduled for deletion. Restore it to use it again",
 		map[string]string{"scheduled_for": u.DeletionScheduledFor.UTC().Format(time.RFC3339)}, nil)
 	return true
+}
+
+// refuseAccount answers for an account the build does not allow (datastore.CheckAccountAccess): 403,
+// or 503 when it could not be checked. It reports whether it answered. No route is exempt, the
+// deletion and export routes included: a hook knows the account, not the route, and one rule leaves
+// no gaps. A deletion already scheduled still runs, and a build can schedule one itself
+// (plugins.Deps.AccountDeletion).
+func refuseAccount(w http.ResponseWriter, r *http.Request, store *datastore.Datastore, userID uuid.UUID, logger *zap.Logger) bool {
+	return handlerutils.RespondIfAccountRefused(w, logger, store.CheckAccountAccess(r.Context(), userID))
 }
 
 // primaryRoleName returns the user's effective role, preferring admin/super_admin
