@@ -36,12 +36,14 @@ Input is checked as early as each path allows, so a blocked message costs nothin
 | Retry (`RetryUserChatMessage`) | before the run is created | no run |
 | Regenerate (`RegenerateTurn`) | before any reply is taken back | the turn stays as it was |
 | A run nothing checked first (`HandleUserMessageSync`, any later path) | as the run starts | the run fails |
+| A run whose prompt is not stored as a message (`handleEphemeralPrompt`: a scheduled run, Run now, a webhook's `background` message, the welcome message) | when its turn in the thread comes, before the memory recall and the credit check | the run fails |
 
 The paths that check before starting mark the message (`ChatMessage.ModerationChecked`, in memory only), so the run does not check it twice.
-Only a person's message is checked.
+Only a person's text is checked.
+The welcome message's prompt is written by the app, so its check carries an empty text: nothing in it can count against the person, and a build may still refuse an account it holds back.
 
 The reply is checked, when the build wants it, with its final text before it is saved, on every model path (`finishGeneration`, the local-model path).
-A blocked reply fails the run, and no partial reply is kept.
+A blocked reply fails the run, and no partial reply is kept, nor the working notes and tool calls an Advanced run saved on its job (ADR 0x026).
 Replies stream to the job's draft as they are generated, so a client following the draft may already have read part of it.
 The output check keeps a reply out of the chat and its history, not off the wire.
 
@@ -59,6 +61,21 @@ Two new error codes, both specific, so clients may branch on them:
 
 A run that fails either way records the code on its job (`error_code`).
 The app's send and retry routes and the webhook user mode map both through `handlerutils.RespondIfModerationRefused`.
+A webhook's `background` message is accepted first, so its refusal is on the job.
+
+Agent jobs, in the scheduler (`internal/agentjobs/scheduler/moderation.go`):
+
+- **Blocked:** the run failed.
+  `last_error` and the message in the thread say so in plain words.
+  A repeating job stays on, and its thread is told once rather than on every run.
+  Runs its plan skips in between (ADR 0x062) leave the reason as it is.
+- **The prompt could not be checked** (`agent.ErrPromptNotChecked`): the run did nothing, so it does not count.
+  A repeating job skips the run and keeps its schedule.
+  A one-off job is tried again after 5 and 10 minutes, and fails if the check is still unavailable.
+  If it is moved to a later time meanwhile, it runs at that time instead.
+  A run made by hand is skipped, and the job is left as it was, its next run included.
+  So a one-off job that comes up while another run of it is still going is tried again 5 minutes later; by then that run has usually finished the job, and nothing happens.
+- **The reply could not be checked:** the run failed, because the model and its tools already ran.
 
 ### 4. Not covered
 

@@ -46,6 +46,7 @@ HTTP handlers for the **webhook surface**: static-token management for the signe
 ## Testing
 
 - `messages_test.go` — the send routes across the three modes, including a chat owned by another user.
+- `moderation_test.go` — a user-mode message content moderation refuses, answered 451 or 503.
 - `reads_test.go` — every read route through a real router with the scope middleware: token and scope enforcement, the allow-listed response shapes, cursor and page paths, malformed input, not-found behaviour, persona filtering, and the audit log.
   `reads_mock_test.go` holds the mock provider's read methods.
 - `tokens_test.go` — scope handling at token creation.
