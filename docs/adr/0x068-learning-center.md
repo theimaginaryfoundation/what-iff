@@ -121,4 +121,4 @@ Every lesson is open from the start, because someone who came for Discord should
 3. **Is 13 lessons right?** The order follows what newcomers ask about most. Fewer is always possible.
 4. **"Start with a small model."** Two lessons say that small models are often enough because the app brings the notes and memories along. That is a recommendation we have not made in the app before, so it needs a yes from the team.
 5. **Do we want numbers?** Completions are stored per account, so "how many finish the first look" is a query. It misses people who have not opened the learning center since. Where people drop out inside a lesson is not recorded.
-6. **What happens to PR #523?** Proposed: close it in favour of this, with credit. Its goals that are not covered here are good candidates for the "try it for real" step.
+6. **What happens to PR #523?** Proposed: close it with credit, if its author agrees. Its goals that are not covered here are good candidates for the "try it for real" step.
