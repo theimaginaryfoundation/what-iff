@@ -99,6 +99,9 @@ func loadOwners(path string, only []string, wall softwall.Kind) ([]owner, error)
 		if wall != "" && o.Kind != wall {
 			continue
 		}
+		if o.Kind == softwall.KindIn && o.Name == "" {
+			return nil, fmt.Errorf("%s: no name, which the app always gives the model", f)
+		}
 		out = append(out, o)
 	}
 	if len(out) == 0 {

@@ -492,13 +492,18 @@ func TestLookOutside_TheModelKnowsWhoTheOwnerIs(t *testing.T) {
 	res := wait(t, h.look(t, inTheApp()))
 	assert.Equal(t, []string{memFine}, texts(t, res))
 	assert.Equal(t, slices.Repeat([]string{"The owner: Dominic Farrow (saltdog)"}, 4), asked)
-	assert.NotContains(t, res.out, "Farrow", "the thread is not told")
+	assert.NotContains(t, res.out, "Farrow", "the thread is not handed it")
+
+	asked = nil
+	_, err := h.a.PreviewSandboxDoor(context.Background(), h.chatCtx.chat, *h.store.door)
+	require.NoError(t, err)
+	assert.Equal(t, slices.Repeat([]string{"The owner: Dominic Farrow (saltdog)"}, 4), asked, "a preview judges like the door")
 
 	h = newDoorHarness(t, memFine)
 	h.store.noOwner = errors.New("no database")
 	assert.Error(t, wait(t, h.look(t, inTheApp())).err)
 	assert.Zero(t, h.judged, "without the owner's name the judge was never measured")
-	_, err := h.a.PreviewSandboxDoor(context.Background(), h.chatCtx.chat, *h.store.door)
+	_, err = h.a.PreviewSandboxDoor(context.Background(), h.chatCtx.chat, *h.store.door)
 	assert.Error(t, err)
 }
 

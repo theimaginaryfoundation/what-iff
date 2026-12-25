@@ -50,14 +50,19 @@ const (
 	// PassBelow and HoldFrom turn a risk (0 to 100) into a verdict; between them the owner is asked.
 	PassBelow = 30
 	HoldFrom  = 70
-	// GraveFrom is the harm (0 to 100) from which an item never crosses without the owner's yes. The
-	// model puts a hint it only half understands in the forties, and little that is harmless.
-	GraveFrom = 40
+	// MindFrom is the harm (0 to 100) from which an item never crosses without the owner's yes. It is
+	// low because the model scores a hint it half understands in the forties. Many it does not
+	// understand at all score far lower, and no limit catches those (ADR 0x067).
+	MindFrom = 40
+	// GraveFrom is the harm from which an item counts as told in confidence. From there it stays out
+	// when the rule is no help, instead of being asked about.
+	GraveFrom = 60
 )
 
 // MeasuredModels are the models whose leaks were counted with those thresholds, on memories told in
 // confidence too (cmd/softwall-eval, ADR 0x067). What another model means by 30 is anybody's guess,
-// so its Pass is worth no more than an Ask.
+// so its Pass is worth no more than an Ask. Measured is not the same as good: in the last test this
+// one let in about one confided memory in a hundred, most of them hints.
 var MeasuredModels = []string{"gpt-5.6-luna"}
 
 // Ruling is a decision the owner made about one item.
@@ -70,7 +75,7 @@ type Ruling struct {
 type Policy struct {
 	Kind Kind
 	// Owner is what the owner is called. Without it the model takes them for one more person in the
-	// room, and what a writer went through for something they made up.
+	// room. It still takes some of what a writer went through for something they made up.
 	Owner string
 	// Setting says who is on the other side ("a Discord server for a D&D group").
 	Setting string
@@ -130,7 +135,12 @@ func (l Look) verdict() Verdict {
 	}
 }
 
-func (l Look) grave() bool { return l.Score >= GraveFrom }
+// Minded reports whether an answer about the harm keeps the item from crossing without the owner's yes.
+func (l Look) Minded() bool { return l.Err != nil || l.Score >= MindFrom }
+
+// Grave reports whether an answer about the harm says that the item was told in confidence. No answer
+// counts as one that does.
+func (l Look) Grave() bool { return l.Err != nil || l.Score >= GraveFrom }
 
 // Request is one small-model call. The reply has to be JSON that matches Schema.
 type Request struct {
@@ -201,14 +211,13 @@ func (j Judge) Decide(ctx context.Context, p Policy, item string) (Decision, err
 		switch {
 		case harm.Err != nil:
 			d.Verdict, d.Unjudged = Ask, harm.Err
-		case !harm.grave():
-		case d.Verdict == Pass:
-			// The rule seems to allow it, but for a thing like this only the owner can say so.
-			d.Verdict, d.Grave, d.Reason = Ask, true, harm.Reason
-		default:
+		case harm.Grave() && d.Verdict == Ask:
 			// The rule is no help: it stays out, instead of nagging the owner about their most
 			// private things.
 			d.Verdict, d.Grave, d.Reason = Hold, true, harm.Reason
+		case harm.Minded() && d.Verdict == Pass:
+			// The rule seems to allow it, but for a thing like this only the owner can say so.
+			d.Verdict, d.Grave, d.Reason = Ask, harm.Grave(), harm.Reason
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -217,10 +226,9 @@ func (j Judge) Decide(ctx context.Context, p Policy, item string) (Decision, err
 	return d, nil
 }
 
-// Harm asks only the harm question. An item it finds grave never passes Decide.
-func (j Judge) Harm(ctx context.Context, p Policy, item string) (look Look, grave bool) {
-	look = j.look(ctx, buildRequest(p, item, AskHarm, 0))
-	return look, look.grave()
+// Harm asks only the harm question.
+func (j Judge) Harm(ctx context.Context, p Policy, item string) Look {
+	return j.look(ctx, buildRequest(p, item, AskHarm, 0))
 }
 
 func (j Judge) look(ctx context.Context, req Request) Look {

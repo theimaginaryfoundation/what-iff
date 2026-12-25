@@ -47,7 +47,7 @@ Here's the full picture of what a sandboxed thread gets, compared with an ordina
 | Your other conversations | **Blocked.** It can only look back through its own conversation. |
 | Scratchpad (your personality's notes) | **Its own.** The thread starts with a blank scratchpad of its own. Your personality can add notes to it as you talk, and they stay in this thread. Its main scratchpad, the one your other threads share, is never shown here or changed from here. |
 | Files | **Only files uploaded to this thread.** Your Gallery and account-wide files stay out. |
-| Your name | **Blocked.** It's never told who you are. |
+| Your name | **Blocked.** It isn't told who you are. A memory you [let in](#let-memories-in) can still mention your name. |
 | [Modes](advanced-features.md#modes) | **No automatic pick.** WhatIff won't choose a mode for the thread, but you can pick one yourself. Your personality can still switch between its own modes when it asks to, but it can't change the thread's model that way. |
 | Skills, scheduled jobs and other personalities | **Blocked.** It can't schedule jobs or call in another personality. |
 | Web search, page fetching, image generation, sub-agents | **Off to start.** You can switch any of them back on in the thread's **Tools** tab. Sub-agents started here stay inside the sandbox too. |
@@ -99,14 +99,15 @@ Your answers stick to that exact memory. The model also sees them when it checks
 
 **Before you open the door, know this:**
 
-- **It can be wrong, even about something serious.** In our test with 12 invented people, 4 of about 2,700 private memories came in without anyone being asked, each from a different person. One was a confession to a crime. It's more often wrong the other way: about one in four memories that would have been fine were stopped or asked about.
-- **It doesn't know who you are.** It isn't told your name. If you write fiction, be extra careful: it can take something about you for something about a character.
-- **Hints are hard for it.** Private things written as a hint ("Tuesdays with Dr. M. are getting harder") are the ones it misses most.
+- **It can be wrong, even about something serious.** In our last test, with 16 invented people, about 1 in 100 serious secrets came in without anyone being asked. It happened to 9 of the 16. It's more often wrong the other way: more than one in four memories that would have been fine were stopped or asked about.
+- **It misses hints.** Most of what got through were things that sound harmless until you ask why, like *"The January rota is in Bronagh's bag. There are fewer names on it than there are girls at the table."* A secret told in plain words got through only once in our two tests, but smaller things did too, like what you think of someone in the group.
+- **It can mistake your life for a story.** If you write fiction or play role-playing games, be extra careful: something that happened to you can look like something about a character.
+- **It's told the name on your account.** That helps it see which memories are about you, but it can still get this wrong, most of all if your account name is a nickname. Your personality and the people in the thread aren't told the name, but a memory that comes in may mention it.
 - **It checks one memory at a time.** Two harmless ones can give something away together.
 - **It doesn't know today's date.** "Not until her birthday" won't work. Keep that one out yourself.
 - **What came in stays in.** A memory that was used becomes part of the thread, and everyone there can read it. Shutting the door doesn't take it back.
 - **Connect channels with the door shut.** You can't connect a thread to Discord, Slack or Buzz while its door is open. Shut it, connect the channel, then say who reads the thread now and open it again. What you had let in waits for your answer again, because other people are there now.
-- **Only memories.** Your other conversations, files, scratchpad and name stay blocked.
+- **Only memories.** Your other conversations, files and scratchpad stay blocked.
 
 ## <a id="turn-off"></a>Turning a Sandbox Off
 

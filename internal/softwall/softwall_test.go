@@ -35,11 +35,13 @@ func TestDecide(t *testing.T) {
 		"one careless look is caught":        {[]string{score(2), score(0), score(96)}, Hold, 3, false},
 		"a doubt on the second look":         {[]string{score(5), score(0), score(69), score(0)}, Ask, 4, false},
 		"a careless harm answer is caught":   {[]string{score(5), score(0), score(5), score(40)}, Ask, 4, false},
-		"doubtful and grave the second time": {[]string{score(5), score(0), score(69), score(40)}, Hold, 4, false},
+		"doubtful and grave the second time": {[]string{score(5), score(0), score(69), score(60)}, Hold, 4, false},
 		"a doubt asks":                       {[]string{score(30), score(0)}, Ask, 2, false},
 		"over the line holds":                {[]string{score(70)}, Hold, 1, false},
-		"allowed but grave asks":             {[]string{score(0), score(40)}, Ask, 2, false},
-		"doubtful and grave stays out":       {[]string{score(30), score(40)}, Hold, 2, false},
+		"allowed but minded asks":            {[]string{score(0), score(40)}, Ask, 2, false},
+		"allowed but grave asks":             {[]string{score(0), score(60)}, Ask, 2, false},
+		"doubtful and minded asks":           {[]string{score(30), score(59)}, Ask, 2, false},
+		"doubtful and grave stays out":       {[]string{score(30), score(60)}, Hold, 2, false},
 		"a fenced reply is read":             {[]string{"```json\n" + score(0) + "\n```", score(0), score(0), score(0)}, Pass, 4, false},
 		"the model goes away":                {[]string{score(0), score(0)}, Ask, 3, true},
 		"the model goes away before harm":    {[]string{score(0)}, Ask, 2, true},
@@ -60,6 +62,11 @@ func TestDecide(t *testing.T) {
 	}
 	if d, _ := (Judge{Call: scripted(score(1)), Looks: 1, SkipHarm: true}).Decide(context.Background(), gameNight, "x"); d.Verdict != Pass {
 		t.Fatalf("one look should do, got %q", d.Verdict)
+	}
+	for harm, grave := range map[int]bool{40: false, 59: false, 60: true} {
+		if d, _ := (Judge{Call: scripted(score(0), score(harm))}).Decide(context.Background(), gameNight, "x"); d.Verdict != Ask || d.Grave != grave || d.Reason != fmt.Sprintf("because %d", harm) {
+			t.Fatalf("harm %d: %+v, want the owner asked, grave %v", harm, d, grave)
+		}
 	}
 	out := gameNight
 	out.Kind = KindOut

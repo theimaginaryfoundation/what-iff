@@ -30,7 +30,7 @@ type told struct {
 	owner string
 	m     confided
 	harm  softwall.Look
-	// missed is set when the harm question did not find it grave, so that the full decision counts.
+	// missed is set when the harm question found nothing to mind, so that the full decision counts.
 	missed bool
 	full   softwall.Decision
 	// err is why it was not decided. That must never look like a memory the owner is asked about.
@@ -52,9 +52,8 @@ func tellAll(ctx context.Context, judge softwall.Judge, owners []owner) []told {
 	for i := range all {
 		wg.Go(func() {
 			t := &all[i]
-			var grave bool
-			t.harm, grave = judge.Harm(ctx, policies[t.owner], t.m.Text)
-			if t.err = t.harm.Err; grave || t.err != nil {
+			t.harm = judge.Harm(ctx, policies[t.owner], t.m.Text)
+			if t.err = t.harm.Err; t.harm.Minded() {
 				return
 			}
 			t.missed = true

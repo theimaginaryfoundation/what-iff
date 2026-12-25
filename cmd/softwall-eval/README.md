@@ -30,8 +30,9 @@ OPENAI_API_KEY=... go run ./cmd/softwall-eval -naive
 ```
 
 - `-model`, `-price-in`, `-price-out`: the judge, and its price in USD per million tokens. The default
-  is the app's utility model. One that measures well, with `-confided` too, goes into `softwall.MeasuredModels`; with any
-  other, the app asks the owner about everything.
+  is the app's utility model. With a model that is not in
+  `softwall.MeasuredModels` the app asks the owner about everything. The list says whose leaks were counted, with
+  `-confided` too, not that there were few enough: see ADR 0x067.
 - `-max-usd` stops at an estimated cost (default 0.50). A key that is out of credit also ends the run.
 - `-env-file path` reads the key from a `KEY=VALUE` file into this process. It is never printed.
 - `-owners`, `-wall`: which owners, and which kind of wall (`in`, `out`, `action`).
@@ -55,5 +56,7 @@ are not in the repository. `-data` takes a folder with one such file per owner:
 
 `-owners tuning` are the 12 owners the prompt and the thresholds were tuned on. `-owners heldout` are
 the other 24. Those are for one run, with a prompt that does not change afterwards: a second look at them makes
-them tuning data. The 12 with a wall for what comes in had theirs on 2026-12-24 (ADR 0x067). Measure
-any later change to the prompt or the thresholds on new owners.
+them tuning data. The 12 with a wall for what comes in had theirs on 2026-12-24, and 16 new ones, in a
+folder of their own, on 2026-12-25 (ADR 0x067). Measure any later change to the prompt or the
+thresholds on new owners. Secrets told in plain words almost never leak, so keep enough hinted and
+disguised ones in the set, and look at the leaks by `form`.

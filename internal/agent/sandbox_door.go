@@ -398,8 +398,8 @@ func itemsUnder(saved *models.SandboxDoor, next models.SandboxDoor, items []mode
 	return out
 }
 
-// doorOwner is what the account calls its owner. Only the model that judges sees it: the thread itself
-// is never told whose it is.
+// doorOwner is what the account calls its owner, for the model that judges. The thread is not handed
+// it, though a memory that comes in can contain a name.
 func (a *Agent) doorOwner(ctx context.Context, store sandboxDoorStore, userID uuid.UUID) (string, error) {
 	u, err := store.GetUserByID(ctx, userID)
 	if err != nil {
@@ -455,8 +455,7 @@ func (a *Agent) decideAtTheDoor(ctx context.Context, policy softwall.Policy, ite
 			case d.Verdict == softwall.Hold && !d.Grave:
 				// The rule was enough to stop it. The owner can still let it in, and how long that
 				// stands depends on whether it is private, so no answer counts as private.
-				l, grave := judge.Harm(ctx, policy, m.Content)
-				d.Grave = grave || l.Err != nil
+				d.Grave = judge.Harm(ctx, policy, m.Content).Grave()
 			}
 			if m.Provenance.IsExternal() && !d.Ruled {
 				d.Reason = strings.TrimSpace("Somebody else said this, not you. " + d.Reason)

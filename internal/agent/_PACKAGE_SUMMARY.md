@@ -519,7 +519,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   It searches the account's memories, judges up to 8 of them with `internal/softwall` on the utility model, and returns the ones that pass; at most 3 looks per turn.
   What the rule does not settle is saved as waiting, and `askAtTheDoor` asks the owner on a card only in a turn they started in the app; the card's text is emptied afterwards (`emptyPrompt`).
   What the rule holds is remembered as held, so asking again is no second try, and what the model could not judge is stored nowhere.
-  The judge is told what the account calls its owner (`doorOwner`), which the thread never learns; when that cannot be read, nothing is judged.
+  The judge is told what the account calls its owner (`doorOwner`), which the thread is not handed; when that cannot be read, nothing is judged.
   `decideAtTheDoor` asks instead of passing when the memory was withheld under another wording or the model is not in `softwall.MeasuredModels`.
   `stillIn` reads the door, the answers and the memories again right before anything is returned.
   The tool's result never says that something was held back, and errors are logged instead of returned.
