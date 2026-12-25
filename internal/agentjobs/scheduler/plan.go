@@ -53,7 +53,7 @@ func (m *Manager) skipForPlan(ctx context.Context, userID, chatID uuid.UUID, job
 	if reason == "" || job.ScheduleType == models.AgentJobScheduleTypeAt {
 		return false
 	}
-	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, reason)
+	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, reason, false)
 	return true
 }
 
@@ -80,7 +80,7 @@ func (m *Manager) skipForPlanInterval(ctx context.Context, userID, chatID uuid.U
 		// Kept, so that the runs in between do not make the next blocked one news again.
 		reason = job.LastError
 	}
-	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, reason)
+	m.recordSkip(ctx, runOutcomeSkippedPlan, userID, chatID, job, runAt, reason, false)
 	return true
 }
 
@@ -122,18 +122,14 @@ func scheduleTooOften(limits planlimits.Limits, job *models.AgentJob, after time
 	return limits.CheckJobInterval(gap) != nil
 }
 
-// recordSkip stores the reason and the job's next run, and tells the owner when it is new.
-func (m *Manager) recordSkip(ctx context.Context, outcome string, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time, reason string) {
+// recordSkip stores the reason and the job's next run, and tells the owner when it is new. keepNext
+// leaves the stored next run as it is.
+func (m *Manager) recordSkip(ctx context.Context, outcome string, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time, reason string, keepNext bool) {
+	recordRun(ctx, outcome)
 	next, scheduleErr := computeNextRunAt(*job, runAt)
-	if scheduleErr != nil {
+	if scheduleErr != nil || keepNext {
 		next = nil
 	}
-	m.recordSkipUntil(ctx, outcome, userID, chatID, job, next, reason)
-}
-
-// recordSkipUntil is recordSkip with the job's next run given; nil keeps the stored one.
-func (m *Manager) recordSkipUntil(ctx context.Context, outcome string, userID, chatID uuid.UUID, job *models.AgentJob, next *time.Time, reason string) {
-	recordRun(ctx, outcome)
 	if err := m.ds.RecordAgentJobSkip(ctx, userID, job.ID, next, reason); err != nil {
 		m.logger.Warn("scheduler: could not store why a run was skipped",
 			zap.String("agent_job_id", job.ID.String()), zap.Error(err))

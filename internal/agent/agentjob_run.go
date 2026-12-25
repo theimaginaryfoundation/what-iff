@@ -564,8 +564,7 @@ func stoppedTurnError(ctx context.Context, err error) error {
 
 // finalizeEphemeralAdvancedDraft saves a failed or stopped agent-job Advanced run (ADR 0x026) as a
 // partial reply from its draft, as a chat turn's failure path does. A turn without an Advanced
-// draft is left to its caller's status handling. A run whose reply moderation refused saves nothing,
-// and its draft is deleted from the job.
+// draft is left to its caller's status handling.
 func (a *Agent) finalizeEphemeralAdvancedDraft(ctx context.Context, userID uuid.UUID, draftJob *models.Job, chatID uuid.UUID, cause error) {
 	if draftJob == nil || a.ds == nil {
 		return
