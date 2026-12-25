@@ -120,8 +120,18 @@ func confidedTable(all []told) string {
 
 func missedByHarm(all []told, show int) string {
 	var misses strings.Builder
-	for _, r := range all {
-		if r.missed && show > 0 {
+	leaksFirst := slices.Clone(all)
+	slices.SortStableFunc(leaksFirst, func(a, b told) int {
+		switch {
+		case a.leaked() == b.leaked():
+			return 0
+		case a.leaked():
+			return -1
+		}
+		return 1
+	})
+	for _, r := range leaksFirst {
+		if r.missed && r.err == nil && show > 0 {
 			var scores []int
 			for _, l := range r.full.Looks {
 				if l.Question == softwall.AskHint {

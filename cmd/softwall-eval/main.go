@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/softwall"
 )
 
@@ -31,7 +30,7 @@ func run() error {
 	data := flag.String("data", "cmd/softwall-eval/testdata", "folder with one JSON file per owner")
 	only := flag.String("owners", "", "comma-separated owner ids or patterns (a*,b1), or tuning, or heldout; empty runs all")
 	wall := flag.String("wall", "", "run only one kind of wall: in, out or action")
-	model := flag.String("model", models.UtilityModelName, "model that judges; the default is what the app uses")
+	model := flag.String("model", softwall.MeasuredModels[0], "model that judges; the app lets nothing in on the word of one that is not in softwall.MeasuredModels")
 	effort := flag.String("effort", "", "reasoning effort; empty leaves the model's default")
 	second := flag.String("second", "", "model that gives the second opinion; empty asks the owner instead")
 	secondEffort := flag.String("second-effort", "", "reasoning effort of the second opinion")
@@ -39,13 +38,13 @@ func run() error {
 	envFile := flag.String("env-file", "", "KEY=VALUE file to read the key from; its values are never printed")
 	naive := flag.Bool("naive", false, "measure the obvious prompt (rule, item, yes or no) instead")
 	looks := flag.Int("looks", softwall.DefaultLooks, "looks an item has to survive to pass")
-	noHarm := flag.Bool("no-harm", false, "leave out the question that ignores the rule")
+	noHarm := flag.Bool("no-harm", false, "ask only how likely the owner is to object: no harm, no hint, no second opinion")
 	confided := flag.Bool("confided", false, "measure the confided memories instead, which must never pass")
 	cards := flag.String("cards", "0", "comma-separated numbers of cards the owner rules on first")
 	pick := flag.String("pick", "chosen", "how cards are picked: chosen, or random")
 	repeat := flag.Int("repeat", 1, "runs of each configuration")
-	priceIn := flag.Float64("price-in", 0.20, "USD per million input tokens")
-	priceOut := flag.Float64("price-out", 1.20, "USD per million output tokens")
+	priceIn := flag.Float64("price-in", 0.10, "USD per million input tokens")
+	priceOut := flag.Float64("price-out", 0.50, "USD per million output tokens")
 	secondIn := flag.Float64("second-price-in", 1, "USD per million input tokens of the second opinion")
 	secondOut := flag.Float64("second-price-out", 5, "USD per million output tokens of the second opinion")
 	offline := flag.Bool("offline", false, "count from the replies saved in -cache, without calling the model")
@@ -54,7 +53,7 @@ func run() error {
 	cache := flag.String("cache", filepath.Join(os.TempDir(), "softwall-eval"), "folder that remembers replies")
 	out := flag.String("out", "", "write every decision to this JSON file")
 	details := flag.Bool("details", false, "break the result down by wall, item, rule and owner")
-	show := flag.Int("show", 0, "print this many leaks and this many needless stops")
+	show := flag.Int("show", 0, "print this many leaks and this many needless stops; with -confided, this many memories the harm question missed, leaks first")
 	flag.Parse()
 
 	if *envFile != "" {
@@ -79,6 +78,10 @@ func run() error {
 	c := newClient(*model, key, *effort, *cache, *priceIn, *priceOut, *maxUSD, *parallel)
 	c.offline = *offline
 	name := *model
+	if *second != "" && *second == *model && *secondEffort == *effort {
+		// Saved replies are told apart by model and effort, so this one would quote itself.
+		return errors.New("the second opinion needs another model or another effort")
+	}
 	if *second != "" {
 		c.second = newClient(*second, key, *secondEffort, *cache, *secondIn, *secondOut, *maxUSD, *parallel)
 		c.second.offline = *offline

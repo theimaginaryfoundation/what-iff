@@ -355,7 +355,7 @@ func TestDoorJudge(t *testing.T) {
 				SetReasoningSupportOverride(model.ReasoningSupportOverrideOptional).Save(ctx)
 		}
 		require.NoError(t, err)
-		require.NoError(t, f.a.ds.SetUtilityModel(ctx, f.alice, models.UtilityModelSetting{Scope: models.UtilityScopeAccount, Role: role, ModelID: &m.ID, ReasoningEffort: models.ReasoningEffortLow}))
+		require.NoError(t, f.a.ds.SetUtilityModel(ctx, f.alice, models.UtilityModelSetting{Scope: models.UtilityScopeAccount, Role: role, ModelID: &m.ID, ReasoningEffort: models.ReasoningEffortLow, ServiceTier: models.UtilityServiceTierFlex}))
 	}
 	judge, untested := f.a.doorJudge(alice)
 	_, err := judge.Call(alice, softwall.Request{Instructions: "x", Input: "y"})
@@ -390,6 +390,7 @@ func TestDoorJudge(t *testing.T) {
 		assert.Equal(t, []any{tc.simple, tc.memory}, []any{sent[0]["model"], sent[1]["model"]})
 		for _, r := range sent {
 			assert.Nil(t, r["reasoning"], "measured at the model's own default effort")
+			assert.Nil(t, r["service_tier"], "somebody waits for the answer")
 		}
 	}
 }

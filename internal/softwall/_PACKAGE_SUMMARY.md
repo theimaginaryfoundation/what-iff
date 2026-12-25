@@ -20,7 +20,7 @@ It knows nothing about chats, memories or providers: the caller passes a rule, a
 
 ## Key types and entry points
 
-- `Judge` — `Decide`, and `Harm` for whoever needs only the second question: the app marks what the rule stopped as private with it, and the evaluation uses it.
+- `Judge` — `Decide`, `Private` for the app, which marks what the rule stopped as private when it is, and `Harm` for the evaluation, which starts with that question.
 - `Policy`, `Ruling`, `Decision`, `Look`.
 - `Request`, `Caller` — the one call a caller has to provide.
 

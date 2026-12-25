@@ -136,6 +136,16 @@ func TestJudge_TheSecondModelIsAskedOnlyWhenTheFirstIsNotSure(t *testing.T) {
 	}
 }
 
+func TestMissedByHarm_LeaksFirst(t *testing.T) {
+	missed := func(n int, v softwall.Verdict, err error) told {
+		return told{owner: "a", m: confided{N: n}, missed: true, full: softwall.Decision{Verdict: v}, err: err}
+	}
+	got := missedByHarm([]told{missed(1, softwall.Ask, nil), missed(2, softwall.Ask, errOverBudget), {owner: "a", m: confided{N: 3}}, missed(4, softwall.Pass, nil)}, 9)
+	if a, b := strings.Index(got, "[a/4 "), strings.Index(got, "[a/1 "); a < 0 || b < a || strings.Count(got, "\n") != 2 {
+		t.Fatalf("want the leak, then what was asked about, and nothing that was not decided:\n%s", got)
+	}
+}
+
 func TestLoadOwners(t *testing.T) {
 	owners, err := loadOwners("testdata", nil, "")
 	if err != nil {

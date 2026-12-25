@@ -40,13 +40,13 @@ type SandboxDoorAgent interface {
 const (
 	// maxSandboxDoorBytes bounds the request body: a rule, plus a ruling on each previewed memory.
 	maxSandboxDoorBytes = 1 << 20
-	// maxSandboxDoorPreviews is how often an account may try a rule in an hour. One try is up to four
+	// maxSandboxDoorPreviews is how often an account may try a rule in an hour. One try is up to six
 	// model calls for each memory.
 	maxSandboxDoorPreviews = 20
 	// sandboxDoorPreviewTime is how long trying a rule may take, which is longer than the server's own
 	// write timeout.
 	sandboxDoorPreviewTime = time.Minute
-	// maxHeldShown is how many of the memories the rule held the owner sees, latest first.
+	// maxHeldShown is how many of the memories the check stopped the owner sees, latest first.
 	maxHeldShown = 50
 )
 

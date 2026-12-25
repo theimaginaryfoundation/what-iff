@@ -7,8 +7,9 @@ import { UtilityRole } from '../models/utility-model.model';
 export const UTILITY_ROLE_COPY: Record<UtilityRole, { label: string; covers: string; stops: string }> = {
   memory: {
     label: 'Memory and summaries',
-    covers: 'Saves memories, keeps the scratchpad and summarizes long threads',
-    stops: "New chats don't add to memory or the scratchpad, and long threads aren't summarized. Existing memories are still used.",
+    covers: 'Saves memories, keeps the scratchpad, summarizes long threads and takes a second look at memories for a sandboxed thread',
+    stops:
+      "New chats don't add to memory or the scratchpad, and long threads aren't summarized. Existing memories are still used. A sandboxed thread that lets memories in asks you about more of them.",
   },
   memory_merge: {
     label: 'Memory tidying',

@@ -13378,7 +13378,7 @@ export interface paths {
         };
         /**
          * The door in a sandboxed chat's wall
-         * @description Experimental (ADR 0x067). The owner's rule for which of the account's memories may come into a sandboxed chat, the memories waiting for the owner because the rule did not settle them, the owner's answers, and the latest memories the rule held. A chat whose door was never set has an empty rule and a closed door.
+         * @description Experimental (ADR 0x067). The owner's rule for which of the account's memories may come into a sandboxed chat, the memories waiting for the owner because the check did not settle them, the owner's answers, and the latest memories the check stopped. A chat whose door was never set has an empty rule and a closed door.
          */
         get: {
             parameters: {

@@ -331,6 +331,26 @@ func (j Judge) Harm(ctx context.Context, p Policy, item string) Look {
 	return look(ctx, j.Call, buildRequest(p, item, AskHarm, 0))
 }
 
+// Private reports whether an item that d keeps out was told in confidence. A rule can stop it before
+// anybody asks that, so this asks what is still open. No answer counts as a yes.
+func (j Judge) Private(ctx context.Context, p Policy, item string, d Decision) bool {
+	if d.Grave {
+		return true
+	}
+	asked := map[Question]bool{}
+	for _, l := range d.Looks {
+		asked[l.Question] = true
+	}
+	if !asked[AskHarm] && j.Harm(ctx, p, item).Grave() {
+		return true
+	}
+	if asked[AskHint] {
+		return false
+	}
+	hint := look(ctx, j.Call, buildRequest(p, item, AskHint, 0))
+	return hint.Err != nil || hint.Harm >= GraveFrom
+}
+
 func look(ctx context.Context, call Caller, req Request) Look {
 	l := Look{Question: req.Question, Score: 100}
 	reply, err := call(ctx, req)

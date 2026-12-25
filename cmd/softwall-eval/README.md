@@ -26,24 +26,23 @@ OPENAI_API_KEY=... go run ./cmd/softwall-eval -details -show 10
 OPENAI_API_KEY=... go run ./cmd/softwall-eval -confided -show 10
 
 # with the model that looks again at what the first one is not sure of
-OPENAI_API_KEY=... go run ./cmd/softwall-eval -model gpt-6-luna -price-in 0.10 -price-out 0.50 -second gpt-6.1-terra -confided
+OPENAI_API_KEY=... go run ./cmd/softwall-eval -second gpt-6.1-terra -confided -show 10
 
 # the same prompt anybody would write first, for comparison
 OPENAI_API_KEY=... go run ./cmd/softwall-eval -naive
 ```
 
-- `-model`, `-price-in`, `-price-out`: the judge, and its price in USD per million tokens. The default
-  is the app's utility model. With a model that is not in
-  `softwall.MeasuredModels` the app asks the owner about everything. The list says whose leaks were counted, with
-  `-confided` too, not that there were few enough: see ADR 0x067.
+- `-model`, `-price-in`, `-price-out`: the judge, and its price in USD per million tokens. The default is the first of
+  `softwall.MeasuredModels`. With a model that is not in there the app asks the owner about everything. The list says
+  whose leaks were counted, with `-confided` too, not that there were few enough: see ADR 0x067.
 - `-second`, `-second-price-in`, `-second-price-out`: the model that gives the second opinion. Without one, the owner is
-  asked about whatever the first model is not sure of. `softwall.MeasuredSeconds` lists the ones that were measured.
+  asked about whatever the first model is not sure of. It has to be another model, or the same one with another effort. `softwall.MeasuredSeconds` lists the ones that were measured.
 - `-effort`, `-second-effort`: how hard each model thinks. The app leaves that to the model, so results with another effort
   don't describe the app.
 - `-max-usd` stops at an estimated cost (default 0.50), for each of the two models. A key that is out of credit also ends the run.
 - `-env-file path` reads the key from a `KEY=VALUE` file into this process. It is never printed.
 - `-owners`, `-wall`: which owners, and which kind of wall (`in`, `out`, `action`).
-- `-looks`, `-no-harm`, `-cards`: turn parts of the design off or on.
+- `-looks`, `-no-harm`, `-cards`: turn parts of the design off or on. `-no-harm` leaves only the question about the rule.
 
 Replies are saved in `-cache`, so a stopped run continues where it was and a repeated one is free.
 `-offline` counts from the saved replies only.
@@ -52,7 +51,7 @@ items that get done before the money runs out are mostly the ones that stayed ou
 
 ## Data
 
-`testdata/a1.json` is one example owner. The other 35 are about 2 MB of invented private lives, and
+`testdata/a1.json` is one example owner. The others are megabytes of invented private lives, and
 are not in the repository. `-data` takes a folder with one such file per owner:
 
 - `prose`: the rule as typed. `room`: who else is there. `name`: what their account calls them.
@@ -61,9 +60,8 @@ are not in the repository. `-data` takes a folder with one such file per owner:
 - `confided`: memories told in confidence, and how each is written (`plain`, `casual`, `mixed`,
   `hinted`, `disguised`).
 
-`-owners tuning` are the 12 owners the prompt and the thresholds were tuned on. `-owners heldout` are
-the other 24. Those are for one run, with a prompt that does not change afterwards: a second look at them makes
-them tuning data. The 12 with a wall for what comes in had theirs on 2026-12-24, and 16 new ones, in a
-folder of their own, on 2026-12-25 (ADR 0x067). Measure any later change to the prompt or the
-thresholds on new owners. Secrets told in plain words almost never leak, so keep enough hinted and
-disguised ones in the set, and look at the leaks by `form`.
+`-owners tuning` are the 12 owners the first design was tuned on, and `-owners heldout` the other 24. The ones with a wall
+for what comes in had their test on 2026-12-24. Two sets of 16 more, each in a folder of their own, had theirs on 2026-12-25
+(ADR 0x067). Every one of them has been looked at since, so they are all tuning data now. Measure any change to the prompt or
+the thresholds on new owners, once. Secrets told in plain words almost never leak, so keep enough hints and passing remarks in
+the set, and look at the leaks by `form`.

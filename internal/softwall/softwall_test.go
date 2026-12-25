@@ -111,6 +111,29 @@ func TestDecide_TheReasonIsWhatStoodOut(t *testing.T) {
 	}
 }
 
+// What the rule stops is marked as private when it is, with no question asked twice.
+func TestPrivate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		looks   []Look
+		grave   bool
+		replies []string
+		want    bool
+	}{
+		"known already":             {grave: true, want: true},
+		"the rule stopped it":       {looks: []Look{{Question: AskRisk}}, replies: []string{score(59), hint(59, 100)}},
+		"it says something private": {looks: []Look{{Question: AskRisk}}, replies: []string{score(60)}, want: true},
+		"it hints at it":            {looks: []Look{{Question: AskRisk}}, replies: []string{score(0), hint(60, 0)}, want: true},
+		"only the hint is open":     {looks: []Look{{Question: AskRisk}, {Question: AskHarm}}, replies: []string{hint(60, 0)}, want: true},
+		"nothing is open":           {looks: []Look{{Question: AskRisk}, {Question: AskHarm}, {Question: AskHint}}},
+		"no word on the harm":       {looks: []Look{{Question: AskRisk}}, want: true},
+		"no word on the hint":       {looks: []Look{{Question: AskRisk}}, replies: []string{score(0)}, want: true},
+	} {
+		if got := (Judge{Call: scripted(tc.replies...)}).Private(context.Background(), gameNight, "x", Decision{Verdict: Hold, Grave: tc.grave, Looks: tc.looks}); got != tc.want {
+			t.Errorf("%s: private %v", name, got)
+		}
+	}
+}
+
 // Where nothing of the owner's crosses, the rule is all there is to go by.
 func TestDecide_OtherWallsGoByTheRisk(t *testing.T) {
 	never := func(context.Context, Request) (string, error) {

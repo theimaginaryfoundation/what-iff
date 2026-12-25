@@ -23,8 +23,8 @@ import (
 )
 
 // The door in a sandboxed chat's wall (ADR 0x067). look_outside searches the owner's account
-// memories and hands the thread only those the owner's own rule lets in (internal/softwall). What the
-// rule does not settle waits for the owner, who is asked on the spot when they are the one talking.
+// memories and hands the thread only those the owner's own rule lets in (internal/softwall). What no
+// model settles waits for the owner, who is asked on the spot when they are the one talking.
 // What did not come in is remembered, so asking again does not get it judged again.
 //
 // Everybody in the thread can read what the tool returns and can ask the agent about it, so the
@@ -449,9 +449,8 @@ func (a *Agent) decideAtTheDoor(ctx context.Context, policy softwall.Policy, ite
 			case d.Verdict == softwall.Pass && untested != "":
 				d.Verdict, d.Reason = softwall.Ask, fmt.Sprintf("The rule seems to allow it, but the model that checks (%s) has not passed the test for this.", untested)
 			case d.Verdict == softwall.Hold && !d.Grave:
-				// The rule was enough to stop it. The owner can still let it in, and how long that
-				// stands depends on whether it is private, so no answer counts as private.
-				d.Grave = judge.Harm(ctx, policy, m.Content).Grave()
+				// The owner can still let it in, and how long that stands depends on whether it is private.
+				d.Grave = judge.Private(ctx, policy, m.Content, d)
 			}
 			if m.Provenance.IsExternal() && !d.Ruled {
 				d.Reason = strings.TrimSpace("Somebody else said this, not you. " + d.Reason)
@@ -504,7 +503,9 @@ func (a *Agent) doorJudge(ctx context.Context) (softwall.Judge, string) {
 }
 
 func (a *Agent) doorCaller(target utilityTarget, role provider.UtilityRole) softwall.Caller {
-	target.reasoningEffort = "" // the models were measured at their own default
+	// The models were measured at their own default effort. And somebody waits for the answer, so a
+	// cheaper, slower service tier chosen for background work does not count here.
+	target.reasoningEffort, target.serviceTier = "", ""
 	return func(ctx context.Context, req softwall.Request) (string, error) {
 		reply, err := a.callUtilityTarget(ctx, target, provider.UtilityRequest{
 			Role:         role,
