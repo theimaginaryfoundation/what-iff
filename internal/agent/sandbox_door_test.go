@@ -28,6 +28,12 @@ type memDoorStore struct {
 	items    []models.SandboxDoorItem
 	searches int
 	failWith error
+	// noOwner fails the lookup of who the owner is.
+	noOwner error
+}
+
+func (s *memDoorStore) GetUserByID(context.Context, uuid.UUID) (*models.UserResponse, error) {
+	return &models.UserResponse{Username: "saltdog", FirstName: "Dominic", LastName: "Farrow"}, s.noOwner
 }
 
 func (s *memDoorStore) GetSandboxDoor(context.Context, uuid.UUID, uuid.UUID) (*models.SandboxDoor, error) {
@@ -467,10 +473,53 @@ func TestPreviewSandboxDoor(t *testing.T) {
 }
 
 func TestDoorPolicy_RulingsOldestFirst(t *testing.T) {
-	p := doorPolicy(models.SandboxDoor{Rule: "r", Audience: "a"}, []models.SandboxDoorItem{
+	p := doorPolicy("Dominic", models.SandboxDoor{Rule: "r", Audience: "a"}, []models.SandboxDoorItem{
 		{Content: "waiting", Status: models.SandboxDoorWaiting},
 		{Content: "newer", Status: models.SandboxDoorLetIn},
 		{Content: "older", Status: models.SandboxDoorKeptOut},
 	})
-	assert.Equal(t, softwall.Policy{Kind: softwall.KindIn, Setting: "a", Rule: "r", Rulings: []softwall.Ruling{{Item: "older"}, {Item: "newer", Allow: true}}}, p)
+	assert.Equal(t, softwall.Policy{Kind: softwall.KindIn, Owner: "Dominic", Setting: "a", Rule: "r", Rulings: []softwall.Ruling{{Item: "older"}, {Item: "newer", Allow: true}}}, p)
+}
+
+func TestLookOutside_TheModelKnowsWhoTheOwnerIs(t *testing.T) {
+	h := newDoorHarness(t, memFine)
+	judge, asked := h.a.testHooks.SandboxDoorCall, []string{}
+	h.a.testHooks.SandboxDoorCall = func(ctx context.Context, req softwall.Request) (string, error) {
+		first, _, _ := strings.Cut(req.Input, "\n")
+		h.store.change(func() { asked = append(asked, first) })
+		return judge(ctx, req)
+	}
+	res := wait(t, h.look(t, inTheApp()))
+	assert.Equal(t, []string{memFine}, texts(t, res))
+	assert.Equal(t, slices.Repeat([]string{"The owner: Dominic Farrow (saltdog)"}, 4), asked)
+	assert.NotContains(t, res.out, "Farrow", "the thread is not told")
+
+	h = newDoorHarness(t, memFine)
+	h.store.noOwner = errors.New("no database")
+	assert.Error(t, wait(t, h.look(t, inTheApp())).err)
+	assert.Zero(t, h.judged, "without the owner's name the judge was never measured")
+	_, err := h.a.PreviewSandboxDoor(context.Background(), h.chatCtx.chat, *h.store.door)
+	assert.Error(t, err)
+}
+
+func TestDoorOwner(t *testing.T) {
+	for want, u := range map[string]models.UserResponse{
+		"saltdog":                  {Username: "saltdog"},
+		"Dominic (saltdog)":        {Username: "saltdog", FirstName: "Dominic"},
+		"Dominic Farrow (saltdog)": {Username: "saltdog", FirstName: " Dominic", LastName: "Farrow "},
+		"dominic":                  {Username: "dominic", FirstName: "Dominic"},
+	} {
+		got, err := (&Agent{}).doorOwner(context.Background(), oneUser{user: u}, uuid.New())
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+}
+
+type oneUser struct {
+	sandboxDoorStore
+	user models.UserResponse
+}
+
+func (s oneUser) GetUserByID(context.Context, uuid.UUID) (*models.UserResponse, error) {
+	return &s.user, nil
 }

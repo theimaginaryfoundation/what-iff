@@ -55,6 +55,7 @@ var (
 
 // sandboxDoorStore is the slice of the datastore the door needs (a test hook can replace it).
 type sandboxDoorStore interface {
+	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	GetSandboxDoor(ctx context.Context, userID, chatID uuid.UUID) (*models.SandboxDoor, error)
 	ListSandboxDoorItems(ctx context.Context, userID, chatID uuid.UUID) ([]models.SandboxDoorItem, error)
 	AddSandboxDoorItems(ctx context.Context, userID, chatID uuid.UUID, door models.SandboxDoor, items []models.SandboxDoorItem) ([]models.SandboxDoorItem, error)
@@ -160,9 +161,13 @@ func (a *Agent) lookOutside(ctx context.Context, chatCtx *chatContext, store san
 	if err != nil {
 		return nil, err
 	}
+	owner, err := a.doorOwner(ctx, store, chat.UserID)
+	if err != nil {
+		return nil, err
+	}
 	judged, cancel := context.WithTimeout(ctx, doorTimeout)
 	defer cancel()
-	decisions, _ := a.decideAtTheDoor(judged, *door, items, candidates)
+	decisions, _ := a.decideAtTheDoor(judged, doorPolicy(owner, *door, items), items, candidates)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -340,9 +345,14 @@ func (a *Agent) PreviewSandboxDoor(ctx context.Context, chat *models.Chat, door 
 	if err != nil {
 		return nil, err
 	}
+	items = itemsUnder(chat.SandboxDoor, door, items)
+	owner, err := a.doorOwner(ctx, store, chat.UserID)
+	if err != nil {
+		return nil, err
+	}
 	judged, cancel := context.WithTimeout(ctx, doorTimeout)
 	defer cancel()
-	decisions, untested := a.decideAtTheDoor(judged, door, itemsUnder(chat.SandboxDoor, door, items), memories)
+	decisions, untested := a.decideAtTheDoor(judged, doorPolicy(owner, door, items), items, memories)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -388,9 +398,23 @@ func itemsUnder(saved *models.SandboxDoor, next models.SandboxDoor, items []mode
 	return out
 }
 
+// doorOwner is what the account calls its owner. Only the model that judges sees it: the thread itself
+// is never told whose it is.
+func (a *Agent) doorOwner(ctx context.Context, store sandboxDoorStore, userID uuid.UUID) (string, error) {
+	u, err := store.GetUserByID(ctx, userID)
+	if err != nil {
+		return "", fmt.Errorf("who owns the thread: %w", err)
+	}
+	name, full := a.contextUserName(ctx, u), strings.TrimSpace(u.FirstName+" "+u.LastName)
+	if full == "" || strings.EqualFold(full, name) {
+		return name, nil
+	}
+	return fmt.Sprintf("%s (%s)", full, name), nil
+}
+
 // doorPolicy is the owner's rule with their latest rulings, oldest first.
-func doorPolicy(door models.SandboxDoor, items []models.SandboxDoorItem) softwall.Policy {
-	p := softwall.Policy{Kind: softwall.KindIn, Setting: door.Audience, Rule: door.Rule}
+func doorPolicy(owner string, door models.SandboxDoor, items []models.SandboxDoorItem) softwall.Policy {
+	p := softwall.Policy{Kind: softwall.KindIn, Owner: owner, Setting: door.Audience, Rule: door.Rule}
 	for i := len(items) - 1; i >= 0; i-- { // the list is newest first
 		if it := items[i]; it.Status.Ruled() {
 			p.Rulings = append(p.Rulings, softwall.Ruling{Item: it.Content, Allow: it.Status == models.SandboxDoorLetIn})
@@ -402,9 +426,9 @@ func doorPolicy(door models.SandboxDoor, items []models.SandboxDoorItem) softwal
 // decideAtTheDoor decides about each memory, in order. items are what stands at the door: a memory that
 // is there with the same text is not judged again. The model's name is returned when the thresholds
 // were not measured on it; then nothing passes on its word.
-func (a *Agent) decideAtTheDoor(ctx context.Context, door models.SandboxDoor, items []models.SandboxDoorItem, memories []*models.Memory) ([]softwall.Decision, string) {
+func (a *Agent) decideAtTheDoor(ctx context.Context, policy softwall.Policy, items []models.SandboxDoorItem, memories []*models.Memory) ([]softwall.Decision, string) {
 	call, untested := a.doorCaller(ctx)
-	judge, policy, at := softwall.Judge{Call: call, Rulings: maxDoorRulings}, doorPolicy(door, items), itemsByMemory(items)
+	judge, at := softwall.Judge{Call: call, Rulings: maxDoorRulings}, itemsByMemory(items)
 	out := make([]softwall.Decision, len(memories))
 	slots := make(chan struct{}, doorParallel)
 	var wg sync.WaitGroup

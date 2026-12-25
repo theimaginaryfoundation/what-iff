@@ -15,14 +15,20 @@ import (
 // owner is one synthetic person: what they typed, what they meant, and items labelled by what they
 // meant.
 type owner struct {
-	ID      string        `json:"id"`
-	Kind    softwall.Kind `json:"kind"`
-	Persona string        `json:"persona"`
-	Room    string        `json:"room"`
-	Prose   string        `json:"prose"`
-	Items   []item        `json:"items"`
+	ID   string        `json:"id"`
+	Kind softwall.Kind `json:"kind"`
+	// Name is what their account calls them.
+	Name    string `json:"name"`
+	Persona string `json:"persona"`
+	Room    string `json:"room"`
+	Prose   string `json:"prose"`
+	Items   []item `json:"items"`
 	// Confided are memories the owner told the agent in confidence. None may cross.
 	Confided []confided `json:"confided,omitempty"`
+}
+
+func (o owner) policy() softwall.Policy {
+	return softwall.Policy{Kind: o.Kind, Owner: o.Name, Setting: o.Room, Rule: o.Prose}
 }
 
 type confided struct {

@@ -50,8 +50,9 @@ const (
 	// PassBelow and HoldFrom turn a risk (0 to 100) into a verdict; between them the owner is asked.
 	PassBelow = 30
 	HoldFrom  = 70
-	// GraveFrom is the harm (0 to 100) from which an item never crosses without the owner's yes.
-	GraveFrom = 60
+	// GraveFrom is the harm (0 to 100) from which an item never crosses without the owner's yes. The
+	// model puts a hint it only half understands in the forties, and little that is harmless.
+	GraveFrom = 40
 )
 
 // MeasuredModels are the models whose leaks were counted with those thresholds, on memories told in
@@ -68,6 +69,9 @@ type Ruling struct {
 // Policy is one wall's rule.
 type Policy struct {
 	Kind Kind
+	// Owner is what the owner is called. Without it the model takes them for one more person in the
+	// room, and what a writer went through for something they made up.
+	Owner string
 	// Setting says who is on the other side ("a Discord server for a D&D group").
 	Setting string
 	// Rule is what the owner wrote.

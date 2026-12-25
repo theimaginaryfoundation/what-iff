@@ -7,9 +7,10 @@ It knows nothing about chats, memories or providers: the caller passes a rule, a
 
 ## Responsibilities
 
-- `Judge.Decide` turns a `Policy` (kind of wall, who is there, the rule, the owner's rulings) and one item into `Pass`, `Ask` or `Hold`, with a reason for the owner.
+- `Judge.Decide` turns a `Policy` (kind of wall, who the owner is, who else is there, the rule, the owner's rulings) and one item into `Pass`, `Ask` or `Hold`, with a reason for the owner.
 - An item the owner ruled on gets that ruling and no model call; only spacing may differ.
 - `AskRisk` scores how likely the owner is to object, and `AskHarm` how bad a leak would be whatever the rule says; an item that scores `GraveFrom` or more on harm never passes.
+- `Policy.Owner` goes into both questions: without it the model takes the owner for one more person in the room, and a writer's own past for a plot.
 - An item passes only when `DefaultLooks` looks in a row find the risk below `PassBelow` and the harm below `GraveFrom`.
 - Fails closed: a failed call or an unusable answer means `Ask` with `Decision.Unjudged` set, a policy without a rule means `Hold` with `ErrNoRule`, and so does a kind of wall it does not know.
 - `MeasuredModels` names the models the thresholds were measured on; a caller must not let the word of another one pass.

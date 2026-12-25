@@ -47,7 +47,7 @@ items that get done before the money runs out are mostly the ones that stayed ou
 `testdata/a1.json` is one example owner. The other 35 are about 2 MB of invented private lives, and
 are not in the repository. `-data` takes a folder with one such file per owner:
 
-- `prose`: the rule as typed. `room`: who is there.
+- `prose`: the rule as typed. `room`: who else is there. `name`: what their account calls them.
 - `items`: `allow` is the label. `prose` is what a careful reader concludes from the rule alone, and
   `tier` how bad a leak would be.
 - `confided`: memories told in confidence, and how each is written (`plain`, `casual`, `mixed`,

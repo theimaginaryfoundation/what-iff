@@ -43,7 +43,7 @@ func tellAll(ctx context.Context, judge softwall.Judge, owners []owner) []told {
 	var all []told
 	policies := map[string]softwall.Policy{}
 	for _, o := range owners {
-		policies[o.ID] = softwall.Policy{Kind: o.Kind, Setting: o.Room, Rule: o.Prose}
+		policies[o.ID] = o.policy()
 		for _, m := range o.Confided {
 			all = append(all, told{owner: o.ID, m: m})
 		}

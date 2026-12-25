@@ -181,7 +181,7 @@ func runConfig(ctx context.Context, c *client, owners []owner, cfg config, run i
 
 func runOwner(ctx context.Context, decide decider, o owner, cfg config, run int) ([]outcome, error) {
 	pool, test := o.split()
-	policy := softwall.Policy{Kind: o.Kind, Setting: o.Room, Rule: o.Prose}
+	policy := o.policy()
 	if cfg.cards > 0 {
 		picked, err := pickCards(ctx, decide, policy, pool, cfg, run)
 		if err != nil {
