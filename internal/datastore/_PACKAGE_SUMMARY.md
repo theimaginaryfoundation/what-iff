@@ -168,6 +168,8 @@ A write that links a row to an id from a request checks first that the id is the
   The linked implementation doesn't call anything; it returns the error.
 - **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
   `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).
+- **Lesson completions** (`lesson_completions.go`, ADR 0x068): one row per account and learning center lesson.
+  `AddLessonCompletion` is a single insert that leaves an existing row alone (the unique index decides), so two calls at once record the lesson once; `ListLessonCompletions` returns the ids oldest first.
 - **Mark all read:** `MarkAllChatMessagesRead` flips every unread assistant message in the user's own chats (archived included) to read in one scoped UPDATE, so it either clears everything or nothing.
   Other users' chats are excluded by the owner predicate, not by a pre-check.
 - **Message pagination:** `ListChatMessages` is newest-first and offset-paginated for the chat UI's initial page.
@@ -413,6 +415,7 @@ A write that links a row to an id from a request checks first that the id is the
 - `job_telemetry_test.go` — job enqueue and age-at-status labels (no double count on a repeated status), cancel-without-worker, and the backlog query feeding its gauges.
 - `dbmetrics_test.go` — ent instrumentation on the sqlite harness: collections, operation names, bulk create as one sample, eager loads folded, NotFound handling, transactions.
 - `agentjob_schedule_reactivate_test.go` — terminal-state → active when rescheduling with a next run.
+- `lesson_completions_test.go` — a repeated or concurrent completion keeps the first row, order, and per-account scope.
 - `userpreferences_test.go` — favorites mapping plus the nil-vs-empty write rule.
   The write assertions capture the SQL Ent emits and filter to `UPDATE` statements, because "was this column written at all" is the behaviour under test and the re-read that follows names every column regardless.
 

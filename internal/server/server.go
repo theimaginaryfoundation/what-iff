@@ -37,6 +37,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/health"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/imagegallery"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/job"
+	learninghandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/learning"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/mcpserver"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/memory"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/model"
@@ -54,6 +55,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
 	versionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/version"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/webhook"
+	"github.com/theimaginaryfoundation/what-iff/internal/learning"
 	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -443,6 +445,7 @@ func (s *Server) setupRoutes() {
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
 	onboardingHandler := startershandler.NewHandler(onboardingSvc, s.logger)
+	learningHandler := learninghandler.NewHandler(learning.NewService(dataStore, s.logger), s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
 	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
 	// Deletes agent-generated expression candidates nobody kept.
@@ -538,6 +541,7 @@ func (s *Server) setupRoutes() {
 	personalityHandler.RegisterRoutes(authRouter)
 	speechHandler.RegisterRoutes(authRouter)
 	onboardingHandler.RegisterRoutes(authRouter)
+	learningHandler.RegisterRoutes(authRouter)
 	ritualHandler.RegisterRoutes(authRouter)
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
