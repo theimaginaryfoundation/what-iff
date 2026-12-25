@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 
 import { GUIDE_LINKS } from '../../../core/constants/guides.constants';
 import { SparkleIconComponent } from '../../../shared/ui/icons/icons';
+import { TourLinkComponent } from '../../learning/tour-link.component';
 
 /** Copied threads waiting for a persona (see PersonalityWelcomeComponent.remoteSyncWaiting). */
 export interface RemoteSyncWaiting {
@@ -19,7 +20,7 @@ import { MarketplaceBrowseLinkComponent } from '../../../extensions/marketplace-
 @Component({
   selector: 'app-personality-welcome',
   standalone: true,
-  imports: [SparkleIconComponent, MarketplaceBrowseLinkComponent],
+  imports: [SparkleIconComponent, MarketplaceBrowseLinkComponent, TourLinkComponent],
   templateUrl: './personality-welcome.component.html',
   styleUrl: './personality-welcome.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

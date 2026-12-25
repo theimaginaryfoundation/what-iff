@@ -9,6 +9,7 @@ import { UtilityModelsService } from '../../core/services/utility-models.service
 import { roleNotSet } from '../../core/utils/background-models';
 import { hasDefaultModel } from '../../core/utils/default-model';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
+import { TourLinkComponent } from '../learning/tour-link.component';
 import { ProfileSettingsModalService } from '../profile-settings/profile-settings-modal.service';
 import { BackgroundModelsStepComponent } from './background-models-step.component';
 
@@ -27,7 +28,7 @@ import { BackgroundModelsStepComponent } from './background-models-step.componen
 @Component({
   selector: 'app-provider-key-prompt',
   standalone: true,
-  imports: [ModalComponent, BackgroundModelsStepComponent],
+  imports: [ModalComponent, BackgroundModelsStepComponent, TourLinkComponent],
   templateUrl: './provider-key-prompt.component.html',
   styleUrl: './provider-key-prompt.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

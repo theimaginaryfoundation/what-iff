@@ -143,7 +143,7 @@ export function mergeTypeDescription(type: MemoryMergeType): string {
 export function mergeUndoDescription(type: MemoryMergeType): string {
   switch (type) {
     case 'fold_live':
-      return 'Restores confidence and verified count; merged duplicates stay archived';
+      return 'Restores confidence and verified count, and brings the merged memories back';
     case 'link':
       return 'Removes the link tag from these memories';
     case 'archive':

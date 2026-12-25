@@ -54,7 +54,7 @@ describe('MemoryMergeHistoryPageComponent', () => {
     await setup([]);
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('h1 ui-help-hint button')?.getAttribute('aria-label')).toBe('What is merge history?');
-    expect(host.textContent).toContain('merged duplicates stay archived');
+    expect(host.textContent).toContain('brings the merged memories back');
     expect(host.textContent).not.toContain('Undo restores the prior state');
   });
 

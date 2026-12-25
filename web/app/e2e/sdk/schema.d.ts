@@ -5744,6 +5744,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/learning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get learning center progress
+         * @description The learning center lessons the account finished (ADR 0x068), and the credits each lesson still pays it. The lesson catalogue is part of the web app; the server does not know it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The account's progress */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningProgress"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learning/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish a lesson
+         * @description Records that the account finished a lesson and pays the lesson's reward, if this deployment offers one. Safe to repeat: a lesson is recorded and paid once. If the reward could not be paid, the lesson is still recorded, `granted_credits` is 0, and repeating the call tries the reward again.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @example first-look */
+                        lesson_id: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The account's progress, with what this call paid */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningCompletion"];
+                    };
+                };
+                /** @description No lesson_id, a malformed one, or the account already finished 100 other lessons */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/speech/preview": {
         parameters: {
             query?: never;
@@ -18224,6 +18336,21 @@ export interface components {
             personality_id: string;
             name: string;
             starters?: components["schemas"]["OnboardingStarter"][];
+        };
+        LearningProgress: {
+            /** @description Ids of the lessons the account finished, oldest first. */
+            completed: string[];
+            /** @description Credits each lesson still pays this account, by lesson id. Empty when nothing pays. */
+            rewards: {
+                [key: string]: number;
+            };
+        };
+        LearningCompletion: components["schemas"]["LearningProgress"] & {
+            /**
+             * Format: int64
+             * @description Credits this call paid; 0 when the lesson pays nothing or was already paid.
+             */
+            granted_credits: number;
         };
         /** @description One of the user's files the agent of a chat may change (ADR 0x046) */
         FileEditGrant: {

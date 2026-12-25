@@ -1,0 +1,106 @@
+<div class="learn">
+  <header class="learn__header">
+    <h1 class="learn__title">Learning center</h1>
+    <p class="learn__lead">Short tours of the real app, over sample data you can poke at. Nothing you do in them is saved.</p>
+  </header>
+
+  @if (newsTitles().length) {
+    <p class="learn__news" role="status" data-testid="learn-news">
+      <ui-star-icon [size]="18" [filled]="true" />
+      <span>
+        <strong>{{ newsTitles().join(", ") }}</strong> {{ newsTitles().length === 1 ? "is" : "are" }} done.
+        @if (learning.news()?.credits; as credits) {
+          {{ credits.toLocaleString() }} credits are on your account.
+        }
+      </span>
+    </p>
+  }
+  @if (learning.failed()) {
+    <p class="learn__notice" role="alert">
+      Your progress couldn't be loaded, but every lesson still works.
+      <button type="button" class="learn__link" (click)="learning.load()">Try again</button>
+    </p>
+  }
+
+  <section class="learn__hero" aria-labelledby="learn-next">
+    <app-constellation class="learn__hero-sky" chapter="first" [lit]="heroLit()" />
+    <div class="learn__hero-copy">
+      @if (!learning.loaded() && !learning.failed()) {
+        <h2 id="learn-next" class="sr-only">Loading your progress</h2>
+      } @else if (upNext(); as next) {
+        <p class="learn__eyebrow">{{ next.chapter === "first" ? "New here? Start with this" : "Up next" }}</p>
+        <h2 id="learn-next" class="learn__hero-title">{{ next.title }}</h2>
+        <p class="learn__hero-summary">{{ next.summary }}</p>
+        <div class="learn__hero-actions">
+          <ui-button variant="primary" data-testid="learn-start" (activate)="start(next)">
+            {{ next.chapter === "first" ? "Show me around" : "Start" }}
+          </ui-button>
+          <span class="learn__meta">
+            <ui-clock-icon [size]="13" /> {{ next.minutes }} minutes
+            @if (reward(next); as credits) {
+              <ui-badge intent="success">+{{ credits }} credits</ui-badge>
+            }
+          </span>
+        </div>
+      } @else {
+        <p class="learn__eyebrow">All {{ total }} done</p>
+        <h2 id="learn-next" class="learn__hero-title">You've lit the whole sky</h2>
+        <p class="learn__hero-summary">You know your way around. Any lesson can be taken again.</p>
+      }
+      @if (learning.loaded()) {
+        <p class="learn__pips" aria-hidden="true">
+          @for (star of stars(); track $index) {
+            <ui-star-icon [class.learn__pip--lit]="star" [size]="14" [filled]="star" />
+          }
+        </p>
+        <p class="learn__progress" data-testid="learn-progress">
+          {{ done() }} of {{ total }} lessons done
+          @if (creditsLeft(); as left) {
+            <span>· {{ left.toLocaleString() }} credits still to earn</span>
+          }
+        </p>
+      }
+    </div>
+  </section>
+
+  <div class="learn__chapters">
+    @for (chapter of chapters(); track chapter.id) {
+      <section class="learn__chapter" [attr.aria-labelledby]="'chapter-' + chapter.id">
+        <app-constellation class="learn__sky" [chapter]="chapter.id" [lit]="chapter.lit" />
+        <header class="learn__chapter-head">
+          <h2 class="learn__chapter-title" [id]="'chapter-' + chapter.id">{{ chapter.title }}</h2>
+          <span class="learn__chapter-count">{{ doneIn(chapter) }}/{{ chapter.lessons.length }}</span>
+          <p class="learn__chapter-summary">{{ chapter.summary }}</p>
+        </header>
+        <ul class="learn__lessons">
+          @for (lesson of chapter.lessons; track lesson.id) {
+            <li>
+              <button type="button" class="learn__lesson" [attr.data-testid]="'lesson-' + lesson.id" (click)="start(lesson)">
+                <ui-star-icon class="learn__star" [class.learn__star--lit]="isDone(lesson)" [size]="18" [filled]="isDone(lesson)" />
+                <span class="learn__lesson-copy">
+                  <span class="learn__lesson-title">
+                    {{ lesson.title }}
+                    @if (isDone(lesson)) {
+                      <span class="sr-only">(done)</span>
+                    }
+                  </span>
+                  <span class="learn__lesson-summary">{{ lesson.summary }}</span>
+                </span>
+                <span class="learn__lesson-side">
+                  {{ lesson.minutes }} min
+                  @if (reward(lesson); as credits) {
+                    <ui-badge intent="success">+{{ credits }}</ui-badge>
+                  }
+                </span>
+              </button>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+  </div>
+
+  <p class="learn__foot">
+    Rather read? The <a class="learn__link" [href]="guidesPath" target="_blank" rel="noopener">guides</a> go into the details.
+  </p>
+</div>

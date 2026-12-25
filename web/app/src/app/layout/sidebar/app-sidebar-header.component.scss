@@ -36,8 +36,12 @@
   order: 2;
 }
 
-.app-sidebar-header--collapsed .app-sidebar-header__help-trigger {
+.app-sidebar-header--collapsed .app-sidebar-header__learn {
   order: 3;
+}
+
+.app-sidebar-header--collapsed .app-sidebar-header__help-trigger {
+  order: 4;
 }
 
 .app-sidebar-header__brand {
@@ -67,6 +71,7 @@
   gap: 0.25rem;
 }
 
+.app-sidebar-header__learn,
 .app-sidebar-header__help-trigger,
 .app-sidebar-header__collapse-toggle {
   display: inline-flex;
@@ -100,6 +105,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-sidebar-header__learn,
   .app-sidebar-header__help-trigger,
   .app-sidebar-header__collapse-toggle {
     transition: none;

@@ -7,7 +7,7 @@ import { INTRO_STARTERS, StarterPrompt, introWelcomeLine } from './intro-starter
 describe('IntroStartersComponent', () => {
   let fixture: ComponentFixture<IntroStartersComponent>;
 
-  const buttons = (): HTMLButtonElement[] => Array.from(fixture.nativeElement.querySelectorAll('button'));
+  const buttons = (): HTMLButtonElement[] => Array.from(fixture.nativeElement.querySelectorAll('.intro__chips button'));
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({

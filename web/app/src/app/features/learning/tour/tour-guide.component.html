@@ -1,0 +1,92 @@
+<div class="tour__frame" aria-hidden="true"></div>
+
+@if (placement().spot; as spot) {
+  <div
+    class="tour__light"
+    aria-hidden="true"
+    [style.top.px]="spot.top"
+    [style.left.px]="spot.left"
+    [style.width.px]="spot.width"
+    [style.height.px]="spot.height"
+  ></div>
+}
+
+@if (tour.lesson(); as lesson) {
+  @switch (tour.phase()) {
+    @case ("paused") {
+      <section #card class="tour__pill" [class.tour__pill--in-chat]="url()?.startsWith('/chat')" aria-label="Tour paused" tabindex="-1">
+        <span class="tour__pill-text"
+          >Sample space <span class="tour__pill-lesson">· {{ lesson.title }}</span></span
+        >
+        <ui-button variant="primary" size="sm" (activate)="tour.carryOn()">Carry on</ui-button>
+        <ui-button variant="ghost" size="sm" (activate)="leave()">Leave</ui-button>
+      </section>
+    }
+    @case ("finished") {
+      <section
+        #card
+        class="tour__card tour__card--finished"
+        role="dialog"
+        aria-labelledby="tour-title"
+        tabindex="-1"
+        data-testid="tour-finished"
+      >
+        <ui-star-icon class="tour__star" [size]="56" [filled]="true" />
+        <h2 id="tour-title" class="tour__title">That's one more star</h2>
+        <p class="tour__body">You finished “{{ lesson.title }}”. Now try it where it counts.</p>
+        <div class="tour__finish-actions">
+          <ui-button variant="primary" (activate)="tryItForReal()">{{ lesson.tryIt.label }}</ui-button>
+          @if (nextLesson(); as next) {
+            <ui-button variant="secondary" (activate)="startNext()">Next: {{ next.title }}</ui-button>
+          }
+          <ui-button variant="ghost" (activate)="leave()">Back to the learning center</ui-button>
+        </div>
+      </section>
+    }
+    @default {
+      @if (tour.stop(); as stop) {
+        <section
+          #card
+          class="tour__card"
+          role="dialog"
+          aria-labelledby="tour-title"
+          aria-describedby="tour-body"
+          tabindex="-1"
+          data-testid="tour-card"
+          [attr.data-stop]="stop.id"
+          [attr.data-phase]="tour.phase()"
+          [attr.data-missing]="tour.missing() ? '' : null"
+          [class.tour__card--edge-top]="placement().edge === 'top'"
+          [class.tour__card--edge-bottom]="placement().edge === 'bottom'"
+          [style.top.px]="placement().card?.top"
+          [style.left.px]="placement().card?.left"
+          (keydown.escape)="tour.pause()"
+        >
+          <header class="tour__head">
+            <p class="tour__lesson">
+              {{ lesson.title }} <span class="tour__count">{{ tour.index() + 1 }} of {{ lesson.stops.length }}</span>
+            </p>
+            <ui-icon-button size="xs" ariaLabel="Hide the tour and look around" (activate)="tour.pause()">
+              <ui-eye-icon [size]="15" />
+            </ui-icon-button>
+            <ui-icon-button size="xs" ariaLabel="Leave the tour" (activate)="leave()"><ui-x-icon [size]="15" /></ui-icon-button>
+          </header>
+          <h2 id="tour-title" class="tour__title">{{ stop.title }}</h2>
+          <p id="tour-body" class="tour__body">{{ stop.body }}</p>
+          @if (stop.tryThis) {
+            <p class="tour__try"><strong>Try it:</strong> {{ stop.tryThis }}</p>
+          }
+          @if (lost()) {
+            <button type="button" class="tour__again" (click)="tour.carryOn()">Show me where again</button>
+          }
+          <footer class="tour__foot">
+            <span class="tour__sample">Sample data. Nothing is saved.</span>
+            <ui-button variant="ghost" size="sm" [disabled]="tour.index() === 0" (activate)="tour.back()">Back</ui-button>
+            <ui-button variant="primary" size="sm" (activate)="tour.next()">{{ tour.isLast() ? "Finish" : "Next" }}</ui-button>
+          </footer>
+          <div class="tour__progress" aria-hidden="true" [style.width.%]="((tour.index() + 1) / lesson.stops.length) * 100"></div>
+        </section>
+      }
+    }
+  }
+}

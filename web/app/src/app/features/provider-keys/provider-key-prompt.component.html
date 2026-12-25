@@ -70,6 +70,7 @@
   <div modal-footer class="key-prompt__actions">
     @if (step() === 0) {
       <button type="button" class="key-prompt__primary" (click)="addKey()">Add your OpenAI key</button>
+      <app-tour-link class="key-prompt__tour" label="See what it does first" />
     } @else if (step() === 1) {
       <button type="button" class="key-prompt__primary" (click)="chooseModels()">Choose models</button>
     } @else {

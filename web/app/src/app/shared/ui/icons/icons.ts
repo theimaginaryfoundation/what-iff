@@ -1253,6 +1253,33 @@ export class BellIconComponent {
 }
 
 @Component({
+  selector: 'ui-graduation-cap-icon',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <svg
+      [attr.width]="size()"
+      [attr.height]="size()"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 5 2 10l10 5 10-5-10-5z" />
+      <path d="M22 10v6" />
+      <path d="M6 12.5V17c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5" />
+    </svg>
+  `,
+})
+export class GraduationCapIconComponent {
+  readonly size = input(16);
+}
+
+@Component({
   selector: 'ui-circle-help-icon',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
