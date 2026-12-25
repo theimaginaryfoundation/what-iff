@@ -1,14 +1,16 @@
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 
 import { Chat } from '../../../../core/models/chat.model';
+import { SandboxDoor } from '../../../../core/models/sandbox-door.model';
 import { ChatService } from '../../../../core/services/chat.service';
 import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { ThreadListService } from '../../../../core/services/thread-list.service';
 import { RightPanelService } from '../../../../core/services/right-panel.service';
 import { ContextPanelService } from '../../services/context-panel.service';
+import { ThreadDoorService } from '../../services/thread-door.service';
 import { SANDBOX_COPY, ThreadSandboxComponent } from './thread-sandbox.component';
 
 function makeChat(partial: Partial<Chat> = {}): Chat {
@@ -29,6 +31,7 @@ describe('ThreadSandboxComponent', () => {
   let context: ContextPanelService;
   let chatService: { patchChat: ReturnType<typeof vi.fn>; createChat: ReturnType<typeof vi.fn>; setLastChatId: ReturnType<typeof vi.fn> };
   let confirmation: { confirm: ReturnType<typeof vi.fn> };
+  const door = signal<SandboxDoor | null>(null);
   let threadList: { applyChatUpdate: ReturnType<typeof vi.fn> };
 
   const host = () => fixture.nativeElement as HTMLElement;
@@ -41,6 +44,7 @@ describe('ThreadSandboxComponent', () => {
   }
 
   beforeEach(async () => {
+    door.set(null);
     chatService = { patchChat: vi.fn(), createChat: vi.fn(), setLastChatId: vi.fn() };
     confirmation = { confirm: vi.fn().mockResolvedValue(true) };
     threadList = { applyChatUpdate: vi.fn() };
@@ -54,6 +58,10 @@ describe('ThreadSandboxComponent', () => {
         { provide: ChatService, useValue: chatService },
         { provide: ConfirmationService, useValue: confirmation },
         { provide: ThreadListService, useValue: threadList },
+        {
+          provide: ThreadDoorService,
+          useValue: { door, failed: signal(false), waiting: signal([]), decided: signal([]), held: signal([]), load: vi.fn() },
+        },
       ],
     }).compileComponents();
     context = TestBed.inject(ContextPanelService);
@@ -80,12 +88,19 @@ describe('ThreadSandboxComponent', () => {
 
     expect(host().querySelector('.sandbox__label')?.textContent?.trim()).toBe('Sandboxed thread');
     expect(host().querySelector('.sandbox__note')).toBeNull();
+    expect(host().textContent).toContain('Checking…'); // an open door must not look closed while it loads
+    door.set({ rule: '', audience: '', open: false, items: [] });
+    fixture.detectChanges();
     const rows = Array.from(host().querySelectorAll('.sandbox__sees-row')).map(r => r.textContent?.replace(/\s+/g, ' ').trim());
     expect(rows).toContain('Your memoriesThis thread only');
     expect(rows).toContain('Other conversationsHidden');
     expect(host().querySelectorAll('.sandbox__sees-value--closed').length).toBe(5);
     expect(SANDBOX_COPY).toContain('A sandboxed thread');
     expect(button('sandbox-leave')).not.toBeNull();
+
+    door.set({ rule: 'only the campaign', audience: '', open: true, items: [] });
+    fixture.detectChanges();
+    expect(host().textContent).toContain('By your rule');
   });
 
   it('leaving the sandbox asks for confirmation and saves context_scope=account once confirmed', async () => {

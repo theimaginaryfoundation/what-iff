@@ -76,9 +76,9 @@ Some work happens around your conversations rather than in them. Choose the mode
 <!-- table: The background model roles, what each does, and what stops when it is off. -->
 | Background model | What it does | If it's off |
 | --- | --- | --- |
-| Memory and summaries | Saves memories, keeps the scratchpad and summarizes long threads | New chats don't add to memory or the scratchpad, and long threads aren't summarized. Existing memories are still used. |
+| Memory and summaries | Saves memories, keeps the scratchpad, summarizes long threads and takes a second look at memories for a [sandboxed thread](sandboxed-threads.md#let-memories-in) | New chats don't add to memory or the scratchpad, and long threads aren't summarized. Existing memories are still used. A sandboxed thread that lets memories in asks you about more of them. |
 | Memory tidying | Combines duplicate memories | Duplicates pile up. Only memories that match word for word are combined. |
-| Simple tasks | Names threads, picks expressions and modes, finds memories for replies, reads job schedules and decides when a [Discord](discord.md#who-can-tag) bot joins a conversation | Threads aren't named, expressions and modes don't change on their own, replies don't draw on memories, job schedules can't be read, and Discord bots join in only when tagged. |
+| Simple tasks | Names threads, picks expressions and modes, finds memories for replies, reads job schedules, checks which memories may come into a [sandboxed thread](sandboxed-threads.md#let-memories-in) and decides when a [Discord](discord.md#who-can-tag) bot joins a conversation | Threads aren't named, expressions and modes don't change on their own, replies don't draw on memories, job schedules can't be read, no memories come into a sandboxed thread by your rule, and Discord bots join in only when tagged. |
 | Personality generation | Writes a new personality from your answers | You can still write one yourself. |
 | Dictation | Turns what you say into text in the message box | The message box has no microphone. |
 

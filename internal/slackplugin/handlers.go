@@ -10,6 +10,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/slackrelay"
 	"go.uber.org/zap"
 )
@@ -37,6 +38,7 @@ type Store interface {
 
 	GetPersonality(ctx context.Context, userID, id uuid.UUID) (*models.Personality, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	relaykit.DoorStore
 	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	DeleteChat(ctx context.Context, userID, id uuid.UUID) error
 }

@@ -65,7 +65,7 @@ func newTestDatastore(t *testing.T, schemas ...func(*testing.T, *sql.DB)) (*Data
 		schema(t, db)
 	}
 	ensureChatMessageTestColumns(t, db)
-	ensureSandboxScratchpadTestTable(t, db)
+	ensureSandboxTestTables(t, db)
 	ensureChatForkTestColumns(t, db)
 
 	drv := entsql.OpenDB(dialect.SQLite, db)
@@ -80,9 +80,10 @@ func newTestDatastore(t *testing.T, schemas ...func(*testing.T, *sql.DB)) (*Data
 	return ds, cleanup
 }
 
-// ensureSandboxScratchpadTestTable adds sandbox_scratchpads to a hand-written schema that has chats:
-// GetChat reads it for every sandboxed chat, and the table postdates most test schemas.
-func ensureSandboxScratchpadTestTable(t *testing.T, db *sql.DB) {
+// ensureSandboxTestTables adds sandbox_scratchpads and the sandbox door's tables to a hand-written
+// schema that has chats: GetChat reads them for every sandboxed chat, and they postdate most test
+// schemas.
+func ensureSandboxTestTables(t *testing.T, db *sql.DB) {
 	t.Helper()
 	var name string
 	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chats'`).Scan(&name)
@@ -99,6 +100,32 @@ func ensureSandboxScratchpadTestTable(t *testing.T, db *sql.DB) {
 		personality_id uuid NOT NULL,
 		content text NOT NULL DEFAULT '',
 		UNIQUE (chat_id, personality_id)
+	)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS sandbox_doors (
+		id uuid PRIMARY KEY,
+		created_at datetime NOT NULL,
+		updated_at datetime NOT NULL,
+		user_id uuid NOT NULL,
+		chat_id uuid NOT NULL UNIQUE REFERENCES chats(id) ON DELETE CASCADE,
+		rule text NOT NULL DEFAULT '',
+		audience text NOT NULL DEFAULT '',
+		open bool NOT NULL DEFAULT false
+	)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS sandbox_door_items (
+		id uuid PRIMARY KEY,
+		created_at datetime NOT NULL,
+		updated_at datetime NOT NULL,
+		user_id uuid NOT NULL,
+		chat_id uuid NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		memory_id uuid NOT NULL,
+		content text NOT NULL,
+		reason text NOT NULL DEFAULT '',
+		private bool NOT NULL DEFAULT false,
+		status text NOT NULL DEFAULT 'waiting',
+		decided_at datetime,
+		UNIQUE (chat_id, memory_id)
 	)`)
 	require.NoError(t, err)
 }

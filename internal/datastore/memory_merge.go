@@ -204,6 +204,10 @@ func (d *Datastore) PersistMemoryMergeGroup(
 			_ = tx.Rollback()
 			return nil, err
 		}
+		if err := carrySandboxDoorAnswersTx(ctx, tx, existing.ID, absorbMemoryIDs); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
 		// The survivor stands for the whole group: it is external when any member is.
 		if mergeOpts.newOrigin != nil {
 			otherOrigins = append(otherOrigins, *mergeOpts.newOrigin)

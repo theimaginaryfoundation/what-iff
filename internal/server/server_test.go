@@ -2,13 +2,16 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry/telemetrytest"
 )
@@ -29,6 +32,30 @@ func TestMetricsMiddlewareRecordsRouteTemplateAndStatusClass(t *testing.T) {
 		telemetry.AttrHTTPRoute.String("/chat/{id}"),
 		telemetry.AttrHTTPStatusClass.String("4xx"),
 	))
+}
+
+// Trying a sandbox door's rule, or generating a personality, takes longer than the server's write
+// timeout. The handler extends its own deadline, which has to get through the middleware.
+func TestMetricsMiddleware_AHandlerCanExtendItsDeadline(t *testing.T) {
+	t.Parallel()
+	s := &Server{router: mux.NewRouter()}
+	s.router.Use(s.metricsMiddleware)
+	s.router.HandleFunc("/slow", func(w http.ResponseWriter, _ *http.Request) {
+		handlerutils.RefreshResponseWriteDeadline(w, time.Minute)
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte("done"))
+	})
+	srv := httptest.NewUnstartedServer(s.router)
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL + "/slow")
+	require.NoError(t, err)
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "done", string(body))
 }
 
 func TestNormalizeMetricRoutePattern(t *testing.T) {

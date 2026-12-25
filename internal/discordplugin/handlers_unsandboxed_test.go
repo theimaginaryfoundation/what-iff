@@ -71,6 +71,25 @@ func TestBindingASandboxedThreadNeedsNoAcknowledgementAndStoresNone(t *testing.T
 	assert.False(t, store.bindings[0].AllowUnrestricted)
 }
 
+// A sandbox whose owner let some memories in did so for the people who read it then (ADR 0x067).
+func TestBindingASandboxWithAnOpenDoorIsRefused(t *testing.T) {
+	botID, chatID := uuid.New(), uuid.New()
+	store := &stubStore{
+		bots:   map[uuid.UUID]*models.DiscordBotCredentials{botID: {ID: botID}},
+		doored: map[uuid.UUID]bool{chatID: true},
+	}
+	h := newHandler(store, &stubDiscord{})
+	rec := serve(t, h, http.MethodPost, "/bindings", bindBody(botID, chatID, map[string]any{"allow_unrestricted": true}))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "Close it")
+	assert.Empty(t, store.bindings)
+
+	store.doored = nil
+	rec = serve(t, h, http.MethodPost, "/bindings", bindBody(botID, chatID, nil))
+	assert.Equal(t, http.StatusCreated, rec.Code, "closed, it is a sandbox like any other")
+	assert.Equal(t, []models.SandboxDoor{{Rule: "x"}}, store.savedDoors, "whose owner has to name the new readers")
+}
+
 func TestARelayThreadCreatedByTheServerIsNeverAcknowledged(t *testing.T) {
 	botID := uuid.New()
 	store := &stubStore{bots: map[uuid.UUID]*models.DiscordBotCredentials{botID: {ID: botID}}}

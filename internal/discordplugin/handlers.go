@@ -17,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
@@ -48,6 +49,7 @@ type Store interface {
 
 	GetPersonality(ctx context.Context, userID, id uuid.UUID) (*models.Personality, error)
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	relaykit.DoorStore
 	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	DeleteChat(ctx context.Context, userID, id uuid.UUID) error
 	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
@@ -432,6 +434,13 @@ func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, c
 	chat, err := h.Store.GetChat(r.Context(), userID, chatID)
 	if err != nil {
 		h.fail(w, err, "Failed to load the thread")
+		return false, false
+	}
+	if refusal, err := relaykit.ConnectDoor(r.Context(), h.Store, userID, chat); err != nil {
+		h.fail(w, err, "Failed to connect the thread")
+		return false, false
+	} else if refusal != "" {
+		h.bad(w, refusal)
 		return false, false
 	}
 	if discordrelay.RelayThreadOpenWithoutAcknowledgement(chat) {

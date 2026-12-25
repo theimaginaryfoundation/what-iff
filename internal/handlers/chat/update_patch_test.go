@@ -22,6 +22,7 @@ import (
 func boolPtr(b bool) *bool { return &b }
 
 type fakeStore struct {
+	SandboxDoorStore          // nil unless a test of the sandbox door sets it
 	folderFiles               map[string][]uuid.UUID
 	getChatFn                 func(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
 	getChatContextFn          func(ctx context.Context, userID, chatID uuid.UUID) (*models.ChatContext, error)

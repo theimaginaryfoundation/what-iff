@@ -162,16 +162,24 @@ func relayPostNotApproved(output string) bool {
 	return json.Unmarshal([]byte(output), &res) == nil && res.Approved != nil && !*res.Approved
 }
 
-// AvailableToolsForChat is GetAvailableTools plus the post_to_* tools the chat's personality has a
-// channel for. Those are not UserToggleable in the catalog because most personalities have no
-// channel, and the Tools tab would offer a switch for a tool that is never there; where there is a
-// channel, disabled_tools turns them off like any other tool.
+// AvailableToolsForChat is GetAvailableTools plus the tools only some chats have: the post_to_*
+// tools the chat's personality has a channel for, and look_outside where a sandbox has a door. Those
+// are not UserToggleable in the catalog because the Tools tab would offer most chats a switch for a
+// tool that is never there; where there is one, disabled_tools turns it off like any other tool.
 func (a *Agent) AvailableToolsForChat(ctx context.Context, userID, chatID uuid.UUID) ([]ToolMeta, error) {
 	chat, err := a.ds.GetChat(ctx, userID, chatID)
 	if err != nil {
 		return nil, err
 	}
-	return append(GetAvailableTools(ctx, a.FirstPartyWebSearch()), a.relayPostToolsMeta(ctx, chat)...), nil
+	out := append(GetAvailableTools(ctx, a.FirstPartyWebSearch()), a.relayPostToolsMeta(ctx, chat)...)
+	if chat.IsSandboxed() && chat.SandboxDoor.Usable() {
+		for _, def := range agenttools.FunctionToolCatalog() {
+			if def.Spec.Name == agenttools.LookOutsideToolSpec.Name {
+				out = append(out, toolMeta(def))
+			}
+		}
+	}
+	return out, nil
 }
 
 func (a *Agent) relayPostToolsMeta(ctx context.Context, chat *models.Chat) []ToolMeta {

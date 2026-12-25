@@ -515,6 +515,16 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A job id as its `filter` reads that one job in full (whole prompt, model, skills, parameters and values, any status), which is how the model sees a prompt before rewriting it.
   Auto mood selection does not run in a sandboxed chat (`autoMoodSelectionSkipped`); its `change_mode` picks only its own personality's modes, refuses `model_override`, and mood rituals are not loaded.
   In every chat, dispatch refuses a tool the model was not offered that turn (`setOfferedTools`, recorded on every generation path including the sub-agent loops).
+- **The sandbox's door (ADR 0x067, `sandbox_door.go`):** `look_outside` is offered only in a sandboxed chat whose owner opened a door (`disableLookOutsideWithoutDoor`).
+  It searches the account's memories, judges up to 8 of them with `internal/softwall`, and returns the ones that pass; at most 3 looks per turn.
+  `doorJudge` picks the models: the one for simple tasks judges, and the one for memories gives the second opinion if it is in `softwall.MeasuredSeconds`; without a second opinion the owner is asked instead.
+  What neither model settles is saved as waiting, and `askAtTheDoor` asks the owner on a card only in a turn they started in the app; the card's text is emptied afterwards (`emptyPrompt`).
+  What the check stops is remembered as held, so asking again is no second try, and what the model could not judge is stored nowhere.
+  The judge is told what the account calls its owner (`doorOwner`), which the thread is not handed; when that cannot be read, nothing is judged.
+  `decideAtTheDoor` asks instead of passing when the memory was withheld under another wording or the model is not in `softwall.MeasuredModels`.
+  `stillIn` reads the door, the answers and the memories again right before anything is returned.
+  The tool's result never says that something was held back, and errors are logged instead of returned.
+  `PreviewSandboxDoor` tries a rule on the latest memories and saves nothing; when not one memory got an answer it fails with `ErrSandboxDoorNoAnswer`.
 - **Content moderation seam (`moderation_seam.go`, ADR 0x055):** `moderateTurnText`, unset here, lets another build check a turn's text and refuse the turn; nil checks nothing.
   Input is checked before anything is stored or started on a new send (`HandleUserMessage`), a retry and a regenerate (before any reply is taken back), and, for a run nothing checked first (`HandleUserMessageSync`, any later path), as the run starts (`moderateRunInput`, person's messages only; `ChatMessage.ModerationChecked` stops a second check).
   Output is checked with the reply's final text in `finishGeneration` and the local-model path, before `saveAgentResponse`.

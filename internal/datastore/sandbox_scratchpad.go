@@ -98,19 +98,8 @@ func upsertSandboxScratchpadTx(ctx context.Context, tx *ent.Tx, userID, chatID, 
 // sandboxed and that personalityID is userID's. Locking the chat row serializes every write to
 // its sandbox scratchpads, the first one included, before any row exists to lock.
 func lockSandboxChatTx(ctx context.Context, tx *ent.Tx, userID, chatID, personalityID uuid.UUID) error {
-	chat, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Select(entchat.FieldID, entchat.FieldContextScope).
-		Modify(lockRowForUpdate).
-		Only(ctx)
-	if ent.IsNotFound(err) {
-		return ErrChatNotFound
-	}
-	if err != nil {
+	if err := lockSandboxedTx(ctx, tx, userID, chatID); err != nil {
 		return err
-	}
-	if models.ContextScope(chat.ContextScope) != models.ContextScopeSandbox {
-		return ErrChatNotSandboxed
 	}
 	owned, err := tx.Personality.Query().
 		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
@@ -120,6 +109,25 @@ func lockSandboxChatTx(ctx context.Context, tx *ent.Tx, userID, chatID, personal
 	}
 	if !owned {
 		return ErrPersonalityNotFound
+	}
+	return nil
+}
+
+// lockSandboxedTx is lockSandboxChatTx for data of the sandbox itself, whoever it speaks as.
+func lockSandboxedTx(ctx context.Context, tx *ent.Tx, userID, chatID uuid.UUID) error {
+	chat, err := tx.Chat.Query().
+		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
+		Select(entchat.FieldID, entchat.FieldContextScope).
+		Modify(lockRowForNoKeyUpdate).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return ErrChatNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if models.ContextScope(chat.ContextScope) != models.ContextScopeSandbox {
+		return ErrChatNotSandboxed
 	}
 	return nil
 }

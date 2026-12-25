@@ -23,6 +23,10 @@ const (
 	// once the person approves the exact change (ADR 0x042, enforced approvals). The agent did not
 	// choose to ask and cannot skip it.
 	AgentPromptSourceToolApproval AgentPromptSource = "tool_approval"
+	// AgentPromptSourceSandboxDoor asks the owner which memories their rule did not settle may come
+	// into a sandboxed chat (ADR 0x067). The agent did not choose to ask, and is not told the answer
+	// beyond the memories let in.
+	AgentPromptSourceSandboxDoor AgentPromptSource = "sandbox_door"
 )
 
 // AgentPromptKind is the shape of the card.

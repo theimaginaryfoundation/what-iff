@@ -2508,6 +2508,12 @@ func relatedMemoryReadable(chatID, activePersonalityID uuid.UUID, sandboxed bool
 	if sandboxed {
 		return chatScoped
 	}
+	return memory.Or(chatScoped, accountMemoryReadable(activePersonalityID))
+}
+
+// accountMemoryReadable is the account half of relatedMemoryReadable: the User-scoped memories that
+// are unpinned or pinned to the active personality.
+func accountMemoryReadable(activePersonalityID uuid.UUID) predicate.Memory {
 	pinned := memory.PinnedPersonalityIDIsNil()
 	if activePersonalityID != uuid.Nil {
 		pinned = memory.Or(
@@ -2515,7 +2521,7 @@ func relatedMemoryReadable(chatID, activePersonalityID uuid.UUID, sandboxed bool
 			memory.PinnedPersonalityIDEQ(activePersonalityID),
 		)
 	}
-	return memory.Or(chatScoped, memory.And(memory.ScopeEQ(memory.ScopeUser), pinned))
+	return memory.And(memory.ScopeEQ(memory.ScopeUser), pinned)
 }
 
 // GetRelatedSummaryMemories returns Summary-scope memories (per-chat checkpoint summaries) ranked
