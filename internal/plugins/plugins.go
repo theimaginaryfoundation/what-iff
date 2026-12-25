@@ -166,7 +166,8 @@ type TurnRegeneration struct {
 // but left out of the model's context and of message listings. Only the latest
 // turn in a chat can be revised, and the errors are the agent's
 // (agent.ErrTurnNotLatest and the rest; datastore.ErrChatMessageNotFound for a
-// message that is not the user's).
+// message that is not the user's), or those of datastore.CheckAccountAccess for an
+// account the build refuses or could not check.
 type TurnReviser interface {
 	// SupersedeTurn takes back the turn userMessageID starts and stops the
 	// turn's own runs that are still going (not other runs in the chat); a

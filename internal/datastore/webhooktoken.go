@@ -209,11 +209,12 @@ func (d *Datastore) AuthenticateWebhookToken(ctx context.Context, rawToken strin
 	}
 
 	owner := entToken.Edges.Owner
-	if owner.DeletionScheduledFor != nil {
-		return nil, ErrAccountPendingDeletion
-	}
+	// The build's refusal comes before the deletion lock, as it does for a signed-in request.
 	if err := d.CheckAccountAccess(ctx, owner.ID); err != nil {
 		return nil, err
+	}
+	if owner.DeletionScheduledFor != nil {
+		return nil, ErrAccountPendingDeletion
 	}
 	roleName := "user"
 	for _, role := range owner.Edges.Roles {

@@ -67,6 +67,18 @@ func TestAgentCompleterChecksTheAccountFirst(t *testing.T) {
 	assert.ErrorIs(t, complete(nil), models.ErrInvalidCompletionRequest)
 }
 
+func TestAgentTurnReviserLeavesARefusedAccountsTurnAlone(t *testing.T) {
+	prev := checkAccountAccess
+	t.Cleanup(func() { checkAccountAccess = prev })
+	// The agent has no datastore, so a take-back that got past the check would panic.
+	var s plugins.TurnReviser = agentTurnStarter{agent: &agent.Agent{}}
+	refused := &datastore.AccountRefusedError{Code: "account_paused", Message: "This account is paused."}
+	for hookErr, want := range map[error]error{refused: refused, errors.New("db down"): datastore.ErrAccountCheckFailed} {
+		checkAccountAccess = func(context.Context, *datastore.Datastore, uuid.UUID) error { return hookErr }
+		assert.ErrorIs(t, s.SupersedeTurn(context.Background(), uuid.New(), uuid.New()), want)
+	}
+}
+
 func TestAgentBackgroundCallerRejectsACallWithoutAUser(t *testing.T) {
 	// A nil agent proves the guard runs before any agent call.
 	var s plugins.BackgroundCaller = agentTurnStarter{}

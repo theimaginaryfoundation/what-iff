@@ -17,7 +17,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
   A file over `handlerutils.MaxUploadBytes` is refused (`plugins.ErrAttachmentTooLarge`) before anything buffers it.
   The ingester depends on a small interface (`attachmentDatastore`) plus the agent's file store and chunk pipeline, wired by `newAgentAttachmentIngester`.
   The attachment it returns goes on the plugin turn's message.
-  The completer and the ingester ask `Datastore.CheckAccountAccess` first, so a plugin does neither for an account the build refuses.
+  The completer, the ingester and `SupersedeTurn` ask `Datastore.CheckAccountAccess` first, so a plugin does none of them for an account the build refuses.
   Sub-routers use `/api` prefix; some routes use `/api/v1/...` (see `server.go` comments).
 - **`Config` (`config.go`):** Env-driven environment name (`ENV` only; a conflicting `ENVIRONMENT` stops startup), host/port, CORS, OpenAI/Anthropic keys, S3, **agent job scheduler** flags (in-process vs distributed lock), token encryption secret, `ClientIPHeader` (`CLIENT_IP_HEADER`, the proxy-set header share-link unlock limits read the visitor's address from, ADR 0x051 §4) and `ClientIPProxySecret` (`CLIENT_IP_PROXY_SECRET`, which a request must carry for that header to count), and a `RequireBilling` feature flag — consumed by a private billing implementation when one is linked; a no-op otherwise.
   Payment-processor keys (`STRIPE_*`) are not part of `Config`: a linked billing implementation reads them from the environment itself, so the open-source server never looks at them.

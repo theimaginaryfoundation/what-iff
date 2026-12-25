@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -78,4 +79,12 @@ func TestAuthenticateWebhookToken_AccountAccess(t *testing.T) {
 	p, err := ds.AuthenticateWebhookToken(ctx, raw)
 	require.NoError(t, err)
 	require.Equal(t, userID, p.UserID)
+
+	// An account both refused and scheduled for deletion gets the build's answer; allowed, the lock's.
+	require.NoError(t, ds.dbClient.User.UpdateOneID(userID).SetDeletionScheduledFor(time.Now().Add(time.Hour)).Exec(ctx))
+	_, err = ds.AuthenticateWebhookToken(ctx, raw)
+	require.ErrorIs(t, err, ErrAccountPendingDeletion)
+	result = &AccountRefusedError{Code: "account_paused", Message: "This account is paused."}
+	_, err = ds.AuthenticateWebhookToken(ctx, raw)
+	require.ErrorAs(t, err, &refused)
 }

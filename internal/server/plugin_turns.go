@@ -38,10 +38,14 @@ func (s agentTurnStarter) StartUserTurn(ctx context.Context, turn plugins.UserTu
 	return s.agent.HandleUserMessage(ctx, msg)
 }
 
-// SupersedeTurn implements plugins.TurnReviser through agent.SupersedeTurn.
+// SupersedeTurn implements plugins.TurnReviser through agent.SupersedeTurn, and changes nothing for
+// an account the build refuses.
 func (s agentTurnStarter) SupersedeTurn(ctx context.Context, userID, userMessageID uuid.UUID) error {
 	if userID == uuid.Nil || userMessageID == uuid.Nil {
 		return errTurnMissingTarget
+	}
+	if err := s.agent.DataStore().CheckAccountAccess(ctx, userID); err != nil {
+		return err
 	}
 	return s.agent.SupersedeTurn(ctx, userID, userMessageID)
 }
