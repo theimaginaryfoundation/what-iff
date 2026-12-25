@@ -59,7 +59,13 @@ func (m *Manager) putOffUnchecked(ctx context.Context, userID, chatID uuid.UUID,
 	if !errors.Is(runErr, agent.ErrPromptNotChecked) || runStopped(runErr) {
 		return false
 	}
-	if opts.manual || job.ScheduleType != models.AgentJobScheduleTypeAt {
+	if opts.manual {
+		// The stored next run may be one that is due and has not run yet, which a repeat job makes up
+		// (schedule.RepeatTrigger). A run made by hand that did nothing must not move the job past it.
+		m.recordSkipUntil(ctx, runOutcomeSkippedModeration, userID, chatID, job, nil, uncheckedReason)
+		return true
+	}
+	if job.ScheduleType != models.AgentJobScheduleTypeAt {
 		m.recordSkip(ctx, runOutcomeSkippedModeration, userID, chatID, job, runAt, uncheckedReason)
 		return true
 	}

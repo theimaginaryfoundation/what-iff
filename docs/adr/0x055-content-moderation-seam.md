@@ -43,7 +43,7 @@ Only a person's text is checked.
 The welcome message's prompt is written by the app, so its check carries an empty text: nothing in it can count against the person, and a build may still refuse an account it holds back.
 
 The reply is checked, when the build wants it, with its final text before it is saved, on every model path (`finishGeneration`, the local-model path).
-A blocked reply fails the run, and no partial reply is kept, nor the working notes an Advanced run saved on its job (ADR 0x026).
+A blocked reply fails the run, and no partial reply is kept, nor the working notes and tool calls an Advanced run saved on its job (ADR 0x026).
 Replies stream to the job's draft as they are generated, so a client following the draft may already have read part of it.
 The output check keeps a reply out of the chat and its history, not off the wire.
 
@@ -73,7 +73,7 @@ Agent jobs, in the scheduler (`internal/agentjobs/scheduler/moderation.go`):
   A repeating job skips the run and keeps its schedule.
   A one-off job is tried again after 5 and 10 minutes, and fails if the check is still unavailable.
   If it is moved to a later time meanwhile, it runs at that time instead.
-  A run made by hand is skipped, and the job is left as it was.
+  A run made by hand is skipped, and the job is left as it was, its next run included.
   So a one-off job that comes up while another run of it is still going is tried again 5 minutes later; by then that run has usually finished the job, and nothing happens.
 - **The reply could not be checked:** the run failed, because the model and its tools already ran.
 

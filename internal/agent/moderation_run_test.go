@@ -217,7 +217,7 @@ func TestModerateRunPrompt_StoppedDuringTheCheck(t *testing.T) {
 }
 
 // A reply moderation refuses leaves nothing in the thread, not even the working notes an Advanced run
-// saves as it goes.
+// saves as it goes, and those are not left on the job either.
 func TestModerateRun_RefusedReplyKeepsNoNotes(t *testing.T) {
 	for name, start := range map[string]func(*promptRuns, string) error{
 		"scheduled":          (*promptRuns).scheduled,
@@ -238,6 +238,7 @@ func TestModerateRun_RefusedReplyKeepsNoNotes(t *testing.T) {
 				t.Cleanup(func() { moderateTurnText = prev })
 				var run uuid.UUID
 				var notes *models.AgentRunDraft
+				var draftCalls int
 				moderateTurnText = func(ctx context.Context, a *Agent, c ModerationCheck) (ModerationVerdict, error) {
 					if c.Stage != ModerationStageOutput {
 						return ModerationVerdict{}, nil
@@ -245,6 +246,7 @@ func TestModerateRun_RefusedReplyKeepsNoNotes(t *testing.T) {
 					run = c.JobID
 					if saved, err := r.client.Job.Get(ctx, run); err == nil {
 						notes = saved.DraftAgentRun
+						draftCalls = r.client.ToolCall.Query().CountX(ctx)
 					}
 					return answer()
 				}
@@ -254,6 +256,7 @@ func TestModerateRun_RefusedReplyKeepsNoNotes(t *testing.T) {
 
 				require.NotNil(t, notes, "the run had saved its notes")
 				require.NotEmpty(t, notes.Run.Steps)
+				require.NotZero(t, draftCalls, "and its tool calls")
 				page, err := r.a.ds.ListChatMessages(r.ctx(), r.userID, r.chatID, 1, 10, models.ChatMessageFilters{})
 				require.NoError(t, err)
 				require.Empty(t, page.Results)
@@ -261,6 +264,12 @@ func TestModerateRun_RefusedReplyKeepsNoNotes(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, models.JobStatusFailed, job.Status)
 				require.Equal(t, code, job.ErrorCode)
+
+				saved := r.client.Job.GetX(context.Background(), run)
+				require.Nil(t, saved.DraftAgentRun)
+				require.Empty(t, saved.DraftDeltas)
+				require.Empty(t, saved.DraftReasoning)
+				require.Zero(t, r.client.ToolCall.Query().CountX(context.Background()))
 			})
 		}
 	}

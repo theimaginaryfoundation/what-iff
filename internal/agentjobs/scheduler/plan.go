@@ -124,11 +124,16 @@ func scheduleTooOften(limits planlimits.Limits, job *models.AgentJob, after time
 
 // recordSkip stores the reason and the job's next run, and tells the owner when it is new.
 func (m *Manager) recordSkip(ctx context.Context, outcome string, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time, reason string) {
-	recordRun(ctx, outcome)
 	next, scheduleErr := computeNextRunAt(*job, runAt)
 	if scheduleErr != nil {
 		next = nil
 	}
+	m.recordSkipUntil(ctx, outcome, userID, chatID, job, next, reason)
+}
+
+// recordSkipUntil is recordSkip with the job's next run given; nil keeps the stored one.
+func (m *Manager) recordSkipUntil(ctx context.Context, outcome string, userID, chatID uuid.UUID, job *models.AgentJob, next *time.Time, reason string) {
+	recordRun(ctx, outcome)
 	if err := m.ds.RecordAgentJobSkip(ctx, userID, job.ID, next, reason); err != nil {
 		m.logger.Warn("scheduler: could not store why a run was skipped",
 			zap.String("agent_job_id", job.ID.String()), zap.Error(err))

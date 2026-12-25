@@ -564,18 +564,22 @@ func stoppedTurnError(ctx context.Context, err error) error {
 
 // finalizeEphemeralAdvancedDraft saves a failed or stopped agent-job Advanced run (ADR 0x026) as a
 // partial reply from its draft, as a chat turn's failure path does. A turn without an Advanced
-// draft is left to its caller's status handling.
+// draft is left to its caller's status handling. A run whose reply moderation refused saves nothing,
+// and its draft is deleted from the job.
 func (a *Agent) finalizeEphemeralAdvancedDraft(ctx context.Context, userID uuid.UUID, draftJob *models.Job, chatID uuid.UUID, cause error) {
 	if draftJob == nil || a.ds == nil {
 		return
 	}
-	// The notes can hold the reply moderation refused, so nothing of the run is kept. The caller
-	// still ends the job.
-	if failsWithoutPartial(cause) {
-		return
-	}
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
 	defer cancel()
+	// The notes can hold the reply moderation refused, so nothing of the run is kept, on the job
+	// either. The caller still ends the job.
+	if failsWithoutPartial(cause) {
+		if err := a.ds.ClearJobDraftDeltas(persistCtx, userID, draftJob.ID); err != nil {
+			a.logger.Warn("failed to clear the draft of a refused run", zap.String("job_id", draftJob.ID.String()), zap.Error(err))
+		}
+		return
+	}
 	cancelled := errors.Is(cause, context.Canceled) || ctx.Err() != nil
 	if _, err := a.ds.FinalizeAdvancedDraft(persistCtx, userID, draftJob.ID, chatID, cancelled, cause.Error(), failureCode(cause)); err != nil {
 		a.logger.Warn("failed to save the Advanced run's partial reply", zap.String("job_id", draftJob.ID.String()), zap.Error(err))

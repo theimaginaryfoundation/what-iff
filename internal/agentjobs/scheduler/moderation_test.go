@@ -167,6 +167,26 @@ func TestModeration_UncheckedRunNowLeavesTheJob(t *testing.T) {
 	require.Eventually(t, func() bool { return len(f.thread(t, job)) == 1 }, 10*time.Second, 20*time.Millisecond)
 }
 
+// Run now on a repeating job whose own run is due but has not happened yet (the scheduler was down)
+// leaves that run to be made up.
+func TestModeration_UncheckedRunNowKeepsADueRun(t *testing.T) {
+	f := newRunLimitFixture(t)
+	m, _ := f.manager(zap.NewNop())
+	f.agent.run = func(int) error { return errUnchecked }
+	due := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+
+	for _, job := range []*models.AgentJob{f.job(t, hourly), f.lastOfSeries(t)} {
+		f.client.AgentJob.UpdateOneID(job.ID).SetNextRunAt(due).ExecX(context.Background())
+		m.executeAgentJobWithOptions(context.Background(), f.userID, job.ID, executionOptions{manual: true, allowPaused: true})
+
+		got := f.stored(t, job)
+		require.Equal(t, models.AgentJobStatusActive, got.Status, job.ScheduleType)
+		require.Equal(t, uncheckedReason, got.LastError)
+		require.WithinDuration(t, due, *got.NextRunAt, 0, job.ScheduleType)
+		require.Len(t, f.thread(t, job), 1)
+	}
+}
+
 // A one-off job moved to a later time while its retry waits runs at the new time, not when the retry
 // comes up.
 func TestModeration_RetryLeavesAMovedOneOffAlone(t *testing.T) {
