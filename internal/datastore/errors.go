@@ -44,6 +44,12 @@ var (
 	ErrAgentJobNeedsValues = errors.New("agent job needs parameter values")
 	// ErrAgentJobRepeatRunsDone is what a *RepeatRunsDoneError matches with errors.Is.
 	ErrAgentJobRepeatRunsDone = errors.New("repeat series has already made that many runs")
+	// ErrAgentJobActiveLimit, ErrAgentJobRunStartedJob and ErrAgentJobTooSoon are the limits on an
+	// agent starting jobs (AgentJobTurn): the account's active jobs, one job per job run, and how soon
+	// a job a run started may first run.
+	ErrAgentJobActiveLimit   = errors.New("the account has as many active agent jobs as an agent may add to")
+	ErrAgentJobRunStartedJob = errors.New("this job run has already started a job")
+	ErrAgentJobTooSoon       = errors.New("a job started by a job run would first run too soon")
 
 	// Chat-related errors
 	ErrChatNotFound                            = errors.New("chat not found")

@@ -202,7 +202,7 @@ func TestSandboxedChat_DispatchRefusesCreateAgentJobAndTheHandlerDoesToo(t *test
 
 	// Even if it were dispatched (a future change to the offered set), the handler refuses on its
 	// own and touches nothing: the Agent has no datastore, so reaching it would panic.
-	out, err := a.createAgentJobTool(context.Background(), chat, args)
+	out, err := a.createAgentJobTool(context.Background(), chat, nil, args)
 	require.NoError(t, err)
 	var res createAgentJobToolResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res))

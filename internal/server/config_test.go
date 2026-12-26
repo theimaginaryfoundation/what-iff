@@ -215,6 +215,15 @@ func TestNewConfig_MockLLMOptions(t *testing.T) {
 	}
 }
 
+func TestNewConfig_AgentJobsMaxActive(t *testing.T) {
+	for value, want := range map[string]int{"": 50, " 10 ": 10, "0": 0, "-1": 50, "lots": 50} {
+		t.Setenv("AGENTJOBS_MAX_ACTIVE", value)
+		if got := NewConfig().AgentJobsMaxActive; got != want {
+			t.Errorf("AGENTJOBS_MAX_ACTIVE=%q: got %d, want %d", value, got, want)
+		}
+	}
+}
+
 func TestNewConfig_LLMCallTimeouts(t *testing.T) {
 	tests := []struct {
 		name                string

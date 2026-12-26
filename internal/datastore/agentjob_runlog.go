@@ -45,11 +45,8 @@ func (d *Datastore) ReserveAgentJobRun(ctx context.Context, run models.AgentJobR
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
-	// SQLite (tests) lets one writer in at a time, and has no advisory locks.
-	if dialectName == dialect.Postgres {
-		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "agent_job_runs:"+run.UserID.String()); err != nil {
-			return uuid.Nil, used, fmt.Errorf("lock the user's agent job runs: %w", err)
-		}
+	if err := lockUserRows(ctx, tx, dialectName, "agent_job_runs", run.UserID); err != nil {
+		return uuid.Nil, used, err
 	}
 	used, err = agentJobRunsSince(ctx, tx.AgentJobRun, run.UserID, run.StartedAt.Add(-window))
 	if err != nil {
@@ -67,6 +64,19 @@ func (d *Datastore) ReserveAgentJobRun(ctx context.Context, run models.AgentJobR
 	}
 	d.pruneAgentJobRuns(ctx, run.StartedAt)
 	return row.ID, used, nil
+}
+
+// lockUserRows holds an advisory lock on what (a name the callers share) for the user until tx ends,
+// so a check and the write it allows are one step on every instance. SQLite (tests) lets one writer
+// in at a time, and has no advisory locks.
+func lockUserRows(ctx context.Context, tx *ent.Tx, dialectName, what string, userID uuid.UUID) error {
+	if dialectName != dialect.Postgres {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", what+":"+userID.String()); err != nil {
+		return fmt.Errorf("lock the user's %s: %w", what, err)
+	}
+	return nil
 }
 
 // LogAgentJobRun logs a run the limit counts but does not hold back (a webhook's background run).

@@ -104,6 +104,8 @@ services:
       # the legacy FREE_TIER_MESSAGE_LIMIT message counter has been removed.
       # Enable AgentJobsScheduler
       ENABLE_AGENTJOBS_SCHEDULER: ${ENABLE_AGENTJOBS_SCHEDULER:-true}
+      # Active jobs an account may have before its agents cannot add more (see .env.example)
+      AGENTJOBS_MAX_ACTIVE: ${AGENTJOBS_MAX_ACTIVE:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8081,http://localhost:8082,http://localhost:4200,http://localhost:4201}
     # Load the generated secrets. The server's env-file loader never overrides
     # a variable that is already set, so shell and .env values take precedence.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/params"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
@@ -62,6 +63,23 @@ func jobParamsToolError(err error) string {
 		return "the job can't be active until every parameter has a value; missing: " + names
 	}
 	return ""
+}
+
+// jobWriteRefusal turns a refused job write into the message the model gets, saying what to do
+// instead, or "" when err is a failure rather than a refusal.
+func jobWriteRefusal(err error) string {
+	switch {
+	case errors.Is(err, datastore.ErrAgentJobActiveLimit):
+		return "this account already has as many active jobs as you may add to, so change an existing one with update_agent_job instead, or ask the user which jobs to pause or delete"
+	case errors.Is(err, datastore.ErrAgentJobRunStartedJob):
+		return "a scheduled run can start only one job and this run already has, so put the rest in that job with update_agent_job, or tell the user what else you would schedule"
+	case errors.Is(err, datastore.ErrAgentJobTooSoon):
+		return fmt.Sprintf("minimum recurring interval is %d minutes, which also applies to a job started by a scheduled run, so schedule its first run at least %d minutes from now", models.MinRepeatIntervalMinutes, models.MinRepeatIntervalMinutes)
+	case errors.Is(err, datastore.ErrAgentJobRepeatRunsDone):
+		return err.Error()
+	default:
+		return jobParamsToolError(err)
+	}
 }
 
 // missingParamsNote is the note a tool result carries when the job waits for values.

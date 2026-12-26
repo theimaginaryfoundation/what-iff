@@ -115,10 +115,10 @@ tool-loaded-now                              gemini                  3    8695  
 tool-loaded-now                              chat-completions        1    7664       0
 tool-loaded-now                              chat-completions        2    8645    2357
 tool-loaded-now                              chat-completions        3    8695    7678
-tools-all-loaded                             openai                  1   19709       0
-tools-all-loaded                             claude                  1   20014       0
-tools-all-loaded                             gemini                  1   19846       0
-tools-all-loaded                             chat-completions        1   19846       0
+tools-all-loaded                             openai                  1   19732       0
+tools-all-loaded                             claude                  1   20037       0
+tools-all-loaded                             gemini                  1   19869       0
+tools-all-loaded                             chat-completions        1   19869       0
 tools-some-off                               openai                  1    6922       0
 tools-none                                   openai                  1     931       0
 app-context                                  openai                  1    7867       0
