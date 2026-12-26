@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -124,7 +125,7 @@ func TestTurnSnapshots(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if slices.ContainsFunc(runs, func(r *run) bool { return r.story == "" }) {
+	if len(runs) == 0 || slices.ContainsFunc(runs, func(r *run) bool { return r.story == "" }) {
 		t.Skip(onlySomeRan)
 	}
 	files := map[string]string{}
@@ -245,7 +246,6 @@ func short(s string) string {
 }
 
 // The scripted turns: what the loop does when the model, the person or the vendor does something.
-// Left out until their bugs are fixed: a follow-up sent while a turn runs (it is sometimes answered twice).
 var turnCases = []struct {
 	name, about string
 	run         func(w *snapWorld)
@@ -349,6 +349,20 @@ var turnCases = []struct {
 				w.stop()
 				return modeltest.Answer{Text: "Too late."}
 			})
+		},
+	},
+	{
+		name: "steered", about: "The person adds something while the model works. The running turn takes it in.",
+		run: func(w *snapWorld) {
+			w.send(models.ChatMessage{Message: "What files do I have?"},
+				func(modeltest.Round) modeltest.Answer {
+					w.steer("Only the pictures.")
+					return modeltest.Answer{Calls: []modeltest.Call{modeltest.NewCall("list", map[string]any{"kind": "files"})}}
+				},
+				func(r modeltest.Round) modeltest.Answer {
+					assert.Contains(w.t, r.Body, "Only the pictures.", "the running turn did not get the follow-up")
+					return modeltest.Answer{Text: "No pictures."}
+				})
 		},
 	},
 	{
@@ -467,6 +481,14 @@ func (w *snapWorld) stop() {
 	for _, id := range ids {
 		assert.NoError(w.t, w.agent.CancelJob(w.ctx, w.userID, id))
 	}
+}
+
+// steer is the person sending a message while a turn runs.
+func (w *snapWorld) steer(text string) {
+	_, err := w.agent.HandleUserMessage(w.requestContext(), models.ChatMessage{
+		ChatID: w.chatID, Origin: models.MessageOriginUser, Message: text, SentAt: w.clock.Add(30 * time.Second), Steer: true,
+	})
+	assert.NoError(w.t, err)
 }
 
 // background gives the app's own work a model, which answers each kind of request.
