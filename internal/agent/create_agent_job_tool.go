@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
@@ -204,7 +205,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 
 	// Attach the skills to the new job so they are loaded at run time. The job exists by now, so a
 	// failure is reported in the result's note rather than as a failed call.
-	var notes, notAttached, unattached []string
+	var notes, notAttached, retry, deleted []string
 	for _, skill := range jobSkills {
 		if attachErr := a.ds.AddAgentJobRitual(ctx, chat.UserID, created.ID, skill.ID); attachErr != nil {
 			a.logger.Warn("failed to attach skill to agent job",
@@ -213,11 +214,19 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 				zap.Error(attachErr),
 			)
 			notAttached = append(notAttached, skill.ID.String())
-			unattached = append(unattached, fmt.Sprintf("%s (%s)", skillSlug(skill), skill.ID))
+			name := fmt.Sprintf("%s (%s)", skillSlug(skill), skill.ID)
+			if errors.Is(attachErr, datastore.ErrRitualNotFound) {
+				deleted = append(deleted, name)
+			} else {
+				retry = append(retry, name)
+			}
 		}
 	}
-	if len(unattached) > 0 {
-		notes = append(notes, "The job was created, but some skills could not be attached to it: "+strings.Join(unattached, ", ")+". Set them with update_agent_job (skill_ids).")
+	if len(retry) > 0 {
+		notes = append(notes, "The job was created, but some skills could not be attached to it: "+strings.Join(retry, ", ")+". Set them with update_agent_job (skill_ids).")
+	}
+	if len(deleted) > 0 {
+		notes = append(notes, "The job was created without these skills, which were deleted in the meantime: "+strings.Join(deleted, ", ")+". Don't try to attach them again.")
 	}
 	if note := missingParamsNote(created.MissingParameters); note != "" {
 		notes = append(notes, note)

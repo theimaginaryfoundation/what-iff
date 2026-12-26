@@ -24,7 +24,7 @@ type runSubagentToolArgs struct {
 	Message       string   `json:"message"`
 	PersonalityID string   `json:"personality_id,omitempty"`
 	Model         string   `json:"model,omitempty"`
-	RitualIDs     []string `json:"skill_ids,omitempty"`
+	SkillIDs      []string `json:"skill_ids,omitempty"`
 	// RitualIDsAlias is not advertised in the tool spec. It is decoded only so a sandboxed chat
 	// can refuse a model that passes skills under the internal name ("ritual_ids"); a
 	// chat that is not sandboxed ignores it, as before.
@@ -44,7 +44,7 @@ func sandboxedSubagentRefusal(chat *models.Chat, args runSubagentToolArgs) strin
 			return note
 		}
 	}
-	for _, ids := range [][]string{args.RitualIDs, args.RitualIDsAlias} {
+	for _, ids := range [][]string{args.SkillIDs, args.RitualIDsAlias} {
 		for _, id := range ids {
 			if strings.TrimSpace(id) != "" {
 				return note
@@ -128,7 +128,7 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 			return marshalSubagentToolResult(runSubagentToolResult{Success: false, Error: refusal})
 		}
 		// Whatever a sandboxed chat passed, it gets no other persona and no skills.
-		toolArgs.PersonalityID, toolArgs.RitualIDs, toolArgs.RitualIDsAlias = "", nil, nil
+		toolArgs.PersonalityID, toolArgs.SkillIDs, toolArgs.RitualIDsAlias = "", nil, nil
 	}
 
 	modelName := chatCtx.model
@@ -193,21 +193,15 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	}
 	scratchpad = subagentScratchpad(chatCtx.chat, scratchpad)
 
-	// Enrich message with any requested ritual content and collect ritual IDs for MCP loading.
-	rituals, err := a.subagentSkills(ctx, chatCtx, toolArgs.RitualIDs)
+	// The skills' text goes into the message; their ids say which MCP servers to load.
+	skills, err := a.subagentSkills(ctx, chatCtx, toolArgs.SkillIDs)
 	if err != nil {
 		return marshalSubagentToolResult(runSubagentToolResult{
 			Success: false,
 			Error:   err.Error(),
 		})
 	}
-	var ritualUUIDs []uuid.UUID
-	for _, r := range rituals {
-		ritualUUIDs = append(ritualUUIDs, r.ID)
-	}
-	if len(rituals) > 0 {
-		message += FormatRituals(rituals)
-	}
+	message += FormatSkills(skills)
 
 	subModelTier := ""
 	m, err := a.ds.GetModelByName(ctx, modelName)
@@ -250,7 +244,7 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	}
 	// A build's allowlist for the turn also bounds the sub-agent's MCP tools (toolAllowlistForChat).
 	subagentCtx = withSubagentToolAllowlist(subagentCtx, chatCtx.toolAllowlist)
-	callResult, err := a.callSubagentModelWithCaps(subagentCtx, chatCtx.chat.UserID, caps, modelName, modelContext, ritualUUIDs, chatCtx.chat.IsSandboxed())
+	callResult, err := a.callSubagentModelWithCaps(subagentCtx, chatCtx.chat.UserID, caps, modelName, modelContext, SkillIDs(skills), chatCtx.chat.IsSandboxed())
 	if callResult != nil && (err == nil || len(callResult.Calls) > 0) {
 		// The meter computes subagent LLM credits and records nothing when the charge rounds to
 		// zero (subagent job runs are never free chat). A sub-agent that failed after making
@@ -430,30 +424,30 @@ func subagentToolContext(userID uuid.UUID, modelName string, sandboxed bool, mcp
 }
 
 // sandboxed is the parent chat's sandbox: the sub-agent's tool loop inherits it.
-func (a *Agent) callSubagentModel(ctx context.Context, userID uuid.UUID, modelName string, modelContext *provider.ModelContext, ritualIDs []uuid.UUID, sandboxed bool) (*subagentCallResult, error) {
-	return a.callSubagentModelWithCaps(ctx, userID, a.subagentModelCapabilities(ctx, modelName), modelName, modelContext, ritualIDs, sandboxed)
+func (a *Agent) callSubagentModel(ctx context.Context, userID uuid.UUID, modelName string, modelContext *provider.ModelContext, skillIDs []uuid.UUID, sandboxed bool) (*subagentCallResult, error) {
+	return a.callSubagentModelWithCaps(ctx, userID, a.subagentModelCapabilities(ctx, modelName), modelName, modelContext, skillIDs, sandboxed)
 }
 
 // callSubagentModelWithCaps is callSubagentModel with the model's capabilities already read.
-func (a *Agent) callSubagentModelWithCaps(ctx context.Context, userID uuid.UUID, caps subagentModelCapabilities, modelName string, modelContext *provider.ModelContext, ritualIDs []uuid.UUID, sandboxed bool) (*subagentCallResult, error) {
+func (a *Agent) callSubagentModelWithCaps(ctx context.Context, userID uuid.UUID, caps subagentModelCapabilities, modelName string, modelContext *provider.ModelContext, skillIDs []uuid.UUID, sandboxed bool) (*subagentCallResult, error) {
 	// This wrapper exists to derive the effort once: the parent turn's selected effort (carried on
 	// ctx by withSubagentReasoningEffort) mapped onto the sub-agent's own model. The call itself is
 	// callSubagentModelWithEffort; the effort is also reported back for metering when it is above the
 	// model's native level.
 	effort := models.EffectiveReasoningEffort(caps.reasoningSupport(modelName), subagentReasoningEffort(ctx))
-	result, err := a.callSubagentModelWithEffort(ctx, userID, caps, modelName, modelContext, ritualIDs, sandboxed, effort)
+	result, err := a.callSubagentModelWithEffort(ctx, userID, caps, modelName, modelContext, skillIDs, sandboxed, effort)
 	if result != nil {
 		result.ReasoningEffort = models.ReasoningEffortAboveNative(caps.Provider, modelName, effort)
 	}
 	return result, err
 }
 
-func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUID, caps subagentModelCapabilities, modelName string, modelContext *provider.ModelContext, ritualIDs []uuid.UUID, sandboxed bool, effort models.ReasoningEffort) (*subagentCallResult, error) {
+func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUID, caps subagentModelCapabilities, modelName string, modelContext *provider.ModelContext, skillIDs []uuid.UUID, sandboxed bool, effort models.ReasoningEffort) (*subagentCallResult, error) {
 	modelProvider := caps.Provider
 	conn := caps.connection
 	anthropicConnection := conn != nil && conn.Flavor == ConnectionFlavorAnthropic
 	if (conn != nil && !anthropicConnection) || (conn == nil && models.UsesOpenAIChatCompletionsAPI(modelProvider, modelName)) {
-		return a.callSubagentChatCompletions(ctx, userID, caps, modelName, modelContext, ritualIDs, sandboxed)
+		return a.callSubagentChatCompletions(ctx, userID, caps, modelName, modelContext, skillIDs, sandboxed)
 	}
 
 	if anthropicConnection || models.UsesAnthropicMessagesAPI(modelProvider, modelName) {
@@ -477,7 +471,7 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 		} else {
 			replayThinking = provider.ApplyClaudeReasoning(&claudeParams, effort)
 		}
-		mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, ritualIDs)
+		mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, skillIDs)
 		if len(mcpSpecs) > 0 && !caps.ToolSupport {
 			return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
 		}
@@ -497,7 +491,7 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 		return finishedSubagent(adapter, resp)
 	}
 
-	mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, ritualIDs)
+	mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, skillIDs)
 	if len(mcpSpecs) > 0 && !caps.ToolSupport {
 		return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
 	}
@@ -527,8 +521,8 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 // as in a normal turn. Like the other subagent paths it only exposes the MCP tools of
 // the requested skills, never the chat's own tools, and it renders no images (the
 // subagent message carries none; visionRenderContext still guards the request).
-func (a *Agent) callSubagentChatCompletions(ctx context.Context, userID uuid.UUID, caps subagentModelCapabilities, modelName string, modelContext *provider.ModelContext, ritualIDs []uuid.UUID, sandboxed bool) (*subagentCallResult, error) {
-	mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, ritualIDs)
+func (a *Agent) callSubagentChatCompletions(ctx context.Context, userID uuid.UUID, caps subagentModelCapabilities, modelName string, modelContext *provider.ModelContext, skillIDs []uuid.UUID, sandboxed bool) (*subagentCallResult, error) {
+	mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, skillIDs)
 	return a.runSubagentChatCompletions(ctx, userID, caps, modelName, modelContext, mcpSpecs, mcpServers, sandboxed)
 }
 
@@ -645,13 +639,13 @@ func (a *Agent) subagentSkills(ctx context.Context, chatCtx *chatContext, refs [
 // itself, plus any already active this turn (a /skill the user invoked or the mode's). A skill
 // marked disable_model_invocation is the user's to start, so the model cannot start it by
 // passing it to run_subagent either.
-func subagentInvocableSkills(chatCtx *chatContext, rituals []*models.Ritual) []*models.Ritual {
+func subagentInvocableSkills(chatCtx *chatContext, skills []*models.Ritual) []*models.Ritual {
 	var s *turnSkills
 	if chatCtx != nil {
 		s = chatCtx.skills
 	}
-	out := rituals[:0:0]
-	for _, r := range rituals {
+	out := skills[:0:0]
+	for _, r := range skills {
 		if r != nil && (r.IsModelInvocable() || s.isActive(r.ID)) {
 			out = append(out, r)
 		}

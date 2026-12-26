@@ -320,13 +320,7 @@ func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID,
 		)
 		return []*models.ChatMessage{}, fmt.Errorf("%w: %w", errHistoryUnread, err)
 	}
-	msgs := make([]*models.ChatMessage, 0, len(resp.Results))
-	for _, item := range resp.Results {
-		if msg, ok := item.(*models.ChatMessage); ok {
-			msgs = append(msgs, msg)
-		}
-	}
-	return dropUnusableMessages(msgs, excludeMessageID), nil
+	return dropUnusableMessages(resp.ChatMessages(), excludeMessageID), nil
 }
 
 // dropUnusableMessages keeps the messages a replay can use: not nil, not the excluded (current)

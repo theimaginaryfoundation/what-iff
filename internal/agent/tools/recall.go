@@ -574,11 +574,7 @@ func messagesFromPage(page *models.PaginatedResponse) []recallMessage {
 		return nil
 	}
 	msgs := make([]recallMessage, 0, len(page.Results))
-	for _, item := range page.Results {
-		m, ok := item.(*models.ChatMessage)
-		if !ok || m == nil {
-			continue
-		}
+	for _, m := range page.ChatMessages() {
 		msgs = append(msgs, recallMessage{
 			Origin: string(m.Origin),
 			SentAt: m.SentAt.UTC().Format(time.RFC3339),

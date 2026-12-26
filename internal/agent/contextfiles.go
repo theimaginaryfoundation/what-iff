@@ -205,20 +205,7 @@ func (a *Agent) recentUserMessages(ctx context.Context, chat *models.Chat) ([]*m
 	if err != nil {
 		return nil, err
 	}
-	return chatMessagesOf(rows), nil
-}
-
-func chatMessagesOf(rows *models.PaginatedResponse) []*models.ChatMessage {
-	if rows == nil {
-		return nil
-	}
-	out := make([]*models.ChatMessage, 0, len(rows.Results))
-	for _, item := range rows.Results {
-		if msg, ok := item.(*models.ChatMessage); ok && msg != nil {
-			out = append(out, msg)
-		}
-	}
-	return out
+	return rows.ChatMessages(), nil
 }
 
 // listChatMessagesForContext pages through the chat's messages (newest first) from minDate.
@@ -235,7 +222,7 @@ func (a *Agent) listChatMessagesForContext(ctx context.Context, chat *models.Cha
 		if rows == nil || len(rows.Results) == 0 {
 			break
 		}
-		out = append(out, chatMessagesOf(rows)...)
+		out = append(out, rows.ChatMessages()...)
 		if len(rows.Results) < pageSize {
 			break
 		}

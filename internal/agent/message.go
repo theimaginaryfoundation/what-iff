@@ -1670,7 +1670,7 @@ func mergedRitualIDsForTools(chatMessage *models.ChatMessage, activeMood *models
 	if chatMessage == nil {
 		return moodRitualIDs(activeMood)
 	}
-	ritualIDs := GetRitualIds(dropRetiredRituals(chatMessage.Rituals))
+	ritualIDs := SkillIDs(dropRetiredRituals(chatMessage.Rituals))
 	ritualIDs = append(ritualIDs, moodRitualIDs(activeMood)...)
 	return ritualIDs
 }
