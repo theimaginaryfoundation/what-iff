@@ -122,31 +122,18 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		personalityID = &id
 	}
 	msgs := make([]exporter.MessageInput, 0)
-	var lastSentAt time.Time
-	var lastMessageID uuid.UUID
-	hasCursor := false
+	var last *ent.ChatMessage
 	for {
 		// Superseded messages (past versions) are left out: the archive has no field for them, so
 		// an import would bring them back as live messages.
 		query := d.dbClient.ChatMessage.Query().
 			Where(chatmessage.HasChatWith(entchat.ID(c.ID)), chatmessage.SupersededAtIsNil())
-		if hasCursor {
-			// sent_at alone is not unique, so retain the ID tie-breaker used by the
-			// chronological ordering. The schema requires sent_at to be non-null.
-			// This avoids both skipped same-timestamp rows and increasingly
-			// expensive OFFSET scans on long conversations.
-			query = query.Where(
-				chatmessage.Or(
-					chatmessage.SentAtGT(lastSentAt),
-					chatmessage.And(
-						chatmessage.SentAtEQ(lastSentAt),
-						chatmessage.IDGT(lastMessageID),
-					),
-				),
-			)
+		if last != nil {
+			// A cursor, as an OFFSET scan gets slower as a conversation grows.
+			query = query.Where(afterInTranscript(last))
 		}
 		batch, err := query.
-			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID)).
+			Order(transcriptOrder()...).
 			Limit(accountExportBatchSize).
 			All(ctx)
 		if err != nil {
@@ -162,10 +149,7 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 				SentAt: m.SentAt,
 			})
 		}
-		last := batch[len(batch)-1]
-		lastSentAt = last.SentAt
-		lastMessageID = last.ID
-		hasCursor = true
+		last = batch[len(batch)-1]
 		if len(batch) < accountExportBatchSize {
 			break
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -143,11 +144,5 @@ func sanitizeFilename(name string) string {
 	}
 
 	// Limit length to avoid issues with filesystem limits
-	if len(sanitized) > 200 {
-		// The cut may fall inside a character; what is left of it is dropped.
-		sanitized = strings.ToValidUTF8(sanitized[:200], "")
-		sanitized = strings.TrimSpace(sanitized)
-	}
-
-	return sanitized
+	return strings.TrimSpace(utils.TruncateBytes(sanitized, 200))
 }
