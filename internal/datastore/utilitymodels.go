@@ -177,6 +177,15 @@ func (ds *Datastore) SetPersonalityBackgroundModel(ctx context.Context, userID, 
 		return nil, fmt.Errorf("begin personality background model: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	owned, err := tx.Personality.Query().
+		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
+		Exist(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read personality for background model: %w", err)
+	}
+	if !owned {
+		return nil, ErrPersonalityNotFound
+	}
 	if modelID != nil {
 		if *modelID == uuid.Nil {
 			return nil, ErrModelNotFound
