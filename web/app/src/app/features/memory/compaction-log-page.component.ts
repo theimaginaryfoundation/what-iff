@@ -1,7 +1,8 @@
 import { CommonModule, DatePipe, UpperCasePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { forkJoin, map, of } from 'rxjs';
+import { catchError, from, map, mergeMap, of, Subscription, toArray } from 'rxjs';
 
 import {
   CheckpointSnapshot,
@@ -82,6 +83,10 @@ export class CompactionLogPageComponent implements OnInit {
   readonly totalPages = signal(1);
 
   private static readonly PAGE_SIZE = 20;
+  /** Prompt changes load one personality at a time from the API; asking for 100 at once makes some fail. */
+  private static readonly PROMPT_CHANGE_CONCURRENCY = 6;
+  private readonly destroyRef = inject(DestroyRef);
+  private promptChangesLoad?: Subscription;
   /** Set when opened from a thread (`?chat=`): expand that thread's newest checkpoint once it loads. */
   private expandNewestOnLoad = false;
 
@@ -134,6 +139,10 @@ export class CompactionLogPageComponent implements OnInit {
     const selected = this.selectedPersonalityID();
     const targets = selected ? personalities.filter(item => item.id === selected) : [...personalities];
 
+    // A newer filter replaces a load still in progress.
+    this.promptChangesLoad?.unsubscribe();
+    this.promptChangesError.set(null);
+
     if (targets.length === 0) {
       this.promptChanges.set([]);
       this.promptChangesLoading.set(false);
@@ -141,24 +150,33 @@ export class CompactionLogPageComponent implements OnInit {
     }
 
     this.promptChangesLoading.set(true);
-    this.promptChangesError.set(null);
-    const requests = targets.map(personality =>
-      this.personalityService
-        .listPromptChanges(personality.id)
-        .pipe(map(changes => changes.map(change => ({ ...change, personality_name: personality.name })))),
-    );
-
-    (requests.length ? forkJoin(requests) : of([] as PromptAuditEntry[][])).subscribe({
-      next: groups => {
-        const changes = groups.flat().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    this.promptChangesLoad = from(targets)
+      .pipe(
+        mergeMap(
+          personality =>
+            this.personalityService.listPromptChanges(personality.id).pipe(
+              map((changes): PromptAuditEntry[] | null => changes.map(change => ({ ...change, personality_name: personality.name }))),
+              // One personality's failure must not hide everyone else's changes.
+              catchError(() => of(null)),
+            ),
+          CompactionLogPageComponent.PROMPT_CHANGE_CONCURRENCY,
+        ),
+        toArray(),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe(groups => {
+        const failed = groups.filter(group => group === null).length;
+        const changes = groups.flatMap(group => group ?? []).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
         this.promptChanges.set(changes);
+        if (failed > 0) {
+          this.promptChangesError.set(
+            failed === targets.length
+              ? 'Failed to load personality prompt changes'
+              : `Couldn't load prompt changes for ${failed} of ${targets.length} personalities. Reload the page to try again.`,
+          );
+        }
         this.promptChangesLoading.set(false);
-      },
-      error: err => {
-        this.promptChangesError.set(err instanceof Error ? err.message : 'Failed to load personality prompt changes');
-        this.promptChangesLoading.set(false);
-      },
-    });
+      });
   }
 
   togglePromptChanges(): void {
