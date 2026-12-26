@@ -370,6 +370,110 @@ describe('ChatSessionService — returning to a thread with a running turn', () 
     http.expectNone(r => r.url.includes('/job/'));
   });
 
+  it('leaves the open thread alone when the last one answers late', () => {
+    const messages = TestBed.inject(MessageService);
+    service.setActive('chat-A');
+    const slow = http.expectOne(r => r.url === `${api}/chat/chat-A/chat-message`);
+    service.setActive('chat-B');
+    flushList('chat-B', [userMsg('user-B', 'chat-B', '2026-09-23T10:00:00Z')]);
+    noActiveJob('chat-B');
+
+    slow.flush({ results: [userMsg('user-A', 'chat-A', '2026-09-23T09:00:00Z')], page: 1 });
+
+    expect(messages.getMessages().map(m => m.id)).toEqual(['user-B']);
+    http.expectNone(`${api}/chat/chat-A/active-job`);
+  });
+
+  describe('a new turn while the last one is in its post-reply phases', () => {
+    const firstReply = assistantMsg('asst-1', 'chat-B', '2026-09-23T10:00:05Z');
+    const snapshot = (jobId: string, status: string, resultId?: string) =>
+      http
+        .expectOne(`${api}/job/${jobId}`)
+        .flush({ id: jobId, status, job_type: 'chat_message', reference: 'user-1', result_id: resultId });
+    const failedTurn = () => ({ ...userMsg('user-1', 'chat-B', '2026-09-23T10:00:00Z'), last_error_message: 'model unavailable' });
+    const retryRequest = () => http.expectOne(`${api}/chat/chat-B/chat-message/user-1/retry`);
+
+    /** job-1 has replied and is still picking an expression or summarizing. */
+    async function openWithSettlingTurn(): Promise<void> {
+      service.setActive('chat-B');
+      flushList('chat-B', [failedTurn(), firstReply]);
+      activeJobLookup('chat-B').flush({ job_id: 'job-1', status: 'inference_complete', message_id: 'user-1' });
+      await vi.advanceTimersByTimeAsync(0);
+      snapshot('job-1', 'inference_complete');
+      expect(service.isGenerating()).toBe(false);
+    }
+
+    it('counts a send as in flight before its POST is answered', async () => {
+      await openWithSettlingTurn();
+      const send = service.sendMessage('next');
+
+      expect(service.isGenerating()).toBe(true);
+      expect(await service.sendMessage('again')).toEqual({ status: 'skipped' });
+      // A focus sync now could add the sent message a second time.
+      service.syncActiveThread(true);
+      http.expectNone(r => r.url === `${api}/chat/chat-B/chat-message` && r.method === 'GET');
+
+      http.expectOne(r => r.method === 'POST').flush({ id: 'user-2', job_id: 'job-2', type: 'chat_message' });
+      await send;
+    });
+
+    it("still animates the new turn's reply when the old job finishes after it was sent", async () => {
+      const messages = TestBed.inject(MessageService);
+      const streaming = TestBed.inject(ChatStreamingService);
+      await openWithSettlingTurn();
+      const send = service.sendMessage('next');
+      http.expectOne(r => r.method === 'POST').flush({ id: 'user-2', job_id: 'job-2', type: 'chat_message' });
+      await send;
+      await vi.advanceTimersByTimeAsync(0);
+      snapshot('job-2', 'processing');
+      await vi.advanceTimersByTimeAsync(CHAT_JOB_POLL_INTERVAL_MS);
+      snapshot('job-1', 'complete', 'asst-1');
+      http.expectOne(`${api}/chat/chat-message/asst-1`).flush(firstReply);
+      snapshot('job-2', 'processing');
+
+      const reply = assistantMsg('asst-2', 'chat-B', '2026-09-23T10:02:00Z');
+      messages.addAssistantMessage(reply);
+
+      expect(streaming.startStreaming).toHaveBeenCalledWith(reply);
+    });
+
+    it('counts a retry as in flight from the click, and stops it once its job is known', async () => {
+      await openWithSettlingTurn();
+      const retry = service.retryUserMessage(failedTurn());
+      expect(service.isGenerating()).toBe(true);
+      void service.retryUserMessage(failedTurn());
+      const post = retryRequest();
+
+      service.cancelGeneration();
+      post.flush({ id: 'user-1', job_id: 'job-2', type: 'chat_message' });
+      await retry;
+
+      http.expectOne(`${api}/job/job-2/cancel`);
+      expect(service.isGenerating()).toBe(false);
+    });
+
+    it('unlocks again when a retry fails', async () => {
+      await openWithSettlingTurn();
+      const retry = service.retryUserMessage(failedTurn());
+      retryRequest().flush('no', { status: 500, statusText: 'Server Error' });
+      await retry;
+
+      expect(service.assistantJobPending()).toBe(false);
+      expect(service.error()).toBeTruthy();
+    });
+
+    it('follows the running job when a retry is answered with it', async () => {
+      await openWithSettlingTurn();
+      const retry = service.retryUserMessage(failedTurn());
+      retryRequest().flush({ id: 'user-1', job_id: 'job-1', type: 'chat_message' });
+      await retry;
+      await vi.advanceTimersByTimeAsync(CHAT_JOB_POLL_INTERVAL_MS);
+      snapshot('job-1', 'complete', 'asst-1');
+
+      expect(service.assistantJobPending()).toBe(false);
+    });
+  });
+
   describe("a scheduled job's run in the open thread (ADR 0x039)", () => {
     const openWithHistory = () => {
       service.setActive('chat-B');
@@ -474,6 +578,34 @@ describe('ChatSessionService — returning to a thread with a running turn', () 
       expect(service.jobRunActive()).toBe(false);
       await vi.advanceTimersByTimeAsync(0);
       runSnapshot({ status: 'inference_complete', result_id: 'asst-1' });
+    });
+
+    it("does not take over a turn the user sent while the run's lookup was out", async () => {
+      openWithHistory();
+      await vi.advanceTimersByTimeAsync(CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS);
+      const lookup = activeJobLookup('chat-B');
+      const send = service.sendMessage('mine');
+      lookup.flush({ job_id: 'run-1', status: 'processing', job_type: 'agent_job_run', job_run: job });
+
+      expect(service.jobRun()).toBeNull();
+      http.expectOne(r => r.method === 'POST').flush({ id: 'user-2', job_id: 'job-2', type: 'chat_message' });
+      await send;
+      expect(service.canSteer()).toBe(true);
+    });
+
+    it("does not call the user's retry a job's run while the run is finishing up", async () => {
+      openWithHistory();
+      await vi.advanceTimersByTimeAsync(CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS);
+      runLookup();
+      await vi.advanceTimersByTimeAsync(0);
+      runSnapshot({ status: 'inference_complete' });
+
+      const retry = service.retryUserMessage(userMsg('user-1', 'chat-B', '2026-09-23T10:00:00Z'));
+      http.expectOne(`${api}/chat/chat-B/chat-message/user-1/retry`).flush({ id: 'user-1', job_id: 'job-2', type: 'chat_message' });
+      await retry;
+
+      expect(service.jobRun()).toBeNull();
+      expect(service.canSteer()).toBe(true);
     });
 
     it('stops watching once the session is destroyed', async () => {

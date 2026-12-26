@@ -20,6 +20,10 @@ type Endpoint struct {
 // chose, on a deployment that does not allow choosing one.
 var ErrAddressNotAllowed = errors.New("this server does not allow choosing a provider's address")
 
+// ErrRead is the database failing to answer about a connection, as opposed to the connection being
+// unusable: the same call may work later.
+var ErrRead = errors.New("read provider connection")
+
 // Resolver finds the endpoint behind an account's connection, for the agent's
 // chat, subagent and job calls on that connection's models.
 type Resolver struct {

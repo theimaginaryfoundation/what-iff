@@ -28,6 +28,7 @@
 ## Testing
 
 - `metrics_test.go` — metric registration or behavior.
+- `endpoint_test.go` — `OTEL_EXPORTER_OTLP_ENDPOINT` as `host:port`, a gRPC target and a URL, in plain text or over TLS as it says.
 - `telemetry_test.go` — `Init` early-exit when OTLP endpoint unset.
 - `httptransport_test.go` — status class, error type, host-to-dependency mapping and retries as separate attempts.
 

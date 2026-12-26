@@ -223,16 +223,6 @@ func anthropicUsage(u anthropic.Usage) genAIUsage {
 	}
 }
 
-// anthropicBetaUsage is anthropicUsage for Beta Messages responses.
-func anthropicBetaUsage(u anthropic.BetaUsage) genAIUsage {
-	return genAIUsage{
-		Input:       anthropicBetaUsageInputTokens(u),
-		Output:      anthropicBetaUsageOutputTokens(u),
-		CachedInput: u.CacheReadInputTokens,
-		CacheWrite:  u.CacheCreationInputTokens,
-	}
-}
-
 // chatCompletionUsage extracts token usage from a Chat Completions response. DeepSeek reports
 // cache hits as prompt_cache_hit_tokens instead of prompt_tokens_details.cached_tokens.
 func chatCompletionUsage(resp *openai.ChatCompletion) genAIUsage {

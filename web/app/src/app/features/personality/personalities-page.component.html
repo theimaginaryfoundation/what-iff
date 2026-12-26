@@ -58,6 +58,20 @@
     >
       Loading personalities…
     </div>
+  } @else if (loadError() && !addMode()) {
+    <div
+      class="flex flex-col items-center gap-3 rounded-2xl border border-(--color-border-default) bg-(--color-surface-card) p-6 text-center text-sm text-(--color-text-secondary)"
+      role="alert"
+    >
+      <p>{{ loadError() }}</p>
+      <button
+        type="button"
+        class="rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-3.5 py-[0.4375rem] text-[0.8125rem] font-semibold text-(--btn-secondary-text) hover:bg-(--color-surface-input) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+        (click)="loadPersonalities()"
+      >
+        Try again
+      </button>
+    </div>
   } @else if (hasResults() && !addMode()) {
     <app-marketplace-browse-link kind="personality" variant="strip" />
     <app-personality-card-grid

@@ -24,7 +24,7 @@ describe('ProfileComponent', () => {
   >;
   let mockUserPreferencesService: Pick<MockedObject<UserPreferencesService>, 'getUserPreferences' | 'updateUserPreferences'>;
   let mockModelService: Pick<MockedObject<ModelService>, 'getModels'>;
-  let mockPersonalityService: Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
+  let mockPersonalityService: Pick<MockedObject<PersonalityService>, 'listAllPersonalities'>;
   let mockRouter: Pick<MockedObject<Router>, 'navigate' | 'createUrlTree' | 'serializeUrl' | 'events'>;
   let mockActivatedRoute: any;
 
@@ -114,8 +114,8 @@ describe('ProfileComponent', () => {
       getModels: vi.fn().mockName('ModelService.getModels'),
     } as unknown as Pick<MockedObject<ModelService>, 'getModels'>;
     mockPersonalityService = {
-      listPersonalities: vi.fn().mockName('PersonalityService.listPersonalities'),
-    } as unknown as Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
+      listAllPersonalities: vi.fn().mockName('PersonalityService.listAllPersonalities'),
+    } as unknown as Pick<MockedObject<PersonalityService>, 'listAllPersonalities'>;
     mockRouter = {
       navigate: vi.fn().mockName('Router.navigate'),
       createUrlTree: vi.fn().mockName('Router.createUrlTree'),
@@ -155,14 +155,7 @@ describe('ProfileComponent', () => {
     mockAuthService.getUserProfile.mockReturnValue(of(mockUser));
     mockUserPreferencesService.getUserPreferences.mockReturnValue(of(mockPreferences));
     mockModelService.getModels.mockReturnValue(of(mockModels));
-    mockPersonalityService.listPersonalities.mockReturnValue(
-      of({
-        results: mockPersonalities,
-        total_count: 2,
-        page: 1,
-        page_size: 10,
-      }),
-    );
+    mockPersonalityService.listAllPersonalities.mockReturnValue(of(mockPersonalities));
 
     // Create component
     fixture = TestBed.createComponent(ProfileComponent);
@@ -180,13 +173,20 @@ describe('ProfileComponent', () => {
   });
 
   describe('ngOnInit', () => {
+    it('offers every personality as the default, past the first page of the API', () => {
+      const all = Array.from({ length: 130 }, (_, i) => ({ ...mockPersonalities[0], id: `many-${i}`, name: `Persona ${i}` }));
+      mockPersonalityService.listAllPersonalities.mockReturnValue(of(all));
+      fixture.detectChanges();
+      expect(component.personalities()).toHaveLength(130);
+    });
+
     it('should load user profile, preferences, models, and personalities', () => {
       fixture.detectChanges();
 
       expect(mockAuthService.getUserProfile).toHaveBeenCalled();
       expect(mockUserPreferencesService.getUserPreferences).toHaveBeenCalled();
       expect(mockModelService.getModels).toHaveBeenCalled();
-      expect(mockPersonalityService.listPersonalities).toHaveBeenCalled();
+      expect(mockPersonalityService.listAllPersonalities).toHaveBeenCalled();
       expect(component.currentUser()).toEqual(mockUser);
       expect(component.currentPreferences()).toEqual(mockPreferences);
       expect(component.models()).toEqual(mockModels);
@@ -270,7 +270,7 @@ describe('ProfileComponent', () => {
 
     it('should handle error when loading personalities fails', async () => {
       const error = new Error('Failed to load personalities');
-      mockPersonalityService.listPersonalities.mockReturnValue(throwError(() => error));
+      mockPersonalityService.listAllPersonalities.mockReturnValue(throwError(() => error));
       vi.spyOn(console, 'error').mockReturnValue(undefined);
 
       fixture.detectChanges();
@@ -386,7 +386,7 @@ describe('ProfileComponent', () => {
         expect(component.isLoading()).toBe(false);
       });
 
-      it('should update profile with undefined for empty optional fields', async () => {
+      it('clears an emptied name, and leaves an empty timezone out', async () => {
         mockAuthService.updateProfile.mockReturnValue(of(mockUser));
 
         component.profileForm.patchValue({
@@ -403,8 +403,8 @@ describe('ProfileComponent', () => {
 
         expect(mockAuthService.updateProfile).toHaveBeenCalledWith({
           email: 'test@example.com',
-          first_name: undefined,
-          last_name: undefined,
+          first_name: '',
+          last_name: '',
           timezone: undefined,
         });
       });
@@ -530,6 +530,20 @@ describe('ProfileComponent', () => {
 
         expect(component.passwordForm.hasError('passwordMismatch')).toBe(true);
         expect(component.passwordForm.get('confirm_password')?.hasError('passwordMismatch')).toBe(true);
+      });
+
+      it('clears the mismatch when the new password is corrected to match', () => {
+        component.passwordForm.patchValue({
+          current_password: 'oldpassword',
+          new_password: 'newpassword12',
+          confirm_password: 'newpassword123',
+        });
+        expect(component.passwordForm.get('confirm_password')?.hasError('passwordMismatch')).toBe(true);
+
+        component.passwordForm.get('new_password')?.setValue('newpassword123');
+
+        expect(component.passwordForm.get('confirm_password')?.errors).toBeNull();
+        expect(component.passwordForm.valid).toBe(true);
       });
 
       it('should be valid when passwords match', () => {

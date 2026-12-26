@@ -23,7 +23,7 @@ import (
 //
 // This method is designed to be memory and bandwidth efficient by streaming messages
 // directly to the ZIP file without loading everything into memory.
-func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w io.Writer) error {
+func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w io.Writer) (err error) {
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -74,6 +74,10 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	defer func() {
 		if closeErr := zipWriter.Close(); closeErr != nil {
 			d.logger.Error(i18n.T("chatexport.zip_close_failed"), zap.Error(closeErr))
+			// Close writes the ZIP's directory, so the archive is unreadable without it.
+			if err == nil {
+				err = closeErr
+			}
 		}
 	}()
 
@@ -124,7 +128,7 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	// Stream messages in batches to avoid loading everything into memory
 	const batchSize = 100
 	encoder := json.NewEncoder(messagesFile)
-	offset := 0
+	var last *ent.ChatMessage
 
 	// Pre-allocate reusable structures to minimize allocations in the loop
 	var messageExport models.ChatMessageExport
@@ -133,20 +137,23 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	var toolCallNames []string
 
 	for {
-		// Query messages in batches, ordered by sent_at ascending (chronological order)
-		entMessages, err := tx.ChatMessage.Query().
+		// Query messages in batches, each starting after the last message of the one before.
+		query := tx.ChatMessage.Query().
 			Where(
 				chatmessage.HasChatWith(
 					entchat.ID(chatID),
 				),
 				// Past versions (superseded messages) are not part of the transcript.
 				chatmessage.SupersededAtIsNil(),
-			).
+			)
+		if last != nil {
+			query = query.Where(afterInTranscript(last))
+		}
+		entMessages, err := query.
 			WithFileAttachments().
 			WithRituals().
 			WithToolCalls().
-			Order(ent.Asc(chatmessage.FieldSentAt)).
-			Offset(offset).
+			Order(transcriptOrder()...).
 			Limit(batchSize).
 			All(ctx)
 
@@ -231,7 +238,7 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 		}
 
 		// Move to next batch
-		offset += len(entMessages)
+		last = entMessages[len(entMessages)-1]
 
 		// If we got fewer than batchSize, we're done
 		if len(entMessages) < batchSize {

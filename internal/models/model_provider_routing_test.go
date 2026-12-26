@@ -109,7 +109,7 @@ func TestUsesOpenAIChatCompletionsAPI(t *testing.T) {
 }
 
 // IsAnthropicModel must remain native-only (not GLM) so Anthropic-only features
-// (web search, beta MCP, prompt caching) are not enabled for z.ai.
+// (web search, prompt caching) are not enabled for z.ai.
 func TestIsAnthropicModel_ExcludesZAI(t *testing.T) {
 	t.Parallel()
 	if IsAnthropicModel("zai", "glm-5.2") {

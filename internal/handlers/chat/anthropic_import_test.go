@@ -41,6 +41,13 @@ func TestDetectImportFormat_Empty(t *testing.T) {
 	require.Error(t, err)
 }
 
+// A list of plain values is some other file, so the upload is refused instead of starting a job.
+func TestDetectImportFormat_NoObjects(t *testing.T) {
+	t.Parallel()
+	_, err := detectImportFormat(strings.NewReader(`["a", 1]`))
+	require.Error(t, err)
+}
+
 func TestDetectImportFormat_Garbage(t *testing.T) {
 	t.Parallel()
 	_, err := detectImportFormat(strings.NewReader(`not json`))
@@ -61,7 +68,7 @@ func TestParseAnthropicArchive_HappyPath(t *testing.T) {
 		}
 	]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Empty(t, errs)
 	require.Len(t, convs, 1)
@@ -88,7 +95,7 @@ func TestParseAnthropicArchive_FallsBackToContentBlocks(t *testing.T) {
 		]
 	}]`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 1)
 	require.Len(t, convs[0].Messages, 1)
@@ -109,7 +116,7 @@ func TestParseAnthropicArchive_DropsUnknownSendersAndEmpty(t *testing.T) {
 		]
 	}]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 1)
 	require.Len(t, convs[0].Messages, 1)
@@ -127,7 +134,7 @@ func TestParseAnthropicArchive_TitleFallback(t *testing.T) {
 		"chat_messages": [{"sender":"human","text":"hi"}]
 	}]`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 1)
 	require.True(t, strings.HasPrefix(convs[0].Title, "Imported chat "))
@@ -141,7 +148,7 @@ func TestParseAnthropicArchive_SkipsConversationWithoutUUID(t *testing.T) {
 		"chat_messages": [{"sender":"human","text":"hi"}]
 	}]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Empty(t, convs)
 	require.NotEmpty(t, errs)
@@ -155,7 +162,7 @@ func TestParseAnthropicArchive_ContinuesAfterMalformedEntry(t *testing.T) {
 		{"uuid":"good-2","name":"Second","chat_messages":[{"sender":"human","text":"bye"}]}
 	]`
 
-	convs, errs, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, errs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 2)
 	require.Equal(t, "First", convs[0].Title)
@@ -166,24 +173,24 @@ func TestParseAnthropicArchive_ContinuesAfterMalformedEntry(t *testing.T) {
 }
 
 // TestParseAnthropicArchive_NormalizesTitles pins that a Claude export whose conversation name
-// is over-long or invisible still produces an importable conversation. Chat.name is MaxLen(200)
-// in bytes and NotEmpty, so before normalization these conversations either failed validation
+// is over-long or invisible still produces an importable conversation. Chat.name takes
+// 1 to 200 characters, so before normalization these conversations either failed validation
 // at insert and vanished from the import, or landed as a thread with no readable name.
 func TestParseAnthropicArchive_NormalizesTitles(t *testing.T) {
 	t.Parallel()
 
-	longName := strings.Repeat("漢", 200) // 600 bytes, well past the 200-byte column limit
+	longName := strings.Repeat("漢", 250)
 	body := `[
 		{"uuid":"u1","name":"` + longName + `","chat_messages":[{"sender":"human","text":"hi"}]},
 		{"uuid":"u2","name":"   ","chat_messages":[{"sender":"human","text":"hi"}]},
 		{"uuid":"u3","name":"  Trimmed  ","chat_messages":[{"sender":"human","text":"hi"}]}
 	]`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.NoError(t, err)
 	require.Len(t, convs, 3)
 
-	require.LessOrEqual(t, len(convs[0].Title), models.MaxChatTitleBytes)
+	require.LessOrEqual(t, utf8.RuneCountInString(convs[0].Title), models.MaxChatNameRunes)
 	require.True(t, utf8.ValidString(convs[0].Title))
 
 	require.Equal(t, "Imported chat 2024-01-15 10:30", convs[1].Title,
@@ -234,7 +241,7 @@ func TestParseAnthropicArchive_TerminatesOnMalformedStream(t *testing.T) {
 
 			done := make(chan result, 1)
 			go func() {
-				convs, errs, err := parseAnthropicArchive(ctx, strings.NewReader(tc.body), fixedNow)
+				convs, errs, _, err := parseAnthropicArchive(ctx, strings.NewReader(tc.body), fixedNow)
 				done <- result{convs, errs, err}
 			}()
 
@@ -264,7 +271,7 @@ func TestParseAnthropicArchive_MalformedStreamKeepsEarlierConversations(t *testi
 		{"uuid":"good-2","name":"Second","chat_messages":[{"sender":"human","text":"bye"}]},
 		{"uuid":"trunc"`
 
-	convs, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
+	convs, _, _, err := parseAnthropicArchive(context.Background(), strings.NewReader(body), fixedNow)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "conversation entry 3")
 	require.Len(t, convs, 2)

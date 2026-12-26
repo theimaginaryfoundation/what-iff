@@ -28,6 +28,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
 - Runtime health fields (`status`, `status_reason`, `last_checked_at`, `last_healthy_at`, `tool_count`) are read-only from this handler and updated by runtime discovery/execution paths in `internal/agent`.
 - **Connector settings (ADR 0x061, `connector_settings.go`):** `unattended_writes`, `views_disabled` and `custom_headers` on create and update; responses carry `custom_header_names` only.
   On update a header sent without a value keeps its saved value (matched case-insensitively), one left out is removed, and `null` or `[]` removes them all; validation is `models.ResolveMCPCustomHeaders`.
+  A passing connection test marks the connector healthy only when what it tested is what is saved (`sameConnection`), and never clears `needs_more_access`, which waits for a sign-in.
   A connection test sends saved header values only when `server_url` is the saved connector's server, like the OAuth token.
 - **OAuth set up from the URL (issue #517, `oauth_discovery.go`):** `POST /mcp-servers/oauth/discover` previews what an MCP server says about signing in; create/update with **`oauth_auto: true`** discovers it again and gets a client (`mcpoauth.AutoConfigure`), ignoring the endpoint, scope and PKCE fields.
   A discovered connector whose URL changes is discovered again; one whose endpoints or client ID are edited by hand becomes manual (`clearDiscovered`).

@@ -1,0 +1,42 @@
+name: Docker images
+
+# Builds both images and starts the stack the README tells people to run. The
+# other workflows run the API as a plain binary, so this is the only check of
+# the Dockerfiles, nginx.conf, the generated secrets and docker-compose.yml.
+#
+# Building the web image is slow, so a pull request runs this only when it
+# changes one of those files. The nightly run catches the rest: a change in the
+# app's own source, or in a base image.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'docker-compose.yml'
+      - 'docker/initdb/**'
+      - 'docker/secrets-init.sh'
+      - 'web/app/Dockerfile'
+      - 'web/app/.dockerignore'
+      - 'web/app/nginx.conf'
+      - 'web/app/src/environments/environment.docker.ts'
+      - 'scripts/compose-smoke.sh'
+      - '.github/workflows/docker-images.yml'
+  schedule:
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    name: Build images and start the stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Build, start, register and restart
+        run: make compose-smoke

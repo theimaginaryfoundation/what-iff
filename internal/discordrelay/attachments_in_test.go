@@ -40,10 +40,12 @@ type fakeFetcher struct {
 	files map[string][]byte // by url
 	errs  map[string]error
 	max   int64
+	calls int
 }
 
 func (f *fakeFetcher) Fetch(_ context.Context, rawURL string, max int64) ([]byte, error) {
 	f.max = max
+	f.calls++
 	if err := f.errs[rawURL]; err != nil {
 		return nil, err
 	}
@@ -136,6 +138,29 @@ func TestOnlyFiveFilesPerMessageAreAdded(t *testing.T) {
 	assert.Len(t, ing.uploads, MaxInboundAttachments)
 	assert.Len(t, msg.Attachments, MaxInboundAttachments)
 	assert.Equal(t, 2, strings.Count(msg.Message, "at most 5 files"))
+}
+
+// The cap is on downloads tried, over all the tags of a turn: failures would otherwise hold the
+// thread's queue one download after another.
+func TestFailedFilesCountTowardsTheCap(t *testing.T) {
+	h := newHarness(t)
+	_, fet := h.withFiles()
+	work := func(id string, n int) inboundWork {
+		var files []Attachment
+		for i := range n {
+			u := fmt.Sprintf("https://cdn.discordapp.com/%s-%d.png", id, i)
+			fet.errs[u] = errors.New("404")
+			files = append(files, Attachment{Filename: fmt.Sprintf("%s-%d.png", id, i), URL: u})
+		}
+		return inboundWork{target: *h.target, msg: h.tagWithFiles(id, files...)}
+	}
+	h.svc.defaults()
+
+	go h.svc.runInbound(h.ctx, []inboundWork{work("m1", 3), work("m2", 20)})
+
+	msg := h.startedMessage(t)
+	assert.Equal(t, MaxInboundAttachments, fet.calls)
+	assert.Equal(t, 23-MaxInboundAttachments, strings.Count(msg.Message, "files are added at a time"))
 }
 
 func TestWithoutAnIngesterFilesAreMentionedButTheTagStillGetsAnAnswer(t *testing.T) {

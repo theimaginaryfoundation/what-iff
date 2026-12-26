@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -122,5 +123,12 @@ func TestSanitizeFilename_NoUnsafeChars(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The length limit counts bytes, and must not leave part of a character at the end of the name.
+func TestSanitizeFilename_LongNameEndsOnAWholeCharacter(t *testing.T) {
+	if got, want := sanitizeFilename(strings.Repeat("日", 100)), strings.Repeat("日", 66); got != want {
+		t.Errorf("sanitizeFilename cut the name to %q, want %q", got, want)
 	}
 }

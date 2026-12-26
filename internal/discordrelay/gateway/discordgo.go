@@ -18,8 +18,9 @@ import (
 // every DM.
 const baseIntents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages
 
-// DiscordgoDialer opens real Gateway connections with discordgo.
-func DiscordgoDialer(logger *zap.Logger) Dialer {
+// DiscordgoDialer opens real Gateway connections with discordgo. setup adjusts each session before
+// it connects (tests, whose Discord is on loopback).
+func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dialer {
 	return func(_ context.Context, bot Bot, on Handlers) (Conn, error) {
 		session, err := discordgo.New("Bot " + bot.Token)
 		if err != nil {
@@ -31,6 +32,9 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 		}
 		session.ShouldReconnectOnError = true
 		session.StateEnabled = true
+		for _, f := range setup {
+			f(session)
+		}
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
 			if m == nil || m.Message == nil || !Answerable(m.Message) {
 				return

@@ -30,19 +30,19 @@ func TestClaimAgentJobRun_SharedAcrossInstances(t *testing.T) {
 	leader, follower := runningManager(store), runningManager(store)
 	userID, jobID := uuid.New(), uuid.New()
 
-	release, ok := leader.claimAgentJobRun(context.Background(), userID, jobID)
-	require.True(t, ok)
+	release, err := leader.acquireAgentJobRunClaim(context.Background(), userID, jobID)
+	require.NoError(t, err)
 
-	_, ok = follower.claimAgentJobRun(context.Background(), userID, jobID)
-	require.False(t, ok, "a second instance must not run a job that is already running")
+	_, err = follower.acquireAgentJobRunClaim(context.Background(), userID, jobID)
+	require.ErrorIs(t, err, ErrJobAlreadyRunning, "a second instance must not run a job that is already running")
 
-	otherJobRelease, ok := follower.claimAgentJobRun(context.Background(), userID, uuid.New())
-	require.True(t, ok, "the claim is per job")
+	otherJobRelease, err := follower.acquireAgentJobRunClaim(context.Background(), userID, uuid.New())
+	require.NoError(t, err, "the claim is per job")
 	otherJobRelease()
 
 	release()
-	release, ok = follower.claimAgentJobRun(context.Background(), userID, jobID)
-	require.True(t, ok, "the job is free once the first run releases it")
+	release, err = follower.acquireAgentJobRunClaim(context.Background(), userID, jobID)
+	require.NoError(t, err, "the job is free once the first run releases it")
 	release()
 }
 
@@ -52,8 +52,8 @@ func TestClaimAgentJobRun_LapsedClaimCanBeTaken(t *testing.T) {
 	jobID := uuid.New()
 	store.claims = map[uuid.UUID]fakeRunClaim{jobID: {id: uuid.New(), until: time.Now().Add(-time.Second)}}
 
-	release, ok := runningManager(store).claimAgentJobRun(context.Background(), uuid.New(), jobID)
-	require.True(t, ok)
+	release, err := runningManager(store).acquireAgentJobRunClaim(context.Background(), uuid.New(), jobID)
+	require.NoError(t, err)
 	release()
 }
 
@@ -65,12 +65,12 @@ func TestClaimAgentJobRun_RenewsWhileRunning(t *testing.T) {
 	holder.runClaimRenewInterval = 10 * time.Millisecond
 	userID, jobID := uuid.New(), uuid.New()
 
-	release, ok := holder.claimAgentJobRun(context.Background(), userID, jobID)
-	require.True(t, ok)
+	release, err := holder.acquireAgentJobRunClaim(context.Background(), userID, jobID)
+	require.NoError(t, err)
 	time.Sleep(200 * time.Millisecond)
 
-	_, ok = runningManager(store).claimAgentJobRun(context.Background(), userID, jobID)
-	require.False(t, ok, "a renewed claim must not lapse while its run is executing")
+	_, err = runningManager(store).acquireAgentJobRunClaim(context.Background(), userID, jobID)
+	require.ErrorIs(t, err, ErrJobAlreadyRunning, "a renewed claim must not lapse while its run is executing")
 
 	release()
 	store.mu.Lock()
@@ -79,15 +79,16 @@ func TestClaimAgentJobRun_RenewsWhileRunning(t *testing.T) {
 	require.False(t, held, "release drops the claim")
 }
 
-// A run that cannot claim its job (held elsewhere, or the claim cannot be read) is skipped before
-// it loads the job, so it never makes a thread, runs the prompt or records a run.
+// A run that cannot claim its job (held elsewhere, or the claim cannot be read) is skipped, so it
+// never makes a thread, runs the prompt or records a run.
 func TestExecuteAgentJob_SkippedWithoutTheClaim(t *testing.T) {
 	userID, jobID := uuid.New(), uuid.New()
 
 	held := &countingJobStore{}
 	held.claims = map[uuid.UUID]fakeRunClaim{jobID: {id: uuid.New(), until: time.Now().Add(time.Minute)}}
 	runningManager(held).executeAgentJob(context.Background(), userID, jobID)
-	require.Zero(t, held.gets.Load(), "a job running on another instance must not run here")
+	require.Zero(t, held.releaseRuns, "a job running on another instance must not run here")
+	require.EqualValues(t, 1, held.gets.Load(), "it is only looked up to see whether it is a one-off job")
 
 	failing := &countingJobStore{}
 	failing.claimErr = errors.New("db down")

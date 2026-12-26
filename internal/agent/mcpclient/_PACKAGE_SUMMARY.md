@@ -19,7 +19,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 
 - `Client`: runtime client with cache and HTTP transport.
 - `DiscoverTools`: resolves tool manifests for eligible connectors.
-- `CallToolByFullName`: resolves connector/tool target and performs MCP invocation.
+- `CallToolByFullNameWithSessionStateDetailed`: resolves connector/tool target and performs MCP invocation; the other `CallToolByFullName…` forms are shorthands the tests use.
 - `CallToolResult`: detailed result with tool status, structured data, model-visible output, attachments, and `Err()` for tool-level failures.
 - `ElicitationHandler` / `WithElicitationHandler`: how a caller lets a server ask the person mid-call; without one, an elicitation is cancelled.
 - `New(httpClient, logger)`: a nil client means public addresses only (`netguard.NewHTTPClient(netguard.PublicOnlyControl, …)`), so a caller that forgets to pass one fails closed.
@@ -39,6 +39,12 @@ In-process MCP runtime client for connector tool discovery and invocation.
   Redirects are followed only within the same origin, so a bearer token or request body is never replayed to another host or downgraded to http.
 - Discovery and execution use JSON-RPC method calls (`initialize`, `tools/list`, `tools/call`) with best-effort `notifications/initialized`.
 - `tools/list` follows `nextCursor` until there is none or it repeats, at most `maxToolListPages` pages and `maxListedTools` tools; hitting a cap is logged.
+- References inside a tool's schema (`$ref` to `$defs`) are written out when tools are listed (`schemaForModel`), because the model is sent the properties without the definitions.
+  A definition that contains itself is written out once, and the total is bounded.
+  A list that does not say what it holds gets an empty `items`, which means the same and which some model APIs insist on.
+- A tool's full name is at most 64 characters, the shortest limit among the model APIs (`toolFullNames`).
+  A longer name, and every name that another tool's also turns into (`issue.get` and `issue_get`), ends in a hash of the tool's own name.
+  A repeated name is offered once: the model APIs refuse a request with two tools of one name.
 - Tool results keep every content block (`tool_result.go`, ADR 0x042 §4): `text` goes to the output; `image`, `audio` and `blob` become attachments.
   An embedded `resource` adds its text under a label naming its URI, or attaches its blob; a `resource_link` is listed and marked as not opened.
   An embedded `ui://` resource is an app's interface (HTML for a view), so it is named in one line and its contents are left out.
@@ -47,19 +53,20 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `initialize` asks for protocol `2025-11-25`; the version the server picks is kept with the session and sent as `MCP-Protocol-Version`.
 - It claims only what the turn can do (ADR 0x042 §4, `client_features.go`): the caller records `ClientFeatures` on the `SessionState` (`SetClientFeatures`), elicitation (form and url) is claimed only when someone can answer, and the MCP Apps extension only when a view will be shown.
   A state never given features is unattended and claims nothing, so a server that defers work to a form or view (GitHub's write tools) does it directly instead.
-  Changing a state's features forgets its sessions, and the discovery cache is keyed by connector and features, so a tool list fetched with one set of claims is never reused under another.
+  Changing a state's features forgets its sessions, and the discovery cache is keyed by connector, features and address, so a tool list fetched with one set of claims is never reused under another, nor one server's list after the connector moved to another.
 - A tool with a `ui://` view called on a turn that shows no views (a server that ignored the claim) gets no `UIResourceURI`, and its output ends with `ViewNotShownNote`, so the model does not read a deferral as done.
   A read-only tool's view on an unattended turn is the exception (`keepsViewUnattended`): it displays a result, and a job's or relay's thread is read later in the web app, so it keeps its `UIResourceURI` and gets no note, unless the connector has `ViewsDisabled`.
 - A tool with a view also gets its `structuredContent` in the output (`withViewData`), since a view draws from it and its text is often only a title.
-- Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so `rpcCallTool` runs `initialize` itself when this turn's state has no session for the server (`ensureSession`).
+- Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so every request to list tools, call one or read a view goes through `inSession`, which runs `initialize` only when this turn's state has no session for the server (`ensureSession`).
   Stateful servers refuse calls without a session ("Session ID is required").
-  A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
+  A 404 to a request that carried a session ID means the server ended it: the client starts a new session and sends the request once more.
   A 403 whose Bearer challenge says `insufficient_scope` becomes an `InsufficientScopeError` (`step_up.go`) carrying the connector and the scopes the server named; discovery reports them in `DiscoveryResult.NeedScopes`.
   A connector with status `needs_more_access` stays eligible: it still works for what its token reaches.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.
   `tools/call` runs on a client with no overall timeout, bounded instead by `streamIdleTimeout` (60s) of silence, which is paused while the person answers, and by the caller's context.
 - Signals around a call (`signals.go`): every `tools/call` sends `_meta.progressToken` (its request ID), so a server that reports progress only when asked keeps a long call alive.
   When the client gives up on a call (the caller's context ends or the idle timer fires), it sends `notifications/cancelled` with the request ID in the background (so Stop never waits on the server), on its own short context, best effort.
+  Discovery cache entries belong to one connector, one set of claimed features and one connection (address, key, headers, time of the sign-in), so an edit or a new sign-in lists again on the next turn in every app instance, and a token refresh does not.
   A `notifications/tools/list_changed` on a reply stream drops the connector's discovery cache, so the next turn lists again; progress messages are logged at debug, not shown.
 - A connector may carry fixed arguments (issue #561, `fixed_arguments.go`), for servers that require a parameter fixed by the deployment rather than the conversation.
   `callToolRPC` and `CallAppTool` deep-merge them into the arguments just before the call, so a call does not depend on who made it; the fixed value wins and a fixed array replaces the model's.
@@ -96,6 +103,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `fixed_arguments_test.go` covers the merge (unset passthrough, fixed wins, nested merge, non-object arguments), the schema strip, and an end-to-end connector through a model call, an app view's call, and an edit through the cache.
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
 - `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text, blob and `ui://`), resource links, structured content beside links and attachments, the note for blocks not shown, and a view's data added once (`withViewData`).
+- `schema_refs_test.go` covers written-out schema references and lists without `items`.
+- `tool_names_test.go` covers the names tools get when their own are too long or clash.
 - `tools_list_test.go` covers paged `tools/list`, a repeated cursor and both caps.
 - `connector_roundtrip_test.go` exercises discovery, session headers, create/read/update/read, rejection, and verified cleanup over JSON and SSE, including legacy JSON-in-text results.
   Fault cases detect stale writes, unflagged errors, mutations after rejection, wrong targets, missing capabilities, ownership changes, and failed cleanup.
@@ -105,6 +114,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
   `connector_diagnostics_validation_test.go` verifies useful diagnostics without exposing file paths, malformed values, endpoints or response bodies.
 - `connector_live_test.go` is excluded unless built with `mcp_live` and additionally requires explicit environment configuration for writes.
   See [connector verification](../../../docs/mcp-connector-verification.md) for Make targets, plan format, local receipts, and scope.
+- `mcptest` is the shared fake MCP server; `internal/mcprig` runs whole turns against it, through every model API.
+  Prefer them to a new hand-written server when a test needs more than one method.
 
 ## Related
 

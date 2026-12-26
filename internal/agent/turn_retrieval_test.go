@@ -81,7 +81,7 @@ func (f *fakeRetrievalStore) ListPersonalityAgentFiles(ctx context.Context, _, _
 	return f.files, nil
 }
 
-func (f *fakeRetrievalStore) GetRelatedMemories(_ context.Context, _, _ uuid.UUID, _ []float32, _ uuid.UUID, _ bool) ([]*models.Memory, error) {
+func (f *fakeRetrievalStore) GetRelatedMemories(_ context.Context, _, _ uuid.UUID, _ []float32, _ uuid.UUID, _ bool, _ models.RelatedMemoryFilter) ([]*models.Memory, error) {
 	return f.memories, nil
 }
 

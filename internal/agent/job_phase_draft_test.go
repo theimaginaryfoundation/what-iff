@@ -70,6 +70,8 @@ func newJobPhaseDatastore(t *testing.T) (*datastore.Datastore, uuid.UUID) {
 	ctx := context.Background()
 	db, err := sql.Open("sqlite3", "file:"+uuid.NewString()+"?mode=memory&_fk=1")
 	require.NoError(t, err)
+	// Each connection to a private in-memory database is a database of its own.
+	db.SetMaxOpenConns(1)
 	migrator, err := schema.NewMigrate(entsql.OpenDB(dialect.SQLite, db))
 	require.NoError(t, err)
 	schemaMu.Lock()

@@ -104,7 +104,9 @@
         }
         <textarea rows="3" class="memory-card__textarea" [ngModel]="draft()" (ngModelChange)="draft.set($event)"></textarea>
         <div class="memory-card__editor-actions">
-          <button type="button" class="memory-card__save" [disabled]="!canSave()" (click)="submitEdit($event)">Save</button>
+          <button type="button" class="memory-card__save" [disabled]="!canSave() || saving()" (click)="submitEdit($event)">
+            {{ saving() ? "Saving…" : "Save" }}
+          </button>
           <button type="button" class="memory-card__cancel" (click)="cancelEdit($event)">Cancel</button>
         </div>
       </div>
