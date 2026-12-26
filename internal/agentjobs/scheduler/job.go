@@ -16,7 +16,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -158,7 +157,7 @@ func deriveStatusAndErrorText(job *models.AgentJob, runErr error, scheduleErrTex
 	case runStopped(runErr):
 		errText = StoppedRunText
 	case runErr != nil:
-		errText = providerkeys.FailureText(runErr)
+		errText = runFailureText(runErr)
 	}
 
 	// A one-off job is done once it has run. A run the user stopped ends it complete too (there is
@@ -298,6 +297,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		}
 		m.logger.Info("skipping overlapping agent job execution", zap.String("agent_job_id", agentJobID.String()))
 		recordRun(ctx, runOutcomeSkippedOverlap)
+		m.retryOverlappedOneOff(ctx, userID, agentJobID, opts)
 		return
 	}
 	m.inFlight[agentJobID] = true
@@ -314,8 +314,11 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	// resolveAgentJobChat never makes a second one.
 	release := opts.claimRelease
 	if release == nil {
-		var claimed bool
-		if release, claimed = m.claimAgentJobRun(ctx, userID, agentJobID); !claimed {
+		var err error
+		if release, err = m.acquireAgentJobRunClaim(ctx, userID, agentJobID); err != nil {
+			if errors.Is(err, ErrJobAlreadyRunning) {
+				m.retryOverlappedOneOff(ctx, userID, agentJobID, opts)
+			}
 			return
 		}
 	}
@@ -436,10 +439,10 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	execCtx = models.WithJobRun(execCtx, models.JobRun{AgentJobID: agentJobID, Title: title, Prompt: prompt})
 	runStart := time.Now()
 	_, runErr := m.agent.HandleAgentJobPrompt(execCtx, *chatID, prompt, job.ModelID, job.PersonalityID, ritualIDs, nil)
-	if agent.RefusedByPlan(runErr) {
+	if agent.RefusedByPlan(runErr) || errors.Is(runErr, agent.ErrPromptNotChecked) {
 		m.discardRun(ctx, userID, agentJobID, runID)
 	}
-	if m.skipForPlan(ctx, userID, *chatID, job, runAt, runErr) {
+	if m.skipForPlan(ctx, userID, *chatID, job, runAt, runErr) || m.putOffUnchecked(ctx, userID, *chatID, job, runAt, opts, runErr) {
 		return
 	}
 	runOutcome := runOutcomeRan
@@ -455,13 +458,14 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	statusUpdate, errText := deriveStatusAndErrorText(job, runErr, scheduleErrText)
 
 	// A run stopped from its thread (ADR 0x039) was the user's choice; the thread already shows
-	// what it got to, and "failed: context canceled" would only mislead.
-	if runErr != nil && !runStopped(runErr) {
+	// what it got to, and "failed: context canceled" would only mislead. A prompt moderation blocks is
+	// blocked every time the job comes round, so the thread is told once.
+	if runErr != nil && !runStopped(runErr) && (opts.manual || !blockedAgain(job, runErr)) {
 		// Ensure at least one assistant message exists in the job chat.
 		_, _ = m.ds.CreateChatMessage(execCtx, userID, models.ChatMessage{
 			ChatID:  *chatID,
 			Origin:  models.MessageOriginAssistant,
-			Message: fmt.Sprintf("I tried to run your scheduled job, but it failed:\n\n%s", providerkeys.FailureText(runErr)),
+			Message: fmt.Sprintf("I tried to run your scheduled job, but it failed:\n\n%s", runFailureText(runErr)),
 		})
 	}
 
@@ -663,6 +667,27 @@ func (m *Manager) scheduleDeferredRetry(agentJobID, userID uuid.UUID, deferredRe
 	}
 	trigger := quartz.NewRunOnceTrigger(schedulerRetryDelay)
 	return s.ScheduleJob(quartz.NewJobDetail(qJob, jobKey), trigger)
+}
+
+// retryOverlappedOneOff tries a one-off job's scheduled run again later when another run of the job
+// was still going. That run usually finishes the job, and the retry then does nothing; but a run made
+// by hand whose prompt could not be checked leaves the job as it was (putOffUnchecked), and this
+// trigger was the job's only one. The retry keeps its count: it did not get to try.
+func (m *Manager) retryOverlappedOneOff(ctx context.Context, userID, agentJobID uuid.UUID, opts executionOptions) {
+	if opts.manual {
+		return
+	}
+	job, err := m.ds.GetAgentJob(ctx, userID, agentJobID)
+	if err == nil && (job == nil || job.ScheduleType != models.AgentJobScheduleTypeAt || job.Status != models.AgentJobStatusActive) {
+		return
+	}
+	if err == nil {
+		err = m.scheduleDeferredRetry(agentJobID, userID, opts.deferredRetryCount, recurrenceBucketLong)
+	}
+	if err != nil {
+		m.logger.Warn("failed to schedule a retry of an overlapped one-off run",
+			zap.String("agent_job_id", agentJobID.String()), zap.Error(err))
+	}
 }
 
 func deferredRetryJobKey(agentJobID uuid.UUID, deferredRetryCount int) *quartz.JobKey {
