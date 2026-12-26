@@ -404,6 +404,24 @@ func TestChatTurnGate_JobCancelledWhileQueuedDoesNotRun(t *testing.T) {
 	require.Empty(t, g.tracker.snapshot(), "a turn that never started is no longer tracked")
 }
 
+// A follow-up the running turn took in after this worker started, and whose turn then finished before
+// the worker reached the gate, has nothing to wait for and must still not be answered again.
+func TestChatTurnGate_JobTakenInBeforeTheGateDoesNotRun(t *testing.T) {
+	t.Parallel()
+	store := newFakeChatTurnStore()
+	userID, chatID := uuid.New(), uuid.New()
+	now := time.Now()
+	store.add(userID, chatID, models.JobStatusComplete, now.Add(-time.Second))
+	self := store.add(userID, chatID, models.JobStatusProcessing, now)
+	store.setStatus(self.ID, models.JobStatusCancelled)
+	g := testTurnGate(store, time.Minute)
+
+	release, err := g.acquire(context.Background(), self, chatID, nil)
+	require.ErrorIs(t, err, errQueuedTurnCancelled)
+	require.Nil(t, release)
+	require.Empty(t, g.tracker.snapshot())
+}
+
 func TestChatTurnGate_WakeIsPerChat(t *testing.T) {
 	t.Parallel()
 	store := newFakeChatTurnStore()
