@@ -207,13 +207,20 @@ func (m *Model) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m.t.Errorf("unexpected provider request to %s%s", host, r.URL.Path)
-	http.Error(w, "not served by the rig", http.StatusNotFound)
+	refuse(w, http.StatusNotFound, "not served by the rig")
+}
+
+// refuse answers with an error of the shape the vendors use.
+func refuse(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error", "message": message}})
 }
 
 func (m *Model) chat(w http.ResponseWriter, v Vendor, raw []byte) {
 	var body map[string]any
 	if err := json.Unmarshal(raw, &body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+		refuse(w, http.StatusBadRequest, "bad json")
 		return
 	}
 	api := apis[v.Name]
@@ -234,16 +241,14 @@ func (m *Model) chat(w http.ResponseWriter, v Vendor, raw []byte) {
 	if problem != "" {
 		m.refusals = append(m.refusals, v.Name+": "+problem)
 		m.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error", "message": problem}})
+		refuse(w, http.StatusBadRequest, problem)
 		return
 	}
 	m.rounds = append(m.rounds, rd)
 	if len(m.script) == 0 {
 		m.mu.Unlock()
 		m.t.Errorf("the model was called again after its script ended")
-		http.Error(w, "script ended", http.StatusBadRequest)
+		refuse(w, http.StatusBadRequest, "script ended")
 		return
 	}
 	next := m.script[0]
