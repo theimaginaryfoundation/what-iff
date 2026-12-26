@@ -459,6 +459,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - **Checkpoint memory merge confidence:** the merge pass sees each candidate's confidence, and `resolveGroupConfidence` (`memory_merge_infer.go`) keeps the highest in each group, because repetition is corroboration.
   An answer below that highest is taken as the model finding the members disagree, and is passed to the datastore as `ConfidenceLowered`.
   A stored memory known only from the `MemoryRefs` snapshot has no known confidence; it is left out rather than assumed medium.
+  The model's answer is normalized to a bucket first; anything else counts as no answer, never as a downgrade.
+  `planFoldGroup` resolves it again once `withoutOtherStarred` has dropped the starred members the fold leaves alone, and with a survivor passes on only the new members' highest, since the datastore reads the stored members' values from their locked rows.
 - **Checkpoint memory merge embeddings:** `planFoldGroup` (`memory_merge_infer.go`) sets `NeedsEmbedding` when there is no survivor or when the canonical content differs from the survivor's, and `applyMemoryCompactionPlan` (`memory.go`) embeds the canonical content before `PersistMemoryMergeGroup`.
   The datastore then decides whether the survivor is rewritten (never when starred).
   Candidates carry `Starred` from the turn's loaded memories, so the planner skips that embedding for a survivor it can see is starred.

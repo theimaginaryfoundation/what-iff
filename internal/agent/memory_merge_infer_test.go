@@ -601,3 +601,67 @@ func TestBuildMemoryMergeCandidates_SnapshotConfidence(t *testing.T) {
 	require.Empty(t, candidates[1].Confidence)
 	require.NotContains(t, formatMemoryMergeCandidateList(candidates[1:]), "confidence")
 }
+
+// The model's answer is read as a bucket; anything else is no answer rather than a downgrade.
+func TestResolveGroupConfidence_NormalizesTheAnswer(t *testing.T) {
+	t.Parallel()
+	for answer, want := range map[models.MemoryConfidence]struct {
+		confidence models.MemoryConfidence
+		lowered    bool
+	}{
+		"HIGH":      {models.MemoryConfidenceHigh, false},
+		"very_high": {models.MemoryConfidenceHigh, false},
+		" Low ":     {models.MemoryConfidenceLow, true},
+	} {
+		candidates := []memoryMergeCandidate{
+			{Content: "fact", Scope: "User", Confidence: models.MemoryConfidenceMedium},
+			{Content: "fact", Scope: "User", Confidence: models.MemoryConfidenceHigh},
+		}
+		groups := []models.MemoryMergeGroupProposal{{Relation: models.MemoryMergeRelationMerge, MemberIndices: []int{0, 1}, Confidence: answer}}
+		resolveGroupConfidence(groups, candidates)
+		require.Equal(t, want.confidence, groups[0].Confidence, string(answer))
+		require.Equal(t, want.lowered, groups[0].ConfidenceLowered, string(answer))
+	}
+}
+
+// A starred memory the fold leaves alone takes no part in its confidence: it neither raises the
+// survivor nor makes the model's answer read as a downgrade. With a survivor only the new members'
+// confidence is passed on; the datastore reads the stored ones from their locked rows.
+func TestPlanFoldGroup_ConfidenceLeavesOutStarredMembersItKeeps(t *testing.T) {
+	t.Parallel()
+	const low, medium, high = models.MemoryConfidenceLow, models.MemoryConfidenceMedium, models.MemoryConfidenceHigh
+	stored := func(c models.MemoryConfidence, starred bool) memoryMergeCandidate {
+		id := uuid.New()
+		return memoryMergeCandidate{Content: "Likes tea", Scope: "User", Confidence: c, MemoryID: &id, Starred: starred}
+	}
+	fresh := func(c models.MemoryConfidence) memoryMergeCandidate {
+		return memoryMergeCandidate{Content: "Likes tea", Scope: "User", Confidence: c, IsNew: true}
+	}
+	cases := []struct {
+		name        string
+		candidates  []memoryMergeCandidate
+		answer      models.MemoryConfidence
+		want        models.MemoryConfidence
+		wantLowered bool
+	}{
+		{name: "a kept star does not raise it", candidates: []memoryMergeCandidate{stored(low, true), stored(high, true), fresh(low)}, answer: high, want: low},
+		{name: "a kept star does not make the answer a downgrade", candidates: []memoryMergeCandidate{stored(medium, true), stored(high, true), fresh(medium)}, answer: medium, want: medium},
+		{name: "no new member passes nothing", candidates: []memoryMergeCandidate{stored(low, false), stored(high, false)}, answer: high, want: ""},
+		{name: "a real downgrade stands", candidates: []memoryMergeCandidate{stored(high, false), fresh(medium)}, answer: low, want: low, wantLowered: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			group := models.MemoryMergeGroupProposal{Relation: models.MemoryMergeRelationMerge, CanonicalContent: "Likes tea", Scope: "User", Confidence: tc.answer}
+			for i := range tc.candidates {
+				group.MemberIndices = append(group.MemberIndices, i)
+			}
+			groups := []models.MemoryMergeGroupProposal{group}
+			resolveGroupConfidence(groups, tc.candidates)
+
+			fold, ok := planFoldGroup(groups[0], tc.candidates)
+			require.True(t, ok)
+			require.Equal(t, tc.want, fold.Group.Confidence)
+			require.Equal(t, tc.wantLowered, fold.Group.ConfidenceLowered)
+		})
+	}
+}

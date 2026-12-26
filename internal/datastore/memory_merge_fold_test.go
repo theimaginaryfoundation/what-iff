@@ -584,3 +584,17 @@ func TestUpdateMemory_ConfidenceChangesOnlyWhenPatched(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 0.3, mem.Confidence, 1e-9)
 }
+
+// A survivor still at 0 (written by an instance older than the repair) is lowered from the default,
+// not kept at 0.
+func TestPersistMemoryMergeGroup_DowngradeOfAnUnrepairedZero(t *testing.T) {
+	ds, userID, chatID := newFoldTestDatastore(t)
+	survivorID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: 0})
+	absorbedID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Drinks tea", confidence: 0})
+	group := foldTestGroup("Likes tea")
+	group.Confidence, group.ConfidenceLowered = models.MemoryConfidenceLow, true
+
+	_, err := ds.PersistMemoryMergeGroup(context.Background(), userID, chatID, group, 2, &survivorID, []uuid.UUID{absorbedID}, nil, uuid.Nil, nil, nil)
+	require.NoError(t, err)
+	require.InDelta(t, models.MemoryConfidenceLow.Float(), foldTestState(t, ds, survivorID).Confidence, 1e-9)
+}

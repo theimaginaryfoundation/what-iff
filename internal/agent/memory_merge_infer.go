@@ -54,7 +54,7 @@ For each cluster, choose ONE relation:
 - Every candidate appears in exactly one group. Singletons use relation "merge".
 - NEVER group across scopes. User and Chat are always separate groups.
 - Do not group genuinely unrelated facts.
-- Confidence: independent re-arrival at the same fact = corroboration → keep HIGHEST confidence. Only downgrade when members disagree or seem uncertain.
+- Confidence: independent re-arrival at the same fact = corroboration → keep HIGHEST confidence. Only downgrade when members contradict each other; a member's own low confidence is not by itself a reason to lower the group.
 - Keep output compact: for any SINGLE-member group (a memory kept as-is), leave canonical_content EMPTY ("") — never echo the memory's text back. Only fill canonical_content when merging two or more members (the folded statement) or labeling a link.
 
 Return JSON groups with member_indices, relation, canonical_content, scope, and confidence.`
@@ -448,13 +448,50 @@ func resolveGroupConfidence(groups []models.MemoryMergeGroupProposal, candidates
 		if g.Relation == models.MemoryMergeRelationLink {
 			continue // linked members each keep their own
 		}
-		answer, highest := g.Confidence, highestMemberConfidence(g.MemberIndices, candidates)
+		answer, highest := normalizeMergeConfidence(g.Confidence), highestMemberConfidence(g.MemberIndices, candidates)
 		if len(g.MemberIndices) > 1 && answer != "" && highest != "" && answer.Float() < highest.Float() {
-			g.ConfidenceLowered = true
+			g.Confidence, g.ConfidenceLowered = answer, true
 			continue
 		}
 		g.Confidence = highest
 	}
+}
+
+// normalizeMergeConfidence reads the model's confidence answer as one of the three buckets, or
+// empty when it is none of them. Not every provider enforces the schema's enum, and an unknown
+// string would otherwise read as medium (MemoryConfidence.Float) and so as a downgrade of a high
+// group.
+func normalizeMergeConfidence(c models.MemoryConfidence) models.MemoryConfidence {
+	switch n := models.MemoryConfidence(strings.ToLower(strings.TrimSpace(string(c)))); n {
+	case models.MemoryConfidenceLow, models.MemoryConfidenceMedium, models.MemoryConfidenceHigh:
+		return n
+	default:
+		return ""
+	}
+}
+
+// foldGroupConfidence settles the confidence a fold passes on once withoutOtherStarred has dropped
+// the starred members it leaves alone: none of them may raise it, or make the model's answer read
+// as a downgrade. It resolves the group again over the remaining members (a downgrade's Confidence
+// is still the model's answer; otherwise it is the old highest, which is at least the new one).
+// With a survivor the datastore reads the stored members' values from their locked rows, which
+// also leaves out a member starred after planning, so only the new members' highest is passed on,
+// empty when there are none. A downgrade passes as it is.
+func foldGroupConfidence(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate, hasSurvivor bool) models.MemoryMergeGroupProposal {
+	groups := []models.MemoryMergeGroupProposal{group}
+	groups[0].ConfidenceLowered = false
+	resolveGroupConfidence(groups, candidates)
+	group = groups[0]
+	if hasSurvivor && !group.ConfidenceLowered && group.Relation != models.MemoryMergeRelationLink {
+		var newMembers []int
+		for _, idx := range group.MemberIndices {
+			if idx >= 0 && idx < len(candidates) && candidates[idx].IsNew {
+				newMembers = append(newMembers, idx)
+			}
+		}
+		group.Confidence = highestMemberConfidence(newMembers, candidates)
+	}
+	return group
 }
 
 // ensureAllCandidatesCovered appends exact-merge groups for any candidate not already referenced by
@@ -697,6 +734,7 @@ func planMemoryCompaction(groups []models.MemoryMergeGroupProposal, candidates [
 func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (memoryFoldPlan, bool) {
 	survivorID, absorbIDs := survivorMemoryIDForGroup(group, candidates)
 	group = withoutOtherStarred(group, candidates, survivorID)
+	group = foldGroupConfidence(group, candidates, survivorID != nil)
 	hasNew := groupHasNewMember(group, candidates)
 
 	// No-op guard: a single already-stored memory with nothing to fold would otherwise

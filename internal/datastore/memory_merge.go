@@ -520,9 +520,20 @@ func (d *Datastore) foldIntoLiveMemory(
 	// Repetition is corroboration, so the survivor keeps the highest confidence in its group. Only
 	// a merge pass that found the members disagreeing lowers it.
 	highest := max(priorConfidence, models.ClampConfidence(opts.absorbedConfidence))
+	if highest == 0 {
+		// Saved while saves left confidence unset, by an instance older than
+		// database.BackfillMemoryConfidence; a downgrade must not keep it at 0.
+		highest = models.DefaultMemoryConfidence
+	}
 	mergedConfidence := models.HigherConfidence(highest, extract.Confidence)
 	if opts.confidenceLowered {
 		mergedConfidence = min(highest, extract.Confidence.Float())
+		// Logged so how often a real model lowers a group can be watched.
+		d.logger.Info("memory fold lowered the survivor's confidence because its members disagree",
+			zap.String("survivor_memory_id", existing.ID.String()),
+			zap.Float64("highest", highest),
+			zap.Float64("confidence", mergedConfidence),
+		)
 	}
 
 	// duplicate_count is the confidence signal (how many times this fact has been observed), so
