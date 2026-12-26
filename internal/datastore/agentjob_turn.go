@@ -31,7 +31,9 @@ const minAgentJobRunGap = models.MinRepeatIntervalMinutes * time.Minute
 // schedule its own successor for as long as it likes: that chain stays a single line. Recurring jobs
 // that each start others do add up, until maxActive.
 //
-// People are not held to them: the API writes through the Datastore itself. Safe for concurrent use.
+// People are not held to them: the API writes through the Datastore itself, which passes its shared
+// helpers a nil turn. The three methods those call (admit, resumesAt, startsWithValuesAt) take a nil
+// receiver as no limits, so the helpers call them without a check. Safe for concurrent use.
 type AgentJobTurn struct {
 	*Datastore
 	maxActive int
@@ -192,7 +194,8 @@ func (t *AgentJobTurn) resumesAt(e *ent.AgentJob) *time.Time {
 }
 
 // startsWithValuesAt is resumesAt for a job that was waiting for parameter values. Nothing moves its
-// stored next run when they arrive, and the scheduler runs an overdue repeat job at once.
+// stored next run when they arrive, and the scheduler runs an overdue repeat job at once. A nil turn
+// may ask too; admit then ignores the answer.
 func (t *AgentJobTurn) startsWithValuesAt(e *ent.AgentJob) *time.Time {
 	if e.ScheduleType == agentjob.ScheduleTypeRepeat && e.NextRunAt != nil {
 		return e.NextRunAt

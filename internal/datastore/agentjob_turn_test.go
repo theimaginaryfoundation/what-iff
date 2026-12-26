@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/agentjob"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	mt "github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
@@ -302,4 +303,22 @@ func TestAgentJobTurn_LocksTheUserBeforeCountingOnPostgres(t *testing.T) {
 	_, err = ds.AgentJobsForTurn(50, uuid.Nil, inAnHour).CreateAgentJob(context.Background(), userID, baseAgentJobModel())
 	require.ErrorIs(t, err, ErrInternalDatastore, "no lock, no job")
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// A person's own change passes a nil turn: none of the methods the shared helpers call may touch it.
+func TestAgentJobTurn_NilHasNoLimits(t *testing.T) {
+	t.Parallel()
+	var turn *AgentJobTurn
+	soon := time.Now()
+	require.NoError(t, turn.admit(context.Background(), nil, uuid.New(), uuid.Nil, true, &soon))
+	for _, e := range []*ent.AgentJob{
+		{ScheduleType: agentjob.ScheduleTypeAt, RunAt: &soon},
+		{ScheduleType: agentjob.ScheduleTypeCron},
+		{ScheduleType: agentjob.ScheduleTypeRepeat, NextRunAt: &soon},
+	} {
+		require.NotPanics(t, func() {
+			turn.resumesAt(e)
+			turn.startsWithValuesAt(e)
+		})
+	}
 }
