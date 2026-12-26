@@ -1,0 +1,88 @@
+Seven earlier pictures. Only the five newest come back.
+OpenAI Responses (gpt-5.1)
+
+======== request 1: turn 1 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the usual ones
+instructions: |
+
+  {{base system prompt}}
+
+
+  ---
+
+  **Your personality prompt:**
+
+  You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+  {{about these instructions}}
+input:
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Number 1.
+    role: user
+  - content: Seen it.
+    role: assistant
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Number 2.
+    role: user
+  - content: Seen it.
+    role: assistant
+  - content:
+      - text: [sys:Mon 2026-03-02 09:04:00 +00:00] Number 3.
+        type: input_text
+      - detail: auto
+        image_url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<bird-3.png>.jpg}}
+        type: input_image
+    role: user
+  - content: Seen it.
+    role: assistant
+  - content:
+      - text: [sys:Mon 2026-03-02 09:06:00 +00:00] Number 4.
+        type: input_text
+      - detail: auto
+        image_url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<bird-4.png>.jpg}}
+        type: input_image
+    role: user
+  - content: Seen it.
+    role: assistant
+  - content:
+      - text: [sys:Mon 2026-03-02 09:08:00 +00:00] Number 5.
+        type: input_text
+      - detail: auto
+        image_url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<bird-5.png>.jpg}}
+        type: input_image
+    role: user
+  - content: Seen it.
+    role: assistant
+  - content:
+      - text: [sys:Mon 2026-03-02 09:10:00 +00:00] Number 6.
+        type: input_text
+      - detail: auto
+        image_url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<bird-6.png>.jpg}}
+        type: input_image
+    role: user
+  - content: Seen it.
+    role: assistant
+  - content:
+      - text: [sys:Mon 2026-03-02 09:12:00 +00:00] Number 7.
+        type: input_text
+      - detail: auto
+        image_url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<bird-7.png>.jpg}}
+        type: input_image
+    role: user
+  - content: Seen it.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:14:00 +00:00] Which was the best?
+    role: user

@@ -587,6 +587,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `processtoolcall_test.go` — catalog-derived tool list and dispatch handler registration (including `list` and `run_subagent`).
 - `subagent_tools_test.go` — minimal subagent context composition and argument validation behavior.
 - `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics.
+- `snapshot_test.go`, `snapshot_cases_test.go`, `snapshot_world_test.go`, `snapshot_format_test.go` — the context snapshots: every request about 60 conversations send, kept in `testdata/contexts`, and the check that each keeps the prompt cache's prefix ([docs](../../docs/context-snapshots.md)).
+- `snapshot_turns_test.go` — the turn snapshots: what about 25 scripted turns do (calls, rows, compaction, usage), kept in `testdata/turns`.
 - `testsupport_test.go` — shared datastore and agent constructors for unit tests.
 - `rituals_test.go`, `retired_rituals_test.go` — ritual helpers and the retired system-ritual ID.
 - `tools_test.go` — native web-search registration and logical-toggle coverage.
