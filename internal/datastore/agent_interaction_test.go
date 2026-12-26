@@ -129,6 +129,20 @@ func TestClaimSteerMessages(t *testing.T) {
 		require.NotEqual(t, models.JobStatusCancelled, s, "not a follow-up to this turn")
 	}
 
+	started, err := ds.StartTurnJob(ctx, userID, second.ID)
+	require.NoError(t, err)
+	require.False(t, started, "a claimed follow-up's own worker must not answer it again")
+	s, code := status(second)
+	require.Equal(t, models.JobStatusCancelled, s)
+	require.Equal(t, SteerJobErrorCode, code)
+	_, err = ds.StartTurnJob(ctx, userID, uuid.New())
+	require.ErrorIs(t, err, ErrJobNotFound)
+	started, err = ds.StartTurnJob(ctx, userID, plain.ID)
+	require.NoError(t, err)
+	require.True(t, started)
+	s, _ = status(plain)
+	require.Equal(t, models.JobStatusProcessing, s)
+
 	again, err := ds.ClaimSteerMessages(ctx, userID, chat.ID, running.ID, running.CreatedAt)
 	require.NoError(t, err)
 	require.Empty(t, again, "each follow-up is claimed once")
