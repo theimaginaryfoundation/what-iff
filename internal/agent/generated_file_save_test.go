@@ -14,6 +14,9 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry/telemetrytest"
+	"go.uber.org/zap"
 )
 
 // refusingFiles is a file store that refuses to store the keys refuse picks.
@@ -103,16 +106,20 @@ func TestSaveAgentResponse_AGeneratedFileThatCannotBeStoredIsReportedNotShown(t 
 // The note goes on a reply that is only a picture too.
 func TestNoteUnsavedFiles_OnAReplyWithNoText(t *testing.T) {
 	a, ds, _, userID, chat := newSkillsAgentFixture(t)
+	tm := telemetrytest.New(t)
+	a.telemetry = &telemetry.Telemetry{Logger: zap.NewNop(), Metrics: tm.Metrics}
 	reply, err := ds.CreateChatMessage(context.Background(), userID, models.ChatMessage{ChatID: chat.ID, Origin: models.MessageOriginAssistant})
 	require.NoError(t, err)
 
 	a.noteUnsavedFiles(context.Background(), userID, reply.ID, 0)
+	require.Zero(t, tm.CounterValue(t, telemetry.GeneratedFilesUnsaved.Name))
 	a.noteUnsavedFiles(context.Background(), uuid.New(), reply.ID, 1) // someone else's reply is left alone
 	same, err := ds.GetChatMessage(context.Background(), userID, reply.ID)
 	require.NoError(t, err)
 	require.Empty(t, same.Message)
 
 	a.noteUnsavedFiles(context.Background(), userID, reply.ID, 1)
+	require.Equal(t, int64(2), tm.CounterValue(t, telemetry.GeneratedFilesUnsaved.Name), "counted even when the note cannot be written")
 	noted, err := ds.GetChatMessage(context.Background(), userID, reply.ID)
 	require.NoError(t, err)
 	require.Equal(t, unsavedFilesNote(1), noted.Message)

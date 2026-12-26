@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
 )
 
@@ -78,13 +79,14 @@ func unsavedFilesNote(n int) string {
 	return fmt.Sprintf("_%d files made for this reply could not be saved, so they are not shown here._", n)
 }
 
-// noteUnsavedFiles ends a saved reply with a note that n of its files could not be stored; none
-// writes nothing. It is part of the reply's text so that it is seen wherever the reply is, and so
-// the model knows on later turns that the file does not exist.
+// noteUnsavedFiles counts the n files of a saved reply that could not be stored, and ends the reply
+// with a note about them; none does nothing. The note is part of the reply's text so that it is seen
+// wherever the reply is, and so the model knows on later turns that the file does not exist.
 func (a *Agent) noteUnsavedFiles(ctx context.Context, userID, replyID uuid.UUID, n int) {
 	if n == 0 {
 		return
 	}
+	a.metrics().Add(ctx, telemetry.GeneratedFilesUnsaved, int64(n))
 	// A turn stopped while its files were being stored still gets the note.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
