@@ -139,10 +139,22 @@ func (d *Datastore) CreateRitual(ctx context.Context, userID uuid.UUID, ritual m
 		SetUserInvocable(ritual.IsUserInvocable()).
 		SetOwnerID(userID)
 	if ritual.MCPServerIDs != nil && len(*ritual.MCPServerIDs) > 0 {
+		if err := d.validateUserOwnsMCPServerIDs(ctx, tx, userID, *ritual.MCPServerIDs); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		create.AddMcpServerIDs((*ritual.MCPServerIDs)...)
 	}
 
 	if ritual.PersonalityID != uuid.Nil {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		create.SetPersonalityID(ritual.PersonalityID)
 	}
 
@@ -404,15 +416,16 @@ func (d *Datastore) ListRituals(ctx context.Context, userID uuid.UUID, pageNum, 
 		Offset(offset).
 		Limit(pageSize)
 
+	// The id breaks ties (names are not unique), so paging neither skips nor repeats a skill.
 	switch {
 	case filters.Sort == nil, *filters.Sort == models.RitualSortCreatedDesc:
-		query = query.Order(ent.Desc(entritual.FieldCreatedAt))
+		query = query.Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
 	case *filters.Sort == models.RitualSortNameAsc:
-		query = query.Order(ent.Asc(entritual.FieldName))
+		query = query.Order(ent.Asc(entritual.FieldName, entritual.FieldID))
 	case *filters.Sort == models.RitualSortUpdatedDesc:
-		query = query.Order(ent.Desc(entritual.FieldUpdatedAt))
+		query = query.Order(ent.Desc(entritual.FieldUpdatedAt, entritual.FieldID))
 	default:
-		query = query.Order(ent.Desc(entritual.FieldCreatedAt))
+		query = query.Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
 	}
 
 	// Execute query
@@ -553,6 +566,12 @@ func (d *Datastore) UpdateRitual(ctx context.Context, userID uuid.UUID, ritual m
 	}
 
 	if ritual.PersonalityID != uuid.Nil {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		update.SetPersonalityID(ritual.PersonalityID)
 	} else {
 		update.ClearPersonality()
@@ -756,7 +775,7 @@ func (d *Datastore) GetAvailableRituals(ctx context.Context, userID, chatID uuid
 	query = query.
 		Offset(offset).
 		Limit(pageSize).
-		Order(ent.Desc(entritual.FieldCreatedAt))
+		Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
 
 	// Execute query
 	entRituals, err := query.All(ctx)

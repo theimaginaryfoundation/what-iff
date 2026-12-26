@@ -1,0 +1,16 @@
+The model makes a picture. The picture is charged on top of the turn.
+
+======== turn 1: Draw a wren. ========
+call 1
+  called generate_image {"prompt":"a wren"}
+call 2
+  shown {"success":true,"prompt":"a wren","quality":"low","aspect_ratio":"square","count":1,"provider":"openai","images":[{"name":"image_{{new id}}.png","file_type":"image/png"}]}
+  said "There."
+job: complete
+user message: "Draw a wren."
+assistant message: "There."
+  tool row, step 0: generate_image {"prompt":"a wren"} gave {"success":true,"prompt":"a wren","quality":"low","aspect_ratio":"square","count":1,"provider":"openai","images":[{"name":"image_{{new id}}.png","file_type":"image/png"}]}
+meter: check chat_message
+meter: check image_generation
+meter: record image_generation on the model: 0 tokens, calls not reported, openai quality low, not tied to a reply
+meter: record chat_message on the model: 2 calls (5 in, 7 out; 5 in, 7 out)

@@ -132,3 +132,20 @@ func TestDeleteChat_RemovesSkillStates(t *testing.T) {
 	require.NoError(t, ds.DeleteChat(ctx, userID, chat.ID))
 	require.Equal(t, 1, ds.dbClient.ChatSkillState.Query().CountX(ctx), "only the other chat's row is left")
 }
+
+func TestDeleteChat_RemovesLoadedToolStates(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createGeneratedTestSchema)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMoodTestUser(t, ds)
+	gone, err := ds.dbClient.Chat.Create().SetName("c").SetOwnerID(userID).Save(ctx)
+	require.NoError(t, err)
+	keep, err := ds.dbClient.Chat.Create().SetName("k").SetOwnerID(userID).Save(ctx)
+	require.NoError(t, err)
+	require.NoError(t, ds.SetChatLoadedBuiltinTools(ctx, userID, gone.ID, []string{"web_search"}))
+	require.NoError(t, ds.SetChatLoadedBuiltinTools(ctx, userID, keep.ID, []string{"web_search"}))
+
+	require.NoError(t, ds.DeleteChat(ctx, userID, gone.ID))
+	left := ds.dbClient.ChatMCPToolState.Query().OnlyX(ctx)
+	require.Equal(t, keep.ID, left.ChatID, "only the other chat's row is left")
+}

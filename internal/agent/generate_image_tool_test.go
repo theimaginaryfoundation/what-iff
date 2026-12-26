@@ -363,6 +363,9 @@ func TestGenerateImageTool_FilesTheImagesInTheRequestedFolder(t *testing.T) {
 // recordingMeter captures what the tool asks of the meter.
 type recordingMeter struct {
 	allow bool
+	// onCheck and onRecord, when set, run inside the call.
+	onCheck  func()
+	onRecord func(metering.Usage)
 
 	mu      sync.Mutex
 	checks  []string
@@ -373,6 +376,9 @@ func (m *recordingMeter) Check(_ context.Context, _ uuid.UUID, _, actionType str
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.checks = append(m.checks, actionType)
+	if m.onCheck != nil {
+		m.onCheck()
+	}
 	return metering.Decision{Allowed: m.allow}
 }
 
@@ -380,6 +386,15 @@ func (m *recordingMeter) Record(_ context.Context, _ metering.Decision, u meteri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.records = append(m.records, u)
+	if m.onRecord != nil {
+		m.onRecord(u)
+	}
+}
+
+func (m *recordingMeter) recorded() []metering.Usage {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]metering.Usage(nil), m.records...)
 }
 
 func TestGenerateImageTool_BillsEachImageThroughTheMeter(t *testing.T) {

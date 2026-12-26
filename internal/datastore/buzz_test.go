@@ -341,6 +341,7 @@ func TestBuzzLinksDedupeAndThreadsContinue(t *testing.T) {
 	_, created, err = f.ds.StartOutboundBuzzLink(ctx, b.ID, reply, "ev1", &link.ID)
 	require.NoError(t, err)
 	assert.False(t, created, "a retried hook finds the link")
+	assert.Equal(t, outboundLinkID(b.ID, reply), out.ID, "the id is the claim")
 	require.NoError(t, f.ds.FinishOutboundBuzzLink(ctx, out.ID, []string{"reply-ev"}, nil))
 
 	ok, err := f.ds.BuzzThreadContinues(ctx, b.ID, "ev1", "reply-ev", "bob")

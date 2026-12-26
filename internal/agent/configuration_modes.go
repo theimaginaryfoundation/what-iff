@@ -229,18 +229,15 @@ func (a *Agent) prepareUpdateMode(ctx context.Context, chatCtx *chatContext, inp
 	if len(plan.changes) == 0 {
 		return nil, fmt.Errorf("nothing would change in the mode %q: it already has what you sent", mood.Name)
 	}
-	name, description := mood.Name, mood.Description
-	if args.Name != nil {
-		name = *args.Name
+	// Only what this call changes is checked: a mode written on the Modes page may already be over
+	// these limits, which should not stop an edit to something else.
+	changed := func(field string) string {
+		if after := changeAfter(plan.changes, field); after != nil {
+			return *after
+		}
+		return ""
 	}
-	if args.Description != nil {
-		description = *args.Description
-	}
-	contextAfter := mood.PromptSnippet
-	if c := changeAfter(plan.changes, "context"); c != nil {
-		contextAfter = *c
-	}
-	if err := checkModeFields(name, description, contextAfter); err != nil {
+	if err := checkModeFields(changed("name"), changed("description"), changed("context")); err != nil {
 		return nil, err
 	}
 	return &pendingApproval{

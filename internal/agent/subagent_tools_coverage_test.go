@@ -10,21 +10,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// --- parseSkillIDs ---
-
-func TestParseSkillIDs(t *testing.T) {
-	t.Parallel()
-	valid := uuid.New()
-	got := parseSkillIDs([]string{valid.String(), "  ", "not-a-uuid", ""})
-	require.Equal(t, []uuid.UUID{valid}, got)
-}
-
-func TestParseSkillIDs_EmptyInputReturnsEmptySlice(t *testing.T) {
-	t.Parallel()
-	got := parseSkillIDs(nil)
-	require.Empty(t, got)
-}
-
 // --- optionalUUIDString ---
 
 func TestOptionalUUIDString(t *testing.T) {

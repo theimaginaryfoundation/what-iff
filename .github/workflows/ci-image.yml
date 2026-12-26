@@ -11,14 +11,17 @@ name: CI base image
 # bumping the Playwright or Ollama pins builds its image before its own e2e
 # jobs need it (see the `version` job guard in e2e-mock.yml / e2e-local-llm.yml).
 #
-# This workflow holds packages:write, and a pull_request run of it would
-# otherwise let anyone who can open a PR push to the shared GHCR package. The
-# `build` job below only runs on a pull_request event once a maintainer has
-# reviewed the diff and applied the `ci-image-approved` label — push (to
-# main) and workflow_dispatch are unaffected. Until that label is applied, a
-# PR that bumped one of the trigger paths above will not have its image
-# published, so its own e2e jobs (which pull that image by tag) will fail —
-# that's expected; add the label to unblock them.
+# On a pull request the `build` job runs only once a maintainer has applied the
+# `ci-image-approved` label; push (to main) and workflow_dispatch are
+# unaffected. The label prevents accidental publishes. It is not a security
+# boundary: a branch in this repository can edit this file, and the label stays
+# on for later pushes. Until it is applied, a PR that bumped one of the trigger
+# paths above has no image published, so its own e2e jobs (which pull that image
+# by tag) fail; add the label to unblock them.
+#
+# A pull request from a fork cannot publish with or without the label, because
+# GitHub gives it a read-only token. Push a fork's pin bump to a branch in this
+# repository instead.
 
 on:
   push:
@@ -32,8 +35,8 @@ on:
   pull_request:
     branches: [main]
     # `labeled` (in addition to the default open/sync/reopen) so a maintainer
-    # applying `ci-image-approved` after review actually triggers a run — see
-    # the packages:write gate on the `build` job below.
+    # applying `ci-image-approved` after review actually triggers a run (see the
+    # note at the top).
     types: [opened, synchronize, reopened, labeled]
     paths:
       - 'docker/ci/Dockerfile'
@@ -60,8 +63,8 @@ jobs:
   build:
     name: Build and push (${{ matrix.target }})
     runs-on: ubuntu-latest
-    # See the packages:write note above: a pull_request run only proceeds
-    # once a maintainer has applied this label after reviewing the diff.
+    # See the note at the top: a pull_request run only proceeds once a
+    # maintainer has applied this label after reviewing the diff.
     if: >-
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.labels.*.name, 'ci-image-approved')

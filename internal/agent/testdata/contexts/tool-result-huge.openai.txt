@@ -1,0 +1,48 @@
+An earlier result far over the size that is carried forward.
+OpenAI Responses (gpt-5.1)
+
+======== request 1: turn 1 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the usual ones
+instructions: |
+
+  {{base system prompt}}
+
+
+  ---
+
+  **Your personality prompt:**
+
+  You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+  {{about these instructions}}
+input:
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Read the log.
+    role: user
+  - content: Sparrows, mostly.
+    role: assistant
+  - content: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): find_context → ok
+    role: developer
+  - content: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
+    role: developer
+  - content: |
+      [Earlier tool result — find_context (1 turn ago)]
+      sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7am. sparrow, garden, 7
+      … [tool result truncated]
+    role: developer
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] How many?
+    role: user

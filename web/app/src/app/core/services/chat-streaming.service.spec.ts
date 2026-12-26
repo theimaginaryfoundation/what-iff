@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ChatStreamingService } from './chat-streaming.service';
 import { ChatMessage } from '../models/message.model';
+import { replaceForTest } from '../utils/replace-property.test-fixtures';
 
 describe('ChatStreamingService', () => {
   let service: ChatStreamingService;
@@ -52,12 +53,8 @@ describe('ChatStreamingService', () => {
 
   describe('visibility-aware chunk append', () => {
     it('flushes immediately when document is hidden', () => {
-      const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden');
       let hidden = true;
-      Object.defineProperty(document, 'hidden', {
-        configurable: true,
-        get: () => hidden,
-      });
+      replaceForTest(document, 'hidden', { get: () => hidden });
       const message: ChatMessage = {
         id: 'hidden-1',
         chat_id: 'chat1',
@@ -70,19 +67,11 @@ describe('ChatStreamingService', () => {
 
       expect(service.getDisplayMessage(message)).toBe('Hello hidden world');
       expect(service.isStreaming(message.id, 'Hello hidden world')).toBe(false);
-
-      if (hiddenDescriptor) {
-        Object.defineProperty(document, 'hidden', hiddenDescriptor);
-      }
     });
 
     it('flushes queued typing on visibilitychange', () => {
-      const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden');
       let hidden = false;
-      Object.defineProperty(document, 'hidden', {
-        configurable: true,
-        get: () => hidden,
-      });
+      replaceForTest(document, 'hidden', { get: () => hidden });
       service.configure({ intervalMs: 10000 });
       const message: ChatMessage = {
         id: 'hidden-2',
@@ -100,11 +89,19 @@ describe('ChatStreamingService', () => {
 
       expect(service.getDisplayMessage(message)).toBe('queued update');
       expect(service.isStreaming(message.id, 'queued update')).toBe(false);
-
-      if (hiddenDescriptor) {
-        Object.defineProperty(document, 'hidden', hiddenDescriptor);
-      }
     });
+  });
+
+  it('still shows queued text at once on a tab switch after the chat page was left and reopened', () => {
+    service.configure({ intervalMs: 10000 });
+    service.destroy();
+    service.configure({ intervalMs: 10000 });
+    const message = { id: 'm', chat_id: 'chat1', message: '', origin: 'Assistant', sent_at: '' } as ChatMessage;
+    service.appendServerChunks(message.id, ['queued update'], { animate: true });
+
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(service.getDisplayMessage(message)).toBe('queued update');
   });
 
   describe('stopStreaming', () => {

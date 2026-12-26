@@ -45,7 +45,7 @@ describe('MermaidDiagramOpener', () => {
     expect(files.uploadChatFileAttachment).toHaveBeenCalledWith('c1', expect.any(File));
     expect((files.uploadChatFileAttachment.mock.calls[0][1] as File).name).toBe('flowchart.drawio');
     expect(gallery.importImage).not.toHaveBeenCalled();
-    expect(requestComposerAttachment).toHaveBeenCalledWith(expect.objectContaining({ id: 'chat-file' }));
+    expect(requestComposerAttachment).toHaveBeenCalledWith(expect.objectContaining({ id: 'chat-file' }), 'c1');
     expect(navigate).toHaveBeenCalledWith(['/chat', 'c1'], { queryParams: { file: 'chat-file' } });
   });
 

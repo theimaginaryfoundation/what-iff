@@ -16,7 +16,7 @@ describe('CompactionLogPageComponent', () => {
   let component: CompactionLogPageComponent;
   let fixture: ComponentFixture<CompactionLogPageComponent>;
   let personalityService: {
-    listPersonalities: ReturnType<typeof vi.fn>;
+    listAllPersonalities: ReturnType<typeof vi.fn>;
     listPromptChanges: ReturnType<typeof vi.fn>;
     revertPromptChange: ReturnType<typeof vi.fn>;
   };
@@ -64,16 +64,16 @@ describe('CompactionLogPageComponent', () => {
     memoryService.listCompactionEvents.mockReturnValue(of({ results: [event], total_count: 1, page: 1 }));
 
     const chatService = {
-      listChats: vi.fn().mockName('ChatService.listChats'),
+      listAllChats: vi.fn().mockName('ChatService.listAllChats'),
     };
-    chatService.listChats.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
 
     personalityService = {
-      listPersonalities: vi.fn().mockName('PersonalityService.listPersonalities'),
+      listAllPersonalities: vi.fn().mockName('PersonalityService.listAllPersonalities'),
       listPromptChanges: vi.fn().mockName('PersonalityService.listPromptChanges'),
       revertPromptChange: vi.fn().mockName('PersonalityService.revertPromptChange'),
     };
-    personalityService.listPersonalities.mockReturnValue(of({ results: [personality], total_count: 1, page: 1 }));
+    personalityService.listAllPersonalities.mockReturnValue(of([personality]));
     personalityService.listPromptChanges.mockReturnValue(of([promptChange]));
     personalityService.revertPromptChange.mockReturnValue(of({ ...promptChange, id: 'change-2', action: 'revert' }));
 

@@ -1,6 +1,9 @@
 package models
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"net/http"
 	"os"
@@ -9,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestGenericErrorCode(t *testing.T) {
@@ -137,6 +142,36 @@ func TestErrorCodeEnumMatchesSpec(t *testing.T) {
 			t.Errorf("code %q is in the ErrorCode enum in openapi.yaml but missing from models.AllErrorCodes", c)
 		}
 	}
+}
+
+// A code missing from both AllErrorCodes and the spec would pass the comparison above, so every
+// ErrCode constant is read from the source and has to be in AllErrorCodes.
+func TestAllErrorCodesListsEveryConstant(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "error.go", nil, 0)
+	require.NoError(t, err)
+	var declared []string
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "ErrCode") {
+					continue
+				}
+				require.Greater(t, len(vs.Values), i, "%s has a value of its own", name.Name)
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				require.True(t, ok, "%s is a string literal", name.Name)
+				code, err := strconv.Unquote(lit.Value)
+				require.NoError(t, err)
+				declared = append(declared, code)
+			}
+		}
+	}
+	require.NotEmpty(t, declared)
+	require.ElementsMatch(t, declared, AllErrorCodes)
 }
 
 // A status could otherwise be mapped to a code that was never published.

@@ -1,0 +1,20 @@
+The account runs out in the middle of an Advanced run. What was done is kept.
+
+======== turn 1: What files do I have? ========
+call 1
+  called update_plan {"items":[{"content":"Look at the files","status":"in_progress"}]}
+call 2
+  shown {"open_items":1,"success":true,"total":1}
+  called list {"kind":"files"}
+job: complete
+user message: "What files do I have?"
+assistant message: "_I stopped before finishing because this account reached its usage limit. My working notes and the open items of my plan are saved with this message; ask me to continue once more usage is available._"
+  run: 1 steps, ended quota
+  plan: Look at the files, in_progress
+  tool row, step 1: update_plan {"items":[{"content":"Look at the files","status":"in_progress"}]} gave {"open_items":1,"success":true,"total":1}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message: refused
+meter: record chat_message on the model, step 1: 2 calls (5 in, 7 out; 5 in, 7 out), advanced
+meter: record chat_message on the model: no calls left to charge, advanced

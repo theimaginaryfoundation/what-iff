@@ -77,28 +77,16 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated := current
-
-	// Update title (optional).
+	// Everything the request can get wrong is checked before the first write, so an update refused
+	// for one field doesn't leave the others saved.
+	var titlePtr *string
 	if req.Title != nil {
 		title := strings.TrimSpace(*req.Title)
-		var titlePtr *string
 		if title != "" {
 			titlePtr = &title
 		}
-		updated, err = h.provider.UpdateAgentJobTitle(r.Context(), userID, id, titlePtr)
-		if err == datastore.ErrAgentJobNotFound {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
-			return
-		}
-		if err != nil {
-			h.logger.Error("failed to update agent job title", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job title", err)
-			return
-		}
 	}
 
-	// Update the prompt and parameters together (optional): each is only valid against the others.
 	patch := models.AgentJobParametersPatch{Parameters: req.Parameters, ParameterValues: req.ParameterValues}
 	if req.Prompt != nil {
 		prompt := strings.TrimSpace(*req.Prompt)
@@ -108,27 +96,11 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 		}
 		patch.Prompt = &prompt
 	}
-	if !patch.IsZero() {
-		updated, err = h.provider.UpdateAgentJobParameters(r.Context(), userID, id, patch)
-		if err == datastore.ErrAgentJobNotFound {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
-			return
-		}
-		if h.respondIfParamsError(w, err) {
-			return
-		}
-		if err != nil {
-			h.logger.Error("failed to update agent job prompt", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job prompt", err)
-			return
-		}
-	}
 
-	// Update associated chat (optional).
-	// Empty string clears the chat association.
+	// An empty chat_id clears the chat association.
+	var chatID *uuid.UUID
 	if req.ChatID != nil {
 		chatIDStr := strings.TrimSpace(*req.ChatID)
-		var chatID *uuid.UUID
 		if chatIDStr != "" {
 			parsedChatID, parseErr := uuid.Parse(chatIDStr)
 			if parseErr != nil {
@@ -136,21 +108,6 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			chatID = &parsedChatID
-		}
-
-		updated, err = h.provider.SetAgentJobChat(r.Context(), userID, id, chatID)
-		if err == datastore.ErrAgentJobNotFound {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
-			return
-		}
-		if err == datastore.ErrChatNotFound {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
-			return
-		}
-		if err != nil {
-			h.logger.Error("failed to update agent job chat", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job chat", err)
-			return
 		}
 	}
 
@@ -197,19 +154,102 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 		overrides.UpdateAgentLoop = true
 		overrides.TurnSettings.AgentLoop = value
 	}
-	if overrides.UpdatePersonality || overrides.UpdateModel || overrides.UpdateReasoningEffort || overrides.UpdateAgentLoop {
-		updated, err = h.provider.SetAgentJobOverrides(r.Context(), userID, id, overrides)
+
+	var scheduleInput string
+	var preview *models.AgentJobSchedulePreview
+	if req.ScheduleInput != nil {
+		if h.scheduleParser == nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Schedule parser not configured", nil)
+			return
+		}
+
+		scheduleInput = strings.TrimSpace(*req.ScheduleInput)
+		if scheduleInput == "" {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "schedule_input cannot be empty", nil)
+			return
+		}
+
+		// Default to the authenticated user's timezone (persisted on the User).
+		// Fall back to the job's stored timezone for backwards compatibility.
+		tz := ""
+		if ctxTZ, ok := middleware.GetClientTimezoneFromContext(r.Context()); ok {
+			tz = strings.TrimSpace(ctxTZ)
+		}
+		if tz == "" {
+			tz = current.Timezone
+		}
+		if req.Timezone != nil && strings.TrimSpace(*req.Timezone) != "" {
+			tz = strings.TrimSpace(*req.Timezone)
+		}
+		if tz != "" {
+			if !modeltypes.ValidTimezoneName(tz) {
+				handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", nil)
+				return
+			}
+		}
+
+		preview, ok = h.parseSchedule(w, r, userID, scheduleInput, tz, time.Now())
+		if !ok {
+			return
+		}
+	}
+
+	check := models.AgentJobUpdateCheck{ChatID: chatID, Overrides: overrides}
+	if preview != nil {
+		sched := preview.ScheduleUpdate(scheduleInput)
+		check.Schedule = &sched
+	}
+	if err := h.provider.CheckAgentJobUpdate(r.Context(), userID, id, check); err != nil {
+		h.respondUpdateError(w, userID, id, err)
+		return
+	}
+
+	updated := current
+
+	// The prompt and parameters are saved together: each is only valid against the others, which the
+	// save itself checks. So they come first, while a refusal still leaves the job as it was, and the
+	// schedule last, because the values decide whether a new schedule makes the job active.
+	if !patch.IsZero() {
+		updated, err = h.provider.UpdateAgentJobParameters(r.Context(), userID, id, patch)
 		if err == datastore.ErrAgentJobNotFound {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
 			return
 		}
-		if err == datastore.ErrInvalidRequestBody {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid personality_id or model_id", nil)
+		if h.respondIfParamsError(w, err) {
 			return
 		}
 		if err != nil {
-			h.logger.Error("failed to update agent job overrides", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job overrides", err)
+			h.logger.Error("failed to update agent job prompt", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job prompt", err)
+			return
+		}
+	}
+
+	if req.ChatID != nil {
+		updated, err = h.provider.SetAgentJobChat(r.Context(), userID, id, chatID)
+		if err != nil {
+			h.respondUpdateError(w, userID, id, err)
+			return
+		}
+	}
+
+	if overrides.UpdatePersonality || overrides.UpdateModel || overrides.UpdateReasoningEffort || overrides.UpdateAgentLoop {
+		updated, err = h.provider.SetAgentJobOverrides(r.Context(), userID, id, overrides)
+		if err != nil {
+			h.respondUpdateError(w, userID, id, err)
+			return
+		}
+	}
+
+	if req.Title != nil {
+		updated, err = h.provider.UpdateAgentJobTitle(r.Context(), userID, id, titlePtr)
+		if err == datastore.ErrAgentJobNotFound {
+			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
+			return
+		}
+		if err != nil {
+			h.logger.Error("failed to update agent job title", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job title", err)
 			return
 		}
 	}
@@ -232,62 +272,33 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Update schedule (optional, but requires schedule_input).
-	if req.ScheduleInput != nil {
-		if h.scheduleParser == nil {
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Schedule parser not configured", nil)
-			return
-		}
-
-		scheduleInput := strings.TrimSpace(*req.ScheduleInput)
-		if scheduleInput == "" {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "schedule_input cannot be empty", nil)
-			return
-		}
-
-		// Default to the authenticated user's timezone (persisted on the User).
-		// Fall back to the job's stored timezone for backwards compatibility.
-		tz := ""
-		if ctxTZ, ok := middleware.GetClientTimezoneFromContext(r.Context()); ok {
-			tz = strings.TrimSpace(ctxTZ)
-		}
-		if tz == "" {
-			tz = updated.Timezone
-		}
-		if req.Timezone != nil && strings.TrimSpace(*req.Timezone) != "" {
-			tz = strings.TrimSpace(*req.Timezone)
-		}
-		if tz != "" {
-			if !modeltypes.ValidTimezoneName(tz) {
-				handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", nil)
-				return
-			}
-		}
-
-		preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, scheduleInput, tz, time.Now())
-		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
-			return
-		}
+	if preview != nil {
+		updated, err = h.provider.UpdateAgentJobSchedule(r.Context(), userID, id, *check.Schedule)
 		if err != nil {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to interpret schedule", err)
-			return
-		}
-
-		updated, err = h.provider.UpdateAgentJobSchedule(r.Context(), userID, id, preview.ScheduleUpdate(scheduleInput))
-		if errors.Is(err, datastore.ErrAgentJobRepeatRunsDone) {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-			return
-		}
-		if err == datastore.ErrAgentJobNotFound {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
-			return
-		}
-		if err != nil {
-			h.logger.Error("failed to update agent job schedule", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job schedule", err)
+			h.respondUpdateError(w, userID, id, err)
 			return
 		}
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, updated)
+}
+
+// respondUpdateError answers an update the datastore refused or could not save. The check before the
+// first write and the writes themselves refuse for the same reasons, so they share the answers.
+func (h *Handler) respondUpdateError(w http.ResponseWriter, userID, id uuid.UUID, err error) {
+	switch {
+	case errors.Is(err, datastore.ErrAgentJobNotFound):
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
+	case errors.Is(err, datastore.ErrChatNotFound):
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
+	case errors.Is(err, datastore.ErrInvalidRequestBody):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid personality_id or model_id", nil)
+	case errors.Is(err, datastore.ErrExperimentalModelNotAllowed):
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Experimental models are not enabled for this account", nil)
+	case errors.Is(err, datastore.ErrAgentJobRepeatRunsDone):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+	default:
+		h.logger.Error("failed to update agent job", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job", err)
+	}
 }

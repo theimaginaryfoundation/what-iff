@@ -28,6 +28,22 @@ const (
 // MaxCompletionStops is the most stop sequences a completion takes (OpenAI's limit).
 const MaxCompletionStops = 4
 
+// BackgroundCall is one call a plugin makes on an account's simple background model
+// (UtilityRoleSimple): the cheap model the account chose for small decisions. The model is the
+// account's choice, never the caller's (plugins.BackgroundCaller).
+type BackgroundCall struct {
+	// UserID is the account the call runs, and is metered, as.
+	UserID uuid.UUID
+	// Instructions and Input are the call's system instructions and its one user message.
+	Instructions string
+	Input        string
+	// MaxOutputTokens caps the reply; zero leaves the API's default.
+	MaxOutputTokens int64
+	// Source names the caller for the meter, as plugins.UserTurn.Source does; empty means
+	// "plugin".
+	Source string
+}
+
 // CompletionMessage is one message of a completion's input.
 type CompletionMessage struct {
 	// Role is CompletionRoleSystem, CompletionRoleUser or CompletionRoleAssistant.

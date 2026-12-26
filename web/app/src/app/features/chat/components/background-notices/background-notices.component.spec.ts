@@ -196,6 +196,14 @@ describe('BackgroundNoticesComponent', () => {
     expect(texts(el)[0]).toContain("The scratchpad wasn't updated from this chat.");
   });
 
+  it('says some memories were lost when storing them failed, with nothing to fix', async () => {
+    const el = await render([notice({ code: 'memories_not_saved', role: 'memory', provider: undefined, model: undefined })]);
+    expect(texts(el)[0]).toContain("Some memories from this chat weren't saved.");
+    expect(texts(el)[0]).toContain('Storing them failed');
+    expect(texts(el)[0]).not.toContain('returned an error');
+    expect(el.querySelector('[data-testid="background-notice-fix"]')).toBeNull();
+  });
+
   it('says no model is chosen, with the way to choose one, and only informs where the server chooses', async () => {
     const el = await render([notice({ code: 'model_not_set', role: 'memory' })]);
     expect(texts(el)[0]).toContain("Memories from this chat weren't saved.");

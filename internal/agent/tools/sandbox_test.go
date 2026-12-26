@@ -265,6 +265,13 @@ func TestList_Sandboxed_AccountContentIsUnavailableAndFilesAreTheChatsOwn(t *tes
 		require.NotContains(t, out, "theirs.txt", scope)
 	}
 
+	// file_type matches part of the MIME type here too.
+	store.files = append(store.files, &models.FileAttachment{ID: uuid.New(), Name: "photo.png", FileType: "image/png", ChatID: &own})
+	out, err = lt.List(context.Background(), chat, []byte(`{"kind":"files","file_type":"Image"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, "photo.png")
+	require.NotContains(t, out, "mine.txt")
+
 	// An ordinary chat can still list the account's files.
 	out, err = lt.List(context.Background(), ordinaryChat(), []byte(`{"kind":"files"}`))
 	require.NoError(t, err)

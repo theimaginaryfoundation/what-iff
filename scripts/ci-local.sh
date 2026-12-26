@@ -3,8 +3,8 @@
 # post the results as one sticky comment on the branch's pull request.
 #
 # TEMPORARY. This exists because the repository is short on GitHub Actions
-# minutes: it replays what .github/workflows/{pr-validation,
-# frontend-pr-validation,e2e-mock}.yml run on a PR, step for step, by calling
+# minutes: it replays what .github/workflows/{pr-validation,hygiene,
+# frontend-pr-validation,e2e-mock}.yml run on a PR by calling
 # the same `make` targets and npm scripts those workflows call, so nothing
 # here defines a check of its own. When minutes stop being a constraint this
 # script, its Makefile targets (`ci-local`, `ci-local-post`) and the
@@ -13,27 +13,35 @@
 # What runs (each step is one CI step; names match the workflow step names):
 #
 #   go         pr-validation.yml / validate:  generate, fmt, vet, tidy,
-#              check-no-local-models, test-ci (race + coverage), build.
-#              Also runs skills-check.yml's check-skill-symlinks — a separate
-#              workflow, not part of pr-validation.yml, but fast enough to
-#              fold into this stage rather than add a stage of its own.
+#              check-no-local-models, check-compose-defaults, test-ci (race +
+#              coverage), build. Also runs hygiene.yml's check-public-hygiene
+#              and check-package-summaries and skills-check.yml's
+#              check-skill-symlinks: separate workflows, but fast enough to
+#              fold into this stage rather than add stages of their own.
 #   mock-e2e   pr-validation.yml / mock-e2e:  make mock-e2e with coverage
 #              (needs docker; the script brings up its own Postgres)
-#   frontend   frontend-pr-validation.yml:    npm ci, sdk drift, lint:e2e,
-#              e2e:check-configs, tsc, web-unit-coverage, build:prod
+#   postgres   pr-validation.yml / postgres:  test-postgres, upgrade-e2e from
+#              the merge base with origin/main (needs docker)
+#   frontend   frontend-pr-validation.yml:    npm ci, sdk drift,
+#              web-format-check, lint:e2e, e2e:check-configs,
+#              e2e:check-visual-coverage, design-review-test,
+#              preview-site-test, guides-check, tsc, web-unit-coverage,
+#              build:prod, build:share:docker
 #   e2e        e2e-mock.yml (opt-in, --e2e): isolated Postgres + mock-LLM API
 #              on :8080, Playwright browser suite (chromium-desktop, unsharded)
 #              and the API suite. Visual specs are NOT run — their baselines
 #              only match the CI container's renderer (see e2e-mock.yml).
 #
-# Not replayed: Codecov uploads and the codecov.yml validation (network),
-# and the label-gated real-provider / local-model jobs.
+# Not replayed: the Docker image build (docker-images.yml; run
+# `make compose-smoke`), MCP Apps conformance (`make mcp-apps-conformance`),
+# the guides warning, Codecov uploads and the codecov.yml validation
+# (network), and the label-gated local-model and design-review jobs.
 #
 # Usage:
 #   scripts/ci-local.sh [--only a,b] [--skip a,b] [--e2e] [--post [--pr N]]
 #                       [--post-only] [--dry-run] [--verbose]
 #
-#   --only LIST   run only these stages (go, mock-e2e, frontend, e2e)
+#   --only LIST   run only these stages (go, mock-e2e, postgres, frontend, e2e)
 #   --skip LIST   skip these stages
 #   --e2e         include the browser/API Playwright stage (off by default)
 #   --post        after running, post/update the report on the PR for the
@@ -80,7 +88,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --force-post) FORCE_POST=1; shift ;;
     --verbose|-v) VERBOSE=1; shift ;;
-    -h|--help) sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -160,6 +168,9 @@ stage_go() {
   run_step go vet . "make vet"
   run_step go tidy . "make tidy"
   run_step go check-no-local-models . "make check-no-local-models"
+  run_step go check-compose-defaults . "make check-compose-defaults"
+  run_step go check-public-hygiene . "make check-public-hygiene"
+  run_step go check-package-summaries . "make check-package-summaries"
   run_step go check-skill-symlinks . "make check-skill-symlinks"
   run_step go test-ci . "make test-ci && make coverage-summary PROFILE=coverage/go-unit.out"
   run_step go build . "make build"
@@ -171,17 +182,29 @@ stage_mock_e2e() {
     "MOCK_E2E_COVERAGE=1 make mock-e2e && make coverage-summary PROFILE=coverage/go-mock-e2e.out"
 }
 
+stage_postgres() {
+  stage_header "postgres (pr-validation.yml: Postgres)"
+  run_step postgres test-postgres . "make test-postgres"
+  run_step postgres upgrade-e2e . "make upgrade-e2e"
+}
+
 stage_frontend() {
   stage_header "frontend (frontend-pr-validation.yml: Validate Frontend Code)"
   run_prereq frontend npm-ci "$WEB_DIR" "npm ci"
   run_step frontend sdk-schema-drift "$WEB_DIR" \
     "npm run sdk:generate && git diff --exit-code -- e2e/sdk/schema.d.ts"
+  run_step frontend web-format-check . "make web-format-check"
   run_step frontend lint-e2e "$WEB_DIR" "npm run lint:e2e"
   run_step frontend e2e-check-configs "$WEB_DIR" "npm run e2e:check-configs"
+  run_step frontend e2e-check-visual-coverage "$WEB_DIR" "npm run e2e:check-visual-coverage"
+  run_step frontend design-review-test . "make design-review-test"
+  run_step frontend preview-site-test . "make preview-site-test"
+  run_step frontend guides-check . "make guides-check"
   run_step frontend tsc "$WEB_DIR" "npx tsc --noEmit -p tsconfig.app.json"
   run_step frontend web-unit-coverage . \
     "make web-unit-coverage && make lcov-summary LCOV=$WEB_DIR/coverage/what-iff/lcov.info"
   run_step frontend build-prod "$WEB_DIR" "npm run build:prod"
+  run_step frontend build-share "$WEB_DIR" "npm run build:share:docker"
 }
 
 # Browser + API Playwright suites against a mock-LLM API. Mirrors the `test`
@@ -347,14 +370,14 @@ write_report() {
       echo '```'; echo "</details>"; echo
     done
 
-    echo "<sub>Not a GitHub Actions run. Stages: $(stages_run_list). Not replayed: Codecov upload, codecov.yml validation, visual specs, label-gated real-provider jobs. "
+    echo "<sub>Not a GitHub Actions run. Stages: $(stages_run_list). Not replayed: Docker image build (\`make compose-smoke\`), MCP Apps conformance, the guides warning, Codecov upload, codecov.yml validation, visual specs, the label-gated local-model and design-review jobs. "
     echo "$(uname -s)/$(uname -m), $(go version | awk '{print $3}'), node $(node --version 2>/dev/null || echo n/a). Generated by \`make ci-local\`.</sub>"
   } > "$REPORT"
 }
 
 stages_run_list() {
   local s out=""
-  for s in go mock-e2e frontend e2e; do stage_enabled "$s" && out="$out${out:+, }$s"; done
+  for s in go mock-e2e postgres frontend e2e; do stage_enabled "$s" && out="$out${out:+, }$s"; done
   echo "${out:-none}"
 }
 
@@ -415,6 +438,7 @@ RUN_START=$(now)
 
 stage_enabled go       && stage_go
 stage_enabled mock-e2e && stage_mock_e2e
+stage_enabled postgres && stage_postgres
 stage_enabled frontend && stage_frontend
 stage_enabled e2e      && stage_e2e
 

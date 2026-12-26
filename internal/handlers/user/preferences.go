@@ -54,6 +54,10 @@ func (h *Handler) UpdateUserPreferences(w http.ResponseWriter, r *http.Request) 
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That model is not available", err)
 		return
 	}
+	if errors.Is(err, datastore.ErrPersonalityNotFound) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
+		return
+	}
 	if errors.Is(err, datastore.ErrInvalidRequestBody) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), err)
 		return

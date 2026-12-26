@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -83,6 +84,7 @@ func (h *Handler) Choose(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "option_id is required", err)
 		return
 	}
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, onboarding.DefaultTimeout+10*time.Second)
 	choice, err := h.svc.Choose(r.Context(), userID, strings.TrimSpace(req.OptionID))
 	if err != nil {
 		h.respondErr(w, err)

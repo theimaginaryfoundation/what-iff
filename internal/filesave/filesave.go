@@ -11,12 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/filechunker"
 	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
-	"github.com/theimaginaryfoundation/what-iff/internal/docextract"
 	"github.com/theimaginaryfoundation/what-iff/internal/filechange"
 	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -54,19 +54,23 @@ func (e *ConflictError) Error() string {
 // Store is the datastore surface a save needs; *datastore.Datastore satisfies it.
 type Store interface {
 	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
-	SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) (bool, error)
-	ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID) error
+	SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts datastore.SwapFileObjectOptions) ([]*models.FileAttachment, error)
+	ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string) (bool, error)
 	storage.AttachmentKeyRefs
 }
 
 // Chunker re-indexes a file's text for search after a save; *filechunker.FileChunkPipeline
 // satisfies it. Nil skips re-indexing.
 type Chunker interface {
-	ProcessAndStore(ctx context.Context, fileAttachmentID uuid.UUID, content []byte, fileName, contentType string) error
+	Reindex(ctx context.Context, fileAttachmentIDs []uuid.UUID, s3Key string, content []byte, fileName, contentType string) error
 }
 
+// reindexTimeout bounds one background re-index: a file of MaxChunkBytes takes a few hundred
+// embedding requests at most.
+const reindexTimeout = 10 * time.Minute
+
 // Service saves file content. MaxBytes caps a body (the upload limit by default) and
-// MaxChunkBytes caps what is re-indexed in the background.
+// MaxChunkBytes caps what is re-indexed in the background: a bigger file is not searchable.
 type Service struct {
 	ds            Store
 	files         storage.FileStore
@@ -145,7 +149,7 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 		return nil, err
 	}
 	sum := sha256.Sum256(req.Content)
-	swapped, err := s.ds.SwapFileObject(ctx, userID, att.ID, att.S3Key, key, datastore.SwapFileObjectOptions{
+	moved, err := s.ds.SwapFileObject(ctx, userID, att.ID, att.S3Key, key, datastore.SwapFileObjectOptions{
 		ExpectVersion:  req.IfMatch,
 		SizeBytes:      int64(len(req.Content)),
 		SHA256:         hex.EncodeToString(sum[:]),
@@ -156,7 +160,7 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 		// object beats a row pointing at a deleted one.
 		return nil, err
 	}
-	if !swapped {
+	if len(moved) == 0 {
 		s.dropObject(ctx, key)
 		cur, err := s.ds.GetFileAttachment(ctx, userID, att.ID)
 		if err != nil {
@@ -169,12 +173,9 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 	}
 	storage.ReleaseReplacedObject(context.WithoutCancel(ctx), s.logger, s.files, s.ds, att.S3Key, att)
 	if isImage {
-		// Best effort, like uploads: a missing thumbnail is regenerated on demand.
-		if err := s.files.UploadFile(ctx, storage.FileKeyForImageThumbnail(userID, att.ID), thumb, "image/jpeg"); err != nil {
-			s.logger.Warn("file save: thumbnail upload failed", zap.String("file_attachment_id", att.ID.String()), zap.Error(err))
-		}
+		s.storeThumbnails(ctx, userID, moved, thumb)
 	}
-	s.reindex(userID, att, req.Content)
+	s.reindex(userID, moved, key, req.Content)
 
 	updated, err := s.ds.GetFileAttachment(ctx, userID, att.ID)
 	if err != nil {
@@ -184,33 +185,76 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 	return updated, nil
 }
 
-// reindex re-chunks a file that was indexed for search (or whose indexing was attempted), in the
-// background, and indexes a document uploaded before documents were. Other files never chunked
-// (agent files, binaries) are left alone.
-func (s *Service) reindex(userID uuid.UUID, att *models.FileAttachment, content []byte) {
-	if s.chunker == nil || len(content) > s.MaxChunkBytes {
-		return
-	}
-	if att.ChunkStatus == "" {
-		if _, document := docextract.KindOf(att.Name, att.FileType); !document || att.AgentAuthored() {
-			return
+// storeThumbnails writes the new thumbnail for every row the save moved. Thumbnails are stored per
+// row, so without this the file's chat copies (or its original, when a copy was saved) would keep
+// showing the old picture. Best effort, like uploads: a missing thumbnail is regenerated on demand.
+func (s *Service) storeThumbnails(ctx context.Context, userID uuid.UUID, moved []*models.FileAttachment, thumb []byte) {
+	for _, att := range moved {
+		if err := s.files.UploadFile(ctx, storage.FileKeyForImageThumbnail(userID, att.ID), thumb, "image/jpeg"); err != nil {
+			s.logger.Warn("file save: thumbnail upload failed", zap.String("file_attachment_id", att.ID.String()), zap.Error(err))
 		}
 	}
-	id, name, contentType := att.ID, att.Name, att.FileType
-	logger := s.logger
+}
+
+// indexedForSearch reports whether a save has to index the row. A row with a chunk status was
+// indexed, or was meant to be. One without may be an upload whose first indexing is still running
+// or failed, or a document from before documents were indexed. A chat copy without one stays out of
+// search, like the agent's and skills' files.
+func indexedForSearch(att *models.FileAttachment) bool {
+	if att.ChunkStatus != "" {
+		return true
+	}
+	return att.OriginalID == nil && !att.AgentAuthored() && !att.IsSkillFile() && filechunker.Indexable(att.Name, att.FileType)
+}
+
+// reindex indexes the new content, in the background, for every row the save moved that search
+// covers: chunks are stored per row, and the file may have been saved through a chat copy while its
+// original is the one that is indexed. key is where content is stored: every step checks that the
+// row is still there, so runs for saves in quick succession may finish in any order.
+func (s *Service) reindex(userID uuid.UUID, moved []*models.FileAttachment, key string, content []byte) {
+	if s.chunker == nil {
+		return
+	}
+	var rows []*models.FileAttachment
+	for _, att := range moved {
+		if indexedForSearch(att) {
+			rows = append(rows, att)
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	// The rows are one file, so they share its name and type.
+	name, contentType := rows[0].Name, rows[0].FileType
+	logger := s.logger.With(zap.String("s3_key", key))
 	s.rechunk(func() {
 		defer func() {
 			if r := recover(); r != nil {
-				logger.Error("file save: panic in re-indexing recovered", zap.Any("panic", r), zap.String("file_attachment_id", id.String()))
+				logger.Error("file save: panic in re-indexing recovered", zap.Any("panic", r))
 			}
 		}()
-		ctx := apicontext.WithUserID(context.Background(), userID)
-		if err := s.ds.ClearFileChunks(ctx, id); err != nil {
-			logger.Error("file save: clearing chunks failed", zap.String("file_attachment_id", id.String()), zap.Error(err))
+		ctx, cancel := context.WithTimeout(apicontext.WithUserID(context.Background(), userID), reindexTimeout)
+		defer cancel()
+		var ids []uuid.UUID
+		for _, att := range rows {
+			current, err := s.ds.ClearFileChunks(ctx, att.ID, key)
+			if err != nil {
+				logger.Error("file save: clearing chunks failed", zap.String("file_attachment_id", att.ID.String()), zap.Error(err))
+				continue
+			}
+			if current { // otherwise a later save indexes the row
+				ids = append(ids, att.ID)
+			}
+		}
+		if len(ids) == 0 {
 			return
 		}
-		if err := s.chunker.ProcessAndStore(ctx, id, content, name, contentType); err != nil {
-			logger.Warn("file save: re-indexing failed", zap.String("file_attachment_id", id.String()), zap.Error(err))
+		if len(content) > s.MaxChunkBytes {
+			logger.Info("file save: file is too large to index", zap.Int("bytes", len(content)))
+			return
+		}
+		if err := s.chunker.Reindex(ctx, ids, key, content, name, contentType); err != nil {
+			logger.Warn("file save: re-indexing failed", zap.Error(err))
 		}
 	})
 }

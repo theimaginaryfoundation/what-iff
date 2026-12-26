@@ -58,7 +58,7 @@ func (a *Agent) prepareUserTurnContext(ctx context.Context, userID uuid.UUID, ch
 		}
 		model = m
 	}
-	chatCtx, err := a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, model)
+	chatCtx, err := a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, model, nil)
 	if err != nil {
 		return nil, err
 	}

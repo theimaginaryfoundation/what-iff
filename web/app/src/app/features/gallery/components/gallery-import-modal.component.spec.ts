@@ -33,6 +33,16 @@ describe('GalleryImportModalComponent', () => {
     expect(emitSpy).toHaveBeenCalled();
   });
 
+  it("keeps the file's own extension when the title has a dot in it", () => {
+    const emitSpy = vi.spyOn(component.submitFile, 'emit').mockReturnValue(undefined);
+    component.selectedFile.set(new File(['x'], 'report.pdf', { type: 'application/pdf' }));
+    component.title.set('Report v1.2');
+    component.onSubmitFile();
+    component.title.set('Report.pdf');
+    component.onSubmitFile();
+    expect(emitSpy.mock.calls.map(([request]) => request.title)).toEqual(['Report v1.2.pdf', 'Report.pdf']);
+  });
+
   it('takes diagrams and Visio drawings, and refuses what the upload does not take', () => {
     expect(component.accept).toContain('.drawio');
     expect(component.accept).toContain('.vsdx');

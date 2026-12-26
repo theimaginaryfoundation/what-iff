@@ -20,6 +20,8 @@ type congestionStoreStub struct {
 	times         []time.Time
 	messages      []models.ChatMessage
 	skips         []string // reasons given to RecordAgentJobSkip
+	runs          []models.AgentJobRunRecord
+	recordErr     error
 }
 
 func (s *congestionStoreStub) TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey int64) (datastore.SchedulerLeaderLock, bool, error) {
@@ -64,11 +66,12 @@ func (s *congestionStoreStub) CountActiveAgentJobs(context.Context, uuid.UUID, t
 	return 1, nil
 }
 
-func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
-	return nil, nil
+func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error) {
+	s.runs = append(s.runs, run)
+	return nil, s.recordErr
 }
 
-func (s *congestionStoreStub) RecordAgentJobSkip(_ context.Context, _, _ uuid.UUID, _ *time.Time, reason string) error {
+func (s *congestionStoreStub) RecordAgentJobSkip(_ context.Context, _ uuid.UUID, _ models.AgentJob, _ *time.Time, reason string) error {
 	s.skips = append(s.skips, reason)
 	return nil
 }
@@ -300,6 +303,62 @@ func TestHandleSchedulerCongestion_CountErrorSkipsExecution(t *testing.T) {
 	}
 	if ds.messages[0].Message != schedulerSkipInfraMessage {
 		t.Fatalf("expected infra skip message %q, got %q", schedulerSkipInfraMessage, ds.messages[0].Message)
+	}
+}
+
+// A one-off job has no later run, so a run that cannot go ahead is tried again before the job ends as
+// failed. A run made by hand, and an instance that is no longer the leader, leave it to run at its time.
+func TestHandleSchedulerCongestion_OneOffJobThatCannotRunYet(t *testing.T) {
+	failure := errors.New("datastore unavailable")
+	last := executionOptions{deferredRetryCount: schedulerLongRecurrenceRetryLimit, recurrenceHint: recurrenceBucketLong}
+	for _, tc := range []struct {
+		name            string
+		runs            int // runs already in the window
+		countErr        error
+		recordErr       error
+		opts            executionOptions
+		notLeader       bool
+		wantRetry       bool
+		wantFailed      bool
+		wantMessage     bool
+		wantRescheduled bool
+	}{
+		{name: "limit unreadable: tried again", countErr: failure, wantRetry: true},
+		{name: "limit still unreadable: fails", countErr: failure, opts: last, wantFailed: true, wantMessage: true},
+		{name: "failure not stored: scheduled again", countErr: failure, recordErr: failure, opts: last, wantFailed: true, wantMessage: true, wantRescheduled: true},
+		{name: "limit unreadable, no longer leader: left for the next one", countErr: failure, notLeader: true},
+		{name: "over the limit, no longer leader: left for the next one", runs: schedulerMaxExecutionsPerWindow, notLeader: true},
+		{name: "cancelled", countErr: context.Canceled},
+		{name: "run by hand", countErr: failure, opts: executionOptions{manual: true}, wantMessage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := &congestionStoreStub{countToReturn: tc.runs, countErr: tc.countErr, recordErr: tc.recordErr}
+			sched := &congestionSchedulerStub{}
+			job := &models.AgentJob{ID: uuid.New(), ScheduleType: models.AgentJobScheduleTypeAt, Status: models.AgentJobStatusActive}
+			m := &Manager{ds: ds, logger: zap.NewNop(), sched: sched, fingerprints: map[uuid.UUID]string{job.ID: "scheduled"}, runRecordRetryDelays: []time.Duration{}}
+			if tc.notLeader {
+				m.sched = nil
+			}
+
+			_, blocked := m.handleSchedulerCongestion(context.Background(), uuid.New(), job.ID, uuid.New(), job, time.Now(), tc.opts)
+
+			if !blocked {
+				t.Fatal("expected the run to be blocked")
+			}
+			if retried := sched.scheduleCalls == 1; retried != tc.wantRetry {
+				t.Fatalf("scheduled %d retries, want one = %v", sched.scheduleCalls, tc.wantRetry)
+			}
+			failed := len(ds.runs) == 1 && *ds.runs[0].Status == models.AgentJobStatusFailed && ds.runs[0].Error == skippedInfraReason
+			if failed != tc.wantFailed || len(ds.runs) > 1 {
+				t.Fatalf("recorded %+v, want failed = %v", ds.runs, tc.wantFailed)
+			}
+			if posted := len(ds.messages) == 1; posted != tc.wantMessage {
+				t.Fatalf("posted %+v, want a skip message = %v", ds.messages, tc.wantMessage)
+			}
+			if _, scheduled := m.fingerprints[job.ID]; scheduled == tc.wantRescheduled {
+				t.Fatalf("fingerprint kept = %v, want rescheduled = %v", scheduled, tc.wantRescheduled)
+			}
+		})
 	}
 }
 

@@ -13,7 +13,8 @@ The chosen starter is installed, made the default, and has a short list of activ
 - Record a skip, which leaves the account to the personality wizard.
 - Restart a finished onboarding (chose or skipped), so the account can pick a starter again: after deleting every personality, or from the personalities page's "add" card.
   `State.CanRestart` tells the app whether to offer it.
-  The datastore refuses only while a choice is still installing.
+  The datastore refuses while the account is choosing or a choice is still installing.
+  A choice with no starter after two minutes counts as abandoned (its server stopped mid-install) and can be restarted; `Choose` never takes one over, so a slow install cannot finish beside a second one.
   An account that already has personalities keeps its default: the starter is added beside them and does not become the default.
 
 ## Key types and entry points
@@ -34,6 +35,7 @@ The chosen starter is installed, made the default, and has a short list of activ
 - Once per account: `ClaimOnboardingChoice` moves `pending` to `chosen` with a conditional update before installing, so a double click or a second tab installs once.
   A failed install releases the claim (`ReleaseOnboardingChoice`) so the person can choose again; repeating a choice that succeeded returns the same starter.
 - The install outlives a client that hangs up (`context.WithoutCancel`) and is bounded by `DefaultTimeout`; a source installer gets two thirds of it so the inline fallback can still run.
+  Recording or releasing the choice has its own time after that, so a slow install is still settled.
 - A linked source that answers `ErrCatalogueNotConfigured`, errors, panics or returns an invalid catalogue falls back to the file or built-in catalogue.
   A file that fails to load falls back to the built-in one, logged at start.
 - Activities go into the scratchpad, not the system prompt: the scratchpad is per account, already in every turn's context, and rewritten at checkpoints, so the starter can tick items off and remove the section.
@@ -46,6 +48,6 @@ The chosen starter is installed, made the default, and has a short list of activ
 - The app opens the intro thread itself (web `IntroChatService`), so no chat exists before the account has a model it can use.
 
 ## Testing
-- `onboarding_test.go` (fake store): config parsing, the built-in catalogue loads and resolves its prompt files, validation, catalogue resolution and every fallback, `Enabled` and marking per mode, the public view, choosing inline and from a source, every source-failure fallback, a failure releasing the claim, repeat and conflicting choices, a hung-up client, skipping, restarting, and the scratchpad seed.
+- `onboarding_test.go` (fake store): config parsing, the built-in catalogue loads and resolves its prompt files, validation, catalogue resolution and every fallback, `Enabled` and marking per mode, the public view, choosing inline and from a source, every source-failure fallback, a failure releasing the claim, an install that uses all its time, an abandoned choice, repeat and conflicting choices, a hung-up client, skipping, restarting, and the scratchpad seed.
 - `internal/datastore/onboarding_test.go`: the state machine's conditional updates and audit rows.
 - `internal/handlers/starters/handler_test.go`: routes and status codes.

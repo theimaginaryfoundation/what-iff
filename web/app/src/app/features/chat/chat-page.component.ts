@@ -37,7 +37,7 @@ import {
 import { Personality, PersonalityExpression } from '../../core/models/personality.model';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { ToolCall } from '../../core/models/toolcall.model';
-import { ChatComposerComponent } from './components/chat-composer/chat-composer.component';
+import { ChatComposerComponent, GalleryPick } from './components/chat-composer/chat-composer.component';
 import { MessageListComponent } from './components/message-list/message-list.component';
 import { AgentPromptCardComponent } from './components/agent-prompt-card/agent-prompt-card.component';
 import { THREAD_ACTIONS } from './thread-actions';
@@ -70,6 +70,7 @@ import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSe
 import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
 import { ExpressionRunsService } from '../../core/services/expression-runs.service';
 import { ExpressionRunsTracker } from './expression-runs-tracker';
+import { PerChatList } from './helpers/per-chat-list';
 import { contextTurns } from './helpers/context-history.helpers';
 import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
 import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
@@ -105,7 +106,9 @@ import { JOB_RUN_COMPOSER_NOTICE, JOB_RUN_PENDING_LABEL, chatTurnWaitingLabel } 
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
 import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/constants/app.constants';
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
+import { isInputMethodKey } from './helpers/keyboard.helpers';
 import { messageCopyText } from './helpers/narration.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { ProviderKeysService } from '../../core/services/provider-keys.service';
@@ -118,6 +121,7 @@ const PORTRAIT_SOURCE_WIDTH = 200;
 const PORTRAIT_SOURCE_HEIGHT = 267;
 const HEADER_AVATAR_SIZE = 44;
 const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
+const EXPORT_FEEDBACK_MS = 6000;
 
 @Component({
   selector: 'app-chat-page',
@@ -167,7 +171,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly speechPlayer = inject(SpeechPlayerService);
   private readonly speechAutoplay = inject(SpeechAutoplayService);
   /** The chat on screen, for replies read aloud as they arrive (ADR 0x052 §9). */
-  private readonly trackOpenChat = effect(() => this.speechAutoplay.setOpenChat(this.session.thread()?.id ?? null));
+  private readonly trackOpenChat = effect(() => this.speechAutoplay.setOpenChat(this.session.threadId()));
   private readonly chatService = inject(ChatService);
   private readonly fileAttachmentService = inject(FileAttachmentService);
   private readonly imageGallery = inject(ImageGalleryService);
@@ -200,7 +204,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       .join(','),
   );
   private readonly loadExpressionRuns = effect(() => {
-    const chatId = this.session.thread()?.id ?? null;
+    const chatId = this.session.threadId();
     this.session.settledTurns();
     this.liveExpressionCalls();
     untracked(() => void this.expressionRuns.load(chatId));
@@ -264,7 +268,18 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     return null;
   });
   readonly selectedToolCall = signal<ToolCall | null>(null);
-  readonly checkpointMessageId = signal<string | null>(null);
+  /** The message a link from the compaction log points at (`?checkpoint=`), wherever it is in the thread. */
+  private readonly checkpointMessageId = signal<string | null>(null);
+  private handledCheckpointId: string | null = null;
+  private readonly jumpToLinkedCheckpoint = effect(() => {
+    const messageId = this.checkpointMessageId();
+    const threadId = this.session.threadId();
+    // Older pages can only be walked once the first page is in, and this page may still show the last thread.
+    const ready = !this.session.loading() && !!threadId && threadId === this.routeThreadId() && !!this.messageList();
+    if (messageId && (!ready || messageId === this.handledCheckpointId)) return;
+    this.handledCheckpointId = messageId;
+    if (messageId) untracked(() => void this.jumpToMessage(messageId));
+  });
   readonly personalityExpressions = signal<readonly PersonalityExpression[]>([]);
   readonly copyFeedback = signal<string | null>(null);
   readonly personaPickerOpen = signal(false);
@@ -358,26 +373,32 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     return map;
   });
   readonly exportFeedback = signal<string | null>(null);
-  /** Transient status while locating/loading a bookmark target (shown as a floating toast). */
+  /** Transient status while locating/loading a jump's target message (shown as a floating toast). */
   readonly bookmarkJumpStatus = signal<string | null>(null);
   /** True while a jump is still loading/scrolling (drives the toast spinner). */
   readonly bookmarkJumpPending = signal(false);
   private clearBookmarkJumpStatusTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Number of the latest jump. An earlier one still loading must not end it or change its status. */
+  private latestJump = 0;
   readonly editingThreadName = signal(false);
   readonly threadNameDraft = signal('');
   readonly threadSummary = signal('');
   readonly summaryModalOpen = signal(false);
-  readonly pendingAttachments = signal<PendingFileAttachment[]>([]);
+  private readonly attachmentsByThread = new PerChatList<PendingFileAttachment>();
+  private readonly ritualsByThread = new PerChatList<Ritual>();
+  /** Files waiting to go out with the next message in the thread the composer shows. */
+  readonly pendingAttachments = computed(() => this.attachmentsByThread.for(this.routeThreadId()));
+  /** Rituals (skills) waiting for the same message. */
+  readonly pendingRituals = computed(() => this.ritualsByThread.for(this.routeThreadId()));
   private readonly pendingGalleryImageId = signal<string | null>(null);
   private readonly pendingWelcomeChatId = signal<string | null>(null);
   private galleryAttachInFlight = false;
   private welcomeRequestInFlight = false;
   /** Prevents the gallery-attach effect from starting duplicate reference calls. */
   private galleryAttachScheduled = false;
-  /** Rituals (skills) to attach to the next outgoing user message. */
-  readonly pendingRituals = signal<Ritual[]>([]);
   readonly hotkeyRituals = signal<Ritual[]>([]);
   private clearCopyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  private clearExportFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   /** Coalesces the focus/visibility/online refresh triggers, which often fire together. */
   private lastThreadRefreshAt = 0;
   private static readonly THREAD_REFRESH_THROTTLE_MS = 1000;
@@ -406,7 +427,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly adoptContextPanelAttachment = effect(() => {
     if (this.contextPanel.composerAttachments().length === 0) return;
     untracked(() => {
-      for (const attachment of this.contextPanel.consumeComposerAttachments()) this.onGalleryAttachment(attachment);
+      for (const { chatId, attachment } of this.contextPanel.consumeComposerAttachments()) this.attachToThread(chatId, attachment);
     });
   });
   private readonly publishPendingAttachments = effect(() => {
@@ -454,10 +475,13 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly refreshContextOnCheckpoint = effect(() => {
     const token = this.session.contextCheckpointToken();
     if (token === 0) return;
-    const threadId = this.session.thread()?.id;
+    const threadId = this.session.threadId();
     if (!threadId) return;
-    this.loadThreadSummary(threadId, false);
-    void this.scratchpad.refresh();
+    // Untracked: the refresh reads the scratchpad's save status, and each save must not set off another.
+    untracked(() => {
+      this.loadThreadSummary(threadId, false);
+      void this.scratchpad.refresh();
+    });
   });
   private readonly syncContextPanelToolCalls = effect(() => {
     this.contextPanel.setToolCalls(this.loadedToolCalls());
@@ -470,7 +494,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   // Load the complete bookmark list whenever the active thread changes.
   private lastBookmarksThreadId: string | null = null;
   private readonly loadBookmarksOnThread = effect(() => {
-    const threadId = this.session.thread()?.id ?? null;
+    const threadId = this.session.threadId();
     if (threadId === this.lastBookmarksThreadId) return;
     this.lastBookmarksThreadId = threadId;
     this.bookmarks.set([]);
@@ -495,7 +519,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly accountPreferences = toSignal(inject(UserPreferencesService).preferences$, { initialValue: null });
   private readonly introChat = inject(IntroChatService);
   /** The thread id in the current route, or null on bare /chat. */
-  private routeThreadId: string | null = null;
+  readonly routeThreadId = signal<string | null>(null);
   /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
   private pageDestroyed = false;
   private readonly providerKeys = inject(ProviderKeysService);
@@ -538,12 +562,14 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly syncComposerInsert = effect(() => {
     const pending = this.contextPanel.composerInsert();
     if (!pending) return;
-    this.session.draft.set(pending);
+    untracked(() => this.appendToDraft(pending));
     this.contextPanel.consumeComposerInsert();
   });
 
   private readonly loadPersonalityExpressions = effect(onCleanup => {
-    const pid = this.session.thread()?.personality_id;
+    const pid = this.session.personalityId();
+    // The turn may have changed the personality's expressions.
+    this.session.settledTurns();
     if (!pid) {
       this.personalityExpressions.set([]);
       return;
@@ -575,7 +601,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       .pipe(take(1))
       .subscribe({
         next: attachment => {
-          this.onGalleryAttachment(attachment);
+          this.attachToThread(thread.id, attachment);
           this.pendingGalleryImageId.set(null);
           this.galleryAttachInFlight = false;
           this.galleryAttachScheduled = false;
@@ -623,20 +649,26 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       });
   });
 
+  private hotkeysThreadId: string | null = null;
   private readonly loadHotkeyRituals = effect(onCleanup => {
-    const threadId = this.session.thread()?.id;
-    this.unregisterAllHotkeys();
-    if (!threadId) {
+    const threadId = this.session.threadId();
+    // Which skills a thread offers depends on its personality, and the turn may have changed them.
+    this.session.personalityId();
+    this.session.settledTurns();
+    // A reload for the same thread keeps its hotkeys working until the new list arrives.
+    if (threadId !== this.hotkeysThreadId) {
+      this.unregisterAllHotkeys();
       this.hotkeyRituals.set([]);
-      return;
     }
+    this.hotkeysThreadId = threadId;
+    if (!threadId) return;
     const sub = this.ritualService.getAvailableRituals(threadId, 1, HOTKEY_RITUALS_LIMIT, { has_hotkeys: true }).subscribe({
       next: response => {
         this.hotkeyRituals.set(response.results ?? []);
         this.registerHotkeys();
       },
       error: () => {
-        this.hotkeyRituals.set([]);
+        // Best-effort: the thread keeps the hotkeys it has, if any.
       },
     });
     onCleanup(() => sub.unsubscribe());
@@ -651,10 +683,14 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     return row.image_url ?? null;
   });
 
+  private readonly threadVoiceAutoplay = computed(() => this.session.thread()?.voice_autoplay ?? null);
   private readonly syncActiveThreadPersonality = effect(onCleanup => {
-    const personalityId = this.session.thread()?.personality_id;
+    const personalityId = this.session.personalityId();
+    const threadId = this.session.threadId();
+    // Voice tools change this on the server, so it can arrive with a refetched thread.
+    this.threadVoiceAutoplay();
+    this.session.settledTurns();
     if (!personalityId) return;
-    const threadId = this.session.thread()?.id;
     const sub = this.personalityService.getPersonality(personalityId).subscribe({
       next: personality => {
         this.upsertPersonality(personality);
@@ -663,7 +699,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
           this.speechPlayer.setChatVoice(threadId, !!personality.voice);
           this.speechAutoplay.setChatAutoplay(threadId, {
             personality: !!personality.voice?.autoplay,
-            override: this.session.thread()?.voice_autoplay ?? null,
+            override: this.threadVoiceAutoplay(),
           });
         }
       },
@@ -676,18 +712,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.sendGate.refresh();
     // An MCP App asked to send a message (ui/message, ADR 0x042): it goes in the composer for the
     // person to read and send, never straight to the agent.
-    this.subscriptions.add(
-      this.mcpApps.composerText$.subscribe(text => {
-        const current = this.session.draft().trim();
-        this.session.draft.set(
-          current
-            ? `${current}
-
-${text}`
-            : text,
-        );
-      }),
-    );
+    this.subscriptions.add(this.mcpApps.composerText$.subscribe(text => this.appendToDraft(text)));
     this.subscriptions.add(
       this.router.events
         .pipe(
@@ -713,7 +738,9 @@ ${text}`
     this.subscriptions.add(
       this.route.paramMap.subscribe(params => {
         const id = params.get('id');
-        this.routeThreadId = id;
+        this.routeThreadId.set(id);
+        this.setExportFeedback(null);
+        this.abandonJump();
         if (id) {
           this.threadList.setActiveThreadId(id);
           this.session.setActive(id);
@@ -777,6 +804,7 @@ ${text}`
       clearTimeout(this.clearCopyFeedbackTimer);
       this.clearCopyFeedbackTimer = null;
     }
+    if (this.clearExportFeedbackTimer) clearTimeout(this.clearExportFeedbackTimer);
     if (this.clearBookmarkJumpStatusTimer) {
       clearTimeout(this.clearBookmarkJumpStatusTimer);
       this.clearBookmarkJumpStatusTimer = null;
@@ -801,7 +829,7 @@ ${text}`
   private async openIntroChatIfNew(): Promise<void> {
     const chat = await this.introChat.openIntroChat();
     // The person may have opened a thread, or left the chat page, meanwhile.
-    if (!chat || this.routeThreadId || this.pageDestroyed) return;
+    if (!chat || this.routeThreadId() || this.pageDestroyed) return;
     this.threadList.setActiveThreadId(chat.id);
     await this.router.navigate(['/chat', chat.id], { replaceUrl: true });
     void this.threadList.refresh();
@@ -853,8 +881,9 @@ ${text}`
     if (this.sendGate.blocked()) {
       return;
     }
+    const threadId = this.routeThreadId();
     const attachments = this.pendingAttachments();
-    if (attachments.some(attachment => attachment.isUploading)) {
+    if (attachments.some(attachment => attachment.isUploading || attachment.uploadError)) {
       this.session.draft.set(text);
       return;
     }
@@ -872,10 +901,18 @@ ${text}`
     }
     this.sendGate.sendSucceeded();
     this.contextPanel.refreshFiles();
-    // Only drop what went out: files attached while the POST was in flight belong to the next message.
-    this.pendingAttachments.update(current => current.filter(attachment => !attachments.includes(attachment)));
-    this.pendingRituals.set([]);
-    this.contextPanel.clearComposerThreadReferences();
+    if (!threadId) return;
+    // Only drop what went out: anything added while the POST was in flight belongs to the next message.
+    this.attachmentsByThread.update(threadId, current => current.filter(attachment => !attachments.includes(attachment)));
+    this.ritualsByThread.update(threadId, current => current.filter(ritual => !rituals.includes(ritual)));
+    // Attached threads are dropped when their chat is left, so the ones here now are another chat's.
+    if (this.routeThreadId() === threadId) this.contextPanel.clearComposerThreadReferences();
+  }
+
+  /** Adds text from elsewhere (the scratchpad, an MCP App) after whatever is already typed. */
+  private appendToDraft(text: string): void {
+    const current = this.session.draft().trim();
+    this.session.draft.set(current ? `${current}\n\n${text}` : text);
   }
 
   /**
@@ -901,7 +938,8 @@ ${text}`
   }
 
   onPendingRitualsChange(next: readonly Ritual[]): void {
-    this.pendingRituals.set([...next]);
+    const threadId = this.routeThreadId();
+    if (threadId) this.ritualsByThread.update(threadId, () => next);
   }
 
   onRetryGeneration(): void {
@@ -920,45 +958,47 @@ ${text}`
   }
 
   onFilesSelected(files: File[]): void {
-    const chat = this.session.thread();
-    if (!chat || files.length === 0) return;
+    // The thread the composer shows, which is known before the session has loaded it.
+    const threadId = this.routeThreadId();
+    if (!threadId || files.length === 0) return;
 
     const pending: PendingFileAttachment[] = files.map(file => createPendingFileAttachment({ file, isUploading: true }));
-    this.pendingAttachments.update(current => [...current, ...pending]);
+    this.attachmentsByThread.update(threadId, current => [...current, ...pending]);
+    const finish = (item: PendingFileAttachment, result: Partial<PendingFileAttachment>) =>
+      this.attachmentsByThread.update(threadId, current =>
+        current.map(existing => (existing === item ? { ...existing, ...result, isUploading: false } : existing)),
+      );
 
     for (const item of pending) {
       if (!item.file) continue;
       this.subscriptions.add(
-        this.fileAttachmentService.uploadChatFileAttachment(chat.id, item.file).subscribe({
-          next: attachment => {
-            this.pendingAttachments.update(current =>
-              current.map(existing => (existing === item ? { ...existing, attachment, isUploading: false } : existing)),
-            );
-          },
-          error: error => {
-            const message = error?.message ?? 'Upload failed';
-            this.pendingAttachments.update(current =>
-              current.map(existing => (existing === item ? { ...existing, isUploading: false, uploadError: message } : existing)),
-            );
-          },
+        this.fileAttachmentService.uploadChatFileAttachment(threadId, item.file).subscribe({
+          next: attachment => finish(item, { attachment }),
+          error: error => finish(item, { uploadError: apiErrorMessage(error, 'Upload failed') }),
         }),
       );
     }
   }
 
-  onGalleryAttachment(attachment: FileAttachment): void {
+  onGalleryAttachment({ chatId, attachment }: GalleryPick): void {
+    if (chatId) this.attachToThread(chatId, attachment);
+  }
+
+  /** Puts a file on the next message of `threadId`, which may not be the thread on screen any more. */
+  private attachToThread(threadId: string, attachment: FileAttachment): void {
     // Already on the message (the same file added twice from the Files tab or gallery).
-    if (this.pendingAttachments().some(item => item.attachment?.id === attachment.id)) return;
+    if (this.attachmentsByThread.for(threadId).some(item => item.attachment?.id === attachment.id)) return;
     const pending = createPendingFileAttachment({
       clientKey: `attachment:${attachment.id}`,
       attachment,
       isUploading: false,
     });
-    this.pendingAttachments.update(current => [...current, pending]);
+    this.attachmentsByThread.update(threadId, current => [...current, pending]);
   }
 
   onAttachmentRemoved(key: string): void {
-    this.pendingAttachments.update(current => current.filter(item => pendingAttachmentKey(item) !== key));
+    const threadId = this.routeThreadId();
+    if (threadId) this.attachmentsByThread.update(threadId, current => current.filter(item => pendingAttachmentKey(item) !== key));
   }
 
   async copyMessage(message: ChatMessage | Event): Promise<void> {
@@ -1076,29 +1116,36 @@ ${text}`
     );
   }
 
-  // Jump to a bookmark from the navigator: load older batches until it's present, then scroll to
-  // it. The floating toast communicates progress and only clears once the target is actually
+  jumpToBookmark(bookmark: MessageBookmark): Promise<void> {
+    return this.jumpToMessage(bookmark.id);
+  }
+
+  // Jump to a message (a bookmark, a linked checkpoint): load older batches until it's present,
+  // then scroll to it. The floating toast communicates progress and only clears once the target is actually
   // scrolled into view (not merely loaded) — a far-back jump prepends hundreds of bubbles, so the
   // scroll has to wait for them to render. Failures are reported so the click never looks dead.
-  async jumpToBookmark(bookmark: MessageBookmark): Promise<void> {
+  private async jumpToMessage(messageId: string): Promise<void> {
     if (this.clearBookmarkJumpStatusTimer) {
       clearTimeout(this.clearBookmarkJumpStatusTimer);
       this.clearBookmarkJumpStatusTimer = null;
     }
     this.bookmarkJumpPending.set(true);
-    this.bookmarkJumpStatus.set('Jumping to bookmark…');
+    this.bookmarkJumpStatus.set('Jumping to the message…');
     // Stop following the tail for the whole jump (load + scroll), not just the scroll: the older
     // batches prepend while the reader sits at the bottom, and without this they'd snap the view
     // back down before we reach the target.
     const list = this.messageList();
+    const jump = ++this.latestJump;
     list?.beginJump();
     try {
-      const found = await this.session.loadOlderMessagesUntil(bookmark.id);
+      const found = await this.session.loadOlderMessagesUntil(messageId);
+      if (jump !== this.latestJump) return;
       if (!found) {
         this.failBookmarkJump();
         return;
       }
-      const scrolled = (await list?.scrollToMessage(bookmark.id)) ?? false;
+      const scrolled = (await list?.scrollToMessage(messageId)) ?? false;
+      if (jump !== this.latestJump) return;
       if (!scrolled) {
         this.failBookmarkJump();
         return;
@@ -1106,15 +1153,27 @@ ${text}`
       this.bookmarkJumpPending.set(false);
       this.bookmarkJumpStatus.set(null);
     } catch {
-      this.failBookmarkJump();
+      if (jump === this.latestJump) this.failBookmarkJump();
     } finally {
-      list?.endJump();
+      if (jump === this.latestJump) list?.endJump();
     }
+  }
+
+  /**
+   * Drops the jump under way when its thread is left. The list stays for the next thread, which
+   * must be free to scroll to its own newest message, and the status would read as being about it.
+   */
+  private abandonJump(): void {
+    if (!this.bookmarkJumpPending()) return;
+    this.latestJump++;
+    this.bookmarkJumpPending.set(false);
+    this.bookmarkJumpStatus.set(null);
+    this.messageList()?.endJump();
   }
 
   private failBookmarkJump(): void {
     this.bookmarkJumpPending.set(false);
-    this.bookmarkJumpStatus.set('Could not locate that bookmark.');
+    this.bookmarkJumpStatus.set('Could not find that message in this thread.');
     if (this.clearBookmarkJumpStatusTimer) {
       clearTimeout(this.clearBookmarkJumpStatusTimer);
     }
@@ -1142,11 +1201,11 @@ ${text}`
   exportActiveChat(): void {
     const chat = this.session.thread();
     if (!chat) return;
-    this.exportFeedback.set('Preparing export...');
+    this.setExportFeedback('Preparing export...');
     this.subscriptions.add(
       this.chatService.exportChat(chat.id).subscribe({
-        next: () => this.exportFeedback.set('Export started.'),
-        error: error => this.exportFeedback.set(error?.message ?? 'Export failed.'),
+        next: () => this.setExportFeedback('Export started.', EXPORT_FEEDBACK_MS),
+        error: error => this.setExportFeedback(error?.message ?? 'Export failed.', EXPORT_FEEDBACK_MS),
       }),
     );
   }
@@ -1183,6 +1242,10 @@ ${text}`
     this.editingThreadName.set(true);
   }
 
+  commitThreadRenameOnEnter(event: KeyboardEvent): void {
+    if (!isInputMethodKey(event)) this.commitThreadRename((event.target as HTMLInputElement).value);
+  }
+
   commitThreadRename(nextValue: string): void {
     const thread = this.session.thread();
     this.editingThreadName.set(false);
@@ -1190,7 +1253,6 @@ ${text}`
     const trimmed = nextValue.trim();
     if (!trimmed || trimmed === thread.name) return;
     this.session.setThreadName(trimmed);
-    void this.threadList.refresh();
   }
 
   cancelThreadRename(): void {
@@ -1232,8 +1294,8 @@ ${text}`
 
   private reloadPersonalities(): void {
     this.subscriptions.add(
-      this.personalityService.listPersonalities(1, 100).subscribe(response => {
-        this.personalities.set(response.results ?? []);
+      this.personalityService.listAllPersonalities().subscribe(personalities => {
+        this.personalities.set(personalities);
       }),
     );
   }
@@ -1246,6 +1308,13 @@ ${text}`
       next[index] = personality;
       return next;
     });
+  }
+
+  /** Shows how the export is going; cleared after clearAfterMs when given. */
+  private setExportFeedback(message: string | null, clearAfterMs?: number): void {
+    this.exportFeedback.set(message);
+    if (this.clearExportFeedbackTimer) clearTimeout(this.clearExportFeedbackTimer);
+    this.clearExportFeedbackTimer = clearAfterMs ? setTimeout(() => this.exportFeedback.set(null), clearAfterMs) : null;
   }
 
   private setCopyFeedback(message: string): void {
@@ -1363,11 +1432,8 @@ ${text}`
   }
 
   private addRitualViaHotkey(ritual: Ritual): void {
-    this.pendingRituals.update(current => {
-      if (current.some(r => r.id === ritual.id)) {
-        return current;
-      }
-      return [...current, ritual];
-    });
+    const current = this.pendingRituals();
+    if (current.some(r => r.id === ritual.id)) return;
+    this.onPendingRitualsChange([...current, ritual]);
   }
 }

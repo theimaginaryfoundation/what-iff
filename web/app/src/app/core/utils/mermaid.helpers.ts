@@ -1,5 +1,6 @@
 import type { MarkedExtension, Tokens } from 'marked';
 
+import { writeTextToClipboard } from './clipboard.helpers';
 import { saveBlobAsFile } from './download.helpers';
 import { escapeHtml } from './escape-html';
 import { retryingLoader } from './retrying-loader';
@@ -367,7 +368,7 @@ function showDiagram(element: HTMLElement, svg: string, source: string): void {
       const el = figure.querySelector('svg');
       if (el) expand(document, el);
     }),
-    button(document, 'Copy', 'Copy the Mermaid source', () => void document.defaultView?.navigator.clipboard?.writeText(source)),
+    button(document, 'Copy', 'Copy the Mermaid source', () => void writeTextToClipboard(document, source)),
     button(document, 'SVG', 'Download as SVG', () => {
       const el = figure.querySelector('svg');
       if (el) saveBlobAsFile(new Blob([serializeSvg(el)], { type: 'image/svg+xml' }), 'diagram.svg');

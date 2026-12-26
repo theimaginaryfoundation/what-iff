@@ -133,10 +133,13 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 // mcpToolContextPolicy classifies an MCP tool by coarse keyword matching on its name.
 // tickets/messages → short TTL + stale warning; live metrics → no persistence;
 // everything else (file/repo reads and general reads) → longer TTL.
+// "live" is looked for with "deliver" taken out, so a delivery or order tool is not taken for a
+// live feed, while names that run words together (getlivescore) still are.
 func mcpToolContextPolicy(name string) toolContextPolicy {
 	lower := strings.ToLower(name)
 	switch {
-	case containsAny(lower, "metric", "metrics", "live", "status", "health", "usage"):
+	case containsAny(lower, "metric", "metrics", "status", "health", "usage"),
+		strings.Contains(strings.ReplaceAll(lower, "deliver", ""), "live"):
 		return toolContextPolicy{persist: false}
 	case containsAny(lower, "ticket", "issue", "message", "comment", "thread", "jira", "slack"):
 		return toolContextPolicy{persist: true, ttlTurns: mcpMessagesTTLTurns, staleWarning: true}

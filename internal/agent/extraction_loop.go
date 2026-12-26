@@ -245,9 +245,9 @@ func (a *Agent) extractMemoriesAgentic(
 	// Like the one-shot path, the merge step runs even with nothing staged: it is also the
 	// roll-forward that compacts loaded duplicates.
 	box.applyToLoadedMemories()
-	// compactMemoriesFromCheckpoint returns no error: it logs each failed group and carries on with
-	// the rest, the same as on the one-shot path, so there is nothing here to pass up.
-	pages := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, box.staged, compactionEventID)
+	// A memory the merge step could not store does not end the run; it is reported with the loop's own
+	// error below.
+	pages, storeErr := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, box.staged, compactionEventID)
 	log.Entries = append(log.Entries, pages...)
 	finished := time.Now().UTC()
 	log.FinishedAt = &finished
@@ -255,7 +255,7 @@ func (a *Agent) extractMemoriesAgentic(
 	a.logger.Info("extraction loop finished",
 		zap.String("chat_id", chatID.String()), zap.Int("rounds", res.rounds),
 		zap.String("status", string(res.status)), zap.Int("staged", len(box.staged)))
-	return true, loopErr
+	return true, errors.Join(loopErr, storeErr)
 }
 
 // saveExtractionLog writes the log onto the checkpoint's audit record. It is best-effort: the

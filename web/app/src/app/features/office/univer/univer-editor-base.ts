@@ -45,6 +45,17 @@ export interface UniverKit {
   ): Parameters<(typeof import('@univerjs/presets'))['createUniver']>[0];
 }
 
+/** A parsed file. */
+export interface ParsedFile<TData> {
+  data: TData;
+  report: FidelityReport;
+  /**
+   * Puts what the editor keeps beside the unit in place. Called only when no newer open has taken
+   * over: a file that finishes parsing late must not leave its parts on the one that is shown.
+   */
+  accept?(): void;
+}
+
 /** What a unit (a workbook, a document) gives back: its snapshot. */
 export interface UniverUnit<TData> {
   save(): TData;
@@ -81,7 +92,10 @@ export abstract class UniverEditorBase<TData, TUnit extends UniverUnit<TData>> i
     const all = [this.report(), this.exportReport()].flatMap(report => (report ? describeLosses(report) : []));
     return [...new Set(all)];
   });
-  readonly warnings = computed<readonly string[]>(() => this.report()?.warnings.map(w => w.feature) ?? []);
+  readonly warnings = computed<readonly string[]>(() => {
+    const all = [this.report(), this.exportReport()].flatMap(report => report?.warnings.map(w => w.feature) ?? []);
+    return [...new Set(all)];
+  });
   readonly noticeDismissed = signal(false);
 
   protected univer: Univer | null = null;
@@ -99,7 +113,7 @@ export abstract class UniverEditorBase<TData, TUnit extends UniverUnit<TData>> i
   /** The thing being edited, for messages: "spreadsheet", "document". */
   abstract readonly noun: string;
   protected abstract loadKit(): Promise<UniverKit>;
-  protected abstract parse(blob: Blob, file: FileAttachment): Promise<{ data: TData; report: FidelityReport }>;
+  protected abstract parse(blob: Blob, file: FileAttachment): Promise<ParsedFile<TData>>;
   protected abstract createUnit(univerAPI: FUniver, data: TData, readOnly: boolean): Promise<TUnit> | TUnit;
   protected abstract serialize(data: TData, file: FileAttachment): Promise<Blob>;
   /** The createUniver options for this instance; a subclass can add to them (a worker, say). */
@@ -200,6 +214,7 @@ export abstract class UniverEditorBase<TData, TUnit extends UniverUnit<TData>> i
       // Univer draws on a canvas, which does not repaint when a stylesheet arrives.
       const [kit, parsed] = await Promise.all([this.loadKit(), this.parse(blob, file), this.fontsReady]);
       if (generation !== this.generation) return;
+      parsed.accept?.();
       this.report.set(parsed.report);
       const readOnly = this.readOnly();
       this.openedReadOnly = readOnly;
@@ -226,13 +241,13 @@ export abstract class UniverEditorBase<TData, TUnit extends UniverUnit<TData>> i
     }
   }
 
-  /** A change the editor made outside Univer (a comment), which a save has to write. */
+  /** A change the editor made outside Univer (a comment, a chart), which a save has to write. */
   protected contentChanged(): void {
     this.mutations += 1;
     this.setDirty(true);
   }
 
-  protected setDirty(value: boolean): void {
+  private setDirty(value: boolean): void {
     if (this.dirty() === value) return;
     this.dirty.set(value);
     this.dirtyChange.emit(value);

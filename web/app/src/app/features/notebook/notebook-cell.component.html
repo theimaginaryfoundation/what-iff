@@ -7,6 +7,7 @@
     } @else if (c.type === "markdown") {
       @if (c.source.trim()) {
         <markdown
+          uiTableScroll
           class="nb-cell__markdown prose prose-sm max-w-none dark:prose-invert"
           [data]="markdown()"
           (ready)="onMarkdownReady()"

@@ -1,7 +1,7 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { of, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 
@@ -198,6 +198,24 @@ describe('PersonalityEditModalComponent', () => {
     expect(router.navigate).toHaveBeenCalled();
   });
 
+  it('stays open and says why when a save is refused', () => {
+    const dismissed = vi.spyOn(component.dismissed, 'emit').mockReturnValue(undefined);
+    personalityService.updatePersonality.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 400, error: { code: 'BAD_REQUEST', message: 'That name is taken.' } })),
+    );
+    component.setDraftField('name', 'Vera again');
+    component.save();
+    fixture.detectChanges();
+    expect(dismissed).not.toHaveBeenCalled();
+    expect(component.draft()?.name).toBe('Vera again');
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('That name is taken.');
+
+    component.save();
+    fixture.detectChanges();
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+    expect(dismissed).toHaveBeenCalled();
+  });
+
   it('saves updates and emits saved + dismissed', () => {
     vi.spyOn(component.saved, 'emit').mockReturnValue(undefined);
     vi.spyOn(component.dismissed, 'emit').mockReturnValue(undefined);
@@ -291,11 +309,11 @@ describe('PersonalityEditModalComponent', () => {
       vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
       component.loadGallery();
       fixture.detectChanges();
-      expect(component.galleryImages()).toHaveLength(40);
+      expect(component.picker.images()).toHaveLength(40);
 
       button('Load more')!.click();
       fixture.detectChanges();
-      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+      expect(component.picker.images().map(i => i.id)).toEqual(images.map(i => i.id));
       expect(button('Load more')).toBeUndefined();
     });
 
@@ -304,22 +322,22 @@ describe('PersonalityEditModalComponent', () => {
         n === 1 ? page(1) : of({ results: images.slice(39), total_count: 46, page: 2 } as any),
       );
       component.loadGallery();
-      component.loadGalleryPage(2);
-      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+      component.picker.loadMore();
+      expect(component.picker.images().map(i => i.id)).toEqual(images.map(i => i.id));
     });
 
     it('keeps the images shown when a page fails, and retries that page', () => {
       const listImages = vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
       component.loadGallery();
       listImages.mockReturnValueOnce(throwError(() => new Error('offline')));
-      component.loadGalleryPage(2);
+      component.picker.loadMore();
       fixture.detectChanges();
-      expect(component.galleryImages()).toHaveLength(40);
+      expect(component.picker.images()).toHaveLength(40);
       expect(fixture.nativeElement.textContent).toContain('Could not load your gallery images.');
 
       button('Try again')!.click();
-      expect(listImages).toHaveBeenLastCalledWith(2, 40);
-      expect(component.galleryImages()).toHaveLength(45);
+      expect(listImages).toHaveBeenLastCalledWith(2, 40, undefined);
+      expect(component.picker.images()).toHaveLength(45);
     });
   });
 

@@ -240,6 +240,12 @@ func TestAdminCreateModel_SpeechModels(t *testing.T) {
 	})
 	require.ErrorIs(t, err, models.ErrInvalidModelKind)
 
+	yes := true
+	edited, err := f.ds.AdminUpdateModel(ctx, gemini.ID, models.UpdateModelRequest{ToolSupport: &yes, VisionSupport: &yes})
+	require.NoError(t, err)
+	require.False(t, edited.ToolSupport, "nor after an edit")
+	require.False(t, edited.VisionSupport)
+
 	narrowed, err := f.ds.AdminUpdateModel(ctx, gemini.ID, models.UpdateModelRequest{
 		SpeechVoices: []models.SpeechVoice{{ID: "Kore", Name: "Kore (warm)"}},
 	})

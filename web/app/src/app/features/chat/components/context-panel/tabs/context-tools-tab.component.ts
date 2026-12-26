@@ -593,8 +593,11 @@ export class ContextToolsTabComponent implements OnChanges {
   });
   /** Sections the person opened. All start closed; while searching every section with a match is open. */
   readonly expandedGroups = signal<ReadonlySet<string>>(loadExpandedGroups());
-  /** The disabled tools the person set while a save is pending; null once the chat from the server is current. */
-  private readonly pendingDisabled = signal<ReadonlySet<string> | null>(null);
+  /**
+   * The disabled tools the person set, per thread, until the server has them. Kept per thread so a
+   * change still waiting behind another save is not lost when the person moves to another thread.
+   */
+  private readonly pendingDisabled = signal<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   /** Tool saves run in order on this chain. */
   private toolSaves: Promise<void> = Promise.resolve();
   readonly visibleSkills = computed(() =>
@@ -629,7 +632,6 @@ export class ContextToolsTabComponent implements OnChanges {
     const prevId = chatChange.previousValue?.id;
     const nextId = chatChange.currentValue?.id;
     if (prevId !== nextId) {
-      this.pendingDisabled.set(null);
       void this.loadForChat();
     }
   }
@@ -669,7 +671,17 @@ export class ContextToolsTabComponent implements OnChanges {
 
   /** The thread's disabled tools as the person last set them: the pending set while a save is under way. */
   private disabledTools(): ReadonlySet<string> {
-    return this.pendingDisabled() ?? new Set(this.chat()?.disabled_tools ?? []);
+    const chat = this.chat();
+    return (chat && this.pendingDisabled().get(chat.id)) ?? new Set(chat?.disabled_tools ?? []);
+  }
+
+  private setPendingDisabled(chatId: string, disabled: ReadonlySet<string> | null): void {
+    this.pendingDisabled.update(current => {
+      const next = new Map(current);
+      if (disabled) next.set(chatId, disabled);
+      else next.delete(chatId);
+      return next;
+    });
   }
 
   toggleTool(toolName: string, enabled: boolean): Promise<void> {
@@ -692,24 +704,27 @@ export class ContextToolsTabComponent implements OnChanges {
         disabled.add(name);
       }
     }
-    this.pendingDisabled.set(disabled);
+    this.setPendingDisabled(chat.id, disabled);
     this.toolSaves = this.toolSaves.then(() => this.saveDisabledTools(chat.id));
     return this.toolSaves;
   }
 
   private async saveDisabledTools(chatId: string): Promise<void> {
-    const wanted = this.pendingDisabled();
-    // Nothing left to send: an earlier save already sent this set, failed, or the thread changed.
-    if (!wanted || this.chat()?.id !== chatId) return;
+    const wanted = this.pendingDisabled().get(chatId);
+    // Nothing left to send: an earlier save already sent this set, or failed.
+    if (!wanted) return;
     try {
       const updated = await firstValueFrom(this.chatService.patchChat(chatId, { disabled_tools: [...wanted] }));
-      if (this.chat()?.id !== chatId) return;
-      this.contextPanel.setActiveChat(updated);
-      if (this.pendingDisabled() === wanted) this.pendingDisabled.set(null);
+      // The session owns the chat: without this its older copy would come back and undo the change. The
+      // panel's thread decides, since this tab may have closed while the save was under way. Only the
+      // tools are taken from the answer: it may miss another setting changed while this was saving.
+      const active = this.contextPanel.activeChat();
+      if (active?.id === chatId) this.contextPanel.publishThreadUpdate({ ...active, disabled_tools: updated.disabled_tools });
+      if (this.isShown(chatId)) this.error.set(null);
+      if (this.pendingDisabled().get(chatId) === wanted) this.setPendingDisabled(chatId, null);
     } catch (error) {
-      if (this.chat()?.id !== chatId) return;
-      this.pendingDisabled.set(null);
-      this.error.set(apiErrorMessage(error, 'Failed to update tool settings'));
+      this.setPendingDisabled(chatId, null);
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to update tool settings'));
     }
   }
 

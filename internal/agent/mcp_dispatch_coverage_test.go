@@ -176,8 +176,9 @@ func TestExecuteToolUses_MCPResultsPreserveStatusAndContent(t *testing.T) {
 			a := &Agent{mcpClient: mcpclient.New(loopbackMCPHTTPClient(), nil), logger: zap.NewNop()}
 			chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
 			chatCtx := &chatContext{
-				userID: chat.UserID,
-				chat:   chat,
+				userID:             chat.UserID,
+				chat:               chat,
+				modelVisionSupport: true,
 				mcpServers: []*models.MCPServer{
 					{ID: serverID, Name: "grafana", ServerURL: srv.URL, Status: models.MCPServerStatusActive},
 				},

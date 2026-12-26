@@ -7,6 +7,8 @@
 ## Responsibilities
 
 - **`FileStore`** (`filestore.go`): constructor from bucket name, region, logger; methods used by `internal/agent` and handlers for attachment pipelines.
+- **Saving a new attachment's object** (`attachment_save.go`): `SaveAttachmentObject` runs the upload for a row that was just created and records its `s3_key`.
+  If either fails it removes the row and the object, on a context of its own so a cancelled request still cleans up, because a row without its object or key is a file that is listed but cannot be opened.
 - **Attachment object cleanup** (`attachment_cleanup.go`):
   ent cascades delete attachment rows without touching the store, so callers read the affected rows first and release them after the delete.
   - `ReleaseAttachmentObjects` deletes a deleted row's object (its `s3_key`, or the legacy derived keys when empty) only when `AttachmentKeyRefs` reports no remaining row references it, plus the row's own thumbnail.

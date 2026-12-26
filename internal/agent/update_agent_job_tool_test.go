@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ type fakeJobStore struct {
 	user   uuid.UUID
 	jobs   map[uuid.UUID]*models.AgentJob
 	chats  map[uuid.UUID]*models.Chat
+	skills map[uuid.UUID]bool // the user's skills
 	writes []string
 	failOn string // a write that fails, by name
 	// scheduleErr, when set, is what UpdateAgentJobSchedule returns.
@@ -30,7 +32,7 @@ type fakeJobStore struct {
 }
 
 func newFakeJobStore(user uuid.UUID) *fakeJobStore {
-	return &fakeJobStore{user: user, jobs: map[uuid.UUID]*models.AgentJob{}, chats: map[uuid.UUID]*models.Chat{}}
+	return &fakeJobStore{user: user, jobs: map[uuid.UUID]*models.AgentJob{}, chats: map[uuid.UUID]*models.Chat{}, skills: map[uuid.UUID]bool{}}
 }
 
 func (f *fakeJobStore) job(userID, id uuid.UUID) (*models.AgentJob, error) {
@@ -55,6 +57,19 @@ func (f *fakeJobStore) GetChat(_ context.Context, userID, id uuid.UUID) (*models
 		return nil, datastore.ErrChatNotFound
 	}
 	return c, nil
+}
+
+func (f *fakeJobStore) GetRitualsByIDs(_ context.Context, userID uuid.UUID, ids []uuid.UUID) ([]*models.Ritual, error) {
+	if f.failOn == "check skills" {
+		return nil, errors.New("pq: connection refused at 10.0.0.5")
+	}
+	var found []*models.Ritual
+	for _, id := range ids {
+		if f.skills[id] && userID == f.user {
+			found = append(found, &models.Ritual{ID: id})
+		}
+	}
+	return found, nil
 }
 
 func (f *fakeJobStore) GetAgentJob(_ context.Context, userID, id uuid.UUID) (*models.AgentJob, error) {
@@ -264,7 +279,30 @@ func newJobUpdateFixture(t *testing.T) *jobUpdateFixture {
 			if id, ok := f.models[ref]; ok {
 				return id, nil
 			}
-			return uuid.Nil, errors.New("not found")
+			if ref == "database-away" {
+				return uuid.Nil, errors.New("failed to list models: pq: connection refused")
+			}
+			return uuid.Nil, modelReferenceError("model \"gpt\" is ambiguous (2 prefix matches)")
+		},
+		resolveSkills: func(ctx context.Context, refs []string) ([]uuid.UUID, error) {
+			var ids []uuid.UUID
+			for _, ref := range refs {
+				id, err := uuid.Parse(ref)
+				if err != nil {
+					return nil, fmt.Errorf("skill_ids names no skill of the user's: %q", ref)
+				}
+				if !slices.Contains(ids, id) {
+					ids = append(ids, id)
+				}
+			}
+			found, err := f.store.GetRitualsByIDs(ctx, user, ids)
+			if err != nil {
+				return nil, errSkillsUnreadable
+			}
+			if len(found) != len(ids) {
+				return nil, fmt.Errorf("skill_ids names no skill of the user's: %v", refs)
+			}
+			return ids, nil
 		},
 		logger: zap.NewNop(),
 	}
@@ -404,6 +442,7 @@ func TestUpdateAgentJobPausingWithANewScheduleLeavesItPaused(t *testing.T) {
 func TestUpdateAgentJobReplacesSkillsAndModel(t *testing.T) {
 	f := newJobUpdateFixture(t)
 	keep, drop, add := uuid.New(), uuid.New(), uuid.New()
+	f.store.skills = map[uuid.UUID]bool{keep: true, drop: true, add: true}
 	f.job.Rituals = []*models.Ritual{{ID: keep}, {ID: drop}}
 
 	res := f.run(t, fmt.Sprintf(`{"job_id":%q,"skill_ids":[%q,%q,%q],"model_override":"claude-opus-5-5"}`, f.job.ID, keep, add, add))
@@ -433,6 +472,7 @@ func TestUpdateAgentJobRefusesBadArgumentsWithoutWriting(t *testing.T) {
 		"bad status":     fmt.Sprintf(`{"job_id":%q,"status":"deleted"}`, id),
 		"unknown model":  fmt.Sprintf(`{"job_id":%q,"model_override":"gpt-0","prompt":"x"}`, id),
 		"bad skill id":   fmt.Sprintf(`{"job_id":%q,"skill_ids":["journal"]}`, id),
+		"unknown skill":  fmt.Sprintf(`{"job_id":%q,"skill_ids":[%q],"prompt":"x"}`, id, uuid.New()),
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := f.run(t, args)
@@ -441,6 +481,42 @@ func TestUpdateAgentJobRefusesBadArgumentsWithoutWriting(t *testing.T) {
 			assert.Empty(t, f.store.writes)
 		})
 	}
+}
+
+// A failed skill change never costs the job a skill it had.
+func TestUpdateAgentJobKeepsItsSkillsWhenANewOneCannotBeAttached(t *testing.T) {
+	f := newJobUpdateFixture(t)
+	old, add := uuid.New(), uuid.New()
+	f.store.skills = map[uuid.UUID]bool{old: true, add: true}
+	f.job.Rituals = []*models.Ritual{{ID: old}}
+	args := fmt.Sprintf(`{"job_id":%q,"skill_ids":[%q]}`, f.job.ID, add)
+
+	f.store.failOn = "check skills"
+	res := f.run(t, args)
+	assert.Contains(t, res.Error, "try again")
+	assert.NotContains(t, res.Error, "10.0.0.5")
+	assert.Empty(t, f.store.writes)
+
+	f.store.failOn = "add skill"
+	res = f.run(t, args)
+	assert.Contains(t, res.Error, "skill_ids")
+	require.Len(t, f.job.Rituals, 1)
+	assert.Equal(t, old, f.job.Rituals[0].ID)
+}
+
+// The model can act on "ambiguous" by naming the model better; a database failure is not a missing
+// model, and its text is not for the model to see.
+func TestUpdateAgentJobSaysWhyAModelWasNotResolved(t *testing.T) {
+	f := newJobUpdateFixture(t)
+	res := f.run(t, fmt.Sprintf(`{"job_id":%q,"model_override":"gpt"}`, f.job.ID))
+	assert.Contains(t, res.Error, "ambiguous (2 prefix matches)")
+	assert.NotContains(t, res.Error, "not found")
+
+	res = f.run(t, fmt.Sprintf(`{"job_id":%q,"model_override":"database-away"}`, f.job.ID))
+	assert.Contains(t, res.Error, "try again")
+	assert.NotContains(t, res.Error, "not found")
+	assert.NotContains(t, res.Error, "connection refused")
+	assert.Empty(t, f.store.writes)
 }
 
 func TestUpdateAgentJobSaysWhatChangedWhenALaterWriteFails(t *testing.T) {

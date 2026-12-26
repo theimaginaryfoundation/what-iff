@@ -95,6 +95,12 @@ describe('memory-filter.helpers', () => {
     expect(api.pinned_personality_ids).toBeUndefined();
   });
 
+  it('carries several personalities through the URL and to the API', () => {
+    const params = serializeFilters({ ...DEFAULT_MEMORY_VIEW_FILTERS, personalityId: 'p-1,p-2' });
+    expect(params['personality_id']).toBe('p-1,p-2');
+    expect(toApiFilters(parseQueryParams(params)).pinned_personality_ids).toEqual(['p-1', 'p-2']);
+  });
+
   it('clamps inverted date ranges and drops invalid dates', () => {
     const inverted = normalizeDateRange('2026-05-10', '2026-05-01');
     expect(inverted.minDate).toBe('2026-05-10');

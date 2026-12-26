@@ -193,14 +193,14 @@ func parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID,
 	parsed.Schedule = strings.TrimSpace(parsed.Schedule)
 	parsed.RunAt = strings.TrimSpace(parsed.RunAt)
 	parsed.ErrorMessage = strings.TrimSpace(parsed.ErrorMessage)
+	// Keep timezone as an input constraint (source of truth) to avoid the model
+	// "choosing" a different timezone.
+	parsed.Timezone = timezone
 	if parsed.ErrorMessage == "" && models.AgentJobScheduleType(parsed.ScheduleType) == models.AgentJobScheduleTypeRepeat {
 		// A schedule the model labels repeat is checked like any other: the bounds are enforced
 		// here, not trusted to the instructions.
 		return repeatPreview(parsed, now)
 	}
-	// Keep timezone as an input constraint (source of truth) to avoid the model
-	// "choosing" a different timezone.
-	parsed.Timezone = timezone
 
 	if parsed.ErrorMessage != "" {
 		return nil, errors.New(parsed.ErrorMessage)
