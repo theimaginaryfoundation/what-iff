@@ -46,6 +46,12 @@ messages:
 
       Loadable built-in tools: their definitions are only sent once they are loaded in this chat, and they stay loaded across turns.
       Already loaded in this chat, so they are in your toolset now (call them directly): agent_file_read, agent_file_write, archive_memory, create_agent_job, create_mode, create_personality, create_skill, diagram, entity_get, entity_write, generate_expressions, generate_image, run_subagent, update_agent_job, update_mode, update_personality, update_skill.
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: Gemini (gemini-2.5-pro), from Google Gemini
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Ready?
     role: user

@@ -47,6 +47,12 @@ messages:
           {{skills and modes note}}
 
           {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: Claude (claude-sonnet-4-5), from Anthropic
+          - Reasoning effort: not set, so the default for this model.
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
     role: user
   - content:
@@ -89,6 +95,12 @@ messages: the first 2 the same as request 1, then
           {{skills and modes note}}
 
           {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: Claude (claude-sonnet-4-5), from Anthropic
+          - Reasoning effort: not set, so the default for this model.
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
     role: user
   - content:

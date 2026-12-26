@@ -28,6 +28,12 @@ messages:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: Gemini (gemini-2.5-pro), from Google Gemini
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Morning! What should I look for today?
     role: user
@@ -50,6 +56,12 @@ messages: the first 1 the same as request 1, then
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: Gemini (gemini-2.5-pro), from Google Gemini
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:02:00 +00:00] It's raining.
     role: user
@@ -72,6 +84,12 @@ messages: the first 3 the same as request 2, then
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: Gemini (gemini-2.5-pro), from Google Gemini
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:04:00 +00:00] And now it isn't.
     role: user

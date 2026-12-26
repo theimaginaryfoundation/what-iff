@@ -30,6 +30,12 @@ input:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: OpenAI Responses (gpt-5.1), from OpenAI
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
   - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Start a journal.
     role: user
@@ -112,6 +118,12 @@ input:
       - update_mode {{update_mode}}
       - update_personality {{update_personality}}
       - update_skill {{update_skill}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: OpenAI Responses (gpt-5.1), from OpenAI
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
   - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Thanks.
     role: user
