@@ -14,7 +14,7 @@ import (
 func TestArgumentsArriveAsTheModelWroteThem(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "create", InputSchema: args(map[string]any{
@@ -33,7 +33,7 @@ func TestArgumentsArriveAsTheModelWroteThem(t *testing.T) {
 
 			require.Len(t, srv.Calls("create"), 1, "shown: %s", tn.shown(1).Text)
 			assert.Equal(t, sent, srv.Calls("create")[0].Arguments)
-			fields, _ := tn.rounds[1].tool(tracker.tool("create"))
+			fields, _ := tn.rounds[1].Tool(tracker.tool("create"))
 			assert.NotEqual(t, false, object(object(fields.Schema["properties"])["fields"])["additionalProperties"],
 				"a free-form map stays open for the model")
 			assert.ElementsMatch(t, []string{"title", "body"}, fields.Schema["required"], "the model is told which arguments are required")
@@ -63,7 +63,7 @@ func TestRefusedArgumentsLetTheModelTryAgain(t *testing.T) {
 func TestSchemaWithSharedDefinitions(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "assign", InputSchema: map[string]any{
@@ -83,7 +83,7 @@ func TestSchemaWithSharedDefinitions(t *testing.T) {
 				calls(tracker.tool("assign"), map[string]any{"owner": map[string]any{"name": "Ada"}}),
 				says("Assigned."))
 
-			offered, ok := tn.rounds[1].tool(tracker.tool("assign"))
+			offered, ok := tn.rounds[1].Tool(tracker.tool("assign"))
 			require.True(t, ok)
 			owner := object(object(offered.Schema["properties"])["owner"])
 			assert.Contains(t, object(owner["properties"]), "name", "the model sees what an owner is made of")
@@ -96,7 +96,7 @@ func TestSchemaWithSharedDefinitions(t *testing.T) {
 func TestListsThatDoNotSayWhatTheyHold(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "label", InputSchema: args(map[string]any{
@@ -118,7 +118,7 @@ func TestListsThatDoNotSayWhatTheyHold(t *testing.T) {
 func TestParametersNamedLikeSchemaKeywords(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "set_alert", InputSchema: args(map[string]any{
@@ -129,7 +129,7 @@ func TestParametersNamedLikeSchemaKeywords(t *testing.T) {
 			tn := r.say("alert me", tracker.loads("set_alert"),
 				calls(tracker.tool("set_alert"), map[string]any{"maximum": 5, "default": "none"}), says("Set."))
 
-			offered, _ := tn.rounds[1].tool(tracker.tool("set_alert"))
+			offered, _ := tn.rounds[1].Tool(tracker.tool("set_alert"))
 			properties := object(offered.Schema["properties"])
 			assert.Contains(t, properties, "maximum")
 			assert.Contains(t, properties, "default")
@@ -147,7 +147,7 @@ func TestToolNamesTheModelAPIsDoNotTake(t *testing.T) {
 		return mcptest.Tool{Name: name, Description: "This is " + name, Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("ran " + name) }}
 	}
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, named(long+"_read"), named(long+"_write"), named("issue.get"), named("issue_get"))

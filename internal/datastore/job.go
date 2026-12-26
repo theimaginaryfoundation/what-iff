@@ -1454,6 +1454,33 @@ func (d *Datastore) MarkChatJobCancelled(ctx context.Context, userID, jobID uuid
 	return n > 0, nil
 }
 
+// StartTurnJob marks a turn job processing, unless it has already ended, and reports whether it did.
+// A follow-up can be taken in by the running turn (ClaimSteerMessages), or stopped, before its own
+// worker starts; an unconditional write would undo that and answer the message a second time.
+func (d *Datastore) StartTurnJob(ctx context.Context, userID, jobID uuid.UUID) (bool, error) {
+	n, err := d.dbClient.Job.Update().
+		Where(
+			job.ID(jobID),
+			job.HasOwnerWith(user.ID(userID)),
+			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+		).
+		SetStatus(job.StatusProcessing).
+		Save(ctx)
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		_, err := d.JobStatus(ctx, userID, jobID) // ErrJobNotFound when there is no such job
+		return false, err
+	}
+	if d.metrics != nil {
+		if row, qerr := d.dbClient.Job.Query().Where(job.ID(jobID)).Select(job.FieldJobType, job.FieldCreatedAt).Only(ctx); qerr == nil {
+			d.recordJobStatusChange(ctx, row.JobType, row.CreatedAt, "", job.StatusProcessing)
+		}
+	}
+	return true, nil
+}
+
 // FinishTurnJobIfActive makes a turn job that its worker left non-terminal terminal, deciding from
 // the row, not the worker's copy: complete when it produced its reply (replied, a result_id on the
 // row, or a status past inference_complete), failed with failMsg otherwise. Each write is

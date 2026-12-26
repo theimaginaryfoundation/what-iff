@@ -1217,11 +1217,16 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	callPath := userTurnCallPath(chatJob)
 	ctx = a.withCallPath(ctx, callPath)
 
-	// Update job status to processing
-	if err := a.updateJobStatus(ctx, chatJob, models.JobStatusProcessing); err != nil {
+	started, err := a.ds.StartTurnJob(ctx, chatJob.UserID, chatJob.ID)
+	if err != nil {
 		a.logger.Error("failed to update job status", zap.Error(err))
-		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
+		return nil, a.endTurnBeforeReply(ctx, chatJob, fmt.Errorf("failed to update job status: %w", err))
 	}
+	if !started {
+		// The running turn took this follow-up in, or it was stopped, before this worker started.
+		return nil, a.endTurnBeforeReply(ctx, chatJob, errQueuedTurnCancelled)
+	}
+	chatJob.Status = models.JobStatusProcessing
 	// Defensive reset: guarantee each turn starts from a clean streaming buffer,
 	// even if any previous run left residual draft chunks.
 	if err := a.ds.ClearJobDraftDeltas(ctx, chatJob.UserID, chatJob.ID); err != nil {

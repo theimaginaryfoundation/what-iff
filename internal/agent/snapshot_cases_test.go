@@ -345,6 +345,16 @@ var contextCases = []snapCase{
 		},
 	},
 	{
+		name: "tool-calls-together", everyAPI: true,
+		about: "Two calls in one answer, one of them refused.",
+		run: func(w *snapWorld) {
+			w.send(models.ChatMessage{Message: "What do I have?"},
+				modeltest.UsesEach(modeltest.NewCall("list", map[string]any{"kind": "files"}), modeltest.NewCall("list", map[string]any{"kind": "nests"})),
+				modeltest.Says("Nothing."))
+			w.says("Not even one?")
+		},
+	},
+	{
 		name:  "tool-calls-earlier",
 		about: "What earlier turns' calls leave behind: results still worth having, a note of every call, and nothing for a failed one but its error.",
 		run: func(w *snapWorld) {

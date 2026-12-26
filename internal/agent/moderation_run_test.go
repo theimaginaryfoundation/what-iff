@@ -75,7 +75,7 @@ func (r *promptRuns) sync(prompt string) error {
 }
 
 func (r *promptRuns) webhookBackground(prompt string) error {
-	return r.finish(r.a.HandleAgentJobPromptAsync(r.ctx(), r.chatID, prompt, &r.modelID, nil))
+	return r.finish(r.a.HandleAgentJobPromptAsync(r.ctx(), r.chatID, prompt, &r.modelID, nil, nil))
 }
 
 func (r *promptRuns) welcome(prompt string) error {
