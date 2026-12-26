@@ -58,6 +58,8 @@ type createAgentJobToolResult struct {
 }
 
 // createAgentJobTool schedules a job through jobs, which holds the turn to its limits on starting jobs.
+// jobs is always set (turnAgentJobs); only the test of the sandbox refusal passes nil, to show that
+// the refusal comes before anything is read or written.
 func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, jobs *datastore.AgentJobTurn, args []byte) (string, error) {
 	var toolArgs createAgentJobToolArgs
 	if err := json.Unmarshal(args, &toolArgs); err != nil {
