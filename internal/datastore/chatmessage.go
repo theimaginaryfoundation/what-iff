@@ -250,17 +250,22 @@ func (d *Datastore) AppendToChatMessage(ctx context.Context, userID, messageID u
 		chatmessage.ID(messageID),
 		chatmessage.HasChatWith(entchat.HasOwnerWith(user.ID(userID))),
 	}
-	msg, err := d.dbClient.ChatMessage.Query().Where(owned...).Select(chatmessage.FieldMessage).Only(ctx)
-	if ent.IsNotFound(err) {
-		return ErrChatMessageNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if msg.Message != "" {
-		text = msg.Message + "\n\n" + text
-	}
-	return d.dbClient.ChatMessage.Update().Where(owned...).SetMessage(text).Exec(ctx)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		// Locked, so that an edit or another append at the same moment is not overwritten.
+		q := tx.ChatMessage.Query().Where(owned...)
+		q.Modify(lockRowForUpdate)
+		msg, err := q.Only(ctx)
+		if ent.IsNotFound(err) {
+			return ErrChatMessageNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if msg.Message != "" {
+			text = msg.Message + "\n\n" + text
+		}
+		return tx.ChatMessage.UpdateOneID(messageID).SetMessage(text).Exec(ctx)
+	})
 }
 
 // createContextItemsBulk inserts context items for a chat message within an existing transaction.
