@@ -18,7 +18,9 @@ import (
 var turnSetupNoteForChat func(ctx context.Context, a *Agent, chat *models.Chat) bool
 
 // turnSetupNoteFor is the setup note for a turn, or "" when its chat does not carry one.
-func (a *Agent) turnSetupNoteFor(ctx context.Context, chatCtx *chatContext) string {
+// baseNormsOverride is the chat's replacement for What Iff's norms (baseSystemPromptNormsForChat),
+// which the caller has already resolved for the base prompt; "" means none.
+func (a *Agent) turnSetupNoteFor(ctx context.Context, chatCtx *chatContext, baseNormsOverride string) string {
 	if chatCtx == nil || chatCtx.chat == nil {
 		return ""
 	}
@@ -26,7 +28,7 @@ func (a *Agent) turnSetupNoteFor(ctx context.Context, chatCtx *chatContext) stri
 		if !turnSetupNoteForChat(ctx, a, chatCtx.chat) {
 			return ""
 		}
-	} else if a.chatPromptOverride(ctx, baseSystemPromptNormsForChat, chatCtx.chat) != "" {
+	} else if baseNormsOverride != "" {
 		return ""
 	}
 	return turnSetupNote(chatCtx)
@@ -51,7 +53,7 @@ func turnSetupNote(chatCtx *chatContext) string {
 		lines = append(lines, "- Images: this model can't see images.")
 	}
 	if !chatCtx.chat.ToolsEnabled {
-		lines = append(lines, "- Tools: off for this thread.")
+		lines = append(lines, "- Tools: this model can't use tools.")
 	}
 	lines = append(lines, "This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.")
 	return strings.Join(lines, "\n")
@@ -87,29 +89,47 @@ func turnSetupReasoning(chatCtx *chatContext) string {
 	if support == models.ReasoningSupportToggle && chatCtx.reasoningEffort != models.ReasoningEffortOff {
 		effort = "on"
 	}
-	return effort + turnSetupSource(chatCtx.turnSettings.ReasoningEffortSource) + "."
+	source := chatCtx.turnSettings.ReasoningEffortSource
+	if picked := chatCtx.turnSettings.ReasoningEffort; picked != "" && picked != chatCtx.reasoningEffort &&
+		support == models.ReasoningSupportAlways {
+		// Name the clamp, or "low, the user's account default" reads as if the user picked low.
+		return fmt.Sprintf("%s (this model always reasons; %s is%s).", effort, picked, turnSetupSourceOr(source, " what was picked"))
+	}
+	return effort + turnSetupSource(source) + "."
 }
 
+// turnSetupLoop names the agent loop. An explicitly chosen Standard (say, a thread overriding an
+// Advanced personality) keeps its source; Standard by default, or because the backend has no
+// Advanced loop (resolveTurnSettings clears the source then), stays bare.
 func turnSetupLoop(settings models.TurnSettings) string {
 	if settings.Advanced() {
 		return "Advanced" + turnSetupSource(settings.AgentLoopSource) + "."
 	}
-	return "Standard."
+	return "Standard" + turnSetupSource(settings.AgentLoopSource) + "."
 }
 
 // turnSetupSource says which level a setting came from, so the agent can say where to change it.
 func turnSetupSource(source models.SettingSource) string {
-	switch source {
-	case models.SettingSourceJob:
-		return ", set on this job"
-	case models.SettingSourceMode:
-		return ", set by the active mode"
-	case models.SettingSourceThread:
-		return ", set on this thread"
-	case models.SettingSourcePersonality:
-		return ", set on your personality"
-	case models.SettingSourceAccount:
-		return ", the user's account default"
+	if phrase := turnSetupSourceOr(source, ""); phrase != "" {
+		return "," + phrase
 	}
 	return ""
+}
+
+// turnSetupSourceOr is turnSetupSource's phrase without the leading comma, or fallback for a source
+// it does not know.
+func turnSetupSourceOr(source models.SettingSource, fallback string) string {
+	switch source {
+	case models.SettingSourceJob:
+		return " set on this job"
+	case models.SettingSourceMode:
+		return " set by the active mode"
+	case models.SettingSourceThread:
+		return " set on this thread"
+	case models.SettingSourcePersonality:
+		return " set on your personality"
+	case models.SettingSourceAccount:
+		return " the user's account default"
+	}
+	return fallback
 }

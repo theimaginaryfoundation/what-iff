@@ -1,0 +1,23 @@
+The person stops an Advanced run while the model is on its third call. Its work so far is saved.
+
+======== turn 1: What files do I have? ========
+call 1
+  called update_plan {"items":[{"content":"Look at the files","status":"in_progress"}]}
+call 2
+  shown {"open_items":1,"success":true,"total":1}
+  called list {"kind":"files"}
+call 3
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  said "Too late."
+job: cancelled
+user message: "What files do I have?"
+assistant message: "_The run stopped before it finished. Its working notes and tool calls are below._"
+  run: 1 steps, ended cancelled
+  plan: Look at the files, in_progress
+  tool row, step 1: update_plan {"items":[{"content":"Look at the files","status":"in_progress"}]} gave {"open_items":1,"success":true,"total":1}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: record chat_message on the model, step 1: 2 calls (5 in, 7 out; 5 in, 7 out), advanced
+meter: record chat_message on the model: 1 calls (1688 in, 0 out), advanced, not tied to a reply

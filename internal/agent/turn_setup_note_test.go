@@ -66,7 +66,27 @@ func TestTurnSetupNote(t *testing.T) {
 				c.reasoningEffort = models.EffectiveReasoningEffort(models.ReasoningSupportAlways, models.ReasoningEffortOff)
 				return c
 			},
-			want: []string{"- Reasoning effort: low, the user's account default.\n"},
+			want: []string{"- Reasoning effort: low (this model always reasons; off is the user's account default).\n"},
+		},
+		{
+			name: "an effort an always-reasoning model takes as picked has no clamp note",
+			chatCtx: func() *chatContext {
+				c := setupNoteChat("glm-5", "GLM 5", models.ModelProviderZAI)
+				c.modelReasoningSupport = models.ReasoningSupportAlways
+				c.turnSettings = models.TurnSettings{ReasoningEffort: models.ReasoningEffortHigh, ReasoningEffortSource: models.SettingSourceThread}
+				c.reasoningEffort = models.EffectiveReasoningEffort(models.ReasoningSupportAlways, models.ReasoningEffortHigh)
+				return c
+			},
+			want: []string{"- Reasoning effort: high, set on this thread.\n"},
+		},
+		{
+			name: "a chosen Standard loop says who chose it",
+			chatCtx: func() *chatContext {
+				c := setupNoteChat("gpt-5.1", "GPT-5.1", models.ModelProviderOpenAI)
+				c.turnSettings = models.TurnSettings{AgentLoop: models.AgentLoopStandard, AgentLoopSource: models.SettingSourceThread}
+				return c
+			},
+			want: []string{"- Agent loop: Standard, set on this thread.\n"},
 		},
 		{
 			name: "an on/off model says on",
@@ -91,7 +111,7 @@ func TestTurnSetupNote(t *testing.T) {
 			want: []string{
 				"- Reasoning effort: this model has no reasoning setting.\n",
 				"- Images: this model can't see images.\n",
-				"- Tools: off for this thread.\n",
+				"- Tools: this model can't use tools.\n",
 			},
 		},
 		{

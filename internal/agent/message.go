@@ -695,7 +695,8 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		}, "\n\n"))
 	}
 	// Last of the per-turn notes, after everything a provider caches: it changes with the model.
-	if note := a.turnSetupNoteFor(ctx, chatCtx); note != "" {
+	baseNormsOverride := a.chatPromptOverride(ctx, baseSystemPromptNormsForChat, chatCtx.chat)
+	if note := a.turnSetupNoteFor(ctx, chatCtx, baseNormsOverride); note != "" {
 		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
 	}
 	// The skills index tells the model to call load_skill, and the mode hint to call list_modes and
@@ -731,7 +732,7 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		LoadHistoryImageBytes:      chatCtx.modelVisionSupport,
 		PreContext:                 chatCtx.turnOptions.TurnPreContext(),
 		PostContext:                chatCtx.turnOptions.TurnPostContext(),
-		BaseSystemPrompt:           a.baseSystemPromptForChat(ctx, chatCtx.chat),
+		BaseSystemPrompt:           composeBaseSystemPrompt(baseNormsOverride),
 		WithoutMemoryRecall:        !chatCtx.turnOptions.RecallsMemory(),
 		Budget:                     &turnBudget,
 		Retrieved:                  chatCtx.retrievedItems,
