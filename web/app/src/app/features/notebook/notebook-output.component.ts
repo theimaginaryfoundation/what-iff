@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, ViewEncapsulation, computed, inject
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { MarkdownModule } from 'ngx-markdown';
 
+import { TableScrollDirective } from '../../shared/ui/table-scroll/table-scroll.directive';
 import { NotebookOutput } from './nbformat';
 import { NotebookInteractiveFrameComponent } from './notebook-interactive-frame.component';
 import { NOTEBOOK_INTERACTIVE_OUTPUT } from './notebook-run.config';
@@ -23,7 +24,7 @@ interface ShownOutput {
 @Component({
   selector: 'app-notebook-output',
   standalone: true,
-  imports: [MarkdownModule, NotebookInteractiveFrameComponent],
+  imports: [MarkdownModule, TableScrollDirective, NotebookInteractiveFrameComponent],
   encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -54,7 +55,7 @@ interface ShownOutput {
           />
         }
         @case ('markdown') {
-          <markdown class="nb-output prose prose-sm max-w-none dark:prose-invert" [data]="item.view.text"></markdown>
+          <markdown uiTableScroll class="nb-output prose prose-sm max-w-none dark:prose-invert" [data]="item.view.text"></markdown>
         }
         @case ('unsupported') {
           <p class="nb-output nb-output--note">Interactive output ({{ item.view.mime }}) cannot be shown here.</p>

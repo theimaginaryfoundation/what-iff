@@ -1,13 +1,16 @@
 import { Pipe, PipeTransform, inject, OnDestroy } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable, of } from 'rxjs';
-import { catchError, map, shareReplay } from 'rxjs/operators';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Observable, Subject, of, throwError, timer } from 'rxjs';
+import { catchError, map, retry, shareReplay, takeUntil } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 
 interface CacheEntry {
   observable: Observable<string | null>;
   objectUrl?: string;
 }
+
+/** Tries after the first one, for a server that did not answer or failed. */
+const MAX_RETRIES = 2;
 
 /**
  * AuthImagePipe — fetches an image URL via HttpClient (so the auth interceptor
@@ -22,6 +25,7 @@ interface CacheEntry {
 export class AuthImagePipe implements PipeTransform, OnDestroy {
   private http = inject(HttpClient);
   private cache = new Map<string, CacheEntry>();
+  private destroyed = new Subject<void>();
 
   transform(url: string | null | undefined): Observable<string | null> {
     if (!url) return of(null);
@@ -32,6 +36,13 @@ export class AuthImagePipe implements PipeTransform, OnDestroy {
 
     const entry: CacheEntry = { observable: of(null) };
     entry.observable = this.http.get(resolvedUrl, { responseType: 'blob' }).pipe(
+      retry({
+        count: MAX_RETRIES,
+        delay: (error: HttpErrorResponse, attempt) =>
+          error.status === 0 || error.status >= 500 ? timer(attempt * 1000) : throwError(() => error),
+      }),
+      // shareReplay keeps loading after its subscribers leave; a blob made after destroy is never revoked.
+      takeUntil(this.destroyed),
       map((blob): string | null => {
         const objectUrl = URL.createObjectURL(blob);
         entry.objectUrl = objectUrl;
@@ -46,6 +57,7 @@ export class AuthImagePipe implements PipeTransform, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed.next();
     this.cache.forEach(entry => {
       if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
     });

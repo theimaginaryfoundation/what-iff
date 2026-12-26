@@ -45,11 +45,8 @@ func (d *Datastore) ReserveAgentJobRun(ctx context.Context, run models.AgentJobR
 	}
 	defer func() { _ = tx.Rollback() }() // a no-op once committed
 
-	// SQLite (tests) lets one writer in at a time, and has no advisory locks.
-	if dialectName == dialect.Postgres {
-		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", "agent_job_runs:"+run.UserID.String()); err != nil {
-			return uuid.Nil, used, fmt.Errorf("lock the user's agent job runs: %w", err)
-		}
+	if err := lockUserScopeTx(ctx, tx, dialectName, "agent_job_runs", run.UserID); err != nil {
+		return uuid.Nil, used, fmt.Errorf("lock the user's agent job runs: %w", err)
 	}
 	used, err = agentJobRunsSince(ctx, tx.AgentJobRun, run.UserID, run.StartedAt.Add(-window))
 	if err != nil {
@@ -67,6 +64,17 @@ func (d *Datastore) ReserveAgentJobRun(ctx context.Context, run models.AgentJobR
 	}
 	d.pruneAgentJobRuns(ctx, run.StartedAt)
 	return row.ID, used, nil
+}
+
+// lockUserScopeTx holds, until tx ends, a lock on scope for one user, so that a check and the insert
+// it allows are one step across instances. SQLite (tests) lets one writer in at a time, and has no
+// advisory locks. dialectName comes from sqlDialect, called before tx begins.
+func lockUserScopeTx(ctx context.Context, tx *ent.Tx, dialectName, scope string, userID uuid.UUID) error {
+	if dialectName != dialect.Postgres {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", scope+":"+userID.String())
+	return err
 }
 
 // LogAgentJobRun logs a run the limit counts but does not hold back (a webhook's background run).

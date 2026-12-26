@@ -14,6 +14,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 )
 
 // seen records the auth headers of each request a test server received.
@@ -165,6 +166,20 @@ func TestList_FailuresHaveStableCodes(t *testing.T) {
 			var ce *ConnectError
 			require.True(t, errors.As(err, &ce), "got %v", err)
 			require.Equal(t, tc.want, ce.Code)
+		})
+	}
+}
+
+// A deployment that connects to public addresses only says so, rather than that nothing answered.
+// The refused address stays out of the code and message.
+func TestList_ARefusedPrivateAddressHasItsOwnCode(t *testing.T) {
+	for _, flavor := range []Flavor{FlavorOpenAI, FlavorAnthropic} {
+		t.Run(string(flavor), func(t *testing.T) {
+			lister := NewLister(netguard.NewHTTPClient(netguard.PublicOnlyControl, 0), false)
+			_, err := lister.List(context.Background(), Target{Flavor: flavor, BaseURL: "http://192.168.1.5/v1"})
+			var ce *ConnectError
+			require.True(t, errors.As(err, &ce), "got %v", err)
+			require.Equal(t, models.ErrCodeProviderAddressNotPublic, ce.Code)
 		})
 	}
 }

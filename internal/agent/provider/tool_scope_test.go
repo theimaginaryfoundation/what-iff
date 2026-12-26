@@ -53,7 +53,7 @@ func TestClaudeAdapterScopeToolsKeepsNativeWebSearch(t *testing.T) {
 		ClaudeFunctionTool("recall", "d", map[string]any{}, nil, false),
 		ClaudeFunctionTool("web_search", "d", map[string]any{}, nil, false),
 	}
-	adapter := NewClaudeAdapter(nil, anthropic.MessageNewParams{}, tools, true, nil, nil)
+	adapter := NewClaudeAdapter(nil, anthropic.MessageNewParams{}, tools, true, nil)
 	require.Len(t, adapter.params.Tools, 3)
 	adapter.ScopeTools(hideNamed("web_search"))
 	require.Len(t, adapter.params.Tools, 2)
@@ -93,7 +93,7 @@ func TestAdaptersTakeToolsMidTurn(t *testing.T) {
 	local.ScopeTools(hideNamed())
 	require.Equal(t, []string{"recall", "mcp__cal__list"}, chatCompletionToolNames(local.params.Tools))
 
-	claude := NewClaudeAdapter(nil, anthropic.MessageNewParams{}, []anthropic.ToolUnionParam{ClaudeFunctionTool("recall", "d", map[string]any{}, nil, false)}, false, nil, nil)
+	claude := NewClaudeAdapter(nil, anthropic.MessageNewParams{}, []anthropic.ToolUnionParam{ClaudeFunctionTool("recall", "d", map[string]any{}, nil, false)}, false, nil)
 	require.True(t, claude.AddClaudeTools([]anthropic.ToolUnionParam{ClaudeFunctionTool("mcp__cal__list", "d", map[string]any{}, nil, false)}))
 	claude.ScopeTools(hideNamed())
 	require.Len(t, claude.params.Tools, 2)

@@ -43,12 +43,14 @@ export class ThreadListService implements OnDestroy {
   /** True when {@link ChatService.listAllChats} hit client-side total/page caps. */
   readonly listTruncated = signal(false);
   readonly loading = signal(false);
+  /** Why the list could not be loaded, shown in place of the rows. */
+  readonly error = signal<string | null>(null);
   /**
-   * Last user-facing failure message.
+   * Why the last change to a thread failed; the loaded list is still good, so it is shown beside it.
    * Single-thread ops set a specific cause; bulk ops keep that when exactly one item fails,
    * and replace it with an aggregate count when multiple items fail.
    */
-  readonly error = signal<string | null>(null);
+  readonly actionError = signal<string | null>(null);
 
   readonly query = signal('');
   readonly pinnedOnly = signal(false);
@@ -226,6 +228,18 @@ export class ThreadListService implements OnDestroy {
     }, QUERY_DEBOUNCE_MS);
   }
 
+  /** Shows starred threads only, or all again. The list holds what the server returned for the filters, so it reloads. */
+  setPinnedOnly(pinnedOnly: boolean): void {
+    this.pinnedOnly.set(pinnedOnly);
+    void this.refresh();
+  }
+
+  /** Shows one personality's threads, or everyone's with null. Reloads, as {@link setPinnedOnly} does. */
+  setPersonalityFilter(personalityId: string | null): void {
+    this.selectedPersonalityId.set(personalityId);
+    void this.refresh();
+  }
+
   clearFilters(): void {
     this.query.set('');
     this.pinnedOnly.set(false);
@@ -261,6 +275,7 @@ export class ThreadListService implements OnDestroy {
     this.clearSelection();
     this.loading.set(true);
     this.error.set(null);
+    this.actionError.set(null);
     try {
       const query = this.query().trim();
       const filters: { search?: string; tag?: string; personality_id?: string; is_favorite?: boolean; archived?: boolean } = {};
@@ -321,6 +336,7 @@ export class ThreadListService implements OnDestroy {
 
   /** @returns whether the server accepted the archive change */
   async setThreadArchived(thread: Chat, archived: boolean): Promise<boolean> {
+    this.actionError.set(null);
     const snapshot = this.allThreads();
     const scope = this.scope();
     // The Jobs tab lists threads in either state, so archiving there only flips the flag.
@@ -342,7 +358,7 @@ export class ThreadListService implements OnDestroy {
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
-      this.error.set(apiErrorMessage(error, 'Failed to update thread'));
+      this.actionError.set(apiErrorMessage(error, 'Failed to update thread'));
       console.error(`[ThreadList] Failed to update archive for thread ${thread.id}`, error);
       return false;
     }
@@ -350,6 +366,7 @@ export class ThreadListService implements OnDestroy {
 
   /** @returns whether the server accepted the delete */
   async deleteThread(thread: Chat): Promise<boolean> {
+    this.actionError.set(null);
     const snapshot = this.allThreads();
     this.allThreads.set(snapshot.filter(item => item.id !== thread.id));
     try {
@@ -362,7 +379,7 @@ export class ThreadListService implements OnDestroy {
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
-      this.error.set(apiErrorMessage(error, 'Failed to delete thread'));
+      this.actionError.set(apiErrorMessage(error, 'Failed to delete thread'));
       console.error(`[ThreadList] Failed to delete thread ${thread.id}`, error);
       return false;
     }
@@ -371,52 +388,41 @@ export class ThreadListService implements OnDestroy {
   /**
    * Best-effort bulk delete: sequential (avoids optimistic-list races).
    * Per-thread failures are logged in {@link deleteThread}; processing continues.
-   * Leaves the specific {@link error} when one item fails; sets an aggregate count when several fail.
+   * Leaves the specific {@link actionError} when one item fails; sets an aggregate count when several fail.
    */
   async bulkDelete(ids: readonly string[]): Promise<void> {
-    const threads = this.threadsById(ids);
-    let failed = 0;
-    for (const thread of threads) {
-      if (!(await this.deleteThread(thread))) failed++;
-    }
-    if (failed > 1) {
-      this.error.set(`Failed to delete ${failed} of ${threads.length} threads`);
-    }
-    this.setAllSelected(ids, false);
+    await this.changeEach(ids, 'delete', thread => this.deleteThread(thread));
   }
 
   /**
    * Best-effort bulk archive/restore: sequential for optimistic-list safety.
    * Per-thread failures are logged in {@link setThreadArchived}; processing continues.
-   * Leaves the specific {@link error} when one item fails; sets an aggregate count when several fail.
+   * Leaves the specific {@link actionError} when one item fails; sets an aggregate count when several fail.
    */
   async bulkSetArchived(ids: readonly string[], archived: boolean): Promise<void> {
-    const threads = this.threadsById(ids);
-    let failed = 0;
-    for (const thread of threads) {
-      if (!(await this.setThreadArchived(thread, archived))) failed++;
-    }
-    if (failed > 1) {
-      const action = archived ? 'archive' : 'restore';
-      this.error.set(`Failed to ${action} ${failed} of ${threads.length} threads`);
-    }
-    this.setAllSelected(ids, false);
+    await this.changeEach(ids, archived ? 'archive' : 'restore', thread => this.setThreadArchived(thread, archived));
   }
 
   /**
    * Best-effort bulk personality assign: sequential for optimistic-list safety.
    * Per-thread failures are logged in {@link optimisticPatch}; processing continues.
-   * Leaves the specific {@link error} when one item fails; sets an aggregate count when several fail.
+   * Leaves the specific {@link actionError} when one item fails; sets an aggregate count when several fail.
    */
   async bulkAssignPersonality(ids: readonly string[], personalityId: string): Promise<void> {
+    await this.changeEach(ids, 'update personality on', thread => this.optimisticPatch(thread, { personality_id: personalityId }));
+  }
+
+  /** Runs one change per thread. Each change clears {@link actionError}, so the outcome is set once all have run. */
+  private async changeEach(ids: readonly string[], action: string, change: (thread: Chat) => Promise<boolean>): Promise<void> {
     const threads = this.threadsById(ids);
     let failed = 0;
+    let cause: string | null = null;
     for (const thread of threads) {
-      if (!(await this.optimisticPatch(thread, { personality_id: personalityId }))) failed++;
+      if (await change(thread)) continue;
+      failed++;
+      cause = this.actionError();
     }
-    if (failed > 1) {
-      this.error.set(`Failed to update personality on ${failed} of ${threads.length} threads`);
-    }
+    this.actionError.set(failed > 1 ? `Failed to ${action} ${failed} of ${threads.length} threads` : cause);
     this.setAllSelected(ids, false);
   }
 
@@ -451,6 +457,7 @@ export class ThreadListService implements OnDestroy {
   }
 
   private async optimisticPatch(thread: Chat, patch: PatchChatRequest): Promise<boolean> {
+    this.actionError.set(null);
     const snapshot = this.allThreads();
     const optimistic = mergePatch(thread, patch);
     this.allThreads.set(snapshot.map(item => (item.id === thread.id ? optimistic : item)));
@@ -460,7 +467,7 @@ export class ThreadListService implements OnDestroy {
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
-      this.error.set(apiErrorMessage(error, 'Failed to update thread'));
+      this.actionError.set(apiErrorMessage(error, 'Failed to update thread'));
       console.error(`[ThreadList] Failed to patch thread ${thread.id}`, error);
       return false;
     }

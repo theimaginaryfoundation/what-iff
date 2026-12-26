@@ -139,6 +139,13 @@ func TestEnqueueExpressionCandidatesJob_ReferenceImageChecks(t *testing.T) {
 	}
 }
 
+// expectMediaSlotCheck mocks the start of CreatePersonalityMediaJob (the dialect lookup and the
+// transaction); the running-job query is next.
+func expectMediaSlotCheck(mock sqlmock.Sqlmock) {
+	mock.ExpectQuery("SELECT .* FROM `account_deletions`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectBegin()
+}
+
 func TestEnqueueExpressionCandidatesJob_ActiveJobBlocks(t *testing.T) {
 	t.Parallel()
 	ds, mock, cleanup := newTestDatastore(t)
@@ -147,13 +154,16 @@ func TestEnqueueExpressionCandidatesJob_ActiveJobBlocks(t *testing.T) {
 	uid, pid, refID, activeID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	expectPersonalityLookup(mock, pid, "auto")
 	expectFileAttachmentLookup(mock, refID, "image/PNG")
+	expectMediaSlotCheck(mock)
 	mock.ExpectQuery("SELECT .* FROM `jobs`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at", "job_type", "status", "reference", "user_jobs"}).
 			AddRow(activeID.String(), time.Now(), time.Now(), JobTypeExpressionGrid, "processing", pid.String(), uid.String()))
 	mock.ExpectQuery("SELECT .* FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uid.String()))
+	mock.ExpectRollback()
 
-	job, err := newTestAgent(ds).EnqueueExpressionCandidatesJob(context.Background(), uid, pid, ExpressionGridKeys, &refID)
+	ctx := context.WithValue(context.Background(), middleware.UserIDKey, uid)
+	job, err := newTestAgent(ds).EnqueueExpressionCandidatesJob(ctx, uid, pid, ExpressionGridKeys, &refID)
 	require.Nil(t, job)
 	var active *ErrPersonalityMediaJobActive
 	require.ErrorAs(t, err, &active)
@@ -166,19 +176,24 @@ func TestEnqueueExpressionCandidatesJob_ActiveJobLookupFails(t *testing.T) {
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
 
-	pid := uuid.New()
+	uid, pid := uuid.New(), uuid.New()
 	expectPersonalityLookup(mock, pid, "auto")
+	expectMediaSlotCheck(mock)
 	mock.ExpectQuery("SELECT .* FROM `jobs`").WillReturnError(errors.New("db down"))
+	mock.ExpectRollback()
 
-	job, err := newTestAgent(ds).EnqueueExpressionCandidatesJob(context.Background(), uuid.New(), pid, ExpressionGridKeys, nil)
+	ctx := context.WithValue(context.Background(), middleware.UserIDKey, uid)
+	job, err := newTestAgent(ds).EnqueueExpressionCandidatesJob(ctx, uid, pid, ExpressionGridKeys, nil)
 	require.Nil(t, job)
 	require.ErrorContains(t, err, "find active personality media job")
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// expectCreateJob mocks CreateJob (insert + owner reload) returning a pending job with jobID.
-func expectCreateJob(mock sqlmock.Sqlmock, uid, jobID uuid.UUID, progress string) {
-	mock.ExpectBegin()
+// expectCreateMediaJob mocks CreatePersonalityMediaJob with no job running (insert + owner reload)
+// returning a pending job with jobID.
+func expectCreateMediaJob(mock sqlmock.Sqlmock, uid, jobID uuid.UUID, progress string) {
+	expectMediaSlotCheck(mock)
+	mock.ExpectQuery("SELECT .* FROM `jobs`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectExec("INSERT INTO `jobs`").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectQuery("SELECT .* FROM `jobs`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at", "job_type", "status", "progress", "user_jobs"}).
@@ -195,8 +210,7 @@ func TestEnqueueExpressionCandidatesJob_CreatesTaggedJobAndStartsWorker(t *testi
 	uid, pid, refID, jobID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	expectPersonalityLookup(mock, pid, "auto")
 	expectFileAttachmentLookup(mock, refID, "image/jpeg")
-	mock.ExpectQuery("SELECT .* FROM `jobs`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	expectCreateJob(mock, uid, jobID, `{"mode":"candidates"}`)
+	expectCreateMediaJob(mock, uid, jobID, `{"mode":"candidates"}`)
 	// The background worker's first step (mark processing) fails, then so does marking it
 	// failed; both are only logged, which ends the worker without touching the image API.
 	expectJobStatusUpdateNotFound(mock)
@@ -210,6 +224,7 @@ func TestEnqueueExpressionCandidatesJob_CreatesTaggedJobAndStartsWorker(t *testi
 	require.Eventually(t, func() bool { return mock.ExpectationsWereMet() == nil }, 5*time.Second, 10*time.Millisecond)
 }
 
+// Without a user the worker cannot run, so no job may be created: it would hold the user's slot.
 func TestEnqueueExpressionCandidatesJob_MissingUserContext(t *testing.T) {
 	t.Parallel()
 	ds, mock, cleanup := newTestDatastore(t)
@@ -217,8 +232,6 @@ func TestEnqueueExpressionCandidatesJob_MissingUserContext(t *testing.T) {
 
 	uid, pid := uuid.New(), uuid.New()
 	expectPersonalityLookup(mock, pid, "auto")
-	mock.ExpectQuery("SELECT .* FROM `jobs`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	expectCreateJob(mock, uid, uuid.New(), `{"mode":"candidates"}`)
 
 	job, err := newTestAgent(ds).EnqueueExpressionCandidatesJob(context.Background(), uid, pid, ExpressionGridKeys, nil)
 	require.Nil(t, job)

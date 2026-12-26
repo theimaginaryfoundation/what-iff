@@ -179,8 +179,10 @@ func UtilityChatCompletionParams(model string, req UtilityRequest) openai.ChatCo
 	var conversation []openai.ChatCompletionMessageParamUnion
 	if req.Context != nil {
 		// The conversation renders its system prompt, scratchpad and summary as system
-		// messages, some after its turns; they join the leading one instead.
-		for _, m := range req.Context.BuildOpenAIChatCompletionParams(model).Messages {
+		// messages, some after its turns; they join the leading one instead. Images of earlier
+		// turns stay out: the model of a background call may not take images, and would refuse
+		// the whole conversation over them.
+		for _, m := range req.Context.withoutHistoryImages().BuildOpenAIChatCompletionParams(model).Messages {
 			if m.OfSystem != nil {
 				if text := chatSystemText(m.OfSystem); text != "" {
 					system = append(system, text)

@@ -328,3 +328,47 @@ func TestAutoPin_AppliesToEveryMemoryCreationPath(t *testing.T) {
 		}
 	}
 }
+
+// A memory archived between being recalled and being linked is left out of the link and its history
+// entry. A new memory is still saved when that leaves it with nothing to link to.
+func TestPersistMemoryLinkGroup_LeavesOutAnArchivedMember(t *testing.T) {
+	for _, withActive := range []bool{true, false} {
+		ds, cleanup := newMemoryMergeTestDatastore(t)
+		defer cleanup()
+		ctx := context.Background()
+		userID, chatID := uuid.New(), uuid.New()
+		require.NoError(t, insertMemoryMergeTestUser(t, ds, userID))
+		require.NoError(t, insertMemoryMergeTestChat(t, ds, userID, chatID))
+		archived, active := uuid.New(), uuid.New()
+		require.NoError(t, insertMemoryMergeTestMemory(t, ds, archived, userID, chatID, entmemory.ScopeUser, "archived", nil))
+		require.NoError(t, ds.dbClient.Memory.UpdateOneID(archived).SetStatus(entmemory.StatusInactive).Exec(ctx))
+		existing := []uuid.UUID{archived}
+		if withActive {
+			require.NoError(t, insertMemoryMergeTestMemory(t, ds, active, userID, chatID, entmemory.ScopeUser, "active", nil))
+			existing = append(existing, active)
+		}
+		var sources []models.MemoryMergeSourceMember
+		for _, id := range existing {
+			sources = append(sources, models.MemoryMergeSourceMember{MemoryID: &id, Content: "m", Scope: "User"})
+		}
+
+		event, err := ds.PersistMemoryLinkGroup(ctx, userID, chatID, "User", "label", existing,
+			[]LinkGroupNewMember{{Content: "new", Embedding: testEmbeddingVector()}}, sources, nil, uuid.Nil)
+		require.NoError(t, err)
+
+		created, err := ds.dbClient.Memory.Query().Where(entmemory.Content("new")).Only(ctx)
+		require.NoError(t, err, "the new memory is saved either way")
+		if !withActive {
+			require.Nil(t, event, "one memory is not a link")
+			require.Nil(t, created.LinkGroupID)
+			require.Zero(t, ds.dbClient.MemoryMergeEvent.Query().CountX(ctx))
+			continue
+		}
+		require.NotNil(t, event)
+		require.Len(t, event.SourceMembers, 1)
+		require.Equal(t, active, *event.SourceMembers[0].MemoryID)
+		linked, err := ds.dbClient.Memory.Query().Where(entmemory.LinkGroupID(*event.LinkGroupID)).IDs(ctx)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []uuid.UUID{active, created.ID}, linked)
+	}
+}

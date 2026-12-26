@@ -135,6 +135,17 @@ func TestPutFilePreview_RefusesAnOldVersionNonDiagramsAndNonPNGs(t *testing.T) {
 	require.Empty(t, files.uploaded)
 }
 
+// A preview is stored beside the file's object, so a file with no recorded object has no place for
+// one of its own.
+func TestPutFilePreview_RefusesAFileWithNoStoredObject(t *testing.T) {
+	row := diagramRow()
+	row.S3Key = ""
+	h, files := contentHandler(row, true)
+	rr := previewRequest(t, h, http.MethodPut, "/file-attachment/"+row.ID.String()+"/preview?version=3", pngOf(t, 4, 4))
+	require.Equal(t, http.StatusNotFound, rr.Code)
+	require.Empty(t, files.uploaded)
+}
+
 func TestGetFilePreview_NoneOfTheCurrentVersionIs404(t *testing.T) {
 	row := diagramRow()
 	h, files := contentHandler(row, true)

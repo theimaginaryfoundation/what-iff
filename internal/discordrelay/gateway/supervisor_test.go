@@ -345,7 +345,7 @@ func TestToInboundMapsAMessage(t *testing.T) {
 		Member:   &discordgo.Member{Nick: "Al"},
 		Mentions: []*discordgo.User{{ID: "111"}},
 		ReferencedMessage: &discordgo.Message{
-			ID: "r", Content: "earlier", Author: &discordgo.User{ID: "111", Username: "vix"},
+			ID: "r", Content: "earlier", Author: &discordgo.User{ID: "111", Username: "vix", Bot: true},
 		},
 	}
 
@@ -356,6 +356,7 @@ func TestToInboundMapsAMessage(t *testing.T) {
 		AuthorID: "222", AuthorName: "Al",
 		MentionUserIDs:      []string{"111"},
 		ReferencedMessageID: "r", ReferencedAuthorID: "111", ReferencedAuthorName: "vix", ReferencedContent: "earlier",
+		ReferencedAuthorIsBot: true,
 	}, in)
 }
 
@@ -373,6 +374,17 @@ func TestToInboundCarriesTheBotsNamesForTheNameTrigger(t *testing.T) {
 	assert.Empty(t, ToInbound(nil, &discordgo.Message{ID: "m"}).BotNames, "no session, no names")
 	elsewhere := ToInbound(s, &discordgo.Message{ID: "m", GuildID: "other", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
 	assert.Equal(t, []string{"vixbot"}, elsewhere.BotNames, "no member in the state cache, no nickname")
+}
+
+func TestARenamedBotNoLongerGoesByItsOldUsername(t *testing.T) {
+	s := &discordgo.Session{State: discordgo.NewState()}
+	s.State.User = &discordgo.User{ID: "111", Username: "vixbot"}
+	m := &discordgo.Message{ID: "m", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}}
+
+	recordBotUser(s.State, &discordgo.User{ID: "222", Username: "alice"})
+	assert.Equal(t, []string{"vixbot"}, ToInbound(s, m).BotNames, "another user's change is not the bot's")
+	recordBotUser(s.State, &discordgo.User{ID: "111", Username: "echo"})
+	assert.Equal(t, []string{"echo"}, ToInbound(s, m).BotNames)
 }
 
 // Run with -race: a nickname change updates the cached member in place while messages are read.

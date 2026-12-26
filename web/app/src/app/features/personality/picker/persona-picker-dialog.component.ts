@@ -213,9 +213,9 @@ export class PersonaPickerDialogComponent {
     // Stale-while-revalidate: once a list has been shown, keep it on screen while refetching.
     if (!this.hasLoaded) this.loading.set(true);
     this.errorMessage.set(null);
-    this.inFlight = this.personalityService.listPersonalities(1, 100).subscribe({
-      next: response => {
-        this.personalities.set(response.results ?? []);
+    this.inFlight = this.personalityService.listAllPersonalities().subscribe({
+      next: personalities => {
+        this.personalities.set(personalities);
         this.loading.set(false);
         this.hasLoaded = true;
       },

@@ -13,7 +13,7 @@ import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.com
 import { BulkAction, BulkActionBarComponent } from '../../../../shared/ui/bulk-action-bar/bulk-action-bar.component';
 import { DataTableComponent } from '../../../../shared/ui/data-table/data-table.component';
 import { StarIconComponent } from '../../../../shared/ui/icons/icons';
-import { ThreadSort, ThreadSortDirection, defaultThreadSortDirection } from '../../helpers/thread-list.helpers';
+import { PersonalityOption, ThreadSort, ThreadSortDirection, defaultThreadSortDirection } from '../../helpers/thread-list.helpers';
 import { ThreadRowComponent } from './thread-row.component';
 
 const MAX_THREAD_TAGS = 10;
@@ -198,6 +198,12 @@ type ThreadListTab = ThreadListScope;
           <button type="button" (click)="markAllReadError.set(null)" aria-label="Dismiss">×</button>
         </div>
       }
+      @if (threads.actionError(); as error) {
+        <div class="panel__notice panel__notice--error" role="alert">
+          <span>{{ error }}</span>
+          <button type="button" (click)="threads.actionError.set(null)" aria-label="Dismiss">×</button>
+        </div>
+      }
       <p class="panel__sr-only" role="status" aria-live="polite">{{ markAllReadStatus() }}</p>
 
       @if (threads.listTruncated()) {
@@ -213,16 +219,11 @@ type ThreadListTab = ThreadListScope;
         />
       }
 
-      <section
-        class="panel__body"
-        tabindex="0"
-        [attr.aria-activedescendant]="activeThreadId() ?? null"
-        aria-label="Thread manager table"
-        (keydown)="onListboxKeydown($event)"
-      >
+      <section class="panel__body" tabindex="0" aria-label="Thread manager table">
         <ui-data-table
           class="panel__table"
           [message]="tableMessage()"
+          [keepHeader]="threads.loading() || headerFilterOn()"
           [messageTone]="threads.error() ? 'error' : 'muted'"
           [selectAllState]="selectAllState()"
           selectAllLabel="Select all threads"
@@ -240,7 +241,7 @@ type ThreadListTab = ThreadListScope;
                 [class.panel__starred-filter--on]="threads.pinnedOnly()"
                 [attr.aria-pressed]="threads.pinnedOnly()"
                 [uiTooltip]="threads.pinnedOnly() ? 'Showing starred threads only — click to show all' : 'Show starred threads only'"
-                (click)="threads.pinnedOnly.set(!threads.pinnedOnly())"
+                (click)="threads.setPinnedOnly(!threads.pinnedOnly())"
               >
                 <ui-star-icon [size]="12" [filled]="threads.pinnedOnly()" />
                 STARRED?
@@ -249,14 +250,12 @@ type ThreadListTab = ThreadListScope;
             <th scope="col">
               <label>
                 PERSONALITY
-                <select
-                  [value]="threads.selectedPersonalityId() ?? ''"
-                  (change)="threads.selectedPersonalityId.set($any($event.target).value || null)"
-                  aria-label="Filter by personality"
-                >
-                  <option value="">All</option>
-                  @for (personality of threads.personalities(); track personality.id) {
-                    <option [value]="personality.id">{{ personality.label }}</option>
+                <select (change)="threads.setPersonalityFilter($any($event.target).value || null)" aria-label="Filter by personality">
+                  <option value="" [selected]="!threads.selectedPersonalityId()">All</option>
+                  @for (personality of personalityOptions(); track personality.id) {
+                    <option [value]="personality.id" [selected]="personality.id === threads.selectedPersonalityId()">
+                      {{ personality.label }}
+                    </option>
                   }
                 </select>
               </label>
@@ -977,6 +976,17 @@ export class ThreadListPanelComponent implements OnInit {
     if (this.threads.loading()) return 'Loading threads…';
     return this.visibleThreads().length === 0 ? this.emptyMessage() : null;
   });
+  /** A filter in the table header is on, so the header stays even with no rows: that is where it is turned off. */
+  readonly headerFilterOn = computed(() => this.threads.pinnedOnly() || !!this.threads.selectedPersonalityId());
+  /**
+   * The personality filter's choices. The loaded threads alone are not enough: with a filter on they
+   * are one personality's, and the others have to stay on offer.
+   */
+  readonly personalityOptions = computed<PersonalityOption[]>(() => {
+    const options = new Map(this.threads.personalities().map(option => [option.id, option]));
+    for (const { id, name } of this.personalities()) options.set(id, { id, label: name });
+    return [...options.values()].sort((a, b) => a.label.localeCompare(b.label));
+  });
   readonly bulkPersonalityPickerOpen = signal(false);
   readonly bulkPersonalityTitleId = `thread-bulk-personality-${Math.random().toString(36).slice(2, 10)}`;
   readonly selectAllState = computed(() => this.threads.selectionState(this.visibleThreads().map(thread => thread.id)));
@@ -1022,7 +1032,6 @@ export class ThreadListPanelComponent implements OnInit {
       return selected.every(tag => tags.has(tag.toLowerCase()));
     });
   });
-  private readonly flatThreadIds = computed(() => this.visibleThreads().map(thread => thread.id));
   private readonly personalitiesById = computed(() => {
     const map = new Map<string, Personality>();
     for (const personality of this.personalities()) {
@@ -1264,8 +1273,10 @@ export class ThreadListPanelComponent implements OnInit {
     }
     const ok = await this.threads.setTags(thread, this.tagEditChips());
     if (!ok) {
-      const msg = this.threads.error()?.trim() || 'Could not save tags. Please try again.';
+      const msg = this.threads.actionError()?.trim() || 'Could not save tags. Please try again.';
       this.tagEditError.set(msg);
+      // Said in the dialog, so not a second time behind it.
+      this.threads.actionError.set(null);
       return;
     }
     this.closeTagEdit();
@@ -1292,32 +1303,6 @@ export class ThreadListPanelComponent implements OnInit {
 
   closeTagDropdownSoon(): void {
     setTimeout(() => this.tagDropdownFocused.set(false), 150);
-  }
-
-  onListboxKeydown(event: KeyboardEvent): void {
-    const ids = this.flatThreadIds();
-    if (ids.length === 0) return;
-    const current = this.activeThreadId();
-    const currentIndex = current ? ids.indexOf(current) : -1;
-
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      const nextIndex = currentIndex >= ids.length - 1 ? 0 : currentIndex + 1;
-      this.selectThread.emit(ids[nextIndex]);
-      return;
-    }
-
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      const nextIndex = currentIndex <= 0 ? ids.length - 1 : currentIndex - 1;
-      this.selectThread.emit(ids[nextIndex]);
-      return;
-    }
-
-    if (event.key === 'Enter' && current) {
-      event.preventDefault();
-      this.selectThread.emit(current);
-    }
   }
 
   personalityForThread(thread: Chat): Personality | null {

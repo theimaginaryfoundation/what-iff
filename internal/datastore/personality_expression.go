@@ -189,6 +189,12 @@ func (d *Datastore) DeletePersonalityExpression(ctx context.Context, userID, per
 	return nil
 }
 
+// ownedBy limits an eager-loaded personality to the user's own, for a link that is about to be
+// copied onto another row.
+func ownedBy(userID uuid.UUID) func(*ent.PersonalityQuery) {
+	return func(q *ent.PersonalityQuery) { q.Where(personality.HasUserWith(user.ID(userID))) }
+}
+
 func ensureUserOwnsPersonality(ctx context.Context, tx *ent.Tx, userID, personalityID uuid.UUID) error {
 	exists, err := tx.Personality.Query().
 		Where(
@@ -217,6 +223,25 @@ func ensureUserOwnsImage(ctx context.Context, tx *ent.Tx, userID, imageID uuid.U
 		return err
 	}
 	if !exists {
+		return ErrFileAttachmentNotFound
+	}
+	return nil
+}
+
+// ensureUserOwnsFiles returns ErrFileAttachmentNotFound unless every id is one of the user's files.
+// Repeats are allowed.
+func ensureUserOwnsFiles(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) error {
+	unique := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		unique[id] = struct{}{}
+	}
+	owned, err := tx.FileAttachment.Query().
+		Where(entfileattachment.IDIn(ids...), entfileattachment.HasOwnerWith(user.ID(userID))).
+		Count(ctx)
+	if err != nil {
+		return err
+	}
+	if owned != len(unique) {
 		return ErrFileAttachmentNotFound
 	}
 	return nil

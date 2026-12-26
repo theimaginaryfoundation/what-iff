@@ -9,6 +9,7 @@ Self-service account deletion, Google-style: the owner confirms with a code emai
 - **`Service`:** the owner's flow, served by `internal/handlers/accountdeletion` under `/api/account/deletion`.
   `Status`, `SendCode` (a six-digit code through the `email.Sender` seam, 15 minutes, five tries, at most one a minute), `Confirm` (schedules the deletion and locks the account), `Restore` (clears the request and the lock entirely).
   `Confirm` spends an attempt in one conditional update before comparing the code, so parallel guesses can't exceed the five tries.
+  A code that could not be emailed is discarded, so the owner can ask for another at once.
   A failing `SelfService` hook makes `Status` show deletion as unavailable rather than failing; `SendCode` and `Confirm` still refuse.
 - **`Purger`:** deletes one account.
   Purge hooks first (while the user row still exists), then the stored objects under `users/{id}/` and `exports/{id}/` (paged, `storage.PurgeAccountObjects`), then every table in `PurgeSteps` in batches of `DefaultBatchSize`, and last the user row, whose cascades take what is left.
@@ -19,6 +20,7 @@ Self-service account deletion, Google-style: the owner confirms with a code emai
   Each tick tidies expired code requests and claims due deletions one at a time with a conditional update on the `account_deletions` row (`claimed_by`, `claimed_until`), renews the claim before each purge hook, each page of stored objects and each batch, and parks a failed attempt with backoff.
 - **Inventory (`inventory.go`):** `PurgeSteps` lists the tables the purge deletes directly, `NotUserData` the tables that hold no account's data, and `CheckInventory` fails for any table in `ent/migrate.Tables` neither covers nor reaches through an `ON DELETE CASCADE` key.
 - **Hooks (`hooks.go`):** `RegisterHook` / `RegisterHookFactory` attach a build's side effects: `SelfService` (refuse self-service deletion), `OnSchedule`, `OnRestore`, `OnPurge`.
+  Once a schedule or restore commits, its hooks run on a context of their own (`afterCommit`), because the change stands even if the request that made it has gone.
   A failed `OnSchedule` is kept on the request (`ScheduleHookFailedRef`); a failed `OnRestore` is written to the audit log, since the request row is gone by then.
 
 ## Dependencies
@@ -46,7 +48,7 @@ Self-service account deletion, Google-style: the owner confirms with a code emai
 
 - `inventory_test.go` — the real schema is fully covered, an uncovered table is reported, and cascades count only through `ON DELETE CASCADE`.
 - `purge_test.go` — on SQLite with the real schema: a due account's rows and objects are gone while another account's are untouched, the tombstone keeps refs and the email hash, restore clears everything, and claims are exclusive and lapse.
-- `service_test.go` — the code flow, resend throttling, attempt limits, expiry, and a hook refusing self-service.
+- `service_test.go` — the code flow, resend throttling, attempt limits, expiry, a code that could not be sent, hooks outliving the request, and a hook refusing self-service.
 - `internal/middleware/account_lock_test.go` — which routes a locked account may still call.
 
 ## Related documentation

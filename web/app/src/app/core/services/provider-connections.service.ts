@@ -17,7 +17,7 @@ import {
  * The account's provider connections (ADR 0x027). Errors are passed through as
  * HttpErrorResponse so callers can branch on the error code: a failed connect
  * answers 422 with provider_unreachable, provider_key_rejected,
- * provider_incompatible or provider_unavailable.
+ * provider_incompatible, provider_unavailable or provider_address_not_public.
  */
 @Injectable({ providedIn: 'root' })
 export class ProviderConnectionsService {

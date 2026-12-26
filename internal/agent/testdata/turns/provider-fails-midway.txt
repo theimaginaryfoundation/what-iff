@@ -1,0 +1,12 @@
+The vendor refuses the second call of a turn that already used a tool.
+
+======== turn 1: What files do I have? ========
+call 1
+  called list {"kind":"files"}
+call 2
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  failed: 400 the request is wrong
+job: failed {{vendor}} answered 400: the request is wrong
+user message: "What files do I have?"
+  error: {{vendor}} answered 400: the request is wrong
+meter: check chat_message

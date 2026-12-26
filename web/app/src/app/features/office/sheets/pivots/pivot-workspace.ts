@@ -13,7 +13,7 @@ import {
   updatePivotCacheXml,
   updatePivotTableXml,
 } from '../../xlsx/xlsx-pivot-xml';
-import { PreservedParts, contentTypeFor, emptyPreservedSheet } from '../../xlsx/xlsx-preserve';
+import { PreservedParts, contentTypeFor, emptyPreservedSheet, sheetOfTable } from '../../xlsx/xlsx-preserve';
 import { TableModel, parseTable } from '../../xlsx/xlsx-slicers';
 import { GridValue, SheetGrid } from '../sheet-grid';
 import { PivotConfig, PivotSourceError, computePivot, sourceFields } from './pivot-engine';
@@ -160,7 +160,7 @@ export class PivotWorkspace {
     if (source?.kind === 'table') {
       const table = this.tables.find(t => t.name === source.name);
       if (!table) return null;
-      const sheet = Object.entries(this.preserved.bySheet).find(([, part]) => part.tables.includes(table.path))?.[0];
+      const sheet = sheetOfTable(this.preserved, table.path);
       if (!sheet) return null;
       return { sheet, range: { ...table.range, endRow: table.range.endRow - table.totalsRows } };
     }
@@ -473,6 +473,10 @@ export class PivotWorkspace {
     }
     this.pendingPivotCacheIds.clear();
     this.entries.update(list => list.map(e => (dirtyCaches.has(e.cachePath) ? { ...e, dirty: false, isNew: false } : e)));
+    // One still new was never laid out.
+    this.preserved.unfinishedPivots = this.entries()
+      .filter(e => e.isNew)
+      .map(e => e.path);
   }
 }
 

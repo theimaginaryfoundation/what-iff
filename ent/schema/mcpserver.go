@@ -94,7 +94,15 @@ func (MCPServer) Fields() []ent.Field {
 			Optional().
 			Nillable(),
 		field.Int("oauth_refresh_fail_count").
-			Default(0),
+			Default(0).
+			Comment("Refreshes in a row that the sign-in server refused"),
+		field.Int("oauth_refresh_retries").
+			Default(0).
+			Comment("Refreshes in a row that got no usable answer from the sign-in server"),
+		field.Time("oauth_refresh_retry_at").
+			Optional().
+			Nillable().
+			Comment("When to refresh again after one that got no usable answer; null is at the next sweep"),
 		field.String("status").
 			Default("active"),
 		field.String("status_reason").

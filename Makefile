@@ -430,6 +430,14 @@ test-ci: $(ENT_SENTINEL) ## Run the hermetic CI suite (mock mode, dummy keys, ra
 			./...
 	@echo "✅ Hermetic test suite passed (profile: coverage/go-unit.out)"
 
+.PHONY: contexts
+contexts: $(ENT_SENTINEL) ## Accept a change to what models are sent or what turns do: rewrite the snapshots (docs/context-snapshots.md)
+	@go test ./internal/agent -run '^Test(Context|Turn)Snapshots$$' -count=1 -update-contexts
+
+.PHONY: contexts-summary
+contexts-summary: ## Say in Markdown how the context snapshots differ from a commit's (BASE=origin/main)
+	@python3 scripts/context-summary.py $(or $(BASE),origin/main)
+
 .PHONY: coverage-summary
 coverage-summary: ## Print a Go coverage profile's total (PROFILE=coverage/go-unit.out)
 	@test -n "$(PROFILE)" || { echo "❌ set PROFILE=<path to a Go coverage profile>"; exit 1; }
@@ -472,6 +480,13 @@ check-no-local-models: $(ENT_SENTINEL) ## Audit that no embedded/downloaded loca
 check-compose-defaults: ## Fail if docker-compose.yml or its Go config re-ships an insecure default
 	@./scripts/check-compose-defaults.sh
 
+# Pinned so a new release cannot change what the scheduled check reports.
+GOVULNCHECK_VERSION ?= v1.1.4
+
+.PHONY: vuln-check
+vuln-check: $(ENT_SENTINEL) ## Report known vulnerabilities in the Go code this build can reach (downloads govulncheck)
+	@go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 .PHONY: check-public-hygiene
 check-public-hygiene: ## Fail if secrets, AI attribution, or absolute home paths appear in tracked files
 	@./scripts/check-public-hygiene.sh
@@ -491,6 +506,18 @@ check-skill-symlinks: ## Verify .claude/skills/ symlinks match .agents/skills/ a
 .PHONY: mock-e2e
 mock-e2e: ## Hermetic backend end-to-end test (isolated DB, mock LLM)
 	@./scripts/mock-e2e.sh
+
+.PHONY: test-postgres
+test-postgres: $(ENT_SENTINEL) ## Run the Go tests that need a real Postgres (isolated DB, or TEST_POSTGRES_DSN)
+	@./scripts/test-postgres.sh
+
+.PHONY: upgrade-e2e
+upgrade-e2e: $(ENT_SENTINEL) ## Start this build on a database an earlier build filled (UPGRADE_BASE=<commit>)
+	@./scripts/upgrade-e2e.sh
+
+.PHONY: compose-smoke
+compose-smoke: ## Build the Docker images, start the whole stack and register on it (own project and ports)
+	@./scripts/compose-smoke.sh
 
 MCPJAM_CLI_VERSION ?= 7.0.0
 

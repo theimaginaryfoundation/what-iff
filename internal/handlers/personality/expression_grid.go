@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -54,7 +53,6 @@ func (h *Handler) GenerateDefaultExpressionGrid(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	handlerutils.RefreshResponseWriteDeadline(w, 5*time.Second)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, models.PersonalityMediaJobResponse{
 		JobID:   job.ID.String(),
 		JobType: agent.JobTypeExpressionGrid,

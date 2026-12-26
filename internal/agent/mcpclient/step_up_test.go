@@ -92,7 +92,7 @@ func TestDiscovery_InsufficientScopeReportsTheScopes(t *testing.T) {
 	c := New(loopbackHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "repo", ServerURL: srv.URL, AuthMode: models.MCPServerAuthModeHeader}
 
-	res, _ := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), []*models.MCPServer{server}, make(SessionState))
+	res, _ := c.DiscoverToolsWithSessionState(context.Background(), []*models.MCPServer{server}, make(SessionState))
 	assert.Equal(t, []string{"repo:read", "repo:write"}, res.NeedScopes[server.ID])
 	assert.NotEmpty(t, res.Errors[server.ID])
 }

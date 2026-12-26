@@ -137,6 +137,19 @@ func TestStreamToS3AbortsOnFailure(t *testing.T) {
 		require.Empty(t, api.calls, "nothing reaches the store")
 	})
 
+	// A source cut off mid-read reports the same errors a short last part does.
+	for _, cut := range []error{io.ErrUnexpectedEOF, fmt.Errorf("read source: %w", io.ErrUnexpectedEOF), fmt.Errorf("read source: %w", io.EOF)} {
+		for _, size := range []int{3, partSize, 2*partSize + 3} {
+			t.Run(fmt.Sprintf("source cut off after %d bytes: %v", size, cut), func(t *testing.T) {
+				api := newFakeS3Stream()
+				r := io.MultiReader(bytes.NewReader(make([]byte, size)), &errReader{err: cut})
+				require.ErrorIs(t, streamToS3(context.Background(), api, "bucket", "k", r, "", partSize), cut)
+				require.NotContains(t, api.objects, "k")
+				require.Equal(t, size >= partSize, api.aborted)
+			})
+		}
+	}
+
 	t.Run("part rejected after the context ends", func(t *testing.T) {
 		api := newFakeS3Stream()
 		api.partErrAt = 2

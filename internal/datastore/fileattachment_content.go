@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
-	"github.com/theimaginaryfoundation/what-iff/ent/filechunk"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -47,20 +46,21 @@ type SwapFileObjectOptions struct {
 
 // SwapFileObject points the user's file id at newKey, a newly uploaded version, provided it still
 // points at oldKey (and, with ExpectVersion, is still at that version). It bumps content_version,
-// stores the new size and hash and records the change time. It reports whether the swap happened:
-// false means the row changed under the caller (or is gone, or opts exclude it), and the caller
-// should drop newKey and re-read.
-func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts SwapFileObjectOptions) (bool, error) {
+// stores the new size and hash and records the change time. It returns every row it moved, for what
+// is stored per row (thumbnails, search chunks); they are read in the same transaction, so a swap
+// that commits always names them. None means the row changed under the caller (or is gone, or opts
+// exclude it), and the caller should drop newKey and re-read.
+func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts SwapFileObjectOptions) ([]*models.FileAttachment, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return false, err
+		return nil, err
 	}
-	rollback := func(err error) (bool, error) {
+	rollback := func(err error) ([]*models.FileAttachment, error) {
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
-		return false, err
+		return nil, err
 	}
 	now := time.Now()
 	primary := tx.FileAttachment.Update().
@@ -96,10 +96,23 @@ func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, ol
 			return rollback(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return false, err
+	// newKey was unused until now, so the rows on it are the ones just moved.
+	rows, err := tx.FileAttachment.Query().
+		Where(entfileattachment.HasOwnerWith(user.ID(userID)), entfileattachment.S3Key(newKey)).
+		WithOwner().
+		All(ctx)
+	if err != nil {
+		d.logger.Error("failed to read the rows of a swapped file", zap.Error(err))
+		return rollback(err)
 	}
-	return true, nil
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	moved := make([]*models.FileAttachment, 0, len(rows))
+	for _, row := range rows {
+		moved = append(moved, toFileAttachmentModel(row))
+	}
+	return moved, nil
 }
 
 func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts SwapFileObjectOptions) *ent.FileAttachmentUpdate {
@@ -111,34 +124,6 @@ func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts S
 		u.SetContentSha256(opts.SHA256)
 	}
 	return u
-}
-
-// ClearFileChunks removes the file's search chunks and resets its chunk status, so the chunking
-// pipeline (whose CreateFileChunks is otherwise idempotent) indexes the new content after a save.
-func (d *Datastore) ClearFileChunks(ctx context.Context, fileAttachmentID uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-	if _, err := tx.FileChunk.Delete().
-		Where(filechunk.HasFileAttachmentWith(entfileattachment.ID(fileAttachmentID))).
-		Exec(ctx); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-	if _, err := tx.FileAttachment.Update().
-		Where(entfileattachment.ID(fileAttachmentID)).
-		ClearChunkStatus().
-		Save(ctx); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-	return tx.Commit()
 }
 
 // UpdateFileAttachmentName renames one of the user's gallery files. The name is normalized

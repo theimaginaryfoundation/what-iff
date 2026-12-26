@@ -1,0 +1,70 @@
+A picture the model made with generate_image earlier.
+Claude (claude-sonnet-4-5)
+
+======== request 1: turn 1 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the usual ones
+system:
+  - text: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    type: text
+messages:
+  - content:
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] Draw me a wren.
+        type: text
+    role: user
+  - content:
+      - text: There you go.
+        type: text
+    role: assistant
+  - content:
+      - text: Images from the assistant message above:
+        type: text
+      - source:
+          data: {{bytes of users/<user>/images/thumbs/<wren.png>.jpg}}
+          media_type: image/jpeg
+          type: base64
+        type: image
+    role: user
+  - content:
+      - text: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): generate_image → ok "wren.png" (d12b8908)
+        cache_control:
+          ttl: 5m
+          type: ephemeral
+        type: text
+    role: user
+  - content:
+      - text: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
+        type: text
+    role: user
+  - content:
+      - text: |
+          [Earlier tool result — generate_image (1 turn ago)]
+          {"success":true,"attachment_id":"{{id of the wren.png}}","name":"wren.png"}
+        type: text
+    role: user
+  - content:
+      - text: |
+          {{tool lifecycle note}}
+
+          {{skills and modes note}}
+
+          {{loadable tools note}}
+        type: text
+    role: user
+  - content:
+      - text: [sys:Mon 2026-03-02 09:02:00 +00:00] Smaller, please.
+        type: text
+    role: user

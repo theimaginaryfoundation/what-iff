@@ -9,27 +9,17 @@ import (
 	anthropic "github.com/anthropics/anthropic-sdk-go"
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
-// getSubagentMCPTools returns MCP tool params for ritual-only contexts (e.g. run_subagent).
-// It loads ritual MCP servers only — no chat-level MCP servers are included.
-func (a *Agent) getSubagentMCPTools(ctx context.Context, userID uuid.UUID, ritualIDs []uuid.UUID, _ string) []responses.ToolUnionParam {
-	specs, _ := a.getSubagentMCPFunctionToolSpecs(ctx, userID, ritualIDs)
-	if len(specs) == 0 {
-		return nil
-	}
-	return agenttools.OpenAIFunctionTools(specs)
-}
-
 // getSubagentMCPFunctionToolSpecs returns the MCP tools of the given skills' connectors for a
-// sub-agent, and those connectors. The parent turn's allowlist (withSubagentToolAllowlist) filters
+// sub-agent, and those connectors (the chat's own connectors are not included). The parent turn's allowlist (withSubagentToolAllowlist) filters
 // the tools; one that names no MCP tool leaves the connectors uncontacted.
 func (a *Agent) getSubagentMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, ritualIDs []uuid.UUID) ([]agenttools.FunctionToolSpec, []*models.MCPServer) {
 	allowed := subagentToolAllowlist(ctx)
@@ -183,7 +173,7 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 	if a.mcpClient == nil || len(servers) == 0 {
 		return nil, nil, mcpclient.DiscoveryResult{}
 	}
-	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, userID, servers, sessions)
+	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, servers, sessions)
 	if discoverErr != nil {
 		a.logger.Warn("mcp tool discovery encountered only connector failures",
 			zap.String("user_id", userID.String()),
@@ -192,7 +182,6 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 	}
 	now := time.Now().UTC()
 	specs := make([]agenttools.FunctionToolSpec, 0, len(out.Tools))
-	healthy := map[uuid.UUID]bool{}
 	countByConnector := map[uuid.UUID]int{}
 	byID := make(map[uuid.UUID]*models.MCPServer, len(servers))
 	for _, s := range servers {
@@ -206,7 +195,6 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 		// The connector's status counts every tool; a turn nobody watches is offered only what
 		// the connector's unattended_writes setting allows (ADR 0x061 §2). A call to one left
 		// out is refused by the client as well.
-		healthy[t.ConnectorID] = true
 		countByConnector[t.ConnectorID]++
 		if s := byID[t.ConnectorID]; unattended && s != nil && !t.AllowedUnattended(s.UnattendedWrites) {
 			withheld[t.FullName] = mcpclient.UnattendedRefusal(s, t.Name).Error()
@@ -231,14 +219,13 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 		if a.ds == nil {
 			continue
 		}
-		if healthy[s.ID] {
-			status, reason := models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID])
-			if s.Status == models.MCPServerStatusNeedsMoreAccess {
-				// Listing works, but a tool asked for more access: that stands until a sign-in.
-				status, reason = s.Status, s.StatusReason
+		record := func(status, reason string, toolCount int, healthyAt *time.Time) {
+			// A failure's reason can quote the server, so it may hold bytes the database refuses.
+			reason = utils.StorableText(reason)
+			if err := a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, status, reason, toolCount, &now, healthyAt); err != nil {
+				a.logger.Warn("failed to record a connector's health",
+					zap.String("mcp_server_id", s.ID.String()), zap.String("status", status), zap.Error(err))
 			}
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, status, reason, countByConnector[s.ID], &now, &now)
-			continue
 		}
 		if scopes, ok := out.NeedScopes[s.ID]; ok {
 			// The server wants more access even to list its tools (step-up): not a broken
@@ -247,14 +234,20 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 			if up.marked {
 				continue
 			}
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusInvalid, up.reason, 0, &now, nil)
+			record(models.MCPServerStatusInvalid, up.reason, 0, nil)
 			continue
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, discoveryFailureStatus(s, errMsg), errMsg, 0, &now, nil)
+			record(discoveryFailureStatus(s, errMsg), errMsg, 0, nil)
 			continue
 		}
-		_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, s.Status, s.StatusReason, 0, &now, s.LastHealthyAt)
+		// The connector answered, which is healthy even when it lists no tools.
+		status, reason := models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID])
+		if s.Status == models.MCPServerStatusNeedsMoreAccess {
+			// Listing works, but a tool asked for more access: that stands until a sign-in.
+			status, reason = s.Status, s.StatusReason
+		}
+		record(status, reason, countByConnector[s.ID], &now)
 	}
 
 	return specs, withheld, out
@@ -346,6 +339,16 @@ func discoveryFailureStatus(server *models.MCPServer, errMsg string) string {
 	if !statusEligibleForDiscovery(current) {
 		return current
 	}
+	if server.AuthMode == models.MCPServerAuthModeOAuth && server.OAuthHasAccessToken && server.OAuthAccessToken == "" {
+		// The saved token can't be read, for example because the app runs with the wrong encryption
+		// secret. The connector works again with the right one, so its status stays.
+		return current
+	}
+	if server.AuthMode == models.MCPServerAuthModeOAuth && server.OAuthHasRefreshToken && newAccessTokenMayHelp(server, errMsg) {
+		// The refresh sweep picks up refresh errors but not invalid connectors, and marks this one
+		// invalid itself when the provider refuses.
+		return models.MCPServerStatusRefreshError
+	}
 	if isPermanentDiscoveryError(errMsg) {
 		return models.MCPServerStatusInvalid
 	}
@@ -359,6 +362,21 @@ func statusEligibleForDiscovery(status string) bool {
 	default:
 		return false
 	}
+}
+
+// newAccessTokenMayHelp reports whether discovery failed because the access token ran out or was
+// refused, and a new one has not been tried since. A server can refuse every token of a sign-in (a
+// closed account) while the sign-in server goes on handing out new ones, so a connector whose last
+// check failed, and whose refreshed token is then refused as well, needs the person.
+func newAccessTokenMayHelp(server *models.MCPServer, errMsg string) bool {
+	msg := strings.ToLower(errMsg)
+	if strings.Contains(msg, "oauth access token is expired") {
+		return true
+	}
+	// A failed check leaves LastHealthyAt empty.
+	refreshedSinceFailedCheck := server.LastHealthyAt == nil && server.LastCheckedAt != nil &&
+		server.OAuthLastRefreshAt != nil && server.OAuthLastRefreshAt.After(*server.LastCheckedAt)
+	return strings.Contains(msg, "returned status 401") && !refreshedSinceFailedCheck
 }
 
 func isPermanentDiscoveryError(errMsg string) bool {
