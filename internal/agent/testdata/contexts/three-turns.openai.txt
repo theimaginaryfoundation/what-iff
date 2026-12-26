@@ -1,0 +1,87 @@
+Three turns in a row. Each adds to the history and repeats the rest.
+OpenAI Responses (gpt-5.1)
+
+======== request 1: turn 1 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the usual ones
+instructions: |
+
+  {{base system prompt}}
+
+
+  ---
+
+  **Your personality prompt:**
+
+  You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+  {{about these instructions}}
+input:
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Morning! What should I look for today?
+    role: user
+
+======== request 2: turn 2 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the same as request 1
+instructions: the same as request 1
+input:
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Morning! What should I look for today?
+    role: user
+  - content: Noted.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] It's raining.
+    role: user
+
+======== request 3: turn 3 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the same as request 2
+instructions: the same as request 2
+input: the first 2 the same as request 2, then
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] It's raining.
+    role: user
+  - content: Noted.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:04:00 +00:00] And now it isn't.
+    role: user

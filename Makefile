@@ -430,6 +430,14 @@ test-ci: $(ENT_SENTINEL) ## Run the hermetic CI suite (mock mode, dummy keys, ra
 			./...
 	@echo "✅ Hermetic test suite passed (profile: coverage/go-unit.out)"
 
+.PHONY: contexts
+contexts: $(ENT_SENTINEL) ## Accept a change to what models are sent or what turns do: rewrite the snapshots (docs/context-snapshots.md)
+	@go test ./internal/agent -run '^Test(Context|Turn)Snapshots$$' -count=1 -update-contexts
+
+.PHONY: contexts-summary
+contexts-summary: ## Say in Markdown how the context snapshots differ from a commit's (BASE=origin/main)
+	@python3 scripts/context-summary.py $(or $(BASE),origin/main)
+
 .PHONY: coverage-summary
 coverage-summary: ## Print a Go coverage profile's total (PROFILE=coverage/go-unit.out)
 	@test -n "$(PROFILE)" || { echo "❌ set PROFILE=<path to a Go coverage profile>"; exit 1; }
