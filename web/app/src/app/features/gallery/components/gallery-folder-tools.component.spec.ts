@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -277,7 +278,7 @@ describe('GalleryFolderToolsComponent', () => {
     });
 
     it('keeps the dialog open when the move fails', async () => {
-      api.moveImages.mockReturnValue(throwError(() => ({ error: { error: 'nope' } })));
+      api.moveImages.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'nope' } })));
       view.setSelectionMode(true);
       view.selectAllShown();
       component.openMoveImages();
@@ -395,7 +396,7 @@ describe('GalleryFolderToolsComponent', () => {
     });
 
     it('keeps the dialog open when the move fails', async () => {
-      api.moveImages.mockReturnValue(throwError(() => ({ error: { error: 'nope' } })));
+      api.moveImages.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'nope' } })));
       view.requestMove(['b']);
 
       await component.submitMoveImages('x');
@@ -418,7 +419,7 @@ describe('GalleryFolderToolsComponent', () => {
     });
 
     it('keeps the dialog open and shows the reason when it is refused', async () => {
-      api.moveFolder.mockReturnValue(throwError(() => ({ error: { error: 'nope' } })));
+      api.moveFolder.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'nope' } })));
       view.startEditingFolder('charts');
 
       await component.submitMoveFolder('other');

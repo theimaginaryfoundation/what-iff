@@ -239,7 +239,7 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 		}
 		chatCtx.setMCPServerCache(servers, loadedByServer)
 	}
-	if !mcpToolIsLoaded(chatCtx, use.Name) {
+	if !chatCtx.subagent && !mcpToolIsLoaded(chatCtx, use.Name) {
 		if mcpToolLoadedOutOfScope(chatCtx, servers, use.Name) {
 			return "", nil, fmt.Errorf("mcp tool %q belongs to a connector that is not in scope right now (it comes from a skill that is not active); it can't be called until that skill is active again", use.Name)
 		}

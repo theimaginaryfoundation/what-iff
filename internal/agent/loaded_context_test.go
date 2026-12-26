@@ -112,6 +112,21 @@ func TestMergeLoadedContextDedupesAndExcerpts(t *testing.T) {
 	require.Equal(t, "file:f2", got[3].Ref)
 }
 
+// An item seen as a snippet and then in full is one text, not the same opening twice.
+func TestMergeLoadedContextDoesNotRepeatASharedStart(t *testing.T) {
+	page := strings.Repeat("Alex is moving to Lisbon. ", 5) + "The lease starts in March."
+	merge := func(first, second string) string {
+		got := mergeLoadedContext(
+			[]models.CompactionLoadedContext{{Type: "entity", Ref: "entity:alex", Content: first}},
+			[]models.CompactionLoadedContext{{Type: "entity", Ref: "entity:alex", Content: second}},
+		)
+		require.Len(t, got, 1)
+		return got[0].Content
+	}
+	require.Equal(t, page, merge(excerptRunes(page, 60), page), "the full text replaces its snippet")
+	require.Equal(t, page, merge(page, excerptRunes(page, 60)), "a snippet of what is there adds nothing")
+}
+
 func TestMergeLoadedContextCapsItems(t *testing.T) {
 	var in []models.CompactionLoadedContext
 	for i := 0; i < models.CompactionContextMaxItems+25; i++ {
@@ -173,7 +188,7 @@ func TestBuildHistoryContextKeepsToolReadsForAudit(t *testing.T) {
 	}
 	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
 
-	modelCtx, _, _, err := b.buildHistoryContext(t.Context(), chat.UserID, chat, resolveContextBudget(chat), nil, false, true, "", "")
+	modelCtx, _, _, _, err := b.buildHistoryContext(t.Context(), chat.UserID, chat, resolveContextBudget(chat), nil, false, true, "", "")
 	require.NoError(t, err)
 	require.Equal(t, []models.CompactionLoadedContext{
 		{Type: "entity", Ref: "entity:alex", Name: "Alex", Via: "entity_get", Content: "Runs the book club."},

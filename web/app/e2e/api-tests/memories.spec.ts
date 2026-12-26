@@ -315,26 +315,21 @@ test.describe('memories', () => {
       await deleteMemoriesBatch(apiClient, ids, true);
     });
 
-    test('an all_or_none patch fails on a later missing id but keeps the earlier successful update', async ({ apiClient }) => {
+    test('an all_or_none patch changes nothing when one id is missing', async ({ apiClient }) => {
       const batch = await createMemoriesBatch(apiClient, [
         { content: 'e2e-api batch-missing all-or-none a', level: 'global', type: 'Context', starred: false },
         { content: 'e2e-api batch-missing all-or-none b', level: 'global', type: 'Context', starred: false },
       ]);
       const [first, second] = batch.results.map(m => m.id!);
 
-      // MemoryBatchPatchRequest's contract: all_or_none only stops *further*
-      // processing on the first failure. It is not one encompassing
-      // transaction, so an id already patched earlier in the list stays
-      // patched even though the overall call still fails.
+      // all_or_none runs in one transaction: one missing id undoes the patch
+      // of the others.
       await expect(
         patchMemoriesBatch(apiClient, [first!, uniqueId(), second!], { status: 'inactive' }, true),
       ).rejects.toMatchObject({ status: 404 } satisfies Partial<ApiError>);
 
-      const inactive = await listMemories(apiClient, { status: 'inactive' });
-      expect(inactive.some(m => m.id === first)).toBe(true);
-
       const active = await listMemories(apiClient, { status: 'active' });
-      expect(active.some(m => m.id === second)).toBe(true);
+      expect(active.filter(m => m.id === first || m.id === second)).toHaveLength(2);
 
       await deleteMemoriesBatch(apiClient, [first!, second!], true);
     });

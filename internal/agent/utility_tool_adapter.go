@@ -46,7 +46,7 @@ func (a *Agent) utilityToolAdapter(ctx context.Context, t utilityTarget, req pro
 		} else {
 			replayThinking = provider.ApplyClaudeReasoning(&params, lite.reasoningEffort)
 		}
-		adapter := provider.NewClaudeAdapter(prov, params, claudeFunctionTools(specs), false, nil, nil)
+		adapter := provider.NewClaudeAdapter(prov, params, claudeFunctionTools(specs), false, nil)
 		adapter.SetReplayThinking(replayThinking)
 		return adapter, nil
 	case t.connection != nil, models.UsesOpenAIChatCompletionsAPI(t.provider, t.name):

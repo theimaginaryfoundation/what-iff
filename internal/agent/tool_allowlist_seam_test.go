@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -177,17 +177,15 @@ func TestToolAllowlist_MCPToolsByName(t *testing.T) {
 	assert.True(t, policy.disabledTools["mcp__jira__delete_issue"], "a left-out MCP tool is disabled for the adapters too")
 }
 
-// countingMCPServer is newTestMCPRPCServer with a count of the requests it receives.
-func countingMCPServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+// countingMCPServer is newTestMCPServer with a count of the messages it receives.
+func countingMCPServer(t *testing.T) (*mcptest.Server, *atomic.Int32) {
 	t.Helper()
-	inner := newTestMCPRPCServer()
-	t.Cleanup(inner.Close)
 	hits := &atomic.Int32{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newTestMCPServer(t)
+	srv.Intercept(func(http.ResponseWriter, *http.Request, mcptest.Message) bool {
 		hits.Add(1)
-		inner.Config.Handler.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
+		return false
+	})
 	return srv, hits
 }
 
@@ -241,7 +239,6 @@ func TestToolAllowlist_SubagentMCPTools(t *testing.T) {
 	listed := withSubagentToolAllowlist(ctx, map[string]bool{agenttools.RunSubagentToolSpec.Name: true, keep: true})
 	got, _ := agent.getSubagentMCPFunctionToolSpecs(listed, chatCtx.userID, skills)
 	assert.Equal(t, []string{keep}, mcpToolNames(got))
-	assert.Len(t, agent.getSubagentMCPTools(listed, chatCtx.userID, skills, ""), 1, "the Responses sub-agent path filters too")
 
 	before := hits.Load()
 	none := withSubagentToolAllowlist(ctx, map[string]bool{agenttools.RunSubagentToolSpec.Name: true})

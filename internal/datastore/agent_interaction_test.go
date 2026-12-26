@@ -2,11 +2,14 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -129,4 +132,46 @@ func TestClaimSteerMessages(t *testing.T) {
 	again, err := ds.ClaimSteerMessages(ctx, userID, chat.ID, running.ID, running.CreatedAt)
 	require.NoError(t, err)
 	require.Empty(t, again, "each follow-up is claimed once")
+}
+
+// A failure after the claim leaves every follow-up queued: the running turn did not get them, so
+// each must still run as a turn of its own.
+func TestClaimSteerMessages_AFailedReadLeavesThemQueued(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createGeneratedTestSchema)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMoodTestUser(t, ds)
+	chat, err := ds.dbClient.Chat.Create().SetName("c").SetOwnerID(userID).Save(ctx)
+	require.NoError(t, err)
+	newJob := func(text string, steer bool, status models.JobStatus) *models.Job {
+		m, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: text, Origin: models.MessageOriginUser})
+		require.NoError(t, err)
+		j, err := ds.CreateJob(ctx, userID, models.Job{JobType: "chat_message", Reference: m.ID.String(), Status: status, Steer: steer})
+		require.NoError(t, err)
+		time.Sleep(5 * time.Millisecond) // distinct created_at for ordering
+		return j
+	}
+	running := newJob("do the research", false, models.JobStatusProcessing)
+	followUp := newJob("also check 2025", true, models.JobStatusPending)
+
+	// The messages' text is read after the claim, with their document comments; make that fail.
+	failRead := true
+	ds.dbClient.ChatMessageContextItem.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			if failRead {
+				return nil, errors.New("read failed")
+			}
+			return next.Query(ctx, q)
+		})
+	}))
+	_, err = ds.ClaimSteerMessages(ctx, userID, chat.ID, running.ID, running.CreatedAt)
+	require.ErrorContains(t, err, "read failed")
+	st, err := ds.JobStatus(ctx, userID, followUp.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.JobStatusPending, st)
+
+	failRead = false
+	claimed, err := ds.ClaimSteerMessages(ctx, userID, chat.ID, running.ID, running.CreatedAt)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1, "it can still be taken in later")
 }

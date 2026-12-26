@@ -38,7 +38,7 @@ type turnRetrievalStore interface {
 	GetVisibleAgentEntitiesByKeys(ctx context.Context, userID, activePersonalityID uuid.UUID, keys []string) ([]*models.AgentEntity, error)
 	GetRelatedPersonalitySummaries(ctx context.Context, userID, personalityID, excludeChatID uuid.UUID, queryEmbedding []float32, limit int) ([]*models.Memory, error)
 	ListPersonalityAgentFiles(ctx context.Context, userID, personalityID, chatID uuid.UUID, limit int) ([]*models.FileAttachment, error)
-	GetRelatedMemories(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error)
+	GetRelatedMemories(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool, filter models.RelatedMemoryFilter) ([]*models.Memory, error)
 	ListChatRetrievedRefs(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, messageLimit int, exclude uuid.UUID) ([]string, error)
 }
 
@@ -199,7 +199,7 @@ func (a *Agent) loadExtendedRecall(ctx context.Context, progress *memoryLoadProg
 	files := a.startFilePointerRetrieval(ctx, userID, chat, plan, chatMessage.Message, budget)
 
 	if store := a.retrievalStore(); len(embedding) > 0 && !r.failed && store != nil {
-		dbMemories, err := store.GetRelatedMemories(ctx, userID, chat.ID, embedding, chat.PersonalityID, chat.IsSandboxed())
+		dbMemories, err := store.GetRelatedMemories(ctx, userID, chat.ID, embedding, chat.PersonalityID, chat.IsSandboxed(), models.RelatedMemoryFilter{})
 		if err != nil {
 			a.logger.Info("related memories failed; proceeding without memories", zap.String("chat_id", chat.ID.String()), zap.Error(err))
 			r.failed = true

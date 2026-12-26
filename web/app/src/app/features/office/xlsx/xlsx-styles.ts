@@ -5,7 +5,7 @@ import { ExcelThemeColors, parseThemeColors, resolveExcelColor } from './xlsx-th
 /**
  * Cell style mapping between ExcelJS (the OOXML view of a cell) and Univer's IStyleData, both
  * ways. Numbers for enums are Univer's own values (HorizontalAlign, VerticalAlign, WrapStrategy,
- * BorderStyleTypes, TextDecoration, BooleanNumber), written literally so this module has no
+ * BorderStyleTypes, TextDecoration, BaselineOffset, BooleanNumber), written literally so this module has no
  * runtime dependency on Univer.
  */
 
@@ -46,6 +46,7 @@ export interface UniverStyle {
   ht?: number | null;
   vt?: number | null;
   tb?: number | null;
+  /** Degrees clockwise; Excel counts them the other way. */
   tr?: { a: number; v?: 0 | 1 } | null;
   pd?: { l?: number } | null;
 }
@@ -55,7 +56,7 @@ export const VALIGN = { top: 1, middle: 2, bottom: 3 } as const;
 export const WRAP = { overflow: 1, clip: 2, wrap: 3 } as const;
 export const UNDERLINE_DOUBLE = 10;
 export const UNDERLINE_SINGLE = 12;
-export const BASELINE = { normal: 0, subscript: 1, superscript: 2 } as const;
+export const BASELINE = { normal: 1, subscript: 2, superscript: 3 } as const;
 
 const BORDER_TO_UNIVER: Record<string, number> = {
   thin: 1,
@@ -122,7 +123,7 @@ export function styleFromExcel(style: Partial<ExcelJS.Style> | undefined, theme:
     if (al.horizontal && al.horizontal in HALIGN) out.ht = HALIGN[al.horizontal as keyof typeof HALIGN];
     if (al.vertical && al.vertical in VALIGN) out.vt = VALIGN[al.vertical as keyof typeof VALIGN];
     if (al.wrapText) out.tb = WRAP.wrap;
-    if (typeof al.textRotation === 'number' && al.textRotation !== 0) out.tr = { a: al.textRotation };
+    if (typeof al.textRotation === 'number' && al.textRotation !== 0) out.tr = { a: -al.textRotation };
     if (al.textRotation === 'vertical') out.tr = { a: 0, v: 1 };
     if (al.indent) out.pd = { l: al.indent * 8 };
   }
@@ -169,7 +170,7 @@ export function styleToExcel(style: UniverStyle | null | undefined): Partial<Exc
   if (v) alignment.vertical = v as ExcelJS.Alignment['vertical'];
   if (style.tb === WRAP.wrap) alignment.wrapText = true;
   if (style.tr?.v) alignment.textRotation = 'vertical';
-  else if (style.tr?.a) alignment.textRotation = style.tr.a;
+  else if (style.tr?.a) alignment.textRotation = -style.tr.a;
   if (style.pd?.l) alignment.indent = Math.round(style.pd.l / 8);
   if (Object.keys(alignment).length) out.alignment = alignment;
   if (style.bd) {

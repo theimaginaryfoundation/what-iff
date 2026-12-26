@@ -604,7 +604,7 @@ var contextCases = []snapCase{
 			w.chatter()
 			w.startsOver[2] = "nobody is there to answer a job, so it is not offered the tools that ask"
 			w.turn("a job", []modeltest.Step{modeltest.Says("Dawn: a blackbird.")}, func(ctx context.Context) (*models.ChatMessageResponse, error) {
-				return w.agent.HandleAgentJobPromptAsync(ctx, w.chatID, "Say which bird sings first today.", nil, nil)
+				return w.agent.HandleAgentJobPromptAsync(ctx, w.chatID, "Say which bird sings first today.", nil, nil, nil)
 			})
 			w.says("Not a robin?")
 		},

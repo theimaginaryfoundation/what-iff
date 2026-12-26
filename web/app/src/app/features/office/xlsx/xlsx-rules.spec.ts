@@ -38,10 +38,11 @@ async function fixture(
   if (opts.ext) sheet = sheet.replace('</worksheet>', `<extLst>${opts.ext}</extLst></worksheet>`);
   zip.file(path, sheet);
   if (opts.dxfs) {
+    const dxfs = `<dxfs count="${(opts.dxfs.match(/<dxf>/g) ?? []).length}">${opts.dxfs}</dxfs>`;
     const styles = await zip.file('xl/styles.xml')!.async('string');
     zip.file(
       'xl/styles.xml',
-      styles.replace(/<dxfs[^>]*\/>/, `<dxfs count="${(opts.dxfs.match(/<dxf>/g) ?? []).length}">${opts.dxfs}</dxfs>`),
+      styles.replace(/<dxfs[^>]*\/>/, () => dxfs),
     );
   }
   await opts.touch?.(zip);
@@ -102,6 +103,29 @@ describe('conditional formatting', () => {
       expect(xml).toContain(piece);
     }
     expect(cfOf(second.workbook)[0].rule).toEqual(rules[0].rule);
+  });
+
+  it('keeps the styles readable when a rule has a currency format', async () => {
+    const format = '&quot;$&quot;#,##0';
+    const { first, saved, second } = await roundTrip(
+      await fixture({
+        rules:
+          '<conditionalFormatting sqref="A1:A9"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>5</formula></cfRule></conditionalFormatting>',
+        dxfs: `<dxf><numFmt numFmtId="170" formatCode="${format}"/></dxf>`,
+      }),
+    );
+    const styles = await (await JSZip.loadAsync(saved.bytes)).file('xl/styles.xml')!.async('string');
+    expect(new DOMParser().parseFromString(styles, 'application/xml').querySelector('parsererror')).toBeNull();
+    expect(styles).toContain(`formatCode="${format}"`);
+    expect(cfOf(second.workbook)).toEqual(cfOf(first.workbook));
+  });
+
+  it('writes a note author whose name looks like a replacement pattern as it is', () => {
+    const thread = { id: GUID_A, ref: 'A1' } as UniverComment;
+    const ids = { guid: (id: string) => id } as never;
+    const legacy =
+      '<comments><authors><author>A $& B</author></authors><commentList><comment ref="A1" authorId="0"><text/></comment></commentList></comments>';
+    expect(linkLegacyComments(legacy, [thread], ids)).toContain('<author>A $& B</author><author>tc=');
   });
 
   it('orders regular and x14 rules together by priority, and writes priorities from that order', async () => {

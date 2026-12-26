@@ -75,10 +75,13 @@ describe('ContextPanelService', () => {
   it('queues and consumes a composer attachment, counts file refreshes and picker requests', () => {
     const file = { id: 'f-1', user_id: 'u', name: 'a.txt', file_type: 'text/plain', created_at: '' };
     const second = { ...file, id: 'f-2', name: 'b.txt' };
-    service.requestComposerAttachment(file);
-    service.requestComposerAttachment(second);
+    service.requestComposerAttachment(file, 'chat-1');
+    service.requestComposerAttachment(second, 'chat-2');
     expect(service.composerAttachments()).toEqual([file, second]);
-    expect(service.consumeComposerAttachments()).toEqual([file, second]);
+    expect(service.consumeComposerAttachments()).toEqual([
+      { chatId: 'chat-1', attachment: file },
+      { chatId: 'chat-2', attachment: second },
+    ]);
     expect(service.consumeComposerAttachments()).toEqual([]);
 
     expect(service.filesVersion()).toBe(0);

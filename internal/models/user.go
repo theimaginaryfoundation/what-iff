@@ -65,12 +65,13 @@ type UpdatePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
-// UpdateUserRequest represents the data needed to update user profile
+// UpdateUserRequest represents the data needed to update user profile. A name left out (nil) is
+// kept, and an empty one is cleared. An empty email or timezone is kept, since neither may be blank.
 type UpdateUserRequest struct {
-	Email     string `json:"email,omitempty"`
-	FirstName string `json:"first_name,omitempty"`
-	LastName  string `json:"last_name,omitempty"`
-	Timezone  string `json:"timezone,omitempty"`
+	Email     string  `json:"email,omitempty"`
+	FirstName *string `json:"first_name,omitempty"`
+	LastName  *string `json:"last_name,omitempty"`
+	Timezone  string  `json:"timezone,omitempty"`
 }
 
 // RefreshTokenRequest represents a request to refresh an access token

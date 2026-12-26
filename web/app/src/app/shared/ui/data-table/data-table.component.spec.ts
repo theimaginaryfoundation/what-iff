@@ -12,6 +12,7 @@ import { DataTableComponent } from './data-table.component';
   template: `
     <ui-data-table
       [message]="message()"
+      [keepHeader]="keepHeader()"
       [messageTone]="tone()"
       [selectAllState]="state()"
       selectAllLabel="Select all rows"
@@ -35,6 +36,7 @@ import { DataTableComponent } from './data-table.component';
 })
 class HostComponent {
   readonly message = signal<string | null>(null);
+  readonly keepHeader = signal(false);
   readonly tone = signal<'muted' | 'error'>('muted');
   readonly state = signal<SelectionState>('none');
   readonly rows = signal(['one', 'two']);
@@ -55,6 +57,20 @@ describe('DataTableComponent', () => {
     expect(heads).toEqual(['', 'NAME', 'WHEN']);
     expect(el.querySelector('tbody')?.getAttribute('aria-label')).toBe('Rows');
     expect(el.querySelectorAll('tbody tr')).toHaveLength(2);
+  });
+
+  it('keeps the header above the message when asked, without a select-all for rows that are not shown', () => {
+    const { fixture, host, el } = setup();
+    host.message.set('Nothing here');
+    fixture.detectChanges();
+    expect(el.querySelector('table')?.hidden).toBe(true);
+
+    host.keepHeader.set(true);
+    fixture.detectChanges();
+    expect(el.querySelector('table')?.hidden).toBe(false);
+    expect(el.querySelector('tbody')?.hidden).toBe(true);
+    expect(el.querySelector('thead input[type=checkbox]')).toBeNull();
+    expect(el.querySelector('table')?.nextElementSibling?.textContent).toContain('Nothing here');
   });
 
   it('reflects none, some and all on the select-all checkbox and reports a toggle', () => {

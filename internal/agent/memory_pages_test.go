@@ -284,7 +284,8 @@ func TestApplyMemoryCompactionPlan_ReturnsOnlyNewMemories(t *testing.T) {
 		group(models.MemoryMergeRelationLink, "Rex", 4, 5),
 	}, candidates)
 
-	got := f.a.applyMemoryCompactionPlan(context.Background(), f.userID, f.chat.ID, f.chat.PersonalityID, plan, nil, false)
+	got, err := f.a.applyMemoryCompactionPlan(context.Background(), f.userID, f.chat.ID, f.chat.PersonalityID, plan, nil, false)
+	require.NoError(t, err)
 	require.Len(t, got, 3)
 	assert.Equal(t, "Alex is a baker", got[0].content)
 	assert.Equal(t, []string{"Alex", "Bakery"}, got[0].about, "a merged fact keeps every member's subjects")
@@ -304,7 +305,8 @@ func TestMergedFactsKeepAllTheirPages(t *testing.T) {
 		{Content: "The choir met", Scope: "User", Confidence: "high", IsNew: true, About: []string{"Dana", "Alex", "Rex"}},
 		{Content: "The choir had a meeting", Scope: "User", Confidence: "high", IsNew: true, About: []string{"Dana", "Oslo", "Kim"}},
 	})
-	facts := f.a.applyMemoryCompactionPlan(ctx, f.userID, f.chat.ID, f.chat.PersonalityID, plan, nil, false)
+	facts, err := f.a.applyMemoryCompactionPlan(ctx, f.userID, f.chat.ID, f.chat.PersonalityID, plan, nil, false)
+	require.NoError(t, err)
 	require.Len(t, facts, 1)
 
 	got := pageLines(f.a.fileFactsUnderPages(ctx, f.userID, f.chat.ID, f.chat.PersonalityID, false, facts))

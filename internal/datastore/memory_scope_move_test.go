@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -284,6 +285,31 @@ func TestMoveMemoryScope_NoOpIsNotAudited(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.MemoryLevelGlobal, again.Level)
 	require.Len(t, f.auditRows(t), 1)
+}
+
+// The filter of the similarity searches, checked on its own because sqlite cannot run their ranking.
+func TestRelatedMemoryFilter(t *testing.T) {
+	f := newScopeMoveFixture(t)
+	mem := f.threadMemory(t, f.threadA)
+	created := mem.CreatedAt
+	at := func(d time.Duration) *time.Time { v := created.Add(d); return &v }
+	for name, tc := range map[string]struct {
+		filter models.RelatedMemoryFilter
+		want   bool
+	}{
+		"empty":        {models.RelatedMemoryFilter{}, true},
+		"in range":     {models.RelatedMemoryFilter{MinDate: at(-time.Second), MaxDate: at(time.Second)}, true},
+		"too old":      {models.RelatedMemoryFilter{MinDate: at(time.Second)}, false},
+		"too new":      {models.RelatedMemoryFilter{MaxDate: at(-time.Second)}, false},
+		"this chat":    {models.RelatedMemoryFilter{OnlyChatID: f.threadA}, true},
+		"another chat": {models.RelatedMemoryFilter{OnlyChatID: f.otherA}, false},
+	} {
+		preds := append(relatedMemoryFilter(tc.filter), entmemory.ID(mem.ID))
+		got, err := f.ds.dbClient.Memory.Query().Where(preds...).Exist(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got, name)
+	}
+	require.Empty(t, relatedMemoryFilter(models.RelatedMemoryFilter{}))
 }
 
 // GetRelatedMemories ranks with pgvector SQL sqlite cannot run, so this checks the scope filter it

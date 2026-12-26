@@ -16,6 +16,9 @@ export const authGuard: CanActivateFn = async (route, state) => {
       const tokens = await externalAuth.fetchSession();
       isAuthenticated = !!tokens?.accessToken;
       if (isAuthenticated) {
+        // checkAuthState loads the profile only for a stored token, and sessionStorage starts
+        // empty in a new tab.
+        authService.syncExternalTokens(tokens, 'in the route guard');
         authService.checkAuthState();
       }
     } catch {

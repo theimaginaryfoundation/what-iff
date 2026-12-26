@@ -23,6 +23,15 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	// Whatever happens to this turn, a conversation heard in its place meanwhile gets its check
 	// once it ends.
 	defer s.placeDone(ctx, placeKey(newest.target.Binding.ID, newest.msg.ChannelID))
+	ctx, end, ok := s.Stopping.Begin(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	if s.turns.Closed() {
+		s.leave(ctx, batch) // taken off the queue just as the server stopped
+		return
+	}
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("discord_message_id", newest.msg.ID),
 		zap.Int("batch", len(batch)))
 	// Tags dropped before the prompt is fixed (below) are no longer queued: an edit or a
@@ -44,7 +53,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	// repointed to another thread meanwhile drops them: they were accepted for this one.
 	fresh, err := s.Store.GetDiscordBindingTarget(ctx, newest.target.Binding.ID)
 	if err != nil || fresh == nil || fresh.Binding.ChatID != newest.target.Binding.ChatID ||
-		!fresh.Binding.InboundEnabled || fresh.Binding.Status != models.DiscordBindingActive ||
+		!fresh.Binding.InboundEnabled || !fresh.Live() ||
 		!s.threadOpen(ctx, *fresh) {
 		log.Info("discord relay: binding or thread no longer open; dropping queued tags")
 		return
@@ -76,11 +85,6 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		return
 	}
 
-	type recorded struct {
-		msg    InboundMessage
-		reason TriggerReason
-		link   *models.DiscordMessageLink
-	}
 	var tags []recorded
 	for i, msg := range msgs {
 		if depths[i] < 0 {
@@ -127,9 +131,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			if addressed(tags[i].reason) != toPersona || s.edits.dropped(bot.ID, tags[i].msg.ID) {
 				continue // the other pass's, or deleted or untagged meanwhile: its files are not saved (seal drops it)
 			}
-			atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
+			atts, tried, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
 			files[i] = ingested{attachments: atts, notes: notes}
-			room -= len(atts)
+			room -= tried
 		}
 	}
 	// Then the tags as they now read and the chat's waiting notes, in one step (edits.go): from
@@ -178,12 +182,16 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	// Who is told when the turn fails: the newest person in the batch who addressed the bot.
 	// Never a bot, which would answer the notice, nor someone the bot only overheard while
 	// listening; when there is no such person, nobody is told.
-	var asker *InboundMessage
+	var asker *recorded
 	for i := len(tags) - 1; i >= 0; i-- {
-		if !tags[i].msg.AuthorIsBot && addressed(tags[i].reason) {
-			asker = &tags[i].msg
+		if tags[i].tellable() {
+			asker = &tags[i]
 			break
 		}
+	}
+	if s.turns.Closed() {
+		s.tellRestarted(ctx, askersOf(tags), &s.told) // no turn starts on a stopping server
+		return
 	}
 
 	// Nobody addressed the persona: it joined on its own, or whoever did deleted that message.
@@ -230,7 +238,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		s.edits.putBackNotes(b.ChatID, notes)
 		s.edits.unseal(bot.ID, b.ChatID, ids)
 		if asker != nil {
-			s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
+			s.channelNotice(ctx, b.ID, asker.msg, NoticeFailed)
 		}
 		return
 	}
@@ -250,8 +258,23 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	jobID, _ := uuid.Parse(resp.JobID)
-	s.waitForReply(ctx, bot, last, asker, jobID, done)
+	s.waitForReply(ctx, *fresh, last, jobID, done, func() {
+		if s.failureIsNews(ctx, tags, asker) {
+			s.channelNotice(ctx, b.ID, asker.msg, NoticeFailed)
+		}
+	}, func() { s.cutOff(ctx, *fresh, tags, resp.ID, jobID) })
 }
+
+// recorded is a message of a batch that passed the loop guard and was recorded.
+type recorded struct {
+	msg    InboundMessage
+	reason TriggerReason
+	link   *models.DiscordMessageLink
+}
+
+// tellable reports whether the author hears about it when there is no reply: a person who
+// addressed the persona. A bot would answer the notice, and nobody overheard asked for anything.
+func (r recorded) tellable() bool { return !r.msg.AuthorIsBot && addressed(r.reason) }
 
 // lastInbound is the binding's previous message for the loop guard (nil: none within its
 // Since). A failed read counts as the chain at its cap (LoopGuard.Saturated): bots are dropped,
@@ -288,7 +311,10 @@ func (s *Service) guardBatch(ctx context.Context, b models.DiscordBinding, msgs 
 	return depths, turnDepth, ok
 }
 
-func (s *Service) waitForReply(ctx context.Context, bot models.DiscordBotCredentials, msg InboundMessage, asker *InboundMessage, jobID uuid.UUID, done <-chan struct{}) {
+// waitForReply waits until the turn's reply is posted (done). failed runs when there will be none,
+// and cutOff ends the turn when the server stops first.
+func (s *Service) waitForReply(ctx context.Context, t models.DiscordBindingTarget, msg InboundMessage, jobID uuid.UUID, done <-chan struct{}, failed, cutOff func()) {
+	bot := t.Bot
 	_ = s.Discord.Typing(ctx, bot.Token, msg.ChannelID)
 	typing := time.NewTicker(s.TypingEvery)
 	defer typing.Stop()
@@ -305,8 +331,13 @@ func (s *Service) waitForReply(ctx context.Context, bot models.DiscordBotCredent
 		case <-deadline.C:
 			s.Logger.Warn("discord relay: turn timed out", zap.String("job_id", jobID.String()))
 			return
+		case <-s.Stopping.Cut():
+			cutOff()
+			return
 		case <-typing.C:
-			_ = s.Discord.Typing(ctx, bot.Token, msg.ChannelID)
+			if fresh := s.liveTarget(ctx, t.Binding.ID); fresh != nil { // paused meanwhile: no reply will come
+				_ = s.Discord.Typing(ctx, fresh.Bot.Token, msg.ChannelID)
+			}
 		case <-poll.C:
 			if jobID == uuid.Nil {
 				continue
@@ -316,12 +347,13 @@ func (s *Service) waitForReply(ctx context.Context, bot models.DiscordBotCredent
 				continue
 			}
 			if job.Status == models.JobStatusFailed || job.Status == models.JobStatusCancelled {
-				if asker != nil {
-					s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
-				}
+				failed()
 				return
 			}
 			if job.Status == models.JobStatusComplete {
+				if s.turns.Closed() {
+					cutOff() // the server may stop before the reply hook runs
+				}
 				// The reply hook posts it; the thread's next tag need not wait for that.
 				return
 			}

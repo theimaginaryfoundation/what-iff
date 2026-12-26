@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
@@ -180,6 +183,64 @@ func TestCompleteOn_ResponsesCutsAtStop(t *testing.T) {
 	require.Equal(t, "json_object", got["text"].(map[string]any)["format"].(map[string]any)["type"])
 	require.NotContains(t, got, "stop")
 	require.Len(t, got["input"].([]any), 3)
+}
+
+// A completion is metered with every count its provider reported: cached input, reasoning, a
+// cut-off call that was made again, and the OpenAI-style names an Anthropic-compatible API may use.
+func TestCompleteOn_ReportsAllUsage(t *testing.T) {
+	t.Parallel()
+	chatBody := func(content, finish string) string {
+		return `{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"` + content + `"},"finish_reason":"` + finish + `"}],` +
+			`"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":60},"completion_tokens_details":{"reasoning_tokens":15}}}`
+	}
+	for _, tc := range []struct {
+		name   string
+		target utilityTarget
+		bodies []string
+		want   models.Completion
+	}{
+		{
+			name:   "gemini",
+			target: utilityTarget{name: "gemini-test", provider: string(models.ModelProviderGoogle)},
+			bodies: []string{chatBody("hi", "stop")},
+			want:   models.Completion{InputTokens: 100, CachedInputTokens: 60, OutputTokens: 20, ReasoningTokens: 15},
+		},
+		{
+			name:   "xiaomi retries a cut-off call",
+			target: utilityTarget{name: "mimo-test", provider: string(models.ModelProviderXiaomi)},
+			bodies: []string{chatBody("", "length"), chatBody("hi", "stop")},
+			want:   models.Completion{InputTokens: 200, CachedInputTokens: 120, OutputTokens: 40, ReasoningTokens: 30},
+		},
+		{
+			name:   "zai with OpenAI-style names",
+			target: utilityTarget{name: "glm-test", provider: string(models.ModelProviderZAI)},
+			bodies: []string{`{"id":"m","type":"message","role":"assistant","model":"glm-test","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"prompt_tokens":100,"completion_tokens":7}}`},
+			want:   models.Completion{InputTokens: 100, OutputTokens: 7},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.bodies[int(requests.Add(1))-1]))
+			}))
+			t.Cleanup(srv.Close)
+			a := &Agent{
+				logger:         zap.NewNop(),
+				GeminiProvider: provider.NewGeminiProvider("k", srv.URL, nil, nil),
+				XiaomiProvider: provider.NewXiaomiProvider("k", srv.URL, nil, nil),
+				ZAIProvider:    provider.NewClaudeProviderWithBaseURL("k", srv.URL, nil, nil),
+			}
+
+			out, err := a.completeOn(context.Background(), tc.target, models.CompletionRequest{
+				Messages: []models.CompletionMessage{{Role: models.CompletionRoleUser, Text: "hello"}},
+			})
+			require.NoError(t, err)
+			tc.want.Text, tc.want.FinishReason = "hi", models.CompletionFinishStop
+			require.Equal(t, tc.want, *out)
+		})
+	}
 }
 
 // A built-in provider this deployment has no client for is unreachable.

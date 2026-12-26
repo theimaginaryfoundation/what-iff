@@ -7,6 +7,7 @@ import { SpeechTrack } from '../models/speech.model';
 import { SpeechAutoplayService } from './speech-autoplay.service';
 import { SpeechPlayerService } from './speech-player.service';
 import { SpeechService } from './speech.service';
+import { replaceForTest } from '../utils/replace-property.test-fixtures';
 
 function pendingTrack(id: string): SpeechTrack {
   return { id, chat_id: 'c1', status: 'open', autoplay: 'pending', segments: [] };
@@ -50,7 +51,7 @@ describe('SpeechAutoplayService', () => {
       audioAvailable: () => true,
       playTrack: vi.fn(() => Promise.resolve()),
     };
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    replaceForTest(document, 'visibilityState', { get: () => visibility });
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),

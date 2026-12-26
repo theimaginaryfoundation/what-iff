@@ -113,6 +113,8 @@ export interface PreservedParts {
   bySheet: Record<string, PreservedSheet>;
   /** Pivot cache definitions referenced from the workbook: cacheId to part path. */
   pivotCaches: { cacheId: string; path: string }[];
+  /** Pivot tables made here that have no fields yet: their parts only hold their names, and are not saved. */
+  unfinishedPivots?: string[];
   /** External workbook links, in the order the workbook lists them (formulas index them by position). */
   externalLinks: string[];
   vbaProject?: string;
@@ -124,6 +126,28 @@ export interface PreservedParts {
   extras?: XlsxExtras;
   /** Slicer and timeline parts, whose references are written after the rest (xlsx-slicers.ts). */
   slicers?: SlicerPreserved;
+}
+
+/** What a save writes: everything but the unfinished pivot tables and the caches made for them. */
+export function withoutUnfinishedPivots(p: PreservedParts): PreservedParts {
+  if (!p.unfinishedPivots?.length) return p;
+  const pivots = new Set(p.unfinishedPivots);
+  const left = new Set(
+    p.unfinishedPivots.flatMap(path => [
+      path,
+      ...(p.rels[path] ?? []).filter(r => r.type === REL_PIVOT_CACHE_DEF).map(r => resolveTarget(path, r.target)),
+    ]),
+  );
+  const kept = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([path]) => !left.has(path)));
+  return {
+    ...p,
+    parts: kept(p.parts),
+    rels: kept(p.rels),
+    pivotCaches: p.pivotCaches.filter(c => !left.has(c.path)),
+    bySheet: Object.fromEntries(
+      Object.entries(p.bySheet).map(([name, sheet]) => [name, { ...sheet, pivotTables: sheet.pivotTables.filter(t => !pivots.has(t)) }]),
+    ),
+  };
 }
 
 /** Whether the original package held anything that goes back by surgery. */
@@ -147,6 +171,11 @@ export function hasMacros(p: PreservedParts | null | undefined): boolean {
 
 export function emptyPreservedSheet(): PreservedSheet {
   return { pivotTables: [], tables: [], exts: [], threadedComments: false, slicers: false };
+}
+
+/** The sheet a table is on, by name. A slicer or a pivot that reads the table can be on another one. */
+export function sheetOfTable(preserved: PreservedParts, tablePath: string): string | null {
+  return Object.entries(preserved.bySheet).find(([, part]) => part.tables.includes(tablePath))?.[0] ?? null;
 }
 
 /** Collects everything to carry from the original package, per sheet name and for the workbook. */
@@ -480,8 +509,8 @@ export async function injectPreservedParts(bytes: Uint8Array, preserved: Preserv
     }
     if (entry.exts.length) {
       const extXml = entry.exts.join('');
-      if (/<extLst\b[^>]*\/>/.test(sheetXml)) sheetXml = sheetXml.replace(/<extLst\b[^>]*\/>/, `<extLst>${extXml}</extLst>`);
-      else if (/<\/extLst>/.test(sheetXml)) sheetXml = sheetXml.replace('</extLst>', `${extXml}</extLst>`);
+      if (/<extLst\b[^>]*\/>/.test(sheetXml)) sheetXml = sheetXml.replace(/<extLst\b[^>]*\/>/, () => `<extLst>${extXml}</extLst>`);
+      else if (/<\/extLst>/.test(sheetXml)) sheetXml = sheetXml.replace('</extLst>', () => `${extXml}</extLst>`);
       else sheetXml = insertBefore(sheetXml, `<extLst>${extXml}</extLst>`, []);
     }
     if (!/xmlns:r=/.test(sheetXml.slice(0, 800))) sheetXml = sheetXml.replace('<worksheet ', `<worksheet xmlns:r="${NS.r}" `);
@@ -538,7 +567,7 @@ export async function injectPreservedParts(bytes: Uint8Array, preserved: Preserv
   const overrides = Object.entries(preserved.parts)
     .map(([path, part]) => `<Override PartName="/${rename.get(path)}" ContentType="${part.contentType}"/>`)
     .join('');
-  ct = ct.replace('</Types>', `${overrides}</Types>`);
+  ct = ct.replace('</Types>', () => `${overrides}</Types>`);
   if (preserved.vbaProject) ct = ct.replace(`ContentType="${CT_WORKBOOK}"`, `ContentType="${CT_WORKBOOK_MACRO}"`);
   pkg.put('[Content_Types].xml', ct);
   return pkg.save(preserved.vbaProject ? XLSM_MIME : XLSX_MIME);

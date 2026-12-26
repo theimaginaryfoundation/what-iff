@@ -416,15 +416,16 @@ func (d *Datastore) ListRituals(ctx context.Context, userID uuid.UUID, pageNum, 
 		Offset(offset).
 		Limit(pageSize)
 
+	// The id breaks ties (names are not unique), so paging neither skips nor repeats a skill.
 	switch {
 	case filters.Sort == nil, *filters.Sort == models.RitualSortCreatedDesc:
-		query = query.Order(ent.Desc(entritual.FieldCreatedAt))
+		query = query.Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
 	case *filters.Sort == models.RitualSortNameAsc:
-		query = query.Order(ent.Asc(entritual.FieldName))
+		query = query.Order(ent.Asc(entritual.FieldName, entritual.FieldID))
 	case *filters.Sort == models.RitualSortUpdatedDesc:
-		query = query.Order(ent.Desc(entritual.FieldUpdatedAt))
+		query = query.Order(ent.Desc(entritual.FieldUpdatedAt, entritual.FieldID))
 	default:
-		query = query.Order(ent.Desc(entritual.FieldCreatedAt))
+		query = query.Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
 	}
 
 	// Execute query
@@ -774,7 +775,7 @@ func (d *Datastore) GetAvailableRituals(ctx context.Context, userID, chatID uuid
 	query = query.
 		Offset(offset).
 		Limit(pageSize).
-		Order(ent.Desc(entritual.FieldCreatedAt))
+		Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
 
 	// Execute query
 	entRituals, err := query.All(ctx)

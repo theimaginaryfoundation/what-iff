@@ -237,6 +237,12 @@ describe('ProviderFormComponent', () => {
       expect(form.error()?.message).toContain('OLLAMA_HOST=0.0.0.0');
     });
 
+    it('says the address is not allowed, not that nothing answered, when it is private', async () => {
+      await failWith(apiError(422, 'provider_address_not_public'));
+      expect(form.error()?.field).toBe('address');
+      expect(form.error()?.message).toContain('only connects to public addresses');
+    });
+
     it('says a cloud provider could not be reached without blaming an address', async () => {
       await failWith(apiError(422, 'provider_unreachable'), 'openai');
       expect(form.error()?.field).toBeUndefined();

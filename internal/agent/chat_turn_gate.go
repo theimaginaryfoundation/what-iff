@@ -32,11 +32,12 @@ import (
 // and a checkpoint moves that window only to just after the reply it summarized
 // (checkpointWindowStart), so a turn that runs while a checkpoint is in flight sees the old
 // summary and all the intermediate turns. Only one checkpoint runs per chat at a time
-// (claimChatCheckpoint), so a later turn's end-of-turn check does not start a second pass.
+// (claimCheckpoint), and the claim fails for a turn that loaded the chat before the last one
+// finished, so a later turn's end-of-turn check does not summarize the same messages again.
 //
 // Every live turn heartbeats its job row (chatTurnHeartbeatInterval), queued or running, so a job
 // whose worker died stops blocking after chatTurnStaleAfter. On shutdown the process finishes its
-// in-flight turn jobs (FailInFlightTurns); the startup reaper and Stop clean up the rest. A turn
+// in-flight turn jobs (FailInFlightTurns); the reaper and Stop clean up the rest. A turn
 // that waits longer than chatTurnWaitTimeout fails with ErrChatTurnWaitTimeout rather than run
 // concurrently.
 
@@ -230,7 +231,7 @@ func (a *Agent) awaitChatTurn(ctx context.Context, job *models.Job, chatID uuid.
 func (g *chatTurnGate) acquire(ctx context.Context, job *models.Job, chatID uuid.UUID, recordWait func(time.Duration)) (func(), error) {
 	g.tracker.add(job.ID, job.UserID, chatID)
 	hbCtx, stopHeartbeat := context.WithCancel(context.WithoutCancel(ctx))
-	go g.heartbeat(hbCtx, job)
+	go heartbeatJob(hbCtx, g.store, g.logger, g.heartbeatInterval, job)
 	release := func() {
 		stopHeartbeat()
 		g.tracker.remove(job.ID)
@@ -255,20 +256,26 @@ func (g *chatTurnGate) acquire(ctx context.Context, job *models.Job, chatID uuid
 	return release, nil
 }
 
-// heartbeat refreshes the job's updated_at until ctx ends, so other instances see a live turn.
-func (g *chatTurnGate) heartbeat(ctx context.Context, job *models.Job) {
-	if g.heartbeatInterval <= 0 {
+// jobToucher refreshes a job's updated_at.
+type jobToucher interface {
+	TouchJob(ctx context.Context, userID, id uuid.UUID) error
+}
+
+// heartbeatJob refreshes the job's updated_at until ctx ends, so any instance can tell a job that
+// is being worked on from one whose worker died.
+func heartbeatJob(ctx context.Context, store jobToucher, logger *zap.Logger, every time.Duration, job *models.Job) {
+	if every <= 0 {
 		return
 	}
-	ticker := time.NewTicker(g.heartbeatInterval)
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := g.store.TouchJob(ctx, job.UserID, job.ID); err != nil && ctx.Err() == nil {
-				g.logger.Warn("chat turn heartbeat failed", zap.String("job_id", job.ID.String()), zap.Error(err))
+			if err := store.TouchJob(ctx, job.UserID, job.ID); err != nil && ctx.Err() == nil {
+				logger.Warn("job heartbeat failed", zap.String("job_id", job.ID.String()), zap.Error(err))
 			}
 		}
 	}
@@ -288,7 +295,7 @@ func (a *Agent) noteTurnJobStatus(job *models.Job) {
 
 // awaitUserChatTurn is awaitChatTurn for handleUserMessage, which owns its job's status. Its
 // release also makes sure the job is terminal: a job the worker left non-terminal (a failed final
-// status write) is otherwise left for Stop or the startup reaper.
+// status write) is otherwise left for Stop or the reaper.
 func (a *Agent) awaitUserChatTurn(ctx context.Context, job *models.Job, chatID uuid.UUID) (func(), error) {
 	wake, err := a.awaitChatTurn(ctx, job, chatID)
 	if err != nil {
@@ -299,6 +306,10 @@ func (a *Agent) awaitUserChatTurn(ctx context.Context, job *models.Job, chatID u
 		wake()
 	}, nil
 }
+
+// turnBrokeOffMessage is the error of a turn that ended without saying why (a panic, or a status
+// write that failed). People read it, so the cause itself goes only to the log.
+const turnBrokeOffMessage = "Something went wrong and the reply could not be finished. Please try again."
 
 // finishAbandonedTurnJob marks job terminal when its turn ended without doing so: complete when
 // it already produced its reply (ResultID set at inference_complete, here or on the row), failed
@@ -311,7 +322,7 @@ func (a *Agent) finishAbandonedTurnJob(job *models.Job) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), jobTerminalPersistTimeout)
 	defer cancel()
-	status, err := g.store.FinishTurnJobIfActive(ctx, job.UserID, job.ID, job.ResultID != nil, "turn ended without a final status")
+	status, err := g.store.FinishTurnJobIfActive(ctx, job.UserID, job.ID, job.ResultID != nil, turnBrokeOffMessage)
 	if err != nil {
 		a.logger.Error("failed to finish chat job left non-terminal", zap.String("job_id", job.ID.String()), zap.Error(err))
 		return
@@ -327,6 +338,7 @@ func (a *Agent) finishAbandonedTurnJob(job *models.Job) {
 // FailInFlightTurns finishes the turn jobs this process is running or queueing, for a shutdown
 // that will not let them complete: a turn that already saved its reply is marked complete, any
 // other failed, so neither the client nor later turns in the chat wait on a worker that is gone.
+// The workers are still running, so the row decides at the moment of the write.
 // Jobs the database already shows terminal are left alone. Best effort: errors are logged.
 func (a *Agent) FailInFlightTurns(ctx context.Context) {
 	g := a.chatTurnGate()
@@ -340,11 +352,7 @@ func (a *Agent) FailInFlightTurns(ctx context.Context) {
 		if err != nil || isTerminalJobStatus(current) {
 			continue
 		}
-		status, msg := models.JobStatusFailed, "Interrupted by a server shutdown"
-		if turn.replied || !blocksLaterTurns(current) {
-			status, msg = models.JobStatusComplete, ""
-		}
-		if err := finishInterruptedTurn(ctx, g.store, jobID, turn, status, msg); err != nil {
+		if err := finishInterruptedTurn(ctx, g.store, jobID, turn, turn.replied || !blocksLaterTurns(current)); err != nil {
 			a.logger.Warn("shutdown: failed to finish in-flight turn job", zap.String("job_id", jobID.String()), zap.Error(err))
 			continue
 		}
@@ -355,32 +363,41 @@ func (a *Agent) FailInFlightTurns(ctx context.Context) {
 	}
 }
 
-// finishInterruptedTurn ends a turn the shutdown interrupted. A failed Advanced run (ADR 0x026)
-// keeps the work in its draft as a partial reply, with the draft's generation metadata; any other
-// turn is ended as before (a Standard turn's failure banner offers a retry).
-func finishInterruptedTurn(ctx context.Context, store chatTurnStore, jobID uuid.UUID, turn inFlightTurn, status models.JobStatus, msg string) error {
-	if status == models.JobStatusFailed && turn.chatID != uuid.Nil {
+// finishInterruptedTurn ends a turn the shutdown interrupted. An Advanced run (ADR 0x026) that has
+// not replied keeps the work in its draft as a partial reply, with the draft's generation metadata;
+// a Standard turn that has not is only failed (its failure banner offers a retry).
+func finishInterruptedTurn(ctx context.Context, store chatTurnStore, jobID uuid.UUID, turn inFlightTurn, replied bool) error {
+	const msg = "Interrupted by a server shutdown"
+	if !replied && turn.chatID != uuid.Nil {
 		if handled, err := store.FinalizeAdvancedDraft(ctx, turn.userID, jobID, turn.chatID, false, msg, ""); err == nil && handled {
 			return nil
 		}
 	}
-	_, err := store.UpdateJobStatus(ctx, turn.userID, jobID, status, msg)
+	_, err := store.FinishTurnJobIfActive(ctx, turn.userID, jobID, replied, msg)
 	return err
 }
 
-// failChatTurnWait records why a chat_message turn never started: cancelled when it was stopped
-// (its context ended, or its job was cancelled while queued), failed otherwise (the wait timed
-// out), which also flags the user message so the thread offers a retry.
-func (a *Agent) failChatTurnWait(ctx context.Context, job *models.Job, cause error) {
-	if errors.Is(cause, context.Canceled) || ctx.Err() != nil {
-		persistCtx, cancel := context.WithTimeout(context.Background(), jobTerminalPersistTimeout)
-		defer cancel()
-		if _, err := a.ds.UpdateJobStatus(persistCtx, job.UserID, job.ID, models.JobStatusCancelled, ""); err != nil {
-			a.logger.Error("failed to mark queued chat job cancelled", zap.String("job_id", job.ID.String()), zap.Error(err))
-		}
-		return
+// endTurnBeforeReply records why a turn ended before its reply began, and returns the error the
+// turn ends with: cancelled when it was stopped (its context ended, or its job was cancelled while
+// queued), failed with cause otherwise, which also flags the user message so the thread offers a
+// retry. A Stop surfaces as whatever step it interrupted, and has ended the turn's context, so the
+// context is checked as well as cause, and the writes use one of their own.
+func (a *Agent) endTurnBeforeReply(ctx context.Context, job *models.Job, cause error) error {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
+	defer cancel()
+	if !errors.Is(cause, context.Canceled) && ctx.Err() == nil {
+		a.setJobStatusFailed(persistCtx, job, cause)
+		return cause
 	}
-	a.setJobStatusFailed(ctx, job, cause)
+	if updated, err := a.ds.UpdateJobStatus(persistCtx, job.UserID, job.ID, models.JobStatusCancelled, ""); err != nil {
+		a.logger.Error("failed to mark stopped chat job cancelled", zap.String("job_id", job.ID.String()), zap.Error(err))
+	} else {
+		*job = *updated
+	}
+	if !errors.Is(cause, context.Canceled) {
+		cause = fmt.Errorf("%w: %w", context.Canceled, cause)
+	}
+	return cause
 }
 
 // beginEphemeralChatTurn takes this agent-job/webhook turn's place in its chat's queue and waits

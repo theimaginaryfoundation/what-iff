@@ -19,6 +19,7 @@ describe('ChatService', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     httpMock.verify();
   });
 
@@ -79,6 +80,26 @@ describe('ChatService', () => {
     });
 
     expect(state).toBe('pending');
+  });
+
+  it.each([
+    ['attachment; filename="My chat.zip"', 'My chat.zip'],
+    [`attachment; filename="Caf_.zip"; filename*=UTF-8''Caf%C3%A9.zip`, 'Café.zip'],
+    [null, 'chat-export.zip'],
+  ])('saves an export under the name in %s', (header, expected) => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+
+    service.exportChat('chat-1').subscribe();
+    httpMock
+      .expectOne(`${environment.apiUrl}/chat/chat-1/export`)
+      .flush(new Blob(['zip']), { headers: header ? { 'Content-Disposition': header } : {} });
+
+    expect(names).toEqual([expected]);
   });
 
   describe('markAllChatsRead', () => {

@@ -9,6 +9,8 @@ HTTP handlers for the **webhook surface**: static-token management for the signe
 - **Token management** (`tokens.go`): create, list and revoke webhook tokens under `/api/webhook-tokens`, authenticated as the account (session JWT).
   Creation takes the token's scopes and stores exactly those; omitting them gives `messages:write` only.
 - **Send** (`messages.go`): `POST /api/webhooks/chat/{chatId}/messages` in `user`, `assistant` or `background` mode.
+  Background mode passes on the ids of the message's skills, and ignores its attachments.
+  The message has the app's length limit in the two modes that send it to a model; the request is bounded at 1 MiB in all three.
 - **Read** (`reads.go`, `read_params.go`): `GET /api/webhooks/chat`, `/personality`, `/chat/{chatId}/messages`, `/chat/{chatId}/summary`, `/chat/chat-message/{id}` and `/job/{id}`.
   `/summary` serves a thread's running summary and `window_start`, derived from the messages the scope already serves; remote sync copies it (ADR 0x033).
   Each mirrors a session-API read and calls the same datastore method, but returns an allow-listed shape.

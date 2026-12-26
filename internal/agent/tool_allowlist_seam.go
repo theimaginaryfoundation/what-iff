@@ -125,7 +125,7 @@ func (c *chatContext) toolAllowedThisTurn(name string) bool {
 type subagentToolAllowlistKey struct{}
 
 // withSubagentToolAllowlist carries the parent turn's allowlist (nil: none) to a sub-agent call,
-// whose MCP tools getSubagentMCPFunctionToolSpecs and getSubagentMCPTools then filter through it.
+// whose MCP tools getSubagentMCPFunctionToolSpecs then filters through it.
 func withSubagentToolAllowlist(ctx context.Context, allowed map[string]bool) context.Context {
 	if allowed == nil {
 		return ctx

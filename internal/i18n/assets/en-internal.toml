@@ -17,6 +17,7 @@ delete.failed = "failed to delete {{.Entity}}"
 count.failed = "failed to count {{.Entity}}"
 list.failed = "failed to list {{.Entity}}"
 reload.failed = "failed to reload {{.Entity}}"
+upsert.failed = "failed to save {{.Entity}}"
 
 # Job
 job.set_result_failed = "failed to set job result"
@@ -85,6 +86,7 @@ personality.flow.update_query_failed = "failed to query flow for update"
 personality.flow.ownership_check_failed = "failed to check flow ownership"
 personality.flow.set_generated_failed = "failed to set flow generated"
 personality.flow.accept_failed = "failed to accept flow"
+personality.flow.reset_failed = "failed to reset flow"
 
 # Ritual
 ritual.relationships_load_failed = "failed to load ritual relationships"
@@ -123,6 +125,8 @@ file_attachment.legacy_personality_check_failed = "failed to check for legacy pe
 file_attachment.new_personality_check_failed = "failed to check for new personality files (personality_id={{.PersonalityID}})"
 file_attachment.chat_files_check_failed = "failed to check for chat files (chat_id={{.ChatID}}, user_id={{.UserID}})"
 file_attachment.personality_files_check_failed = "failed to check for personality files (personality_id={{.PersonalityID}})"
+file_attachment.searchable_chat_check_failed = "failed to check for searchable chat files (chat_id={{.ChatID}}, user_id={{.UserID}})"
+file_attachment.searchable_personality_check_failed = "failed to check for searchable personality files (personality_id={{.PersonalityID}})"
 
 # Memory
 memory.chat_not_found_or_unauthorized = "chat not found or user not authorized (chat_id={{.ChatID}}, user_id={{.UserID}})"

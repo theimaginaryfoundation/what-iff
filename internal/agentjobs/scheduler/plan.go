@@ -124,7 +124,7 @@ func (m *Manager) recordPlanSkip(ctx context.Context, userID, chatID uuid.UUID, 
 	if scheduleErr != nil {
 		next = nil
 	}
-	if err := m.ds.RecordAgentJobSkip(ctx, userID, job.ID, next, reason); err != nil {
+	if err := m.ds.RecordAgentJobSkip(ctx, userID, *job, next, reason); err != nil {
 		m.logger.Warn("scheduler: could not store why a run was skipped",
 			zap.String("agent_job_id", job.ID.String()), zap.Error(err))
 	}
