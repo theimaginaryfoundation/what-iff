@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom, switchMap, takeWhile, timer } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 
 import {
   AccountActivityEntry,
@@ -9,10 +9,12 @@ import {
   AccountImportProgress,
   AccountImportResult,
   AccountImportSelection,
-  TERMINAL_JOB_STATES,
 } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { pollJobUntilTerminal } from '../../core/utils/poll-job';
+import { ThreadListService } from '../../core/services/thread-list.service';
 import { AccountArchiveService, ArchiveContents } from './account-archive.service';
 import { ChatImportModalComponent } from '../chat/components/chat-import-modal/chat-import-modal.component';
 import { XIconComponent } from '../../shared/ui/icons/icons';
@@ -56,6 +58,7 @@ export class DataPortabilityPageComponent {
   readonly exportDelivery = inject(ExportDeliveryService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly router = inject(Router);
+  private readonly threadList = inject(ThreadListService);
 
   @ViewChild('accountImportInput') accountImportInput?: ElementRef<HTMLInputElement>;
 
@@ -109,11 +112,11 @@ export class DataPortabilityPageComponent {
   /** Opens the CSV memory import, with the personalities its rows may name. */
   openMemoryImport(): void {
     this.personalityService
-      .listPersonalities(1, 200)
+      .listAllPersonalities()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: result => {
-          this.memoryPersonalities.set((result.results ?? []).map(item => ({ id: item.id, label: item.name })));
+        next: personalities => {
+          this.memoryPersonalities.set(personalities.map(item => ({ id: item.id, label: item.name })));
           this.memoryImportOpen.set(true);
         },
         // Without the list, rows naming a personality are flagged in review; the rest still import.
@@ -122,6 +125,12 @@ export class DataPortabilityPageComponent {
           this.memoryImportOpen.set(true);
         },
       });
+  }
+
+  /** A chat import ran, or its threads were brought back: the log and the sidebar's threads are out of date. */
+  onChatsImported(): void {
+    this.loadActivity();
+    void this.threadList.refresh();
   }
 
   /** (Re)loads the recent import/export activity log. Called on load and after each run completes. */
@@ -159,7 +168,7 @@ export class DataPortabilityPageComponent {
         error: error => {
           this.exporting.set(false);
           this.exportPhase.set('failed');
-          this.exportMessage.set(this.errorMessage(error, 'Unable to request an account export.'));
+          this.exportMessage.set(apiErrorMessage(error, 'Unable to request an account export.'));
         },
       });
   }
@@ -195,7 +204,7 @@ export class DataPortabilityPageComponent {
     } catch (error) {
       this.resetImportState();
       this.importPhase.set('failed');
-      this.importError.set(this.errorMessage(error, 'Could not read that export ZIP.'));
+      this.importError.set(apiErrorMessage(error, 'Could not read that export ZIP.'));
     }
   }
 
@@ -262,19 +271,19 @@ export class DataPortabilityPageComponent {
     } catch (error) {
       this.importing.set(false);
       this.importPhase.set('failed');
-      this.importError.set(this.errorMessage(error, 'Unable to import that account export ZIP.'));
+      this.importError.set(apiErrorMessage(error, 'Unable to import that account export ZIP.'));
     }
   }
 
   // ================= polling =================
 
   private pollAccountExport(jobID: string): void {
-    timer(0, 1500)
-      .pipe(
-        switchMap(() => this.accountExportService.getStatus(jobID)),
-        takeWhile(job => !TERMINAL_JOB_STATES.includes(job.status), true),
-        takeUntilDestroyed(this.destroyRef),
-      )
+    pollJobUntilTerminal(
+      () => this.accountExportService.getStatus(jobID),
+      1500,
+      () => this.exportMessage.set('Reconnecting…'),
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
           const progress = this.parseExportProgress(job.progress);
@@ -297,18 +306,18 @@ export class DataPortabilityPageComponent {
         error: error => {
           this.exporting.set(false);
           this.exportPhase.set('failed');
-          this.exportMessage.set(this.errorMessage(error, 'Unable to check account export status.'));
+          this.exportMessage.set(apiErrorMessage(error, 'Unable to check account export status.'));
         },
       });
   }
 
   private pollAccountImport(jobID: string): void {
-    timer(0, 1500)
-      .pipe(
-        switchMap(() => this.accountExportService.getImportStatus(jobID)),
-        takeWhile(job => !TERMINAL_JOB_STATES.includes(job.status), true),
-        takeUntilDestroyed(this.destroyRef),
-      )
+    pollJobUntilTerminal(
+      () => this.accountExportService.getImportStatus(jobID),
+      1500,
+      () => this.importMessage.set('Reconnecting…'),
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
           const progress = this.parseImportProgress(job.progress);
@@ -337,7 +346,7 @@ export class DataPortabilityPageComponent {
         error: error => {
           this.importing.set(false);
           this.importPhase.set('failed');
-          this.importError.set(this.errorMessage(error, 'Unable to check account import status.'));
+          this.importError.set(apiErrorMessage(error, 'Unable to check account import status.'));
         },
       });
   }
@@ -439,11 +448,6 @@ export class DataPortabilityPageComponent {
 
   close(): void {
     void this.router.navigate(['/chat']);
-  }
-
-  private errorMessage(error: unknown, fallback: string): string {
-    const err = error as { error?: { error?: string; message?: string }; message?: string };
-    return err?.error?.error || err?.error?.message || err?.message || fallback;
   }
 }
 

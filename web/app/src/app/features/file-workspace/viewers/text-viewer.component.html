@@ -73,6 +73,7 @@
           />
         } @else if (showRendered() && asMarkdown()) {
           <markdown
+            uiTableScroll
             class="text-viewer__markdown prose prose-sm max-w-none dark:prose-invert"
             [data]="markdown()"
             (ready)="onMarkdownReady()"

@@ -407,6 +407,13 @@ func TestListFileAttachments_NameFilter(t *testing.T) {
 	require.Len(t, res.Results, 1)
 	got := res.Results[0].(*models.FileAttachment)
 	require.Equal(t, "budget-report.pdf", got.Name)
+
+	// ExactName takes the whole name, whatever its case.
+	for name, want := range map[string]int{"Budget-Report.pdf": 1, "budget": 0, "budget%": 0} {
+		res, err := ds.ListFileAttachments(ctx, userID, 1, 10, models.FileAttachmentFilters{ExactName: &name})
+		require.NoError(t, err)
+		require.Equal(t, want, res.TotalCount, name)
+	}
 }
 
 func TestListFileAttachments_FileTypeFilter(t *testing.T) {
@@ -667,6 +674,7 @@ func TestListFileAttachments_ClassifiesSource(t *testing.T) {
 		{models.FileAttachment{Name: "persona-upload.png", FileType: "image/png", PersonalityID: &personalityID}, models.FileAttachmentSourceImported},
 		{models.FileAttachment{Name: "expression-happy.png", FileType: "image/png", PersonalityID: &personalityID}, models.FileAttachmentSourceGenerated},
 		{models.FileAttachment{Name: "personality-portrait.png", FileType: "image/png"}, models.FileAttachmentSourceGenerated},
+		{models.FileAttachment{Name: "notes.md", FileType: "text/markdown", Origin: models.FileOriginAgent, CreatedByPersonalityID: &personalityID}, models.FileAttachmentSourceGenerated},
 	}
 	want := map[string]models.FileAttachmentSource{}
 	for _, f := range fixtures {
@@ -681,7 +689,42 @@ func TestListFileAttachments_ClassifiesSource(t *testing.T) {
 	for _, row := range res.Results {
 		att := row.(*models.FileAttachment)
 		require.Equal(t, want[att.Name], att.Source, att.Name)
+
+		single, err := ds.GetFileAttachment(ctx, userID, att.ID)
+		require.NoError(t, err)
+		require.Equal(t, single.Origin, att.Origin, att.Name)
+		require.Equal(t, single.CreatedByPersonalityID, att.CreatedByPersonalityID, att.Name)
 	}
+}
+
+// A name search also matches a file by the personality whose expression it is; only the caller's
+// own personalities count.
+func TestListFileAttachments_NameSearchUsesOwnExpressionsOnly(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID, otherID := createFATestUser(t, ds), createFATestUser(t, ds)
+	image, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "happy.png", FileType: "image/png"})
+	require.NoError(t, err)
+	express := func(personalityID uuid.UUID, key string) {
+		_, err := ds.dbClient.PersonalityExpression.Create().
+			SetPersonalityID(personalityID).SetImageID(image.ID).SetExpressionKey(key).
+			SetCreatedAt(time.Now().UTC()).SetUpdatedAt(time.Now().UTC()).
+			Save(ctx)
+		require.NoError(t, err)
+	}
+	express(createFATestPersonality(t, ds, userID, "Vix"), "happy")
+	// Data that no route writes, so only the query's own scope can keep it out.
+	express(createFATestPersonality(t, ds, otherID, "Zephyr"), "happy")
+
+	search := func(name string) int {
+		res, err := ds.ListFileAttachments(ctx, userID, 1, 10, models.FileAttachmentFilters{Name: &name})
+		require.NoError(t, err)
+		return res.TotalCount
+	}
+	require.Equal(t, 1, search("vix"))
+	require.Zero(t, search("zephyr"))
 }
 
 // Regression for #141: reusing a gallery image in a chat clones its s3_key onto a

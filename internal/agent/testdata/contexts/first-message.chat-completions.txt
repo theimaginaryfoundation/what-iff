@@ -1,0 +1,33 @@
+The first message of a conversation.
+Chat Completions (mistral-large-latest)
+
+======== request 1: turn 1 ========
+model: mistral-large-latest
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: user
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Morning! What should I look for today?
+    role: user

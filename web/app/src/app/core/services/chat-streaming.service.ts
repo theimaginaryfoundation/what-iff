@@ -33,12 +33,13 @@ export class ChatStreamingService {
     this.flushAllToLatest();
   };
 
-  constructor() {
-    this.document.addEventListener('visibilitychange', this.visibilityListener);
-  }
-
+  /**
+   * Starts a chat page's use of the service, which outlives the page: destroy() ends it and the
+   * next page configures it again. Adding the same listener twice has no effect.
+   */
   configure(config: Partial<StreamingConfig>): void {
     this.config = { ...this.config, ...config };
+    this.document.addEventListener('visibilitychange', this.visibilityListener);
   }
 
   setProgressCallback(callback: () => void): void {

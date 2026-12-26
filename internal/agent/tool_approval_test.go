@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -410,6 +411,28 @@ func TestUpdatePersonality_ChangedWhileWaitingSavesNothing(t *testing.T) {
 	got, _ := h.people.GetPersonality(context.Background(), h.chatCtx.userID, h.me.ID)
 	assert.Equal(t, "Edited by hand.", got.SystemPrompt)
 	assert.Equal(t, 0, h.people.updates)
+	assert.Empty(t, h.people.audits)
+}
+
+func TestUpdatePersonality_RelabelOfADeletedExpressionSavesNothing(t *testing.T) {
+	h := newApprovalHarness(t, time.Minute)
+	done := h.call(t, context.Background(), "update_personality", map[string]any{
+		"expression_labels": []map[string]any{{"key": "happy", "label": "Beaming"}},
+	})
+	p := nextPrompt(t, h.prompts)
+	// The person deletes the expression before approving. Saving its label would bring it back empty.
+	h.people.mu.Lock()
+	h.people.expressions[h.me.ID] = slices.DeleteFunc(h.people.expressions[h.me.ID], func(e models.PersonalityExpression) bool { return e.ExpressionKey == "happy" })
+	h.people.mu.Unlock()
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+
+	o := wait(t, done)
+	require.NoError(t, o.err)
+	res := decode(t, o.out)
+	assert.Equal(t, "conflict", res["status"])
+	assert.Equal(t, []any{"expression_label:happy"}, res["fields"])
+	exprs, _ := h.people.ListPersonalityExpressions(context.Background(), h.chatCtx.userID, h.me.ID)
+	require.Len(t, exprs, 1, "only thinking is left")
 	assert.Empty(t, h.people.audits)
 }
 

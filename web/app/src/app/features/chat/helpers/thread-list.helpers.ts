@@ -145,7 +145,8 @@ function bucketForDate(value: string, now: Date): { id: string; label: string } 
   const eventDate = new Date(timestamp);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const eventStart = new Date(eventDate.getFullYear(), eventDate.getMonth(), eventDate.getDate()).getTime();
-  const ageDays = Math.floor((startOfToday - eventStart) / DAY_MS);
+  // Rounded, since a day is 23 or 25 hours long when the clocks change.
+  const ageDays = Math.round((startOfToday - eventStart) / DAY_MS);
 
   if (ageDays <= 0) return BUCKETS[0];
   if (ageDays === 1) return BUCKETS[1];

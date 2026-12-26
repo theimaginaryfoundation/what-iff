@@ -181,15 +181,16 @@
   </div>
 
   <div>
-    <label class="ritual-form__label">
-      Hotkey (optional)
+    <div class="ritual-form__label">
+      <span [id]="hintId('hotkey-label')">Hotkey (optional)</span>
       <app-hotkey-input
+        [labelledBy]="hintId('hotkey-label')"
         [placeholder]="'e.g., Ctrl+Shift+1'"
         [showHelp]="false"
         [ngModel]="hotkeys()"
         (ngModelChange)="hotkeys.set($event)"
       />
-    </label>
+    </div>
     <p class="ritual-form__hint">On the chat page, adds this skill to your next message. Key sequences work too.</p>
   </div>
 

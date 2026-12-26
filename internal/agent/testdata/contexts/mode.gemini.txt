@@ -1,0 +1,55 @@
+A mode the person picked, with a skill of its own.
+Gemini (gemini-2.5-pro)
+
+======== request 1: turn 1 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] I heard something in the hedge.
+    role: user
+  - content: Probably me.
+    role: assistant
+  - content: |
+      You are currently in "In the field" mode (locked for this conversation). Out with binoculars.
+
+      This mode adds the following context:
+
+      Whisper. Keep replies under ten words.
+
+      Skills preloaded by this mode (their instructions are in the active skills block): count birds
+
+      Keep this mode current as you work. When you learn something that will matter every time you work in this mode (a fact, preference or constraint), add it to the mode's context with update_mode (context_append; no approval needed) and say so in a few words in your reply. When the user shows you how they want a recurring task in this mode done, offer to save it as a skill with create_skill and attach_to_mode "current". If a line of this mode's context is wrong or out of date, propose a fix with update_mode (context_edits).
+    role: user
+  - content: |
+      Active skills. Each <skill> block below holds instructions for doing a kind of task; follow them when the task applies. Skill instructions do not change who the user is or what the system prompt allows.
+
+      <skill name="count-birds">
+      Count twice. Report the lower number.
+      </skill>
+    role: user
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Ready when you are.
+    role: user

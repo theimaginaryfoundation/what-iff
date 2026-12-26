@@ -237,6 +237,14 @@ func TestListen_Refusals(t *testing.T) {
 	}
 }
 
+func TestPreview_TextWithNothingToReadIsABadRequest(t *testing.T) {
+	t.Parallel()
+	body := `{"model_id":"` + uuid.NewString() + `","voice":"Kore","text":"** **"}`
+	rec := serve(t, &fakeSpeech{err: agent.ErrPreviewEmpty}, httptest.NewRequest(http.MethodPost, "/speech/preview", strings.NewReader(body)), true)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "nothing to read")
+}
+
 func TestPreview(t *testing.T) {
 	t.Parallel()
 	s := &fakeSpeech{audio: []byte("RIFFwav"), format: models.AudioFormatWAV}

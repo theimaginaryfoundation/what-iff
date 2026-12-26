@@ -1,5 +1,8 @@
 <div class="bg-step" data-testid="background-models-step">
-  @for (row of rows(); track row.role) {
+  @if (loading()) {
+    <p class="bg-step__note" role="status">Loading your models…</p>
+  }
+  @for (row of loading() ? [] : rows(); track row.role) {
     <label class="bg-step__role">
       <span class="bg-step__label">{{ row.label }}</span>
       <small>{{ row.covers }}</small>

@@ -68,6 +68,8 @@ func TestChat_ContextScope_DefaultUpdateAndScratchpadGate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "sandbox notes", chatContext.ActiveScratchpad)
 	require.NotEmpty(t, chatContext.ChatID)
+	require.Equal(t, personalityID, chatContext.PersonalityID, "the context says whose scratchpad it shows")
+	require.Equal(t, models.ContextScopeSandbox, chatContext.ContextScope)
 
 	// Another personality in the same sandbox has its own scratchpad; switching back finds the first.
 	otherPersonalityID := uuid.New()

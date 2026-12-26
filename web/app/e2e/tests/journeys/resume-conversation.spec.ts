@@ -56,3 +56,23 @@ test('a returning user resumes an existing conversation from the command palette
   await expect(chatPage.messageText(followUp)).toBeVisible();
   await expect(chatPage.lastAssistantBody).not.toBeEmpty({ timeout: LLM_REPLY_TIMEOUT });
 });
+
+/**
+ * `/chat/latest`, the address people bookmark (#626). A thread created later but never written in
+ * must not win, or the bookmark would open an empty chat.
+ *
+ * `@serial`: "latest" is a fact about the whole account, so on a shared one a neighbour's message
+ * would change the answer.
+ */
+test('/chat/latest opens the thread with the newest message @journey', { tag: '@serial' }, async ({ apiClient, chatPage, page, seed, userWithPersonality }) => {
+  const personalityId = userWithPersonality.personality.id;
+  const newest = await seed.thread(undefined, { personalityId });
+  const newestTurn = `Newest turn ${shortId()}`;
+  await sendChatMessage(apiClient, newest.id as string, newestTurn);
+  await seed.thread(undefined, { personalityId });
+
+  await page.goto('/chat/latest');
+
+  await expect(page).toHaveURL(new RegExp(`/chat/${newest.id}$`));
+  await expect(chatPage.messageText(newestTurn)).toBeVisible();
+});

@@ -39,6 +39,15 @@ var (
 	ErrNotAReply = errors.New("only replies are read aloud")
 	// ErrPreviewTooLong is preview text past models.MaxPreviewChars.
 	ErrPreviewTooLong = fmt.Errorf("a preview is at most %d characters", models.MaxPreviewChars)
+	// ErrPreviewEmpty is preview text with nothing to read once its markup is taken out.
+	ErrPreviewEmpty = errors.New("there is nothing to read aloud in that text")
+)
+
+// speechSweepBatch is how many tracks a sweep lists at a time, and speechSweepBatches how many
+// batches one sweep works through at most, so a large backlog can't keep it running without end.
+const (
+	speechSweepBatch   = 200
+	speechSweepBatches = 50
 )
 
 // speechWorkerLease is how long a worker holds a track between segments; a track still
@@ -64,7 +73,8 @@ func (v voice) key() string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// resolveVoice is pv as it can be used now, or ErrVoiceUnavailable saying why not.
+// resolveVoice is pv as it can be used now, or ErrVoiceUnavailable saying why not. Any other error
+// is a read that failed, which says nothing about the voice.
 func (a *Agent) resolveVoice(ctx context.Context, userID uuid.UUID, pv models.PersonalityVoice) (voice, error) {
 	// The checks a personality's voice passed when it was set, again now: a voice model the
 	// account can use (not another account's, not retired, opted into if experimental).
@@ -85,6 +95,9 @@ func (a *Agent) resolveVoice(ctx context.Context, userID uuid.UUID, pv models.Pe
 		return voice{}, fmt.Errorf("%w: %s no longer offers that voice", ErrVoiceUnavailable, m.DisplayName)
 	}
 	conn, err := a.connectionFor(ctx, userID, m)
+	if errors.Is(err, ErrConnectionUnread) {
+		return voice{}, err
+	}
 	if err != nil {
 		return voice{}, fmt.Errorf("%w: %w", ErrVoiceUnavailable, err)
 	}
@@ -504,7 +517,8 @@ func (a *Agent) SpeechTrack(ctx context.Context, userID, trackID uuid.UUID) (*mo
 }
 
 // resumeSpeechTrack starts a worker on an open track that has none, in the track's own
-// voice; a track that can't go on (its reply or voice gone) is failed instead.
+// voice; a track that can't go on (its reply or voice gone) is failed instead. When the reply or
+// voice can't be read just now, the track stays open for the next poll.
 func (a *Agent) resumeSpeechTrack(ctx context.Context, userID uuid.UUID, track *models.SpeechTrack) {
 	fail := func(code string) {
 		if err := a.ds.FinishSpeechTrack(ctx, track.ID, uuid.Nil, models.SpeechTrackFailed, code); err == nil {
@@ -512,13 +526,21 @@ func (a *Agent) resumeSpeechTrack(ctx context.Context, userID uuid.UUID, track *
 		}
 	}
 	msg, err := a.ds.GetChatMessage(ctx, userID, *track.MessageID)
-	if err != nil {
+	if errors.Is(err, datastore.ErrChatMessageNotFound) {
 		fail("message_gone")
 		return
 	}
-	v, err := a.resolveVoice(ctx, userID, models.PersonalityVoice{ModelID: track.ModelID, Voice: track.Voice, Style: track.Style})
 	if err != nil {
+		a.logger.Warn("couldn't read the reply of a speech track", zap.String("track_id", track.ID.String()), zap.Error(err))
+		return
+	}
+	v, err := a.resolveVoice(ctx, userID, models.PersonalityVoice{ModelID: track.ModelID, Voice: track.Voice, Style: track.Style})
+	if errors.Is(err, ErrVoiceUnavailable) {
 		fail(models.ErrCodeVoiceUnavailable)
+		return
+	}
+	if err != nil {
+		a.logger.Warn("couldn't read the voice of a speech track", zap.String("track_id", track.ID.String()), zap.Error(err))
 		return
 	}
 	a.startSpeechWorker(userID, track.ID, v, speechtext.Spoken(msg.Message, msg.FinalRoundOffset))
@@ -535,7 +557,7 @@ func (a *Agent) PreviewVoice(ctx context.Context, userID uuid.UUID, pv models.Pe
 	}
 	text = speechtext.Prepare(text)
 	if text == "" {
-		return provider.SpeechAudio{}, fmt.Errorf("%w: nothing to read", ErrPreviewTooLong)
+		return provider.SpeechAudio{}, ErrPreviewEmpty
 	}
 	v, err := a.resolveVoice(ctx, userID, pv)
 	if err != nil {
@@ -579,6 +601,8 @@ func (a *Agent) SweepSpeech(ctx context.Context, every time.Duration) {
 	}
 }
 
+// sweepSpeechOnce deletes the sweepable tracks batch by batch. It stops at a batch that deleted
+// nothing, so tracks that can't be deleted are not tried over and over.
 func (a *Agent) sweepSpeechOnce(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -586,10 +610,20 @@ func (a *Agent) sweepSpeechOnce(ctx context.Context) {
 		}
 	}()
 	cutoff := time.Now().Add(-speechRetention)
-	tracks, err := a.ds.SweepableSpeechTracks(ctx, cutoff, 200)
+	for range speechSweepBatches {
+		listed, deleted := a.sweepSpeechBatch(ctx, cutoff)
+		if listed < speechSweepBatch || deleted == 0 || ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// sweepSpeechBatch deletes one batch of tracks, answering how many it listed and deleted.
+func (a *Agent) sweepSpeechBatch(ctx context.Context, cutoff time.Time) (listed, removed int) {
+	tracks, err := a.ds.SweepableSpeechTracks(ctx, cutoff, speechSweepBatch)
 	if err != nil {
 		a.logger.Warn("couldn't list speech to sweep", zap.Error(err))
-		return
+		return 0, 0
 	}
 	for _, t := range tracks {
 		// The row goes first, and only if it is still sweepable, so a track played since it
@@ -600,7 +634,9 @@ func (a *Agent) sweepSpeechOnce(ctx context.Context) {
 			continue
 		}
 		if deleted {
+			removed++
 			a.deleteSpeechFiles(ctx, keys)
 		}
 	}
+	return len(tracks), removed
 }

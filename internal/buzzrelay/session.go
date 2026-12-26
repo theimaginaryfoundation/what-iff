@@ -49,6 +49,32 @@ type SessionConfig struct {
 	Start time.Time
 	// Skew widens each since bound (60 s when zero).
 	Skew time.Duration
+	// Timing is when a silent connection counts as lost and how soon it is replaced. Zero fields
+	// take the defaults.
+	Timing SessionTiming
+}
+
+// SessionTiming is the pace of a session.
+type SessionTiming struct {
+	// PingEvery is how often the connection is pinged; ReadTimeout how long it may be silent,
+	// answers to pings included, before it is given up.
+	PingEvery   time.Duration
+	ReadTimeout time.Duration
+	// MinBackoff is the wait before reconnecting; it doubles while connecting keeps failing.
+	MinBackoff time.Duration
+}
+
+func (t SessionTiming) withDefaults() SessionTiming {
+	if t.PingEvery <= 0 {
+		t.PingEvery = pingEvery
+	}
+	if t.ReadTimeout <= 0 {
+		t.ReadTimeout = readTimeout
+	}
+	if t.MinBackoff <= 0 {
+		t.MinBackoff = minBackoff
+	}
+	return t
 }
 
 // Session is an open connection, reconnecting until Close.
@@ -89,6 +115,7 @@ func (c *Client) Open(ctx context.Context, cfg SessionConfig) *Session {
 	if cfg.Logger == nil {
 		cfg.Logger = zap.NewNop()
 	}
+	cfg.Timing = cfg.Timing.withDefaults()
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Session{cfg: cfg, client: c, cancel: cancel, done: make(chan struct{}), lastSeen: cfg.Start.Unix()}
 	go s.run(ctx)
@@ -104,7 +131,7 @@ func (s *Session) Close() error {
 
 func (s *Session) run(ctx context.Context) {
 	defer close(s.done)
-	backoff := minBackoff
+	backoff := s.cfg.Timing.MinBackoff
 	for ctx.Err() == nil {
 		began := time.Now()
 		connected, err := s.connectOnce(ctx)
@@ -120,8 +147,8 @@ func (s *Session) run(ctx context.Context) {
 			s.setState(SessionError, err.Error())
 		}
 		if connected && time.Since(began) >= stableAfter {
-			backoff = minBackoff // it worked for a while; start over
-			wait = minBackoff
+			backoff = s.cfg.Timing.MinBackoff // it worked for a while; start over
+			wait = backoff
 		} else if backoff *= 2; backoff > maxBackoff {
 			backoff = maxBackoff
 		}
@@ -197,7 +224,7 @@ func (s *Session) connectOnce(ctx context.Context) (bool, error) {
 	pingCtx, stopPing := context.WithCancel(ctx)
 	defer stopPing()
 	go func() {
-		t := time.NewTicker(pingEvery)
+		t := time.NewTicker(s.cfg.Timing.PingEvery)
 		defer t.Stop()
 		for {
 			select {
@@ -214,6 +241,7 @@ func (s *Session) connectOnce(ctx context.Context) (bool, error) {
 			}
 		}
 	}()
+	readTimeout := s.cfg.Timing.ReadTimeout
 	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(readTimeout)) })
 	ws.SetPingHandler(func(data string) error {
 		_ = ws.SetReadDeadline(time.Now().Add(readTimeout))

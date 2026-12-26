@@ -82,6 +82,7 @@ func (h *Handler) UploadSkillFile(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotImplemented, handlerutils.CodeNotSet, "This deployment has no file storage for skill files", nil)
 		return
 	}
+	handlerutils.AllowSlowUpload(w, h.logger, int64(skills.MaxBundleFileBytes)+(1<<20))
 	r.Body = http.MaxBytesReader(w, r.Body, int64(skills.MaxBundleFileBytes)+(1<<20))
 	if err := r.ParseMultipartForm(multipartMemory); err != nil {
 		var maxErr *http.MaxBytesError

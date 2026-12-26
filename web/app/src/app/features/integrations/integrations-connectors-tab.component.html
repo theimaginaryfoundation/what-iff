@@ -35,7 +35,12 @@
       @if (isLoading()) {
         <div class="p-6 text-sm text-gray-600 dark:text-gray-400">Loading integrations...</div>
       }
-      @if (!isLoading() && servers().length === 0) {
+      @if (loadError()) {
+        <div class="flex flex-wrap items-center gap-3 p-6 text-sm text-red-700 dark:text-red-300" role="alert">
+          {{ loadError() }}
+          <button type="button" class="font-medium underline" (click)="loadServers()">Try again</button>
+        </div>
+      } @else if (!isLoading() && servers().length === 0) {
         <div class="p-6 text-sm text-gray-600 dark:text-gray-400">
           No connectors configured.
           <app-marketplace-browse-link kind="connector" variant="empty" />

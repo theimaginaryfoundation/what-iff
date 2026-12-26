@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -121,4 +122,43 @@ func TestGeminiProvider_SelectCarryOverTurns(t *testing.T) {
 	require.Len(t, turns, 1)
 	require.Equal(t, "question", turns[0][0].Message)
 	require.Equal(t, "reply", turns[0][1].Message)
+}
+
+// Earlier images are sent again, so a follow-up question about them can be answered. A reply's
+// images go in a user message after it, since an assistant message takes text only.
+func TestRenderGeminiMessages_HistoryImages(t *testing.T) {
+	t.Parallel()
+	image := []UserMessageImage{{RawBytes: []byte("img"), MediaType: "image/png"}}
+	mc := &ModelContext{}
+	mc.AppendHistoryTurn(RoleUser, "what is this?", image, false)
+	mc.AppendHistoryTurn(RoleAssistant, "a boat", image, false)
+	mc.AppendHistoryTurn(RoleAssistant, "", image, false)
+	mc.AppendHistoryTurn(RoleUser, "no bytes", []UserMessageImage{{MediaType: "image/png"}}, false)
+
+	imagePart := map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,aW1n"}}
+	captioned := map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": HistoryAssistantImageCaption}, imagePart}}
+	require.Equal(t, []map[string]any{
+		{"role": "user", "content": []any{map[string]any{"type": "text", "text": "what is this?"}, imagePart}},
+		{"role": "assistant", "content": "a boat"},
+		captioned,
+		captioned,
+		{"role": "user", "content": "no bytes"},
+	}, renderedChatMessages(t, mc.BuildOpenAIChatCompletionParams("m")))
+
+	// A background call does not know whether its model takes images.
+	require.Equal(t, []map[string]any{
+		{"role": "user", "content": "what is this?"},
+		{"role": "assistant", "content": "a boat"},
+		{"role": "assistant", "content": ""},
+		{"role": "user", "content": "no bytes"},
+		{"role": "user", "content": "summarize"},
+	}, renderedChatMessages(t, UtilityChatCompletionParams("m", UtilityRequest{Context: mc, Input: "summarize"})))
+	require.NotEmpty(t, mc.Segments[0].UserImages, "the turn's own context is untouched")
+}
+
+func renderedChatMessages(t *testing.T, params openai.ChatCompletionNewParams) []map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	require.NoError(t, err)
+	return decodeRequestMessages(t, raw)
 }

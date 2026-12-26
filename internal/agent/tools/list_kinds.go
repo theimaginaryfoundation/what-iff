@@ -132,7 +132,7 @@ func (t *ListTool) listSandboxFiles(ctx context.Context, chat *models.Chat, a li
 		if name != "" && !strings.Contains(strings.ToLower(fa.Name), strings.ToLower(name)) {
 			continue
 		}
-		if fileType != "" && !strings.EqualFold(fa.FileType, fileType) {
+		if fileType != "" && !strings.Contains(strings.ToLower(fa.FileType), strings.ToLower(fileType)) {
 			continue
 		}
 		matched = append(matched, fa)
@@ -389,7 +389,7 @@ func (t *ListTool) listMCPServers(ctx context.Context, chat *models.Chat, scope 
 	toolsByServer := map[uuid.UUID][]string{}
 	discoveryErrors := map[uuid.UUID]string{}
 	if t.mcpDiscoverer != nil && len(servers) > 0 {
-		out, discoverErr := t.mcpDiscoverer.DiscoverTools(ctx, chat.UserID, servers)
+		out, discoverErr := t.mcpDiscoverer.DiscoverTools(ctx, servers)
 		for _, tool := range out.Tools {
 			toolsByServer[tool.ConnectorID] = append(toolsByServer[tool.ConnectorID], tool.FullName)
 		}
@@ -461,7 +461,7 @@ func agentFriendlyMCPStatusDetail(status string) string {
 	case models.MCPServerStatusActive:
 		return "Connector is healthy and available for tool discovery."
 	case models.MCPServerStatusRefreshError:
-		return "Connector is reachable, but authentication refresh needs attention."
+		return "Connector has a temporary problem; it is tried again automatically."
 	case models.MCPServerStatusInvalid:
 		return "Connector discovery failed. Check authentication or server configuration."
 	case models.MCPServerStatusDisabled:

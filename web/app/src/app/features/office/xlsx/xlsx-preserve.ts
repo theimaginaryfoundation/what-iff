@@ -13,6 +13,7 @@ import {
 } from '../shared/ooxml';
 import { XlsxDefinedName, mergeDefinedNamesXml } from './xlsx-defined-names';
 import { XlsxExtras } from './xlsx-extras';
+import { UniverWorkbook } from './univer-sheet-types';
 import {
   CT_SLICER,
   CT_SLICER_CACHE,
@@ -59,6 +60,7 @@ const CT_WORKBOOK_MACRO = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
 const REL_OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const REL_DRAWING = `${REL_OFFICE}/drawing`;
 const REL_CHART = `${REL_OFFICE}/chart`;
+const REL_CHARTSHEET = `${REL_OFFICE}/chartsheet`;
 const REL_PIVOT_TABLE = `${REL_OFFICE}/pivotTable`;
 const REL_PIVOT_CACHE_DEF = `${REL_OFFICE}/pivotCacheDefinition`;
 const REL_TABLE = `${REL_OFFICE}/table`;
@@ -82,6 +84,8 @@ export interface PreservedChart {
   /** The drawing anchor, zero-based grid cells with EMU offsets. */
   from: { col: number; colOff: number; row: number; rowOff: number };
   to: { col: number; colOff: number; row: number; rowOff: number };
+  /** The size in EMUs, for an anchor that says where a chart starts and how big it is rather than where it ends. */
+  size?: { width: number; height: number };
   /** The chart part's path, a key into `parts`. */
   chartPath: string;
   name: string;
@@ -109,6 +113,8 @@ export interface PreservedParts {
   bySheet: Record<string, PreservedSheet>;
   /** Pivot cache definitions referenced from the workbook: cacheId to part path. */
   pivotCaches: { cacheId: string; path: string }[];
+  /** Pivot tables made here that have no fields yet: their parts only hold their names, and are not saved. */
+  unfinishedPivots?: string[];
   /** External workbook links, in the order the workbook lists them (formulas index them by position). */
   externalLinks: string[];
   vbaProject?: string;
@@ -120,6 +126,28 @@ export interface PreservedParts {
   extras?: XlsxExtras;
   /** Slicer and timeline parts, whose references are written after the rest (xlsx-slicers.ts). */
   slicers?: SlicerPreserved;
+}
+
+/** What a save writes: everything but the unfinished pivot tables and the caches made for them. */
+export function withoutUnfinishedPivots(p: PreservedParts): PreservedParts {
+  if (!p.unfinishedPivots?.length) return p;
+  const pivots = new Set(p.unfinishedPivots);
+  const left = new Set(
+    p.unfinishedPivots.flatMap(path => [
+      path,
+      ...(p.rels[path] ?? []).filter(r => r.type === REL_PIVOT_CACHE_DEF).map(r => resolveTarget(path, r.target)),
+    ]),
+  );
+  const kept = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([path]) => !left.has(path)));
+  return {
+    ...p,
+    parts: kept(p.parts),
+    rels: kept(p.rels),
+    pivotCaches: p.pivotCaches.filter(c => !left.has(c.path)),
+    bySheet: Object.fromEntries(
+      Object.entries(p.bySheet).map(([name, sheet]) => [name, { ...sheet, pivotTables: sheet.pivotTables.filter(t => !pivots.has(t)) }]),
+    ),
+  };
 }
 
 /** Whether the original package held anything that goes back by surgery. */
@@ -143,6 +171,11 @@ export function hasMacros(p: PreservedParts | null | undefined): boolean {
 
 export function emptyPreservedSheet(): PreservedSheet {
   return { pivotTables: [], tables: [], exts: [], threadedComments: false, slicers: false };
+}
+
+/** The sheet a table is on, by name. A slicer or a pivot that reads the table can be on another one. */
+export function sheetOfTable(preserved: PreservedParts, tablePath: string): string | null {
+  return Object.entries(preserved.bySheet).find(([, part]) => part.tables.includes(tablePath))?.[0] ?? null;
 }
 
 /** Collects everything to carry from the original package, per sheet name and for the workbook. */
@@ -173,6 +206,8 @@ export async function collectPreservedParts(pkg: OoxmlPackage): Promise<Preserve
     const relId = attr(sheet, NS.r, 'id');
     const rel = relId ? wbRels.get(relId) : undefined;
     if (!rel) continue;
+    // A chart sheet has no grid to come back to; the import reports it as dropped (unreadSheets).
+    if (rel.type === REL_CHARTSHEET) continue;
     const sheetPath = resolveTarget(wbPath, rel.target);
     const sheetRels = await pkg.rels(sheetPath);
     const entry = emptyPreservedSheet();
@@ -259,6 +294,38 @@ export async function collectPreservedParts(pkg: OoxmlPackage): Promise<Preserve
   return out;
 }
 
+/**
+ * The sheets of the original that the editor did not read, chart sheets above all. They have no grid,
+ * so nothing here stands for them and a save writes the workbook without them.
+ */
+export async function unreadSheets(pkg: OoxmlPackage, wb: Document, read: UniverWorkbook): Promise<{ name: string; chart: boolean }[]> {
+  const rels = await pkg.rels('xl/workbook.xml');
+  const ns = wb.documentElement.namespaceURI ?? '';
+  return children(children(wb.documentElement, ns, 'sheets')[0], ns, 'sheet')
+    .filter(sheet => !read.sheets[importedSheetId(sheet.getAttribute('sheetId'))])
+    .map(sheet => ({
+      name: sheet.getAttribute('name') ?? '',
+      chart: rels.get(attr(sheet, NS.r, 'id') ?? '')?.type === REL_CHARTSHEET,
+    }));
+}
+
+/**
+ * Sheets renamed since the import that held charts, tables or other kept objects, by their new names.
+ * What is kept goes back by sheet name, so a renamed sheet is saved without it.
+ */
+export function renamedSheetsWithObjects(preserved: PreservedParts, workbook: UniverWorkbook): string[] {
+  return Object.entries(preserved.bySheet).flatMap(([name, entry]) => {
+    if (!entry.drawing && !entry.tables.length && !entry.pivotTables.length && !entry.exts.length) return [];
+    const now = workbook.sheets[importedSheetId(preserved.slicers?.sheetIds[name])]?.name;
+    return now && now !== name ? [now] : [];
+  });
+}
+
+/** The id a sheet gets on import, from its sheetId in the workbook part. */
+export function importedSheetId(sheetId: string | number | null | undefined): string {
+  return `sheet-${Number(sheetId)}`;
+}
+
 /** The anchors of a drawing: charts with their positions, and a count of everything else that is not a picture. */
 function drawingContents(
   drawing: Document,
@@ -286,7 +353,11 @@ function drawingContents(
       let to = children(anchor, XDR, 'to')[0] ? marker('to') : { col: from.col + 8, colOff: 0, row: from.row + 15, rowOff: 0 };
       if (anchor.localName === 'oneCellAnchor') to = { col: from.col + 8, colOff: 0, row: from.row + 15, rowOff: 0 };
       const name = anchor.getElementsByTagNameNS(XDR, 'cNvPr')[0]?.getAttribute('name') ?? 'Chart';
-      charts.push({ from, to, chartPath: resolveTarget(drawingPath, rel.target), name });
+      const chart: PreservedChart = { from, to, chartPath: resolveTarget(drawingPath, rel.target), name };
+      const ext = children(anchor, XDR, 'ext')[0];
+      const size = { width: Number(ext?.getAttribute('cx')), height: Number(ext?.getAttribute('cy')) };
+      if (size.width > 0 && size.height > 0) chart.size = size;
+      charts.push(chart);
       continue;
     }
     if (
@@ -294,7 +365,8 @@ function drawingContents(
       anchor.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2012/slicer', 'slicer').length
     )
       slicers++;
-    else if (content.some(el => el.localName !== 'pic')) shapes++;
+    // ExcelJS does not read a picture placed by absolute position, so it is kept as a shape is.
+    else if (content.some(el => el.localName !== 'pic') || (content.length && anchor.localName === 'absoluteAnchor')) shapes++;
   }
   return { charts, shapes, slicers };
 }
@@ -437,8 +509,8 @@ export async function injectPreservedParts(bytes: Uint8Array, preserved: Preserv
     }
     if (entry.exts.length) {
       const extXml = entry.exts.join('');
-      if (/<extLst\b[^>]*\/>/.test(sheetXml)) sheetXml = sheetXml.replace(/<extLst\b[^>]*\/>/, `<extLst>${extXml}</extLst>`);
-      else if (/<\/extLst>/.test(sheetXml)) sheetXml = sheetXml.replace('</extLst>', `${extXml}</extLst>`);
+      if (/<extLst\b[^>]*\/>/.test(sheetXml)) sheetXml = sheetXml.replace(/<extLst\b[^>]*\/>/, () => `<extLst>${extXml}</extLst>`);
+      else if (/<\/extLst>/.test(sheetXml)) sheetXml = sheetXml.replace('</extLst>', () => `${extXml}</extLst>`);
       else sheetXml = insertBefore(sheetXml, `<extLst>${extXml}</extLst>`, []);
     }
     if (!/xmlns:r=/.test(sheetXml.slice(0, 800))) sheetXml = sheetXml.replace('<worksheet ', `<worksheet xmlns:r="${NS.r}" `);
@@ -495,7 +567,7 @@ export async function injectPreservedParts(bytes: Uint8Array, preserved: Preserv
   const overrides = Object.entries(preserved.parts)
     .map(([path, part]) => `<Override PartName="/${rename.get(path)}" ContentType="${part.contentType}"/>`)
     .join('');
-  ct = ct.replace('</Types>', `${overrides}</Types>`);
+  ct = ct.replace('</Types>', () => `${overrides}</Types>`);
   if (preserved.vbaProject) ct = ct.replace(`ContentType="${CT_WORKBOOK}"`, `ContentType="${CT_WORKBOOK_MACRO}"`);
   pkg.put('[Content_Types].xml', ct);
   return pkg.save(preserved.vbaProject ? XLSM_MIME : XLSX_MIME);
@@ -544,7 +616,7 @@ function idAllocator(rels: Relationship[]): () => string {
   };
 }
 
-function relative(fromPart: string, toPart: string): string {
+export function relative(fromPart: string, toPart: string): string {
   const fromDir = fromPart
     .slice(0, fromPart.lastIndexOf('/') + 1)
     .split('/')
@@ -555,7 +627,7 @@ function relative(fromPart: string, toPart: string): string {
   return [...Array(fromDir.length - i).fill('..'), ...to.slice(i)].join('/');
 }
 
-function relsXml(rels: Relationship[]): string {
+export function relsXml(rels: Relationship[]): string {
   const entries = rels
     .map(
       r =>

@@ -44,22 +44,29 @@ export class CommandPaletteService implements OnDestroy {
   readonly loading = signal(false);
 
   private readonly handlers = new Set<CommandPaletteHandler>();
-  private readonly staticCommands = new Map<string, PaletteCommand>();
+  private readonly staticCommands = signal<ReadonlyMap<string, PaletteCommand>>(new Map());
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private inflight: Subscription | null = null;
 
-  /** Static commands matching the current query, ranked by relevance. Empty query returns all. */
-  readonly commandResults: Signal<PaletteCommand[]> = computed(() => {
-    const q = this.query().trim();
-    const all = Array.from(this.staticCommands.values());
-    if (!q) return all;
-    const items: Array<{ cmd: PaletteCommand } & RankableItem> = all.map(cmd => ({
-      cmd,
-      label: cmd.label,
-      description: [cmd.description ?? '', ...(cmd.keywords ?? [])].filter(Boolean).join(' '),
-    }));
-    return rankResults(items, q).map(scored => scored.cmd);
-  });
+  /**
+   * Static commands matching the current query, ranked by relevance. Empty query returns all.
+   * Commands are often registered again unchanged; the list then stays the same one, so an open
+   * palette keeps its highlighted row.
+   */
+  readonly commandResults: Signal<PaletteCommand[]> = computed(
+    () => {
+      const q = this.query().trim();
+      const all = Array.from(this.staticCommands().values());
+      if (!q) return all;
+      const items: Array<{ cmd: PaletteCommand } & RankableItem> = all.map(cmd => ({
+        cmd,
+        label: cmd.label,
+        description: [cmd.description ?? '', ...(cmd.keywords ?? [])].filter(Boolean).join(' '),
+      }));
+      return rankResults(items, q).map(scored => scored.cmd);
+    },
+    { equal: (a, b) => a.length === b.length && a.every((cmd, i) => looksTheSame(cmd, b[i])) },
+  );
 
   ngOnDestroy(): void {
     this.cancelTimers();
@@ -114,15 +121,17 @@ export class CommandPaletteService implements OnDestroy {
 
   /** Registers a static palette command. Returns an idempotent disposer. */
   registerCommand(command: PaletteCommand): () => void {
-    this.staticCommands.set(command.id, command);
+    this.staticCommands.update(commands => new Map(commands).set(command.id, command));
     return () => {
-      this.staticCommands.delete(command.id);
+      // The id may belong to a newer command by now.
+      if (this.staticCommands().get(command.id) !== command) return;
+      this.staticCommands.update(commands => new Map([...commands].filter(([id]) => id !== command.id)));
     };
   }
 
   /** Runs a command by id and closes the palette. No-op for unknown ids. */
   runCommand(id: string): void {
-    const command = this.staticCommands.get(id);
+    const command = this.staticCommands().get(id);
     if (!command) return;
     this.close();
     void command.run();
@@ -165,4 +174,9 @@ export class CommandPaletteService implements OnDestroy {
     this.inflight = null;
     this.loading.set(false);
   }
+}
+
+/** Whether two commands make the same row. `run` is left out: a row runs whatever its id is registered to. */
+function looksTheSame(a: PaletteCommand, b: PaletteCommand): boolean {
+  return a.id === b.id && a.label === b.label && a.description === b.description && a.icon === b.icon;
 }

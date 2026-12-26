@@ -94,7 +94,11 @@ func init() {
 				disabled[k] = v
 			}
 		}
-		if len(buzzChannelsFor(context.Background(), buzzToolStoreFor(a), chat)) == 0 {
+		channels, err := buzzChannelsFor(context.Background(), buzzToolStoreFor(a), chat)
+		if err != nil {
+			a.logChannelsUnread(buzzPostToolName, chat, err)
+		}
+		if len(channels) == 0 {
 			disabled[buzzPostToolName] = true
 		}
 		return disabled
@@ -108,7 +112,11 @@ func init() {
 				parts = append(parts, s)
 			}
 		}
-		if s := buzzDeveloperContext(buzzChannelsFor(context.Background(), buzzToolStoreFor(a), chat), chat, buzzToolAvailable(chat)); s != "" {
+		channels, err := buzzChannelsFor(context.Background(), buzzToolStoreFor(a), chat)
+		if err != nil {
+			a.logChannelsUnread(buzzPostToolName, chat, err)
+		}
+		if s := buzzDeveloperContext(channels, chat, buzzToolAvailable(chat)); s != "" {
 			parts = append(parts, s)
 		}
 		return strings.Join(parts, "\n\n")
@@ -117,14 +125,14 @@ func init() {
 
 // buzzChannelsFor lists the Buzz channels the chat can post to. As for Discord, an ordinary
 // chat may reach every channel its persona is bound to; a sandboxed chat, or a relay thread of
-// either relay, only the channel(s) bound to this very thread.
-func buzzChannelsFor(ctx context.Context, store buzzToolStore, chat *models.Chat) []models.BuzzBinding {
+// either relay, only the channel(s) bound to this very thread. An error is a failed read.
+func buzzChannelsFor(ctx context.Context, store buzzToolStore, chat *models.Chat) ([]models.BuzzBinding, error) {
 	if store == nil || chat == nil || chat.PersonalityID == uuid.Nil || !buzzRelayOn() {
-		return nil
+		return nil, nil
 	}
 	bindings, err := store.ListBuzzBindingsForPersonality(ctx, chat.UserID, chat.PersonalityID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	ownOnly := relayScoped(ctx, store, chat)
 	var usable []models.BuzzBinding
@@ -134,7 +142,7 @@ func buzzChannelsFor(ctx context.Context, store buzzToolStore, chat *models.Chat
 		}
 		usable = append(usable, b)
 	}
-	return usable
+	return usable, nil
 }
 
 func buzzToolAvailable(chat *models.Chat) bool {
@@ -204,7 +212,10 @@ func resolveBuzzPost(ctx context.Context, store buzzToolStore, chat *models.Chat
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Channel) == "" {
 		return relayPostTarget{}, fmt.Errorf("post_to_buzz needs a channel")
 	}
-	bindings := buzzChannelsFor(ctx, store, chat)
+	bindings, err := buzzChannelsFor(ctx, store, chat)
+	if err != nil {
+		return relayPostTarget{}, fmt.Errorf("%w: %w", errChannelsUnread, err)
+	}
 	if len(bindings) == 0 {
 		return relayPostTarget{}, fmt.Errorf("this persona has no connected Buzz channels")
 	}

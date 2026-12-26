@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -62,6 +63,9 @@ type MCPServer struct {
 	// #561). It is stored unencrypted: credentials belong in the auth fields. Nil or empty
 	// means the connector sends nothing extra.
 	FixedArguments map[string]any `json:"fixed_arguments,omitempty"`
+
+	// OAuthRefreshRetries counts the token refreshes in a row that got no usable answer.
+	OAuthRefreshRetries int `json:"-"`
 
 	// UnattendedWrites is which tools turns nobody is watching may run (ADR 0x061 §2): one of
 	// the MCPUnattendedWrites values, allow when empty.
@@ -148,6 +152,49 @@ type MCPOAuthTokenSet struct {
 	RefreshTokenExpiresAt *time.Time
 	AuthenticatedAt       *time.Time
 	LastRefreshAt         *time.Time
+	// Replaces is the sign-in these tokens renew. The save is refused when the connector has another
+	// one by then, so its newer tokens stay. Nil for a sign-in, which replaces whatever is there.
+	Replaces *MCPOAuthSignIn
+}
+
+// MCPOAuthSignIn tells one sign-in of a connector from another. The refresh token alone does not: a
+// provider may give the same one again, or none, when the person signs in again.
+type MCPOAuthSignIn struct {
+	RefreshToken    string
+	AuthenticatedAt *time.Time
+}
+
+// Same reports whether both are the same sign-in, with the same refresh token.
+func (s *MCPOAuthSignIn) Same(other *MCPOAuthSignIn) bool {
+	if strings.TrimSpace(s.RefreshToken) != strings.TrimSpace(other.RefreshToken) {
+		return false
+	}
+	if s.AuthenticatedAt == nil || other.AuthenticatedAt == nil {
+		return s.AuthenticatedAt == other.AuthenticatedAt
+	}
+	return s.AuthenticatedAt.Equal(*other.AuthenticatedAt)
+}
+
+// OAuthSignIn is the sign-in s holds; its fields are empty when it has none.
+func (s *MCPServer) OAuthSignIn() *MCPOAuthSignIn {
+	return &MCPOAuthSignIn{RefreshToken: s.OAuthRefreshToken, AuthenticatedAt: s.OAuthAuthenticatedAt}
+}
+
+// MCPOAuthRefreshFailure is a token request that brought no tokens.
+type MCPOAuthRefreshFailure struct {
+	// Reason is shown to the person.
+	Reason string
+	// Refused is whether the sign-in server refused the refresh token, rather than being out of
+	// reach. Only refusals in a row are counted, since only they say something about the sign-in.
+	Refused bool
+	// Terminal means only the person can go on, by signing in: nothing is tried again before that.
+	Terminal bool
+	// RetryAt is when to try again; nil is at the next sweep.
+	RetryAt *time.Time
+	// SignIn is the sign-in the connector had when the request was made. A connector that has another
+	// one by then is left alone, since the failure says nothing about that one. Nil applies the
+	// failure whatever the connector holds.
+	SignIn *MCPOAuthSignIn
 }
 
 // AgentConnectorEnable is an audit record of connectors an agent turned on for a thread

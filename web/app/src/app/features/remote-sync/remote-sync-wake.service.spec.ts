@@ -8,6 +8,7 @@ import { PersonalityChange, PersonalityService } from '../../core/services/perso
 import { ThreadListService } from '../../core/services/thread-list.service';
 import { RemoteSyncService, RemoteSyncSettings } from './remote-sync.service';
 import { RemoteSyncWakeService } from './remote-sync-wake.service';
+import { replaceForTest } from '../../core/utils/replace-property.test-fixtures';
 
 describe('RemoteSyncWakeService', () => {
   const loggedIn = signal(false);
@@ -42,7 +43,7 @@ describe('RemoteSyncWakeService', () => {
     api = { available: vi.fn(() => of(true)), wake: vi.fn(() => of({ started: false, rematched: 0 })), get: vi.fn() };
     personaChanges = new Subject<PersonalityChange>();
     threadList = { refresh: vi.fn(() => Promise.resolve()) };
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    replaceForTest(document, 'visibilityState', { get: () => visibility });
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),

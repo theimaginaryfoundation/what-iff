@@ -1,0 +1,51 @@
+=== agent_file_read ===
+Read a text file front to back, or pull out the section under a heading.
+
+=== agent_file_write ===
+Create and change the personality's own text files: notes, journals, drafts and checklists.
+
+=== archive_memory ===
+Archive a wrong or outdated memory so it is no longer recalled. Nothing is deleted; you can restore it.
+
+=== create_agent_job ===
+Create a one-time, recurring or repeated task using natural-language timing. Run it in the current or a new thread, optionally with a different model or skills.
+
+=== create_mode ===
+Create a new mode for this personality, after you approve it.
+
+=== create_personality ===
+Create a new personality, after you approve its name and prompt.
+
+=== create_skill ===
+Save how you want a recurring task done as a skill, after you approve it.
+
+=== diagram ===
+Create and change draw.io diagrams by element: boxes, connectors, swimlanes and notes.
+
+=== entity_get ===
+Look up entity pages about people, places and projects by name or name prefix, following their [[links]].
+
+=== entity_write ===
+Write, update, add to or delete an entity page about a person, place, project or other thing.
+
+=== generate_expressions ===
+Generate expression portraits for this personality as candidates the user keeps or discards.
+
+=== generate_image ===
+Create an image from a written description. Choose your default model.
+
+=== run_subagent ===
+Run a focused sub-agent with an optional personality, model, or skills and return its result.
+
+=== update_agent_job ===
+Change an existing scheduled task: its timing, wording, thread, model or skills, or pause and resume it.
+
+=== update_mode ===
+Add to a mode's context and skills as it learns; edits, renames and model changes need your approval.
+
+=== update_personality ===
+Change this personality's own prompt, name or expression labels, after you approve the exact change.
+
+=== update_skill ===
+Add to a skill's instructions when it was missing something; edits need your approval.
+

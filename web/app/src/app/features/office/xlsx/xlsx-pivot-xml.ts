@@ -1,5 +1,14 @@
 import { GridValue } from '../sheets/sheet-grid';
-import { Aggregate, BLANK_LABEL, PivotAxisItem, PivotConfig, PivotResult, PivotValueField, itemLabel } from '../sheets/pivots/pivot-engine';
+import {
+  Aggregate,
+  BLANK_LABEL,
+  PivotAxisItem,
+  PivotConfig,
+  PivotResult,
+  PivotValueField,
+  itemLabel,
+  numberRange,
+} from '../sheets/pivots/pivot-engine';
 import { RangeRef, parseRangeA1 } from '../shared/a1';
 import { NS, attr, children, elementChildren, escapeXml, parseXml, serializeXml } from '../shared/ooxml';
 
@@ -217,7 +226,8 @@ export function cacheColumns(
       if (!typed.has(label))
         typed.set(label, label === BLANK_LABEL ? null : numericOnly && !Number.isNaN(Number(label)) ? Number(label) : label);
     }
-    for (const label of typed.keys()) if (!items.includes(label)) items.push(label);
+    const known = new Set(items);
+    for (const label of typed.keys()) if (!known.has(label)) items.push(label);
     return { name, items, typed, numericOnly, hasBlank, shared: !numericOnly || hasBlank || axisFields.has(name) };
   });
 }
@@ -239,7 +249,8 @@ function cacheFieldXml(column: CacheColumn, numFmtId: string | null): string {
     if (hasText) attrs.push('containsMixedTypes="1"');
     attrs.push('containsNumber="1"');
     if (numbers.every(Number.isInteger)) attrs.push('containsInteger="1"');
-    attrs.push(`minValue="${Math.min(...numbers)}"`, `maxValue="${Math.max(...numbers)}"`);
+    const { min, max } = numberRange(numbers);
+    attrs.push(`minValue="${min}"`, `maxValue="${max}"`);
   }
   if (numbers.length && column.hasBlank) attrs.push('containsBlank="1"');
   const open = `sharedItems${attrs.length ? ` ${attrs.join(' ')}` : ''}`;

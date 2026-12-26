@@ -190,6 +190,7 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 		tools.RecallToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			// Files made earlier in the turn are not stored yet; fetch finds them by name (what-iff#547).
 			ctx = tools.WithPendingTurnFiles(ctx, chatCtx.pendingTurnFiles)
+			ctx = tools.WithAnsweringMessage(ctx, chatCtx.triggerMessageID)
 			out, memories, attachments, err := a.recallTool.Recall(ctx, chatCtx.chat, input)
 			if err == nil && len(memories) > 0 {
 				chatCtx.addLoadedMemories(memories)
@@ -238,7 +239,7 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 		}
 		chatCtx.setMCPServerCache(servers, loadedByServer)
 	}
-	if !mcpToolIsLoaded(chatCtx, use.Name) {
+	if !chatCtx.subagent && !mcpToolIsLoaded(chatCtx, use.Name) {
 		if mcpToolLoadedOutOfScope(chatCtx, servers, use.Name) {
 			return "", nil, fmt.Errorf("mcp tool %q belongs to a connector that is not in scope right now (it comes from a skill that is not active); it can't be called until that skill is active again", use.Name)
 		}

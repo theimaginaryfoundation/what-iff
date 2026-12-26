@@ -29,7 +29,7 @@ const (
 	// ModelProviderZAI routes through z.ai's Anthropic-compatible Messages API
 	// (GLM models). It reuses the entire Claude rendering/adapter path with a
 	// different base URL + API key; only Anthropic-native tool features
-	// (web search, beta MCP, prompt caching) differ — see IsNativeAnthropicModel.
+	// (web search, prompt caching) differ — see IsNativeAnthropicModel.
 	ModelProviderZAI ModelProvider = "zai"
 	// ModelProviderGoogle routes through Google's OpenAI-compatible Chat
 	// Completions API (Gemini models). This is a distinct API family from the
@@ -474,7 +474,7 @@ func providerForModel(provider, name string) ModelProvider {
 
 // IsAnthropicModel reports whether a model is served by Anthropic's own API
 // (native Anthropic). This gates Anthropic-native tool features (native web
-// search, beta MCP). z.ai GLM models share the Messages API wire format but are
+// search). z.ai GLM models share the Messages API wire format but are
 // NOT native Anthropic — use UsesAnthropicMessagesAPI for rendering/adapter routing.
 // When provider is set (from the DB row), it takes precedence over the seed catalog.
 func IsAnthropicModel(provider, name string) bool {
@@ -482,7 +482,7 @@ func IsAnthropicModel(provider, name string) bool {
 }
 
 // IsNativeAnthropicModel is an explicit alias for IsAnthropicModel used at call
-// sites that gate Anthropic-only features (web search, beta MCP, prompt caching)
+// sites that gate Anthropic-only features (web search, prompt caching)
 // so intent is clear alongside UsesAnthropicMessagesAPI.
 func IsNativeAnthropicModel(provider, name string) bool {
 	return IsAnthropicModel(provider, name)

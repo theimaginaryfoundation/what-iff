@@ -15,11 +15,11 @@ if (!window.matchMedia) {
   });
 }
 
-// Installed fresh before every test, not once at module load. The unit-test
-// builder runs with `isolate: false`, so every spec file in a worker shares one
-// `navigator` object; a spy left installed on a shared `clipboard.writeText`
-// carries its call history into later specs and makes `not.toHaveBeenCalled()`
-// fail depending on file order.
+// The unit-test builder runs with `isolate: false`, so every spec file in a
+// worker shares one `navigator` object. With coverage on, as in CI, it also
+// evaluates this file only once per worker: the hooks here then cover the first
+// spec file alone. A spec that needs another clipboard, or any other property
+// of `navigator` or `document`, must put it back itself (`replaceForTest`).
 function installClipboardStub(): void {
   Object.defineProperty(navigator, 'clipboard', {
     value: {

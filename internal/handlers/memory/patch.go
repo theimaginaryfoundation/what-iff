@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -146,23 +145,19 @@ func (h *Handler) PatchMemory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updated, err := h.store.UpdateMemory(r.Context(), userID, memoryID, patch)
-	if err == datastore.ErrMemoryNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Memory not found", err)
-		return
-	}
-	if err == datastore.ErrChatNotFound || err == datastore.ErrPersonalityNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, err.Error(), err)
-		return
-	}
 	if err != nil {
-		h.logger.Error("failed to patch memory", zap.String("user_id", userID.String()), zap.String("memory_id", memoryID.String()), zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to patch memory", err)
+		status, message := classifyMemoryWriteError(err)
+		if status >= http.StatusInternalServerError {
+			h.logger.Error("failed to patch memory", zap.String("user_id", userID.String()), zap.String("memory_id", memoryID.String()), zap.Error(err))
+			message = "Failed to patch memory"
+		}
+		handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, message, err)
 		return
 	}
 	// Only a content patch can invalidate the embedding (UpdateMemory drops it
 	// when the content actually changes); embedMemories re-embeds only then.
 	if patch.Content != nil {
-		h.embedMemories(r.Context(), userID, []uuid.UUID{updated.ID})
+		h.embedMemories(r.Context(), w, userID, []uuid.UUID{updated.ID})
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, updated)

@@ -351,14 +351,22 @@ func threadView(th models.FileCommentThread, text string, pagePath func(string) 
 	return v
 }
 
+// checkCommentText refuses a comment with no text or too many characters.
+func checkCommentText(text string) error {
+	if text == "" {
+		return fileRefusalf("text is required")
+	}
+	if utf8.RuneCountInString(text) > fileCommentMaxText {
+		return fileRefusalf("a comment can be at most %d characters", fileCommentMaxText)
+	}
+	return nil
+}
+
 func (t *FileCommentsTool) change(ctx context.Context, chat *models.Chat, att *models.FileAttachment, args fileCommentsArgs) (fileCommentsResult, error) {
 	text := strings.TrimSpace(args.Text)
 	if args.Action != "resolve" {
-		if text == "" {
-			return fileCommentsResult{}, fileRefusalf("text is required")
-		}
-		if len(text) > fileCommentMaxText {
-			return fileCommentsResult{}, fileRefusalf("a comment can be at most %d characters", fileCommentMaxText)
+		if err := checkCommentText(text); err != nil {
+			return fileCommentsResult{}, err
 		}
 	}
 	authorID, authorName := AgentCommentAuthor(chat)
@@ -488,11 +496,8 @@ func (t *FileCommentsTool) runOffice(ctx context.Context, chat *models.Chat, att
 	text := strings.TrimSpace(args.Text)
 	switch args.Action {
 	case "reply", "add":
-		if text == "" {
-			return fileCommentsResult{}, fileRefusalf("text is required")
-		}
-		if len(text) > fileCommentMaxText {
-			return fileCommentsResult{}, fileRefusalf("a comment can be at most %d characters", fileCommentMaxText)
+		if err := checkCommentText(text); err != nil {
+			return fileCommentsResult{}, err
 		}
 	case "resolve":
 		if args.Resolved == nil {

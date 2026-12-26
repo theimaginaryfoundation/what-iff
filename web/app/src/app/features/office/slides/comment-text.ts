@@ -2,9 +2,11 @@
  * Text positions for comments on a range of a shape's text (ADR 0x045), counted as PowerPoint
  * counts them and as `plainText` writes them: the characters of each run, one character for a line
  * break, and one between paragraphs. These map that count to and from the text the canvas renders
- * (text-dom.ts): `<p>` per paragraph, `<br>` for a line break, and a lone `<br>` in an empty
+ * (text-dom.ts): `<p>` per paragraph, `<br>` for a line break, and a marked `<br>` in an empty
  * paragraph that is not text at all.
  */
+
+import { EMPTY_LINE_ATTRIBUTE } from '../pptx/pptx-text';
 
 interface Segment {
   node: Node;
@@ -29,7 +31,7 @@ function segments(root: HTMLElement): { list: Segment[]; total: number } {
         const length = node.textContent?.length ?? 0;
         list.push({ node, start: at, length, text: true });
         at += length;
-      } else if (node.nodeName === 'BR') {
+      } else if (node.nodeName === 'BR' && !(node as Element).hasAttribute(EMPTY_LINE_ATTRIBUTE)) {
         list.push({ node, start: at, length: 1, text: false });
         at += 1;
       }

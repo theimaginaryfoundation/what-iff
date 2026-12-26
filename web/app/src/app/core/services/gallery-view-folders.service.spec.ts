@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import type { MockedObject } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -187,12 +188,14 @@ describe('GalleryViewService folders', () => {
     });
 
     it('keeps the images and shows the server’s reason when the move fails', async () => {
-      api.moveImages.mockReturnValue(throwError(() => ({ error: { error: 'Choose at least one image' } })));
+      api.moveImages.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'Choose at least one image' } })),
+      );
       expect(await service.moveImages(['a'], 'x')).toBe(false);
       expect(service.folderError()).toBe('Choose at least one image');
       expect(service.images().length).toBe(2);
 
-      api.moveImages.mockReturnValue(throwError(() => new Error('network')));
+      api.moveImages.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
       await service.moveImages(['a'], 'x');
       expect(service.folderError()).toBe('Could not move the images.');
     });
@@ -230,7 +233,7 @@ describe('GalleryViewService folders', () => {
       expect(await service.moveFolder('charts', 'Charts')).toBe(true);
       expect(api.moveFolder).not.toHaveBeenCalled();
 
-      api.moveFolder.mockReturnValue(throwError(() => ({ error: { error: 'invalid folder' } })));
+      api.moveFolder.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'invalid folder' } })));
       expect(await service.moveFolder('charts', 'other')).toBe(false);
       expect(service.folderError()).toBe('invalid folder');
     });

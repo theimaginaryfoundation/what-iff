@@ -158,7 +158,7 @@ Every mention and every answer lands in the channel's relay thread in WhatIff. M
 
 You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel in Slack** above the message box and the next reply goes to Slack as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line that always names the ones your next reply will go to.
 
-You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
+You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. If the app tucks part of a reply into collapsed [**Progress notes**](advanced-reasoning.md), only the answer below them is posted. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
 
 Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you move the channel to another thread before the reply is finished, the reply isn't posted there. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-mention)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
 
@@ -241,6 +241,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "That channel is paused or needs attention, so nothing is posted there. Turn it back on first." | The app is paused, its tokens are refused, or the channel is broken. Fix that on the Slack tab, then try posting again. |
 | It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and the app isn't paused. If the thread was taken out of its sandbox, mentions are paused until you acknowledge it or use **Move to another thread**. Messages from other bots are only answered with **Answer other apps' bots** on, and edits to old messages are never answered. |
 | "Sorry, I couldn't reply to that just now." | The reply failed on WhatIff's side. The notice deliberately says nothing about your account. Check the relay thread to see what happened, then mention it again. |
+| "I was restarted before I could answer. Please ask me again." | WhatIff restarted while your personality was working on that message, or before it got to it. It doesn't start over by itself, because it may already have done part of the work. Mention it again. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
 
