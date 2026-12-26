@@ -1,0 +1,91 @@
+Messages an hour, two days and three weeks after the one before say so in their time stamp.
+OpenAI Responses (gpt-5.1)
+
+======== request 1: turn 1 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the usual ones
+instructions: |
+
+  {{base system prompt}}
+
+
+  ---
+
+  **Your personality prompt:**
+
+  You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+  {{about these instructions}}
+input:
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] I heard something in the hedge.
+    role: user
+  - content: Probably me.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 10:02:00 +00:00, about an hour since the last message] Back from the hide.
+    role: user
+
+======== request 2: turn 2 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the same as request 1
+instructions: the same as request 1
+input: the first 2 the same as request 1, then
+  - content: [sys:Mon 2026-03-02 10:02:00 +00:00, about an hour since the last message] Back from the hide.
+    role: user
+  - content: Noted.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Wed 2026-03-04 10:04:00 +00:00, 2 days since the last message] Sorry, long weekend.
+    role: user
+
+======== request 3: turn 3 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the same as request 2
+instructions: the same as request 2
+input: the first 4 the same as request 2, then
+  - content: [sys:Wed 2026-03-04 10:04:00 +00:00, 2 days since the last message] Sorry, long weekend.
+    role: user
+  - content: Noted.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Wed 2026-03-25 10:06:00 +00:00, 3 weeks since the last message] Right. Where were we?
+    role: user

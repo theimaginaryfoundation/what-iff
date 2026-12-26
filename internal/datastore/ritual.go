@@ -139,10 +139,22 @@ func (d *Datastore) CreateRitual(ctx context.Context, userID uuid.UUID, ritual m
 		SetUserInvocable(ritual.IsUserInvocable()).
 		SetOwnerID(userID)
 	if ritual.MCPServerIDs != nil && len(*ritual.MCPServerIDs) > 0 {
+		if err := d.validateUserOwnsMCPServerIDs(ctx, tx, userID, *ritual.MCPServerIDs); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		create.AddMcpServerIDs((*ritual.MCPServerIDs)...)
 	}
 
 	if ritual.PersonalityID != uuid.Nil {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		create.SetPersonalityID(ritual.PersonalityID)
 	}
 
@@ -553,6 +565,12 @@ func (d *Datastore) UpdateRitual(ctx context.Context, userID uuid.UUID, ritual m
 	}
 
 	if ritual.PersonalityID != uuid.Nil {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		update.SetPersonalityID(ritual.PersonalityID)
 	} else {
 		update.ClearPersonality()

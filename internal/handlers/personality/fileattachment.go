@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
@@ -53,6 +54,10 @@ func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
 	createdAttachment, err := h.ds.CreateFileAttachment(r.Context(), userID, fileAttachment)
 	if err != nil {
 		handlerutils.AbandonFileAttachmentUpload(r.Context(), fileAttachment, tempFilePath)
+		if errors.Is(err, datastore.ErrPersonalityNotFound) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Personality not found", err)
+			return
+		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error creating file attachment", err)
 		return
 	}

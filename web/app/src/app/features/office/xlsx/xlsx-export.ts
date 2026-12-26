@@ -21,7 +21,15 @@ import { injectSlicerReferences } from './xlsx-slicers';
 import { serialToDate } from './xlsx-import';
 import { definedNamesFromWorkbook } from './xlsx-defined-names';
 import { applySheetExtras, applyWorkbookExtras } from './xlsx-extras';
-import { PreservedParts, XLSM_MIME, XLSX_MIME, hasMacros, hasPreservedParts, injectPreservedParts } from './xlsx-preserve';
+import {
+  PreservedParts,
+  XLSM_MIME,
+  XLSX_MIME,
+  hasMacros,
+  hasPreservedParts,
+  injectPreservedParts,
+  renamedSheetsWithObjects,
+} from './xlsx-preserve';
 import { writeSheetRules } from './xlsx-sheet-rules';
 import { UniverStyle, colorToArgb, styleToExcel } from './xlsx-styles';
 import { RESOURCE_THREAD_COMMENTS, UniverComment, cellThreads, legacyNoteText } from './xlsx-threaded-comments';
@@ -39,6 +47,8 @@ export interface XlsxExportResult {
 export async function workbookToXlsx(workbook: UniverWorkbook, preserved?: PreservedParts | null): Promise<XlsxExportResult> {
   const fidelity = new FidelityCollector();
   const excel = workbookToExcel(workbook, fidelity, preserved ?? undefined);
+  for (const name of preserved ? renamedSheetsWithObjects(preserved, workbook) : [])
+    fidelity.drop('Charts, tables and other objects on a renamed sheet', name);
   const buffer = await excel.xlsx.writeBuffer();
   let bytes: Uint8Array = new Uint8Array(buffer as ArrayBuffer);
   const definedNames = definedNamesFromWorkbook(workbook);

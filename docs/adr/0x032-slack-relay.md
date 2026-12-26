@@ -123,7 +123,10 @@ As for Discord and Buzz, persona and thread are plain UUID columns, and the stor
   So model output can never form `<!channel>`, `<!here>` or `<@U…>` and notify anyone; `link_names` stays off.
 - Text is split at 4,000 characters on paragraph, then line boundaries, never inside a code block (`relaykit.SplitText`, the Discord splitter generalised).
 - Files the reply produced (never `context_only` ones) are uploaded with the three-step flow into the same thread, at most 4 files and 50 MB per reply; anything left out is named in a note.
-- Posting respects Slack's 429 answers (`Retry-After`), retries other transient errors, and is idempotent on the outbound link.
+- Posting respects Slack's 429 answers (`Retry-After`), retries other transient errors, and posts a reply to a binding at most once: creating the outbound link is the claim.
+  `chat.postMessage` has no way to refuse a repeat, so each part carries an opaque key as message metadata, and after a failure that leaves open whether Slack took the message, the relay looks for that key in the channel or thread before posting again. If that check fails too, it posts: a possible repeat is better than a lost reply.
+  A later hook may claim a failed post again only when Slack certainly has nothing (ADR 0x025 §4).
+  Narration the app folds into collapsed progress notes (`preamble_commentary`: OpenAI models only) is left out, since the answer restates it and the channel would show the same reply twice (`relaykit.ReplyText`).
   `not_in_channel`, `channel_not_found`, `is_archived` and `restricted_action` mark the binding broken with the reason; `invalid_auth` and its kin mark the app `invalid_token`.
 
 ### 6. Who may mention, what a relay thread can reach, and what it learns

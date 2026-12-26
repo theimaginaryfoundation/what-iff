@@ -15,7 +15,12 @@ type fakeDiscordToolStore struct {
 	bindings []models.DiscordBinding
 	pending  []uuid.UUID
 	external bool // the chat is another relay's thread
+	peers    []models.DiscordMentionable
 	fakeRelayChats
+}
+
+func (f *fakeDiscordToolStore) DiscordPeerBots(context.Context, uuid.UUID) ([]models.DiscordMentionable, error) {
+	return f.peers, nil
 }
 
 func (f *fakeDiscordToolStore) IsExternalRelayChat(_ context.Context, _, chatID uuid.UUID) (bool, error) {
@@ -286,6 +291,28 @@ func TestLooseChannel(t *testing.T) {
 	assert.Equal(t, "agentspeakeasy", looseChannel("#🤖・Agent-Speakeasy"))
 	assert.Equal(t, "café2", looseChannel(" Café 2 "))
 	assert.Equal(t, "", looseChannel("・🤖"))
+}
+
+func TestDiscordTaggingContextIsForTheRelayThreadOnly(t *testing.T) {
+	chat := testChat()
+	relay := binding("Home", "general")
+	relay.ChatID = chat.ID
+	store := &fakeDiscordToolStore{peers: []models.DiscordMentionable{{UserID: "9", Name: "Mag(pie)", Bot: true}}}
+	ctx := context.Background()
+
+	assert.Empty(t, discordTaggingContext(ctx, store, []models.DiscordBinding{binding("Home", "ops")}, chat), "an ordinary thread cannot tag")
+
+	people := discordTaggingContext(ctx, store, []models.DiscordBinding{relay}, chat)
+	assert.Contains(t, people, "at most 3 per reply")
+	assert.Contains(t, people, "You cannot notify other bots")
+	assert.NotContains(t, people, "Mag")
+
+	relay.AnswerAgents = true
+	bots := discordTaggingContext(ctx, store, []models.DiscordBinding{relay}, chat)
+	assert.Contains(t, bots, `Bots in that channel you can tag: "@Mag pie".`, "names are cleaned")
+
+	relay.Kind = models.DiscordBindingDM
+	assert.Empty(t, discordTaggingContext(ctx, store, []models.DiscordBinding{relay}, chat), "a DM has nobody else to tag")
 }
 
 // discordPost resolves the channel and marks the reply, without the approval gate (tested in

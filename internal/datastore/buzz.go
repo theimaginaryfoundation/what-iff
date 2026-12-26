@@ -530,26 +530,35 @@ func (d *Datastore) UpdateBuzzBinding(ctx context.Context, userID, id uuid.UUID,
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
-		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
-			if err := d.dropToolBuzzPendingPosts(ctx, id, *p.ChatID); err != nil {
-				return nil, err
+	}
+	var updated *models.BuzzBinding
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
+		if withdrawsToolPosts(current.ChatID, p.ChatID, current.PostWithoutAsking, p.PostWithoutAsking) {
+			if err := dropToolBuzzPendingPosts(ctx, tx.Client(), id, *p.ChatID); err != nil {
+				return err
 			}
 		}
+		var err error
+		updated, err = patchBuzzBinding(ctx, tx.Client(), id, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return d.patchBuzzBinding(ctx, id, p)
+	return updated, nil
 }
 
 // WithdrawBuzzBindingAcknowledgement clears a binding's "not sandboxed is fine" acknowledgement
 // (the relay does when it sees the thread sandboxed again).
 func (d *Datastore) WithdrawBuzzBindingAcknowledgement(ctx context.Context, id uuid.UUID) error {
 	off := false
-	_, err := d.patchBuzzBinding(ctx, id, models.BuzzBindingPatch{AllowUnrestricted: &off})
+	_, err := patchBuzzBinding(ctx, d.dbClient, id, models.BuzzBindingPatch{AllowUnrestricted: &off})
 	return err
 }
 
 // SetBuzzBindingStatus records a binding's health from the relay. An empty lastError clears it.
 func (d *Datastore) SetBuzzBindingStatus(ctx context.Context, id uuid.UUID, status models.BuzzBindingStatus, lastError string) error {
-	_, err := d.patchBuzzBinding(ctx, id, models.BuzzBindingPatch{Status: &status, LastError: &lastError})
+	_, err := patchBuzzBinding(ctx, d.dbClient, id, models.BuzzBindingPatch{Status: &status, LastError: &lastError})
 	return err
 }
 
@@ -575,8 +584,8 @@ func (d *Datastore) TouchBuzzBinding(ctx context.Context, id uuid.UUID) error {
 	return d.dbClient.BuzzBinding.UpdateOneID(id).SetLastActivityAt(time.Now()).Exec(ctx)
 }
 
-func (d *Datastore) patchBuzzBinding(ctx context.Context, id uuid.UUID, p models.BuzzBindingPatch) (*models.BuzzBinding, error) {
-	upd := d.dbClient.BuzzBinding.UpdateOneID(id)
+func patchBuzzBinding(ctx context.Context, client *ent.Client, id uuid.UUID, p models.BuzzBindingPatch) (*models.BuzzBinding, error) {
+	upd := client.BuzzBinding.UpdateOneID(id)
 	if p.ChatID != nil {
 		upd.SetChatID(*p.ChatID)
 	}
@@ -797,9 +806,11 @@ func (d *Datastore) BuzzThreadContinues(ctx context.Context, bindingID uuid.UUID
 		Exist(ctx)
 }
 
-// StartOutboundBuzzLink records that a reply is being posted to a binding. If it was already
-// recorded (a retried hook), the existing link is returned with created false, and the caller
-// posts only if it is not yet sent.
+// StartOutboundBuzzLink claims the posting of a reply to a binding: only the caller told true
+// posts it. The link's id is derived from the two (outboundLinkID), so of two callers at the same
+// moment, in one process or two, the database lets one in. A claimed reply is returned with false,
+// unless its post failed: then one caller may claim it again, and carries on after the parts the
+// link says went out.
 func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadRoot string, replyTo *uuid.UUID) (*models.BuzzMessageLink, bool, error) {
 	existing, err := d.dbClient.BuzzMessageLink.Query().
 		Where(
@@ -809,12 +820,26 @@ func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMe
 		).
 		First(ctx)
 	if err == nil {
-		return buzzLinkModel(existing, bindingID), false, nil
+		if existing.Status != buzzmessagelink.StatusFailed {
+			return buzzLinkModel(existing, bindingID), false, nil
+		}
+		// The update matches the link only as it was read, so of two callers one changes it.
+		n, err := d.dbClient.BuzzMessageLink.Update().
+			Where(buzzmessagelink.ID(existing.ID), buzzmessagelink.StatusEQ(buzzmessagelink.StatusFailed), buzzmessagelink.Attempts(existing.Attempts)).
+			SetStatus(buzzmessagelink.StatusPending).
+			ClearError().
+			Save(ctx)
+		if err != nil {
+			return nil, false, fmt.Errorf("claim failed outbound buzz link: %w", err)
+		}
+		existing.Status, existing.Error = buzzmessagelink.StatusPending, nil
+		return buzzLinkModel(existing, bindingID), n == 1, nil
 	}
 	if !ent.IsNotFound(err) {
 		return nil, false, fmt.Errorf("find outbound buzz link: %w", err)
 	}
 	row, err := d.dbClient.BuzzMessageLink.Create().
+		SetID(outboundLinkID(bindingID, chatMessageID)).
 		SetBindingID(bindingID).
 		SetDirection(buzzmessagelink.DirectionOutbound).
 		SetChatMessageID(chatMessageID).
@@ -822,6 +847,12 @@ func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMe
 		SetStatus(buzzmessagelink.StatusPending).
 		SetNillableReplyToLinkID(replyTo).
 		Save(ctx)
+	if ent.IsConstraintError(err) {
+		// Claimed since the lookup above (or the binding is gone, and there is no link).
+		if claimed, gerr := d.dbClient.BuzzMessageLink.Get(ctx, outboundLinkID(bindingID, chatMessageID)); gerr == nil {
+			return buzzLinkModel(claimed, bindingID), false, nil
+		}
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("start outbound buzz link: %w", err)
 	}
@@ -833,10 +864,13 @@ func (d *Datastore) FinishOutboundBuzzLink(ctx context.Context, linkID uuid.UUID
 	upd := d.dbClient.BuzzMessageLink.UpdateOneID(linkID).
 		AddAttempts(1).
 		SetPostedEventIds(nonNilStrings(postedIDs))
-	if postErr != nil {
-		upd.SetStatus(buzzmessagelink.StatusFailed).SetError(postErr.Error())
-	} else {
+	switch {
+	case postErr == nil:
 		upd.SetStatus(buzzmessagelink.StatusSent).ClearError()
+	case errors.Is(postErr, models.ErrPostUnconfirmed):
+		upd.SetError(postErr.Error()) // still pending: nobody may claim it again
+	default:
+		upd.SetStatus(buzzmessagelink.StatusFailed).SetError(postErr.Error())
 	}
 	return upd.Exec(ctx)
 }
@@ -914,8 +948,8 @@ func (d *Datastore) ClearBuzzPendingPost(ctx context.Context, userID, bindingID,
 // the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
 // channel belongs to, so what was allowed for the old thread does not carry over. A post from
 // newChatID itself needs none and stays, as do the owner's own composer requests.
-func (d *Datastore) dropToolBuzzPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
-	_, err := d.dbClient.BuzzPendingPost.Delete().
+func dropToolBuzzPendingPosts(ctx context.Context, client *ent.Client, bindingID, newChatID uuid.UUID) error {
+	_, err := client.BuzzPendingPost.Delete().
 		Where(
 			buzzpendingpost.SourceEQ(buzzpendingpost.SourceTool),
 			buzzpendingpost.ChatIDNEQ(newChatID),

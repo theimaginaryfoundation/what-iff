@@ -18,6 +18,7 @@ import {
 import { Router } from '@angular/router';
 import { MarkdownModule } from 'ngx-markdown';
 
+import { TableScrollDirective } from '../../../shared/ui/table-scroll/table-scroll.directive';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { renderLatexMath } from '../../../core/utils/latex-math.helpers';
 import { ENTITY_LINKS, EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
@@ -51,7 +52,7 @@ const PAGE_PREVIEW_DEBOUNCE_MS = 800;
 @Component({
   selector: 'app-code-editor',
   standalone: true,
-  imports: [MarkdownModule, CommentsPanelComponent, HtmlPreviewComponent],
+  imports: [MarkdownModule, TableScrollDirective, CommentsPanelComponent, HtmlPreviewComponent],
   templateUrl: './code-editor.component.html',
   styleUrl: './code-editor.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

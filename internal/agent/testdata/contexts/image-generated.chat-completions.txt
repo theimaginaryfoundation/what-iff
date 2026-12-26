@@ -1,0 +1,45 @@
+A picture the model made with generate_image earlier.
+Chat Completions (mistral-large-latest)
+
+======== request 1: turn 1 ========
+model: mistral-large-latest
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Draw me a wren.
+    role: user
+  - content: There you go.
+    role: assistant
+  - content: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): generate_image → ok "wren.png" (d12b8908)
+    role: user
+  - content: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
+    role: user
+  - content: |
+      [Earlier tool result — generate_image (1 turn ago)]
+      {"success":true,"attachment_id":"{{id of the wren.png}}","name":"wren.png"}
+    role: user
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Smaller, please.
+    role: user

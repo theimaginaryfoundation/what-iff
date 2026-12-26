@@ -253,6 +253,39 @@ describe('SheetsEditorComponent', () => {
     expect(fake.state.disposed).toBe(0);
   });
 
+  it('leaves nothing of a file that finishes opening after another took its place', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Data').addTable({ name: 'T1', ref: 'A1', columns: [{ name: 'Item' }], rows: [['Pen']] });
+    await open(attachment(), new Blob([(await wb.xlsx.writeBuffer()) as ArrayBuffer], { type: XLSX_MIME }), false);
+    fake.state.active = { sheetId: fake.state.data!.sheetOrder[0], row: 0, col: 0 };
+    fixture.componentInstance.startComment();
+    await fixture.componentInstance.comments.create({ text: 'On the first file', mentions: [] });
+    const slow = await fixture.componentInstance.content();
+    const slowBytes = await slow.arrayBuffer();
+    const savedParts = async (blob: Blob) => (await JSZip.loadAsync(await blob.arrayBuffer())).file(/^xl\/(tables|threadedComments)\//);
+    expect(await savedParts(slow)).toHaveLength(2);
+    fixture.destroy();
+
+    let read!: (bytes: ArrayBuffer) => void;
+    const reading = vi.spyOn(slow, 'arrayBuffer').mockReturnValue(new Promise(resolve => (read = resolve)));
+    fixture = TestBed.createComponent(SheetsEditorComponent);
+    fixture.componentRef.setInput('file', attachment());
+    fixture.componentRef.setInput('blob', slow);
+    fixture.componentRef.setInput('readOnly', false);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+    fixture.componentRef.setInput('blob', await xlsxBlob());
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.state()).toBe('ready'));
+    read(slowBytes);
+    // The same work, started later, is done later.
+    await xlsxToWorkbook(slowBytes.slice(0), { id: 'x', name: 'x' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    expect(fixture.componentInstance.comments.threads()).toEqual([]);
+    expect(await savedParts(await fixture.componentInstance.content())).toEqual([]);
+  });
+
   it('reports bytes it cannot read', async () => {
     const el = await open(attachment(), new Blob(['not a workbook']));
     expect(fixture.componentInstance.state()).toBe('error');

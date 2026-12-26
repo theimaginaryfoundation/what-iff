@@ -379,6 +379,12 @@ func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, cha
 			attachmentIDs = append(attachmentIDs, attachment.ID)
 		}
 		if len(attachmentIDs) > 0 {
+			if err := ensureUserOwnsFiles(ctx, tx, userID, attachmentIDs); err != nil {
+				if rerr := tx.Rollback(); rerr != nil {
+					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+				}
+				return nil, err
+			}
 			create.AddFileAttachmentIDs(attachmentIDs...)
 		}
 	}
@@ -387,6 +393,12 @@ func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, cha
 		ritualIDs := make([]uuid.UUID, len(chatMessage.Rituals))
 		for i, ritual := range chatMessage.Rituals {
 			ritualIDs[i] = ritual.ID
+		}
+		if err := d.validateUserOwnsRitualIDs(ctx, tx, userID, ritualIDs); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
 		}
 		create.AddRitualIDs(ritualIDs...)
 	}

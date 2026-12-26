@@ -128,6 +128,9 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
 			return
 		}
+		if handlerutils.RespondIfMessageLinkMissing(w, h.logger, err) {
+			return
+		}
 		if handlerutils.RespondIfModerationRefused(w, h.logger, err) {
 			return
 		}
