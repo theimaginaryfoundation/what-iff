@@ -25,7 +25,7 @@ func searchTool() mcptest.Tool {
 func TestTwoCallsInOneAnswer(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, searchTool())
@@ -50,7 +50,7 @@ func TestTwoCallsInOneAnswer(t *testing.T) {
 func TestConnectorToolWorksThroughEveryVendor(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			auth := r.signInServer(mcptest.AuthOptions{Scopes: []string{"read"}})
@@ -64,8 +64,8 @@ func TestConnectorToolWorksThroughEveryVendor(t *testing.T) {
 				calls(search, map[string]any{"query": "bugs"}),
 				says("There is one bug."))
 
-			assert.False(t, first.rounds[0].offers(search), "a tool costs nothing until it is loaded")
-			assert.True(t, first.rounds[1].offers(search), "a tool loaded in a turn can be called in that turn")
+			assert.False(t, first.rounds[0].Offers(search), "a tool costs nothing until it is loaded")
+			assert.True(t, first.rounds[1].Offers(search), "a tool loaded in a turn can be called in that turn")
 			assert.Equal(t, "found bugs", first.shown(1).Text)
 			assert.Equal(t, "There is one bug.", first.reply.Message)
 			saved := first.savedOne(search)
@@ -75,7 +75,7 @@ func TestConnectorToolWorksThroughEveryVendor(t *testing.T) {
 
 			second := r.say("and again", calls(search, map[string]any{"query": "ideas"}), says("None."))
 
-			assert.True(t, second.rounds[0].offers(search), "a loaded tool stays loaded in the chat")
+			assert.True(t, second.rounds[0].Offers(search), "a loaded tool stays loaded in the chat")
 			assert.Equal(t, "found ideas", second.shown(0).Text)
 			require.Len(t, srv.Calls("search"), 2)
 			assert.NotEqual(t, srv.Calls("search")[0].Session, srv.Calls("search")[1].Session, "each turn has its own session")

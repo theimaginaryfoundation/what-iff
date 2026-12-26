@@ -22,10 +22,10 @@ func TestModelChangedMidChat(t *testing.T) {
 	r.say("look it up", tracker.loads("search"), calls(search, map[string]any{"query": "bugs"}), says("Found."))
 
 	for _, v := range []vendor{openAI, gemini, mistral, claude} {
-		r.must("PATCH", "/chat/"+r.chatID.String(), map[string]any{"model_id": r.models[v.name]}, nil)
-		tn := r.say("again", calls(search, map[string]any{"query": v.name}), says("Found."))
-		assert.Equal(t, "found "+v.name, tn.shown(0).Text)
-		assert.Equal(t, v.name, tn.rounds[0].Vendor)
+		r.must("PATCH", "/chat/"+r.chatID.String(), map[string]any{"model_id": r.models[v.Name]}, nil)
+		tn := r.say("again", calls(search, map[string]any{"query": v.Name}), says("Found."))
+		assert.Equal(t, "found "+v.Name, tn.shown(0).Text)
+		assert.Equal(t, v.Name, tn.rounds[0].Vendor)
 	}
 }
 
@@ -47,7 +47,7 @@ func TestConnectorTurnedOffOrDeletedBetweenTurns(t *testing.T) {
 			// The model still sees the tool in the chat's history and may try it.
 			tn := r.say("again", calls(search, map[string]any{"query": "ideas"}), says("It is off."))
 
-			assert.False(t, tn.rounds[0].offers(search))
+			assert.False(t, tn.rounds[0].Offers(search))
 			assert.True(t, tn.shown(0).IsError)
 			assert.Len(t, srv.Calls("search"), 1)
 		})
@@ -70,7 +70,7 @@ func TestConnectorTurnedOffWhileTheTurnRuns(t *testing.T) {
 
 	assert.NotEmpty(t, tn.shown(1).Text, "the turn goes on")
 	next := r.say("again", says("It is off."))
-	assert.False(t, next.rounds[0].offers(search))
+	assert.False(t, next.rounds[0].Offers(search))
 }
 
 // The model finds the service's connector switched off and asks to turn it on.
@@ -118,7 +118,7 @@ func TestModelTurnsAConnectorOn(t *testing.T) {
 		r.runJob(nil, loadEnable, enable(tracker), tracker.loads("search"),
 			calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Reported."))
 
-		rounds, _ := r.model.received()
+		rounds, _ := r.model.Received()
 		assert.Equal(t, "found bugs", rounds[4].Results[0].Text)
 	})
 }
@@ -141,7 +141,7 @@ func TestModelProposesAConnector(t *testing.T) {
 
 	require.Equal(t, models.JobStatusComplete, tn.job.Status, tn.job.Error)
 	assert.Contains(t, tn.shown(1).Text, "user_confirmed")
-	assert.False(t, tn.rounds[2].offers(tracker.tool("search")))
+	assert.False(t, tn.rounds[2].Offers(tracker.tool("search")))
 	next := r.say("look it up", tracker.loads("search"), calls(tracker.tool("search"), map[string]any{"query": "bugs"}), says("Found."))
 	assert.Equal(t, "found bugs", next.shown(1).Text)
 }

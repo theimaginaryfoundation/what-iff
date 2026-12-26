@@ -438,7 +438,7 @@ func TestToolsAreListedAgainForAnotherLogin(t *testing.T) {
 			}
 			tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))
 			assert.Equal(t, "two boards", tn.shown(1).Text)
-			assert.False(t, tn.rounds[0].offers(tracker.tool("search")))
+			assert.False(t, tn.rounds[0].Offers(tracker.tool("search")))
 		})
 	}
 }
@@ -493,7 +493,7 @@ func TestConnectorMovedToAnotherServer(t *testing.T) {
 	assert.False(t, tracker.saved().OAuthHasAccessToken)
 	assert.False(t, tracker.saved().OAuthHasRefreshToken)
 	moved := r.say("still there?", says("Sign in again."))
-	assert.False(t, moved.rounds[0].offers(tracker.tool("search")))
+	assert.False(t, moved.rounds[0].Offers(tracker.tool("search")))
 
 	next.Intercept(nil)
 	tracker.signIn()
@@ -513,7 +513,7 @@ func TestConnectorWithAKeyMovedToAnotherServer(t *testing.T) {
 	r.must("PATCH", tracker.path(), map[string]any{"server_url": next.URL, "authentication": "Bearer key"}, nil)
 
 	tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))
-	assert.False(t, tn.rounds[0].offers(tracker.tool("search")))
+	assert.False(t, tn.rounds[0].Offers(tracker.tool("search")))
 	assert.Equal(t, "two boards", tn.shown(1).Text)
 }
 

@@ -18,4 +18,5 @@ Only tests import it.
 
 ## Used by
 
+- `internal/mcprig`: MCP connector scenarios.
 - `internal/agent` (`snapshot_*_test.go`): the context snapshots.
