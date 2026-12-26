@@ -366,13 +366,14 @@ export class MessageAvatarComponent {
       doc.addEventListener('focusin', onOutside);
       doc.addEventListener('keydown', onKey);
       // The popout is fixed, so a scroll of the thread would leave it behind.
-      doc.addEventListener('scroll', onOutside, { capture: true, passive: true });
+      const onAnyScroll = { capture: true, passive: true };
+      doc.addEventListener('scroll', onOutside, onAnyScroll);
       view?.addEventListener('resize', onResize);
       onCleanup(() => {
         doc.removeEventListener('pointerdown', onOutside);
         doc.removeEventListener('focusin', onOutside);
         doc.removeEventListener('keydown', onKey);
-        doc.removeEventListener('scroll', onOutside, { capture: true });
+        doc.removeEventListener('scroll', onOutside, onAnyScroll);
         view?.removeEventListener('resize', onResize);
       });
     });
