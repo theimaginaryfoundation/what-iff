@@ -266,13 +266,16 @@ func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUI
 	if err != nil {
 		return nil, err
 	}
-	var voiceModels []uuid.UUID
+	var modelIDs []uuid.UUID
 	for _, p := range rows {
 		if p.VoiceModelID != nil {
-			voiceModels = append(voiceModels, *p.VoiceModelID)
+			modelIDs = append(modelIDs, *p.VoiceModelID)
+		}
+		if p.BackgroundModelID != nil {
+			modelIDs = append(modelIDs, *p.BackgroundModelID)
 		}
 	}
-	modelNames, err := d.modelNames(ctx, voiceModels)
+	modelNames, err := d.modelNames(ctx, modelIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +301,9 @@ func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUI
 		// A voice whose model row is gone has no name to travel by.
 		if v := m.Voice; v != nil && modelNames[v.ModelID] != "" {
 			in.Voice = &exporter.PersonalityVoice{Model: modelNames[v.ModelID], Voice: v.Voice, Style: v.Style, Autoplay: v.Autoplay}
+		}
+		if p.BackgroundModelID != nil {
+			in.BackgroundModel = modelNames[*p.BackgroundModelID]
 		}
 		in.ReasoningEffort, in.AgentLoop = turnSettingsFromEnt(p.ReasoningEffort, p.AgentLoop).Strings()
 		if p.Edges.Card != nil {

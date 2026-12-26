@@ -642,10 +642,11 @@ func (d *Datastore) ImportableModelID(ctx context.Context, userID uuid.UUID, nam
 }
 
 // CreateImportedPersonality creates a personality from an archive, with the voice it had when the
-// account can use a speech model of that name that offers it. Everything is written at once: a later
+// account can use a speech model of that name that offers it, and with its background model when the
+// account can use a chat model of that name. Everything is written at once: a later
 // import takes a personality of that name for one the account already had and leaves it alone, so
 // one created without its settings would stay that way. The caller has validated p.
-func (d *Datastore) CreateImportedPersonality(ctx context.Context, userID uuid.UUID, p models.Personality, voice *exporter.PersonalityVoice) (*models.Personality, error) {
+func (d *Datastore) CreateImportedPersonality(ctx context.Context, userID uuid.UUID, p models.Personality, voice *exporter.PersonalityVoice, backgroundModel string) (*models.Personality, error) {
 	var usable *models.PersonalityVoice
 	if voice != nil {
 		var err error
@@ -656,7 +657,11 @@ func (d *Datastore) CreateImportedPersonality(ctx context.Context, userID uuid.U
 			d.logger.Info("account import: personality voice not available here", zap.String("model", voice.Model))
 		}
 	}
-	return d.createPersonality(ctx, userID, p, usable)
+	backgroundModelID, err := d.ImportableModelID(ctx, userID, backgroundModel)
+	if err != nil {
+		return nil, err
+	}
+	return d.createPersonality(ctx, userID, p, usable, backgroundModelID)
 }
 
 // importableVoice is an archive's voice on a model of this deployment, or nil when the account can

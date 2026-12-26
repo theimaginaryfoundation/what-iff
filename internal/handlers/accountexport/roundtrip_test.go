@@ -149,7 +149,7 @@ func (s *server) seed(userID uuid.UUID) {
 		SetAutoPinMemories(true).SetAccentColor("#A1B2C3").SetThumbnailCircle(&entschema.PersonalityThumbnailCircle{CX: 0.4, CY: 0.3, R: 0.2}).
 		SetExpressionsEnabled(false).SetImageStyle("anime").SetVoiceModelID(voiceModel).SetVoice("alto").SetVoiceStyle("calm").
 		SetVoiceAutoplay(true).SetContextDepth(personality.ContextDepthExtended).SetReasoningEffort(personality.ReasoningEffortHigh).
-		SetAgentLoop(personality.AgentLoopAdvanced).SaveX(ctx)
+		SetAgentLoop(personality.AgentLoopAdvanced).SetBackgroundModelID(chatModel).SaveX(ctx)
 	c.PersonalityCard.Create().SetPersonalityID(ada.ID).SetData(map[string]any{"first_mes": "Hello."}).
 		SetOmittedFields([]string{"scenario"}).ExecX(ctx)
 	c.Personality.Create().SetUserID(userID).SetName("Bea").SetSystemPrompt("You are Bea.").ExecX(ctx)

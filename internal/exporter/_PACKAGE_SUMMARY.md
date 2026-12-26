@@ -14,7 +14,7 @@ source UUIDs for clone-style restore.
   reverses this for the account-import path.
   `whatiff_context_scope` carries a chat's context scope; it is omitted for an ordinary (`account`) chat, and an export without it imports as `account`.
   Each message can carry its own `whatiff_*` fields (`MessageExtras`: kept out of memory, bookmarked, the model, personality and mode of a reply).
-- `personalities/{id}/personality.json` — source personality ID, name, system prompt, scratchpad with its update prompt, auto-pin, look, voice and turn settings
+- `personalities/{id}/personality.json` — source personality ID, name, system prompt, scratchpad with its update prompt, auto-pin, look, voice, background model and turn settings
   (self-contained).
   `expressions_enabled` is a pointer: absent in an older export, which reads as on. Source IDs are relationship references and are remapped on import.
   An imported SillyTavern card's passthrough blob rides along as `character_card` so account import keeps it.
