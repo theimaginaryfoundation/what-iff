@@ -354,3 +354,86 @@ func TestRecoveryTakesATurnsMessagesTogetherAndEnds(t *testing.T) {
 	}.Run(t.Context(), make(chan struct{}))
 	assert.Equal(t, [][]leftover{links, links}, posts)
 }
+
+// tellDuring runs each of others while the notice for "one" is being posted, and reports which
+// messages the next server would still find.
+func tellDuring(t *testing.T, arrives bool, others ...string) (free map[string]bool, posted []string, told *Told, tell func(string, func() bool)) {
+	t.Helper()
+	told = &Told{}
+	free = map[string]bool{"one": true, "two": true, "three": true}
+	tell = func(message string, post func() bool) {
+		told.Tell(t.Context(), "alice", message, func(context.Context) bool { was := free[message]; free[message] = false; return was },
+			post, func(context.Context) { free[message] = true })
+	}
+	tell("one", func() bool {
+		posted = append(posted, "one")
+		for _, message := range others {
+			tell(message, func() bool { posted = append(posted, message); return true })
+		}
+		return arrives
+	})
+	return free, posted, told, tell
+}
+
+// Another of her messages comes up while her notice is still on its way. It must not count as told
+// before the notice arrives, or a failed one leaves it without a notice or a late reply.
+func TestAMessageTooLateForItsOwnNoticeWaitsForTheOneOnItsWay(t *testing.T) {
+	free, posted, _, _ := tellDuring(t, true, "two")
+	assert.Equal(t, []string{"one"}, posted)
+	assert.Equal(t, map[string]bool{"one": false, "two": false, "three": true}, free)
+
+	free, posted, told, tell := tellDuring(t, false, "two")
+	assert.Equal(t, []string{"one"}, posted)
+	assert.Equal(t, map[string]bool{"one": true, "two": true, "three": true}, free, "the next server finds both")
+	told.Expect("alice", "three")
+	tell("three", func() bool { return true })
+	assert.Equal(t, map[string]bool{"one": false, "two": false, "three": false}, free, "the next notice covers both")
+}
+
+// The newest message is told about while an older one's notice is on its way, which then fails.
+func TestAMessageExpectedDuringAFailingNoticeHoldsNobodyUp(t *testing.T) {
+	var told Told
+	posts := 0
+	tell := func(message string, post func() bool) {
+		told.Tell(t.Context(), "alice", message, func(context.Context) bool { return true }, post, func(context.Context) {})
+	}
+	tell("one", func() bool {
+		told.Expect("alice", "two")
+		tell("two", func() bool { posts++; return true })
+		return false
+	})
+	tell("one", func() bool { posts++; return true })
+	assert.Equal(t, 1, posts, "nothing waits for a message that already came")
+}
+
+// Two messages are taken at the same moment, before either notice is on its way.
+func TestTwoMessagesTakenAtOnceAreBothGivenBackWhenTheNoticeFails(t *testing.T) {
+	for _, arrives := range []bool{true, false} {
+		var told Told
+		var mu sync.Mutex
+		taken := map[string]bool{}
+		claim := func(message string) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			was := taken[message]
+			taken[message] = true
+			return !was
+		}
+		release := func(message string) func(context.Context) {
+			return func(context.Context) { mu.Lock(); defer mu.Unlock(); taken[message] = false }
+		}
+		posting, secondDone, firstDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		told.Tell(t.Context(), "alice", "two", func(context.Context) bool {
+			go func() {
+				defer close(firstDone)
+				told.Tell(context.Background(), "alice", "one", func(context.Context) bool { return claim("one") },
+					func() bool { close(posting); <-secondDone; return arrives }, release("one"))
+			}()
+			<-posting // "one" is on its way by the time "two" is taken
+			return claim("two")
+		}, func() bool { t.Error("she gets one notice"); return true }, release("two"))
+		close(secondDone)
+		<-firstDone
+		assert.Equal(t, map[string]bool{"one": arrives, "two": arrives}, taken)
+	}
+}
