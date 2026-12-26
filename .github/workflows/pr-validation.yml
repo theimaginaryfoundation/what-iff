@@ -61,8 +61,12 @@ jobs:
       id-token: write
 
     steps:
+      # Two commits: a pull request's checkout is its merge into the base, whose
+      # first parent is what the context summary below compares with.
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       # Go from go.mod, and this job's own build cache, kept current by the
       # save step at the end of the job (see the action).
@@ -131,6 +135,13 @@ jobs:
       # the hermetic/race gate — no network, no real keys, -race enabled.
       - name: Run tests (hermetic, mock LLM)
         run: make test-ci
+
+      # What this pull request changes about the contexts models are sent
+      # (docs/context-snapshots.md). The tests above already failed if a change
+      # is not in the committed files; this says how big it is.
+      - name: Report context changes
+        if: github.event_name == 'pull_request'
+        run: make contexts-summary BASE=HEAD^1 | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Codecov is not active on this repository yet, so the run summary is
       # currently the only place the number is readable. Keep this step even
