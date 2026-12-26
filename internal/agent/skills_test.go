@@ -48,6 +48,9 @@ func newSkillsAgentFixture(t *testing.T) (*Agent, *datastore.Datastore, *ent.Cli
 		tables = append(tables, tb)
 	}
 	require.NoError(t, m.Create(context.Background(), tables...))
+	// sqlite can hold a memory's vector, though not search it.
+	_, err = db.Exec(`CREATE TABLE embeddings (id uuid PRIMARY KEY, embedding text, embedding_memory uuid)`)
+	require.NoError(t, err)
 	client := ent.NewClient(ent.Driver(drv))
 	t.Cleanup(func() { _ = client.Close() })
 

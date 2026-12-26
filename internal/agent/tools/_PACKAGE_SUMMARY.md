@@ -21,6 +21,8 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   - `list` — unified resource listing (`list.go`, `list_kinds.go`; tests in `list_test.go`).
   - `create_memory`, `generate_image`, `create_agent_job` — named files for those flows.
     `UpdateAgentJobToolSpec` (`update_agent_job`) sits beside the create spec in `toolconstants.go`; its handler is in `internal/agent`.
+  - `MCPServerTools` (`mcp_server_tools.go`, ADR 0x065) — the allowlist of these tools served to outside agents over MCP, each with a narrowed spec, a token scope and `PrepareArguments`, which drops or refuses what the served version leaves out.
+    The caller is in no conversation, so a tool on the list must cope with a chat whose ID is `uuid.Nil`.
   - `archive_memory` — an agent archives one wrong or stale memory: out of search, `find_context` and recall, kept, and restorable by the user (`archive_memory.go`, ADR 0x036; tests in `archive_memory_test.go`).
     Its description and result say that archiving is not deleting and where the user restores it.
     Loadable, and `SandboxNever`.

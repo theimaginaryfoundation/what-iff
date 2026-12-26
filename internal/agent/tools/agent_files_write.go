@@ -287,8 +287,11 @@ func (t *AgentFileTool) newFile(ctx context.Context, chat *models.Chat, p, conte
 	}
 	// The conversation is always recorded (ADR 0x043 §4 lists a chat's agent files by it); the
 	// personality, when there is one, is what decides who may change the file (ownsAgentFile).
-	cid := chat.ID
-	att.CreatedByChatID = &cid
+	// An MCP call comes from no conversation, and always as a personality (ADR 0x065).
+	if chat.ID != uuid.Nil {
+		cid := chat.ID
+		att.CreatedByChatID = &cid
+	}
 	if chat.PersonalityID != uuid.Nil {
 		pid := chat.PersonalityID
 		att.CreatedByPersonalityID = &pid

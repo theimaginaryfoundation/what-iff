@@ -118,7 +118,10 @@ func (t *ArchiveMemoryTool) Archive(ctx context.Context, chat *models.Chat, exte
 		return fail(fmt.Sprintf("memory %s cannot be archived here: %s", id, why))
 	}
 
-	archival := models.MemoryArchival{ChatID: &chat.ID, Reason: a.Reason}
+	archival := models.MemoryArchival{Reason: a.Reason}
+	if chat.ID != uuid.Nil { // an MCP call comes from no conversation (ADR 0x065)
+		archival.ChatID = &chat.ID
+	}
 	if chat.PersonalityID != uuid.Nil {
 		pid := chat.PersonalityID
 		archival.PersonalityID = &pid
@@ -154,7 +157,7 @@ func memoryNotArchivableHere(chat *models.Chat, external bool, mem *models.Memor
 	}
 	switch memoryScopeOf(mem) {
 	case MemoryScopeChat:
-		if mem.ChatID != chat.ID {
+		if chat.ID == uuid.Nil || mem.ChatID != chat.ID {
 			return "it belongs to another conversation; the user can delete it in Memories"
 		}
 	case MemoryScopeUser:

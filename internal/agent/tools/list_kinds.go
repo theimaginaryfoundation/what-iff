@@ -107,6 +107,11 @@ func (t *ListTool) listSkills(ctx context.Context, chat *models.Chat, a listArgs
 	}
 	meta := listPageMeta{Page: pageNum, Limit: limit, TotalCount: page.TotalCount}
 	note := listTruncationNote("skills", meta, len(items))
+	if chat.ID == uuid.Nil {
+		// An outside agent over MCP (ADR 0x065) isn't given load_skill.
+		note = joinNotes(note, "A scheduled job can use a skill by its id.")
+		return t.okPaged(listKindSkills, items, note, meta)
+	}
 	note = joinNotes(note, "Load a skill's instructions with load_skill and its slug; loaded is whether this chat has it loaded now; has_files means the bundle has reference files or scripts under skills/<slug>/.")
 	return t.okPaged(listKindSkills, items, note, meta)
 }

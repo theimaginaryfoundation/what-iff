@@ -54,7 +54,8 @@ Want the story behind it? Read the [Imagination Foundry blog](https://imaginatio
 
 ### 🔗 Integrations
 - **Remote MCP connectors** with per-chat activation controls
-- **Webhook API tokens** (stored as one-way hashes) with static bearer auth isolated from session JWTs, each limited to the scopes it was created with (`messages:write`, `chat:read`)
+- **Webhook API tokens** (stored as one-way hashes) with static bearer auth isolated from session JWTs, each limited to the scopes it was created with (`messages:write`, `chat:read`, `mcp:read`, `mcp:write`, `mcp:jobs`)
+- **MCP server** (`POST /api/mcp`): use your memories, entity pages, files, threads and personalities from Claude Code, Cursor or any other MCP client; see [Integrating with What Iff](docs/integrations.md#the-mcp-server)
 - Webhook trigger modes for existing chats: `user`, `assistant` (write-only), and `background` (async agent trigger)
 - Webhook read routes (scope `chat:read`): threads (filterable by persona), persona names, messages, and job status; see the [webhooks guide](web/app/guides/webhooks.md) and the [integration reference](docs/integrations.md)
 
