@@ -299,6 +299,7 @@ export class MessageListComponent {
     });
     inject(DestroyRef).onDestroy(() => {
       if (this.trailingScrollTimer) clearTimeout(this.trailingScrollTimer);
+      this.cancelTailScroll();
     });
 
     // Preserve the reading position when older messages prepend. Anchoring to a specific
@@ -418,7 +419,7 @@ export class MessageListComponent {
   beginJump(): void {
     this.isJumping = true;
     this.stickyToBottom.set(false);
-    if (this.tailScrollFrame !== null) cancelAnimationFrame(this.tailScrollFrame);
+    this.cancelTailScroll();
   }
 
   endJump(): void {
@@ -520,12 +521,19 @@ export class MessageListComponent {
 
   /** Run after layout so scrollHeight reflects new messages (send / assistant / stream). */
   private scheduleScrollToBottom(): void {
+    // Only the newest frame is remembered, so an earlier one would escape beginJump.
+    this.cancelTailScroll();
     this.tailScrollFrame = requestAnimationFrame(() => {
       this.tailScrollFrame = requestAnimationFrame(() => {
         this.tailScrollFrame = null;
         this.scrollToBottom('auto', false);
       });
     });
+  }
+
+  private cancelTailScroll(): void {
+    if (this.tailScrollFrame !== null) cancelAnimationFrame(this.tailScrollFrame);
+    this.tailScrollFrame = null;
   }
 
   trackGroup(item: GroupedItem, index: number): string {

@@ -261,6 +261,20 @@ describe('MessageListComponent', () => {
     expect(scrollSpy).not.toHaveBeenCalled();
   });
 
+  it('lets a jump win over two scrolls to the bottom scheduled right after each other', async () => {
+    fixture.componentRef.setInput('groups', [messageGroup('a')]);
+    fixture.detectChanges();
+    const log = fixture.nativeElement.querySelector('[role="log"]') as HTMLElement;
+    const scrollSpy = vi.spyOn(log, 'scrollTo').mockReturnValue(undefined);
+    fixture.componentRef.setInput('groups', [messageGroup('a'), messageGroup('b')]);
+    fixture.detectChanges();
+
+    fixture.componentInstance.beginJump();
+    await flushDoubleRaf();
+
+    expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
   it('keeps a wide table scrolled when the saved reply takes the place of the streamed one', async () => {
     let layOut: () => void = () => undefined;
     vi.stubGlobal(

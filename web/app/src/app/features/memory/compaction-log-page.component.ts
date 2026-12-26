@@ -92,9 +92,9 @@ export class CompactionLogPageComponent implements OnInit {
       this.expandNewestOnLoad = true;
     }
     this.chatService.listAllChats(200).subscribe({ next: ({ chats }) => this.chats.set(chats) });
-    this.personalityService.listPersonalities(1, 100).subscribe({
-      next: response => {
-        this.personalities.set(response.results ?? []);
+    this.personalityService.listAllPersonalities().subscribe({
+      next: personalities => {
+        this.personalities.set(personalities);
         this.loadPromptChanges();
       },
     });
