@@ -530,3 +530,27 @@ func TestRetryUserChatMessage_TwoAtOnceStartOneRun(t *testing.T) {
 	require.NoError(t, f.a.CancelJob(ctx, f.userID, uuid.MustParse(resp.JobID)))
 	waitForRun(t, f.a, resp.JobID)
 }
+
+// What a provider stores after the reply is saved (OpenAI's own images) is not cut short by a Stop
+// that comes this late, but has a time limit.
+func TestFinishGeneration_ALateStopDoesNotReachAfterSave(t *testing.T) {
+	f := newTurnEndings(t)
+	_, msg := f.send(t, "hello")
+	chat, err := f.ds.GetChat(context.Background(), f.userID, f.chatID)
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	called := false
+	_, _, err = f.a.finishGeneration(ctx, f.userID, msg, &chatContext{chat: chat, model: "gpt-5.1"}, provider.NewMockAdapter(provider.MockAdapterConfig{}), generationOptions{
+		provider: "mock",
+		afterSave: func(ctx context.Context, _ *models.ChatMessage) {
+			called = true
+			stop()
+			require.NoError(t, ctx.Err())
+			_, limited := ctx.Deadline()
+			require.True(t, limited)
+		},
+	}, &provider.GenerateResponse{ID: "resp_1", Text: "Hi."}, nil, nil)
+	require.NoError(t, err)
+	require.True(t, called)
+}

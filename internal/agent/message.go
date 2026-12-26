@@ -1620,7 +1620,10 @@ func (a *Agent) finishGeneration(ctx context.Context, userID uuid.UUID, chatMess
 	a.settleTurnReply(ctx, userID, chatCtx, chatMessage, agentMessage.ID)
 
 	if opts.afterSave != nil {
-		opts.afterSave(ctx, agentMessage)
+		// The reply is in the thread: a Stop from here on must not cost it its files (saveTurnFiles).
+		filesCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnFilesTimeout)
+		defer cancel()
+		opts.afterSave(filesCtx, agentMessage)
 	}
 
 	return agentMessage, result, nil
