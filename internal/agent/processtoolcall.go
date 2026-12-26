@@ -190,6 +190,7 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 		tools.RecallToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			// Files made earlier in the turn are not stored yet; fetch finds them by name (what-iff#547).
 			ctx = tools.WithPendingTurnFiles(ctx, chatCtx.pendingTurnFiles)
+			ctx = tools.WithAnsweringMessage(ctx, chatCtx.triggerMessageID)
 			out, memories, attachments, err := a.recallTool.Recall(ctx, chatCtx.chat, input)
 			if err == nil && len(memories) > 0 {
 				chatCtx.addLoadedMemories(memories)

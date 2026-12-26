@@ -1,0 +1,7 @@
+The account is out before the turn starts. No model is called.
+
+======== turn 1: Morning! ========
+job: failed quota exceeded for user {{id of the user}}
+user message: "Morning!"
+  error: quota exceeded for user {{id of the user}}
+meter: check chat_message: refused

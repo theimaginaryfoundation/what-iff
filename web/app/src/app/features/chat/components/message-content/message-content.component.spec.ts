@@ -6,6 +6,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
 
 import { latexMathExtension } from '../../../../core/utils/latex-math.helpers';
+import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { MessageContentComponent } from './message-content.component';
 import { of } from 'rxjs';
 import { DiagramPictures } from '../../../diagrams/diagram-pictures.service';
@@ -89,6 +90,15 @@ describe('MessageContentComponent', () => {
 
     const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.md-copy-block__button'));
     expect(buttons.map(b => b.getAttribute('aria-label'))).toEqual(['Copy code', 'Copy quote as markdown', 'Copy table as markdown']);
+    // The button stays beside the table's scroll region, and the region adds nothing to a copied selection.
+    expect(host.querySelector('.md-copy-block--table > .md-table > .md-table__scroll > table')).not.toBeNull();
+    const copied = (selector: string) => {
+      const range = document.createRange();
+      range.selectNode(host.querySelector(selector)!);
+      return buildClipboardPayload(document, { rangeCount: 1, getRangeAt: () => range } as unknown as Selection).plainText;
+    };
+    expect(copied('table')).toContain('A');
+    expect(copied('.md-table')).toBe(copied('table'));
     for (const button of buttons) button.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
     expect(writeText.mock.calls.map(call => call[0])).toEqual(['echo hi', '> quoted *text*', '| A | B |\n| - | - |\n| 1 | 2 |']);

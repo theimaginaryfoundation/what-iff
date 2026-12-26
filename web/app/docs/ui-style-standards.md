@@ -98,6 +98,7 @@ Render it only while the count is above 0 (both adopters do).
 | Hover/focus hint / click-to-open explainer | `uiTooltip` directive / `ui-help-hint` (works on touch, can link a guide) |
 | Loading | `ui-spinner` |
 | Person/persona picture | `ui-avatar` |
+| Markdown that may hold tables | `uiTableScroll` on `<markdown>` (`shared/ui/table-scroll`): wide tables scroll sideways instead of squeezing |
 | Icons | `ui-*-icon` components in `shared/ui/icons` |
 | Behaviour | `shared/ui/helpers`: `SelectionModel`, focus trap, body scroll lock, keyboard helpers, initials |
 

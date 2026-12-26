@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -49,6 +50,10 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			deny_user_ids json NOT NULL,
 			answer_agents bool NOT NULL DEFAULT false,
 			answer_name bool NOT NULL DEFAULT false,
+			listen bool NOT NULL DEFAULT false,
+			listen_daily_checks integer NOT NULL DEFAULT 100,
+			listen_checks integer NOT NULL DEFAULT 0,
+			listen_checks_day text NOT NULL DEFAULT '',
 			allow_unrestricted bool NOT NULL DEFAULT false,
 			post_without_asking bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
@@ -210,6 +215,45 @@ func TestAnsweringToItsNameIsOffUntilSwitchedOn(t *testing.T) {
 	assert.Equal(t, []string{"personality-" + f.persona.String(), "vix"}, names, "the persona's name and the stored username, for the name trigger")
 	_, err = f.ds.DiscordBotNames(ctx, uuid.New())
 	assert.ErrorIs(t, err, ErrDiscordBotNotFound)
+}
+
+func TestListeningIsOffByDefaultAndItsChecksStopAtTheDailyCap(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	assert.False(t, b.Listen, "off by default")
+	assert.Equal(t, models.DefaultDiscordListenDailyChecks, b.ListenDailyChecks)
+
+	on, two := true, 2
+	b, err := f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{Listen: &on, ListenDailyChecks: &two})
+	require.NoError(t, err)
+	assert.True(t, b.Listen)
+	assert.Equal(t, 2, b.ListenDailyChecks)
+
+	for i, want := range []bool{true, true, false} {
+		ok, err := f.ds.UseDiscordListenCheck(ctx, b.ID, "2026-12-17")
+		require.NoError(t, err)
+		assert.Equal(t, want, ok, "check %d of a cap of 2", i+1)
+	}
+	ok, err := f.ds.UseDiscordListenCheck(ctx, b.ID, "2026-12-18")
+	require.NoError(t, err)
+	assert.True(t, ok, "a new day starts the count again")
+
+	channels, err := f.ds.DiscordListeningChannels(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c1"}, channels)
+	off := false
+	_, err = f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{InboundEnabled: &off})
+	require.NoError(t, err)
+	channels, err = f.ds.DiscordListeningChannels(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Empty(t, channels, "a channel with inbound messages off does not listen")
+
+	created, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c2", Listen: true, ListenDailyChecks: 7})
+	require.NoError(t, err)
+	assert.True(t, created.Listen)
+	assert.Equal(t, 7, created.ListenDailyChecks)
 }
 
 func TestDiscordDMLinkCodeWorksOnceAndOnlyBeforeItExpires(t *testing.T) {
@@ -448,6 +492,40 @@ func TestOutboundLinksAreIdempotentPerReply(t *testing.T) {
 	assert.Empty(t, links)
 }
 
+// Two callers (two sends in one process, or two API instances) can both look before either has
+// claimed the reply. The database lets one of them in.
+func TestAnOutboundLinkIsClaimedOnce(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	reply := uuid.New()
+
+	// The other caller gets in after this one has looked and before it inserts.
+	var other *models.DiscordMessageLink
+	raced := false
+	f.ds.dbClient.DiscordMessageLink.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if !raced {
+				raced = true
+				link, claimed, err := f.ds.StartOutboundDiscordLink(ctx, b.ID, reply, "c1", nil)
+				require.NoError(t, err)
+				require.True(t, claimed)
+				other = link
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	link, claimed, err := f.ds.StartOutboundDiscordLink(ctx, b.ID, reply, "c1", nil)
+	require.NoError(t, err)
+	assert.False(t, claimed, "the other caller posts it")
+	assert.Equal(t, other.ID, link.ID)
+
+	_, claimed, err = f.ds.StartOutboundDiscordLink(ctx, f.binding(t, bot.ID, "c2").ID, reply, "c2", nil)
+	require.NoError(t, err)
+	assert.True(t, claimed, "another channel's post of the same reply is its own")
+}
+
 func TestLinksAreFoundByTheirDiscordMessage(t *testing.T) {
 	f := newDiscordFixture(t)
 	ctx := context.Background()
@@ -675,4 +753,63 @@ func TestDiscordBatchLinksLoopDepthAndRenames(t *testing.T) {
 	got, err = f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{AnswerAgents: &yes})
 	require.NoError(t, err)
 	assert.True(t, got.AnswerAgents)
+}
+
+func TestDiscordSpeakersAndPeerBots(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	elsewhere := f.binding(t, bot.ID, "c2")
+
+	for _, in := range []models.DiscordInbound{
+		{BindingID: b.ID, DiscordMessageID: "m1", AuthorID: "222", AuthorName: "alice"},
+		{BindingID: b.ID, DiscordMessageID: "m2", AuthorID: "333", AuthorName: "botty", AgentDepth: 1},
+		{BindingID: b.ID, DiscordMessageID: "m3", AuthorID: "222", AuthorName: "alice2"},
+		{BindingID: elsewhere.ID, DiscordMessageID: "m4", AuthorID: "444", AuthorName: "carol"},
+	} {
+		_, _, err := f.ds.RecordInboundDiscordMessage(ctx, in)
+		require.NoError(t, err)
+		time.Sleep(2 * time.Millisecond) // distinct created_at
+	}
+	who, err := f.ds.RecentDiscordSpeakers(ctx, b.ID, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, []models.DiscordMentionable{{UserID: "222", Name: "alice2"}, {UserID: "333", Name: "botty", Bot: true}}, who,
+		"each once, under the latest name, from this channel only")
+	who, err = f.ds.RecentDiscordSpeakers(ctx, b.ID, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Empty(t, who)
+
+	// Another account's bot in the same channel.
+	persona, chatID := uuid.New(), uuid.New()
+	createTestPersonality(t, f.ds, persona, f.other)
+	createTestChat(t, f.ds, chatID, f.other)
+	peer, err := f.ds.CreateDiscordBot(ctx, f.other, models.DiscordBotCreate{
+		PersonalityID: persona, ApplicationID: "app2", BotUserID: "999", BotUsername: "magpie", Token: "t"})
+	require.NoError(t, err)
+	pb, err := f.ds.CreateDiscordBinding(ctx, f.other, peer.ID, models.DiscordBindingCreate{
+		ChatID: chatID, GuildID: "g", ChannelID: "c1", InboundEnabled: true})
+	require.NoError(t, err)
+
+	peers := func(id uuid.UUID) []models.DiscordMentionable {
+		got, err := f.ds.DiscordPeerBots(ctx, id)
+		require.NoError(t, err)
+		return got
+	}
+	patch := func(p models.DiscordBindingPatch) {
+		_, err := f.ds.UpdateDiscordBinding(ctx, f.other, pb.ID, p)
+		require.NoError(t, err)
+	}
+	assert.Empty(t, peers(b.ID), "a bot that does not answer bots is left out")
+	yes := true
+	patch(models.DiscordBindingPatch{AnswerAgents: &yes})
+	assert.Equal(t, []models.DiscordMentionable{{UserID: "999", Name: "magpie", Bot: true}}, peers(b.ID))
+	assert.Empty(t, peers(elsewhere.ID), "only in the same channel")
+
+	deny := []string{"111"}
+	patch(models.DiscordBindingPatch{DenyUserIDs: &deny})
+	assert.Empty(t, peers(b.ID), "it would not answer this bot")
+
+	_, err = f.ds.DiscordPeerBots(ctx, uuid.New())
+	assert.ErrorIs(t, err, ErrDiscordBindingNotFound)
 }

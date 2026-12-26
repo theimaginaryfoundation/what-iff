@@ -1,0 +1,28 @@
+An Advanced run that finishes its plan.
+
+======== turn 1: What files do I have? ========
+call 1
+  called update_plan {"items":[{"content":"Look at the files","status":"in_progress"}]}
+call 2
+  shown {"open_items":1,"success":true,"total":1}
+  called list {"kind":"files"}
+call 3
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called update_plan {"items":[{"content":"Look at the files","status":"completed"}]}
+call 4
+  shown {"open_items":0,"success":true,"total":1}
+  said "None."
+job: complete
+user message: "What files do I have?"
+assistant message: "None."
+  run: 1 steps, ended done
+  plan: Look at the files, completed
+  tool row, step 1: update_plan {"items":[{"content":"Look at the files","status":"in_progress"}]} gave {"open_items":1,"success":true,"total":1}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: update_plan {"items":[{"content":"Look at the files","status":"completed"}]} gave {"open_items":0,"success":true,"total":1}
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: record chat_message on the model, step 1: 4 calls (5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out), advanced
+meter: record chat_message on the model: no calls left to charge, advanced

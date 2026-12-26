@@ -9,6 +9,29 @@ import (
 	"go.uber.org/zap"
 )
 
+// minAnswerToNotesRatio is how long a reply's final answer must be, as a share of the notes
+// before it, to stand in for them. It matches the app's fold (narration.helpers.ts).
+const minAnswerToNotesRatio = 0.25
+
+// ReplyText is the text of a reply to post: all of it, except narration the app folds away as
+// progress notes. The OpenAI models label what they write before a tool call commentary, and
+// then write an answer that stands alone and often restates it, so posting both reads as the
+// same reply twice. The rule is the app's (foldedNarrationIndex in narration.helpers.ts): text
+// the vendor did not label, and notes the answer is too short to restate, are posted whole. Lengths
+// are counted as the app counts them, in UTF-16 units.
+func ReplyText(reply *models.ChatMessage) string {
+	text, at := reply.Message, reply.FinalRoundOffset
+	if !reply.PreambleCommentary || at <= 0 || at >= len(text) {
+		return text
+	}
+	notes, answer := strings.TrimSpace(text[:at]), strings.TrimSpace(text[at:])
+	if notes == "" || answer == "" ||
+		float64(models.UTF16CodeUnitCount(answer)) < minAnswerToNotesRatio*float64(models.UTF16CodeUnitCount(notes)) {
+		return text
+	}
+	return answer
+}
+
 // FileReader reads stored attachment bytes (the object store satisfies it). DownloadFile
 // returns (nil, nil) when the key does not exist.
 type FileReader interface {

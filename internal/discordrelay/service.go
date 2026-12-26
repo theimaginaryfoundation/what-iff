@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
-	"golang.org/x/sync/singleflight"
 )
 
 // Store is the storage the relay needs (the datastore satisfies it).
@@ -25,6 +25,10 @@ type Store interface {
 	AttachDiscordLinkMessage(ctx context.Context, linkID, chatMessageID uuid.UUID) error
 	DeleteDiscordLink(ctx context.Context, linkID uuid.UUID) error
 	FindInboundDiscordLink(ctx context.Context, chatMessageID uuid.UUID) (*models.DiscordMessageLink, error)
+	// RecentDiscordSpeakers and DiscordPeerBots are who a reply may tag (mentions.go): the authors
+	// the binding answered since a time, and the other personas' bots that would answer a tag there.
+	RecentDiscordSpeakers(ctx context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error)
+	DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error)
 	StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error)
 	FinishOutboundDiscordLink(ctx context.Context, linkID uuid.UUID, postedIDs []string, postErr error) error
 	ConsumeDiscordPendingPosts(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
@@ -53,6 +57,10 @@ type Store interface {
 	// DiscordBotNames are the stored names a bot answers to for the name trigger: its persona's
 	// name and its Discord username as last synced.
 	DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error)
+	// DiscordListeningChannels are the channels where a bot listens; UseDiscordListenCheck takes
+	// one of a binding's listening checks for a UTC day (false: the day's are used up).
+	DiscordListeningChannels(ctx context.Context, botID uuid.UUID) ([]string, error)
+	UseDiscordListenCheck(ctx context.Context, bindingID uuid.UUID, day string) (bool, error)
 	// RedeemDiscordDMLink uses up the owner's pending DM link code; CreateChat, LinkDiscordDM
 	// and DeleteChat make the DM binding and its relay thread (direct_messages.go).
 	RedeemDiscordDMLink(ctx context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error)
@@ -116,6 +124,15 @@ type Service struct {
 	// persona.
 	Ingest plugins.AttachmentIngester
 	Fetch  Fetcher
+	// Background makes the listening decisions on the owner's simple background model. Nil turns
+	// listening off.
+	Background plugins.BackgroundCaller
+	// Connected reports whether this instance holds a bot's gateway connection. Listening checks
+	// it before spending a check and before joining, so a paused bot, or one another instance
+	// now leads, stays quiet. Nil treats every bot as connected.
+	Connected func(botID uuid.UUID) bool
+	// Listening paces listening (zero fields take the defaults).
+	Listening ListenTiming
 
 	// TypingEvery refreshes the typing indicator (Discord shows it for ~10 s).
 	TypingEvery time.Duration
@@ -142,19 +159,15 @@ type Service struct {
 	busy relaykit.Throttle
 	// botNames caches each bot's stored names for the name trigger (storedNames), so reading
 	// them costs at most one database read per bot every botNamesTTL.
-	botNamesMu sync.Mutex
-	botNames   map[uuid.UUID]cachedNames
-	// botNamesRead makes the messages that find a bot's names cold or expired at the same moment
-	// share one read: the gateway hands messages over concurrently.
-	botNamesRead singleflight.Group
+	botNames *botCache[[]string]
+	// listenChannels caches each bot's listening channels (hear); listening holds each place's
+	// conversation and spoke when the bot last posted there (listen.go), under listenMu.
+	listenChannels *botCache[[]string]
+	listenMu       sync.Mutex
+	listening      map[string]*listenPlace
+	spoke          map[string]time.Time
 	// edits holds edits and deletes not yet delivered (edits.go).
 	edits editState
-}
-
-type cachedNames struct {
-	names []string
-	// expires is when the names are read again.
-	expires time.Time
 }
 
 type inboundWork struct {
@@ -189,8 +202,13 @@ func (s *Service) setDefaults() {
 	if s.RetryBackoff <= 0 {
 		s.RetryBackoff = 2 * time.Second
 	}
+	s.botNames = &botCache[[]string]{ttl: botNamesTTL, retry: botNamesRetry, read: s.Store.DiscordBotNames, what: "the bot's names for the name trigger"}
+	s.listenChannels = &botCache[[]string]{ttl: listenChannelsTTL, retry: listenChannelsTTL, read: s.Store.DiscordListeningChannels, what: "the bot's listening channels"}
+	s.setListenDefaults()
 	s.turns.Max = s.Policy.BatchMax
-	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + w.msg.ChannelID }
+	s.turns.Place = func(w inboundWork) string { return placeKey(w.target.Binding.ID, w.msg.ChannelID) }
+	// Overheard messages ride along with what they belong to and never take a real tag's place.
+	s.turns.Counts = func(w inboundWork) bool { return addressed(w.reason) }
 	s.turns.Run = s.runInbound
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
@@ -202,9 +220,10 @@ func (s *Service) setDefaults() {
 // with the other tags of its place to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
 	s.defaults()
-	// A message that neither tags nor names the bot is dropped here, without a binding lookup.
 	reason, ok := s.trigger(ctx, botID, botUserID, msg)
 	if !ok {
+		// Nobody addressed the bot: where it listens, the message is part of the conversation.
+		s.hear(ctx, botID, botUserID, msg)
 		return
 	}
 	target, err := s.Store.FindDiscordBindingTarget(ctx, botID, msg.BindingChannelID())
@@ -222,6 +241,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 	if reason == TriggerName && !b.AnswerName {
+		s.hearIn(ctx, *target, msg)
 		return
 	}
 	if msg.AuthorIsBot && !b.AnswerAgents {
@@ -233,7 +253,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !s.threadOpen(ctx, *target) {
 		return
 	}
-	if msg.AuthorIsBot && s.guard.Closed(b.ID, s.lastInbound(ctx, b.ID)) {
+	if msg.sender(b) == relaykit.Agent && s.guard.Closed(b.ID, s.lastInbound(ctx, b.ID)) {
 		// Past the loop guard's cap: dropped now, so it takes no place from people in the queue.
 		s.Logger.Info("discord relay: loop guard: too many bot turns in a row; dropping tag",
 			zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
@@ -245,10 +265,21 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !s.edits.markTagged(target.Bot.ID, msg.ID) {
 		return
 	}
-	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg, reason: reason}) {
+	// The tag's turn answers the place: where the bot listens, the conversation heard there since
+	// it last spoke comes along, so the persona sees what the tag is about, and it is not checked
+	// again. The queue is taken under listenMu, as a listening check's is, so a check that
+	// finishes now cannot add its own turn for the same conversation.
+	key := placeKey(b.ID, msg.ChannelID)
+	s.listenMu.Lock()
+	// Without the tag itself: a tag added by an edit was overheard first, and that copy would be
+	// recorded in its place, leaving nothing in the turn that addressed the persona.
+	heard := slices.DeleteFunc(s.heardIn(key, b.ChatID), func(w inboundWork) bool { return w.msg.ID == msg.ID })
+	works := append(heard, inboundWork{target: *target, msg: msg, reason: reason})
+	queued := s.queueTogether(ctx, key, works, works)
+	s.listenMu.Unlock()
+	if queued {
 		return
 	}
-	s.edits.forgetTagged(target.Bot.ID, msg.ID)
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
 	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
@@ -258,7 +289,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 }
 
-// trigger is why msg may be answered: it tags the bot (Triggered), or names it (TriggerName),
+// trigger is why msg may be answered: it tags the bot (Triggered), or a person names it (TriggerName),
 // which counts only where the binding answers to its name: the caller checks that. A message with
 // no text (the bot has no Message Content) names nobody; the bot's stored names cost at most one
 // read per bot every botNamesTTL.
@@ -266,7 +297,9 @@ func (s *Service) trigger(ctx context.Context, botID uuid.UUID, botUserID string
 	if reason, ok := Triggered(msg, botUserID); ok {
 		return reason, true
 	}
-	if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+	// Only a person can call the bot by name. A persona's "@Vix" that the relay left as text
+	// (mentions.go), such as in the last reply of an exchange, must not start another.
+	if msg.AuthorIsBot || strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
 		return "", false
 	}
 	return TriggerName, true
@@ -277,46 +310,7 @@ func (s *Service) trigger(ctx context.Context, botID uuid.UUID, botUserID string
 // (or none) so the trigger carries on with the bot's other names, and is tried again after
 // botNamesRetry.
 func (s *Service) storedNames(ctx context.Context, botID uuid.UUID) []string {
-	if names, ok := s.freshNames(botID); ok {
-		return names
-	}
-	names, _, _ := s.botNamesRead.Do(botID.String(), func() (any, error) {
-		// Another message may have refreshed the names while this one waited for its turn.
-		if names, ok := s.freshNames(botID); ok {
-			return names, nil
-		}
-		s.botNamesMu.Lock()
-		before := s.botNames[botID].names
-		s.botNamesMu.Unlock()
-		names, err := s.Store.DiscordBotNames(ctx, botID)
-		expires := time.Now().Add(botNamesTTL)
-		if err != nil {
-			s.Logger.Warn("discord relay: read the bot's names for the name trigger", zap.String("bot_id", botID.String()), zap.Error(err))
-			names, expires = before, time.Now().Add(botNamesRetry)
-		}
-		s.botNamesMu.Lock()
-		if s.botNames == nil {
-			s.botNames = map[uuid.UUID]cachedNames{}
-		}
-		s.botNames[botID] = cachedNames{names: names, expires: expires}
-		s.botNamesMu.Unlock()
-		return names, nil
-	})
-	// The shared call never fails (a failed read is handled inside it), and a nil result is a
-	// bot with no stored names: the comma-ok form keeps either from ever panicking here.
-	stored, _ := names.([]string)
-	return stored
-}
-
-// freshNames is botID's cached names while they have not expired.
-func (s *Service) freshNames(botID uuid.UUID) ([]string, bool) {
-	s.botNamesMu.Lock()
-	defer s.botNamesMu.Unlock()
-	cached, ok := s.botNames[botID]
-	if !ok || !time.Now().Before(cached.expires) {
-		return nil, false
-	}
-	return cached.names, true
+	return s.botNames.get(ctx, botID, s.Logger)
 }
 
 // refreshChannelName records the bound channel's current name when a message carries one that
@@ -376,11 +370,6 @@ func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget)
 	return open
 }
 
-// enqueue adds w to the thread's queue (relaykit.TurnQueue) and reports false when it is full.
-func (s *Service) enqueue(ctx context.Context, chatID uuid.UUID, w inboundWork) bool {
-	return s.turns.Enqueue(ctx, chatID, w)
-}
-
 // setWaiter registers ch to be closed when the reply to user message id is posted
 // (relaykit.Replies). If that already happened, ch is closed at once.
 func (s *Service) setWaiter(id uuid.UUID, ch chan struct{}) { s.replies.Wait(id, ch) }
@@ -434,16 +423,33 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			s.Logger.Info("discord relay: binding not active; not posting", zap.String("binding_id", id.String()))
 			continue
 		}
-		s.post(ctx, *target, ev.MessageID, target.Binding.ChannelID, "", nil)
+		s.post(ctx, *target, ev, target.Binding.ChannelID, "", nil)
 	}
 }
 
-// post sends one saved reply to a channel, at most once (the outbound link is the
-// record), retrying transient failures and marking the bot or binding when
-// Discord says the token or channel is no longer usable.
-func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, messageID uuid.UUID, channelID, replyTo string, replyToLink *uuid.UUID) {
+// post sends one saved reply to a channel, at most once: whoever creates the outbound link
+// sends it, and any other caller (an armed post racing the tag's reply) leaves it alone. It
+// retries transient failures, with the same nonces so that a part Discord already took is not
+// posted again, and marks the bot or binding when Discord says the token or channel is no
+// longer usable. A post that failed and certainly left no message may be claimed by a later call,
+// which sends the parts still missing. Nonces only last minutes, so one Discord may have taken
+// stays claimed.
+// answered is the inbound message the reply answers (nil: none).
+//
+// Only a reply written in the binding's own relay thread can tag anyone. One posted from another
+// thread (post_to_discord) notifies nobody, so text injected there cannot make the persona ping
+// a channel's people.
+func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, ev replyhook.Event, channelID, replyTo string, answered *models.DiscordMessageLink) {
 	s.defaults()
-	b, bot := target.Binding, target.Bot
+	b, bot, messageID := target.Binding, target.Bot, ev.MessageID
+	replied := "" // whom the reply itself notifies
+	if answered != nil && replyTo != "" {
+		replied = answered.AuthorID
+	}
+	var replyToLink *uuid.UUID
+	if answered != nil {
+		replyToLink = &answered.ID
+	}
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()), zap.String("message_id", messageID.String()))
 
 	link, created, err := s.Store.StartOutboundDiscordLink(ctx, b.ID, messageID, channelID, replyToLink)
@@ -451,22 +457,35 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		log.Error("discord relay: start outbound", zap.Error(err))
 		return
 	}
-	if !created && link.Status == models.DiscordLinkSent {
+	if !created {
+		log.Info("discord relay: reply already claimed for this channel; not posting it again",
+			zap.String("link_id", link.ID.String()), zap.String("status", string(link.Status)))
 		return
+	}
+	ids := link.PostedMessageIDs // by an earlier claim that failed partway
+	if len(ids) > 0 || link.DiscordChannelID != channelID {
+		channelID, replyTo = link.DiscordChannelID, "" // stay where that claim was posting
 	}
 	reply, err := s.Store.GetChatMessage(ctx, bot.OwnerID, messageID)
 	if err != nil {
 		log.Error("discord relay: read reply", zap.Error(err))
-		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, nil, err)
+		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, err)
 		return
 	}
-	parts := SplitForDiscord(reply.Message)
+	parts, mentions := SplitForDiscord(relaykit.ReplyText(reply)), []string(nil)
+	// A reply to something said in Discord is posted with what it answers, whose depth the loop guard
+	// needs. A later claim that lost it (the link says there was one) tags nobody. A reply with no
+	// such link answers nobody there, so no exchange of bot turns is running and it may tag.
+	known := answered != nil || link.ReplyToLinkID == nil
+	if ev.ChatID == b.ChatID && known && slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "@") }) {
+		parts, mentions = resolveMentions(parts, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)
+	}
 	files, skipped := s.loadReplyFiles(ctx, reply)
 	if len(skipped) > 0 {
 		parts = withNote(parts, skippedNote(skipped))
 	}
-	if len(parts) == 0 && len(files) == 0 {
-		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, nil, nil)
+	if len(parts) == 0 && len(files) == 0 || len(ids) > 0 && len(ids) >= len(parts) {
+		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, nil)
 		return
 	}
 	if len(parts) == 0 {
@@ -474,12 +493,18 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		parts = []string{""}
 	}
 
-	var ids []string
 	backoff := s.RetryBackoff
-	for attempt := 0; ; attempt++ {
+	attempt := 0
+	unsure := false // Discord may have taken the next part, though no answer said so
+	for ; ; attempt++ {
+		nonces := make([]string, 0, len(parts)-len(ids))
+		for i := len(ids); i < len(parts); i++ {
+			nonces = append(nonces, postNonce("reply", b.ID.String(), messageID.String(), strconv.Itoa(i)))
+		}
 		var posted []string
-		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], toFiles(files))
+		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], nonces, toFiles(files), mentions)
 		ids = append(ids, posted...)
+		unsure = (unsure && len(posted) == 0) || (err != nil && !notTaken(err))
 		if errors.Is(err, ErrNoAccess) && len(files) > 0 && len(ids) < len(parts) {
 			// Missing the Attach Files permission is common and does not stop
 			// the text: send it alone, with a note, before judging the channel.
@@ -490,6 +515,8 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		if err == nil || attempt >= s.PostRetries || errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) {
 			break
 		}
+		log.Warn("discord relay: post attempt failed; sending again with the same nonces",
+			zap.Int("attempt", attempt+1), zap.Int("parts", len(parts)), zap.Int("parts_posted", len(ids)), zap.Error(err))
 		if !sleepCtx(ctx, backoff) {
 			break
 		}
@@ -498,7 +525,7 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 			replyTo = "" // the first part already went out as the reply
 		}
 	}
-	if ferr := s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, err); ferr != nil {
+	if ferr := s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, relaykit.Unconfirmed(err, unsure)); ferr != nil {
 		log.Error("discord relay: finish outbound", zap.Error(ferr))
 	}
 	switch {
@@ -514,7 +541,10 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 	case err != nil:
 		log.Warn("discord relay: post failed", zap.Error(err))
 	default:
+		log.Info("discord relay: reply posted", zap.String("link_id", link.ID.String()), zap.Strings("discord_message_ids", ids),
+			zap.Int("attempts", attempt+1), zap.Bool("narration_folded", relaykit.ReplyText(reply) != reply.Message))
 		_ = s.Store.TouchDiscordBinding(ctx, b.ID)
+		s.spokeIn(b.ID, channelID)
 	}
 }
 
@@ -523,15 +553,22 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
 	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err == nil {
 		replyTo := ""
-		if inbound.DiscordMessageID != nil {
+		// A conversation the persona joined is answered with an ordinary message: a reply would
+		// ping someone who never addressed the bot. The saved turn says so (it opens with
+		// listenNote), so a regenerated or retried reply, on any instance, is posted the same way.
+		// A failed read posts it plainly too: better a reply without a ping than a wrong ping.
+		trigger, err := s.Store.GetChatMessage(ctx, target.Bot.OwnerID, *ev.TriggerMessageID)
+		joined := err != nil || strings.HasPrefix(trigger.Message, listenNote)
+		// Nor is a bot replied to, since every reply is a tag to it and two personas could not stop
+		// thanking each other. The persona brings it back in by tagging it (roster).
+		if inbound.DiscordMessageID != nil && !joined && inbound.AgentDepth == 0 {
 			replyTo = *inbound.DiscordMessageID
 		}
 		channel := inbound.DiscordChannelID
 		if channel == "" {
 			channel = target.Binding.ChannelID
 		}
-		linkID := inbound.ID
-		s.post(ctx, *target, ev.MessageID, channel, replyTo, &linkID)
+		s.post(ctx, *target, ev, channel, replyTo, inbound)
 		postedTo[target.Binding.ID] = true
 	}
 	s.release(*ev.TriggerMessageID)
@@ -552,7 +589,7 @@ func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 
 // notice posts a short reply to the triggering message; failures are ignored.
 func (s *Service) notice(ctx context.Context, token, channelID, replyTo, text string) {
-	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, nil); err != nil {
+	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, []string{postNonce("notice", channelID, replyTo, text)}, nil, nil); err != nil {
 		s.Logger.Debug("discord relay: notice failed", zap.Error(err))
 	}
 }

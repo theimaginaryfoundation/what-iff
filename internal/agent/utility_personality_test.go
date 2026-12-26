@@ -98,6 +98,36 @@ func TestUtilityTargetFor_DeploymentPaysForAllowedModels(t *testing.T) {
 	require.Equal(t, "gpt-5.1", f.target(t, alice, provider.UtilityRoleMemory).name, "nor run it on a connection")
 }
 
+// A plugin's background call (CallSimple) picks by the same rules: an account's choice counts only
+// for a model the linked policy allows, and its Off never does. Serial, as above.
+func TestSimpleTarget_DeploymentPaysForAllowedModels(t *testing.T) {
+	f := newConnectionFixture(t)
+	f.a.keyResolver = providerkeys.NewDeploymentResolver(map[models.ModelProvider]string{models.ModelProviderOpenAI: "k"})
+	ctx := context.Background()
+	cheap := f.catalogModel(t, "gpt-cheap", 5)
+	f.choose(t, models.UtilityScopeDeployment, uuid.Nil, models.UtilityRoleSimple, f.catalog.ID)
+	f.choose(t, models.UtilityScopeAccount, f.alice, models.UtilityRoleSimple, cheap.ID)
+	name := func() string {
+		t.Helper()
+		got, _, err := f.a.simpleTarget(ctx, f.alice)
+		require.NoError(t, err)
+		return got.name
+	}
+
+	require.Equal(t, "gpt-5.1", name(), "no policy: only the deployment's choice counts")
+
+	backgroundpolicy.Allows = func(m *models.Model) bool { return m.BaseCreditsPerSlab <= 5 }
+	t.Cleanup(func() { backgroundpolicy.Allows = nil })
+	require.Equal(t, "gpt-cheap", name())
+
+	_, err := f.ent.Model.UpdateOneID(cheap.ID).SetBaseCreditsPerSlab(6).Save(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "gpt-5.1", name(), "repriced above the cap")
+
+	f.switchOff(t, models.UtilityScopeAccount, f.alice, models.UtilityRoleSimple)
+	require.Equal(t, "gpt-5.1", name(), "an account can't switch the deployment's work off")
+}
+
 // A personality never starts a role again that is off for the account it works for, whichever scope
 // switched it off.
 func TestUtilityTargetFor_PersonalityModelLeavesAnOffRoleOff(t *testing.T) {

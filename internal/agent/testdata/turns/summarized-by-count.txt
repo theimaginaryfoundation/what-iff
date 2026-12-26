@@ -1,0 +1,24 @@
+The fifth reply summarizes the conversation, updates the scratchpad and extracts memories.
+
+======== turn 1: And that's the hedge. ========
+call 1
+  said "Noted."
+job: complete
+user message: "And that's the hedge."
+assistant message: "Noted."
+compaction, because assistant_messages_since_checkpoint(5) >= 5
+  summary: They talked about the hedge.
+  scratchpad: The hedge is worth another look.
+new memory, user: They have a hedge with a wren in it.
+new memory, summary: They talked about the hedge.
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)
+
+======== turn 2: What now? ========
+call 1
+  said "Noted."
+job: complete
+user message: "What now?"
+assistant message: "Noted."
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)
