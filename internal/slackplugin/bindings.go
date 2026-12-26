@@ -49,6 +49,13 @@ func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, c
 		h.fail(w, err, "Failed to load the thread")
 		return false, false
 	}
+	if refusal, err := relaykit.ConnectDoor(r.Context(), h.Store, userID, chat); err != nil {
+		h.fail(w, err, "Failed to connect the thread")
+		return false, false
+	} else if refusal != "" {
+		h.bad(w, refusal)
+		return false, false
+	}
 	if relaykit.RelayThreadOpenWithoutAcknowledgement(chat) {
 		return false, true
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/softwall"
 )
 
 // agentTestHooks groups test-only dependency injection for *Agent. Every field
@@ -34,6 +35,14 @@ type agentTestHooks struct {
 	PersonalityStore personalityToolStore
 	// ConnectorStore replaces the datastore behind enable_connectors.
 	ConnectorStore connectorToolStore
+	// SandboxDoorStore replaces the datastore behind look_outside and the sandbox door's preview;
+	// SandboxDoorCall replaces the model that judges what may come in, and SandboxDoorUntested names it
+	// when it stands for one the thresholds were not measured on. SandboxDoorSecond gives the second
+	// opinion; without it there is none.
+	SandboxDoorStore    sandboxDoorStore
+	SandboxDoorCall     softwall.Caller
+	SandboxDoorSecond   softwall.Caller
+	SandboxDoorUntested string
 	// ConfigurationStore replaces the datastore behind create_mode / update_mode / create_skill /
 	// update_skill.
 	ConfigurationStore configurationToolStore
@@ -59,6 +68,8 @@ func (h agentTestHooks) anySet() bool {
 		h.ExpressionStore != nil ||
 		h.PersonalityStore != nil ||
 		h.ConnectorStore != nil ||
+		h.SandboxDoorStore != nil ||
+		h.SandboxDoorCall != nil ||
 		h.ConfigurationStore != nil ||
 		h.GeneratePersonality != nil ||
 		h.RetrievalStore != nil ||

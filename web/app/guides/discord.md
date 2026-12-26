@@ -255,4 +255,4 @@ The same relay threads, allow lists and external memories work in [Slack](slack.
 
 ## Coming Later
 
-A few things aren't here yet: direct messages from anyone but you, slash commands, reading earlier channel history for context, and bringing chosen memories or reference material into a sandboxed thread.
+A few things aren't here yet: direct messages from anyone but you, slash commands, reading earlier channel history for context, and bringing reference material into a sandboxed thread. (Memories can already come in, by a rule you write: see [Letting Some Memories In](sandboxed-threads.md#let-memories-in).)

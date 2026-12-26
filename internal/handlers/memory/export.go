@@ -3,7 +3,6 @@ package memory
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
@@ -21,8 +20,8 @@ func (h *Handler) ExportMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if allowed, retryAfter := h.exportLimiter.allow(userID); !allowed {
-		w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))
+	if allowed, retryAfter := h.exportLimiter.Allow(userID); !allowed {
+		handlerutils.SetRetryAfter(w, retryAfter)
 		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, handlerutils.CodeNotSet, "Export rate limit exceeded; please wait before retrying", nil)
 		return
 	}

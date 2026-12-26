@@ -55,7 +55,7 @@ export interface ChatTurnProgress {
  * Who is asking: the agent's own `ask_user` call, an MCP server's elicitation, or the server's
  * approval gate for a tool that may only run once the person approves the exact change.
  */
-export type AgentPromptSource = 'agent' | 'mcp_elicitation' | 'tool_approval';
+export type AgentPromptSource = 'agent' | 'mcp_elicitation' | 'tool_approval' | 'sandbox_door';
 /** The card's shape. */
 export type AgentPromptKind = 'questions' | 'approval' | 'form' | 'url' | 'connector_setup';
 export type AgentPromptAction = 'accept' | 'decline' | 'cancel';

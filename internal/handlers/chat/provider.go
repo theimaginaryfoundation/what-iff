@@ -20,6 +20,8 @@ type Store interface {
 	UpdatePersonalityScratchpad(ctx context.Context, userID uuid.UUID, personality models.Personality) (*models.Personality, error)
 	// UpdateSandboxScratchpad saves a sandboxed chat's own scratchpad for a personality.
 	UpdateSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, content string) error
+	// SandboxDoorStore is the door in a sandboxed chat's wall (ADR 0x067).
+	SandboxDoorStore
 	UpdateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	DeleteChat(ctx context.Context, userID, id uuid.UUID) error
 	// ListChatFileAttachmentObjectRefs and ReferencedFileAttachmentKeys let DeleteChat remove the

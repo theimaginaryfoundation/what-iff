@@ -55,6 +55,7 @@ var sandboxedToolSurface = map[string]struct {
 	agenttools.CreatePersonalityToolSpec.Name:   {false, "creates a personality in the owner's account, outside the sandbox"},
 	agenttools.UpdatePersonalityToolSpec.Name:   {false, "changes the owner's personality, which every other thread with it shares"},
 	agenttools.EnableConnectorsToolSpec.Name:    {false, "attaches the owner's account connectors; a sandbox sees none"},
+	agenttools.LookOutsideToolSpec.Name:         {true, "returns only the account memories the owner's own rule lets in, and only where the owner opened a door (ADR 0x067)"},
 }
 
 // conditionalSandboxedTools are classified tools that are only offered when some deployment
@@ -69,6 +70,7 @@ var conditionalSandboxedTools = map[string]struct{}{
 	buzzPostToolName:                          {}, // only where the persona has a bound Buzz channel
 	slackPostToolName:                         {}, // only where the persona's Slack app has a bound channel
 	agenttools.EnableConnectorsToolSpec.Name:  {}, // only when the user has a connector that is not on in the thread
+	agenttools.LookOutsideToolSpec.Name:       {}, // only in a sandbox whose owner opened its door
 }
 
 func sortedNames(set map[string]struct{}) []string {

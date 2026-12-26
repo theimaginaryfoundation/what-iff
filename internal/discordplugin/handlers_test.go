@@ -36,6 +36,9 @@ type stubStore struct {
 	// unsandboxed lists the chats that are not sandboxed; a chat not listed is a sandboxed
 	// thread, so tests opt IN to unsandboxed ones.
 	unsandboxed map[uuid.UUID]bool
+	// doored lists the sandboxed chats whose door is open.
+	doored     map[uuid.UUID]bool
+	savedDoors []models.SandboxDoor
 	// existing is the stored binding GetDiscordBinding / UpdateDiscordBinding see.
 	existing *models.DiscordBinding
 	patched  []models.DiscordBindingPatch
@@ -98,12 +101,17 @@ func (s *stubStore) CreateDiscordBinding(_ context.Context, _ uuid.UUID, botID u
 	return &models.DiscordBinding{ID: uuid.New(), BotID: botID, ChatID: in.ChatID, ChannelID: in.ChannelID}, nil
 }
 
+func (s *stubStore) SaveSandboxDoor(_ context.Context, _ uuid.UUID, chat *models.Chat, door models.SandboxDoor, _ []models.SandboxDoorRuling) error {
+	s.savedDoors = append(s.savedDoors, door)
+	return nil
+}
+
 func (s *stubStore) GetChat(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.Chat, error) {
 	scope := models.ContextScopeSandbox
 	if s.unsandboxed[id] {
 		scope = models.ContextScopeAccount
 	}
-	return &models.Chat{ID: id, ContextScope: scope}, nil
+	return &models.Chat{ID: id, ContextScope: scope, SandboxDoor: &models.SandboxDoor{Rule: "x", Audience: "only me", Open: s.doored[id]}}, nil
 }
 
 func (s *stubStore) GetDiscordBinding(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.DiscordBinding, error) {

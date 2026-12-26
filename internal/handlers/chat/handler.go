@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
@@ -41,6 +42,10 @@ type Handler struct {
 	welcomeAgent WelcomeMessageAgent
 	// promptAgent answers a running turn's questions (ADR 0x042); defaults to agent.
 	promptAgent PromptAgent
+	// doorAgent tries out a sandbox door's rule (ADR 0x067); defaults to agent.
+	doorAgent SandboxDoorAgent
+	// doorPreviews limits how often a rule is tried out, which takes many model calls.
+	doorPreviews *handlerutils.UserRateLimiter
 	// appAgent serves MCP Apps' views and tool calls (ADR 0x042); defaults to agent.
 	appAgent MCPAppAgent
 	cfg      HandlerConfig
@@ -72,10 +77,12 @@ func NewHandler(ds Store, logger *zap.Logger, agent *agent.Agent, cfg HandlerCon
 		cfg:          cfg,
 
 		importTimeout: chatImportJobTimeout,
+		doorPreviews:  handlerutils.NewUserRateLimiter(maxSandboxDoorPreviews, time.Hour),
 	}
 	if agent != nil {
 		h.promptAgent = agent
 		h.appAgent = agent
+		h.doorAgent = agent
 	}
 	return h
 }
@@ -96,6 +103,11 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	chatRouter.HandleFunc("/{chatId}/expression-runs", h.ListExpressionRuns).Methods("GET")
 	chatRouter.HandleFunc("/{chatId}/background-notices/{noticeId}/dismiss", h.DismissBackgroundNotice).Methods("POST")
 	chatRouter.HandleFunc("/{chatId}/active-job", h.GetActiveChatJob).Methods("GET")
+	chatRouter.HandleFunc("/{chatId}/sandbox-door", h.GetSandboxDoor).Methods("GET")
+	chatRouter.HandleFunc("/{chatId}/sandbox-door", h.PutSandboxDoor).Methods("PUT")
+	chatRouter.HandleFunc("/{chatId}/sandbox-door/preview", h.PreviewSandboxDoor).Methods("POST")
+	chatRouter.HandleFunc("/{chatId}/sandbox-door/items/{itemId}", h.RuleSandboxDoorItem).Methods("PUT")
+	chatRouter.HandleFunc("/{chatId}/sandbox-door/items/{itemId}", h.DeleteSandboxDoorItem).Methods("DELETE")
 	chatRouter.HandleFunc("/{chatId}/prompts/{promptId}/answer", h.AnswerPrompt).Methods("POST")
 	chatRouter.HandleFunc("/{chatId}/tool-calls/{toolCallId}/app", h.GetMCPAppView).Methods("GET")
 	chatRouter.HandleFunc("/{chatId}/tool-calls/{toolCallId}/app/tools/call", h.CallMCPAppTool).Methods("POST")

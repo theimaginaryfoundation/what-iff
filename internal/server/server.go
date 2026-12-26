@@ -771,6 +771,10 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap lets http.ResponseController reach the connection: a handler that works longer than the
+// server's write timeout extends its own deadline.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 func (r *statusRecorder) Flush() {
 	flusher, ok := r.ResponseWriter.(http.Flusher)
 	if ok {

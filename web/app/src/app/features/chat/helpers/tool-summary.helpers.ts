@@ -37,7 +37,7 @@ const SUBJECT_KEYS = [
 const SETTING_KEYS = /(^|_)(action|mode|type|kind|format|status|scope|timezone|role|level|sort|order|language)$/;
 const OUTCOME_KEYS = ['message', 'summary', 'status', 'result', 'note'];
 /** Lists worth a "no results" when they are empty; other empty lists ("warnings") are not news. */
-const RESULT_LISTS = ['results', 'items', 'matches', 'entities'];
+const RESULT_LISTS = ['results', 'items', 'matches', 'entities', 'memories'];
 
 export function summarizeToolCall(
   call: Pick<ToolCall, 'tool_name' | 'tool_input' | 'tool_output' | 'tool_error'>,

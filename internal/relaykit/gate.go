@@ -1,8 +1,10 @@
 package relaykit
 
 import (
+	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -13,6 +15,33 @@ import (
 // behalf of whoever may tag the persona.
 func RelayThreadOpenWithoutAcknowledgement(chat *models.Chat) bool {
 	return chat.IsSandboxed()
+}
+
+// openDoorBindMsg is the 400 for connecting a thread whose door is open.
+const openDoorBindMsg = "Some of your memories can come into that thread, by a rule you wrote for whoever reads it now. " +
+	"Close it in the thread's Memories panel, connect the channel, then open it again for the people there."
+
+// DoorStore saves the door of a sandboxed thread.
+type DoorStore interface {
+	SaveSandboxDoor(ctx context.Context, userID uuid.UUID, chat *models.Chat, door models.SandboxDoor, rulings []models.SandboxDoorRuling) error
+}
+
+// ConnectDoor makes chat's door (ADR 0x067) ready for the readers a channel brings; every relay calls
+// it before it connects a thread. The owner opened it for the people who read the thread until now. So
+// an open door has to be closed first, and refusal says so. A closed one forgets who read the thread
+// and what was let in for them, and cannot open again before its owner names the new readers. ThreadOpen
+// therefore does not ask about the door.
+func ConnectDoor(ctx context.Context, store DoorStore, userID uuid.UUID, chat *models.Chat) (refusal string, err error) {
+	door := chat.SandboxDoor
+	switch {
+	case !chat.IsSandboxed() || door == nil:
+		return "", nil
+	case door.Usable():
+		return openDoorBindMsg, nil
+	case door.Audience == "":
+		return "", nil
+	}
+	return "", store.SaveSandboxDoor(ctx, userID, chat, models.SandboxDoor{Rule: door.Rule}, nil)
 }
 
 // Gate is one binding's bound thread, as ThreadOpen needs it, with the callbacks that record

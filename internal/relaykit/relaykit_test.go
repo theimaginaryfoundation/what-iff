@@ -3,6 +3,7 @@ package relaykit
 import (
 	"context"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -572,5 +573,34 @@ func TestReplyTextLeavesOutNarrationTheAppFolds(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+type doorStore []models.SandboxDoor
+
+func (s *doorStore) SaveSandboxDoor(_ context.Context, _ uuid.UUID, _ *models.Chat, door models.SandboxDoor, _ []models.SandboxDoorRuling) error {
+	*s = append(*s, door)
+	return nil
+}
+
+func TestConnectDoor(t *testing.T) {
+	sandbox, account := models.ContextScopeSandbox, models.ContextScopeAccount
+	for name, tc := range map[string]struct {
+		scope   models.ContextScope
+		door    *models.SandboxDoor
+		refused bool
+		saved   doorStore
+	}{
+		"no door":                    {scope: sandbox},
+		"open":                       {scope: sandbox, door: &models.SandboxDoor{Rule: "x", Audience: "only me", Open: true}, refused: true},
+		"closed":                     {scope: sandbox, door: &models.SandboxDoor{Rule: "x", Audience: "only me"}, saved: doorStore{{Rule: "x"}}},
+		"closed, and connects again": {scope: sandbox, door: &models.SandboxDoor{Rule: "x"}},
+		"not a sandbox":              {scope: account, door: &models.SandboxDoor{Rule: "x", Audience: "only me", Open: true}},
+	} {
+		var store doorStore
+		refusal, err := ConnectDoor(t.Context(), &store, uuid.New(), &models.Chat{ContextScope: tc.scope, SandboxDoor: tc.door})
+		if err != nil || (refusal != "") != tc.refused || !slices.Equal(store, tc.saved) {
+			t.Errorf("%s: refusal %q, saved %+v, error %v", name, refusal, store, err)
+		}
 	}
 }

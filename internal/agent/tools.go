@@ -205,6 +205,8 @@ func (a *Agent) buildTurnToolPolicy(ctx context.Context, chatCtx *chatContext, u
 	disableMemoryWriteTools(chatCtx, disabledTools)
 	// Tools whose result the person acts on in the chat only where the person is (generate_expressions).
 	disableLiveUserOnlyToolsWithoutHuman(chatCtx, disabledTools)
+	// look_outside only in a sandbox whose owner opened its door (ADR 0x067).
+	disableLookOutsideWithoutDoor(chatCtx, disabledTools)
 	// Approval-required tools only where someone can approve them (enforced approvals, ADR 0x042).
 	disableApprovalToolsWithoutHuman(chatCtx, disabledTools)
 	policy := turnToolPolicy{

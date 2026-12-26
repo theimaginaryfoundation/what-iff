@@ -8,6 +8,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 
 	"github.com/gorilla/mux"
 	"github.com/openai/openai-go/v3"
@@ -26,7 +27,7 @@ type Handler struct {
 	ds            *datastore.Datastore
 	store         memoryWriteStore
 	logger        *zap.Logger
-	exportLimiter *exportRateLimiter
+	exportLimiter *handlerutils.UserRateLimiter
 	oaiClient     *openai.Client
 	// embedTexts, when set, replaces the OpenAI embeddings call (tests).
 	embedTexts func(ctx context.Context, inputs []string) ([][]float32, error)
@@ -48,7 +49,7 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, openAIConfigured bo
 		ds:            ds,
 		store:         ds,
 		logger:        logger,
-		exportLimiter: newExportRateLimiter(exportRateLimit, exportRateWindow),
+		exportLimiter: handlerutils.NewUserRateLimiter(exportRateLimit, exportRateWindow),
 	}
 	if !openAIConfigured {
 		logger.Warn("memory import and create/edit embeddings disabled: OpenAI API key is not configured")

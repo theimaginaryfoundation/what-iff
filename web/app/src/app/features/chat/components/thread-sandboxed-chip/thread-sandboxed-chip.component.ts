@@ -17,7 +17,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
         type="button"
         class="chip"
         aria-label="Sandboxed thread. Remove from sandbox."
-        uiTooltip="Sandboxed: this thread can't read memories, conversations or files from outside itself. Click to remove it from the sandbox."
+        uiTooltip="Sandboxed: this thread can't read memories (unless you wrote a rule that lets some in), conversations or files from outside itself. Click to remove it from the sandbox."
         placement="bottom"
         (click)="remove.emit()"
       >

@@ -13367,6 +13367,401 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/{chatId}/sandbox-door": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chatId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The door in a sandboxed chat's wall
+         * @description Experimental (ADR 0x067). The owner's rule for which of the account's memories may come into a sandboxed chat, the memories waiting for the owner because the check did not settle them, the owner's answers, and the latest memories the check stopped. A chat whose door was never set has an empty rule and a closed door.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The door */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SandboxDoor"];
+                    };
+                };
+                /** @description Invalid ID or body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such chat, or no such memory at its door */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The chat is not sandboxed, or a memory changed since it was shown */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /**
+         * Set the door of a sandboxed chat
+         * @description Saves the rule and whether the door is open, with the owner's answers about memories a preview showed. An open door needs a rule and an audience. Nothing is saved when an answer is about a memory that has changed since. With another audience, every memory the owner let in before waits for them again; with another rule, only the private ones do.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SandboxDoorUpdate"];
+                };
+            };
+            responses: {
+                /** @description The saved door */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SandboxDoor"];
+                    };
+                };
+                /** @description Invalid ID or body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such chat, or no such memory at its door */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The chat is not sandboxed, or a memory changed since it was shown */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{chatId}/sandbox-door/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chatId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try a rule on the account's memories
+         * @description What the rule would do with the account's latest memories. Nothing is saved and nothing comes into the chat. It can take up to a minute.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SandboxDoorDraft"];
+                };
+            };
+            responses: {
+                /** @description The memories, newest first, with what the rule would do */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SandboxDoorPreview"];
+                    };
+                };
+                /** @description Invalid ID or body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such chat, or no such memory at its door */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The chat is not sandboxed, or the background model for simple tasks, which does the checking, can't be used */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Too many rules tried in the last hour */
+                429: {
+                    headers: {
+                        /** @description Seconds until another one can be tried. */
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The model that checks the memories gave no answer */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{chatId}/sandbox-door/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chatId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Answer about a memory at the door
+         * @description The owner's answer about one memory, which stands until the memory's text changes. `content` is the text the owner saw.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                    itemId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        content: string;
+                        allow: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The memory with its answer */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SandboxDoorItem"];
+                    };
+                };
+                /** @description Invalid ID or body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such chat, or no such memory at its door */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The chat is not sandboxed, or a memory changed since it was shown */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Take back an answer about a memory
+         * @description Forgets the answer, or drops the memory from the waiting list. The rule decides about it again.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                    itemId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid ID or body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such chat, or no such memory at its door */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The chat is not sandboxed, or a memory changed since it was shown */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/{chatId}/prompts/{promptId}/answer": {
         parameters: {
             query?: never;
@@ -20536,6 +20931,68 @@ export interface components {
             };
             note?: string;
         };
+        SandboxDoorDraft: {
+            /** @description What may come in and what may not, in the owner's words. */
+            rule: string;
+            /** @description Who else reads the chat, in the owner's words. */
+            audience?: string;
+        };
+        SandboxDoorUpdate: components["schemas"]["SandboxDoorDraft"] & {
+            /** @description A closed door keeps its rule and lets nothing in. */
+            open: boolean;
+            /** @description The owner's answers about memories a preview showed. */
+            rulings?: {
+                /** Format: uuid */
+                memory_id: string;
+                /** @description The text the owner saw. */
+                content: string;
+                allow: boolean;
+                /** @description What the preview said of it; true for one it could not check. */
+                private?: boolean;
+            }[];
+        };
+        SandboxDoor: {
+            rule: string;
+            audience: string;
+            open: boolean;
+            items: components["schemas"]["SandboxDoorItem"][];
+        };
+        /** @description A memory that did not simply come in. waiting: the owner has to decide. let_in and kept_out: they did. held: the check stopped it, by the rule or because it is private. */
+        SandboxDoorItem: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            memory_id: string;
+            /** @description The memory as it was checked. */
+            content: string;
+            reason: string;
+            /** @description It looks like something told in confidence, whatever the rule says. */
+            private: boolean;
+            /** @enum {string} */
+            status: "waiting" | "let_in" | "kept_out" | "held";
+            /** Format: date-time */
+            decided_at?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        SandboxDoorPreview: {
+            items: {
+                /** Format: uuid */
+                memory_id: string;
+                content: string;
+                /**
+                 * @description pass: it would come in. ask: the owner would be asked. hold: it stays out. unchecked: the model gave no answer about it.
+                 * @enum {string}
+                 */
+                verdict: "pass" | "ask" | "hold" | "unchecked";
+                reason: string;
+                private: boolean;
+                /** @description The owner already answered about this memory, and the rule does not change that. */
+                ruled: boolean;
+            }[];
+            /** @description The model that does the checking, when it is not one the check was measured with. Nothing comes in without the owner's yes then. */
+            untested_model?: string;
+        };
         AgentPrompt: {
             /** Format: uuid */
             id: string;
@@ -20544,10 +21001,10 @@ export interface components {
             /** Format: uuid */
             job_id: string;
             /**
-             * @description Who asks. tool_approval is the server's own approval gate for a tool that may only run once the person approves the exact change; the agent can't skip it.
+             * @description Who asks. sandbox_door asks which account memories may come into a sandboxed chat. tool_approval is the server's own approval gate for a tool that may only run once the person approves the exact change; the agent can't skip it.
              * @enum {string}
              */
-            source: "agent" | "mcp_elicitation" | "tool_approval";
+            source: "agent" | "mcp_elicitation" | "tool_approval" | "sandbox_door";
             tool_call_id?: string;
             payload: components["schemas"]["AgentPromptPayload"];
             /** @enum {string} */

@@ -119,7 +119,12 @@ const MAX_RADIO_CHOICES = 6;
         }
 
         @case ('questions') {
-          <app-agent-prompt-questions [promptId]="p.id" [questions]="p.payload.questions ?? []" (answer)="answer.emit($event)" />
+          <app-agent-prompt-questions
+            [promptId]="p.id"
+            [questions]="p.payload.questions ?? []"
+            [ownAnswers]="p.source !== 'sandbox_door'"
+            (answer)="answer.emit($event)"
+          />
         }
 
         @case ('form') {

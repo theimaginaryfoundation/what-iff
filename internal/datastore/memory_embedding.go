@@ -53,6 +53,14 @@ func lockRowForUpdate(s *sql.Selector) {
 	}
 }
 
+// lockRowForNoKeyUpdate is lockRowForUpdate that lets other transactions still insert rows that
+// reference this one: such an insert only needs the row to stay.
+func lockRowForNoKeyUpdate(s *sql.Selector) {
+	if s.Dialect() == dialect.Postgres {
+		s.For(sql.LockUpdate, sql.WithLockClause("FOR NO KEY UPDATE"))
+	}
+}
+
 func toMemoryEmbeddingCandidate(m *ent.Memory) models.MemoryEmbeddingCandidate {
 	c := models.MemoryEmbeddingCandidate{
 		MemoryID:  m.ID,

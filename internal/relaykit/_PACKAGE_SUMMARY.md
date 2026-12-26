@@ -28,6 +28,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   `Kick` makes the leader reconcile now (after the owner bound a channel, say).
   `AdvisoryLocker` (the datastore's Postgres advisory lock, a key per relay) and `SingleInstanceLocker`.
 - **`ThreadOpen`, `Gate`:** the fail-closed check that a bound thread may be driven from outside (sandboxed, or acknowledged by the owner), keeping the binding's record honest (deleted thread, stale acknowledgement, paused warning).
+- **`ConnectDoor`:** called before a thread is connected; refuses one whose sandbox door is open (ADR 0x067), and clears who reads a closed one, so that its owner has to name the new readers before it opens again.
 - **`LoadReplyFiles`, `SkippedNote`:** the files a reply produced, within a platform's limits, never the context-only ones, and the note naming those left out.
 - **`ReplyText`:** the text of a reply to post: all of it, less vendor-labelled narration that the app folds away as progress notes (the rule matches `foldedNarrationIndex` in the web app).
 - **`NeverSent`, `Unconfirmed` (`posting.go`):** whether a failed request ever left, and the mark (`models.ErrPostUnconfirmed`) on a failed post the other service may have taken.

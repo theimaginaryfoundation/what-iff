@@ -137,6 +137,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   `create_memory` always writes a Chat-scoped memory in a sandboxed chat, whatever scope was asked.
   A hidden memory, an unknown id and an ambiguous id prefix give a sandboxed chat the same `not found` error (`resolveMemory`).
   Refusals share `sandboxedNote`, so the model gets one consistent message.
+- **`look_outside` (ADR 0x067, `look_outside.go`):** the one tool that reads account data in a sandbox, through the door its owner opened; `SandboxAllowed`, not user-toggleable, and implemented in `internal/agent`.
 - **One save path (ADR 0x059):** `create_memory` saves through `internal/memorysave`.
   Its optional `about` names (and `[[Name]]` links in the content) file the fact under those subjects' entity pages: created, appended as a bullet, or skipped with a reason, which the result lists under `entities` (or `note` when no page could be touched).
   `entity_write` is for curating whole pages; its `append` creates a missing page and says so in the result's note.

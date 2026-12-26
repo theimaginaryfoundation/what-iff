@@ -679,6 +679,9 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 	if note := configurationDeveloperNote(policy, chatCtx); note != "" {
 		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
 	}
+	if policy.offersTool(tools.LookOutsideToolSpec.Name) {
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + lookOutsideDeveloperNote)
+	}
 	if policy.toolsEnabled {
 		if loadable := loadableToolsDeveloperContext(policy.offeredAgentToolNames(), a.loadedBuiltinToolSet(ctx, userID, chatCtx), canLoad); loadable != "" {
 			if additionalDevContext != "" {
@@ -1131,6 +1134,8 @@ type chatContext struct {
 	promptWaited time.Duration
 	// awaitingUser is set when a prompt went unanswered: the turn should end and ask in its reply.
 	awaitingUser bool
+	// doorLooks counts the turn's look_outside calls (maxDoorLooksPerTurn).
+	doorLooks int
 	// toolAllowlist is the build's allowlist resolved for this turn (toolAllowlistForChat), nil for
 	// none. buildTurnToolPolicy sets it; the connector scope, run_subagent and the developer
 	// context read it, since they run without the turn's policy.

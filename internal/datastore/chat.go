@@ -2,12 +2,14 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	entagentprompt "github.com/theimaginaryfoundation/what-iff/ent/agentprompt"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	entchatskillstate "github.com/theimaginaryfoundation/what-iff/ent/chatskillstate"
@@ -635,6 +637,14 @@ func (d *Datastore) GetChat(ctx context.Context, userID, id uuid.UUID) (*models.
 			return nil, rollbackWith(tx, d.logger, err)
 		}
 	}
+	var door *models.SandboxDoor
+	if entChat.ContextScope == entchat.ContextScopeSandbox {
+		door, err = sandboxDoorOf(ctx, tx.SandboxDoor, userID, id)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "sandbox door"), zap.Error(err))
+			return nil, rollbackWith(tx, d.logger, err)
+		}
+	}
 
 	// Commit transaction
 	if err := tx.Commit(); err != nil {
@@ -645,6 +655,7 @@ func (d *Datastore) GetChat(ctx context.Context, userID, id uuid.UUID) (*models.
 	chatModel := toChatModel(entChat)
 	if chatModel.IsSandboxed() {
 		chatModel.Scratchpad = sandboxScratchpad
+		chatModel.SandboxDoor = door
 	}
 	return chatModel, nil
 }
@@ -1072,10 +1083,18 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 		}
 		update.SetContextScope(entchat.ContextScope(scope))
 		// A chat leaving the sandbox reads its personality's scratchpad from now on and can never
-		// be sandboxed again, so its sandbox scratchpads would only be dead data.
+		// be sandboxed again, so its sandbox scratchpads and its door would only be dead data.
 		if scope == models.ContextScopeAccount {
+			// Whoever writes to the sandbox locks the chat first, so this does too.
+			if err := lockSandboxedTx(ctx, tx, userID, chat.ID); err != nil && !errors.Is(err, ErrChatNotSandboxed) {
+				return nil, rollbackWith(tx, d.logger, err)
+			}
 			if err := deleteSandboxScratchpadsTx(ctx, tx, chat.ID); err != nil {
 				d.logger.Error(i18n.T1("delete.failed", "Entity", "sandbox scratchpad"), zap.Error(err))
+				return nil, rollbackWith(tx, d.logger, err)
+			}
+			if err := deleteSandboxDoorTx(ctx, tx, chat.ID); err != nil {
+				d.logger.Error(i18n.T1("delete.failed", "Entity", "sandbox door"), zap.Error(err))
 				return nil, rollbackWith(tx, d.logger, err)
 			}
 		}
@@ -1176,6 +1195,15 @@ func (d *Datastore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error 
 	// Skill states carry the chat ID without a foreign key, so nothing cascades to them.
 	if _, err := tx.ChatSkillState.Delete().Where(entchatskillstate.ChatID(id)).Exec(ctx); err != nil {
 		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat skill state"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
+	// Neither do prompts, whose text can quote a memory (ADR 0x067) or what was asked.
+	if _, err := tx.AgentPrompt.Delete().Where(entagentprompt.ChatID(id)).Exec(ctx); err != nil {
+		d.logger.Error(i18n.T1("delete.failed", "Entity", "agent prompt"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}

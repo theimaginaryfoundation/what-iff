@@ -103,13 +103,15 @@ const AUTO_ADVANCE_MS = 180;
                 (picked)="pick(q, o.label, $event)"
               />
             }
-            <app-prompt-choice
-              [name]="groupName(q)"
-              [multiple]="!!q.multi_select"
-              label="Other…"
-              [checked]="d.other"
-              (picked)="chooseOther(q, $event.checked)"
-            />
+            @if (ownAnswers()) {
+              <app-prompt-choice
+                [name]="groupName(q)"
+                [multiple]="!!q.multi_select"
+                label="Other…"
+                [checked]="d.other"
+                (picked)="chooseOther(q, $event.checked)"
+              />
+            }
             @if (q.optional && !q.multi_select) {
               <app-prompt-choice
                 [name]="groupName(q)"
@@ -243,6 +245,8 @@ const AUTO_ADVANCE_MS = 180;
 export class AgentPromptQuestionsComponent {
   readonly promptId = input.required<string>();
   readonly questions = input.required<readonly AgentPromptQuestion[]>();
+  /** Offers "Other…" beside the options. Off for a question of the app's own that only its options can answer. */
+  readonly ownAnswers = input(true);
   readonly answer = output<AgentPromptResponse>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);

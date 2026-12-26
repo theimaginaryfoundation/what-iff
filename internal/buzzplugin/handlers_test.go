@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -116,6 +117,12 @@ func (f *fakeStore) UpdateBuzzCommunity(_ context.Context, user, id uuid.UUID, p
 
 func (f *fakeStore) GetPersonality(context.Context, uuid.UUID, uuid.UUID) (*models.Personality, error) {
 	return f.persona, nil
+}
+
+// SaveSandboxDoor is called while the fake is unlocked, as the datastore would be.
+func (f *fakeStore) SaveSandboxDoor(_ context.Context, _ uuid.UUID, chat *models.Chat, door models.SandboxDoor, _ []models.SandboxDoorRuling) error {
+	chat.SandboxDoor = &door
+	return nil
 }
 
 func (f *fakeStore) GetChat(_ context.Context, user, id uuid.UUID) (*models.Chat, error) {
@@ -363,6 +370,15 @@ func TestBindingCreatesASandboxedThreadAndRefusesAnOpenOne(t *testing.T) {
 	r.store.chats[open] = &models.Chat{ID: open, ContextScope: models.ContextScopeAccount}
 	code, _ = r.do(http.MethodPost, "/buzz/bindings", map[string]any{"community_id": communityID, "channel_id": "c2", "chat_id": open})
 	assert.Equal(t, http.StatusBadRequest, code, "an unsandboxed thread needs the acknowledgement")
+	doored := uuid.New()
+	r.store.chats[doored] = &models.Chat{ID: doored, ContextScope: models.ContextScopeSandbox, SandboxDoor: &models.SandboxDoor{Rule: "x", Audience: "only me", Open: true}}
+	code, out = r.do(http.MethodPost, "/buzz/bindings", map[string]any{"community_id": communityID, "channel_id": "c2", "chat_id": doored, "allow_unrestricted": true})
+	assert.Equal(t, http.StatusBadRequest, code, "its door was opened for other people")
+	assert.Contains(t, fmt.Sprint(out), "Close it")
+	r.store.chats[doored].SandboxDoor.Open = false
+	code, out = r.do(http.MethodPost, "/buzz/bindings", map[string]any{"community_id": communityID, "channel_id": "c3", "chat_id": doored})
+	assert.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, models.SandboxDoor{Rule: "x"}, *r.store.chats[doored].SandboxDoor, "its owner has to name the new readers")
 	code, out = r.do(http.MethodPost, "/buzz/bindings", map[string]any{"community_id": communityID, "channel_id": "c2", "chat_id": open, "allow_unrestricted": true})
 	require.Equal(t, http.StatusCreated, code, out)
 	assert.Equal(t, true, out["allow_unrestricted"])

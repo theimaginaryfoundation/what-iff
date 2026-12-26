@@ -26,6 +26,7 @@ const (
 	AgentPromptSourceAgent        = modeltypes.AgentPromptSourceAgent
 	AgentPromptSourceElicitation  = modeltypes.AgentPromptSourceElicitation
 	AgentPromptSourceToolApproval = modeltypes.AgentPromptSourceToolApproval
+	AgentPromptSourceSandboxDoor  = modeltypes.AgentPromptSourceSandboxDoor
 	AgentPromptKindQuestions      = modeltypes.AgentPromptKindQuestions
 	AgentPromptKindApproval       = modeltypes.AgentPromptKindApproval
 	AgentPromptKindForm           = modeltypes.AgentPromptKindForm

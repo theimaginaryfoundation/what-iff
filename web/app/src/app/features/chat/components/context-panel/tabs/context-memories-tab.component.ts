@@ -48,8 +48,8 @@ type MemoryContextTab = 'thread' | 'global';
         }
         @if (sandboxed()) {
           <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">
-            This thread is sandboxed, so it only sees memories created inside it. Memories it saves are visible only here. You can edit or
-            remove any of them.
+            This thread is sandboxed, so it only sees memories created inside it, and those your rule lets in if you wrote one. Memories it
+            saves are visible only here. You can edit or remove any of them.
           </ui-help-hint>
         } @else {
           <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">

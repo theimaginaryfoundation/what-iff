@@ -81,6 +81,15 @@ func (s *memPromptStore) CloseAgentPrompt(_ context.Context, userID, id uuid.UUI
 	return true, nil
 }
 
+func (s *memPromptStore) EmptyAgentPrompt(_ context.Context, _, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.prompts[id]; p != nil && p.Status != models.AgentPromptPending {
+		p.Payload, p.Response = models.AgentPromptPayload{}, nil
+	}
+	return nil
+}
+
 func promptTestAgent(store *memPromptStore, timeout time.Duration) *Agent {
 	return &Agent{
 		logger:       zap.NewNop(),

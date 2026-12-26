@@ -110,6 +110,20 @@ func (d *Datastore) CloseAgentPrompt(ctx context.Context, userID, id uuid.UUID, 
 	return n > 0, nil
 }
 
+// EmptyAgentPrompt removes what a closed prompt showed and the text of its answer. For prompts that
+// quote something the person can delete elsewhere.
+func (d *Datastore) EmptyAgentPrompt(ctx context.Context, userID, id uuid.UUID) error {
+	return d.dbClient.AgentPrompt.Update().
+		Where(
+			entagentprompt.ID(id),
+			entagentprompt.UserID(userID),
+			entagentprompt.StatusNEQ(entagentprompt.StatusPending),
+		).
+		SetPayload(models.AgentPromptPayload{}).
+		ClearResponse().
+		Exec(ctx)
+}
+
 func agentPromptFromEnt(row *ent.AgentPrompt) *models.AgentPrompt {
 	if row == nil {
 		return nil

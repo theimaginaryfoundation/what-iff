@@ -51,6 +51,8 @@ type Chat struct {
 	PersonalityContextDepth *ContextDepth `json:"-"`
 	SystemPrompt            string        `json:"-"`
 	Scratchpad              string        `json:"-"`
+	// SandboxDoor is a sandboxed chat's door (ADR 0x067), populated on GetChat; nil when it has none.
+	SandboxDoor *SandboxDoor `json:"-"`
 	// ActiveMoodID is the effective mood currently used for response generation.
 	ActiveMoodID *uuid.UUID `json:"active_mood_id,omitempty"`
 	// IsAutoMood controls mood selection policy (true = auto, false = manually pinned mood).
