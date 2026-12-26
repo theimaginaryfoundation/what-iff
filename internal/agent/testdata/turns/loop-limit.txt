@@ -1,0 +1,59 @@
+The model never stops calling tools. After ten rounds it is asked, without tools, for an answer.
+
+======== turn 1: Keep looking. ========
+call 1
+  called list {"kind":"files"}
+call 2
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 3
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 4
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 5
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 6
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 7
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 8
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 9
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 10
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 11, with no tools
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  said "I give up."
+job: complete
+user message: "Keep looking."
+assistant message: "I give up."
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+meter: check chat_message
+meter: record chat_message on the model: 11 calls (5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out)
+
+======== turn 2: Fine. ========
+call 1
+  said "Noted."
+job: complete
+user message: "Fine."
+assistant message: "Noted."
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)

@@ -11,9 +11,8 @@ import { CommentsPanelComponent } from '../comments/comments-panel.component';
 import { CommentsPanelState } from '../comments/comments-panel-state.service';
 import { putSheetComments, takeSheetComments } from '../xlsx/sheet-comments';
 import { SheetCommentsState } from './sheet-comments-state';
-import { FidelityReport } from '../shared/fidelity';
 import { FidelityNoticeComponent } from '../shared/fidelity-notice.component';
-import { MUTATION, UniverEditorBase, UniverKit, UniverUnit } from '../univer/univer-editor-base';
+import { MUTATION, ParsedFile, UniverEditorBase, UniverKit, UniverUnit } from '../univer/univer-editor-base';
 import { FUniver, SheetCommentCells, UNIVER_SHEETS_LOADER, UniverSheetsKit } from '../univer/univer-loader';
 import { UniverWorkbook } from '../xlsx/univer-sheet-types';
 import { sheetToCsv, workbookToXlsx } from '../xlsx/xlsx-export';
@@ -246,7 +245,7 @@ export class SheetsEditorComponent extends UniverEditorBase<UniverWorkbook, Work
     this.formulaWorker = null;
   }
 
-  protected async parse(blob: Blob, file: FileAttachment): Promise<{ data: UniverWorkbook; report: FidelityReport }> {
+  protected async parse(blob: Blob, file: FileAttachment): Promise<ParsedFile<UniverWorkbook>> {
     const id = `wb-${file.id}`;
     this.preserved = null;
     this.chartStart = null;
@@ -255,17 +254,23 @@ export class SheetsEditorComponent extends UniverEditorBase<UniverWorkbook, Work
       return { data: result.workbook, report: result.report };
     }
     const result = await xlsxToWorkbook(await blob.arrayBuffer(), { id, name: file.name });
-    this.preserved = result.preserved ?? null;
-    this.comments.load(takeSheetComments(result.workbook, this.preserved?.rules?.threads.persons ?? []));
-    if (this.preserved) {
-      const theme = parseThemeColors(this.preserved.extras?.themes?.['theme1']);
-      this.chartStart = {
-        specs: chartSpecsFromPreserved(this.preserved, result.workbook, theme),
-        baseline: drawingBaseline(result.workbook),
-        theme,
-      };
-    }
-    return { data: result.workbook, report: result.report };
+    const preserved = result.preserved ?? null;
+    const threads = takeSheetComments(result.workbook, preserved?.rules?.threads.persons ?? []);
+    const theme = parseThemeColors(preserved?.extras?.themes?.['theme1']);
+    const chartStart = preserved && {
+      specs: chartSpecsFromPreserved(preserved, result.workbook, theme),
+      baseline: drawingBaseline(result.workbook),
+      theme,
+    };
+    return {
+      data: result.workbook,
+      report: result.report,
+      accept: () => {
+        this.preserved = preserved;
+        this.chartStart = chartStart;
+        this.comments.load(threads);
+      },
+    };
   }
 
   protected createUnit(univerAPI: FUniver, data: UniverWorkbook, readOnly: boolean): Workbook {

@@ -266,6 +266,7 @@ func TestSlackLinksDedupeAndThreadsContinue(t *testing.T) {
 	_, created, err = f.ds.StartOutboundSlackLink(ctx, b.ID, reply, "100.1", &link.ID)
 	require.NoError(t, err)
 	assert.False(t, created, "a retried hook finds the link")
+	assert.Equal(t, outboundLinkID(b.ID, reply), out.ID, "the id is the claim")
 	require.NoError(t, f.ds.FinishOutboundSlackLink(ctx, out.ID, "", []string{"100.2"}, nil))
 
 	for _, tc := range []struct {

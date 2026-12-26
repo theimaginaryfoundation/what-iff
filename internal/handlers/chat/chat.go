@@ -603,6 +603,9 @@ func (h *Handler) UpdateChat(w http.ResponseWriter, r *http.Request) {
 	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
 		return
+	} else if err == datastore.ErrPersonalityNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
+		return
 	} else if err == datastore.ErrMoodNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid mood for chat personality", err)
 		return
@@ -751,6 +754,9 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
 	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
+		return
+	} else if err == datastore.ErrPersonalityNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
 		return
 	} else if err == datastore.ErrMoodNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid mood for chat personality", err)

@@ -176,6 +176,13 @@ type fakeRecallStore struct {
 	summaryByChatID  map[uuid.UUID]*models.Memory
 	relatedSummaries []*models.Memory
 	mergeEvents      []*models.MemoryMergeEvent
+	// digest mode: the rows listed, the thread's previous message, and its relay platforms.
+	activity       []models.ChatActivity
+	previousAt     *time.Time
+	previousByUser bool
+	previousErr    error
+	relayPlatforms []string
+	relayErr       error
 
 	// captured inputs for assertions
 	lastMsgChatID      uuid.UUID
@@ -193,6 +200,8 @@ type fakeRecallStore struct {
 	lastRelatedSandboxed bool
 	lastSummaryOnlyChat  uuid.UUID
 	scopeCalls           int
+	activityCalls        []activityCall
+	lastAnswering        uuid.UUID
 }
 
 type recallImageStore struct{ content []byte }

@@ -1,0 +1,10 @@
+The model just answers.
+
+======== turn 1: Morning! ========
+call 1
+  said "Noted."
+job: complete
+user message: "Morning!"
+assistant message: "Noted."
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)

@@ -71,11 +71,26 @@ type LastInbound struct {
 	At    time.Time
 }
 
+// Sender is who wrote an inbound message, as the loop guard counts it.
+type Sender int
+
+const (
+	// Person resets the chain.
+	Person Sender = iota
+	// Agent is one message deeper than the binding's previous one.
+	Agent
+	// AgentForPerson is an agent's message that itself answers a person ("Vera, ask Bram"): the
+	// person is still the one asking, so it starts a new exchange. An agent that keeps
+	// answering the same person's message is bounded by TurnsPerHour.
+	AgentForPerson
+)
+
 // LoopGuard bounds conversations between agents (other personas, other bots) on a binding.
 //
 // Every inbound message gets an agent depth, stored on its message link so a restart does not
 // reset it: 0 from a person; from an agent, one more than the binding's previous message (or
-// 1 when the binding was quiet for ChainGap). A person speaking resets the chain. The guard
+// 1 when the binding was quiet for ChainGap or the agent was answering a person). A person
+// speaking resets the chain. The guard
 // answers agents up to MaxDepth deep, asks the persona to wrap up as the cap nears, and
 // bounds agent-started turns per binding per hour as a backstop.
 //
@@ -129,7 +144,7 @@ func (g *LoopGuard) noteDropped(bindingID uuid.UUID) {
 // message, so an agent past the cap takes no place in the queue from the people waiting.
 // A drop it causes extends the chain like one in Batch.
 func (g *LoopGuard) Closed(bindingID uuid.UUID, prev *LastInbound) bool {
-	if g.Allows(g.Depth(true, g.effective(bindingID, prev))) {
+	if g.Allows(g.Depth(Agent, g.effective(bindingID, prev))) {
 		return false
 	}
 	g.noteDropped(bindingID)
@@ -158,9 +173,12 @@ func (g *LoopGuard) maxDepth() int {
 }
 
 // Depth is the agent depth of a new message, given the binding's previous one (nil: none).
-func (g *LoopGuard) Depth(fromAgent bool, prev *LastInbound) int {
-	if !fromAgent {
+func (g *LoopGuard) Depth(from Sender, prev *LastInbound) int {
+	switch from {
+	case Person:
 		return 0
+	case AgentForPerson:
+		return 1
 	}
 	gap := g.ChainGap
 	if gap <= 0 {
@@ -202,8 +220,8 @@ func (g *LoopGuard) Hint(depth int) string {
 	}
 }
 
-// Batch applies the guard to a batch's messages, oldest first, given whether each is from an
-// agent and the binding's previous message (nil: none within Since). Each message gets its
+// Batch applies the guard to a batch's messages, oldest first, given who sent each
+// and the binding's previous message (nil: none within Since). Each message gets its
 // depth, or -1 when it is past the cap and must be dropped. Every kept message is recorded
 // as the batch runs, so it is the next one's previous message as of now (its link's
 // created_at), not as of when it arrived. turnDepth is 0 when a person is in the batch (a
@@ -211,11 +229,11 @@ func (g *LoopGuard) Hint(depth int) string {
 // this turn and so what the wrap-up hint must count from. ok is false when nothing is left to
 // answer, or when only agents are left and the binding has spent its hourly budget
 // (TakeAgentTurn).
-func (g *LoopGuard) Batch(bindingID uuid.UUID, fromAgent []bool, prev *LastInbound) (depths []int, turnDepth int, ok bool) {
+func (g *LoopGuard) Batch(bindingID uuid.UUID, from []Sender, prev *LastInbound) (depths []int, turnDepth int, ok bool) {
 	prev = g.effective(bindingID, prev)
 	deepest, person := -1, false
-	for _, agent := range fromAgent {
-		d := g.Depth(agent, prev)
+	for _, sender := range from {
+		d := g.Depth(sender, prev)
 		if !g.Allows(d) {
 			depths = append(depths, -1)
 			g.noteDropped(bindingID)

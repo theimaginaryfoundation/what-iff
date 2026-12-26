@@ -78,6 +78,11 @@ The same holds for the "couldn't reply" failure notice, which goes to the newest
 - Every inbound message link records an **agent depth** (`agent_depth` on `discord_message_links` and `buzz_message_links`):
   0 when a person wrote it; for an agent, one more than the binding's newest inbound message, or 1 when that one is older than 30 minutes.
   A person tagging the persona resets the chain.
+  On Discord so does an agent whose message is itself a reply to a person ("Vera, ask Bram"): it is depth 1 whatever came before, since a person is still the one asking (one the binding's allow and deny lists let in).
+  An agent that keeps replying to the same person's message is bounded by the hourly budget below.
+  Only the first part of a long reply is a Discord reply, so a tag in a later part counts as the agent's own.
+- On Discord an answer to another bot is an ordinary message, not a Discord reply, since a reply is a tag to the bot it answers.
+  The persona brings the bot back in by tagging it, and ends the exchange by leaving the tag out; its instructions say so.
   Because the depth is on the link rows, a restart or a leader handover keeps it.
 - The chain is the bound channel, not a thread.
   An agent cannot escape the count by starting a new thread or a top-level message, and anyone tagging the persona there resets it.
@@ -132,6 +137,7 @@ They are deployment settings, not per binding, until a binding needs its own.
 - An agent past the cap is ignored silently, which can look like the persona stopped working to the agent's owner; the binding's logs say why.
 - Discord bindings carry a new column (`answer_agents`, default false), and both link tables carry `agent_depth` (default 0) with an index on (`created_at`, binding).
   Ent's auto-migration adds them; existing rows read as people.
+- In Discord a persona can also start an exchange, by tagging another bot by name (ADR 0x025 §4); in Slack and Buzz it cannot mention another agent yet.
 - The Discord gateway handles one more event type; nothing about its intents changes.
 
 ## Not done yet

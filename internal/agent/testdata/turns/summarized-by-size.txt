@@ -1,0 +1,46 @@
+A large turn summarizes the conversation early, but not within five replies of the start or the last summary.
+
+======== turn 1: Here is everything. Too soon to summarize. ========
+call 1
+  said "That is a lot."
+job: complete
+user message: "Here is everything. Too soon to summarize."
+assistant message: "That is a lot."
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (30001 in, 7 out)
+
+======== turn 2: The fifth reply, so this one does. ========
+call 1
+  said "Noted."
+job: complete
+user message: "The fifth reply, so this one does."
+assistant message: "Noted."
+compaction, because assistant_messages_since_checkpoint(5) >= 5
+  summary: They talked about the hedge.
+  scratchpad: The hedge is worth another look.
+new memory, user: They have a hedge with a wren in it.
+new memory, summary: They talked about the hedge.
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)
+
+======== turn 3: Everything again. Too soon after the summary. ========
+call 1
+  said "That is a lot."
+job: complete
+user message: "Everything again. Too soon after the summary."
+assistant message: "That is a lot."
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (30001 in, 7 out)
+
+======== turn 4: And again, five replies on. ========
+call 1
+  said "That is a lot."
+job: complete
+user message: "And again, five replies on."
+assistant message: "That is a lot."
+compaction, because last_input_tokens(30001) >= 30000
+  summary: They talked about the hedge.
+  scratchpad: The hedge is worth another look.
+new memory, user: They have a hedge with a wren in it.
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (30001 in, 7 out)

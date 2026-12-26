@@ -17,6 +17,7 @@ package discordplugin
 import (
 	"context"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -80,7 +81,7 @@ func apply(d plugins.Deps) {
 		logger.Warn("discord relay: no turn starter or lifecycle; replies to tags are disabled")
 		return
 	}
-	svc := &discordrelay.Service{Store: d.DataStore, Discord: rest, Turns: d.Turns, Logger: logger, Policy: relaykit.PolicyFromEnv(logger)}
+	svc := &discordrelay.Service{Store: d.DataStore, Discord: rest, Turns: d.Turns, Background: d.Background, Logger: logger, Policy: relaykit.PolicyFromEnv(logger)}
 	if d.FileStore != nil {
 		svc.Files = d.FileStore
 	}
@@ -88,7 +89,6 @@ func apply(d plugins.Deps) {
 		svc.Ingest = d.Attachments
 		svc.Fetch = discordrelay.NewCDNFetcher()
 	}
-	active.Store(svc)
 
 	sup := &gateway.Supervisor{
 		Locker: locker(d, logger),
@@ -98,6 +98,8 @@ func apply(d plugins.Deps) {
 		Logger: logger,
 		Status: d.DataStore,
 	}
+	svc.Connected = func(botID uuid.UUID) bool { return slices.Contains(sup.Connected(), botID) }
+	active.Store(svc)
 	go sup.Run(d.Lifecycle)
 	logger.Info("discord relay: routes registered, gateway supervisor started")
 }
