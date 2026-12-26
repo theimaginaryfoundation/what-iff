@@ -379,6 +379,10 @@ func (h *Handler) respondSkillError(w http.ResponseWriter, err error, fallback s
 			"Another skill was saved with this name at the same moment; try again", nil)
 		return
 	}
+	if errors.Is(err, datastore.ErrPersonalityNotFound) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
+		return
+	}
 	h.logger.Error(fallback, zap.Error(err))
 	handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, fallback, err)
 }

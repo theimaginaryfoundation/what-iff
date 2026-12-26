@@ -1,0 +1,14 @@
+One tool call, then the answer.
+
+======== turn 1: What files do I have? ========
+call 1
+  called list {"kind":"files"}
+call 2
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  said "None."
+job: complete
+user message: "What files do I have?"
+assistant message: "None."
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+meter: check chat_message
+meter: record chat_message on the model: 2 calls (5 in, 7 out; 5 in, 7 out)

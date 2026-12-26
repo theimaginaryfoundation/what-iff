@@ -130,6 +130,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   At a checkpoint `unloadSkillsUnusedInSegment` (called from `unloadToolsUnusedInSegment`) unloads loaded skills the segment neither named in a `load_skill` call (`ChatToolInputsSince`), read a bundle file of (`agent_file_read` under `skills/<slug>/`), nor used through one of their `allowed_tools`; the kept skills' `allowed_tools` stay loaded in the tool sweep that follows.
   A skill with bundle files (ADR 0x035 §3) lists them in the `load_skill` result as `resources` (gallery paths under `skills/<slug>/`) and loads `agent_file_read` with the skill, so references can be read without another `load_tools` round trip; nothing from the files enters context until read.
 - **Completions** (`completion.go`, `provider/completion_params.go`): `Agent.Complete` is one stateless model call on an account's behalf (`models.CompletionRequest`: system, user and assistant messages, an output cap, stop sequences, JSON-object mode), handed to plugins as `plugins.Deps.Completions`.
+  `Agent.CallSimple` (`background_call.go`) is the same metered completion (`meteredCompleteOn`, shared with `Complete`) on the model chosen for the simple background role (the account's, then the deployment's, past an unusable one, with the role's reasoning effort), refused for an account scheduled for deletion, handed to plugins as `plugins.Deps.Background`.
   It has no chat, memory, tools or stored reply, and sends no sampling settings.
   The model must pass `turnModel` and be a chat model; a connection model goes through its connection.
   It is gated and recorded through the meter as a `chat_message` on that model with the caller's source (`metering.WithTurnSource`), one `CallUsage`, `CallsReported` set.
@@ -587,6 +588,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `processtoolcall_test.go` — catalog-derived tool list and dispatch handler registration (including `list` and `run_subagent`).
 - `subagent_tools_test.go` — minimal subagent context composition and argument validation behavior.
 - `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics.
+- `snapshot_test.go`, `snapshot_cases_test.go`, `snapshot_world_test.go`, `snapshot_format_test.go` — the context snapshots: every request about 60 conversations send, kept in `testdata/contexts`, and the check that each keeps the prompt cache's prefix ([docs](../../docs/context-snapshots.md)).
+- `snapshot_turns_test.go` — the turn snapshots: what about 25 scripted turns do (calls, rows, compaction, usage), kept in `testdata/turns`.
 - `testsupport_test.go` — shared datastore and agent constructors for unit tests.
 - `rituals_test.go`, `retired_rituals_test.go` — ritual helpers and the retired system-ritual ID.
 - `tools_test.go` — native web-search registration and logical-toggle coverage.

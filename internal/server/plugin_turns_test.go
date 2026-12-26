@@ -44,6 +44,13 @@ func TestAgentCompleterRejectsACompletionWithoutAUser(t *testing.T) {
 	assert.ErrorIs(t, err, errTurnMissingTarget)
 }
 
+func TestAgentBackgroundCallerRejectsACallWithoutAUser(t *testing.T) {
+	// A nil agent proves the guard runs before any agent call.
+	var s plugins.BackgroundCaller = agentTurnStarter{}
+	_, err := s.CallSimple(context.Background(), models.BackgroundCall{Input: "JOIN or WAIT?"})
+	assert.ErrorIs(t, err, errTurnMissingTarget)
+}
+
 func TestAgentAttachmentIngesterRejectsAFileWithoutAUserChatNameOrBytes(t *testing.T) {
 	// A nil agent and datastore prove the guards run before either is touched.
 	s := agentAttachmentIngester{}

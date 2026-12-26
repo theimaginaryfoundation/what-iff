@@ -12,6 +12,7 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 )
 
@@ -52,8 +53,25 @@ type InboundMessage struct {
 	ReferencedAuthorID   string
 	ReferencedAuthorName string
 	ReferencedContent    string
+	// ReferencedAuthorIsBot: a bot or a webhook wrote it.
+	ReferencedAuthorIsBot bool
 	// EditedAt is the time of the message's latest edit, set on an edit (HandleEdit).
 	EditedAt time.Time
+}
+
+// sender is who wrote m, for the loop guard. A bot's reply to a person counts as the person still
+// asking; only the first part of a long reply is a Discord reply, so a tag in a later part counts
+// as the bot's own. The person must be one the binding answers: someone its owner shut out may not
+// keep an exchange going through another bot.
+func (m InboundMessage) sender(b models.DiscordBinding) relaykit.Sender {
+	switch {
+	case !m.AuthorIsBot:
+		return relaykit.Person
+	case m.ReferencedAuthorID != "" && !m.ReferencedAuthorIsBot && Allowed(m.ReferencedAuthorID, b.AllowUserIDs, b.DenyUserIDs):
+		return relaykit.AgentForPerson
+	default:
+		return relaykit.Agent
+	}
 }
 
 // TriggerReason says why a message should be answered.
@@ -67,9 +85,23 @@ const (
 	// TriggerName: the message names the bot (NamedBy). It is answered only where the binding
 	// answers to its name (answer_name), which the relay checks once it has the binding.
 	TriggerName TriggerReason = "name"
+	// TriggerListen: nobody addressed the bot, but it joins the conversation where its binding
+	// listens (listen.go). It is re-checked against the binding's listen when its turn comes, and
+	// never answered with a notice.
+	TriggerListen TriggerReason = "listen"
+	// TriggerContext: an overheard message a tag or name took along into its turn, so the
+	// persona sees what the tag is about. It is answered only beside a message that addressed
+	// the persona: when that one is dropped before its turn, so is the context.
+	TriggerContext TriggerReason = "context"
 	// TriggerDirectMessage: the message is in a DM with the bot.
 	TriggerDirectMessage TriggerReason = "direct_message"
 )
+
+// addressed reports whether reason is a message that addressed the persona (a tag, a reply or
+// its name), not one it overheard.
+func addressed(reason TriggerReason) bool {
+	return reason != TriggerListen && reason != TriggerContext
+}
 
 // Triggered reports whether m tags the bot (by @mention, or by replying to one of
 // its messages), or is in a DM with it. The bot's own messages and webhooks never trigger, so a persona cannot

@@ -176,8 +176,22 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 		update.SetTheme(userpreference.Theme(prefs.Theme))
 	}
 
+	// Like the default model: only a change is checked and written, so an unchanged stored
+	// default never blocks another save.
 	if prefs.DefaultPersonalityID != uuid.Nil {
-		update.SetPersonalityID(prefs.DefaultPersonalityID)
+		stored, err := loadStored()
+		if err != nil {
+			return nil, err
+		}
+		if stored.DefaultPersonality == nil || prefs.DefaultPersonalityID != *stored.DefaultPersonality {
+			if err := ensureUserOwnsPersonality(ctx, tx, userID, prefs.DefaultPersonalityID); err != nil {
+				if rerr := tx.Rollback(); rerr != nil {
+					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+				}
+				return nil, err
+			}
+			update.SetPersonalityID(prefs.DefaultPersonalityID)
+		}
 	} else {
 		update.ClearPersonality()
 	}

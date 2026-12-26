@@ -12,9 +12,11 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   An idle thread's first message runs at once, alone.
   Messages that arrive while a turn runs wait in one batch per place (`Place`: where the reply goes), held for a short gather window, and each batch runs as one turn.
   At most `Max` messages wait per thread (`DefaultBatchMax`, 8); `Enqueue` refuses the rest.
+  `EnqueueTogether` adds several messages of one place as one group (run together on an idle thread), for a relay that answers a whole conversation in one turn (Discord's listening).
+  `Counts` marks the items that take room under `Max` (overheard context never crowds out a real tag), and `Busy` tells whether a turn for a place is waiting or running.
   A thread's worker starts on first use and retires once idle; `Active` tells whether a relay turn is running in a thread.
 - **`LoopGuard`, `Policy`, `BatchPrompt`:** the agent-to-agent loop guard and the batch prompt.
-  `Depth` gives a message its agent depth from the binding's previous one (0 for a person), `Allows` caps it (`DefaultAgentMaxDepth`, 3), `Hint` is the wrap-up note near the cap, and `TakeAgentTurn` rate-limits agent-started turns per binding (`DefaultAgentTurnsPerHour`, 20).
+  `Depth` gives a message its agent depth from the binding's previous one (0 for a person, 1 for an agent that was answering a person: `AgentForPerson`), `Allows` caps it (`DefaultAgentMaxDepth`, 3), `Hint` is the wrap-up note near the cap, and `TakeAgentTurn` rate-limits agent-started turns per binding (`DefaultAgentTurnsPerHour`, 20).
   `Batch` runs all of that over a batch, oldest first, so both relays apply it the same way.
   `PolicyFromEnv` reads `RELAY_BATCH_MAX`, `RELAY_AGENT_MAX_DEPTH` and `RELAY_AGENT_TURNS_PER_HOUR`.
   `BatchPrompt` joins a batch's relayed lines under a note that they get one reply.
@@ -27,6 +29,8 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   `AdvisoryLocker` (the datastore's Postgres advisory lock, a key per relay) and `SingleInstanceLocker`.
 - **`ThreadOpen`, `Gate`:** the fail-closed check that a bound thread may be driven from outside (sandboxed, or acknowledged by the owner), keeping the binding's record honest (deleted thread, stale acknowledgement, paused warning).
 - **`LoadReplyFiles`, `SkippedNote`:** the files a reply produced, within a platform's limits, never the context-only ones, and the note naming those left out.
+- **`ReplyText`:** the text of a reply to post: all of it, less vendor-labelled narration that the app folds away as progress notes (the rule matches `foldedNarrationIndex` in the web app).
+- **`NeverSent`, `Unconfirmed` (`posting.go`):** whether a failed request ever left, and the mark (`models.ErrPostUnconfirmed`) on a failed post the other service may have taken.
 - **`SplitText`, `TablesToCodeBlocks`, `IsFenceLine`:** a reply split into messages of a platform's length (Discord 2000, Slack 4000) on paragraphs, then lines, with a split code block closed and reopened (with its backticks and a short language tag only, `fenceOpening`, so a very long opening line cannot leave a part no room and stall the split), and Markdown tables turned into code blocks.
 - **`PublicOnlyControl`, `IsPublicIP`:** the `net.Dialer` hook that refuses non-public addresses after DNS on every connection.
   Both are `internal/netguard`'s, which remote sync uses too; the hook here only names the relay in its error.
@@ -34,7 +38,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
 
 ## Key types and entry points
 
-- `TurnQueue`, `LoopGuard`, `LastInbound`, `Policy`, `PolicyFromEnv`, `BatchPrompt`, `Clock`, `Replies`, `Throttle`, `Supervisor`, `Lock`, `Locker`, `Conn`, `AdvisoryLocker`, `SingleInstanceLocker`, `PublicOnlyControl`, `IsPublicIP`, `SpeakerLabel`, `MessageBody`, `ContinuationNote`, `Allowed`, `SleepCtx`, `LoadReplyFiles`, `SkippedNote`, `SplitText`, `TablesToCodeBlocks`, `IsFenceLine`.
+- `TurnQueue`, `LoopGuard`, `LastInbound`, `Policy`, `PolicyFromEnv`, `BatchPrompt`, `Clock`, `Replies`, `Throttle`, `Supervisor`, `Lock`, `Locker`, `Conn`, `AdvisoryLocker`, `SingleInstanceLocker`, `PublicOnlyControl`, `IsPublicIP`, `SpeakerLabel`, `MessageBody`, `ContinuationNote`, `Allowed`, `SleepCtx`, `ReplyText`, `NeverSent`, `Unconfirmed`, `LoadReplyFiles`, `SkippedNote`, `SplitText`, `TablesToCodeBlocks`, `IsFenceLine`.
 
 ## Dependencies
 

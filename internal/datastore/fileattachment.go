@@ -242,6 +242,12 @@ func (d *Datastore) CreateFileAttachment(ctx context.Context, userID uuid.UUID, 
 	}
 
 	if fileAttachment.PersonalityID != nil {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, *fileAttachment.PersonalityID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		create.SetPersonalityID(*fileAttachment.PersonalityID)
 	}
 

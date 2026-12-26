@@ -90,6 +90,10 @@ func (h *Handler) UpdateFlow(w http.ResponseWriter, r *http.Request) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Flow not found", err)
 			return
 		}
+		if err == datastore.ErrFileAttachmentNotFound {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That reference image is not available", err)
+			return
+		}
 		h.logger.Error("failed to update gen flow", zap.String("user_id", userID.String()), zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to save progress", err)
 		return

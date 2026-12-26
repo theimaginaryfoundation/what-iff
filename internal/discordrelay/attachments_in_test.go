@@ -120,7 +120,7 @@ func TestFilesThatCannotBeAddedAreNamedInThePromptNotDropped(t *testing.T) {
 	}
 }
 
-func TestOnlyFourFilesPerMessageAreAdded(t *testing.T) {
+func TestOnlyFiveFilesPerMessageAreAdded(t *testing.T) {
 	h := newHarness(t)
 	ing, fet := h.withFiles()
 	var files []Attachment
@@ -135,7 +135,7 @@ func TestOnlyFourFilesPerMessageAreAdded(t *testing.T) {
 	msg := h.startedMessage(t)
 	assert.Len(t, ing.uploads, MaxInboundAttachments)
 	assert.Len(t, msg.Attachments, MaxInboundAttachments)
-	assert.Equal(t, 2, strings.Count(msg.Message, "at most 4 files"))
+	assert.Equal(t, 2, strings.Count(msg.Message, "at most 5 files"))
 }
 
 func TestWithoutAnIngesterFilesAreMentionedButTheTagStillGetsAnAnswer(t *testing.T) {

@@ -306,6 +306,7 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 
 	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bindings", map[string]any{
 		"bot_id": botID, "guild_id": "g", "channel_id": "c", "chat_id": chatID, "inbound_enabled": false, "answer_agents": true, "answer_name": true,
+		"listen": true, "listen_daily_checks": 5,
 	})
 
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -314,6 +315,13 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 	assert.False(t, store.bindings[0].InboundEnabled)
 	assert.True(t, store.bindings[0].AnswerAgents)
 	assert.True(t, store.bindings[0].AnswerName)
+	assert.True(t, store.bindings[0].Listen)
+	assert.Equal(t, 5, store.bindings[0].ListenDailyChecks)
+
+	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bindings", map[string]any{
+		"bot_id": botID, "guild_id": "g", "channel_id": "c2", "chat_id": chatID, "listen_daily_checks": 0,
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "a cap below 1 is refused")
 }
 
 func TestSetPendingArmsTheNextReply(t *testing.T) {

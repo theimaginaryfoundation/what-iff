@@ -99,6 +99,14 @@ func (DiscordBinding) Fields() []ent.Field {
 		// name, as a whole word) starts a turn, like a tag. Off by default: it needs the
 		// Message Content intent, and a common name can be said often in a busy channel.
 		field.Bool("answer_name").Default(false),
+		// Whether the bot listens in the channel: after a lull, the account's simple background
+		// model decides whether the persona joins the conversation without being addressed. Off
+		// by default; it needs the Message Content intent. listen_daily_checks caps the
+		// decisions a day, and listen_checks counts them on listen_checks_day (UTC, YYYY-MM-DD).
+		field.Bool("listen").Default(false),
+		field.Int("listen_daily_checks").Default(100).Range(1, 500),
+		field.Int("listen_checks").Default(0).NonNegative(),
+		field.String("listen_checks_day").Default(""),
 		// The owner's explicit acknowledgement that this relay thread is NOT sandboxed,
 		// so anyone allowed to tag the bot can use its full memory, scratchpad and tools.
 		// Default false: the relay answers only sandboxed threads unless this is set (fail
@@ -162,6 +170,8 @@ func (DiscordMessageLink) Fields() []ent.Field {
 		field.String("author_name").Default(""),
 		// Outbound: the inbound link this reply answers, if it was triggered from Discord.
 		field.UUID("reply_to_link_id", uuid.UUID{}).Optional().Nillable(),
+		// Outbound: pending while posted, and for good (with an error) when Discord may have taken a
+		// post that failed; failed when it certainly did not, so it may be posted again.
 		field.Enum("status").Values("received", "pending", "sent", "failed").Default("received"),
 		field.String("error").Optional().Nillable(),
 		field.Int("attempts").Default(0),

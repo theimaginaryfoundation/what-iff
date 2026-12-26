@@ -1,0 +1,50 @@
+=== chat-completions ===
+update_scratchpad
+create_memory
+list
+move_files
+file_comments
+load_tools
+unload_tools
+find_context
+ask_user
+setup_connector
+
+=== claude ===
+update_scratchpad
+create_memory
+list
+move_files
+file_comments
+load_tools
+unload_tools
+find_context
+ask_user
+setup_connector
+web_search
+
+=== gemini ===
+update_scratchpad
+create_memory
+list
+move_files
+file_comments
+load_tools
+unload_tools
+find_context
+ask_user
+setup_connector
+
+=== openai ===
+web_search
+update_scratchpad
+create_memory
+list
+move_files
+file_comments
+load_tools
+unload_tools
+find_context
+ask_user
+setup_connector
+
