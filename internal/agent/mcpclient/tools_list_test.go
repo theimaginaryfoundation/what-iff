@@ -80,7 +80,7 @@ func TestListTools_FollowsPagesWithinBounds(t *testing.T) {
 			srv := pagedToolServer(t, tt.pages, tt.perPage, tt.loop, &listCalls)
 			c := New(loopbackHTTPClient(), nil)
 			server := &models.MCPServer{ID: uuid.New(), Name: "paged", ServerURL: srv.URL}
-			res, err := c.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+			res, err := c.DiscoverTools(context.Background(), []*models.MCPServer{server})
 			require.NoError(t, err)
 			assert.Len(t, res.Tools, tt.wantTools)
 			assert.LessOrEqual(t, listCalls, tt.wantMax)

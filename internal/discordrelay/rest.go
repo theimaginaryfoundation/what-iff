@@ -2,14 +2,19 @@ package discordrelay
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 )
 
 // Application flags that mean the Message Content intent is enabled (the
@@ -78,9 +83,10 @@ type Discord interface {
 	Channels(ctx context.Context, token, guildID string) ([]Channel, error)
 	// Post sends parts in order, the first as a reply to replyTo when set, with
 	// files attached to the last part. It returns the posted message ids (as many
-	// as succeeded, even on error). No mentions are ever parsed from the text
-	// except the replied-to author.
-	Post(ctx context.Context, token, channelID, replyTo string, parts []string, files []File) ([]string, error)
+	// as succeeded, even on error). Nobody is notified but the replied-to author and
+	// the user ids in mentions that a part mentions (<@id>). nonces holds one per part
+	// (postNonce): sending a part again with its nonce returns the message Discord already has.
+	Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File, mentions []string) ([]string, error)
 	Typing(ctx context.Context, token, channelID string) error
 	// SetProfile changes the bot's username and/or avatar (a data URI); empty
 	// values are left alone.
@@ -95,6 +101,10 @@ func InviteURL(applicationID string) string {
 // REST is the discordgo-backed Discord. Sessions are cached per token so each
 // bot keeps its own rate-limit buckets.
 type REST struct {
+	// Client, when set, carries the requests in place of discordgo's own (tests, whose Discord is
+	// on loopback). Set it before the first call.
+	Client *http.Client
+
 	mu       sync.Mutex
 	sessions map[string]*discordgo.Session
 }
@@ -112,11 +122,36 @@ func (r *REST) session(token string) (*discordgo.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Do not let one bot's 429 stall a request indefinitely; the caller retries.
 	s.ShouldRetryOnRateLimit = true
 	s.MaxRestRetries = 2
+	if r.Client != nil {
+		s.Client = r.Client
+	}
 	r.sessions[token] = s
 	return s, nil
+}
+
+// errNotSent marks a request given up on before it left.
+var errNotSent = errors.New("not sent")
+
+// lockBucket takes a rate-limit bucket of discordgo's once a request may go out, as its own
+// LockBucket does, but stops waiting (errNotSent) when ctx ends.
+func lockBucket(ctx context.Context, s *discordgo.Session, id string) (*discordgo.Bucket, error) {
+	bucket := s.Ratelimiter.GetBucket(id)
+	for {
+		bucket.Lock()
+		if err := ctx.Err(); err != nil {
+			bucket.Unlock()
+			return nil, fmt.Errorf("%w: %w", errNotSent, err)
+		}
+		wait := s.Ratelimiter.GetWaitTime(bucket, 1)
+		if wait <= 0 {
+			bucket.Remaining--
+			return bucket, nil
+		}
+		bucket.Unlock()
+		relaykit.SleepCtx(ctx, wait)
+	}
 }
 
 // Forget drops the cached session for a token (after it was replaced or revoked).
@@ -188,7 +223,82 @@ func (r *REST) Channels(ctx context.Context, token, guildID string) ([]Channel, 
 	return out, nil
 }
 
-func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts []string, files []File) ([]string, error) {
+// nonceLength keeps a nonce within Discord's 25 characters.
+const nonceLength = 24
+
+// postNonce names one message the relay sends, from what makes it that message (the reply,
+// where it goes, which part it is). It is the same on every attempt and in every process.
+func postNonce(of ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(of, "\x00")))
+	return hex.EncodeToString(sum[:])[:nonceLength]
+}
+
+// messageSend is discordgo's message with the nonce fields it lacks. With EnforceNonce,
+// Discord answers a nonce the bot used in the past few minutes with the message it already
+// created. An answer can be lost after Discord took the message (a timeout, a 502), and both
+// discordgo and the relay then send again; without this the channel shows the reply twice.
+type messageSend struct {
+	*discordgo.MessageSend
+	Nonce        string `json:"nonce,omitempty"`
+	EnforceNonce bool   `json:"enforce_nonce,omitempty"`
+}
+
+// notTaken reports whether a failed post certainly left no message: Discord said no (a 4xx), or the
+// request never left. After anything else (a timeout, a 5xx) the message may be there.
+func notTaken(err error) bool {
+	var rest *discordgo.RESTError
+	if errors.As(err, &rest) && rest.Response != nil {
+		return rest.Response.StatusCode < http.StatusInternalServerError
+	}
+	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) || errors.Is(err, errNotSent) || relaykit.NeverSent(err)
+}
+
+// sendMessage is discordgo's ChannelMessageSendComplex for a messageSend. It waits out rate limits
+// itself, since discordgo would sleep through the end of ctx and leave no time to record that the
+// message was not sent. discordgo's own retry of a 502 is off: it would hide that an earlier try may
+// have been taken, and post retries anyway.
+func sendMessage(ctx context.Context, s *discordgo.Session, channelID string, msg messageSend) (*discordgo.Message, error) {
+	endpoint := discordgo.EndpointChannelMessages(channelID)
+	var (
+		contentType = "application/json"
+		body        []byte
+		err         error
+	)
+	if len(msg.Files) > 0 {
+		contentType, body, err = discordgo.MultipartBodyWithJSON(msg, msg.Files)
+	} else {
+		body, err = json.Marshal(msg)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for {
+		bucket, err := lockBucket(ctx, s, endpoint)
+		if err != nil {
+			return nil, err
+		}
+		answer, err := s.RequestWithLockedBucket(http.MethodPost, endpoint, contentType, body, bucket, 0,
+			discordgo.WithContext(ctx), discordgo.WithRestRetries(0), discordgo.WithRetryOnRatelimit(false))
+		var limited *discordgo.RateLimitError
+		if errors.As(err, &limited) {
+			relaykit.SleepCtx(ctx, limited.RetryAfter)
+			continue // refused, so sending it again cannot repeat it; lockBucket sees whether ctx ended
+		}
+		if err != nil {
+			return nil, err
+		}
+		var m discordgo.Message
+		if err := json.Unmarshal(answer, &m); err != nil {
+			return nil, fmt.Errorf("read discord's answer: %w", err)
+		}
+		return &m, nil
+	}
+}
+
+func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File, mentions []string) ([]string, error) {
+	if len(nonces) != len(parts) {
+		return nil, fmt.Errorf("discord post: %d nonces for %d parts", len(nonces), len(parts))
+	}
 	s, err := r.session(token)
 	if err != nil {
 		return nil, err
@@ -196,10 +306,8 @@ func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts
 	var ids []string
 	for i, part := range parts {
 		msg := &discordgo.MessageSend{
-			Content: part,
-			// Nothing in the model's text may ping anyone; only the person being
-			// replied to is notified.
-			AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, RepliedUser: true},
+			Content:         part,
+			AllowedMentions: allowedMentions(part, mentions),
 		}
 		if i == 0 && replyTo != "" {
 			msg.Reference = &discordgo.MessageReference{MessageID: replyTo, ChannelID: channelID, FailIfNotExists: boolPtr(false)}
@@ -209,7 +317,7 @@ func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts
 				msg.Files = append(msg.Files, &discordgo.File{Name: f.Name, ContentType: f.ContentType, Reader: f.Reader})
 			}
 		}
-		m, err := s.ChannelMessageSendComplex(channelID, msg, discordgo.WithContext(ctx))
+		m, err := sendMessage(ctx, s, channelID, messageSend{MessageSend: msg, Nonce: nonces[i], EnforceNonce: true})
 		if err != nil {
 			return ids, classify(err)
 		}
@@ -218,12 +326,25 @@ func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts
 	return ids, nil
 }
 
+// allowedMentions is who a message may notify: the author it replies to, and those of mentions
+// it contains. Anything else in the model's text (@everyone, a role, another id) pings nobody.
+func allowedMentions(part string, mentions []string) *discordgo.MessageAllowedMentions {
+	allowed := &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, RepliedUser: true}
+	for _, id := range mentions {
+		if strings.Contains(part, "<@"+id+">") {
+			allowed.Users = append(allowed.Users, id)
+		}
+	}
+	return allowed
+}
+
 func (r *REST) Typing(ctx context.Context, token, channelID string) error {
 	s, err := r.session(token)
 	if err != nil {
 		return err
 	}
-	return classify(s.ChannelTyping(channelID, discordgo.WithContext(ctx)))
+	// Never waited for: a turn's watcher sends it, and the next one is due in seconds.
+	return classify(s.ChannelTyping(channelID, discordgo.WithContext(ctx), discordgo.WithRetryOnRatelimit(false)))
 }
 
 func (r *REST) SetProfile(ctx context.Context, token, username, avatarDataURI string) error {

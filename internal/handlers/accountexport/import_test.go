@@ -160,6 +160,75 @@ func TestRemapMemoryArchiveRejectsDuplicateEntryNames(t *testing.T) {
 	}
 }
 
+// Two personalities with one name are restored as one, so their memories go into its one entry.
+func TestRemapMemoryArchiveMergesPersonalitiesRestoredAsOne(t *testing.T) {
+	first, second, destination := uuid.New(), uuid.New(), uuid.New()
+	firstMemory, secondMemory := uuid.New(), uuid.New()
+	line := func(id uuid.UUID) []byte {
+		record, err := json.Marshal(models.MemoryRecord{ID: id, Content: "c", CreatedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	var source bytes.Buffer
+	zw := zip.NewWriter(&source)
+	for _, entry := range []struct {
+		personality uuid.UUID
+		data        []byte
+	}{
+		// A line that is not JSON passes through as it is, here without a newline to end it.
+		{first, append(append(line(firstMemory), '\n'), "not json"...)},
+		{second, line(secondMemory)},
+	} {
+		w, err := zw.Create("personality-" + entry.personality.String() + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(source.Bytes()), int64(source.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	targetUserID := uuid.New()
+	remapped, err := remapMemoryArchive(zr, targetUserID, nil,
+		map[uuid.UUID]uuid.UUID{first: destination, second: destination}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := zip.NewReader(bytes.NewReader(remapped), int64(len(remapped)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.File) != 1 {
+		t.Fatalf("got %d entries, want one", len(out.File))
+	}
+	data, found, err := readZipEntry(out, "personality-"+destination.String()+".json", 4096)
+	if err != nil || !found {
+		t.Fatalf("merged entry found:%v err:%v", found, err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	if len(lines) != 3 || string(lines[1]) != "not json" {
+		t.Fatalf("merged lines = %q", lines)
+	}
+	for i, id := range map[int]uuid.UUID{0: firstMemory, 2: secondMemory} {
+		var record models.MemoryRecord
+		if err := json.Unmarshal(lines[i], &record); err != nil {
+			t.Fatal(err)
+		}
+		if want := uuid.NewSHA1(targetUserID, id[:]); record.ID != want {
+			t.Errorf("line %d has memory %v, want %v", i, record.ID, want)
+		}
+	}
+}
+
 // TestRemapMemoryArchiveKeepsNativeMemoryIDs verifies the round-trip case: a memory the resolver
 // reports as already owned by the target user keeps its original id (so the importer's id-dedup
 // skips it), while a memory not owned by the target is namespaced as usual.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -14,6 +15,9 @@ import (
 
 const (
 	maxMemoryImportBytes = 32 << 20 // 32 MiB compressed-upload cap
+	// memoryImportWait is how long the response may wait for an import, which embeds every memory
+	// before it is answered.
+	memoryImportWait = 10 * time.Minute
 	// Bounds on the DECOMPRESSED archive, guarding against zip bombs: a small,
 	// highly-compressible upload can still expand to gigabytes. The datastore
 	// importer additionally caps the actual bytes read per entry. Mirrors the
@@ -54,6 +58,7 @@ func (h *Handler) ImportMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	handlerutils.AllowSlowUpload(w, h.logger, maxMemoryImportBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxMemoryImportBytes)
 	if err := r.ParseMultipartForm(maxMemoryImportBytes); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid multipart form", err)
@@ -95,6 +100,7 @@ func (h *Handler) ImportMemories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, memoryImportWait)
 	result, err := h.ds.ImportMemoriesWithBatchEmbeddings(r.Context(), userID, zr, h.createEmbedding, h.createEmbeddings)
 	if err != nil {
 		if handlerutils.RespondIfProviderNotConfigured(w, h.logger, err) {

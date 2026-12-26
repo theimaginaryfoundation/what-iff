@@ -31,6 +31,7 @@ type stubStore struct {
 	bindings    []models.DiscordBindingCreate
 	patches     []models.DiscordBotPatch
 	pendingSet  []uuid.UUID
+	pendingErr  error
 	createErr   error
 	personaName string
 	// unsandboxed lists the chats that are not sandboxed; a chat not listed is a sandboxed
@@ -71,13 +72,17 @@ func (s *stubStore) GetDiscordBotCredentials(_ context.Context, _ uuid.UUID, id 
 	if !ok {
 		return nil, datastore.ErrDiscordBotNotFound
 	}
-	return c, nil
+	creds := *c
+	creds.Status = s.status[id]
+	return &creds, nil
 }
 
 func (s *stubStore) UpdateDiscordBot(_ context.Context, _ uuid.UUID, id uuid.UUID, p models.DiscordBotPatch) (*models.DiscordBot, error) {
 	s.patches = append(s.patches, p)
 	return &models.DiscordBot{ID: id, ApplicationID: "app"}, nil
 }
+
+func (s *stubStore) DeleteDiscordBot(context.Context, uuid.UUID, uuid.UUID) error { return nil }
 
 func (s *stubStore) CreateChat(_ context.Context, _ uuid.UUID, c models.Chat) (*models.Chat, error) {
 	s.chats = append(s.chats, c)
@@ -137,6 +142,9 @@ func (s *stubStore) ListDiscordBindings(context.Context, uuid.UUID) ([]models.Di
 }
 
 func (s *stubStore) SetDiscordPendingPost(_ context.Context, _ uuid.UUID, bindingID, _ uuid.UUID, _ models.DiscordPendingPostSource) error {
+	if s.pendingErr != nil {
+		return s.pendingErr
+	}
 	s.pendingSet = append(s.pendingSet, bindingID)
 	return nil
 }
@@ -306,6 +314,7 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 
 	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bindings", map[string]any{
 		"bot_id": botID, "guild_id": "g", "channel_id": "c", "chat_id": chatID, "inbound_enabled": false, "answer_agents": true, "answer_name": true,
+		"listen": true, "listen_daily_checks": 5,
 	})
 
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -314,6 +323,13 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 	assert.False(t, store.bindings[0].InboundEnabled)
 	assert.True(t, store.bindings[0].AnswerAgents)
 	assert.True(t, store.bindings[0].AnswerName)
+	assert.True(t, store.bindings[0].Listen)
+	assert.Equal(t, 5, store.bindings[0].ListenDailyChecks)
+
+	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bindings", map[string]any{
+		"bot_id": botID, "guild_id": "g", "channel_id": "c2", "chat_id": chatID, "listen_daily_checks": 0,
+	})
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "a cap below 1 is refused")
 }
 
 func TestSetPendingArmsTheNextReply(t *testing.T) {
@@ -322,6 +338,35 @@ func TestSetPendingArmsTheNextReply(t *testing.T) {
 	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPut, "/chats/"+uuid.NewString()+"/pending/"+bindingID.String(), nil)
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 	assert.Equal(t, []uuid.UUID{bindingID}, store.pendingSet)
+}
+
+func TestSetPendingRefusesAPausedConnection(t *testing.T) {
+	store := &stubStore{pendingErr: datastore.ErrDiscordBindingPaused}
+	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPut, "/chats/"+uuid.NewString()+"/pending/"+uuid.NewString(), nil)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+}
+
+// The gateway connects or drops the bot now, not at its next look.
+func TestChangingABotTellsTheGateway(t *testing.T) {
+	botID := uuid.New()
+	store := &stubStore{bots: map[uuid.UUID]*models.DiscordBotCredentials{botID: {ID: botID, BotUserID: "111", Token: "t"}}}
+	h := newHandler(store, &stubDiscord{identity: discordrelay.BotIdentity{BotUserID: "111"}})
+	kicks := 0
+	h.Changed = func() { kicks++ }
+
+	for i, tt := range []struct {
+		method, path string
+		body         map[string]any
+		want         int
+	}{
+		{http.MethodPost, "/bots", map[string]any{"personality_id": uuid.New(), "token": "new"}, http.StatusCreated},
+		{http.MethodPatch, "/bots/" + botID.String(), map[string]any{"enabled": false}, http.StatusOK},
+		{http.MethodDelete, "/bots/" + botID.String(), nil, http.StatusNoContent},
+	} {
+		rec := serve(t, h, tt.method, tt.path, tt.body)
+		require.Equal(t, tt.want, rec.Code, rec.Body.String())
+		assert.Equal(t, i+1, kicks, tt.method)
+	}
 }
 
 func TestSyncProfileUsesThePersonaName(t *testing.T) {

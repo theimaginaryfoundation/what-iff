@@ -56,6 +56,10 @@ func (f ConnectionResolverFunc) Endpoint(ctx context.Context, userID, connection
 // used: removed, not the account's, or not reachable on this deployment.
 var ErrConnectionUnavailable = errors.New("this model's provider connection is not available")
 
+// ErrConnectionUnread is a ConnectionResolver's failure to read a connection, as opposed to an
+// answer about it (removed, not the account's): asking again later may work. A resolver wraps it.
+var ErrConnectionUnread = errors.New("the provider connection could not be read")
+
 // ErrNoModelSelected is returned for a turn with no model to run on: its chat
 // names none and the account has no default, having enabled no model yet.
 var ErrNoModelSelected = errors.New("no model is selected for this account")
@@ -90,7 +94,7 @@ func (a *Agent) connectionFor(ctx context.Context, userID uuid.UUID, m *models.M
 	}
 	ep, err := a.connections.Endpoint(ctx, userID, *m.ConnectionID)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrConnectionUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrConnectionUnavailable, err)
 	}
 	return &ep, nil
 }

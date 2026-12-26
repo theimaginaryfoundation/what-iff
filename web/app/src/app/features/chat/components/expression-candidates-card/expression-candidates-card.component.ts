@@ -458,10 +458,28 @@ export class ExpressionCandidatesCardComponent {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
-        next: list => this.candidates.set(list),
+        next: checked => this.candidates.update(current => mergeChecked(current, fresh, checked)),
         error: () => undefined,
       });
   }
+}
+
+/**
+ * Takes over what the server said about each candidate, except where the person made or saved a
+ * choice while it was asked: that stands, unless the image turned out to be kept or deleted already.
+ */
+function mergeChecked(
+  current: readonly CardCandidate[],
+  asked: readonly CardCandidate[],
+  checked: readonly CardCandidate[],
+): CardCandidate[] {
+  const untouched = new Set(asked);
+  const byId = new Map(checked.map(c => [c.imageId, c]));
+  return current.map(c => {
+    const answer = byId.get(c.imageId);
+    if (!answer) return c;
+    return untouched.has(c) || answer.state === 'kept' || answer.state === 'gone' ? answer : c;
+  });
 }
 
 /** One change a save made: keeping or discarding `c`, and whether it went through. */

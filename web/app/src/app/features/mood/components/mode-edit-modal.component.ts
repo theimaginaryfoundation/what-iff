@@ -22,6 +22,8 @@ export interface ModeEditModalState {
   open: boolean;
   loading: boolean;
   error: string | null;
+  /** The mode could not be read: the modal shows the error with a retry in place of the form. */
+  loadFailed?: boolean;
   saving: boolean;
   name: string;
   description: string;
@@ -64,6 +66,7 @@ export class ModeEditModalComponent {
   /** "Soft" dismiss (backdrop click / Escape) — host may guard against unsaved edits. */
   dismissRequested = output<void>();
   save = output<void>();
+  retryLoad = output<void>();
   deleteMode = output<void>();
   nameChange = output<string>();
   descriptionChange = output<string>();

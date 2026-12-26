@@ -1,10 +1,11 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DOCUMENT, DestroyRef, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { ShareLink } from '../../core/models/share-link.model';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ShareLinkService } from '../../core/services/share-link.service';
+import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { BadgeComponent, ButtonComponent, EmptyStateComponent, SpinnerComponent } from '../../shared/ui';
 import { folderLabel } from '../gallery/helpers/gallery-folder.helpers';
 
@@ -83,6 +84,7 @@ import { folderLabel } from '../gallery/helpers/gallery-folder.helpers';
 export class SharedLinksPageComponent {
   private readonly service = inject(ShareLinkService);
   private readonly confirmation = inject(ConfirmationService);
+  private readonly document = inject(DOCUMENT);
 
   readonly enabled = this.service.enabled;
   readonly links = signal<ShareLink[]>([]);
@@ -119,13 +121,12 @@ export class SharedLinksPageComponent {
 
   async copy(link: ShareLink): Promise<void> {
     this.actionError.set(null);
-    try {
-      await navigator.clipboard.writeText(this.service.urlOf(link));
-      this.copied.set(link.key);
-      setTimeout(() => this.alive && this.copied() === link.key && this.copied.set(null), 2000);
-    } catch {
+    if (!(await writeTextToClipboard(this.document, this.service.urlOf(link)))) {
       this.actionError.set('Could not copy the link. Open the file and select it there.');
+      return;
     }
+    this.copied.set(link.key);
+    setTimeout(() => this.alive && this.copied() === link.key && this.copied.set(null), 2000);
   }
 
   async stop(link: ShareLink): Promise<void> {

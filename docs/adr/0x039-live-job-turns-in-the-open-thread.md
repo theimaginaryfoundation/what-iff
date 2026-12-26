@@ -45,7 +45,7 @@ It no longer returns the newest job.
 It returns the oldest turn still before its reply (`pending` or `processing`), which is the one generating now, since the gate runs a chat's turns in job order.
 It finds that one the way the turn gate finds the turns ahead of a new one (`ListPendingTurnJobsForChat`, then `blockingTurnJobs`), so the two agree on which turn is running.
 That means the same order and limit, and the same staleness rule: a turn with no write for `TurnJobStaleAfter` (two minutes, four missed heartbeats) is skipped.
-Its worker died, and with oldest-first lookup a ticket it left in `processing` would otherwise pin the thread until the startup reaper failed it: a "Job running" bubble that never moves, a locked composer, and a newer turn that never streams.
+Its worker died, and with oldest-first lookup a ticket it left in `processing` would otherwise pin the thread until the check for interrupted jobs failed it: a "Job running" bubble that never moves, a locked composer, and a newer turn that never streams.
 When every live turn has replied, it returns the newest one still in its post-inference phases, as before, from a second scan ordered newest first.
 That keeps post-inference jobs a dead worker left behind from crowding the thread's own turn out of the scan.
 A run keyed by the chat answers no saved message, so `message_id` is absent for it.

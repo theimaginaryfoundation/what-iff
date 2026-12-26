@@ -72,16 +72,9 @@ func (d *Datastore) UpdatePersonalityWithPromptHistory(ctx context.Context, user
 		}
 	}()
 
-	personalityQuery := tx.Personality.Query().Where(
-		personality.ID(personalityModel.ID),
-		personality.HasUserWith(user.ID(userID)),
-	)
-	currentPersonality, err := personalityQuery.Only(ctx)
+	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
 	if err != nil {
 		_ = tx.Rollback()
-		if ent.IsNotFound(err) {
-			return nil, ErrPersonalityNotFound
-		}
 		return nil, err
 	}
 
@@ -193,14 +186,9 @@ func (d *Datastore) RevertPersonalityPromptChange(ctx context.Context, userID, p
 		return nil, err
 	}
 
-	current, err := tx.Personality.Query().
-		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
-		Only(ctx)
+	current, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityID)
 	if err != nil {
 		_ = tx.Rollback()
-		if ent.IsNotFound(err) {
-			return nil, ErrPersonalityNotFound
-		}
 		return nil, err
 	}
 

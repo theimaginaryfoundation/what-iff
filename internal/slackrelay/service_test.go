@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
 )
@@ -24,6 +26,9 @@ import (
 // fakeStore is an in-memory Store for one owner, one app and one binding.
 type fakeStore struct {
 	mu         sync.Mutex
+	job        *models.Job   // the newest of every turn (LatestTurnJob)
+	claimTakes time.Duration // how long taking a message for a notice takes
+	running    *models.Job   // what GetJob says; nil is a turn that goes on
 	target     models.SlackBindingTarget
 	links      []*models.SlackMessageLink
 	messages   map[uuid.UUID]*models.ChatMessage
@@ -136,8 +141,12 @@ func (f *fakeStore) StartOutboundSlackLink(_ context.Context, bindingID, msgID u
 	defer f.mu.Unlock()
 	for _, l := range f.links {
 		if l.Direction == "outbound" && *l.ChatMessageID == msgID {
+			again := l.Status == models.SlackLinkFailed
+			if again {
+				l.Status = models.SlackLinkPending
+			}
 			c := *l
-			return &c, false, nil
+			return &c, again, nil
 		}
 	}
 	l := &models.SlackMessageLink{ID: uuid.New(), BindingID: bindingID, Direction: "outbound", ChatMessageID: &msgID,
@@ -146,7 +155,21 @@ func (f *fakeStore) StartOutboundSlackLink(_ context.Context, bindingID, msgID u
 	return l, true, nil
 }
 
-func (f *fakeStore) FinishOutboundSlackLink(_ context.Context, id uuid.UUID, threadTS string, posted []string, err error) error {
+func (f *fakeStore) RecordSlackPartsPosted(_ context.Context, id uuid.UUID, threadTS string, posted []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.ID == id {
+			l.ThreadTS, l.PostedTS = threadTS, slices.Clone(posted)
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) FinishOutboundSlackLink(ctx context.Context, id uuid.UUID, threadTS string, posted []string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, l := range f.links {
@@ -158,6 +181,9 @@ func (f *fakeStore) FinishOutboundSlackLink(_ context.Context, id uuid.UUID, thr
 			l.Status = models.SlackLinkSent
 			if err != nil {
 				l.Status = models.SlackLinkFailed
+			}
+			if errors.Is(err, models.ErrPostUnconfirmed) {
+				l.Status = models.SlackLinkPending
 			}
 		}
 	}
@@ -229,8 +255,15 @@ func (f *fakeStore) GetChatMessage(_ context.Context, _, id uuid.UUID) (*models.
 }
 
 func (f *fakeStore) GetJob(context.Context, uuid.UUID, uuid.UUID) (*models.Job, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running != nil {
+		return f.running, nil
+	}
 	return &models.Job{Status: models.JobStatusProcessing}, nil
 }
+
+func (f *fakeStore) CheckRelayPersona(context.Context, uuid.UUID, uuid.UUID) error { return nil }
 
 func (f *fakeStore) GetChat(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) {
 	f.mu.Lock()
@@ -254,26 +287,55 @@ type fakeSlack struct {
 	posts     []post
 	reactions []string // "+eyes@ts", "-eyes@ts"
 	uploads   []upload
-	users     map[string]User
-	parents   map[string]Message
-	files     map[string][]byte
+	downloads int   // calls of Download
+	lookupErr error // fails UserInfo
+	// uploadErrs and shareErrs fail the next uploads and shares; shares counts the latter's calls.
+	uploadErrs, shareErrs []error
+	shares                int
+	users                 map[string]User
+	parents               map[string]Message
+	files                 map[string][]byte
 	// errs is returned by PostMessage, one per call, before it succeeds.
 	errs []error
-	seq  int
+	// accepted, with errs, is an answer lost on the way back: the message is posted all the same.
+	accepted bool
+	findErr  error             // returned by FindPosted
+	finds    int               // FindPosted calls
+	keys     map[string]string // key -> ts of what was posted
+	seq      int
 }
 
-func (s *fakeSlack) PostMessage(_ context.Context, _, channel, threadTS, text string) (string, error) {
+func (s *fakeSlack) PostMessage(_ context.Context, _, channel, threadTS, text, key string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var err error
 	if len(s.errs) > 0 {
-		err := s.errs[0]
+		err = s.errs[0]
 		s.errs = s.errs[1:]
-		return "", err
+		if err != nil && !s.accepted {
+			return "", err
+		}
 	}
 	s.seq++
 	ts := fmt.Sprintf("9000.%04d", s.seq)
 	s.posts = append(s.posts, post{Channel: channel, ThreadTS: threadTS, Text: text, TS: ts})
+	if key != "" {
+		if s.keys == nil {
+			s.keys = map[string]string{}
+		}
+		s.keys[key] = ts
+	}
+	if err != nil {
+		return "", err
+	}
 	return ts, nil
+}
+
+func (s *fakeSlack) FindPosted(_ context.Context, _, _, _, key string, _ time.Time) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.finds++
+	return s.keys[key], s.findErr
 }
 
 func (s *fakeSlack) AddReaction(_ context.Context, _, _, ts, name string) error {
@@ -293,6 +355,9 @@ func (s *fakeSlack) RemoveReaction(_ context.Context, _, _, ts, name string) err
 func (s *fakeSlack) UserInfo(_ context.Context, _, id string) (*User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.lookupErr != nil {
+		return nil, s.lookupErr
+	}
 	u, ok := s.users[id]
 	if !ok {
 		return nil, &Error{Method: "users.info", Code: "user_not_found"}
@@ -312,15 +377,34 @@ func (s *fakeSlack) ThreadParent(_ context.Context, _, _, threadTS string) (*Mes
 func (s *fakeSlack) Download(_ context.Context, _, rawURL string, _ int64) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.downloads++
 	if d, ok := s.files[rawURL]; ok {
 		return d, nil
 	}
 	return nil, errors.New("not found")
 }
 
-func (s *fakeSlack) UploadFile(_ context.Context, _, channel, threadTS, name string, _ []byte) error {
+func (s *fakeSlack) UploadFile(_ context.Context, _, name string, _ []byte) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if errs := s.uploadErrs; len(errs) > 0 {
+		s.uploadErrs = errs[1:]
+		return "", errs[0]
+	}
+	return "F-" + name, nil
+}
+
+func (s *fakeSlack) ShareFile(_ context.Context, _, channel, threadTS, id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id != "F-"+name {
+		return &Error{Method: "files.completeUploadExternal", Code: "file_not_found"}
+	}
+	s.shares++
+	if errs := s.shareErrs; len(errs) > 0 {
+		s.shareErrs = errs[1:]
+		return errs[0]
+	}
 	s.uploads = append(s.uploads, upload{Channel: channel, ThreadTS: threadTS, Name: name})
 	return nil
 }
@@ -651,6 +735,32 @@ func TestAFailedTurnPostsANeutralNotice(t *testing.T) {
 	assert.Empty(t, h.store.links, "the inbound link is removed so a redelivery may try again")
 }
 
+// The notice goes to the newest person, not to an agent, which would answer it.
+func TestAFailedBatchTellsItsNewestPerson(t *testing.T) {
+	for name, fail := range map[string]func(h *harness){
+		"refused": func(h *harness) { h.turns.err = errors.New("no credits") },
+		"failed midway": func(h *harness) {
+			h.store.running, h.svc.PollEvery = &models.Job{Status: models.JobStatusFailed}, time.Millisecond
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			fail(h)
+			h.store.target.Binding.AnswerAgents = true
+			person, agent := h.msg("UALICE", "<@UVIX> hi"), h.msg("UNOVA", "<@UVIX> beep")
+			agent.BotID = "BNOVA"
+			h.svc.defaults()
+
+			h.svc.runInbound(h.ctx, []inboundWork{{target: h.store.target, msg: person}, {target: h.store.target, msg: agent}})
+
+			sent := h.slack.sent()
+			require.Len(t, sent, 1)
+			assert.Equal(t, NoticeFailed, sent[0].Text)
+			assert.Equal(t, person.TS, sent[0].ThreadTS)
+		})
+	}
+}
+
 func TestPostFailures(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -679,6 +789,142 @@ func TestPostFailures(t *testing.T) {
 	}
 }
 
+// Slack can take a message and its answer still be lost. The retry looks for it first, so the
+// channel shows the reply once (what-iff#694).
+func TestAPostWhoseAnswerIsLostIsNotRepeated(t *testing.T) {
+	lost := errors.New("context deadline exceeded")
+	for _, tt := range []struct {
+		name      string
+		errs      []error
+		accepted  bool
+		findErr   error
+		wantPosts int
+		wantFinds int
+	}{
+		{name: "taken, answer lost", errs: []error{lost}, accepted: true, wantPosts: 1, wantFinds: 1},
+		{name: "taken, then a 5xx", errs: []error{&Error{Code: "service_unavailable"}}, accepted: true, wantPosts: 1, wantFinds: 1},
+		{name: "never taken", errs: []error{lost}, wantPosts: 1, wantFinds: 1},
+		{name: "a rate limit was refused outright", errs: []error{&Error{Code: "ratelimited", RetryAfter: time.Millisecond}}, wantPosts: 1},
+		{name: "the check fails: a repeat beats a lost reply", errs: []error{lost}, accepted: true, findErr: errors.New("down"), wantPosts: 2, wantFinds: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
+			h.slack.errs, h.slack.accepted, h.slack.findErr = tt.errs, tt.accepted, tt.findErr
+			h.svc.post(h.ctx, h.target, replyID, "", nil)
+			sent := h.slack.sent()
+			require.Len(t, sent, tt.wantPosts)
+			assert.Equal(t, tt.wantFinds, h.slack.finds)
+			h.store.mu.Lock()
+			defer h.store.mu.Unlock()
+			require.Len(t, h.store.links, 1)
+			assert.Equal(t, models.SlackLinkSent, h.store.links[0].Status)
+			assert.Equal(t, []string{sent[len(sent)-1].TS}, h.store.links[0].PostedTS)
+		})
+	}
+}
+
+// A post that certainly left nothing in Slack is posted by the next call, once. One Slack may have
+// taken is not.
+func TestAFailedReplyIsPostedByALaterCall(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	limited := &Error{Code: "ratelimited", RetryAfter: time.Millisecond}
+	for name, tt := range map[string]struct {
+		errs  []error
+		again bool
+	}{
+		"no connection":                  {[]error{refused, refused, refused}, true},
+		"refused":                        {[]error{&Error{Code: "msg_blocked"}}, true},
+		"rate limited":                   {[]error{limited, limited, limited}, true},
+		"timeouts":                       {[]error{context.DeadlineExceeded, context.DeadlineExceeded, context.DeadlineExceeded}, false},
+		"a 5xx, then no connection":      {[]error{&Error{Code: "service_unavailable"}, refused, refused}, false},
+		"a timeout, then a refused post": {[]error{context.DeadlineExceeded, &Error{Code: "msg_blocked"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
+			h.slack.errs = tt.errs
+			for range 3 {
+				h.svc.post(h.ctx, h.target, replyID, "", nil)
+			}
+			h.store.mu.Lock()
+			defer h.store.mu.Unlock()
+			require.Len(t, h.store.links, 1)
+			if tt.again {
+				assert.Len(t, h.slack.sent(), 1)
+				assert.Equal(t, models.SlackLinkSent, h.store.links[0].Status)
+			} else {
+				assert.Empty(t, h.slack.sent())
+				assert.Equal(t, models.SlackLinkPending, h.store.links[0].Status)
+			}
+		})
+	}
+}
+
+// The parts that went out are not sent again, and the rest goes in the first one's thread.
+func TestAReplySentPartwayIsFinishedByALaterCall(t *testing.T) {
+	h := newHarness(t)
+	replyID := uuid.New()
+	a, b := strings.Repeat("a", MaxMessageRunes-10), strings.Repeat("b", MaxMessageRunes-10)
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: a + "\n\n" + b}
+	h.slack.errs = []error{nil, &Error{Code: "msg_blocked"}}
+	for range 3 {
+		h.svc.post(h.ctx, h.target, replyID, "", nil)
+	}
+	sent := h.slack.sent()
+	require.Len(t, sent, 2)
+	assert.Equal(t, a, sent[0].Text)
+	assert.Equal(t, b, sent[1].Text)
+	assert.Equal(t, sent[0].TS, sent[1].ThreadTS)
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	assert.Equal(t, []string{sent[0].TS, sent[1].TS}, h.store.links[0].PostedTS)
+}
+
+func TestAClaimedOrFoldedReply(t *testing.T) {
+	h := newHarness(t)
+	replyID := uuid.New()
+	notes, answer := "Checking: it opens at nine.\n\n", "It opens at nine."
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: notes + answer, FinalRoundOffset: len(notes), PreambleCommentary: true}
+	_, _, err := h.store.StartOutboundSlackLink(h.ctx, h.target.Binding.ID, replyID, "", nil)
+	require.NoError(t, err)
+	h.svc.post(h.ctx, h.target, replyID, "", nil)
+	assert.Empty(t, h.slack.sent(), "another caller is posting it")
+
+	h.store.mu.Lock()
+	h.store.links = nil
+	h.store.mu.Unlock()
+	h.svc.post(h.ctx, h.target, replyID, "", nil)
+	require.Len(t, h.slack.sent(), 1)
+	assert.Equal(t, answer, h.slack.sent()[0].Text, "narration the app folds away is not posted")
+}
+
+// One failed lookup does not leave a person nameless for as long as a name is kept.
+func TestANameIsLookedUpAgainSoonAfterAFailure(t *testing.T) {
+	h := newHarness(t)
+	c := nameCache{ttl: time.Hour}
+	name := func() string { return c.get(h.ctx, h.slack, h.app, "UALICE").name }
+	age := func(by time.Duration) {
+		for k, e := range c.entries {
+			e.at = e.at.Add(-by)
+			c.entries[k] = e
+		}
+	}
+	h.slack.lookupErr = errors.New("connection reset")
+	assert.Empty(t, name())
+
+	h.slack.lookupErr = nil
+	assert.Empty(t, name(), "not asked again at once")
+	age(failedNameTTL)
+	assert.Equal(t, "alice", name())
+
+	h.slack.lookupErr = errors.New("connection reset")
+	age(time.Hour)
+	assert.Equal(t, "alice", name(), "a known name outlives a failed refresh")
+}
+
 func TestAComposerRequestPostsTheNextReply(t *testing.T) {
 	h := newHarness(t)
 	replyID := uuid.New()
@@ -703,6 +949,58 @@ func TestAComposerRequestPostsTheNextReply(t *testing.T) {
 	h.store.mu.Lock()
 	defer h.store.mu.Unlock()
 	assert.Equal(t, sent[0].TS, h.store.links[0].ThreadTS, "the link records the thread it started")
+}
+
+func TestReplyFilesThatFail(t *testing.T) {
+	refused, down := &Error{Code: "missing_scope"}, &Error{Code: "service_unavailable"}
+	limited := &Error{Code: "ratelimited", RetryAfter: time.Millisecond}
+	for _, tt := range []struct {
+		name                  string
+		text                  string
+		uploadErrs, shareErrs []error
+		posted, note          []string
+		shares                int
+		status                models.SlackLinkStatus
+	}{
+		{name: "one is named in the thread", text: "Here is the chart.", uploadErrs: []error{refused}, posted: []string{"b.png"}, note: []string{"a.png"}, shares: 1, status: models.SlackLinkSent},
+		{name: "all of them, under a text", text: "Here is the chart.", uploadErrs: []error{refused, refused}, note: []string{"a.png", "b.png"}, status: models.SlackLinkSent},
+		{name: "all of a reply without text", uploadErrs: []error{refused, refused}, note: []string{"a.png", "b.png"}, status: models.SlackLinkFailed},
+		{name: "an upload is retried", uploadErrs: []error{down}, posted: []string{"a.png", "b.png"}, shares: 2, status: models.SlackLinkSent},
+		{name: "a share Slack put off is retried", shareErrs: []error{limited}, posted: []string{"a.png", "b.png"}, shares: 3, status: models.SlackLinkSent},
+		{name: "a share Slack may have taken is not", shareErrs: []error{down}, posted: []string{"b.png"}, note: []string{"a.png"}, shares: 2, status: models.SlackLinkSent},
+		{name: "nor may a later call post it", shareErrs: []error{down, down}, note: []string{"a.png", "b.png"}, shares: 2, status: models.SlackLinkPending},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.Files = fileReader{"a": []byte("a"), "b": []byte("b")}
+			h.slack.uploadErrs, h.slack.shareErrs = tt.uploadErrs, tt.shareErrs
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: tt.text, Attachments: []*models.FileAttachment{
+				{Name: "a.png", S3Key: "a"}, {Name: "b.png", S3Key: "b"}}}
+
+			h.svc.post(h.ctx, h.target, replyID, "100.1", nil)
+
+			var posted, want []string
+			for _, u := range h.slack.uploads {
+				assert.Equal(t, "100.1", u.ThreadTS)
+				posted = append(posted, u.Name)
+			}
+			assert.Equal(t, tt.posted, posted)
+			assert.Equal(t, tt.shares, h.slack.shares)
+			if tt.text != "" {
+				want = append(want, tt.text)
+			}
+			if len(tt.note) > 0 {
+				want = append(want, "_"+relaykit.SkippedNote("Slack", tt.note)+"_")
+			}
+			var said []string
+			for _, p := range h.slack.sent() {
+				said = append(said, p.Text)
+			}
+			assert.Equal(t, want, said)
+			assert.Equal(t, tt.status, h.store.links[0].Status)
+		})
+	}
 }
 
 // Pausing the persona's app (or Slack refusing its tokens), or a broken binding, stops posts
@@ -844,4 +1142,23 @@ func TestFilesPostedWithAMention(t *testing.T) {
 	prompt := h.turns.prompt(0)
 	assert.Contains(t, prompt, `[File "gone.png" was not added: it was deleted]`)
 	assert.Contains(t, prompt, `[File "huge.mov" was not added: too large]`)
+}
+
+// The cap is on downloads tried, over all the mentions of a turn: failures would otherwise hold
+// the thread's queue one download after another.
+func TestFailedFilesCountTowardsTheCap(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Ingest = &fakeIngest{}
+	work := func(n int) inboundWork {
+		m := h.msg("UALICE", "<@UVIX> look")
+		for i := range n {
+			m.Files = append(m.Files, File{ID: fmt.Sprint(i), Name: "gone.png", URLPrivateDownload: "https://files.slack.com/gone.png"})
+		}
+		return inboundWork{target: h.store.target, msg: m}
+	}
+	h.svc.defaults()
+
+	h.svc.runInbound(h.ctx, []inboundWork{work(3), work(20)})
+
+	assert.Equal(t, MaxInboundAttachments, h.slack.downloads)
 }

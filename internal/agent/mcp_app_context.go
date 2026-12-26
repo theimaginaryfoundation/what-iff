@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 const (
@@ -71,11 +71,7 @@ func renderMCPAppModelContext(raw json.RawMessage) string {
 	}
 	text := strings.Join(parts, "\n")
 	if len(text) > maxMCPAppContextBytes {
-		cut := maxMCPAppContextBytes
-		for cut > 0 && !utf8.RuneStart(text[cut]) {
-			cut--
-		}
-		text = text[:cut] + "\n… [truncated]"
+		text = utils.TruncateBytes(text, maxMCPAppContextBytes) + "\n… [truncated]"
 	}
 	return text
 }

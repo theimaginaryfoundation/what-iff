@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openai/openai-go/v3"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
@@ -158,4 +159,94 @@ func TestClaudeStreaming_StalledStreamTimesOutWithoutRetry(t *testing.T) {
 	_, err := p.CallWithRetryStreaming(t.Context(), claudeTestParams(), func(string) {})
 	requireCallTimeout(t, err, CallTimeoutStreamIdle)
 	require.Equal(t, int32(1), requests.Load())
+}
+
+// A provider that never answers is asked once per call, whichever SDK and client the call goes
+// through: the SDKs' own retries would hold the turn for several times the limit.
+func TestProviderCalls_TimedOutRequestIsNotSentAgain(t *testing.T) {
+	t.Parallel()
+	limits := CallTimeouts{Request: 100 * time.Millisecond, Stream: time.Minute, StreamIdle: time.Minute}
+	chatParams := openai.ChatCompletionNewParams{Model: "test"}
+	claudeCall := func(p *ClaudeProvider) error {
+		_, err := p.Call(t.Context(), claudeTestParams())
+		return err
+	}
+	adapterCall := func(a AgentAdapter) error {
+		_, _, err := a.Call(t.Context())
+		return err
+	}
+	for name, call := range map[string]func(url string, c *http.Client) error{
+		"claude": func(url string, c *http.Client) error {
+			return claudeCall(NewClaudeProviderWithBaseURL("k", url, nil, c))
+		},
+		"claude connection": func(url string, c *http.Client) error {
+			return claudeCall(NewConnectionClaudeProvider("k", url, "test", nil, c))
+		},
+		"chat connection": func(url string, c *http.Client) error {
+			return adapterCall(NewConnectionChatAdapter(NewConnectionChatProvider("k", url, "test", "", nil, c), chatParams, nil, nil))
+		},
+		"gemini": func(url string, c *http.Client) error {
+			return adapterCall(NewGeminiAdapter(NewGeminiProvider("k", url, nil, c), chatParams, nil, nil, nil))
+		},
+		"gemini streaming": func(url string, c *http.Client) error {
+			a := NewGeminiAdapter(NewGeminiProvider("k", url, nil, c), chatParams, nil, nil, nil)
+			a.SetTextDeltaHandler(func(string) {})
+			return adapterCall(a)
+		},
+		"mistral": func(url string, c *http.Client) error {
+			return adapterCall(NewMistralAdapter(NewMistralProvider("k", url, nil, c), chatParams, nil, nil))
+		},
+		"deepseek": func(url string, c *http.Client) error {
+			return adapterCall(NewDeepSeekAdapter(NewDeepSeekProvider("k", url, nil, c), chatParams, nil, nil))
+		},
+		"qwen": func(url string, c *http.Client) error {
+			return adapterCall(NewQwenAdapter(NewQwenProvider("k", url, nil, c), chatParams, nil, nil))
+		},
+		"xiaomi": func(url string, c *http.Client) error {
+			return adapterCall(NewXiaomiAdapter(NewXiaomiProvider("k", url, nil, c), chatParams, nil, nil))
+		},
+		"local": func(url string, c *http.Client) error {
+			return adapterCall(NewLocalAdapter(NewLocalProvider(url, nil, c), chatParams, nil, nil))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				// The server only notices the client going away once the body is read.
+				_, _ = io.Copy(io.Discard, r.Body)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(5 * time.Second):
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			requireCallTimeout(t, call(srv.URL, WithCallTimeouts(nil, limits)), CallTimeoutRequest)
+			require.Equal(t, int32(1), requests.Load())
+		})
+	}
+}
+
+// Retries that can help are still made: a server error is tried again.
+func TestStopFutileRetries_ServerErrorIsStillRetried(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if requests.Add(1) == 1 {
+			w.Header().Set("Retry-After-Ms", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(chatCompletionTextJSON("c1", "hello")))
+	}))
+	t.Cleanup(srv.Close)
+
+	a := NewDeepSeekAdapter(NewDeepSeekProvider("k", srv.URL, nil, nil), openai.ChatCompletionNewParams{Model: "test"}, nil, nil)
+	resp, _, err := a.Call(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "hello", resp.Text)
+	require.Equal(t, int32(2), requests.Load())
 }

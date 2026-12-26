@@ -2,11 +2,18 @@ package datastore
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	enttoolcall "github.com/theimaginaryfoundation/what-iff/ent/toolcall"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -92,6 +99,118 @@ func TestFinalizeAdvancedDraft_RecordsFailureCode(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, entjob.StatusFailed, got.Status)
 	require.Equal(t, models.ErrCodeProviderNotConfigured, got.ErrorCode)
+}
+
+// A run whose reply is saved needs no partial one, though its draft is still there for a moment.
+func TestFinalizeAdvancedDraft_LeavesASavedReplyAlone(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	chatID := createJobTestChat(t, ds, userID, createJobTestModel(t, ds))
+	created, _ := advancedDraftJob(t, ds, userID)
+	require.NoError(t, ds.dbClient.Job.UpdateOneID(created.ID).SetResultID(uuid.New()).Exec(ctx))
+
+	handled, err := ds.FinalizeAdvancedDraft(ctx, userID, created.ID, chatID, false, "Interrupted by a server shutdown", "")
+	require.NoError(t, err)
+	require.False(t, handled)
+	require.Zero(t, ds.dbClient.ChatMessage.Query().CountX(ctx))
+	require.Equal(t, entjob.StatusProcessing, ds.dbClient.Job.GetX(ctx, created.ID).Status)
+}
+
+// The worker is still running while a shutdown ends its job, so it may save its reply, or a Stop may
+// end the job, after FinalizeAdvancedDraft first looked at the row.
+func TestFinalizeAdvancedDraft_TheRowDecidesWhenItIsWritten(t *testing.T) {
+	replyID := uuid.New()
+	for name, tc := range map[string]struct {
+		meanwhile   func(*ent.JobUpdateOne) *ent.JobUpdateOne
+		wantHandled bool
+		wantStatus  entjob.Status
+	}{
+		"reply saved": {
+			meanwhile:  func(u *ent.JobUpdateOne) *ent.JobUpdateOne { return u.SetResultID(replyID) },
+			wantStatus: entjob.StatusProcessing,
+		},
+		"draft gone": {
+			meanwhile:  func(u *ent.JobUpdateOne) *ent.JobUpdateOne { return u.ClearDraftAgentRun() },
+			wantStatus: entjob.StatusProcessing,
+		},
+		"completed": {
+			meanwhile:  func(u *ent.JobUpdateOne) *ent.JobUpdateOne { return u.SetStatus(entjob.StatusComplete) },
+			wantStatus: entjob.StatusComplete,
+		},
+		"stopped": {
+			meanwhile:   func(u *ent.JobUpdateOne) *ent.JobUpdateOne { return u.SetStatus(entjob.StatusCancelled) },
+			wantHandled: true,
+			wantStatus:  entjob.StatusCancelled,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds, cleanup := newFinalizeChatJobTestDatastore(t)
+			defer cleanup()
+			ctx := context.Background()
+			userID := createJobTestUser(t, ds)
+			chatID := createJobTestChat(t, ds, userID, createJobTestModel(t, ds))
+			created, _ := advancedDraftJob(t, ds, userID)
+			var once sync.Once
+			ds.dbClient.Job.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+				return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+					v, err := next.Query(ctx, q)
+					once.Do(func() { tc.meanwhile(ds.dbClient.Job.UpdateOneID(created.ID)).ExecX(ctx) })
+					return v, err
+				})
+			}))
+
+			handled, err := ds.FinalizeAdvancedDraft(ctx, userID, created.ID, chatID, false, "Interrupted by a server shutdown", "")
+			require.NoError(t, err)
+			require.Equal(t, tc.wantHandled, handled)
+
+			got := ds.dbClient.Job.GetX(ctx, created.ID)
+			require.Equal(t, tc.wantStatus, got.Status)
+			require.Empty(t, got.Error)
+			partials := ds.dbClient.ChatMessage.Query().AllX(ctx)
+			if !tc.wantHandled {
+				require.Empty(t, partials)
+				if name == "reply saved" {
+					require.Equal(t, replyID, *got.ResultID)
+				}
+				return
+			}
+			require.Len(t, partials, 1)
+			require.Equal(t, partials[0].ID, *got.ResultID)
+			require.Equal(t, modeltypes.AgentRunEndCancelled, partials[0].AgentRun.EndReason)
+		})
+	}
+}
+
+// What decides is read under the locks, the turn's user message before the job. SQLite, which the
+// other tests run on, has no row locks.
+func TestFinalizeAdvancedDraft_ReadsTheJobAgainUnderItsLock(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { _ = client.Close() })
+	ds, err := NewDatastore(client, db, zap.NewNop(), "12345678901234567890123456789012", nil)
+	require.NoError(t, err)
+	jobID, turnID := uuid.New(), uuid.New()
+	row := func(resultID any) *sqlmock.Rows {
+		return sqlmock.NewRows([]string{"id", "job_type", "reference", "status", "draft_agent_run", "result_id"}).
+			AddRow(jobID.String(), "chat_message", turnID.String(), "processing", []byte(`{}`), resultID)
+	}
+
+	mock.ExpectQuery(`SELECT .* FROM "jobs"`).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "reference"}).AddRow(jobID.String(), turnID.String()))
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT .* FROM "chats"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uuid.NewString()))
+	mock.ExpectQuery(`SELECT .* FROM "jobs"`).WillReturnRows(row(nil))
+	mock.ExpectQuery(`SELECT .* FROM "chat_messages" .* FOR UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(turnID.String()))
+	mock.ExpectQuery(`SELECT .* FROM "jobs" .* FOR UPDATE`).WillReturnRows(row(uuid.NewString()))
+	mock.ExpectRollback()
+
+	handled, err := ds.FinalizeAdvancedDraft(context.Background(), uuid.New(), jobID, uuid.New(), false, "Interrupted by a server shutdown", "")
+	require.NoError(t, err)
+	require.False(t, handled)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // A cancelled run's draft ends as cancelled; an empty draft makes no message.

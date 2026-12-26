@@ -93,6 +93,8 @@ var (
 	ErrMCPOAuthSessionExpired    = errors.New("mcp oauth session expired")
 	ErrMCPOAuthSessionConsumed   = errors.New("mcp oauth session already consumed")
 	ErrMCPOAuthConnectorNotReady = errors.New("mcp oauth connector is not configured")
+	// ErrMCPOAuthTokensReplaced means the connector holds other tokens than the caller worked with.
+	ErrMCPOAuthTokensReplaced = errors.New("mcp oauth tokens were replaced meanwhile")
 
 	// Webhook token-related errors
 	ErrWebhookTokenNotFound = errors.New("webhook token not found")
@@ -100,6 +102,7 @@ var (
 
 	// Personality generation flow errors
 	ErrFlowNotFound                   = errors.New("personality gen flow not found")
+	ErrFlowAlreadyAccepted            = errors.New("personality gen flow was already accepted")
 	ErrFlowGenerationJobAlreadyActive = errors.New("personality generation job already active for flow")
 
 	// Safety violation event-related errors

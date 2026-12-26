@@ -76,6 +76,41 @@ func TestClaudeFunctionToolStripsUnsupportedNumericBounds(t *testing.T) {
 	require.False(t, hasMaximum, "maximum must be stripped for Claude")
 }
 
+// A connector's tool may name its parameters after schema keywords. Only the keywords go.
+func TestFunctionToolsKeepParametersNamedLikeKeywords(t *testing.T) {
+	number := func() map[string]interface{} {
+		return map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 9, "default": 3}
+	}
+	props := map[string]interface{}{
+		"minimum": number(),
+		"default": number(),
+		"filter": map[string]interface{}{
+			"type":       "object",
+			"default":    map[string]interface{}{},
+			"properties": map[string]interface{}{"maxItems": number(), "properties": number()},
+			"$defs":      map[string]interface{}{"maximum": number()},
+		},
+	}
+	want := `{
+		"minimum": {"type": "integer"},
+		"default": {"type": "integer"},
+		"filter": {
+			"type": "object",
+			"properties": {"maxItems": {"type": "integer"}, "properties": {"type": "integer"}},
+			"$defs": {"maximum": {"type": "integer"}}
+		}
+	}`
+	required := []string{"default"}
+
+	claude, err := json.Marshal(ClaudeFunctionTool("t", "d", props, required, false).OfTool.InputSchema.Properties)
+	require.NoError(t, err)
+	require.JSONEq(t, want, string(claude))
+
+	chat, err := json.Marshal(OpenAIChatCompletionFunctionTool("t", "d", props, required).OfFunction.Function.Parameters["properties"])
+	require.NoError(t, err)
+	require.JSONEq(t, want, string(chat))
+}
+
 func TestClaudeFunctionToolNormalizesNilRequired(t *testing.T) {
 	tp := ClaudeFunctionTool("get_me", "Get current user", map[string]interface{}{
 		"type": map[string]interface{}{"type": "string"},
@@ -131,10 +166,9 @@ func TestClaudeFunctionToolNilPropertiesEncodeEmpty(t *testing.T) {
 	}
 }
 
-// The beta (MCP connector) path converts the same tools and patches their schemas again.
-// It must follow the same rule: nested schemas closed only for strict tools, and the
-// top-level additionalProperties: false, lost in conversion, set again for every tool.
-func TestClaudeBetaParamsCloseNestedSchemasOnlyWhenStrict(t *testing.T) {
+// The adapter sends the tools as built: nested schemas closed only for strict tools, and the
+// top level closed for every tool.
+func TestClaudeAdapterCloseNestedSchemasOnlyWhenStrict(t *testing.T) {
 	t.Parallel()
 
 	freeForm := func() map[string]interface{} {
@@ -142,19 +176,13 @@ func TestClaudeBetaParamsCloseNestedSchemasOnlyWhenStrict(t *testing.T) {
 			"meta": map[string]interface{}{"type": "object"},
 		}
 	}
-	in := anthropic.MessageNewParams{
-		Model:     "claude-sonnet-5",
-		MaxTokens: 1024,
-		Tools: []anthropic.ToolUnionParam{
-			ClaudeFunctionTool("loose", "d", freeForm(), nil, false),
-			ClaudeFunctionTool("tight", "d", freeForm(), nil, true),
-		},
-	}
-	out, err := buildClaudeBetaMCPParams(in, &ClaudeMCPConfig{})
-	require.NoError(t, err)
+	adapter := NewClaudeAdapter(nil, anthropic.MessageNewParams{Model: "claude-sonnet-5", MaxTokens: 1024}, []anthropic.ToolUnionParam{
+		ClaudeFunctionTool("loose", "d", freeForm(), nil, false),
+		ClaudeFunctionTool("tight", "d", freeForm(), nil, true),
+	}, false, nil)
 
 	schemas := map[string]map[string]any{}
-	for _, tool := range out.Tools {
+	for _, tool := range adapter.params.Tools {
 		raw, err := json.Marshal(tool)
 		require.NoError(t, err)
 		var decoded struct {

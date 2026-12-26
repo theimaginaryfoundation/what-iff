@@ -189,7 +189,9 @@ func (d *Datastore) GetRemoteSyncAccount(ctx context.Context, userID uuid.UUID) 
 		Enabled:   row.Enabled,
 		Status:    models.RemoteSyncStatus(row.Status),
 		LastRunAt: row.LastRunAt,
-		FullWalk: row.LastSuccessAt == nil ||
+		// A thread that failed, or that a failed run never got to, may sit behind a page of
+		// unchanged ones, where only a full walk finds it.
+		FullWalk: row.Status != remotesync.StatusOk ||
 			models.RemoteSyncRunStatsFromMap(row.LastRun).ThreadsDeferred > 0,
 	}, nil
 }

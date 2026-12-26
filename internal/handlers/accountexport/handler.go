@@ -21,6 +21,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
 	"github.com/theimaginaryfoundation/what-iff/internal/exportlink"
@@ -50,8 +51,13 @@ const (
 	presignTTL = 72 * time.Hour
 	// exportJobTimeout bounds a single in-process export build.
 	exportJobTimeout = 30 * time.Minute
+	// jobWriteTimeout bounds the last writes of an export whose own context may have ended.
+	jobWriteTimeout = 10 * time.Second
 	// importJobTimeout bounds a single in-process account import.
 	importJobTimeout = 30 * time.Minute
+	// maxConcurrentAccountExports bounds how many account exports one API task builds at once. Each
+	// one reads the whole account and holds an upload part and compressor state in memory.
+	maxConcurrentAccountExports = 2
 	// maxConcurrentAccountImports bounds expensive archive expansion and embedding work per API task.
 	maxConcurrentAccountImports = 2
 	// maxImportBytes caps the uploaded import ZIP.
@@ -78,13 +84,20 @@ type Handler struct {
 	oaiClient     *openai.Client // for regenerating memory embeddings on import; nil disables memory import
 	limiter       *cooldownLimiter
 	importLimiter *cooldownLimiter
-	imports       chan struct{}
+	// exports and imports are the build slots of this API task.
+	exports chan struct{}
+	imports chan struct{}
+	// exporting holds the users with an account export on this API task, waiting or running.
+	exporting activeUsers
+	// jobs tracks the running account exports and imports for Wait; files.wg has the files exports.
+	jobs sync.WaitGroup
 	// importTimeout bounds one account import, including its wait for a slot (importJobTimeout;
 	// tests shorten it).
 	importTimeout time.Duration
-	// lifecycleCtx is cancelled when the server shuts down; background imports derive from it so
-	// a shutdown interrupts them instead of leaving them running. Nil means Background.
-	lifecycleCtx context.Context
+	// backgroundCtx ends as soon as the server begins to shut down; exports and imports derive
+	// from it so that a shutdown interrupts them and they are marked failed, instead of the process
+	// ending with their jobs still "processing". Nil means context.Background.
+	backgroundCtx context.Context
 	// links mints the emailed download links (UseDownloadLinks); nil emails presigned URLs.
 	links *exportlink.Signer
 	// auditor records export activity read by the activity log; ds in production, nil-safe.
@@ -102,17 +115,19 @@ type exportAuditor interface {
 // when false, memory import is skipped (export is unaffected). httpClient is the server's shared
 // provider HTTP client (instrumented, and the deny-network transport under a non-vendor
 // LLM_BACKEND), which supplies the key per request, so the client is built without one; nil keeps
-// the SDK default. lifecycleCtx is the server's shutdown context (nil for none): background
-// imports run under it, not under the request that started them, which ends with the response.
-func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.FileStore, sender email.Sender, openAIConfigured bool, httpClient *http.Client, lifecycleCtx context.Context) *Handler {
+// the SDK default. backgroundCtx is the server's background context, which ends as soon as a
+// shutdown begins (nil for none): exports and imports run under it, not under the request that
+// started them, which ends with the response.
+func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.FileStore, sender email.Sender, openAIConfigured bool, httpClient *http.Client, backgroundCtx context.Context) *Handler {
 	h := &Handler{
-		lifecycleCtx:  lifecycleCtx,
+		backgroundCtx: backgroundCtx,
 		ds:            ds,
 		logger:        logger,
 		fileStore:     fileStore,
 		sender:        sender,
 		limiter:       newCooldownLimiter(exportCooldown),
 		importLimiter: newCooldownLimiter(importCooldown),
+		exports:       make(chan struct{}, maxConcurrentAccountExports),
 		imports:       make(chan struct{}, maxConcurrentAccountImports),
 		importTimeout: importJobTimeout,
 	}
@@ -121,7 +136,7 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.F
 		h.files = newFilesExports(ds)
 	}
 	if openAIConfigured {
-		var opts []option.RequestOption
+		opts := []option.RequestOption{option.WithMiddleware(provider.StopFutileRetries)}
 		if httpClient != nil {
 			opts = append(opts, option.WithHTTPClient(httpClient))
 		}
@@ -192,14 +207,28 @@ func (h *Handler) GetImport(w http.ResponseWriter, r *http.Request) {
 }
 
 // EnqueueExport creates a pending export Job and builds it in a background goroutine. Returns 202
-// with the Job. The user is emailed the download link on completion; the link is never returned here.
+// with the Job; 409 while the user's previous export is waiting or running on this task; 429 within
+// the cooldown. The user is emailed the download link on completion; the link is never returned here.
 func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
 		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
 		return
 	}
-	recent, err := h.ds.HasRecentAccountExport(r.Context(), userID, time.Now().Add(-exportCooldown))
+	// An export can outlast the cooldown, and a second one would take another of this task's few
+	// slots from other users. The slots are per task, so the check is too: a job left behind by a
+	// task that died doesn't refuse the user's next export.
+	if !h.exporting.claim(userID) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "An export is already in progress.", nil)
+		return
+	}
+	started := false
+	defer func() {
+		if !started {
+			h.exporting.release(userID)
+		}
+	}()
+	recent, err := h.ds.HasRecentJobOfType(r.Context(), userID, models.JobTypeAccountExport, time.Now().Add(-exportCooldown))
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to check recent export requests", err)
 		return
@@ -221,6 +250,7 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 		Progress:  string(progress),
 	})
 	if err != nil {
+		h.limiter.forget(userID) // nothing was started
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to start export", err)
 		return
 	}
@@ -228,12 +258,13 @@ func (h *Handler) EnqueueExport(w http.ResponseWriter, r *http.Request) {
 		"job_id": job.ID.String(),
 	})
 
-	// Detached from the request: the build must outlive the HTTP response.
-	go func(userID, jobID uuid.UUID) {
-		ctx, cancel := context.WithTimeout(context.Background(), exportJobTimeout)
-		defer cancel()
-		h.runAccountExport(ctx, userID, jobID)
-	}(userID, job.ID)
+	// Detached from the request (the build outlives the response) but not from the server: a
+	// shutdown cancels it, and it is marked failed.
+	started = true
+	h.jobs.Go(func() {
+		defer h.exporting.release(userID)
+		h.runQueuedExport(h.backgroundContext(), userID, job.ID)
+	})
 
 	h.logger.Info("account export enqueued", zap.String("user_id", userID.String()), zap.String("job_id", job.ID.String()))
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
@@ -292,7 +323,7 @@ func isJobNotFound(err error) bool {
 	return errors.Is(err, datastore.ErrJobNotFound) || ent.IsNotFound(err)
 }
 
-// cooldownLimiter enforces a per-user minimum interval between export requests.
+// cooldownLimiter enforces a per-user minimum interval between export or import requests.
 type cooldownLimiter struct {
 	mu     sync.Mutex
 	last   map[uuid.UUID]time.Time
@@ -327,11 +358,57 @@ func (l *cooldownLimiter) forget(userID uuid.UUID) {
 	delete(l.last, userID)
 }
 
-// backgroundContext is the parent for work that outlives the request: the server's lifecycle
-// context, so shutdown reaches it.
+// activeUsers holds the users with a job of one kind on this API task. The zero value is ready.
+type activeUsers struct {
+	mu     sync.Mutex
+	active map[uuid.UUID]bool
+}
+
+// claim marks userID's job as running on this task; false when one already is.
+func (a *activeUsers) claim(userID uuid.UUID) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.active[userID] {
+		return false
+	}
+	if a.active == nil {
+		a.active = map[uuid.UUID]bool{}
+	}
+	a.active[userID] = true
+	return true
+}
+
+func (a *activeUsers) release(userID uuid.UUID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.active, userID)
+}
+
+// Wait returns once the exports and imports running in the background have ended, or with ctx's
+// error when ctx ends first. At shutdown, call it after cancelling the background context: each job
+// then stops and records that it failed, which takes a moment the process must stay alive for.
+func (h *Handler) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.jobs.Wait()
+		if h.files != nil {
+			h.files.wg.Wait()
+		}
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// backgroundContext is the parent for work that outlives the request: the server's background
+// context, which ends as soon as a shutdown begins.
 func (h *Handler) backgroundContext() context.Context {
-	if h.lifecycleCtx != nil {
-		return h.lifecycleCtx
+	if h.backgroundCtx != nil {
+		return h.backgroundCtx
 	}
 	return context.Background()
 }

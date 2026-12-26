@@ -190,6 +190,14 @@ export class BackgroundNoticesComponent {
       group.length > 1 && label && shorts.length === group.length
         ? `${label} didn't run on this chat: ${listed(shorts)}.`
         : (STEP_COPY[n.step] ?? "Some background work on this chat didn't finish.");
+    if (n.code === 'memories_not_saved') {
+      return {
+        what: "Some memories from this chat weren't saved.",
+        why: `Storing them failed, and they won't be tried again. This goes away once new memories from this chat are saved.${times}`,
+        action: null,
+        actionLabel: '',
+      };
+    }
     if (n.code === 'model_not_set') {
       if (!this.keys.accountsSupplyKeys()) {
         return { what, why: `This server hasn't chosen a model for it.${times}`, action: null, actionLabel: '' };

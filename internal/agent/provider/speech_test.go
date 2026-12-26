@@ -329,6 +329,22 @@ func TestGemini_TranscribeRefusesUploadURLOnAnotherHost(t *testing.T) {
 	require.Zero(t, elsewhere.Load(), "nothing is sent to the other host")
 }
 
+func TestGemini_TranscribeUploadAnswerWithoutAFile(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Goog-Upload-Command") == "start" {
+			w.Header().Set("X-Goog-Upload-URL", srv.URL+"/upload/v1beta/files?upload_id=u1")
+			return
+		}
+		_, _ = w.Write([]byte(`{"file":{"name":"files/abc"}}`))
+	}))
+	defer srv.Close()
+	c := newSpeechClient(t, models.SpeechAdapterGemini, SpeechEndpoint{Provider: models.ModelProviderGoogle, BaseURL: srv.URL + "/v1beta/openai/", Key: "g-key", HTTP: srv.Client()})
+
+	_, _, err := c.Transcribe(context.Background(), TranscriptionRequest{Model: "gemini-3.5-transcribe", Audio: []byte("clip"), Format: models.AudioFormatWAV})
+	require.ErrorContains(t, err, "no file name or URI in the upload answer")
+}
+
 func TestGeminiSpeechCredentialPaths(t *testing.T) {
 	require.Equal(t, []string{
 		"https://generativelanguage.googleapis.com/v1beta/interactions",

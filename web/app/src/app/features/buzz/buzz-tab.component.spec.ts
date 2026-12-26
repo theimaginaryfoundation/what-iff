@@ -126,15 +126,11 @@ describe('BuzzTabComponent', () => {
         {
           provide: PersonalityService,
           useValue: {
-            listPersonalities: () =>
-              of({
-                results: [
-                  { id: 'p1', name: 'Vix' },
-                  { id: 'p2', name: 'Echo' },
-                ],
-                total_count: 2,
-                page: 1,
-              }),
+            listAllPersonalities: () =>
+              of([
+                { id: 'p1', name: 'Vix' },
+                { id: 'p2', name: 'Echo' },
+              ]),
           },
         },
       ],

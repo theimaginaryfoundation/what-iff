@@ -28,6 +28,8 @@ export class DataTableComponent {
   /** Shown instead of the rows when set (loading, empty, or an error). */
   readonly message = input<string | null>(null);
   readonly messageTone = input<'muted' | 'error'>('muted');
+  /** Keeps the header row above {@link message}: for tables whose filters sit in the header. */
+  readonly keepHeader = input(false);
   readonly bodyLabel = input<string | null>(null);
   /** `listbox` when rows are options (Thread Manager); otherwise the table's own semantics. */
   readonly bodyRole = input<string | null>(null);

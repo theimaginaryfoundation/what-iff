@@ -40,7 +40,7 @@ var (
 //	"last 7 days" / "last 3 hours" / "last 2 weeks" / "last 6 months"
 //	"before 2025-01-01"
 //	"after 2025-06-01" (also "since ...")
-//	"between 2025-01-01 and 2025-03-01"
+//	"between 2025-01-01 and 2025-03-01" (the last day included)
 //	a bare date ("2025-06-01") — treated as after that date
 //
 // An empty scope returns a zero window (no filtering) and no error. `now` is injected
@@ -69,11 +69,13 @@ func parseTimeScope(scope string, now time.Time) (timeWindow, error) {
 		if err != nil {
 			return timeWindow{}, err
 		}
-		// Normalize order so callers never see Min > Max.
-		if start.After(end) {
-			start, end = end, start
+		// Normalize order so callers never see Min > Max. The ends are compared, because a plain
+		// date is not before a time on that same day.
+		last := endOfRange(end, m[2])
+		if start.After(last) {
+			start, last = end, endOfRange(start, m[1])
 		}
-		return timeWindow{Min: &start, Max: &end}, nil
+		return timeWindow{Min: &start, Max: &last}, nil
 	}
 
 	if m := reBefore.FindStringSubmatch(s); m != nil {
@@ -102,6 +104,15 @@ func parseTimeScope(scope string, now time.Time) (timeWindow, error) {
 	}
 
 	return timeWindow{}, fmt.Errorf("unrecognized time_scope: %q", scope)
+}
+
+// endOfRange is the moment a range ends when its last date, written as raw, parsed to t. A plain date
+// includes that day, up to the last microsecond, which is as fine as the database's timestamps are.
+func endOfRange(t time.Time, raw string) time.Time {
+	if strings.Contains(raw, ":") {
+		return t
+	}
+	return t.AddDate(0, 0, 1).Add(-time.Microsecond)
 }
 
 func relativeDuration(n int, unit string) time.Duration {

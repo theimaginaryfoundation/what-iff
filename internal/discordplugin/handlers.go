@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -60,6 +61,15 @@ type Handler struct {
 	// bot's avatar. Nil disables avatar sync (the name is still synced).
 	Files  storage.FileStore
 	Logger *zap.Logger
+	// Changed is told when a bot was added, changed or removed, so the gateway reconciles now
+	// instead of at its next interval. Nil does nothing.
+	Changed func()
+}
+
+func (h *Handler) changed() {
+	if h.Changed != nil {
+		h.Changed()
+	}
 }
 
 // Register mounts the routes on r (already prefixed with /discord).
@@ -146,6 +156,7 @@ func (h *Handler) createBot(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err, "Failed to save the Discord bot")
 		return
 	}
+	h.changed()
 	h.Logger.Info("discord bot added", zap.String("bot_id", bot.ID.String()), zap.String("user_id", userID.String()))
 	handlerutils.RespondWithJSON(w, h.Logger, http.StatusCreated, botResponse(*bot))
 }
@@ -203,7 +214,7 @@ func (h *Handler) updateBot(w http.ResponseWriter, r *http.Request) {
 		clear := ""
 		patch.BotUsername, patch.MessageContent = &id.Username, &id.MessageContent
 		patch.LastError = &clear
-		if h.botStatus(r.Context(), userID, botID) != models.DiscordBotDisabled {
+		if creds.Status != models.DiscordBotDisabled {
 			// A working token clears invalid_token; a bot the owner paused stays paused until
 			// they resume it (enabled: true below).
 			active := models.DiscordBotActive
@@ -225,6 +236,7 @@ func (h *Handler) updateBot(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err, "Failed to update the Discord bot")
 		return
 	}
+	h.changed()
 	handlerutils.RespondWithJSON(w, h.Logger, http.StatusOK, botResponse(*bot))
 }
 
@@ -246,6 +258,7 @@ func (h *Handler) deleteBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.forgetToken(token)
+	h.changed()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -477,6 +490,10 @@ type createBindingRequest struct {
 	AnswerAgents bool `json:"answer_agents"`
 	// AnswerName lets naming the bot start a turn, like a tag (needs Message Content).
 	AnswerName bool `json:"answer_name"`
+	// Listen lets the bot join conversations without being addressed (needs Message Content);
+	// ListenDailyChecks caps its decisions a day (the default when absent).
+	Listen            bool `json:"listen"`
+	ListenDailyChecks *int `json:"listen_daily_checks"`
 	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
 	// Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
@@ -495,6 +512,10 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BotID == uuid.Nil || strings.TrimSpace(req.GuildID) == "" || strings.TrimSpace(req.ChannelID) == "" {
 		h.bad(w, "bot_id, guild_id and channel_id are required")
+		return
+	}
+	if !validListenDailyChecks(req.ListenDailyChecks) {
+		h.bad(w, fmt.Sprintf("listen_daily_checks must be between 1 and %d", models.MaxDiscordListenDailyChecks))
 		return
 	}
 	creds, err := h.Store.GetDiscordBotCredentials(r.Context(), userID, req.BotID)
@@ -533,17 +554,23 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 	if req.InboundEnabled != nil {
 		inbound = *req.InboundEnabled
 	}
+	dailyChecks := 0 // the store's default
+	if req.ListenDailyChecks != nil {
+		dailyChecks = *req.ListenDailyChecks
+	}
 	binding, err := h.Store.CreateDiscordBinding(r.Context(), userID, req.BotID, models.DiscordBindingCreate{
-		ChatID:         chatID,
-		GuildID:        strings.TrimSpace(req.GuildID),
-		ChannelID:      strings.TrimSpace(req.ChannelID),
-		GuildName:      strings.TrimSpace(req.GuildName),
-		ChannelName:    strings.TrimPrefix(strings.TrimSpace(req.ChannelName), "#"),
-		InboundEnabled: inbound,
-		AllowUserIDs:   cleanIDs(req.AllowUserIDs),
-		DenyUserIDs:    cleanIDs(req.DenyUserIDs),
-		AnswerAgents:   req.AnswerAgents,
-		AnswerName:     req.AnswerName,
+		ChatID:            chatID,
+		GuildID:           strings.TrimSpace(req.GuildID),
+		ChannelID:         strings.TrimSpace(req.ChannelID),
+		GuildName:         strings.TrimSpace(req.GuildName),
+		ChannelName:       strings.TrimPrefix(strings.TrimSpace(req.ChannelName), "#"),
+		InboundEnabled:    inbound,
+		AllowUserIDs:      cleanIDs(req.AllowUserIDs),
+		DenyUserIDs:       cleanIDs(req.DenyUserIDs),
+		AnswerAgents:      req.AnswerAgents,
+		AnswerName:        req.AnswerName,
+		Listen:            req.Listen,
+		ListenDailyChecks: dailyChecks,
 
 		AllowUnrestricted: allowUnrestricted,
 		PostWithoutAsking: req.PostWithoutAsking,
@@ -568,6 +595,11 @@ func (h *Handler) markOne(ctx context.Context, userID uuid.UUID, b *models.Disco
 	b.ChatSandboxed = bs[0].ChatSandboxed
 }
 
+// validListenDailyChecks accepts an absent cap, or one within 1 and MaxDiscordListenDailyChecks.
+func validListenDailyChecks(n *int) bool {
+	return n == nil || (*n >= 1 && *n <= models.MaxDiscordListenDailyChecks)
+}
+
 func relayThreadName(channel string) string {
 	channel = strings.TrimPrefix(strings.TrimSpace(channel), "#")
 	if channel == "" {
@@ -577,14 +609,16 @@ func relayThreadName(channel string) string {
 }
 
 type updateBindingRequest struct {
-	ChatID         *uuid.UUID `json:"chat_id"`
-	InboundEnabled *bool      `json:"inbound_enabled"`
-	AllowUserIDs   *[]string  `json:"allow_user_ids"`
-	DenyUserIDs    *[]string  `json:"deny_user_ids"`
-	ChannelName    *string    `json:"channel_name"`
-	GuildName      *string    `json:"guild_name"`
-	AnswerAgents   *bool      `json:"answer_agents"`
-	AnswerName     *bool      `json:"answer_name"`
+	ChatID            *uuid.UUID `json:"chat_id"`
+	InboundEnabled    *bool      `json:"inbound_enabled"`
+	AllowUserIDs      *[]string  `json:"allow_user_ids"`
+	DenyUserIDs       *[]string  `json:"deny_user_ids"`
+	ChannelName       *string    `json:"channel_name"`
+	GuildName         *string    `json:"guild_name"`
+	AnswerAgents      *bool      `json:"answer_agents"`
+	AnswerName        *bool      `json:"answer_name"`
+	Listen            *bool      `json:"listen"`
+	ListenDailyChecks *int       `json:"listen_daily_checks"`
 	// AllowUnrestricted acknowledges (true) or withdraws (false) the owner's
 	// acknowledgement that the thread is not sandboxed. Repointing to
 	// such a thread requires it; sending it alone acknowledges the current thread.
@@ -609,9 +643,14 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
+	if !validListenDailyChecks(req.ListenDailyChecks) {
+		h.bad(w, fmt.Sprintf("listen_daily_checks must be between 1 and %d", models.MaxDiscordListenDailyChecks))
+		return
+	}
 	p := models.DiscordBindingPatch{
 		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled,
 		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents, PostWithoutAsking: req.PostWithoutAsking, AnswerName: req.AnswerName,
+		Listen: req.Listen, ListenDailyChecks: req.ListenDailyChecks,
 	}
 	if req.AllowUserIDs != nil {
 		ids := cleanIDs(*req.AllowUserIDs)
@@ -833,6 +872,9 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That thread holds a bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
+	case errors.Is(err, datastore.ErrDiscordBindingPaused):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That channel is paused or needs attention, so nothing is posted there. Turn it back on first.", nil)
 	case errors.Is(err, datastore.ErrDiscordBindingNeedsGuild):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet,
 			"A channel connection needs its server.", nil)
@@ -881,18 +923,4 @@ func cleanIDs(ids []string) []string {
 		out = append(out, id)
 	}
 	return out
-}
-
-// botStatus is the stored status of one of the user's bots, or "" when it cannot be read.
-func (h *Handler) botStatus(ctx context.Context, userID, botID uuid.UUID) models.DiscordBotStatus {
-	bots, err := h.Store.ListDiscordBots(ctx, userID)
-	if err != nil {
-		return ""
-	}
-	for _, b := range bots {
-		if b.ID == botID {
-			return b.Status
-		}
-	}
-	return ""
 }

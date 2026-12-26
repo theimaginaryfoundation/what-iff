@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -66,4 +67,19 @@ func TestModelKind(t *testing.T) {
 	require.Equal(t, ModelKindChat, m.EffectiveKind())
 	require.Equal(t, ModelKindChat, (&Model{}).EffectiveKind())
 	require.Equal(t, ModelKindSpeech, (&Model{Kind: ModelKindSpeech}).EffectiveKind())
+}
+
+// The limits on a voice are stated in characters, so a name in any script gets the same room.
+func TestNormalizeSpeechVoices_LimitsCountCharacters(t *testing.T) {
+	for _, char := range []string{"a", "д", "猫"} {
+		name := strings.Repeat(char, maxSpeechVoiceName)
+		got, err := NormalizeSpeechVoices([]SpeechVoice{{ID: "v1", Name: name}})
+		require.NoError(t, err, char)
+		require.Equal(t, []SpeechVoice{{ID: "v1", Name: name}}, got)
+
+		_, err = NormalizeSpeechVoices([]SpeechVoice{{ID: "v1", Name: name + char}})
+		require.ErrorIs(t, err, ErrInvalidSpeechVoices, char)
+		_, err = NormalizeSpeechVoices([]SpeechVoice{{ID: strings.Repeat(char, maxSpeechVoiceIDLen+1), Name: "v"}})
+		require.ErrorIs(t, err, ErrInvalidSpeechVoices, char)
+	}
 }

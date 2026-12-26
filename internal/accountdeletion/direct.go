@@ -70,6 +70,8 @@ func (s *Service) ScheduleWithoutCode(ctx context.Context, userID uuid.UUID) (ti
 	}
 	s.logger.Info("account deletion scheduled without a code",
 		zap.String("user_id", userID.String()), zap.Time("scheduled_for", scheduledFor))
+	ctx, cancel := afterCommit(ctx)
+	defer cancel()
 	s.runScheduleHooks(ctx, Event{UserID: userID, Email: u.Email, RequestedAt: now, ScheduledFor: scheduledFor, Refs: rec.Refs})
 	return scheduledFor, nil
 }

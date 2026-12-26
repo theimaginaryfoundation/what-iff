@@ -375,6 +375,17 @@ func (s *Syncer) run(ctx context.Context, userID, lease uuid.UUID, fullWalk bool
 		if ctx.Err() != nil {
 			return models.RemoteSyncRunResult{}
 		}
+		// Renewed before each thread, whether or not the last one worked: threads that time out one
+		// after another would otherwise outlast the lease.
+		held, err := s.store.ExtendRemoteSyncLease(ctx, userID, lease, time.Now().Add(s.cfg.Lease))
+		if err != nil {
+			s.logger.Warn("remote sync: extend lease", zap.String("user_id", userID.String()), zap.Error(err))
+		} else if !held {
+			// This run stalled past its lease and another took over: stop, and leave the
+			// account to that run (it records the outcome).
+			s.logger.Warn("remote sync: lease taken over, stopping", zap.String("user_id", userID.String()))
+			return models.RemoteSyncRunResult{}
+		}
 		stats.ThreadsChecked++
 		link, linked := links[chat.ID]
 		res, err := s.syncThread(ctx, userID, remote, chat, link, linked)
@@ -391,15 +402,6 @@ func (s *Syncer) run(ctx context.Context, userID, lease uuid.UUID, fullWalk bool
 			continue
 		}
 		countOutcome(&stats, res)
-		held, err := s.store.ExtendRemoteSyncLease(ctx, userID, lease, time.Now().Add(s.cfg.Lease))
-		if err != nil {
-			s.logger.Warn("remote sync: extend lease", zap.String("user_id", userID.String()), zap.Error(err))
-		} else if !held {
-			// This run stalled past its lease and another took over: stop, and leave the
-			// account to that run (it records the outcome).
-			s.logger.Warn("remote sync: lease taken over, stopping", zap.String("user_id", userID.String()))
-			return models.RemoteSyncRunResult{}
-		}
 	}
 
 	if _, err := s.store.RematchRemoteSyncPersonas(ctx, userID); err != nil {
