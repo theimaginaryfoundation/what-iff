@@ -74,6 +74,8 @@ Bot events: `message.channels`, `message.groups`, `channel_rename`, `group_renam
   So binding a channel needs no reconnect; the fingerprint is the tokens alone.
 - An `invalid_auth`, `account_inactive`, `token_revoked`, `app_uninstalled` or `tokens_revoked` marks the app `invalid_token` with the reason, which only new tokens or a refresh clear: a Socket Mode connection that still works (app-level tokens outlive an uninstall) does not; a channel the app was removed from (`channel_left`, `group_left`) marks its bindings broken.
 - Retried deliveries (Slack's `retry_attempt`) and a leader handover are harmless: inbound messages are deduplicated on the channel's message `ts` (§3).
+- A server that stops ends its work in order, and the next leader posts the replies and gives the notices it could not ([ADR 0x025](0x025-discord-relay.md) §2).
+  A mention that arrives before the connection has closed is already acknowledged, so Slack will not send it again: whoever wrote it gets the notice too. One that arrives after is not acknowledged, and Slack's own retry brings it to the next leader.
 
 ### 3. Data
 
@@ -88,7 +90,7 @@ As for Discord and Buzz, persona and thread are plain UUID columns, and the stor
 
 ### 4. Inbound
 
-- A message in a bound channel starts a turn when it **mentions the persona's bot** (`<@U…>`), or when it is **in a thread the persona has replied in, from someone the persona answered in that thread** (`SlackThreadContinues`: a sent reply in the thread, and an inbound message there from the same author).
+- A message in a bound channel starts a turn when it **mentions the persona's bot** (`<@U…>`), or when it is **in a thread the persona has replied in, from someone the persona answered in that thread** (`SlackThreadContinues`: a reply in the thread, of which at least the first part is posted, and an inbound message there from the same author).
   A batched turn replies in one thread only, so someone whose top-level mention was batched into it has not started a conversation in their own thread.
   Anyone else in the thread mentions the persona.
   Slack has no reply to a single message inside a thread, so "someone it answered there" stands in for Buzz's direct-reply rule.
@@ -103,7 +105,7 @@ As for Discord and Buzz, persona and thread are plain UUID columns, and the stor
 - The turn runs through the plugin turn starter, metered against the persona's owner with source `slack`, one turn at a time per relay thread; mentions that arrive meanwhile are batched per place and answered in one turn (`relaykit.TurnQueue`, ADR 0x031).
   A place is the binding plus the thread (`thread_ts`); the channel's top-level messages share one place, as in Buzz.
 - Relay turns run without the owner's time zone.
-  A failed turn posts a neutral notice that reveals nothing about the owner's account; a queue past its cap posts the throttled busy notice; neither is ever posted to a bot.
+  A failed turn posts a neutral notice that reveals nothing about the owner's account; a queue past its cap posts the throttled busy notice; a turn or a waiting mention cut off by a restart gets a notice asking to ask again (§2); none is ever posted to a bot.
 
 ### 5. Output
 
@@ -125,7 +127,7 @@ As for Discord and Buzz, persona and thread are plain UUID columns, and the stor
 - Files the reply produced (never `context_only` ones) are uploaded with the three-step flow into the same thread, at most 4 files and 50 MB per reply; anything left out is named in a note.
 - Posting respects Slack's 429 answers (`Retry-After`), retries other transient errors, and posts a reply to a binding at most once: creating the outbound link is the claim.
   `chat.postMessage` has no way to refuse a repeat, so each part carries an opaque key as message metadata, and after a failure that leaves open whether Slack took the message, the relay looks for that key in the channel or thread before posting again. If that check fails too, it posts: a possible repeat is better than a lost reply.
-  A later hook may claim a failed post again only when Slack certainly has nothing (ADR 0x025 §4).
+  A later hook, or a new leader, may claim a failed post again only when Slack certainly has nothing (ADR 0x025 §4).
   Narration the app folds into collapsed progress notes (`preamble_commentary`: OpenAI models only) is left out, since the answer restates it and the channel would show the same reply twice (`relaykit.ReplyText`).
   `not_in_channel`, `channel_not_found`, `is_archived` and `restricted_action` mark the binding broken with the reason; `invalid_auth` and its kin mark the app `invalid_token`.
 

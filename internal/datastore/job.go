@@ -69,7 +69,26 @@ func (d *Datastore) CreateJob(ctx context.Context, userID uuid.UUID, jobModel mo
 		}
 	}()
 
-	// Create job
+	entJob, err := d.insertJobTx(ctx, tx, userID, jobModel)
+	if err != nil {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, err
+	}
+
+	// Commit transaction
+	if err := tx.Commit(); err != nil {
+		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
+		return nil, err
+	}
+
+	d.metrics.Add(ctx, telemetry.JobsEnqueued, 1, telemetry.AttrJobType.String(entJob.JobType))
+	return toJobModel(entJob), nil
+}
+
+// insertJobTx inserts a job for userID and returns it with its owner loaded.
+func (d *Datastore) insertJobTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, jobModel models.Job) (*ent.Job, error) {
 	jobCreate := tx.Job.Create().
 		SetJobType(jobModel.JobType).
 		SetReference(jobModel.Reference).
@@ -100,9 +119,6 @@ func (d *Datastore) CreateJob(ctx context.Context, userID uuid.UUID, jobModel mo
 	entJob, err := jobCreate.Save(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("create.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
@@ -111,23 +127,11 @@ func (d *Datastore) CreateJob(ctx context.Context, userID uuid.UUID, jobModel mo
 		Where(job.ID(entJob.ID)).
 		WithOwner().
 		Only(ctx)
-
 	if err != nil {
 		d.logger.Error(i18n.T("job.owner_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	d.metrics.Add(ctx, telemetry.JobsEnqueued, 1, telemetry.AttrJobType.String(entJob.JobType))
-	return toJobModel(entJob), nil
+	return entJob, nil
 }
 
 // recordJobStatusChange records how old a job was when it moved to a new status
@@ -487,15 +491,15 @@ func (d *Datastore) UpdateJobStatus(ctx context.Context, userID, id uuid.UUID, s
 }
 
 // FailInterruptedJobs marks non-terminal (pending/processing) jobs of the given types, not updated
-// since olderThan, as failed. It is meant to run once at startup: these jobs run in detached
-// in-process workers, so one left non-terminal after a restart is orphaned — its worker died with the
-// previous process — and would otherwise stay "processing" forever (and be re-polled by a client that
-// resumes progress).
+// since olderThan, as failed. The server runs it at startup and every minute after: these jobs run in
+// detached in-process workers, so one left non-terminal after a restart is orphaned — its worker died
+// with the previous process — and would otherwise stay "processing" forever (and be re-polled by a
+// client that resumes progress).
 //
 // The olderThan (staleness) bound keeps this safe when more than one API instance runs: an import
 // that is genuinely in flight on another instance refreshes updated_at as it writes progress, so it
 // stays newer than olderThan and is never clobbered. Callers should pass a threshold comfortably past
-// the longest job timeout. Returns the number of jobs reconciled.
+// the longest a live job goes without a write. Returns the number of jobs reconciled.
 func (d *Datastore) FailInterruptedJobs(ctx context.Context, jobTypes []string, olderThan time.Time, message string) (int, error) {
 	if d == nil || d.dbClient == nil || len(jobTypes) == 0 {
 		return 0, nil
@@ -602,7 +606,8 @@ func (d *Datastore) FinalizeCancelledChatJobWithPartial(
 	generationMoodID *uuid.UUID,
 ) (*models.Job, *uuid.UUID, error) {
 	return d.finalizeChatJobWithPartial(
-		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID, job.StatusCancelled, "", "",
+		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID,
+		partialEnding{status: job.StatusCancelled},
 	)
 }
 
@@ -616,18 +621,33 @@ func (d *Datastore) FinalizeFailedChatJobWithPartial(
 	generationMoodID *uuid.UUID,
 ) (*models.Job, *uuid.UUID, error) {
 	return d.finalizeChatJobWithPartial(
-		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID, job.StatusFailed, failureMessage, failureCode,
+		ctx, userID, jobID, chatID, generationModel, generationPersonality, generationMoodID,
+		partialEnding{status: job.StatusFailed, message: failureMessage, code: failureCode},
 	)
 }
+
+// partialEnding is how a turn job that keeps its partial reply ends: cancelled, or failed with a
+// message and, when the failure has one, a stable code.
+type partialEnding struct {
+	status        job.Status
+	message, code string
+	// openDraftOnly is for a caller that is not the turn's worker, or cannot know what became of
+	// the turn meanwhile: the job is only ended when its row still holds an Advanced draft and no
+	// reply (errNoOpenDraft otherwise), and a cancelled or failed status already there is kept.
+	openDraftOnly bool
+}
+
+// errNoOpenDraft reports that a job has no Advanced draft left to turn into a partial reply.
+var errNoOpenDraft = errors.New("job has no unanswered Advanced draft")
 
 func (d *Datastore) finalizeChatJobWithPartial(
 	ctx context.Context,
 	userID, jobID, chatID uuid.UUID,
 	generationModel, generationPersonality string,
 	generationMoodID *uuid.UUID,
-	terminalStatus job.Status,
-	failureMessage, failureCode string,
+	end partialEnding,
 ) (*models.Job, *uuid.UUID, error) {
+	terminalStatus := end.status
 	if terminalStatus != job.StatusCancelled && terminalStatus != job.StatusFailed {
 		return nil, nil, fmt.Errorf("unsupported partial-response terminal status %q", terminalStatus)
 	}
@@ -660,10 +680,25 @@ func (d *Datastore) finalizeChatJobWithPartial(
 		d.rollbackTx(tx)
 		return nil, nil, err
 	}
+	// Read again under the job's own lock: the worker may have settled its reply, or a Stop ended
+	// the job, before the locks were held. Nothing changes the row from here to the commit.
+	entJob, err = d.loadOwnedJobTx(ctx, tx, userID, jobID, lockRowForUpdate)
+	if err != nil {
+		d.rollbackTx(tx)
+		return nil, nil, err
+	}
+	if end.openDraftOnly {
+		if entJob.DraftAgentRun == nil || entJob.ResultID != nil || entJob.Status == job.StatusComplete {
+			d.rollbackTx(tx)
+			return nil, nil, errNoOpenDraft
+		}
+		if entJob.Status == job.StatusCancelled || entJob.Status == job.StatusFailed {
+			terminalStatus = entJob.Status
+		}
+	}
 
-	// Phase 1: idempotency fast-path for already-terminal jobs. An Advanced run's draft that no
-	// message took yet (Stop handled by another instance, MarkChatJobCancelled) still becomes the
-	// partial here.
+	// Phase 1: idempotency fast-path for already-terminal jobs. A draft that no message took yet
+	// (Stop handled by another instance, MarkChatJobCancelled) still becomes the partial here.
 	if entJob.Status == terminalStatus {
 		resultID, iErr := d.finalizeTerminalPartialIdempotentTx(ctx, tx, entJob, chatID, generationModel, generationPersonality, generationMoodID)
 		if iErr == nil {
@@ -685,19 +720,9 @@ func (d *Datastore) finalizeChatJobWithPartial(
 		return toJobModel(updatedJob), resultID, nil
 	}
 
-	// Phase 2: consume current draft deltas into a partial assistant message (if any).
-	partialText := strings.Join(entJob.DraftDeltas, "")
-	partialReasoning := strings.Join(entJob.DraftReasoning, "")
-	var resultID *uuid.UUID
-	if entJob.DraftAgentRun != nil {
-		// An Advanced run (ADR 0x026) keeps everything it wrote in its structured draft.
-		resultID, err = d.consumeDraftAgentRunToMessageTx(ctx, tx, chatID, jobID, entJob.DraftAgentRun, terminalStatus,
-			generationModel, generationPersonality, generationMoodID, entJob.JobRun)
-	} else {
-		resultID, err = d.consumeDraftDeltasToMessageTx(
-			ctx, tx, chatID, partialText, partialReasoning, generationModel, generationPersonality, generationMoodID,
-		)
-	}
+	// Phase 2: turn the job's current draft into a partial assistant message (if any).
+	resultID, err := d.consumeJobDraftToMessageTx(ctx, tx, entJob, chatID, terminalStatus,
+		generationModel, generationPersonality, generationMoodID)
 	if err == nil {
 		err = settlePartialReplyTx(ctx, tx, userID, chatID, entJob, resultID)
 	}
@@ -707,7 +732,7 @@ func (d *Datastore) finalizeChatJobWithPartial(
 	}
 
 	// Phase 3: mark job terminal + clear deltas.
-	if err := d.updateJobToTerminalTx(ctx, tx, userID, jobID, resultID, terminalStatus, failureMessage, failureCode); err != nil {
+	if err := d.updateJobToTerminalTx(ctx, tx, userID, jobID, resultID, terminalStatus, end.message, end.code); err != nil {
 		d.rollbackTx(tx)
 		return nil, nil, err
 	}
@@ -776,10 +801,14 @@ func (d *Datastore) ensureOwnedChatExistsTx(ctx context.Context, tx *ent.Tx, use
 	return nil
 }
 
-func (d *Datastore) loadOwnedJobTx(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID) (*ent.Job, error) {
-	entJob, err := tx.Job.Query().
-		Where(job.ID(jobID), job.HasOwnerWith(user.ID(userID))).
-		Only(ctx)
+// loadOwnedJobTx reads a job of userID, or returns ErrJobNotFound. Pass lockRowForUpdate to hold the
+// row until tx ends.
+func (d *Datastore) loadOwnedJobTx(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID, modifiers ...func(*sql.Selector)) (*ent.Job, error) {
+	q := tx.Job.Query().Where(job.ID(jobID), job.HasOwnerWith(user.ID(userID)))
+	if len(modifiers) > 0 {
+		q.Modify(modifiers...)
+	}
+	entJob, err := q.Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
 			return nil, ErrJobNotFound
@@ -791,9 +820,9 @@ func (d *Datastore) loadOwnedJobTx(ctx context.Context, tx *ent.Tx, userID, jobI
 
 func (d *Datastore) finalizeTerminalPartialIdempotentTx(ctx context.Context, tx *ent.Tx, entJob *ent.Job, chatID uuid.UUID, generationModel, generationPersonality string, generationMoodID *uuid.UUID) (*uuid.UUID, error) {
 	resultID := entJob.ResultID
-	if resultID == nil && entJob.DraftAgentRun != nil {
-		id, err := d.consumeDraftAgentRunToMessageTx(ctx, tx, chatID, entJob.ID, entJob.DraftAgentRun, entJob.Status,
-			generationModel, generationPersonality, generationMoodID, entJob.JobRun)
+	if resultID == nil {
+		id, err := d.consumeJobDraftToMessageTx(ctx, tx, entJob, chatID, entJob.Status,
+			generationModel, generationPersonality, generationMoodID)
 		if err != nil {
 			return nil, err
 		}
@@ -816,6 +845,27 @@ func (d *Datastore) finalizeTerminalPartialIdempotentTx(ctx context.Context, tx 
 	}
 	id := *resultID
 	return &id, nil
+}
+
+// consumeJobDraftToMessageTx turns the draft on a job into a partial assistant message and returns
+// its id, or nil when the draft holds nothing to keep. An Advanced run (ADR 0x026) keeps everything
+// it wrote in its structured draft; any other turn has the text and reasoning it streamed.
+func (d *Datastore) consumeJobDraftToMessageTx(
+	ctx context.Context,
+	tx *ent.Tx,
+	entJob *ent.Job,
+	chatID uuid.UUID,
+	terminalStatus job.Status,
+	generationModel, generationPersonality string,
+	generationMoodID *uuid.UUID,
+) (*uuid.UUID, error) {
+	if entJob.DraftAgentRun != nil {
+		return d.consumeDraftAgentRunToMessageTx(ctx, tx, chatID, entJob.ID, entJob.DraftAgentRun, terminalStatus,
+			generationModel, generationPersonality, generationMoodID, entJob.JobRun)
+	}
+	return d.consumeDraftDeltasToMessageTx(ctx, tx, chatID,
+		strings.Join(entJob.DraftDeltas, ""), strings.Join(entJob.DraftReasoning, ""),
+		generationModel, generationPersonality, generationMoodID)
 }
 
 func (d *Datastore) consumeDraftDeltasToMessageTx(
@@ -1045,10 +1095,29 @@ func (d *Datastore) DeleteJob(ctx context.Context, userID, id uuid.UUID) error {
 	return nil
 }
 
-// FindActivePersonalityMediaJob returns the newest non-terminal personality
-// background job for the user, if any.
+// PersonalityMediaJobStaleAfter is how long an unfinished personality background job may go without
+// a write before its worker is taken as dead. Its worker sends the same heartbeat as a chat turn's
+// (TouchJob), so the bound is the same: four missed heartbeats.
+const PersonalityMediaJobStaleAfter = TurnJobStaleAfter
+
+// livePersonalityJob matches a personality background job whose worker is still running: not
+// finished, and written within PersonalityMediaJobStaleAfter. A server that stops takes its workers
+// with it, so without the time bound a job it left behind would count as running forever.
+func livePersonalityJob() predicate.Job {
+	return job.And(
+		job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+		job.UpdatedAtGTE(time.Now().Add(-PersonalityMediaJobStaleAfter)),
+	)
+}
+
+// FindActivePersonalityMediaJob returns the user's newest running personality
+// background job, if any.
 func (d *Datastore) FindActivePersonalityMediaJob(ctx context.Context, userID uuid.UUID) (*models.Job, error) {
-	j, err := d.dbClient.Job.Query().
+	return activePersonalityMediaJob(ctx, d.dbClient.Job, userID)
+}
+
+func activePersonalityMediaJob(ctx context.Context, jobs *ent.JobClient, userID uuid.UUID) (*models.Job, error) {
+	j, err := jobs.Query().
 		Where(
 			job.HasOwnerWith(user.ID(userID)),
 			job.JobTypeIn(
@@ -1056,7 +1125,7 @@ func (d *Datastore) FindActivePersonalityMediaJob(ctx context.Context, userID uu
 				"personality_portrait",
 				"personality_generation",
 			),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			livePersonalityJob(),
 		).
 		Order(job.ByCreatedAt(sql.OrderDesc())).
 		WithOwner().
@@ -1092,6 +1161,23 @@ func (d *Datastore) FindLatestActiveChatMessageJob(ctx context.Context, userID, 
 		return nil, err
 	}
 	return toJobModel(j), nil
+}
+
+// LatestTurnJob returns the newest chat_message job of a saved user message whatever its status, or
+// nil when it never had one. It checks no owner: it is for a relay's own turns.
+func (d *Datastore) LatestTurnJob(ctx context.Context, userMessageID uuid.UUID) (*models.Job, error) {
+	row, err := d.dbClient.Job.Query().
+		Where(job.JobType("chat_message"), job.Reference(userMessageID.String())).
+		Order(ent.Desc(job.FieldCreatedAt)).
+		WithOwner().
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the newest turn job: %w", err)
+	}
+	return toJobModel(row), nil
 }
 
 // FindActiveTurnJobForChat returns the turn job (chat_message or agent_job_run, see turnJobTypes)
@@ -1327,35 +1413,42 @@ func (d *Datastore) ChatIDForChatJob(ctx context.Context, userID, jobID uuid.UUI
 	return chatID, err
 }
 
-// MarkChatJobCancelled moves a non-terminal chat_message job straight to cancelled and clears its
-// drafts, for a job with no worker in this process to cancel it: either its worker died (a
-// restart left it orphaned) or it runs on another API instance, whose worker sees the status via
-// JobStatus and stops. Streamed draft text is dropped rather than saved as a partial reply — the
-// live worker (when there is one) saves its own partial as it winds down. Reports whether the job
-// was changed; an already-terminal job is left alone.
+// MarkChatJobCancelled moves a non-terminal turn job straight to cancelled, for a job with no
+// worker in this process to cancel it: either it runs on another API instance, whose worker sees
+// the status via JobStatus and stops, or its worker died (a restart left it orphaned).
+//
+// The draft stays on the job, so the worker can save what it streamed as a partial reply as it
+// winds down (the idempotent path of finalizeChatJobWithPartial). Nobody will do that for a job not
+// written for TurnJobStaleAfter, so its streamed text is dropped with the status change. Reports
+// whether the job was changed; an already-terminal job is left alone.
 func (d *Datastore) MarkChatJobCancelled(ctx context.Context, userID, jobID uuid.UUID) (bool, error) {
-	n, err := d.dbClient.Job.Update().
-		Where(
-			job.ID(jobID),
-			job.HasOwnerWith(user.ID(userID)),
-			job.JobTypeIn(turnJobTypes...),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
-		).
-		SetStatus(job.StatusCancelled).
+	cancelWhere := func(where ...predicate.Job) *ent.JobUpdate {
+		return d.dbClient.Job.Update().
+			Where(
+				job.ID(jobID),
+				job.HasOwnerWith(user.ID(userID)),
+				job.JobTypeIn(turnJobTypes...),
+				job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			).
+			Where(where...).
+			SetStatus(job.StatusCancelled)
+	}
+	n, err := cancelWhere(job.UpdatedAtLT(time.Now().Add(-TurnJobStaleAfter))).
 		SetDraftDeltas([]string{}).
 		SetDraftReasoning([]string{}).
-		// draft_agent_run is kept: the worker that is still running the turn (on another
-		// instance) finalizes it into the partial through the idempotent terminal path.
 		Save(ctx)
+	if err == nil && n == 0 {
+		n, err = cancelWhere().Save(ctx)
+	}
 	if err != nil {
 		d.logger.Error(i18n.T1("update.failed", "Entity", "job status"), zap.Error(err))
 		return false, err
 	}
 	if n > 0 && d.metrics != nil {
 		// The bulk update doesn't return the row; this rare path (a cancel with no local
-		// worker) can afford one extra read for the job's age.
-		if createdAt, qerr := d.dbClient.Job.Query().Where(job.ID(jobID)).Select(job.FieldCreatedAt).Only(ctx); qerr == nil {
-			d.recordJobStatusChange(ctx, "chat_message", createdAt.CreatedAt, "", job.StatusCancelled)
+		// worker) can afford one extra read for the job's type and age.
+		if row, qerr := d.dbClient.Job.Query().Where(job.ID(jobID)).Select(job.FieldJobType, job.FieldCreatedAt).Only(ctx); qerr == nil {
+			d.recordJobStatusChange(ctx, row.JobType, row.CreatedAt, "", job.StatusCancelled)
 		}
 	}
 	return n > 0, nil
@@ -1426,7 +1519,7 @@ func (d *Datastore) JobStatus(ctx context.Context, userID, jobID uuid.UUID) (mod
 	return models.JobStatus(st), nil
 }
 
-// FindActivePersonalityGenerationJob returns the newest non-terminal personality_generation
+// FindActivePersonalityGenerationJob returns the newest running personality_generation
 // job for the given flow and user, if any.
 func (d *Datastore) FindActivePersonalityGenerationJob(ctx context.Context, userID, flowID uuid.UUID) (*models.Job, error) {
 	ref := flowID.String()
@@ -1435,11 +1528,12 @@ func (d *Datastore) FindActivePersonalityGenerationJob(ctx context.Context, user
 			job.HasOwnerWith(user.ID(userID)),
 			job.JobTypeEQ("personality_generation"),
 			job.ReferenceEQ(ref),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			livePersonalityJob(),
 		).
 		Order(job.ByCreatedAt(sql.OrderDesc())).
 		WithOwner().
-		Only(ctx)
+		// First, not Only: more than one running job must not turn the lookup into an error.
+		First(ctx)
 	if ent.IsNotFound(err) {
 		return nil, nil
 	}

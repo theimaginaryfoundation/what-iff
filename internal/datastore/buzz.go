@@ -875,6 +875,74 @@ func (d *Datastore) FinishOutboundBuzzLink(ctx context.Context, linkID uuid.UUID
 	return upd.Exec(ctx)
 }
 
+// UnansweredBuzzLinks returns the inbound links created after since whose message got neither a
+// reply (posted, or being posted) nor a notice that there is none, oldest first: what a server that
+// ended left behind (relaykit.Recovery). With them come the other links of the same turn, whose
+// status says that their author was told (unanswered).
+func (d *Datastore) UnansweredBuzzLinks(ctx context.Context, since time.Time) ([]models.BuzzMessageLink, error) {
+	rows, err := d.dbClient.BuzzMessageLink.Query().
+		Where(
+			buzzmessagelink.CreatedAtGT(since),
+			buzzmessagelink.DirectionEQ(buzzmessagelink.DirectionInbound),
+		).
+		WithBinding().
+		Order(ent.Asc(buzzmessagelink.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent inbound buzz links: %w", err)
+	}
+	replies, err := d.dbClient.BuzzMessageLink.Query().
+		Where(
+			buzzmessagelink.CreatedAtGT(since),
+			buzzmessagelink.DirectionEQ(buzzmessagelink.DirectionOutbound),
+			buzzmessagelink.ReplyToLinkIDNotNil(),
+			buzzmessagelink.StatusNEQ(buzzmessagelink.StatusFailed),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent buzz replies: %w", err)
+	}
+	answered := map[uuid.UUID]bool{}
+	for _, r := range replies {
+		answered[*r.ReplyToLinkID] = true
+	}
+	var out []models.BuzzMessageLink
+	for _, r := range unanswered(rows, func(r *ent.BuzzMessageLink) inboundState {
+		return inboundState{turn: r.ChatMessageID, answered: answered[r.ID], told: r.Status != buzzmessagelink.StatusReceived}
+	}) {
+		out = append(out, *buzzLinkModel(r, r.Edges.Binding.ID))
+	}
+	return out, nil
+}
+
+// ClaimBuzzNotice takes an inbound link whose message will get no reply, for telling its author:
+// only the caller told true does. The link is failed from then on.
+func (d *Datastore) ClaimBuzzNotice(ctx context.Context, linkID uuid.UUID) (bool, error) {
+	n, err := d.dbClient.BuzzMessageLink.Update().
+		Where(buzzmessagelink.ID(linkID), buzzmessagelink.StatusEQ(buzzmessagelink.StatusReceived)).
+		SetStatus(buzzmessagelink.StatusFailed).
+		Save(ctx)
+	return n == 1, err
+}
+
+// ReleaseBuzzNotice gives back a claim whose notice could not be posted.
+func (d *Datastore) ReleaseBuzzNotice(ctx context.Context, linkID uuid.UUID) error {
+	return d.dbClient.BuzzMessageLink.UpdateOneID(linkID).SetStatus(buzzmessagelink.StatusReceived).Exec(ctx)
+}
+
+// SettleBuzzTurn marks the inbound links of a turn (its saved user message) as dealt with, though its
+// reply was not posted: nothing is owed them any more (UnansweredBuzzLinks).
+func (d *Datastore) SettleBuzzTurn(ctx context.Context, turn uuid.UUID) error {
+	return d.dbClient.BuzzMessageLink.Update().
+		Where(
+			buzzmessagelink.ChatMessageID(turn),
+			buzzmessagelink.DirectionEQ(buzzmessagelink.DirectionInbound),
+			buzzmessagelink.StatusEQ(buzzmessagelink.StatusReceived),
+		).
+		SetStatus(buzzmessagelink.StatusSent).
+		Exec(ctx)
+}
+
 // ListBuzzLinksForChat returns the most recent links of one of the user's chats.
 func (d *Datastore) ListBuzzLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.BuzzMessageLink, error) {
 	if limit <= 0 || limit > 500 {
@@ -1063,7 +1131,9 @@ func (d *Datastore) buzzSpeakerForTurn(ctx context.Context, userID, chatID, chat
 		Where(
 			buzzmessagelink.ChatMessageIDIsNil(),
 			// Only links of a turn that may still be starting: one that never got its message
-			// (a failed attach, a shutdown before the cleanup) must not be credited forever.
+			// (a failed attach, a shutdown before the cleanup) must not be credited forever, nor
+			// one whose author was told that no turn will answer it.
+			buzzmessagelink.StatusEQ(buzzmessagelink.StatusReceived),
 			buzzmessagelink.CreatedAtGT(time.Now().Add(-pendingSpeakerWindow)),
 			inbound,
 			buzzmessagelink.HasBindingWith(buzzbinding.ChatID(chatID)),

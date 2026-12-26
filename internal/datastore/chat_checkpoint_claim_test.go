@@ -17,10 +17,10 @@ func TestClaimChatCheckpoint_ClaimsAFreeOrStaleChat(t *testing.T) {
 	// One conditional UPDATE decides: no claim yet, or one older than the stale bound.
 	mock.ExpectExec("UPDATE .chats. SET .updated_at. = \\?, .checkpoint_started_at. = \\? WHERE "+
 		".*.chats.\\..checkpoint_started_at. IS NULL OR .chats.\\..checkpoint_started_at. < \\?").
-		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), 0, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	claimedAt, claimed, err := ds.ClaimChatCheckpoint(context.Background(), uuid.New(), uuid.New(), 10*time.Minute)
+	claimedAt, claimed, err := ds.ClaimChatCheckpoint(context.Background(), uuid.New(), uuid.New(), 0, 10*time.Minute)
 	require.NoError(t, err)
 	require.True(t, claimed)
 	require.WithinDuration(t, time.Now(), claimedAt, time.Minute)
@@ -34,7 +34,7 @@ func TestClaimChatCheckpoint_NotClaimedWhileAnotherIsRunning(t *testing.T) {
 
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 0))
 
-	_, claimed, err := ds.ClaimChatCheckpoint(context.Background(), uuid.New(), uuid.New(), 10*time.Minute)
+	_, claimed, err := ds.ClaimChatCheckpoint(context.Background(), uuid.New(), uuid.New(), 0, 10*time.Minute)
 	require.NoError(t, err)
 	require.False(t, claimed)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -46,7 +46,7 @@ func TestClaimChatCheckpoint_ReturnsUpdateError(t *testing.T) {
 
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnError(context.DeadlineExceeded)
 
-	_, claimed, err := ds.ClaimChatCheckpoint(context.Background(), uuid.New(), uuid.New(), time.Minute)
+	_, claimed, err := ds.ClaimChatCheckpoint(context.Background(), uuid.New(), uuid.New(), 0, time.Minute)
 	require.Error(t, err)
 	require.False(t, claimed)
 }

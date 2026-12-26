@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entchatmcptoolstate "github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	entchatskillstate "github.com/theimaginaryfoundation/what-iff/ent/chatskillstate"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
@@ -16,6 +17,7 @@ import (
 	entmodel "github.com/theimaginaryfoundation/what-iff/ent/model"
 	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/ent/userpreference"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
@@ -660,9 +662,29 @@ func (d *Datastore) GetChatContext(ctx context.Context, userID, chatID uuid.UUID
 	// personality's.
 	return &models.ChatContext{
 		ChatID:           chat.ID,
+		PersonalityID:    chat.PersonalityID,
+		ContextScope:     chat.ContextScope.OrDefault(),
 		ActiveScratchpad: chat.Scratchpad,
 		Summary:          chat.CheckpointSummary,
 	}, nil
+}
+
+// chatTagMatches keeps the chats with a tag that condition holds for. condition writes a SQL test on
+// tag, the expression for one lowercased tag; values must go through b.Arg.
+//
+// Tags are stored as JSON, not a native Postgres array. Some rows hold a scalar, which
+// jsonb_array_elements_text rejects, so anything but an array counts as no tags.
+func chatTagMatches(condition func(b *sql.Builder, tag string)) predicate.Chat {
+	return func(selector *sql.Selector) {
+		// sql.P with b.Arg gives Postgres its $n placeholders; ExprP would leave a literal "?".
+		selector.Where(sql.P(func(b *sql.Builder) {
+			tags := "COALESCE(" + selector.C(entchat.FieldTags) + "::jsonb, '[]'::jsonb)"
+			b.WriteString("EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(" + tags +
+				") = 'array' THEN " + tags + " ELSE '[]'::jsonb END) AS _chat_tags(tag_value) WHERE ")
+			condition(b, "lower(_chat_tags.tag_value)")
+			b.WriteString(")")
+		}))
+	}
 }
 
 // ListChats returns a paginated list of chats for a user that match optional filter criteria
@@ -698,24 +720,13 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 	if filters.Query != nil && *filters.Query != "" {
 		queryValue := strings.ToLower(strings.TrimSpace(*filters.Query))
 		if queryValue != "" {
-			likeQuery := "%" + queryValue + "%"
-			// Tags are stored as JSON (not a native PG array). Legacy rows can contain a
-			// scalar, which jsonb_array_elements_text rejects, so normalize non-arrays to [].
-			// Use sql.P + b.Arg so Postgres gets $n placeholders (ExprP leaves literal "?" in the string).
 			query = query.Where(entchat.Or(
 				entchat.NameContainsFold(queryValue),
 				entchat.CheckpointSummaryContainsFold(queryValue),
-				func(selector *sql.Selector) {
-					selector.Where(sql.P(func(b *sql.Builder) {
-						b.WriteString("EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(COALESCE(")
-						b.WriteString(selector.C(entchat.FieldTags))
-						b.WriteString("::jsonb, '[]'::jsonb)) = 'array' THEN COALESCE(")
-						b.WriteString(selector.C(entchat.FieldTags))
-						b.WriteString("::jsonb, '[]'::jsonb) ELSE '[]'::jsonb END) AS _chat_tags(tag_value) WHERE lower(_chat_tags.tag_value) LIKE ")
-						b.Arg(likeQuery)
-						b.WriteString(")")
-					}))
-				},
+				chatTagMatches(func(b *sql.Builder, tag string) {
+					// strpos rather than LIKE, so % and _ in the search are plain characters.
+					b.WriteString("strpos(" + tag + ", ").Arg(queryValue).WriteString(") > 0")
+				}),
 			))
 		}
 	}
@@ -723,17 +734,9 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 	if filters.Tag != nil && *filters.Tag != "" {
 		exactTag := strings.ToLower(strings.TrimSpace(*filters.Tag))
 		if exactTag != "" {
-			query = query.Where(func(selector *sql.Selector) {
-				selector.Where(sql.P(func(b *sql.Builder) {
-					b.WriteString("EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(COALESCE(")
-					b.WriteString(selector.C(entchat.FieldTags))
-					b.WriteString("::jsonb, '[]'::jsonb)) = 'array' THEN COALESCE(")
-					b.WriteString(selector.C(entchat.FieldTags))
-					b.WriteString("::jsonb, '[]'::jsonb) ELSE '[]'::jsonb END) AS _chat_tags(tag_value) WHERE lower(_chat_tags.tag_value) = ")
-					b.Arg(exactTag)
-					b.WriteString(")")
-				}))
-			})
+			query = query.Where(chatTagMatches(func(b *sql.Builder, tag string) {
+				b.WriteString(tag + " = ").Arg(exactTag)
+			}))
 		}
 	}
 
@@ -982,7 +985,24 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 		update.SetResponseID(*chat.ResponseID)
 	}
 
+	// Only a change of model is checked and written. Callers save the whole record back, so the
+	// chat's own model rides along with a rename or an archive, and that model may have been
+	// retired, or be closed to this account, since it was picked.
+	modelChanged := false
 	if chat.ModelID != uuid.Nil {
+		unchanged, modelErr := tx.Chat.Query().
+			Where(entchat.ID(chat.ID), entchat.HasModelWith(entmodel.ID(chat.ModelID))).
+			Exist(ctx)
+		if modelErr != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(modelErr))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, modelErr
+		}
+		modelChanged = !unchanged
+	}
+	if modelChanged {
 		modelExists, modelErr := tx.Model.Query().
 			Where(entmodel.ID(chat.ModelID), entmodel.Deleted(false)).
 			Exist(ctx)
@@ -1176,6 +1196,15 @@ func (d *Datastore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error 
 	// Skill states carry the chat ID without a foreign key, so nothing cascades to them.
 	if _, err := tx.ChatSkillState.Delete().Where(entchatskillstate.ChatID(id)).Exec(ctx); err != nil {
 		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat skill state"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
+	// Loaded-tool states carry the chat ID without a foreign key too.
+	if _, err := tx.ChatMCPToolState.Delete().Where(entchatmcptoolstate.ChatID(id)).Exec(ctx); err != nil {
+		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat tool state"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}

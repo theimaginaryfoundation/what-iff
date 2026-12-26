@@ -39,6 +39,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 ## Testing
 
 - `user_test.go` — selected HTTP behaviors.
+- `user_status_test.go` — the status and message each account route gives for each store error, that a route acts on the signed-in user and not on an id in the body, and the usage periods.
 - `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user, and passing `reported_at` through.
 - `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` or a default personality the user does not own is a 400.
 

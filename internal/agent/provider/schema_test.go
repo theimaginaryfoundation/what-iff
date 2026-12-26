@@ -31,7 +31,7 @@ func TestGenerateSchema_ObjectHasAdditionalPropertiesFalseAndRequired(t *testing
 
 	req, ok := schema[requiredKey].([]string)
 	require.True(t, ok)
-	require.ElementsMatch(t, []string{"name", "details"}, req)
+	require.Equal(t, []string{"details", "name"}, req, "sorted, so the schema text is stable")
 }
 
 func TestGenerateSchema_NestedObjectsComply(t *testing.T) {

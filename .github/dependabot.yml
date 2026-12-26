@@ -18,8 +18,32 @@ updates:
         patterns:
           - "*"
 
+  # The JupyterLite site (requirements.txt) and its extension (npm) are built
+  # together. Each has one grouped PR; merge the two together after
+  # `make jupyterlite` builds with both, since no CI job builds the site.
+  - package-ecosystem: "npm"
+    directory: "/web/jupyterlite/extension"
+    schedule:
+      interval: "weekly"
+    groups:
+      jupyterlite-extension:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "pip"
+    directory: "/web/jupyterlite"
+    schedule:
+      interval: "weekly"
+    groups:
+      jupyterlite-site:
+        patterns:
+          - "*"
+
+  # "/" covers the workflows only; composite actions are listed by directory.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
     groups:
@@ -27,7 +51,32 @@ updates:
         patterns:
           - "*"
 
+  # docker/ci is left out: its base image version is a build argument, taken
+  # from the Playwright version in web/app/package.json.
   - package-ecosystem: "docker"
+    directories:
+      - "/"
+      - "/web/app"
+    schedule:
+      interval: "weekly"
+    groups:
+      docker-images:
+        patterns:
+          - "*"
+    ignore:
+      # The README and every workflow name the Node major; change them together.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      compose-images:
+        patterns:
+          - "*"
+    ignore:
+      # The tag is the Postgres major. A newer major cannot read an existing
+      # db-data volume, so that upgrade needs a migration, not a version bump.
+      - dependency-name: "pgvector/pgvector"

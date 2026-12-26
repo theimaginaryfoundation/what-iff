@@ -374,7 +374,7 @@ var turnCases = []struct {
 		name: "job", about: "A scheduled job's turn is charged as a job.",
 		run: func(w *snapWorld) {
 			w.turn("a job", []modeltest.Step{listFiles, modeltest.Says("None today.")}, func(ctx context.Context) (*models.ChatMessageResponse, error) {
-				return w.agent.HandleAgentJobPromptAsync(ctx, w.chatID, "List my files.", nil, nil)
+				return w.agent.HandleAgentJobPromptAsync(ctx, w.chatID, "List my files.", nil, nil, nil)
 			})
 		},
 	},

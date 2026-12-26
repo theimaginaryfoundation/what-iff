@@ -12,7 +12,8 @@ import (
 
 // CallTimeouts bounds each HTTP attempt a provider SDK client makes. A zero field disables that
 // limit. The limits apply per attempt, so a call retried by retryLLMCall gets a fresh budget for
-// each attempt (a timed-out attempt is not retried there; see retryReason).
+// each attempt. A timed-out attempt is not retried there (retryReason) or by the SDKs
+// (StopFutileRetries).
 type CallTimeouts struct {
 	// Request bounds an attempt from sending the request until the response headers arrive,
 	// plus reading a non-streamed body. A non-streamed completion only sends headers once

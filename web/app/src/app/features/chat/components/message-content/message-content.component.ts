@@ -15,7 +15,7 @@ import { DownloadIconComponent } from '../../../../shared/ui/icons/icons';
 import { TableScrollDirective } from '../../../../shared/ui/table-scroll/table-scroll.directive';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { addBlockCopyButtons } from '../../helpers/block-copy.helpers';
-import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
+import { UNDESCRIBED_IMAGE_ALT, buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { extractImages } from '../../helpers/message-content.helpers';
 import { MessageImageAttachmentsComponent } from './message-image-attachments.component';
 
@@ -36,7 +36,11 @@ import { MessageImageAttachmentsComponent } from './message-image-attachments.co
     @if (images().length) {
       <div class="mt-3 grid gap-2 sm:grid-cols-2">
         @for (image of images(); track image.src) {
-          <img class="max-h-72 rounded-xl border border-border-base object-cover" [src]="image.src" [alt]="image.alt || 'Message image'" />
+          <img
+            class="max-h-72 rounded-xl border border-border-base object-cover"
+            [src]="image.src"
+            [alt]="image.alt || undescribedImageAlt"
+          />
         }
       </div>
     }
@@ -254,6 +258,7 @@ export class MessageContentComponent {
   private readonly workspace = inject(FileWorkspaceService);
   private readonly diagramsSite = inject(DIAGRAMS_URL);
 
+  protected readonly undescribedImageAlt = UNDESCRIBED_IMAGE_ALT;
   readonly content = input('');
   readonly attachments = input<readonly FileAttachment[]>([]);
   readonly preserveLineBreaks = input(false);

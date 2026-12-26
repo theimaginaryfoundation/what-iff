@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -92,11 +93,25 @@ type Server struct {
 	// chatAgent runs chat turns; Shutdown finishes the turn jobs it still has in flight.
 	chatAgent *agent.Agent
 
+	// backgroundCtx is for work nobody is waiting on that can be done again (sweeps, account
+	// exports and imports). It ends as soon as Shutdown begins.
+	backgroundCtx    context.Context
+	backgroundCancel context.CancelFunc
+	// lifecycleCtx is for what turns and plugins do. It ends once the plugins have drained.
 	lifecycleCtx    context.Context
 	lifecycleCancel context.CancelFunc
+
+	// drains end plugins' work in order at shutdown (plugins.Deps.OnShutdown).
+	drains []func(context.Context)
+	// waitForTransfers waits for the account exports and imports in flight, which stop when
+	// backgroundCtx is cancelled and then record how they ended.
+	waitForTransfers func(context.Context) error
+	// oauthSweeperDone closes when the connector token refresh has stopped, after backgroundCtx ends.
+	oauthSweeperDone chan struct{}
 }
 
 func NewServer(config *Config, logger *zap.Logger, tel *telemetry.Telemetry, db *ent.Client, sqlDB *sql.DB) *Server {
+	backgroundCtx, backgroundCancel := context.WithCancel(context.Background())
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	s := &Server{
 		config:    config,
@@ -106,8 +121,10 @@ func NewServer(config *Config, logger *zap.Logger, tel *telemetry.Telemetry, db 
 		db:        db,
 		sqlDB:     sqlDB,
 
-		lifecycleCtx:    lifecycleCtx,
-		lifecycleCancel: lifecycleCancel,
+		backgroundCtx:    backgroundCtx,
+		backgroundCancel: backgroundCancel,
+		lifecycleCtx:     lifecycleCtx,
+		lifecycleCancel:  lifecycleCancel,
 	}
 
 	s.setupMiddleware()
@@ -169,45 +186,18 @@ func (s *Server) setupRoutes() {
 		s.logger.Info("sign-ups limited to email domains", zap.Strings("domains", s.config.SignupPolicy.Domains()))
 	}
 
-	// Reconcile account import/export jobs orphaned by a previous restart. They run in detached
-	// in-process workers, so any left non-terminal can never finish; mark them failed instead of
-	// leaving them "processing" forever (a client that resumes progress would otherwise poll them
-	// indefinitely). The 1h staleness bound is well past the 30m import timeout, so a live import on
-	// another instance (whose progress writes keep updated_at fresh) is never clobbered. A files
-	// export runs longer but refreshes its job at least every 5 minutes, queued or building.
-	if n, rerr := dataStore.FailInterruptedJobs(context.Background(),
-		[]string{models.JobTypeAccountImport, models.JobTypeAccountExport, models.JobTypeAccountFilesExport},
-		time.Now().Add(-time.Hour),
-		"Interrupted by a server restart"); rerr != nil {
-		s.logger.Warn("startup: failed to reconcile interrupted import/export jobs", zap.Error(rerr))
-	} else if n > 0 {
-		s.logger.Info("startup: marked interrupted import/export jobs failed", zap.Int("count", n))
-	}
+	// End the jobs whose worker died, now and for as long as the server runs: one cut off by this
+	// restart was written moments ago, so it only passes for abandoned some minutes from now.
+	reconcileInterruptedJobs(context.Background(), dataStore, s.logger)
+	go watchInterruptedJobs(s.backgroundCtx, dataStore, s.logger, interruptedJobsEvery)
 
-	// Same for chat turns. A chat_message job whose worker died with the previous process stays
-	// non-terminal forever, and a client returning to its thread resumes it — a permanently stuck
-	// "thinking" reply. No chat turn runs anywhere near 30 minutes, so the bound leaves turns in
-	// flight on another instance alone. They are marked failed (not cancelled) so the thread shows
-	// the turn's failure banner instead of silently dropping it. agent_job_run turns (webhook
-	// background, scheduled runs) are reaped the same way so none is left non-terminal forever.
-	// An Advanced run (ADR 0x026) can run for hours, but it writes its job (draft, progress) at
-	// every step and tool call, so a live one stays fresh; one that died keeps its work: its draft
-	// is finalized into a partial reply first.
-	if n, rerr := dataStore.FailInterruptedAdvancedJobs(context.Background(),
-		[]string{agent.JobTypeChatMessage, agent.JobTypeAgentJobRun},
-		time.Now().Add(-30*time.Minute),
-		"Interrupted by a server restart"); rerr != nil {
-		s.logger.Warn("startup: failed to finalize interrupted Advanced runs", zap.Error(rerr))
+	// Thread summaries too: a dead one leaves its thread waiting for a summary nobody is writing, so
+	// the thread is released as well as the job. A running summary heartbeats its job, so the bound
+	// can be short.
+	if n, rerr := dataStore.ReleaseDeadRehydrations(context.Background(), datastore.TurnJobStaleAfter); rerr != nil {
+		s.logger.Warn("startup: failed to release interrupted thread summaries", zap.Error(rerr))
 	} else if n > 0 {
-		s.logger.Info("startup: saved interrupted Advanced runs as partial replies", zap.Int("count", n))
-	}
-	if n, rerr := dataStore.FailInterruptedJobs(context.Background(),
-		[]string{agent.JobTypeChatMessage, agent.JobTypeAgentJobRun},
-		time.Now().Add(-30*time.Minute),
-		"Interrupted by a server restart"); rerr != nil {
-		s.logger.Warn("startup: failed to reconcile interrupted chat jobs", zap.Error(rerr))
-	} else if n > 0 {
-		s.logger.Info("startup: marked interrupted chat jobs failed", zap.Int("count", n))
+		s.logger.Info("startup: released interrupted thread summaries", zap.Int("count", n))
 	}
 
 	// Job backlog gauges (unfinished jobs by type/status and the oldest one's age), sampled at
@@ -359,7 +349,7 @@ func (s *Server) setupRoutes() {
 	}
 	agent := agent.NewAgent(dataStore, s.logger, s.telemetry, fileStore, agentCfg)
 	s.chatAgent = agent
-	agent.StartMemoryEmbeddingBackfill(s.lifecycleCtx, memoryEmbeddingBackfillCfg)
+	agent.StartMemoryEmbeddingBackfill(s.backgroundCtx, memoryEmbeddingBackfillCfg)
 	if s.config.EnableAgentJobsScheduler {
 		instanceID := "unknown"
 		if host, hostErr := os.Hostname(); hostErr == nil && host != "" {
@@ -426,8 +416,9 @@ func (s *Server) setupRoutes() {
 	jobHandler := job.NewHandlerWithCanceller(dataStore, agent, s.logger)
 	memoryHandler := memory.NewHandler(dataStore, s.logger, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient)
 	accountDeletionHandler := accountdeletionhandler.NewHandler(accountDeletionService, s.logger)
-	go accountdeletion.NewRunner(dataStore, accountPurger, s.logger, s.config.AccountDeletionPurgeInterval).Run(s.lifecycleCtx)
-	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.lifecycleCtx)
+	go accountdeletion.NewRunner(dataStore, accountPurger, s.logger, s.config.AccountDeletionPurgeInterval).Run(s.backgroundCtx)
+	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.backgroundCtx)
+	s.waitForTransfers = accountExportHandler.Wait
 	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
 		RedirectURL:         s.config.MCPOAuthRedirectURL,
 		PostAuthRedirectURL: s.config.MCPOAuthPostAuthURL,
@@ -435,7 +426,12 @@ func (s *Server) setupRoutes() {
 		ClientMetadataURL:   s.config.MCPOAuthClientMetadataURL,
 		AllowLocalhost:      s.config.MCPAllowLocalhostConnections,
 	})
-	go mcpoauth.NewSweeper(oauthService, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures).Run(s.lifecycleCtx)
+	oauthSweeper := mcpoauth.NewSweeper(oauthService, dataStore, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures)
+	s.oauthSweeperDone = make(chan struct{})
+	go func() {
+		defer close(s.oauthSweeperDone)
+		oauthSweeper.Run(s.backgroundCtx)
+	}()
 	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(mcpHTTPClient, s.logger), oauthService, s.logger, mcpserver.Config{
 		AllowLocalhostConnections: s.config.MCPAllowLocalhostConnections,
 	})
@@ -444,9 +440,9 @@ func (s *Server) setupRoutes() {
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
 	onboardingHandler := startershandler.NewHandler(onboardingSvc, s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
-	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
+	go agent.SweepSpeech(s.backgroundCtx, time.Hour)
 	// Deletes agent-generated expression candidates nobody kept.
-	go agent.SweepExpressionCandidates(s.lifecycleCtx, time.Hour)
+	go agent.SweepExpressionCandidates(s.backgroundCtx, time.Hour)
 	chatHandler := chat.NewHandler(dataStore, s.logger, agent, chat.HandlerConfig{
 		RequireBilling: s.config.RequireBilling,
 	})
@@ -581,6 +577,7 @@ func (s *Server) setupRoutes() {
 		FileStore:       fileStore,
 		CreateEmbedding: pluginEmbedder(keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient),
 		Lifecycle:       s.lifecycleCtx,
+		OnShutdown:      func(drain func(context.Context)) { s.drains = append(s.drains, drain) },
 		Turns:           agentTurnStarter{agent: agent},
 		AccountDeletion: accountDeletionService,
 		TurnRevisions:   agentTurnStarter{agent: agent},
@@ -668,7 +665,7 @@ func pluginEmbedder(openAIConfigured bool, httpClient *http.Client) func(context
 	if !openAIConfigured {
 		return nil
 	}
-	var opts []option.RequestOption
+	opts := []option.RequestOption{option.WithMiddleware(provider.StopFutileRetries)}
 	if httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(httpClient))
 	}
@@ -678,35 +675,125 @@ func pluginEmbedder(openAIConfigured bool, httpClient *http.Client) func(context
 	}
 }
 
+// Start serves until the listener fails or Shutdown is called. It returns nil for a Shutdown, and
+// does so before the requests still in flight have finished: wait for Shutdown to return.
 func (s *Server) Start() error {
 	s.logger.Info("Starting server", zap.String("address", s.server.Addr))
-	return s.server.ListenAndServe()
+	if err := s.server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
+// Shutdown ends the server's work in order. What does not depend on anything else ends side by side,
+// so the longest wait counts, not the sum:
+//
+//  1. Until ctx's deadline: background work is told to stop, running requests finish, scheduled runs
+//     end, and the plugins drain (at most shutdownDrainTimeout). A drain may wait for a turn and post
+//     its reply, so turns keep running, and so does the lifecycle context, until the drains are over.
+//  2. At most shutdownRecordTimeout: what was cut off is recorded, so that nobody waits for it.
+//
+// The caller then sends the telemetry of all this. With its budgets (cmd/api-server) the process
+// needs 25 seconds at most. Keep that under the 30 seconds most platforms give a process, and
+// under docker-compose.yml's stop_grace_period.
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.lifecycleCancel != nil {
-		s.lifecycleCancel()
+	if s.backgroundCancel != nil {
+		s.backgroundCancel()
 	}
-	if s.agentJobSchedulerCancel != nil {
-		s.agentJobSchedulerCancel()
-	}
-	if s.agentJobScheduler != nil {
-		s.agentJobScheduler.Stop(ctx)
-	}
+	drained := s.drain(ctx)
+	scheduledRunsEnded := s.stopScheduler(ctx)
 	err := s.server.Shutdown(ctx)
-	// Turns run in detached workers that die with the process. Finish their jobs now, so their
-	// chats are not held up (the per-chat turn gate) and clients don't resume a dead turn. Done
-	// after the HTTP drain, on its own short budget, so it runs even if the drain used up ctx.
-	if s.chatAgent != nil {
-		turnsCtx, cancel := context.WithTimeout(context.Background(), shutdownTurnFinishTimeout)
-		s.chatAgent.FailInFlightTurns(turnsCtx)
-		cancel()
+	<-drained
+	select {
+	case <-scheduledRunsEnded:
+	case <-ctx.Done(): // one that does not heed its cancelled context must not hold up the rest
 	}
+	s.recordInterrupted()
 	return err
 }
 
-// shutdownTurnFinishTimeout bounds marking in-flight turn jobs finished at shutdown.
-const shutdownTurnFinishTimeout = 5 * time.Second
+const (
+	// shutdownDrainTimeout bounds the plugins' shutdown functions.
+	shutdownDrainTimeout = 10 * time.Second
+	// shutdownRecordTimeout bounds recording what the shutdown cut off.
+	shutdownRecordTimeout = 5 * time.Second
+)
+
+// drain runs the plugins' shutdown functions side by side, off the caller's goroutine so that the
+// HTTP server stops meanwhile, and then cancels the lifecycle context. The channel it returns is
+// closed once that is done.
+func (s *Server) drain(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(ctx, shutdownDrainTimeout)
+		defer cancel()
+		var running sync.WaitGroup
+		for _, d := range s.drains {
+			running.Go(func() { d(ctx) })
+		}
+		running.Wait()
+		if s.lifecycleCancel != nil {
+			s.lifecycleCancel()
+		}
+	}()
+	return done
+}
+
+// stopScheduler starts no more scheduled runs and cancels the running ones. The channel it returns
+// is closed once they have ended.
+func (s *Server) stopScheduler(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if s.agentJobSchedulerCancel != nil {
+			s.agentJobSchedulerCancel()
+		}
+		if s.agentJobScheduler != nil {
+			s.agentJobScheduler.Stop(ctx)
+		}
+	}()
+	return done
+}
+
+// recordInterrupted writes down how the work the shutdown cut off ended. It has its own time, so
+// that it runs even when requests used up all of theirs.
+func (s *Server) recordInterrupted() {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownRecordTimeout)
+	defer cancel()
+	var recording sync.WaitGroup
+	// Turns run in detached workers that die with the process. Finish their jobs now, so their
+	// chats are not held up (the per-chat turn gate) and clients don't resume a dead turn.
+	if s.chatAgent != nil {
+		recording.Go(func() {
+			s.chatAgent.FailInFlightTurns(ctx)
+			s.chatAgent.InterruptInFlightRehydrations(ctx)
+		})
+	}
+	// Account exports and imports mark their jobs failed and remove what they left in storage;
+	// otherwise the jobs look unfinished until a later startup reconciles them.
+	if s.waitForTransfers != nil {
+		recording.Go(func() {
+			if err := s.waitForTransfers(ctx); err != nil {
+				s.logger.Warn("shutdown: account exports or imports were still ending", zap.Error(err))
+			}
+		})
+	}
+	// A token refresh under way holds the only copy of a connector's new tokens until it is saved.
+	if s.oauthSweeperDone != nil {
+		recording.Go(func() {
+			select {
+			case <-s.oauthSweeperDone:
+			case <-ctx.Done():
+				s.logger.Warn("stopped during a connector token refresh; its owner may have to sign in again")
+			}
+		})
+	}
+	recording.Wait()
+}
+
+// Handler is the server's routes and middleware, for serving them without Start (a test server).
+func (s *Server) Handler() http.Handler { return s.router }
 
 // Middleware functions
 func (s *Server) isAllowedOrigin(origin string) bool {
@@ -770,6 +857,9 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.ResponseController reach the connection, so a handler can change its deadlines.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *statusRecorder) Flush() {
 	flusher, ok := r.ResponseWriter.(http.Flusher)
@@ -855,6 +945,9 @@ func (s *Server) recordHTTP(ctx context.Context, method, route string, status in
 func connectionEndpoint(r *providerconnections.Resolver) func(ctx context.Context, userID, connectionID uuid.UUID) (agent.ConnectionEndpoint, error) {
 	return func(ctx context.Context, userID, connectionID uuid.UUID) (agent.ConnectionEndpoint, error) {
 		ep, err := r.Endpoint(ctx, userID, connectionID)
+		if errors.Is(err, providerconnections.ErrRead) {
+			return agent.ConnectionEndpoint{}, fmt.Errorf("%w: %w", agent.ErrConnectionUnread, err)
+		}
 		if err != nil {
 			return agent.ConnectionEndpoint{}, err
 		}

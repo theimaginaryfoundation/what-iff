@@ -32,7 +32,7 @@ func (PersonalityExpression) Fields() []ent.Field {
 		field.String("label").
 			Optional().
 			Nillable().
-			MaxLen(80).
+			MaxRuneLen(80).
 			Comment("Optional label and short guidance for when to use this expression (picker model + chat continuity)"),
 	}
 }

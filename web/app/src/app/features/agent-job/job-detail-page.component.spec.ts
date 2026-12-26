@@ -1,10 +1,11 @@
 import type { Mock, MockedObject } from 'vitest';
 import { provideZonelessChangeDetection } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { NEVER, of, throwError } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 
-import { AgentJob } from '../../core/models/agent-job.model';
+import { AgentJob, AgentJobSchedulePreview } from '../../core/models/agent-job.model';
 import { Ritual, RITUAL_SKILL_FIELD_DEFAULTS } from '../../core/models/ritual.model';
 import { AgentJobService } from '../../core/services/agent-job.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -33,7 +34,7 @@ describe('JobDetailPageComponent', () => {
   >;
   let chatService: Pick<MockedObject<ChatService>, 'listAllChats' | 'setLastChatId'>;
   let modelService: Pick<MockedObject<ModelService>, 'getModels'>;
-  let personalityService: Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
+  let personalityService: Pick<MockedObject<PersonalityService>, 'listAllPersonalities'>;
   let ritualService: Pick<MockedObject<RitualService>, 'listRituals'>;
   let authService: { getUserProfile: ReturnType<typeof vi.fn> };
   let router: { navigate: ReturnType<typeof vi.fn> };
@@ -106,8 +107,8 @@ describe('JobDetailPageComponent', () => {
       getModels: vi.fn().mockName('ModelService.getModels'),
     } as unknown as Pick<MockedObject<ModelService>, 'getModels'>;
     personalityService = {
-      listPersonalities: vi.fn().mockName('PersonalityService.listPersonalities'),
-    } as unknown as Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
+      listAllPersonalities: vi.fn().mockName('PersonalityService.listAllPersonalities'),
+    } as unknown as Pick<MockedObject<PersonalityService>, 'listAllPersonalities'>;
     ritualService = {
       listRituals: vi.fn().mockName('RitualService.listRituals'),
     } as unknown as Pick<MockedObject<RitualService>, 'listRituals' | never>;
@@ -128,7 +129,7 @@ describe('JobDetailPageComponent', () => {
     agentJobService.getAgentJob.mockReturnValue(of(job));
     chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
     modelService.getModels.mockReturnValue(of([]));
-    personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    personalityService.listAllPersonalities.mockReturnValue(of([]));
     ritualService.listRituals.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
 
     await TestBed.configureTestingModule({
@@ -182,6 +183,81 @@ describe('JobDetailPageComponent', () => {
     expect(host.querySelector('app-job-run-history')).not.toBeNull();
   });
 
+  it('keeps the form and what was typed when a save is refused', () => {
+    fixture.detectChanges();
+    const form = fixture.debugElement.query(By.directive(JobFormComponent)).componentInstance as JobFormComponent;
+    form.prompt.set('A new prompt');
+    agentJobService.updateAgentJob.mockReturnValue(throwError(() => new Error('That schedule is too frequent')));
+    void fixture.componentInstance.save({ prompt: 'A new prompt' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('That schedule is too frequent');
+    const after = fixture.debugElement.query(By.directive(JobFormComponent))?.componentInstance as JobFormComponent;
+    expect(after?.prompt()).toBe('A new prompt');
+  });
+
+  it('says why a skill could not be attached or removed', () => {
+    fixture.detectChanges();
+    agentJobService.addRitual.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+    fixture.componentInstance.addRitual(ritual);
+    expect(fixture.componentInstance.error()).toBe('Could not attach Daily brief.');
+    expect(fixture.componentInstance.attachedRituals()).toEqual([]);
+
+    agentJobService.removeRitual.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+    fixture.componentInstance.removeRitual(ritual);
+    expect(fixture.componentInstance.error()).toBe('Could not remove Daily brief.');
+  });
+
+  it('shows the newest schedule preview and skill search, whichever answers last', () => {
+    fixture.detectChanges();
+    const page = fixture.componentInstance;
+    const older = new Subject<AgentJobSchedulePreview>();
+    const newest = { schedule_type: 'cron' } as AgentJobSchedulePreview;
+    agentJobService.parseSchedule.mockReturnValueOnce(older).mockReturnValueOnce(of(newest));
+    page.requestPreview({ schedule_input: 'every', timezone: 'UTC' });
+    page.requestPreview({ schedule_input: 'every day', timezone: 'UTC' });
+    older.next({ schedule_type: 'at' } as AgentJobSchedulePreview);
+    expect(page.preview()).toBe(newest);
+
+    const olderSearch = new Subject<{ results: Ritual[]; total_count: number; page: number }>();
+    ritualService.listRituals.mockReturnValueOnce(olderSearch).mockReturnValueOnce(of({ results: [ritual], total_count: 1, page: 1 }));
+    page.searchRituals('d');
+    page.searchRituals('daily');
+    olderSearch.next({ results: [], total_count: 0, page: 1 });
+    expect(page.ritualOptions()).toEqual([ritual]);
+  });
+
+  describe('polling', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+      fixture.destroy();
+      vi.useRealTimers();
+    });
+
+    it('drops an answer asked for before a save', () => {
+      fixture.detectChanges();
+      const stale = new Subject<AgentJob>();
+      agentJobService.getAgentJob.mockReturnValue(stale);
+      vi.advanceTimersByTime(5000);
+      agentJobService.updateAgentJob.mockReturnValue(of({ ...job, title: 'Renamed' }));
+      void fixture.componentInstance.save({ title: 'Renamed' });
+      stale.next(job);
+      expect(fixture.componentInstance.job()?.title).toBe('Renamed');
+    });
+
+    it('follows a finished job again once a save restarts it', () => {
+      agentJobService.getAgentJob.mockReturnValue(of({ ...job, status: 'complete' }));
+      fixture.detectChanges();
+      agentJobService.getAgentJob.mockClear();
+      vi.advanceTimersByTime(5000);
+      expect(agentJobService.getAgentJob).not.toHaveBeenCalled();
+
+      agentJobService.updateAgentJob.mockReturnValue(of(job));
+      void fixture.componentInstance.save({ schedule_input: 'Every day at 9am' });
+      vi.advanceTimersByTime(5000);
+      expect(agentJobService.getAgentJob).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('explains a recurring job the scheduler paused, and not a plain pause', () => {
     agentJobService.getAgentJob.mockReturnValue(
       of({
@@ -202,6 +278,31 @@ describe('JobDetailPageComponent', () => {
     const plain = fixture.nativeElement as HTMLElement;
     expect(plain.textContent).toContain('Status: Paused');
     expect(plain.textContent).not.toContain("couldn't schedule");
+  });
+
+  it('keeps the status current past a failed check, and waits for a slow one', () => {
+    vi.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      agentJobService.getAgentJob.mockClear();
+      const slow = new Subject<AgentJob>();
+      agentJobService.getAgentJob
+        .mockReturnValueOnce(throwError(() => new Error('offline')))
+        .mockReturnValueOnce(slow)
+        .mockReturnValue(of({ ...job, status: 'complete' }));
+
+      vi.advanceTimersByTime(20_000);
+      expect(agentJobService.getAgentJob).toHaveBeenCalledTimes(2);
+      slow.next({ ...job, run_count: 3 });
+      slow.complete();
+      expect(fixture.componentInstance.job()?.run_count).toBe(3);
+
+      vi.advanceTimersByTime(20_000);
+      expect(fixture.componentInstance.job()?.status).toBe('complete');
+      expect(agentJobService.getAgentJob).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens the associated chat after a successful run-now trigger', () => {

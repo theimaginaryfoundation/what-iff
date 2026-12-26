@@ -4,7 +4,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 
 import { PersonalitiesPageComponent } from './personalities-page.component';
 import { PersonalityService } from '../../core/services/personality.service';
@@ -153,6 +153,53 @@ describe('PersonalitiesPageComponent', () => {
     component.onFiltersChanged({ query: 'quinn', sort: 'recent', defaultOnly: false });
     expect(personalityService.listPersonalities).toHaveBeenCalledTimes(1);
     expect(vi.mocked(personalityService.listPersonalities).mock.lastCall![2]).toEqual({ name: 'quinn' });
+  });
+
+  describe('with more personalities than one page of the API holds', () => {
+    beforeEach(() => {
+      const all = Array.from({ length: 130 }, (_, i) => makePersonality({ id: `many-${i}`, name: `Persona ${i}` }));
+      personalityService.listPersonalities.mockImplementation((page = 1, limit = 10) =>
+        of({ results: all.slice((page - 1) * limit, page * limit), total_count: all.length, page }),
+      );
+    });
+
+    it('shows all of them', () => {
+      component.loadPersonalities();
+      expect(component.visiblePersonalities()).toHaveLength(130);
+      expect(component.totalCount()).toBe(130);
+    });
+
+    it('opens the editor for one past the first page', () => {
+      queryParamMap$.next(convertToParamMap({ edit: 'many-125' }));
+      component.loadPersonalities();
+      expect(component.editingPersonality()?.id).toBe('many-125');
+    });
+  });
+
+  it('says so when the list cannot be loaded, and offers another try', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    personalityService.listPersonalities.mockReturnValueOnce(throwError(() => new Error('down')));
+    component.personalities.set([]);
+    component.loadPersonalities();
+    fixture.detectChanges();
+    expect(component.showWelcome()).toBe(false);
+    const alert = fixture.nativeElement.querySelector('[role="alert"]') as HTMLElement;
+    expect(alert.textContent).toContain('Could not load your personalities.');
+    alert.querySelector('button')!.click();
+    fixture.detectChanges();
+    expect(component.visiblePersonalities()).toHaveLength(3);
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('keeps the newest search when an older one answers last', () => {
+    const older = new Subject<{ results: Personality[]; total_count: number; page: number }>();
+    personalityService.listPersonalities.mockReturnValueOnce(older);
+    component.onFiltersChanged({ query: 'q', sort: 'recent', defaultOnly: false });
+    const newest = makePersonality({ id: 'quinn', name: 'Quinn' });
+    personalityService.listPersonalities.mockReturnValueOnce(of({ results: [newest], total_count: 1, page: 1 }));
+    component.onFiltersChanged({ query: 'quinn', sort: 'recent', defaultOnly: false });
+    older.next({ results: [], total_count: 0, page: 1 });
+    expect(component.personalities().map(p => p.id)).toEqual(['quinn']);
   });
 
   it('open action navigates to detail', () => {

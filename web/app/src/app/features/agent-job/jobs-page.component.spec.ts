@@ -35,7 +35,7 @@ describe('JobsPageComponent', () => {
       deleteOne: vi.fn().mockName('deleteOne'),
     };
     const confirmation = {
-      confirm: vi.fn().mockName('ConfirmationService.confirm'),
+      confirm: vi.fn().mockName('ConfirmationService.confirm').mockResolvedValue(true),
     };
     const router = {
       navigate: vi.fn().mockName('Router.navigate'),
@@ -126,6 +126,17 @@ describe('JobsPageComponent', () => {
     expect(fixture.nativeElement.querySelector('footer')).toBeNull();
   });
 
+  it('says why a pause or a delete failed', async () => {
+    const page = fixture.componentInstance;
+    view.updateStatus.mockReturnValue(throwError(() => new Error('The scheduler is busy')));
+    await page.onTogglePauseResume({ id: 'job-1', nextStatus: 'paused' });
+    expect(page.runNowError()).toBe('The scheduler is busy');
+
+    view.deleteOne.mockReturnValue(throwError(() => new Error('')));
+    await page.onDelete('job-1');
+    expect(page.runNowError()).toBe('Failed to delete the job');
+  });
+
   it('shows why Run now failed and lets it be dismissed', () => {
     view.jobs.set([job('job-1', 'Morning summary')]);
     view.runNow.mockReturnValue(throwError(() => new Error('Job run limit reached — try again at 3:05 PM.')));
@@ -141,6 +152,20 @@ describe('JobsPageComponent', () => {
     (alert.querySelector('button') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="run-now-error"]')).toBeNull();
+  });
+
+  it.each([
+    ['paused', (page: JobsPageComponent) => page.onTogglePauseResume({ id: 'job-1', nextStatus: 'paused' })],
+    ['deleted', (page: JobsPageComponent) => page.onDelete('job-1')],
+  ])('shows why a job could not be %s', async (_what, act) => {
+    vi.mocked(TestBed.inject(ConfirmationService).confirm).mockResolvedValue(true);
+    view.updateStatus.mockReturnValue(throwError(() => new Error('Job not found')));
+    view.deleteOne.mockReturnValue(throwError(() => new Error('Job not found')));
+
+    await act(fixture.componentInstance);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain('Job not found');
   });
 
   it('clears an earlier Run now error when a run is triggered', () => {

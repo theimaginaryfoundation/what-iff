@@ -76,3 +76,35 @@ func TestMistralAdapter_ReplaysThinkingChunkOnToolCall(t *testing.T) {
 	require.Equal(t, "call_1", assistant.Get("tool_calls.0.id").String())
 	require.False(t, assistant.Get("reasoning_content").Exists())
 }
+
+// Every path that puts a user message after tool results reaches Mistral with an assistant message
+// between them, and an order Mistral accepts is sent as it is.
+func TestMistralAdapter_NoUserMessageDirectlyAfterToolMessage(t *testing.T) {
+	toolCall := chatCompletionToolCallJSON("m1", "call_1", "lookup", `{}`)
+	results := []ToolResult{{ID: "call_1", Output: "found"}}
+	for name, tc := range map[string]struct {
+		next func(a *MistralAdapter) error
+		want string
+	}{
+		"results only": {func(a *MistralAdapter) error { _, _, err := a.Call(context.Background()); return err }, `["user","assistant","tool"]`},
+		"mid-turn follow-up": {func(a *MistralAdapter) error {
+			a.AppendUserNote("also this")
+			_, _, err := a.Call(context.Background())
+			return err
+		}, `["user","assistant","tool","assistant","user"]`},
+		"final answer": {func(a *MistralAdapter) error { _, err := a.ForceFinalResponse(context.Background()); return err }, `["user","assistant","tool","assistant","user"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, requestBody := sequencedJSONServer(t, []string{toolCall, chatCompletionTextJSON("m2", "done")})
+			defer srv.Close()
+			a := NewMistralAdapter(NewMistralProvider("k", srv.URL, nil, nil), openai.ChatCompletionNewParams{
+				Model: "mistral-medium-3-5", Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+			}, nil, nil)
+			_, _, err := a.Call(context.Background())
+			require.NoError(t, err)
+			a.AppendToolResults(results)
+			require.NoError(t, tc.next(a))
+			require.JSONEq(t, tc.want, gjson.GetBytes(requestBody(1), "messages.#.role").Raw)
+		})
+	}
+}

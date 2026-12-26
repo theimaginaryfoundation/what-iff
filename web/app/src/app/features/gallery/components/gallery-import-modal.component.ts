@@ -7,6 +7,7 @@ import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { PersonaAccentScopeComponent } from '../../personality/picker/persona-accent-scope.component';
 import { AuthImagePipe } from '../../../core/pipes/auth-image.pipe';
 import { AsyncPipe } from '@angular/common';
+import { galleryFilenameFromBaseName } from '../helpers/gallery-filename.helpers';
 import { ALLOWED_UPLOAD_EXTENSIONS, isMimeOrExtensionAllowedForChatUpload } from '../../chat/chat.constants';
 
 export interface GalleryImportPersonalityOption {
@@ -119,7 +120,7 @@ export class GalleryImportModalComponent {
       this.error.set('Choose a personality when using "Pin to personality".');
       return;
     }
-    const normalizedTitle = normalizeTitleWithFileExtension(title, file.name);
+    const normalizedTitle = galleryFilenameFromBaseName(file.name, title);
     this.submitFile.emit({
       personalityId,
       file,
@@ -141,25 +142,4 @@ export class GalleryImportModalComponent {
       fileInput.nativeElement.value = '';
     }
   }
-}
-
-function normalizeTitleWithFileExtension(title: string, originalFileName: string): string {
-  const trimmed = title.trim();
-  if (!trimmed) {
-    return originalFileName;
-  }
-  const extension = extractExtension(originalFileName);
-  if (!extension || extractExtension(trimmed)) {
-    return trimmed;
-  }
-  return `${trimmed}.${extension}`;
-}
-
-function extractExtension(name: string): string {
-  const normalized = name.trim();
-  const lastDot = normalized.lastIndexOf('.');
-  if (lastDot <= 0 || lastDot === normalized.length - 1) {
-    return '';
-  }
-  return normalized.slice(lastDot + 1);
 }

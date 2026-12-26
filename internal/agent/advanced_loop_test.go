@@ -274,6 +274,7 @@ func TestAdvancedLoop_CompactsIntoFreshAdapter(t *testing.T) {
 	assert.Equal(t, provider.SegmentKindUserMessage, rebuiltWith.Segments[len(rebuiltWith.Segments)-1].Kind)
 	assert.Empty(t, first.Continuations(), "a compacted run starts fresh instead of continuing the old adapter")
 	assert.Len(t, chatCtx.calls, 4, "calls from the replaced adapter still count")
+	assert.Equal(t, 2, chatCtx.compactedAt, "the replaced adapter had made two calls")
 	assert.Equal(t, 1, chatCtx.advancedContext.compactions, "the X-ray is told the run compacted")
 	usage := second.CallUsage()
 	require.NotEmpty(t, usage)

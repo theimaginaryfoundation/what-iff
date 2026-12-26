@@ -104,7 +104,7 @@ Once created, jobs can be updated from the job panel, so you can change any sett
 
 You can start up to **10 job runs in any 30 minutes**, across all your jobs together. Scheduled runs, runs you start with **Run now** and `background` messages from [webhooks](webhooks.md) all count, even if they fail or you stop them. Each one stops counting 30 minutes after it started.
 
-At the limit, **Run now** tells you when to try again. A scheduled run may wait and retry a few minutes later; if there's still no room, it's skipped and a message in its thread says so. If that keeps happening, space your schedules out.
+At the limit, **Run now** tells you when to try again. A scheduled run may wait and retry a few minutes later; if there's still no room, it's skipped and a message in its thread says so. A job set to run only once is then marked as failed; give it a new time to run it after all. If that keeps happening, space your schedules out.
 
 This isn't a limit on how many jobs run at the same time. Different jobs can overlap, but a job never runs twice at once.
 

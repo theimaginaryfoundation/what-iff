@@ -138,6 +138,8 @@ type fakeStore struct {
 	lease    uuid.UUID
 	takeOver bool
 	finished []models.RemoteSyncRunResult
+	// extends counts lease renewals.
+	extends int
 	// rematches counts persona rematch calls; rematchN is what each reports.
 	rematches int
 	rematchN  int
@@ -220,6 +222,7 @@ func (s *fakeStore) hold() uuid.UUID {
 func (s *fakeStore) ExtendRemoteSyncLease(_ context.Context, _, lease uuid.UUID, _ time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.extends++
 	if s.takeOver {
 		s.lease, s.takeOver = uuid.New(), false
 	}
@@ -486,9 +489,38 @@ func TestARunOvertakenByAnotherStopsAndLeavesItsLeaseAlone(t *testing.T) {
 	store.takeOver = true
 
 	s.runClaimed(context.Background(), store.account.UserID, store.hold())
-	assert.Len(t, store.applied, 1, "stops after the thread whose extension found the lease gone")
+	assert.Empty(t, store.applied, "stops before the thread whose extension found the lease gone")
 	assert.Empty(t, store.finished, "the run that took over records the outcome")
 	assert.True(t, store.leased, "and keeps its lease")
+}
+
+// Threads that time out one after another can outlast the lease, so they renew it too.
+func TestFailingThreadsKeepTheLease(t *testing.T) {
+	remote, store := newFakeRemote(), newFakeStore()
+	for i := range 3 {
+		remote.msgErr[remote.addThread("t", 1, t0.Add(time.Duration(i)*time.Minute))] = &Error{Kind: KindServer, Status: 502}
+	}
+	newTestSyncer(store, remote, Config{}).RunDue(context.Background())
+	assert.Equal(t, 3, store.last().Stats.ThreadsFailed)
+	assert.Equal(t, 3, store.extends)
+}
+
+func TestAFailedThreadBehindAnUnchangedPageIsRetried(t *testing.T) {
+	remote, store := newFakeRemote(), newFakeStore()
+	bad := remote.addThread("bad", 1, t0)
+	for i := range PageSize {
+		remote.addThread("t", 1, t0.Add(time.Duration(i+1)*time.Minute))
+	}
+	remote.msgErr[bad] = &Error{Kind: KindServer, Status: 502}
+	store.account.FullWalk = true
+	s := newTestSyncer(store, remote, Config{MaxThreadsPerRun: 1000})
+	s.RunDue(context.Background())
+	require.Equal(t, 1, store.last().Stats.ThreadsFailed)
+
+	delete(remote.msgErr, bad)
+	s.RunDue(context.Background())
+	assert.Contains(t, store.applied, bad)
+	assert.Equal(t, models.RemoteSyncStatusOK, store.last().Status)
 }
 
 func TestARunThatPanicsIsRecordedAsFailed(t *testing.T) {

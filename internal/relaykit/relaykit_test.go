@@ -2,6 +2,8 @@ package relaykit
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -12,9 +14,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestTurnQueueRunsOneAtATimePerThreadAndBoundsTheQueue(t *testing.T) {
@@ -445,6 +449,17 @@ type fakeConn struct{ closed atomic.Bool }
 
 func (c *fakeConn) Close() error { c.closed.Store(true); return nil }
 
+func TestOnlyAFailedLookupOfAConnectionIsLogged(t *testing.T) {
+	gone := errors.New("binding not found")
+	core, logs := observer.New(zap.InfoLevel)
+
+	LogUnreadBinding(zap.New(core), fmt.Errorf("read: %w", gone), gone, uuid.New(), uuid.New())
+	assert.Zero(t, logs.Len(), "the owner removed it")
+
+	LogUnreadBinding(zap.New(core), errors.New("database is busy"), gone, uuid.New(), uuid.New())
+	assert.Equal(t, 1, logs.FilterLevelExact(zap.ErrorLevel).Len())
+}
+
 func TestSupervisorReconcileFollowsFingerprints(t *testing.T) {
 	type target struct {
 		id uuid.UUID
@@ -518,6 +533,74 @@ func TestSplitTextTakesThePlatformsLimit(t *testing.T) {
 	}
 	assert.Len(t, SplitText(text, 4000), 1)
 	assert.Equal(t, "Couldn't attach to Slack (too large, too many, or unavailable): a.png, b.pdf", SkippedNote("Slack", []string{"a.png", "b.pdf"}))
+}
+
+func TestSplitTextReadsCodeOnOneLineAsText(t *testing.T) {
+	table, wrapped := "| a | b |\n|---|---|\n| 1 | 2 |", "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```"
+	prose := strings.TrimSpace(strings.Repeat("more words ", 8))
+	assert.Equal(t, []string{"Run:\n\n```npm install```\n\nThen see:\n\n" + wrapped, prose, prose},
+		SplitText("Run:\n\n```npm install```\n\nThen see:\n\n"+table+"\n\n"+prose+"\n\n"+prose, 100))
+	for _, text := range []string{
+		"````md\n```\n" + table + "\n```\n" + table + "\n````", // a shorter fence inside a longer one
+		"```\n" + table + "\n````",                             // a longer closing fence
+	} {
+		assert.Equal(t, text+"\n"+wrapped, TablesToCodeBlocks(text+"\n"+table))
+	}
+	assert.Equal(t, "```\nx\n``` and then\n"+wrapped, TablesToCodeBlocks("```\nx\n``` and then\n"+table), "text may follow a closing fence")
+}
+
+// Every length of block around the limit: no part too long, none unbalanced, none without code.
+func TestSplitTextNeverPostsAnEmptyCodeBlock(t *testing.T) {
+	for _, fence := range []string{"```", "````"} {
+		for lines := 1; lines < 200; lines++ {
+			parts := SplitText(fence+"go\n"+strings.Repeat("x\n", lines)+fence, 100)
+			got := 0
+			for _, p := range parts {
+				require.LessOrEqual(t, len([]rune(p)), 100, "%d lines", lines)
+				require.True(t, strings.HasPrefix(p, fence+"go\nx") && strings.HasSuffix(p, "x\n"+fence), "%d lines: %q", lines, p)
+				got += strings.Count(p, "x\n")
+			}
+			require.Equal(t, lines, got)
+		}
+	}
+}
+
+func TestSplitTextKeepsAFenceWithItsCode(t *testing.T) {
+	const limit = 200
+	for _, code := range []string{"x", strings.Repeat("x", 60), strings.Repeat("x", 450), "\nx"} {
+		for above := range limit + 5 {
+			text := strings.Repeat("a", above) + "\n```go\n" + strings.Repeat(code+"\n", 5) + "```\nand more " + strings.Repeat("b", limit)
+			var all string
+			for _, p := range SplitText(text, limit) {
+				require.LessOrEqual(t, len([]rune(p)), limit, "%d characters above the code", above)
+				require.Zero(t, strings.Count(p, "```")%2, "every part closes its code: %q", p)
+				require.NotRegexp(t, "```go\\s*```", p, "%d characters above the code", above)
+				all += p
+			}
+			for _, c := range "axb" {
+				require.Equal(t, strings.Count(text, string(c)), strings.Count(all, string(c)), "%d characters above the code", above)
+			}
+		}
+	}
+}
+
+func TestAThreadIsClosedWithoutItsPersona(t *testing.T) {
+	for _, tt := range []struct {
+		err    error
+		broken string
+	}{
+		{datastore.ErrPersonalityNotFound, datastore.PersonaDeletedError},
+		{errors.New("database down"), ""},
+	} {
+		broken := ""
+		open := ThreadOpen(Gate{
+			Chat:       &models.Chat{ContextScope: models.ContextScopeSandbox},
+			PersonaErr: tt.err,
+			MarkBroken: func(reason string) { broken = reason },
+		})
+		assert.False(t, open, "%v", tt.err)
+		assert.Equal(t, tt.broken, broken)
+	}
 }
 
 func TestMessageBody(t *testing.T) {

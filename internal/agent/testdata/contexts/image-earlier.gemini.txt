@@ -22,7 +22,12 @@ messages:
 
       {{about these instructions}}
     role: system
-  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] What is this?
+  - content:
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] What is this?
+        type: text
+      - image_url:
+          url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<heron.png>.jpg}}
+        type: image_url
     role: user
   - content: A grey heron, badly drawn.
     role: assistant

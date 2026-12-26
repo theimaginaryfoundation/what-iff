@@ -14,6 +14,7 @@ import {
   reorderElement,
   styleParagraphs,
   styleRuns,
+  toggleBullets,
   updateElement,
 } from './deck-commands';
 import { shapePath } from './shape-paths';
@@ -79,6 +80,18 @@ describe('deck commands', () => {
     });
   });
 
+  it('formats a new shape before anything is typed in it', () => {
+    const shape = newShape('rect', 0, 0, 50, 50, '#FF0000');
+    const bold = styleRuns(shape, { bold: true });
+    expect(bold.kind === 'shape' && bold.text?.paragraphs).toEqual([{ align: 'left', runs: [{ text: '', bold: true }] }]);
+    const bulleted = toggleBullets(bold);
+    expect(bulleted.kind === 'shape' && bulleted.text?.paragraphs).toEqual([
+      { align: 'left', runs: [{ text: '', bold: true }], bullet: { type: 'bullet', level: 0 } },
+    ]);
+    const plain = toggleBullets(toggleBullets(shape));
+    expect(plain.kind === 'shape' && plain.text?.paragraphs).toEqual([{ align: 'left', runs: [] }]);
+  });
+
   it('undoes and redoes whole decks', () => {
     const history = new DeckHistory(2);
     const d0 = blankDeck('d', 'Deck');
@@ -141,6 +154,27 @@ describe('text dom', () => {
       { align: 'left', bullet: { type: 'bullet', level: 1 }, runs: [{ text: 'nested', underline: true }] },
       { align: 'left', bullet: { type: 'number', level: 0 }, runs: [{ text: 'first', link: 'https://x.y' }] },
     ]);
+  });
+
+  it('gives an empty paragraph a line inside its formatting, so typed text takes it', () => {
+    const paragraphs = [
+      { align: 'left' as const, runs: [{ text: '', bold: true }] },
+      { align: 'center' as const, runs: [] },
+    ];
+    const root = document.createElement('div');
+    root.innerHTML = paragraphsToHtml(paragraphs);
+    const line = root.querySelector('br')!;
+    expect(line.parentElement!.style.fontWeight).toBe('bold');
+    expect(root.querySelectorAll('p')[1].querySelectorAll('br')).toHaveLength(1);
+    // Nothing typed: the line is not a line break.
+    expect(domToParagraphs(root)).toEqual(paragraphs);
+    // The browser swaps the line for what is typed.
+    line.replaceWith('Hello');
+    expect(domToParagraphs(root)[0]).toEqual({ align: 'left', runs: [{ text: 'Hello', bold: true }] });
+
+    root.innerHTML = paragraphsToHtml([]);
+    expect(root.querySelectorAll('p > br')).toHaveLength(1);
+    expect(domToParagraphs(root)).toEqual([{ align: 'left', runs: [] }]);
   });
 
   it('normalises what browsers leave behind while editing', () => {

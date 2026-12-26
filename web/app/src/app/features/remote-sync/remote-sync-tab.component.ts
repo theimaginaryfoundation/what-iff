@@ -15,6 +15,8 @@ export const HOSTED_TOOLS_URL = 'https://app.whatiff.chat/integrations';
 
 /** How often the tab re-reads the status while a run is going. */
 const POLL_MS = 2000;
+/** The longest wait between polls while they keep failing. */
+const MAX_POLL_MS = 30_000;
 
 /**
  * The host (and port) of a server address as typed, scheme optional; '' when it doesn't parse.
@@ -253,6 +255,9 @@ export class RemoteSyncTabComponent implements OnInit {
   /** How often to re-read the status while a run is going (tests shorten it). */
   pollMs = POLL_MS;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped when polling stops, so an answer still on its way is not applied. */
+  private pollRun = 0;
+  private failedPolls = 0;
 
   readonly defaultBaseUrl = computed(() => this.settings()?.default_base_url || 'https://api.whatiff.chat');
   readonly tokenPlaceholder = computed(() => {
@@ -415,22 +420,31 @@ export class RemoteSyncTabComponent implements OnInit {
   }
 
   private schedulePoll(): void {
-    if (this.pollTimer) return;
-    this.pollTimer = setTimeout(() => void this.poll(), this.pollMs);
+    if (this.pollTimer || this.destroyRef.destroyed) return;
+    const delay = Math.min(this.pollMs * 2 ** this.failedPolls, MAX_POLL_MS);
+    this.pollTimer = setTimeout(() => void this.poll(), delay);
   }
 
   private async poll(): Promise<void> {
     this.pollTimer = null;
+    const run = this.pollRun;
     try {
       const s = await firstValueFrom(this.api.get());
+      if (run !== this.pollRun) return;
+      this.failedPolls = 0;
       this.settings.set(s);
       if (s.running) this.schedulePoll();
     } catch {
-      // A transient failure while polling is not worth an error banner; the next action re-reads.
+      if (run !== this.pollRun) return;
+      // Not worth an error banner, but the run is still on: ask again, a little later each time.
+      this.failedPolls++;
+      this.schedulePoll();
     }
   }
 
   private stopPolling(): void {
+    this.pollRun++;
+    this.failedPolls = 0;
     if (this.pollTimer) clearTimeout(this.pollTimer);
     this.pollTimer = null;
   }

@@ -97,11 +97,17 @@ type Step = 'closed' | 'explain' | 'code';
                 <ui-button variant="ghost" size="sm" [disabled]="busy()" (activate)="cancel()">Cancel</ui-button>
               </div>
             }
-          } @else {
+          } @else if (!error()) {
             <p class="delete-account__muted">Loading…</p>
           }
           @if (error()) {
             <p class="delete-account__error" role="alert" data-testid="delete-account-error">{{ error() }}</p>
+            @if (!status()) {
+              <div class="delete-account__actions">
+                <ui-button variant="secondary" size="sm" data-testid="delete-account-retry" (activate)="start()">Try again</ui-button>
+                <ui-button variant="ghost" size="sm" data-testid="delete-account-close" (activate)="cancel()">Close</ui-button>
+              </div>
+            }
           }
         </div>
       }

@@ -121,7 +121,7 @@ input:
     role: developer
   - content: |
       [Earlier tool result — update_plan (1 turn ago)]
-      {"open_items":0,"success":true,"total":1}
+      {"open_items":1,"success":true,"total":1}
     role: developer
   - content: |
       [Earlier tool result — list (1 turn ago)]
@@ -129,7 +129,7 @@ input:
     role: developer
   - content: |
       [Earlier tool result — update_plan (1 turn ago)]
-      {"open_items":1,"success":true,"total":1}
+      {"open_items":0,"success":true,"total":1}
     role: developer
   - content: |
       {{tool lifecycle note}}

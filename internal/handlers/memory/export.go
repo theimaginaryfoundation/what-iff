@@ -29,8 +29,7 @@ func (h *Handler) ExportMemories(w http.ResponseWriter, r *http.Request) {
 
 	filename := fmt.Sprintf("memories-%s.zip", time.Now().UTC().Format("20060102-150405"))
 
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	handlerutils.SetAttachmentHeaders(w, filename, "application/zip")
 	w.Header().Set("Cache-Control", "no-cache")
 
 	if err := h.ds.ExportMemories(r.Context(), userID, w); err != nil {
