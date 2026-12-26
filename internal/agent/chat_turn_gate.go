@@ -242,9 +242,11 @@ func (g *chatTurnGate) acquire(ctx context.Context, job *models.Job, chatID uuid
 	if waited > 0 && recordWait != nil {
 		recordWait(waited)
 	}
-	if err == nil && waited > 0 {
-		// A queued job may have been cancelled from another instance, which has no way to stop a
-		// worker here that is not yet running a turn.
+	if err == nil {
+		// The job may have been cancelled since its worker started: a follow-up taken in by the running
+		// turn, or a Stop on another instance, which has no way to stop a worker here that is not yet
+		// running a turn. Checked even when there was no wait, as the turn that took it in may have
+		// finished before this worker got here.
 		if st, serr := g.store.JobStatus(ctx, job.UserID, job.ID); serr == nil && st == models.JobStatusCancelled {
 			err = errQueuedTurnCancelled
 		}

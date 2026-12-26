@@ -59,7 +59,7 @@ Store everything through the `snapWorld` helpers, which give it fixed ids and ti
 `TestTurnSnapshots` keeps the other half: what a turn does.
 Each case in `turnCases` (`internal/agent/snapshot_turns_test.go`) scripts the model's answers, such as "call a tool ten times" or "refuse with a 400", and runs a whole turn.
 Its file in [`internal/agent/testdata/turns`](../internal/agent/testdata/turns) says what came of it: every call, what the job, the messages, the tool rows and the memories hold afterwards, and everything the usage meter was asked and told.
-The cases cover the round limit, Advanced runs, Stop, vendor errors, scheduled jobs, sub-agents, images and compaction.
+The cases cover the round limit, Advanced runs, Stop, follow-ups sent mid-turn, vendor errors, scheduled jobs, sub-agents, images and compaction.
 
 The `meter:` lines are what billing works from.
 A paid action with no `meter: record` line is not charged for.

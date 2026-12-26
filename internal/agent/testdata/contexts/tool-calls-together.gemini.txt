@@ -1,0 +1,115 @@
+Two calls in one answer, one of them refused.
+Gemini (gemini-2.5-pro)
+
+======== request 1: turn 1 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: Gemini (gemini-2.5-pro), from Google Gemini
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] What do I have?
+    role: user
+
+======== request 2: turn 1, call 2 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the same as request 1
+messages: the first 3 the same as request 1, then
+  - content: [tool call]
+    tool_calls:
+      - id: call_00000000000000000000000000000001
+        function:
+          arguments: {"kind":"files"}
+          name: list
+        type: function
+        extra_content:
+          google:
+            thought_signature: signed-thought
+      - id: call_00000000000000000000000000000002
+        function:
+          arguments: {"kind":"nests"}
+          name: list
+        type: function
+        extra_content:
+          google:
+            thought_signature: signed-thought
+    role: assistant
+  - content: {"kind":"files","count":0,"page":1,"items":[]}
+    tool_call_id: call_00000000000000000000000000000001
+    role: tool
+    name: list
+  - content: {"kind":"nests","count":0,"items":null,"error":"unknown kind \"nests\"; expected one of: models, personalities, skills, files, conversations, jobs, mcp_servers"}
+    tool_call_id: call_00000000000000000000000000000002
+    role: tool
+    name: list
+
+======== request 3: turn 2 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the same as request 2
+messages: the first 1 the same as request 2, then
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] What do I have?
+    role: user
+  - content: Nothing.
+    role: assistant
+  - content: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): list → ok; list → error: unknown kind "nests"; expected one of: models, personalities…
+    role: user
+  - content: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
+    role: user
+  - content: |
+      [Earlier tool result — list (1 turn ago)]
+      {"kind":"files","count":0,"page":1,"items":[]}
+    role: user
+  - content: |
+      [Earlier tool result — list (1 turn ago)]
+      {"kind":"nests","count":0,"items":null,"error":"unknown kind \"nests\"; expected one of: models, personalities, skills, files, conversations, jobs, mcp_servers"}
+    role: user
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: Gemini (gemini-2.5-pro), from Google Gemini
+      - Reasoning effort: not set, so the default for this model.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Not even one?
+    role: user
