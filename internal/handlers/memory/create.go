@@ -3,8 +3,8 @@ package memory
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
@@ -43,12 +43,16 @@ type batchCreateFailure struct {
 	Message string `json:"message"`
 }
 
+// classifyMemoryWriteError gives the status and message for a failed memory write. An invalid
+// request says what is wrong with it; anything unexpected stays a plain server error.
 func classifyMemoryWriteError(err error) (int, string) {
 	switch {
+	case errors.Is(err, datastore.ErrMemoryNotFound):
+		return http.StatusNotFound, "Memory not found"
 	case errors.Is(err, datastore.ErrChatNotFound), errors.Is(err, datastore.ErrPersonalityNotFound):
 		return http.StatusNotFound, err.Error()
 	case errors.Is(err, datastore.ErrInvalidRequestBody):
-		return http.StatusBadRequest, "Invalid memory payload"
+		return http.StatusBadRequest, strings.TrimPrefix(err.Error(), datastore.ErrInvalidRequestBody.Error()+": ")
 	default:
 		return http.StatusInternalServerError, "Failed to persist memory"
 	}
@@ -73,19 +77,20 @@ func isValidMemoryConfidence(conf models.MemoryConfidence) bool {
 		conf == models.MemoryConfidenceHigh
 }
 
+// toCreateMemoryInput converts a request item. Its errors name the bad field and go to the caller.
 func toCreateMemoryInput(req createMemoryRequest) (models.CreateMemoryInput, error) {
 	chatID, err := parseOptionalUUID(req.ChatID)
 	if err != nil {
-		return models.CreateMemoryInput{}, err
+		return models.CreateMemoryInput{}, errors.New("invalid chat_id")
 	}
 
 	pinnedID, err := parseOptionalUUID(req.PinnedPersonalityID)
 	if err != nil {
-		return models.CreateMemoryInput{}, err
+		return models.CreateMemoryInput{}, errors.New("invalid pinned_personality_id")
 	}
 
 	if !isValidMemoryConfidence(req.Confidence) {
-		return models.CreateMemoryInput{}, fmt.Errorf("invalid confidence")
+		return models.CreateMemoryInput{}, errors.New("invalid confidence: must be low, medium or high")
 	}
 
 	return models.CreateMemoryInput{
@@ -114,7 +119,7 @@ func (h *Handler) CreateMemory(w http.ResponseWriter, r *http.Request) {
 
 	input, err := toCreateMemoryInput(req)
 	if err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid UUID in request", err)
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), err)
 		return
 	}
 
@@ -125,7 +130,7 @@ func (h *Handler) CreateMemory(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, msg, err)
 		return
 	}
-	h.embedMemories(r.Context(), userID, []uuid.UUID{mem.ID})
+	h.embedMemories(r.Context(), w, userID, []uuid.UUID{mem.ID})
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, mem)
 }
@@ -150,7 +155,7 @@ func (h *Handler) CreateMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 	for _, item := range req.Items {
 		createInput, err := toCreateMemoryInput(item)
 		if err != nil {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid UUID in batch request", err)
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), err)
 			return
 		}
 		input.Items = append(input.Items, createInput)
@@ -163,7 +168,7 @@ func (h *Handler) CreateMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, msg, err)
 		return
 	}
-	h.embedMemories(r.Context(), userID, memoryIDs(memories))
+	h.embedMemories(r.Context(), w, userID, memoryIDs(memories))
 
 	failed := make([]batchCreateFailure, 0, len(skipped))
 	for _, f := range skipped {

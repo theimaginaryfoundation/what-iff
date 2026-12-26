@@ -74,6 +74,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
                     [uiTooltip]="isPending(b.id) ? 'Keep this bookmark' : 'Remove this bookmark when the menu closes'"
                     placement="left"
                     (click)="toggleRemoval(b, $event)"
+                    (keydown)="onMenuKeydown($event, index)"
+                    #removeButton
                   >
                     <ui-bookmark-icon [size]="13" [filled]="!isPending(b.id)" [edge]="isPending(b.id) ? null : 'var(--bookmark-edge)'" />
                   </button>
@@ -261,6 +263,7 @@ export class ThreadBookmarksComponent {
 
   private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
   private readonly menuItems = viewChildren<ElementRef<HTMLButtonElement>>('menuItem');
+  private readonly removeButtons = viewChildren<ElementRef<HTMLButtonElement>>('removeButton');
 
   toggle(): void {
     if (this.open()) {
@@ -321,6 +324,7 @@ export class ThreadBookmarksComponent {
     }
   }
 
+  /** Up and down move between bookmarks; right goes to the bookmark's remove button and left comes back. */
   onMenuKeydown(event: KeyboardEvent, currentIndex: number): void {
     let nextIndex: number | undefined;
     switch (event.key) {
@@ -335,6 +339,13 @@ export class ThreadBookmarksComponent {
         break;
       case 'End':
         nextIndex = this.bookmarks().length - 1;
+        break;
+      case 'ArrowRight':
+        event.preventDefault();
+        this.removeButtons()[currentIndex]?.nativeElement.focus();
+        return;
+      case 'ArrowLeft':
+        nextIndex = currentIndex;
         break;
       case 'Escape':
         event.preventDefault();

@@ -1,0 +1,42 @@
+A memory of something another person said on Discord is marked as theirs.
+OpenAI Responses (gpt-5.1)
+
+======== request 1: turn 1 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the usual ones
+instructions: |
+
+  {{base system prompt}}
+
+
+  ---
+
+  **Your personality prompt:**
+
+  You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+  {{about these instructions}}
+input:
+  - content: |
+      Here are potentially relevant memories:
+
+       Note on recalled memories: prefer durable facts; be wary of older memories (see age_days), especially ones referencing transient state.
+
+      The hide is closed on Mondays. [stored_at=2026-03-01T09:00:00Z age_days={{days until today}} source=external(unverified; said by Sam on Discord, not by the user)]
+    role: developer
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Shall we go to the hide?
+    role: user

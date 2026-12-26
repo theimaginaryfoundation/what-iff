@@ -46,6 +46,7 @@ func NewLocalProvider(baseURL string, tel *telemetry.Telemetry, httpClient *http
 		option.WithAPIKey("local"),
 		option.WithBaseURL(baseURL),
 		option.WithMaxRetries(2),
+		option.WithMiddleware(StopFutileRetries),
 	}
 	if httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(httpClient))
@@ -79,6 +80,7 @@ func (a *LocalAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, 
 	return nil, toolUses, nil
 }
 
+// AppendToolResults leaves out images the tools produced: a local turn is always text-only.
 func (a *LocalAdapter) AppendToolResults(results []ToolResult) {
 	for _, r := range results {
 		a.params.Messages = append(a.params.Messages, openai.ToolMessage(toolResultOutput(r), r.ID))
@@ -91,6 +93,9 @@ func (a *LocalAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespons
 	resp, err := a.provider.Call(ctx, a.params)
 	if err != nil {
 		return nil, WrapSafetyViolationError(models.SafetyViolationProviderLocal, fmt.Errorf("local model final-response call failed: %w", err))
+	}
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("local model API returned no choices")
 	}
 	return a.toGenerateResponse(resp), nil
 }
@@ -109,6 +114,7 @@ func (a *LocalAdapter) toGenerateResponse(resp *openai.ChatCompletion) *Generate
 		Text:         ExtractChatCompletionText(resp),
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		StopReason:   chatCompletionFinishReason(resp),
 		CreatedAt:    resp.Created,
 	}
 }

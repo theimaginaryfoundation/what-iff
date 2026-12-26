@@ -55,7 +55,7 @@ No existing table could hold this.
 | Scheduled run, catch-up run after a timezone change, Run now | Yes, when the scheduler hands it to the agent |
 | Webhook `background` message | Yes, when it is accepted; the limit never holds it back |
 | Run that failed, was stopped or was cancelled, or whose process died | Yes: it started, and may have cost as much as one that worked |
-| Run the plan or credits refused | No: it did nothing, so its row is deleted |
+| Run the plan or credits refused, or whose prompt content moderation could not check (ADR 0x055) | No: it did nothing, so its row is deleted |
 | Deferred run | No; its retry counts once, if it runs |
 | Skipped run: overlap, duplicate dispatch, inactive job, missing values, plan interval, over the limit | No |
 | Run whose thread could not be created | No: it never reached the agent |

@@ -16,14 +16,18 @@ on the developer machine.
 
 | Stage | CI job | Opt-in? |
 | --- | --- | --- |
-| `go` | pr-validation.yml → Validate Go Code (generate, fmt, vet, tidy, check-no-local-models, test-ci + coverage total, build); also skills-check.yml's check-skill-symlinks | default |
+| `go` | pr-validation.yml → Validate Go Code (generate, fmt, vet, tidy, check-no-local-models, check-compose-defaults, test-ci + coverage total, build); also hygiene.yml's check-public-hygiene and check-package-summaries, and skills-check.yml's check-skill-symlinks | default |
 | `mock-e2e` | pr-validation.yml → Mock E2E (hermetic, coverage) via `scripts/mock-e2e.sh` | default |
-| `frontend` | frontend-pr-validation.yml (npm ci, SDK schema drift, lint:e2e, e2e:check-configs, tsc, web-unit-coverage + lcov total, build:prod) | default |
+| `postgres` | pr-validation.yml → Postgres (`make test-postgres`, then `make upgrade-e2e` from the merge base with `origin/main`) | default |
+| `frontend` | frontend-pr-validation.yml (npm ci, SDK schema drift, web-format-check, lint:e2e, e2e:check-configs, e2e:check-visual-coverage, design-review-test, preview-site-test, guides-check, tsc, web-unit-coverage + lcov total, build:prod, build:share:docker) | default |
 | `e2e` | e2e-mock.yml browser (chromium-desktop only) + API Playwright suites against a real API on :8080 with an isolated Postgres | `--e2e` |
 
-Not replayed: Codecov upload/validation, the visual-regression project
+Not replayed: the Docker image build (docker-images.yml; run
+`make compose-smoke` after changing a Dockerfile, `nginx.conf` or
+`docker-compose.yml`), MCP Apps conformance (`make mcp-apps-conformance`),
+the guides warning, Codecov upload/validation, the visual-regression project
 (baselines only match the CI container renderer), other browser shards, and
-the label-gated real-provider jobs (`run-integration`, `run-local-model`).
+the label-gated local-model (`run-local-model`) and design-review jobs.
 The report footer says so.
 
 ## Commands
@@ -85,7 +89,7 @@ Exit status is non-zero when any step failed, so it is safe to chain.
 ## Things to know
 
 - The first `frontend` run does `npm ci`, which takes a few minutes.
-- `mock-e2e` and `e2e` each start their own Postgres via
+- `mock-e2e`, `postgres` and `e2e` each start their own Postgres via
   `docker compose -p <unique project>` and tear it down afterwards. `e2e`
   also needs port 8080 free because the Angular environment hardcodes
   `http://localhost:8080/api`.

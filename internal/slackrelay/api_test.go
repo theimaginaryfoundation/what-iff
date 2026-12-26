@@ -217,8 +217,11 @@ func TestAPIUploadFileInThreeSteps(t *testing.T) {
 		return ok(map[string]any{"upload_url": f.srv.URL + "/upload", "file_id": "F1"})
 	}
 	f.methods["files.completeUploadExternal"] = func(form url.Values) (int, any) { return ok(nil) }
-	require.NoError(t, f.api().UploadFile(context.Background(), "xoxb-1", "C1", "100.1", "chart.png", []byte("png")))
+	id, err := f.api().UploadFile(context.Background(), "xoxb-1", "chart.png", []byte("png"))
+	require.NoError(t, err)
+	assert.Equal(t, "F1", id)
 	assert.Equal(t, "png", string(f.uploaded))
+	require.NoError(t, f.api().ShareFile(context.Background(), "xoxb-1", "C1", "100.1", id, "chart.png"))
 	last := f.calls[len(f.calls)-1]
 	assert.Equal(t, "files.completeUploadExternal", last.Method)
 	assert.JSONEq(t, `[{"id":"F1","title":"chart.png"}]`, last.Form.Get("files"))
@@ -228,7 +231,8 @@ func TestAPIUploadFileInThreeSteps(t *testing.T) {
 	f.methods["files.getUploadURLExternal"] = func(url.Values) (int, any) {
 		return ok(map[string]any{"upload_url": "https://evil.example/upload", "file_id": "F2"})
 	}
-	assert.ErrorIs(t, f.api().UploadFile(context.Background(), "xoxb-1", "C1", "", "x.png", []byte("x")), errFileHost)
+	_, err = f.api().UploadFile(context.Background(), "xoxb-1", "x.png", []byte("x"))
+	assert.ErrorIs(t, err, errFileHost)
 }
 
 func mustURL(t *testing.T, s string) *url.URL {

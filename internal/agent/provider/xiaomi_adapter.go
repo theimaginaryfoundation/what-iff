@@ -64,7 +64,7 @@ func (a *XiaomiAdapter) ContinueWith(text string) {
 }
 
 func NewXiaomiProvider(apiKey, baseURL string, tel *telemetry.Telemetry, httpClient *http.Client) *XiaomiProvider {
-	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2)}
+	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2), option.WithMiddleware(StopFutileRetries)}
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultXiaomiBaseURL
 	}
@@ -151,6 +151,7 @@ func (a *XiaomiAdapter) AppendToolResults(results []ToolResult) {
 	for _, r := range results {
 		a.params.Messages = append(a.params.Messages, openai.ToolMessage(toolResultOutput(r), r.ID))
 	}
+	appendChatCompletionToolImages(&a.params.Messages, results)
 }
 
 func (a *XiaomiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateResponse, error) {
@@ -159,6 +160,9 @@ func (a *XiaomiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 	resp, err := a.call(ctx)
 	if err != nil {
 		return nil, WrapSafetyViolationError(models.SafetyViolationProviderXiaomi, fmt.Errorf("Xiaomi final-response call failed: %w", err))
+	}
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("Xiaomi API returned no choices")
 	}
 	a.final.last = resp
 	return a.toGenerateResponse(resp), nil

@@ -46,6 +46,7 @@ HTTP **middleware** for the API: authentication, role and webhook-scope checks, 
 
 ## Testing
 
+- `auth_test.go` — `AuthMiddleware` and `OptionalAuthMiddleware` over an in-memory database: bad credentials, the context a signed-in user gets, the deletion lock, and an external provider (`auth.ExternalAuthenticatorProvider` is a package global, so these tests do not run in parallel); also `RequireRole` and which role counts when a user holds several.
 - `auth_timezone_test.go` — timezone propagation behavior.
 - `account_lock_test.go` — the pending-deletion lock and its exempt routes.
 - `account_access_test.go` — a build's refusal and failed check for bearer, external, optional and webhook sign-in, on exempt routes too, over in-memory SQLite.

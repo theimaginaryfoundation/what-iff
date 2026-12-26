@@ -23,8 +23,10 @@ ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILT_AT=unknown
 
-# Build the API server binary
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+# Build the API server binary for the image's own architecture, which BuildKit
+# passes in TARGETARCH.
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -ldflags "-X github.com/theimaginaryfoundation/what-iff/internal/buildinfo.Version=${VERSION} \
               -X github.com/theimaginaryfoundation/what-iff/internal/buildinfo.Commit=${COMMIT} \
               -X github.com/theimaginaryfoundation/what-iff/internal/buildinfo.BuiltAt=${BUILT_AT}" \

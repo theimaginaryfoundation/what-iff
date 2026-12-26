@@ -44,10 +44,17 @@ const (
 	rehydrationWaitTimeout  = 120 * time.Second
 	rehydrationPollInterval = 1 * time.Second
 
+	// rehydrationStaleAfter is how long a summary's job may go without a write before its worker is
+	// taken for dead. A running summary heartbeats its job, as a live turn does.
+	rehydrationStaleAfter = datastore.TurnJobStaleAfter
+
 	// importMemoryMaxPerThread caps how many seeded memories we keep per imported thread so one long
 	// conversation can't flood the user's memory store. Set generously: extraction is intentionally
 	// eager (see importMemoryExtractionInstructions), so this is a safety ceiling, not a target.
 	importMemoryMaxPerThread = 30
+	// importMemoryMaxChunks bounds the extraction calls for one long thread. The chunks read are
+	// spread over it (seedMemoryChunks).
+	importMemoryMaxChunks = 3
 	// importMemoryExtractMaxTokens bounds the JSON memory-extraction response per chunk; sized for the
 	// eager target (~15-25 memories) plus headroom.
 	importMemoryExtractMaxTokens = 3000
@@ -68,6 +75,9 @@ func (a *Agent) WaitForThreadRehydration(ctx context.Context, userID, chatID uui
 	if err != nil {
 		a.logger.Warn("rehydration gate: failed to read state", zap.String("chat_id", chatID.String()), zap.Error(err))
 		return
+	}
+	if isRehydrationInFlight(info.State) {
+		info = a.releaseDeadRehydration(ctx, userID, chatID, info)
 	}
 	state := info.State
 	if info.NeedsRehydration() {
@@ -110,6 +120,11 @@ func (a *Agent) WaitForThreadRehydration(ctx context.Context, userID, chatID uui
 					zap.String("chat_id", chatID.String()), zap.String("state", state))
 				return
 			}
+			// A worker that died moments before this turn only shows as dead once its job has gone
+			// unwritten for long enough, which can be during the wait.
+			if a.releaseDeadRehydration(ctx, userID, chatID, info).NeedsRehydration() {
+				a.EnqueueThreadRehydration(ctx, userID, chatID, true)
+			}
 			if time.Now().After(deadline) {
 				a.logger.Warn("rehydration gate: timed out waiting for summary; proceeding degraded",
 					zap.String("chat_id", chatID.String()))
@@ -117,6 +132,28 @@ func (a *Agent) WaitForThreadRehydration(ctx context.Context, userID, chatID uui
 			}
 		}
 	}
+}
+
+// releaseDeadRehydration frees an in-flight chat whose summary worker is gone (its process stopped),
+// so this turn can start the summary again instead of waiting for a run that will never end. It
+// returns the chat's rehydration info as it then stands, or info itself when nothing was released.
+// Best effort: on an error the turn waits.
+func (a *Agent) releaseDeadRehydration(ctx context.Context, userID, chatID uuid.UUID, info datastore.ChatRehydrationInfo) datastore.ChatRehydrationInfo {
+	released, err := a.ds.ReleaseDeadChatRehydration(ctx, userID, chatID, rehydrationStaleAfter)
+	if err != nil {
+		a.logger.Warn("rehydration gate: failed to check for a dead summary run", zap.String("chat_id", chatID.String()), zap.Error(err))
+		return info
+	}
+	if !released {
+		return info
+	}
+	a.logger.Info("rehydration gate: released a summary run that died", zap.String("chat_id", chatID.String()))
+	current, err := a.ds.GetChatRehydrationInfo(ctx, userID, chatID)
+	if err != nil {
+		a.logger.Warn("rehydration gate: failed to re-read state", zap.String("chat_id", chatID.String()), zap.Error(err))
+		return info
+	}
+	return current
 }
 
 func isRehydrationInFlight(state string) bool {
@@ -158,13 +195,39 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 		return false
 	}
 
+	stopTracking := a.trackRehydration(detachedCtx, job, chatID)
 	go func() {
+		defer stopTracking()
 		finish := a.startJobRun(detachedCtx, job)
 		outcome := telemetry.JobOutcomePanic
 		defer func() { finish(outcome) }()
 		outcome = a.runThreadRehydration(detachedCtx, userID, chatID, job.ID)
 	}()
 	return true
+}
+
+// trackRehydration records a summary run as this process's and heartbeats its job, so other turns
+// and instances can tell it from one whose worker died. stop ends both.
+func (a *Agent) trackRehydration(ctx context.Context, job *models.Job, chatID uuid.UUID) (stop func()) {
+	a.rehydrations.add(job.ID, job.UserID, chatID)
+	ctx, cancel := context.WithCancel(ctx)
+	go heartbeatJob(ctx, a.ds, a.logger, chatTurnHeartbeatInterval, job)
+	return func() {
+		cancel()
+		a.rehydrations.remove(job.ID)
+	}
+}
+
+// InterruptInFlightRehydrations ends the summaries this process is running, for a shutdown that will
+// not let them complete: each chat is released so its next use starts the summary again. Best
+// effort: errors are logged.
+func (a *Agent) InterruptInFlightRehydrations(ctx context.Context) {
+	for jobID, run := range a.rehydrations.snapshot() {
+		if err := a.ds.InterruptChatRehydration(ctx, run.userID, run.chatID, jobID, "Interrupted by a server shutdown"); err != nil {
+			a.logger.Warn("shutdown: failed to release an in-flight thread rehydration",
+				zap.String("chat_id", run.chatID.String()), zap.Error(err))
+		}
+	}
 }
 
 // runThreadRehydration executes the summarization and persists the checkpoint + window pointer.
@@ -495,11 +558,20 @@ func chunkMessagesByChars(msgs []models.ChatMessage, maxChars int) [][]models.Ch
 
 // extractAndStoreImportedMemories mines durable long-term memories from a freshly rehydrated imported
 // thread and persists them, mirroring the live checkpoint memory-extraction pipeline minus the
-// scratchpad delta (imported threads have no scratchpad). It chunks long transcripts, accumulates up
-// to importMemoryMaxPerThread, and stores each as an embedded Memory tied to the chat. Best-effort:
-// every failure is logged and never fails the rehydration job. Per product design, this seeds the
+// scratchpad delta (imported threads have no scratchpad). It chunks long transcripts, keeps up to
+// importMemoryMaxPerThread, and stores each as an embedded Memory tied to the chat. Best-effort:
+// every failure, a panic included, is logged and never fails the rehydration job: the thread is
+// already ready, and failing it would summarize and seed it again. Per product design, this seeds the
 // user's memory store so an import leaves them with ~10-20 memories per rehydrated thread.
 func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, chatID uuid.UUID, msgs []models.ChatMessage) {
+	defer func() {
+		if v := recover(); v != nil {
+			a.logger.Error("imported memory extraction: panic",
+				zap.String("chat_id", chatID.String()),
+				zap.Any("panic", v),
+				zap.ByteString("stack", debug.Stack()))
+		}
+	}()
 	if a.memoryTool == nil {
 		return
 	}
@@ -513,24 +585,21 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 		return
 	}
 
-	// Chunk long transcripts so each extraction call stays within budget; accumulate across chunks up
-	// to the per-thread cap.
-	chunks := chunkMessagesByChars(msgs, rehydrationChunkChars)
+	// Chunk long transcripts so each extraction call stays within budget. Each chunk gets an even
+	// share of what is left of the per-thread cap, so the early ones cannot use it up and leave the
+	// recent part of the thread unread; what one doesn't use goes to the later ones.
+	chunks := seedMemoryChunks(chunkMessagesByChars(msgs, rehydrationChunkChars))
 	var extracted []models.ExtractedMemory
-	for _, chunk := range chunks {
-		if len(extracted) >= importMemoryMaxPerThread {
-			break
-		}
+	for i, chunk := range chunks {
 		mems, err := a.extractMemoriesFromTranscript(ctx, userID, buildTranscript(chunk, tz))
 		if err != nil {
 			a.logger.Warn("imported memory extraction: chunk failed",
 				zap.String("chat_id", chatID.String()), zap.Error(err))
 			continue
 		}
-		extracted = append(extracted, mems...)
+		share := (importMemoryMaxPerThread - len(extracted)) / (len(chunks) - i)
+		extracted = append(extracted, memoryutil.NormalizeExtractedMemories(mems, share)...)
 	}
-
-	memories := memoryutil.NormalizeExtractedMemories(extracted, importMemoryMaxPerThread)
 
 	// Evaluate the thread's personality now, at rehydration time (not when it was imported or
 	// unarchived), so a personality assigned or re-assigned since is honoured. CreateMemory applies
@@ -545,7 +614,7 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 	}
 
 	stored, pinned := 0, 0
-	for _, mem := range memories {
+	for _, mem := range extracted {
 		embedding, err := a.memoryTool.CreateEmbedding(ctx, mem.Content)
 		if err != nil {
 			a.logger.Warn("imported memory extraction: embedding failed",
@@ -575,9 +644,22 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 	a.logger.Info("imported memory extraction complete",
 		zap.String("chat_id", chatID.String()),
 		zap.String("personality_id", personalityID.String()),
-		zap.Int("candidates", len(memories)),
+		zap.Int("candidates", len(extracted)),
 		zap.Int("stored", stored),
 		zap.Int("pinned_to_personality", pinned))
+}
+
+// seedMemoryChunks picks the chunks of a thread that memories are seeded from: all of them up to
+// importMemoryMaxChunks, else that many spread evenly from the first to the newest, in order.
+func seedMemoryChunks(chunks [][]models.ChatMessage) [][]models.ChatMessage {
+	if len(chunks) <= importMemoryMaxChunks {
+		return chunks
+	}
+	picked := make([][]models.ChatMessage, 0, importMemoryMaxChunks)
+	for i := range importMemoryMaxChunks {
+		picked = append(picked, chunks[i*(len(chunks)-1)/(importMemoryMaxChunks-1)])
+	}
+	return picked
 }
 
 // extractMemoriesFromTranscript runs one structured-JSON memory-extraction call over a plain

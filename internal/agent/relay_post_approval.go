@@ -16,12 +16,14 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 // relayPostTarget is a channel a post_to_* tool can post to, the same shape for every relay.
@@ -52,12 +54,33 @@ func (t relayPostTarget) post(ctx context.Context) (string, error) {
 
 // relayPostTool is what the shared code needs from one relay's tool.
 type relayPostTool struct {
+	name string
 	// chats reads the thread bound to a channel; nil without storage.
 	chats func(a *Agent) relayChatStore
 	// reaches reports whether the chat has any channel to post to.
-	reaches func(ctx context.Context, a *Agent, chat *models.Chat) bool
+	reaches func(ctx context.Context, a *Agent, chat *models.Chat) (bool, error)
 	// resolve finds the channel a call names, or fails with what the model should do instead.
 	resolve func(ctx context.Context, a *Agent, chat *models.Chat, input []byte) (relayPostTarget, error)
+}
+
+// errChannelsUnread is a post_to_* call whose channels could not be read. It must not read as "no
+// channels", which would have the agent tell the owner their connection is gone.
+var errChannelsUnread = errors.New("the connected channels could not be read just now, so nothing will be posted; try again")
+
+// logChannelsUnread records a failed read of the channels toolName can post to.
+func (a *Agent) logChannelsUnread(toolName string, chat *models.Chat, err error) {
+	a.logger.Error("failed to read the channels a chat can post to",
+		zap.String("tool", toolName), zap.String("chat_id", chat.ID.String()), zap.Error(err))
+}
+
+// resolveRelayPost is tool.resolve with a failed read logged, and its cause kept from the model.
+func (a *Agent) resolveRelayPost(ctx context.Context, tool relayPostTool, chat *models.Chat, input []byte) (relayPostTarget, error) {
+	target, err := tool.resolve(ctx, a, chat, input)
+	if errors.Is(err, errChannelsUnread) {
+		a.logChannelsUnread(tool.name, chat, err)
+		return relayPostTarget{}, errChannelsUnread
+	}
+	return target, err
 }
 
 // relayChatStore is the part of the relay tools' storage the approval rule reads.
@@ -69,27 +92,33 @@ type relayChatStore interface {
 // (builtinApprovalGatedTools) whose prepare is prepareRelayPost.
 var relayPostTools = map[string]relayPostTool{
 	discordPostToolName: {
+		name:  discordPostToolName,
 		chats: func(a *Agent) relayChatStore { return discordToolStoreFor(a) },
-		reaches: func(ctx context.Context, a *Agent, chat *models.Chat) bool {
-			return len(discordChannelsFor(ctx, discordToolStoreFor(a), chat)) > 0
+		reaches: func(ctx context.Context, a *Agent, chat *models.Chat) (bool, error) {
+			channels, err := discordChannelsFor(ctx, discordToolStoreFor(a), chat)
+			return len(channels) > 0, err
 		},
 		resolve: func(ctx context.Context, a *Agent, chat *models.Chat, input []byte) (relayPostTarget, error) {
 			return resolveDiscordPost(ctx, discordToolStoreFor(a), chat, input)
 		},
 	},
 	slackPostToolName: {
+		name:  slackPostToolName,
 		chats: func(a *Agent) relayChatStore { return slackToolStoreFor(a) },
-		reaches: func(ctx context.Context, a *Agent, chat *models.Chat) bool {
-			return len(slackChannelsFor(ctx, slackToolStoreFor(a), chat)) > 0
+		reaches: func(ctx context.Context, a *Agent, chat *models.Chat) (bool, error) {
+			channels, err := slackChannelsFor(ctx, slackToolStoreFor(a), chat)
+			return len(channels) > 0, err
 		},
 		resolve: func(ctx context.Context, a *Agent, chat *models.Chat, input []byte) (relayPostTarget, error) {
 			return resolveSlackPost(ctx, slackToolStoreFor(a), chat, input)
 		},
 	},
 	buzzPostToolName: {
+		name:  buzzPostToolName,
 		chats: func(a *Agent) relayChatStore { return buzzToolStoreFor(a) },
-		reaches: func(ctx context.Context, a *Agent, chat *models.Chat) bool {
-			return len(buzzChannelsFor(ctx, buzzToolStoreFor(a), chat)) > 0
+		reaches: func(ctx context.Context, a *Agent, chat *models.Chat) (bool, error) {
+			channels, err := buzzChannelsFor(ctx, buzzToolStoreFor(a), chat)
+			return len(channels) > 0, err
 		},
 		resolve: func(ctx context.Context, a *Agent, chat *models.Chat, input []byte) (relayPostTarget, error) {
 			return resolveBuzzPost(ctx, buzzToolStoreFor(a), chat, input)
@@ -112,7 +141,7 @@ func relayPostNeedsApproval(ctx context.Context, store relayChatStore, chat *mod
 // also runs on a turn nobody can answer.
 func (a *Agent) prepareRelayPost(ctx context.Context, chatCtx *chatContext, tool relayPostTool, input []byte) (*pendingApproval, error) {
 	chat := chatCtx.chat
-	target, err := tool.resolve(ctx, a, chat, input)
+	target, err := a.resolveRelayPost(ctx, tool, chat, input)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +159,7 @@ func (a *Agent) prepareRelayPost(ctx context.Context, chatCtx *chatContext, tool
 		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
 			// The person approved this channel; it may have been disconnected, or connected to
 			// another thread, while the card waited.
-			now, err := tool.resolve(ctx, a, chat, input)
+			now, err := a.resolveRelayPost(ctx, tool, chat, input)
 			if err != nil {
 				return "", err
 			}
@@ -177,7 +206,15 @@ func (a *Agent) AvailableToolsForChat(ctx context.Context, userID, chatID uuid.U
 func (a *Agent) relayPostToolsMeta(ctx context.Context, chat *models.Chat) []ToolMeta {
 	var out []ToolMeta
 	for _, def := range agenttools.FunctionToolCatalog() {
-		if tool, ok := relayPostTools[def.Spec.Name]; ok && tool.reaches(ctx, a, chat) {
+		tool, ok := relayPostTools[def.Spec.Name]
+		if !ok {
+			continue
+		}
+		reaches, err := tool.reaches(ctx, a, chat)
+		if err != nil {
+			a.logChannelsUnread(tool.name, chat, err)
+		}
+		if reaches {
 			out = append(out, toolMeta(def))
 		}
 	}

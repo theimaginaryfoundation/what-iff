@@ -22,9 +22,8 @@ import { DocxCommentThread, newWordCommentId } from '../docx/docx-comments';
 import { DocDocument } from '../docx/univer-doc-types';
 import { DOCX_MIME, documentToDocx } from '../docx/docx-export';
 import { docxToDocument } from '../docx/docx-import';
-import { FidelityReport } from '../shared/fidelity';
 import { FidelityNoticeComponent } from '../shared/fidelity-notice.component';
-import { UniverEditorBase, UniverKit, UniverUnit } from '../univer/univer-editor-base';
+import { ParsedFile, UniverEditorBase, UniverKit, UniverUnit } from '../univer/univer-editor-base';
 import { DocCommentMarks, FUniver, UNIVER_DOCS_LOADER, UniverDocsKit } from '../univer/univer-loader';
 
 const RENDER_ATTEMPTS = 40;
@@ -202,16 +201,20 @@ export class DocsEditorComponent extends UniverEditorBase<DocDocument, Document>
     this.unitId = null;
   }
 
-  protected async parse(blob: Blob, file: FileAttachment): Promise<{ data: DocDocument; report: FidelityReport }> {
+  protected async parse(blob: Blob, file: FileAttachment): Promise<ParsedFile<DocDocument>> {
     const bytes = await blob.arrayBuffer();
-    this.original = null;
     const result = await docxToDocument(bytes, { id: `doc-${file.id}`, name: file.name });
-    this.original = bytes;
-    this.threads.set(result.comments);
-    this.unplacedComments = result.unplacedComments;
-    this.draft.set(null);
-    if (!result.comments.some(t => t.id === this.activeThreadId())) this.activeThreadId.set(null);
-    return { data: result.document, report: result.report };
+    return {
+      data: result.document,
+      report: result.report,
+      accept: () => {
+        this.original = bytes;
+        this.threads.set(result.comments);
+        this.unplacedComments = result.unplacedComments;
+        this.draft.set(null);
+        if (!result.comments.some(t => t.id === this.activeThreadId())) this.activeThreadId.set(null);
+      },
+    };
   }
 
   protected async createUnit(univerAPI: FUniver, data: DocDocument, readOnly: boolean): Promise<Document> {

@@ -15,6 +15,7 @@ import {
 import { BodyBuilder, BodyContext, extrasXml } from './docx-body';
 import { DocxCommentThread, anchorThreads, readWordComments } from './docx-comments';
 import { noteIdFor, parseNotes } from './docx-notes';
+import { REBUILT_SECTPR, SectionSetup, headerFooterSetup, readSectionSetup, withoutHeaderFooter } from './docx-sections';
 import { parseTableStyles } from './docx-table-styles';
 import { ParsedStyles, parseNumbering, parseStyles, paragraphPropsFromPPr } from './docx-styles';
 import {
@@ -23,7 +24,6 @@ import {
   DocFooter,
   DocHeader,
   DocNote,
-  DocPageSetup,
   DocSectionBreak,
   DocTable,
   DocDrawing,
@@ -176,14 +176,11 @@ export async function packageToDocument(pkg: OoxmlPackage, opts: DocxImportOptio
   if (bodyEl) builder.blocks(bodyEl);
 
   // Section properties: the last w:sectPr describes the document; earlier ones end sections.
-  const sectionSetups: {
-    startIndex: number;
-    setup: DocPageSetup & Pick<DocSectionBreak, 'sectionType' | 'columnProperties' | 'columnSeparatorType'>;
-  }[] = [];
+  const sectionSetups: { startIndex: number; setup: SectionSetup }[] = [];
   for (const { el, startIndex } of sectionsSeen)
     sectionSetups.push({ startIndex, setup: await sectionSetup(el, loadHeaderFooter, fidelity) });
   const last = sectionSetups.pop();
-  const documentStyle: DocDocumentStyle = {
+  let documentStyle: DocDocumentStyle = {
     documentFlavor: 1,
     pageSize: { width: 794, height: 1123 },
     marginTop: 96,
@@ -211,17 +208,23 @@ export async function packageToDocument(pkg: OoxmlPackage, opts: DocxImportOptio
     if (child(settings?.documentElement, NS.w, 'evenAndOddHeaders')) documentStyle.evenAndOddHeaders = 1;
   }
 
-  const body = builder.finish();
+  // Univer takes a section's headers and footers from its own break, else from the section before,
+  // as Word does; those on the document style belong to the first section.
+  const lastHeaderFooter = sectionSetups.length ? headerFooterSetup(documentStyle) : {};
+  if (sectionSetups.length) documentStyle = withoutHeaderFooter(documentStyle);
+
+  const body = builder.finish(lastHeaderFooter);
   // Mid-document sections: each earlier w:sectPr becomes a section break after its paragraph.
+  let inserted = 0;
   for (const section of sectionSetups) {
-    const at = section.startIndex;
+    const at = section.startIndex + inserted;
     if (at <= 0 || body.dataStream[at - 1] !== '\r') continue;
     shiftOffsets(body, at);
     body.dataStream = body.dataStream.slice(0, at) + '\n' + body.dataStream.slice(at);
     body.sectionBreaks!.push({ sectionId: nextId('s'), ...section.setup, startIndex: at });
+    inserted++;
   }
   body.sectionBreaks!.sort((a, b) => a.startIndex - b.startIndex);
-  if (sectionSetups.length) fidelity.drop('Section page setups (all pages take the last one)');
 
   Object.assign(tableSource, builder.tableSource);
   Object.assign(drawings, builder.drawings);
@@ -255,7 +258,8 @@ export async function packageToDocument(pkg: OoxmlPackage, opts: DocxImportOptio
 function styleNumberingMap(stylesDoc: Document | null): Map<string, { numId: string; level: number }> {
   const out = new Map<string, { numId: string; level: number }>();
   if (!stylesDoc) return out;
-  const direct = new Map<string, { numId: string; level: number }>();
+  // null: the style switches off the numbering it would inherit.
+  const direct = new Map<string, { numId: string; level: number } | null>();
   const basedOn = new Map<string, string>();
   for (const el of Array.from(stylesDoc.documentElement.childNodes).filter(
     (n): n is Element => n.nodeType === 1 && (n as Element).localName === 'style',
@@ -265,6 +269,7 @@ function styleNumberingMap(stylesDoc: Document | null): Map<string, { numId: str
     if (!id) continue;
     const props = paragraphPropsFromPPr(child(el, NS.w, 'pPr'));
     if (props.numbering) direct.set(id, props.numbering);
+    else if (props.numberingOff) direct.set(id, null);
     const base = attr(child(el, NS.w, 'basedOn'), NS.w, 'val');
     if (base) basedOn.set(id, base);
   }
@@ -274,10 +279,8 @@ function styleNumberingMap(stylesDoc: Document | null): Map<string, { numId: str
     while (cur && !seen.has(cur)) {
       seen.add(cur);
       const n = direct.get(cur);
-      if (n) {
-        out.set(id, n);
-        break;
-      }
+      if (n) out.set(id, n);
+      if (n !== undefined) break;
       cur = basedOn.get(cur);
     }
   }
@@ -288,41 +291,9 @@ async function sectionSetup(
   sectPr: Element,
   loadHeaderFooter: (relId: string, kind: 'header' | 'footer') => Promise<string | null>,
   fidelity: FidelityCollector,
-): Promise<DocPageSetup & Pick<DocSectionBreak, 'sectionType' | 'columnProperties' | 'columnSeparatorType'>> {
-  const out: DocPageSetup & Pick<DocSectionBreak, 'sectionType' | 'columnProperties' | 'columnSeparatorType'> = {};
-  const pgSz = child(sectPr, NS.w, 'pgSz');
-  const w = num(attr(pgSz, NS.w, 'w'));
-  const h = num(attr(pgSz, NS.w, 'h'));
-  if (w && h) out.pageSize = { width: twipsToPx(w), height: twipsToPx(h) };
-  if (attr(pgSz, NS.w, 'orient') === 'landscape') out.pageOrient = 1;
-  const pgMar = child(sectPr, NS.w, 'pgMar');
-  if (pgMar) {
-    const m = (name: string) => num(attr(pgMar, NS.w, name));
-    const top = m('top'),
-      bottom = m('bottom'),
-      left = m('left'),
-      right = m('right'),
-      header = m('header'),
-      footer = m('footer');
-    if (top !== undefined) out.marginTop = twipsToPx(Math.abs(top));
-    if (bottom !== undefined) out.marginBottom = twipsToPx(Math.abs(bottom));
-    if (left !== undefined) out.marginLeft = twipsToPx(left);
-    if (right !== undefined) out.marginRight = twipsToPx(right);
-    if (header !== undefined) out.marginHeader = twipsToPx(header);
-    if (footer !== undefined) out.marginFooter = twipsToPx(footer);
-  }
-  const start = num(attr(child(sectPr, NS.w, 'pgNumType'), NS.w, 'start'));
-  if (start !== undefined) out.pageNumberStart = start;
-  const type = attr(child(sectPr, NS.w, 'type'), NS.w, 'val');
-  out.sectionType = type === 'continuous' ? 1 : type === 'evenPage' ? 4 : type === 'oddPage' ? 5 : 3;
-  const cols = child(sectPr, NS.w, 'cols');
-  const colCount = num(attr(cols, NS.w, 'num')) ?? 1;
-  if (colCount > 1) {
-    const space = twipsToPx(num(attr(cols, NS.w, 'space')) ?? 720);
-    out.columnProperties = Array.from({ length: colCount }, () => ({ width: 0, paddingEnd: space }));
-    out.columnSeparatorType = attr(cols, NS.w, 'sep') === '1' ? 2 : 1;
-    fidelity.warn('Multiple columns');
-  }
+): Promise<SectionSetup> {
+  const out = readSectionSetup(sectPr);
+  if (out.columnProperties) fidelity.warn('Multiple columns');
   for (const ref of Array.from(sectPr.childNodes).filter(
     (n): n is Element =>
       n.nodeType === 1 &&
@@ -343,13 +314,10 @@ async function sectionSetup(
     else if (which === 'even') out.evenPageFooterId = id;
     else out.defaultFooterId = id;
   }
-  if (child(sectPr, NS.w, 'titlePg')) out.useFirstPageHeaderFooter = 1;
-  const extras = extrasXml(sectPr, MODELLED_SECTPR);
+  const extras = extrasXml(sectPr, REBUILT_SECTPR);
   if (extras) out.docxSectPr = extras;
   return out;
 }
-
-const MODELLED_SECTPR = new Set(['headerReference', 'footerReference', 'type', 'pgSz', 'pgMar', 'pgNumType', 'cols', 'titlePg']);
 
 /** After inserting one character at `at`, every recorded offset at or past it moves by one. */
 function shiftOffsets(body: DocDocument['body'], at: number): void {

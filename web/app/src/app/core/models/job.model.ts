@@ -197,6 +197,8 @@ export interface ChatImportProgress {
   total: number;
   imported: number;
   skipped: number;
+  /** Conversations that could not be read or saved (known when phase is complete). */
+  failed?: number;
   /** Chat IDs created during this import run (present when phase is complete). */
   imported_ids?: string[];
 }

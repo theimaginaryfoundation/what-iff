@@ -95,11 +95,10 @@ This is a paragraph with normal spacing.
 
 This is a paragraph with normal spacing.`
 
-	// The production pipeline deduplicates paragraphs and then StripOpenAIFileLinks normalizes
-	// repeated spaces/tabs, so the surviving unique paragraph uses single internal spaces.
+	// A paragraph that is kept keeps its own spacing, which can be indentation.
 	expectedResult := `This is a paragraph with normal spacing.
 
-This is a paragraph with extra spaces.`
+This   is   a   paragraph   with   extra   spaces.`
 
 	result := testProcessResponseOutput(content)
 	assert.Equal(t, expectedResult, result, "Duplicate paragraphs should be deduplicated")
@@ -378,6 +377,18 @@ func TestProcessResponseOutput_RealResponse_Dedupes(t *testing.T) {
 	got := ProcessResponseOutput(resp)
 	require.Equal(t, 1, strings.Count(got, "artificial intelligence"), "exact duplicate paragraph must be folded to one copy")
 	require.Contains(t, got, "second, different paragraph")
+}
+
+// Indentation carries meaning in code, YAML and nested lists, with or without a file link to drop.
+func TestProcessResponseOutput_KeepsIndentation(t *testing.T) {
+	t.Parallel()
+	content := "Here is the function. It returns zero when the list is empty.\n\n" +
+		"```python\ndef total(items):\n    x = 1\n\n    if not items:\n        return 0\n\n    return x\n```\n\n" +
+		"- a\n    - b\n\n    - c"
+	require.Equal(t, content, ProcessResponseOutput(responseWithOutputText(t, content)))
+
+	withLink := content + "\n\nThat is all. You can [download it](sandbox:/mnt/data/total.py)."
+	require.Equal(t, content+"\n\nThat is all.", ProcessResponseOutput(responseWithOutputText(t, withLink)))
 }
 
 func TestProcessResponseOutput_RealResponse_ShortContentPassesThrough(t *testing.T) {

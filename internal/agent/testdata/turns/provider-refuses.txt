@@ -1,0 +1,18 @@
+The vendor refuses the request. The turn fails and nothing is charged.
+
+======== turn 1: Morning! ========
+call 1
+  failed: 400 the request is wrong
+job: failed {{vendor}} answered 400: the request is wrong
+user message: "Morning!"
+  error: {{vendor}} answered 400: the request is wrong
+meter: check chat_message
+
+======== turn 2: Again? ========
+call 1
+  said "Noted."
+job: complete
+user message: "Again?"
+assistant message: "Noted."
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)

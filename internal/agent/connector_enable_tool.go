@@ -429,7 +429,9 @@ func parseEnableConnectorIDs(raw []string) ([]uuid.UUID, error) {
 // person fixes it.
 func connectorStatusWarning(srv *models.MCPServer) string {
 	switch strings.TrimSpace(srv.Status) {
-	case models.MCPServerStatusRefreshError, models.MCPServerStatusInvalid, models.MCPServerStatusDisabled:
+	case models.MCPServerStatusRefreshError:
+		return fmt.Sprintf("“%s” has a temporary problem: its tools may not work right now.", srv.Name)
+	case models.MCPServerStatusInvalid, models.MCPServerStatusDisabled:
 		return fmt.Sprintf("“%s” needs attention (%s): its tools may not work until you reconnect it in Tools > Connectors.", srv.Name, srv.Status)
 	}
 	return ""

@@ -18,7 +18,7 @@
 ## Non-obvious decisions
 
 - Only one instance should execute the scheduler loop in production clusters — server config documents lock key and retry tuning.
-- **Metrics** (`metrics.go`): every firing counts once on `whatiff.scheduler.runs` by outcome (`ran`, `failed`, `stopped`, `skipped_overlap`, `skipped_inactive`, `load_failed`, `chat_resolve_failed`, `skipped_congestion`, `skipped_plan`, `skipped_needs_values`, `deferred`, `misfire`).
+- **Metrics** (`metrics.go`): every firing counts once on `whatiff.scheduler.runs` by outcome (`ran`, `failed`, `stopped`, `skipped_overlap`, `skipped_inactive`, `load_failed`, `chat_resolve_failed`, `skipped_congestion`, `skipped_plan`, `skipped_moderation`, `skipped_needs_values`, `deferred`, `misfire`).
   Runs that reach the agent also record `whatiff.scheduler.run.duration` (outcome `ran`, `failed` or `stopped`).
   `whatiff.scheduler.lateness` is start time minus the job's stored `next_run_at`, for regular firings only (manual runs and deferred retries have no planned time).
   The manager isn't handed a `*telemetry.Metrics`, so it records through `telemetry.Global()`.
@@ -33,6 +33,12 @@
 - **Accounts that may not run (`job.go`, `account_access.go`):** a run is skipped, with no run recorded and no message, when its account is scheduled for deletion, refused by the build, or could not be checked (`Datastore.CheckAccountAccess`).
   The job stays active and its later runs ask again.
   A one-off job that could not be checked gets a new trigger from reconcile once the skipped run's claim has lapsed (5 minutes); a refused one waits for the scheduler's next start.
+- **Runs content moderation refuses (`moderation.go`, [ADR 0x055](../../../docs/adr/0x055-content-moderation-seam.md)):** a blocked run fails, worded by `runFailureText`; a repeating job stays active and its thread is told once (`blockedAgain`), or each time for a run made by hand.
+  A run whose prompt could not be checked (`agent.ErrPromptNotChecked`) did nothing, so `putOffUnchecked` keeps the job as it is: a repeating job or a run made by hand is skipped without being counted, and a one-off job gets the two deferred retries and then fails.
+  A one-off job moved to a later time while a retry waits is left for its new time (`oneOffEarlySlack`).
+  A one-off job's scheduled run that overlaps another run of the job is tried again too (`retryOverlappedOneOff`), because a hand-made run that could not be checked leaves the job without a trigger.
+  Runs the plan's interval skips keep a blocked job's reason (`carriesBlock`), or the next blocked run would be told again.
+  A reply that could not be checked is an ordinary failure, since the model and its tools already ran.
 - **Run failure text:** `last_error` and the assistant message posted on a failed run use `providerkeys.FailureText`, so a missing provider key reads "No OpenAI API key is set." rather than the transport error.
   There is no separate status value or column; keep the marker and the helper in sync.
 - **Manual runs (`run_now.go`, [ADR 0x053](../../../docs/adr/0x053-manual-job-runs-on-any-instance.md)):** `RunAgentJobNow` works on every instance while the manager is running (`running`, set by `Start` or for the whole of `Run`, leader or follower).
@@ -45,8 +51,16 @@
   `RunAgentJobNow` takes the claim itself before accepting (`acquireAgentJobRunClaim`) and hands it to the run (`executionOptions.claimRelease`); a job already running returns `ErrJobAlreadyRunning`, which the handler answers with 409 `job_already_running`.
 - **Run limit (`run_limit.go`, [ADR 0x064](../../../docs/adr/0x064-agent-job-run-limit.md)):** a user starts at most 10 runs in any rolling 30 minutes, counted from the run log (`agent_job_runs`), never from billing data.
   A run takes its slot in one step with the check (`ReserveAgentJobRun`, in `handleSchedulerCongestion`) and keeps it for the window, whether it works, fails, is stopped or dies.
-  Only a run the plan or credits refused gives it back (`agent.RefusedByPlan`, `discardRun`).
+  Only a run the plan or credits refused, or whose prompt could not be checked, gives it back (`agent.RefusedByPlan`, `agent.ErrPromptNotChecked`, `discardRun`).
   Deferred and skipped runs are never logged; webhook background runs are logged by the agent and count, but are never held back.
+- **One-off jobs over the run limit:** they are deferred twice, like a job with a long interval, also when the limit cannot be read.
+  If there is still no room after that, the job ends `failed` with the reason in `last_error` (`failSkippedOneOff`): left active, it would run at some later restart, long after its time.
+  An instance that stops being the leader before it can defer the run leaves the job active, and the next leader runs it at once.
+  A one-off job moved to a later time while a retry waits is left for its new time (`oneOffEarlySlack`).
+- **Edits during a run:** a run works out its next run and status from the job as it started (`AgentJobRunRecord.Job`), and the datastore stores them only while the job still has that schedule.
+  So a one-off job moved to tomorrow from inside its own run stays active, and `recordAgentJobRunAttempt` takes a job out of the scheduler only when the stored job is no longer active.
+- **Recording a run:** a failed write is tried again for about 20 seconds (`runRecordRetryDelays`).
+  If it still fails, the job keeps its old state, so a finished one-off job stays active and runs once more when the scheduler next starts.
 - **Running at once is a separate limit:** one run per job (the run claim), and no limit on how many different jobs a user has running.
   Do not use one number for the other.
 - **Diagnosing the run limit:** `logRunLimit` writes one `agent job run limit` line per decision (info when a run is deferred, skipped or refused; debug when allowed) with the limit, the runs in the window by source, the window's bounds, the user and, separately, `active_jobs`.
@@ -69,7 +83,6 @@
 - **Stopped runs:** the thread's Stop cancels a scheduled run's turn (ADR 0x039).
   The run returns an error wrapping `agent.ErrTurnStopped`, which `runStopped` tells apart: `last_error` reads `StoppedRunText`, no failure message is posted to the thread, a one-off job ends `complete` rather than `failed`, and the run counts as `stopped`.
   A run cancelled for any other reason (a worker shutting down) carries plain `context.Canceled` and is recorded as a failure.
-  A stopped one-off job still ends `failed`, and the run counts as `failed` in the metrics.
 - **Job parameters (ADR 0x044):** the run sends the prompt rendered with the job's parameter values (`params.Render`), and the reply's `job_run` records that rendered prompt.
   A job whose values are missing is skipped with outcome `skipped_needs_values`; saves keep an active job's values complete, so this only guards races and hand-run paused jobs, which the API already refuses.
   `needs_values` jobs are never scheduled, like every non-active status.
@@ -86,6 +99,7 @@
 - `timezone_test.go` — following the user's timezone, the no-rerun guard (west, east, hourly), the eastbound catch-up (early and late sign-in, hourly), the fingerprint, and storing the next run on reconcile.
 - `repeat_test.go` — repeat jobs: status after each run, the next run recorded, counting to completion through a real execute, Run now finishing a paused series, the fingerprint, the trigger, the congestion bucket and the skipped-run pass-over.
 - `plan_test.go` — skipped runs: the reason stored, one notice per pause, the plan's interval, and one-off jobs failing.
+- `moderation_test.go` — runs content moderation refuses, over the real datastore: blocked, held back and unchecked, on repeating, one-off and hand-run jobs.
 - `metrics_test.go` — run outcomes (overlap, inactive, load failure, chat resolve failure, congestion skip and defer) and lateness rules, via `telemetrytest.UseGlobal` (not parallel).
 
 ## Related documentation

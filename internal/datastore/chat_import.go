@@ -29,6 +29,10 @@ const importHashIndex = "chat_import_hash_user_chats"
 // collapsed back into an equal timestamp at persistence time, restoring UUID-based tie ordering.
 const importedMessageOrderStep = time.Microsecond
 
+// importMessageBatchSize bounds each bulk insert of a conversation's messages: Postgres accepts at
+// most 65,535 parameters in one statement, which a thread of several thousand messages would pass.
+const importMessageBatchSize = 500
+
 // ImportChats persists parsed conversations (from any supported export source) for the user, one
 // transaction per conversation. Imports are intentionally sequential; result is shared across
 // iterations and not goroutine-safe.
@@ -252,15 +256,16 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 		return false
 	}
 
-	if len(messages) > 0 {
-		_, err = tx.ChatMessage.MapCreateBulk(messages, func(c *ent.ChatMessageCreate, i int) {
-			msg := messages[i]
+	for start := 0; start < len(messages); start += importMessageBatchSize {
+		batch := messages[start:min(start+importMessageBatchSize, len(messages))]
+		err = tx.ChatMessage.MapCreateBulk(batch, func(c *ent.ChatMessageCreate, i int) {
+			msg := batch[i]
 			c.SetMessage(msg.Message).
 				SetOrigin(chatmessage.Origin(msg.Origin)).
 				SetReadStatus(chatmessage.ReadStatusRead).
 				SetSentAt(msg.SentAt).
 				SetChatID(entChat.ID)
-		}).Save(ctx)
+		}).Exec(ctx)
 		if err != nil {
 			rollback()
 			d.logger.Error("chat import: failed to bulk create messages",

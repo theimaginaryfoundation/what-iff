@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/reugn/go-quartz/quartz"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -116,6 +117,7 @@ func TestReconcile_RunsAOneOffJobAfterAFailedAccountCheck(t *testing.T) {
 	store := &flakyStore{Datastore: f.ds}
 	m, _ := f.manager(zap.NewNop())
 	m.ds, m.now, m.runClaimLease = store, time.Now, time.Second
+	m.misfires = make(chan quartz.ScheduledJob, schedulerMisfireBufferSize)
 	sched, err := m.newQuartzScheduler()
 	require.NoError(t, err)
 	m.sched = sched

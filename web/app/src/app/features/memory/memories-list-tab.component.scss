@@ -376,8 +376,14 @@
   color: var(--color-text-muted);
 }
 
-.memories-list__move-error {
+.memories-list__move-error,
+.memories-list__action-error {
   color: var(--color-danger);
+}
+
+.memories-list__action-error {
+  margin: 0;
+  font-size: 0.8125rem;
 }
 
 .memories-list__move-cancel {

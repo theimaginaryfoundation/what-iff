@@ -7,7 +7,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 )
 
 // candidateRun adds a completed run of the given origin with a candidate per key and returns the
@@ -54,6 +56,20 @@ func TestSweepExpressionCandidates_DeletesOnlyUntouchedUnkeptOnes(t *testing.T) 
 	require.Len(t, p.Candidates, 9, "the record of the run is kept")
 }
 
+// The gallery offers a personality's candidates to every other personality too, and picking one does
+// not move or rename it.
+func TestSweepExpressionCandidates_KeepsImagesUsedElsewhere(t *testing.T) {
+	f := newExpressionToolFixture(t)
+	ids, j := f.candidateRun(t, ExpressionCandidatesOriginAgent, []string{"happy", "sad"})
+	f.store.sweepable = []*models.Job{j}
+	f.store.usedElsewhere = map[uuid.UUID]bool{ids["happy"]: true}
+
+	f.a.sweepExpressionCandidatesOnce(context.Background(), time.Now())
+
+	require.Equal(t, []uuid.UUID{ids["sad"]}, f.store.deleted)
+	require.NotNil(t, sweptAt(t, f, j.ID))
+}
+
 func TestSweepExpressionCandidates_ModalRunsToo(t *testing.T) {
 	f := newExpressionToolFixture(t)
 	ids, j := f.candidateRun(t, ExpressionCandidatesOriginModal, []string{"happy", "sad"})
@@ -98,4 +114,35 @@ func TestEnqueueExpressionCandidatesJob_TagsTheModalsRuns(t *testing.T) {
 	run := expressionCandidatesRun{origin: ExpressionCandidatesOriginModal}
 	p := run.progress(ExpressionGridKeys, nil, nil)
 	require.Equal(t, ExpressionCandidatesOriginModal, p.Origin)
+}
+
+// A candidate is an ordinary gallery image, so it may have been reused in a chat before the sweep.
+// The chat copy shares its stored image and has to keep showing it.
+func TestDeleteExpressionImages_KeepsTheImageAChatCopyUses(t *testing.T) {
+	a, ds, _, userID, _ := newSkillsAgentFixture(t)
+	files := newRecordingFileStore()
+	a.fileStore = files
+	ctx := context.Background()
+
+	candidate := func(name string) *models.FileAttachment {
+		key := "users/u/images/" + name
+		att, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: name, FileType: "image/png", S3Key: key})
+		require.NoError(t, err)
+		files.objects[key] = []byte("picture")
+		files.objects[storage.FileKeyForImageThumbnail(userID, att.ID)] = []byte("thumbnail")
+		return att
+	}
+	reused, unused := candidate("expression-happy.png"), candidate("expression-sad.png")
+	chatCopy, err := ds.CreateFileAttachmentReference(ctx, userID, reused.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, a.deleteExpressionImages(ctx, userID, []uuid.UUID{reused.ID, unused.ID}))
+
+	for _, id := range []uuid.UUID{reused.ID, unused.ID} {
+		_, err := ds.GetFileAttachment(ctx, userID, id)
+		require.ErrorIs(t, err, datastore.ErrFileAttachmentNotFound)
+	}
+	got, err := ds.GetFileAttachment(ctx, userID, chatCopy.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string][]byte{got.S3Key: []byte("picture")}, files.objects, "only the image the copy shows is left")
 }

@@ -193,6 +193,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "That channel is paused or needs attention, so nothing is posted there. Turn it back on first." | Your personality or the community is paused, or the channel is broken. Fix that on the Buzz tab, then try posting again. |
 | It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and neither the identity nor the community is paused. If the thread was taken out of its sandbox, mentions are paused until you acknowledge it or use **Move to another thread**. Messages from other agents are only answered with **Answer other agents** on. |
 | "Sorry, I couldn't reply to that just now." | The reply failed on WhatIff's side. The notice deliberately says nothing about your account. Check the relay thread to see what happened, then mention it again. |
+| "I was restarted before I could answer. Please ask me again." | WhatIff restarted while your personality was working on that message, or before it got to it. It doesn't start over by itself, because it may already have done part of the work. Mention it again. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
 

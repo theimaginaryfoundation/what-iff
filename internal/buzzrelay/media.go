@@ -218,15 +218,16 @@ func MediaOf(ev nostr.Event) []MediaRef {
 
 // ingestInbound saves the files posted with a mention to the relay thread, so the persona sees
 // them with the message. Files that cannot be added are named in notes for the persona to pass
-// on, rather than dropped silently. room is how many more files the turn takes (a batched turn
-// shares MaxInboundAttachments across its mentions).
-func (s *Service) ingestInbound(ctx context.Context, ep Endpoint, signer Signer, ownerID, chatID uuid.UUID, ev nostr.Event, room int) (atts []*models.FileAttachment, notes []string) {
+// on, rather than dropped silently. room is how many more files the turn may try (a batched
+// turn shares MaxInboundAttachments across its mentions), and tried how many of those this message
+// used.
+func (s *Service) ingestInbound(ctx context.Context, ep Endpoint, signer Signer, ownerID, chatID uuid.UUID, ev nostr.Event, room int) (atts []*models.FileAttachment, tried int, notes []string) {
 	media := MediaOf(ev)
 	if len(media) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if s.Ingest == nil {
-		return nil, []string{fmt.Sprintf("[%d file(s) posted with this message could not be added here]", len(media))}
+		return nil, 0, []string{fmt.Sprintf("[%d file(s) posted with this message could not be added here]", len(media))}
 	}
 	skip := func(m MediaRef, why string) {
 		notes = append(notes, fmt.Sprintf("[File %q was not added: %s]", m.Filename, why))
@@ -271,7 +272,7 @@ func (s *Service) ingestInbound(ctx context.Context, ep Endpoint, signer Signer,
 	if extra > 0 {
 		notes = append(notes, fmt.Sprintf("[%d more file(s) were not added: at most %d files are read at a time]", extra, MaxInboundAttachments))
 	}
-	return atts, notes
+	return atts, len(media), notes
 }
 
 // uploadReplyFiles uploads the files the reply produced to the community's media store and

@@ -119,6 +119,20 @@ describe('ThreadRowComponent', () => {
     expect(emitted).toEqual(['Renamed Thread']);
   });
 
+  it('keeps editing on the Enter that accepts an input-method candidate', () => {
+    const emitted: string[] = [];
+    component.rename.subscribe(payload => emitted.push(payload.name));
+    component.editing.set(true);
+    fixture.detectChanges();
+
+    const input = fixture.nativeElement.querySelector('.thread-row__name-input') as HTMLInputElement;
+    input.value = 'Half';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }));
+
+    expect(emitted).toEqual([]);
+    expect(component.editing()).toBe(true);
+  });
+
   it('renders a star toggle and emits togglePin when clicked', () => {
     const emitted: Chat[] = [];
     component.togglePin.subscribe(thread => emitted.push(thread));

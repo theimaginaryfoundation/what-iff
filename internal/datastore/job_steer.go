@@ -37,6 +37,8 @@ type SteerMessage struct {
 // SteerJobErrorCode; its waiting worker then stops (watchChatJobCancel) instead of running a turn
 // of its own. A job whose claim lost a race (Stop, or the gate let it through) is left alone, so
 // every message is either taken in by the running turn or answered by its own turn, never both.
+// The claims and the read of their messages are one transaction: on an error every job is still
+// queued and runs as the next turn.
 func (d *Datastore) ClaimSteerMessages(ctx context.Context, userID, chatID, runningJobID uuid.UUID, runningCreatedAt time.Time) ([]SteerMessage, error) {
 	jobs, err := d.dbClient.Job.Query().
 		Where(
@@ -58,13 +60,26 @@ func (d *Datastore) ClaimSteerMessages(ctx context.Context, userID, chatID, runn
 	if err != nil || len(inChat) == 0 {
 		return nil, err
 	}
+	var claimed []SteerMessage
+	err = d.inTx(ctx, func(tx *ent.Tx) (err error) {
+		claimed, err = claimSteerMessagesTx(ctx, tx, userID, chatID, inChat)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// claimSteerMessagesTx is ClaimSteerMessages for the steer jobs found queued in chatID.
+func claimSteerMessagesTx(ctx context.Context, tx *ent.Tx, userID, chatID uuid.UUID, queued []*ent.Job) ([]SteerMessage, error) {
 	var claimedRefs []uuid.UUID
-	for _, j := range inChat {
+	for _, j := range queued {
 		ref, perr := uuid.Parse(j.Reference)
 		if perr != nil {
 			continue
 		}
-		n, err := d.dbClient.Job.Update().
+		n, err := tx.Job.Update().
 			Where(job.ID(j.ID), ownedByUser(userID), job.StatusIn(job.StatusPending, job.StatusProcessing)).
 			SetStatus(job.StatusCancelled).
 			SetErrorCode(SteerJobErrorCode).
@@ -80,7 +95,7 @@ func (d *Datastore) ClaimSteerMessages(ctx context.Context, userID, chatID, runn
 	if len(claimedRefs) == 0 {
 		return nil, nil
 	}
-	rows, err := d.dbClient.ChatMessage.Query().
+	rows, err := tx.ChatMessage.Query().
 		Where(
 			entchatmessage.IDIn(claimedRefs...),
 			entchatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))),

@@ -220,6 +220,7 @@ func (h *Handler) GetImageContent(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	handlerutils.AllowSlowDownload(w, h.logger, int64(len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
