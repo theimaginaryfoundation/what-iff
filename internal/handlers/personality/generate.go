@@ -313,7 +313,11 @@ func (h *Handler) linkAcceptedFlow(ctx context.Context, userID, flowID, personal
 		zap.String("user_id", userID.String()),
 		zap.String("flow_id", flowID.String()),
 		zap.String("personality_id", personalityID.String()))
-	log.Error("failed to mark flow as accepted after creating personality", zap.Error(linkErr))
+	if errors.Is(linkErr, datastore.ErrFlowAlreadyAccepted) {
+		log.Info("flow was accepted by another request meanwhile", zap.Error(linkErr))
+	} else {
+		log.Error("failed to mark flow as accepted after creating personality", zap.Error(linkErr))
+	}
 
 	// ctx may have run out during the link step.
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -430,7 +434,16 @@ func (h *Handler) AcceptFlow(w http.ResponseWriter, r *http.Request) {
 	// The rest finishes even if the client leaves: a repeated accept only returns the personality.
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 	defer cancel()
-	if err := h.linkAcceptedFlow(finishCtx, userID, flowID, personality.ID); err != nil {
+	err = h.linkAcceptedFlow(finishCtx, userID, flowID, personality.ID)
+	if errors.Is(err, datastore.ErrFlowAlreadyAccepted) {
+		// A second click, or a retry sent while the first request was still running: both get the
+		// personality that request made.
+		if flow, err = h.ds.GetFlow(finishCtx, userID, flowID); err == nil {
+			h.respondAcceptedFlow(w, r, userID, flow)
+			return
+		}
+	}
+	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to finalize personality creation", err)
 		return
 	}
