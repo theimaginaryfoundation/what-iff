@@ -36,7 +36,7 @@ messages:
         type: image_url
     role: user
   - content: |
-      The previous *assistant* message was classified with the expression: "deadpan" (usage hint: Dry, unimpressed). Rationale: Geese do not impress Wren.
+      The previous *assistant* message was classified with the expression: "deadpan" (usage hint: Dry, unimpressed). Reason given for it: Geese do not impress Wren.
       (The expression portrait image appears in the immediately preceding user message.
       Treat as background context; acknowledge only when meaningful.)
     role: user

@@ -67,10 +67,10 @@ file-now                                     chat-completions        1    7741  
 file-now                                     chat-completions        2    7713    6805
 file-large                                   openai                  1    7735       0
 file-and-image                               openai                  1    7766       0
-expression                                   openai                  1    7823       0
-expression                                   claude                  1    7990       0
-expression                                   gemini                  1    7843       0
-expression                                   chat-completions        1    7843       0
+expression                                   openai                  1    7825       0
+expression                                   claude                  1    7992       0
+expression                                   gemini                  1    7845       0
+expression                                   chat-completions        1    7845       0
 expression-no-portrait                       openai                  1    7721       0
 expression-older                             openai                  1    7857       0
 expressions-off                              openai                  1    7687       0
