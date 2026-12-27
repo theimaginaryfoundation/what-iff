@@ -756,6 +756,87 @@ func TestValidateAgentJobOverrideIDs(t *testing.T) {
 	}
 }
 
+// A model of another account's own connection exists, but is not one this user can pick.
+func TestAgentJobRejectsAnotherAccountsConnectionModel(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID, otherUserID := createAgentJobTestUser(t, ds), createAgentJobTestUser(t, ds)
+	conn := ds.dbClient.ProviderConnection.Create().SetUserID(otherUserID).SetPreset("ollama").SetName("theirs").SaveX(ctx)
+	theirs := ds.dbClient.Model.Create().SetName("theirs").SetDisplayName("Theirs").SetDescription("").SetConnectionID(conn.ID).SaveX(ctx)
+
+	job := baseAgentJobModel()
+	created, err := ds.CreateAgentJob(ctx, userID, job)
+	require.NoError(t, err)
+	_, err = ds.SetAgentJobOverrides(ctx, userID, created.ID, models.SetAgentJobOverridesPatch{UpdateModel: true, ModelID: &theirs.ID})
+	require.ErrorIs(t, err, ErrInvalidRequestBody)
+
+	job.ModelID = &theirs.ID
+	_, err = ds.CreateAgentJob(ctx, userID, job)
+	require.ErrorIs(t, err, ErrInvalidRequestBody)
+}
+
+// The check before an update finds what the writes would refuse, and changes nothing itself.
+func TestCheckAgentJobUpdate(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID, otherUserID := createAgentJobTestUser(t, ds), createAgentJobTestUser(t, ds)
+	mine := ds.dbClient.Chat.Create().SetName("mine").SetOwnerID(userID).SaveX(ctx).ID
+	theirs := ds.dbClient.Chat.Create().SetName("theirs").SetOwnerID(otherUserID).SaveX(ctx).ID
+	myPersonality := createAgentJobTestPersonality(t, ds, userID)
+	theirPersonality := createAgentJobTestPersonality(t, ds, otherUserID)
+	model := createAgentJobTestModel(t, ds)
+	missing := uuid.New()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	repeat := func(runs int) *models.AgentJobScheduleUpdate {
+		sched := repeatScheduleUpdate(30, runs, now)
+		return &sched
+	}
+	job, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
+	require.NoError(t, err)
+	job, err = ds.UpdateAgentJobSchedule(ctx, userID, job.ID, *repeat(5))
+	require.NoError(t, err)
+	for range 2 {
+		job, err = ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *job, RunAt: now, NextRunAt: job.NextRunAt})
+		require.NoError(t, err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		owner uuid.UUID
+		check models.AgentJobUpdateCheck
+		want  error
+	}{
+		{name: "nothing to check", owner: userID},
+		{name: "all allowed", owner: userID, check: models.AgentJobUpdateCheck{
+			ChatID:    &mine,
+			Overrides: models.SetAgentJobOverridesPatch{UpdatePersonality: true, PersonalityID: &myPersonality, UpdateModel: true, ModelID: &model},
+			Schedule:  repeat(3),
+		}},
+		{name: "another user's job", owner: otherUserID, want: ErrAgentJobNotFound},
+		{name: "another user's thread", owner: userID, check: models.AgentJobUpdateCheck{ChatID: &theirs}, want: ErrChatNotFound},
+		{name: "another user's personality", owner: userID,
+			check: models.AgentJobUpdateCheck{Overrides: models.SetAgentJobOverridesPatch{UpdatePersonality: true, PersonalityID: &theirPersonality}}, want: ErrInvalidRequestBody},
+		{name: "a missing model", owner: userID,
+			check: models.AgentJobUpdateCheck{Overrides: models.SetAgentJobOverridesPatch{UpdateModel: true, ModelID: &missing}}, want: ErrInvalidRequestBody},
+		{name: "a series that has had its runs", owner: userID, check: models.AgentJobUpdateCheck{Schedule: repeat(2)}, want: ErrAgentJobRepeatRunsDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ds.CheckAgentJobUpdate(ctx, tc.owner, job.ID, tc.check)
+			if tc.want == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tc.want)
+			}
+			after, err := ds.GetAgentJob(ctx, userID, job.ID)
+			require.NoError(t, err)
+			require.Equal(t, job, after)
+		})
+	}
+}
+
 func TestSetAgentJobOverrides_NoFieldsRequested(t *testing.T) {
 	ds, cleanup := newAgentJobTestDatastore(t)
 	defer cleanup()
@@ -912,6 +993,30 @@ func TestListAgentJobsForScheduler_ReturnsAllUsersJobs(t *testing.T) {
 	require.Contains(t, ids, created2.ID)
 }
 
+// Only active jobs have a trigger, and finished ones pile up, so the scheduler is not sent the rest.
+func TestListAgentJobsForScheduler_OnlyActiveJobs(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createAgentJobTestUser(t, ds)
+
+	var activeID uuid.UUID
+	for _, status := range []models.AgentJobStatus{models.AgentJobStatusActive, models.AgentJobStatusPaused, models.AgentJobStatusComplete, models.AgentJobStatusFailed} {
+		job, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
+		require.NoError(t, err)
+		_, err = ds.UpdateAgentJobStatus(ctx, userID, job.ID, status, "")
+		require.NoError(t, err)
+		if status == models.AgentJobStatusActive {
+			activeID = job.ID
+		}
+	}
+
+	jobs, err := ds.ListAgentJobsForScheduler(ctx)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.Equal(t, activeID, jobs[0].ID)
+}
+
 func TestListAgentJobsForScheduler_Empty(t *testing.T) {
 	ds, cleanup := newAgentJobTestDatastore(t)
 	defer cleanup()
@@ -934,7 +1039,7 @@ func TestRecordAgentJobRun_SuccessUpdatesRunMetadata(t *testing.T) {
 	lastRunAt := time.Now().UTC().Truncate(time.Second)
 	nextRunAt := lastRunAt.Add(24 * time.Hour)
 
-	got, err := ds.RecordAgentJobRun(ctx, userID, created.ID, lastRunAt, "", &nextRunAt, "", nil)
+	got, err := ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: lastRunAt, NextRunAt: &nextRunAt})
 	require.NoError(t, err)
 	require.Equal(t, 1, got.RunCount)
 	require.NotNil(t, got.LastRunAt)
@@ -945,7 +1050,7 @@ func TestRecordAgentJobRun_SuccessUpdatesRunMetadata(t *testing.T) {
 	require.Equal(t, models.AgentJobStatusActive, got.Status)
 
 	// A second run increments the count again and can clear next_run_at.
-	got, err = ds.RecordAgentJobRun(ctx, userID, created.ID, lastRunAt, "", nil, "", nil)
+	got, err = ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: lastRunAt})
 	require.NoError(t, err)
 	require.Equal(t, 2, got.RunCount)
 	require.Nil(t, got.NextRunAt)
@@ -961,7 +1066,7 @@ func TestRecordAgentJobRun_ErrorAndStatusChange(t *testing.T) {
 	require.NoError(t, err)
 
 	newStatus := models.AgentJobStatusFailed
-	got, err := ds.RecordAgentJobRun(ctx, userID, created.ID, time.Now(), "", nil, "provider timeout", &newStatus)
+	got, err := ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now(), Error: "provider timeout", Status: &newStatus})
 	require.NoError(t, err)
 	require.Equal(t, models.AgentJobStatusFailed, got.Status)
 	require.Equal(t, "provider timeout", got.LastError)
@@ -972,7 +1077,7 @@ func TestRecordAgentJobRun_NotFound(t *testing.T) {
 	defer cleanup()
 
 	userID := createAgentJobTestUser(t, ds)
-	_, err := ds.RecordAgentJobRun(context.Background(), userID, uuid.New(), time.Now(), "", nil, "", nil)
+	_, err := ds.RecordAgentJobRun(context.Background(), userID, models.AgentJobRunRecord{Job: models.AgentJob{ID: uuid.New()}, RunAt: time.Now()})
 	require.ErrorIs(t, err, ErrAgentJobNotFound)
 }
 
@@ -986,7 +1091,7 @@ func TestRecordAgentJobRun_WrongOwner(t *testing.T) {
 	created, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
 	require.NoError(t, err)
 
-	_, err = ds.RecordAgentJobRun(ctx, otherUserID, created.ID, time.Now(), "", nil, "", nil)
+	_, err = ds.RecordAgentJobRun(ctx, otherUserID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now()})
 	require.ErrorIs(t, err, ErrAgentJobNotFound)
 }
 
@@ -1006,6 +1111,40 @@ func TestAddAgentJobRitual_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Rituals, 1)
 	require.Equal(t, ritualID, got.Rituals[0].ID)
+}
+
+// Every write returns the job with its skills: the API answers an edit with this model, and the
+// scheduler reads it.
+func TestAgentJobWritesReturnTheJobsSkills(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createAgentJobTestUser(t, ds)
+	ritualID := createAgentJobTestRitual(t, ds, userID)
+	created, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
+	require.NoError(t, err)
+	require.NoError(t, ds.AddAgentJobRitual(ctx, userID, created.ID, ritualID))
+	title, next := "Renamed", time.Now().UTC().Add(time.Hour)
+
+	for name, write := range map[string]func() (*models.AgentJob, error){
+		"chat":  func() (*models.AgentJob, error) { return ds.SetAgentJobChat(ctx, userID, created.ID, nil) },
+		"title": func() (*models.AgentJob, error) { return ds.UpdateAgentJobTitle(ctx, userID, created.ID, &title) },
+		"status": func() (*models.AgentJob, error) {
+			return ds.UpdateAgentJobStatus(ctx, userID, created.ID, models.AgentJobStatusPaused, "")
+		},
+		"next run": func() (*models.AgentJob, error) { return ds.SetAgentJobNextRunAt(ctx, userID, created.ID, &next) },
+		"overrides": func() (*models.AgentJob, error) {
+			return ds.SetAgentJobOverrides(ctx, userID, created.ID, models.SetAgentJobOverridesPatch{UpdateModel: true})
+		},
+		"schedule": func() (*models.AgentJob, error) {
+			return ds.UpdateAgentJobSchedule(ctx, userID, created.ID, repeatScheduleUpdate(30, 5, next))
+		},
+	} {
+		got, err := write()
+		require.NoError(t, err, name)
+		require.Len(t, got.Rituals, 1, name)
+		require.Equal(t, ritualID, got.Rituals[0].ID, name)
+	}
 }
 
 // A skill attached to a second job stays on the first (ADR 0x035 §11; the edge used to be a
@@ -1226,13 +1365,13 @@ func TestRecordAgentJobRun_StoresRunTimezone(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, created.LastRunTimezone)
 
-	got, err := ds.RecordAgentJobRun(ctx, userID, created.ID, time.Now(), "America/Los_Angeles", nil, "", nil)
+	got, err := ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now(), Timezone: "America/Los_Angeles"})
 	require.NoError(t, err)
 	require.NotNil(t, got.LastRunTimezone)
 	require.Equal(t, "America/Los_Angeles", *got.LastRunTimezone)
 
 	// "" leaves the stored timezone alone.
-	got, err = ds.RecordAgentJobRun(ctx, userID, created.ID, time.Now(), "", nil, "", nil)
+	got, err = ds.RecordAgentJobRun(ctx, userID, models.AgentJobRunRecord{Job: *created, RunAt: time.Now()})
 	require.NoError(t, err)
 	require.Equal(t, "America/Los_Angeles", *got.LastRunTimezone)
 }

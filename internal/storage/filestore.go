@@ -42,7 +42,7 @@ func FileKeyForPersonality(userID, personalityID, attachmentID uuid.UUID, filena
 }
 
 // FileKeyFallback is used when the file context (chat or personality) is not available.
-// Format: users/{userID}/fallback/{attachmentID_filename}
+// Format: users/{userID}/{attachmentID_filename}, directly under the user's prefix.
 func FileKeyFallback(userID, attachmentID uuid.UUID, filename string) string {
 	return path.Join("users", userID.String(), filenameWithFallback(sanitizeFilename(filename), attachmentID.String()))
 }

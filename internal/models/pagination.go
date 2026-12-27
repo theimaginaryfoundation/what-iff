@@ -51,3 +51,18 @@ type PaginatedResponse struct {
 	// view sets it; other paginated endpoints omit it.
 	NextCursor string `json:"next_cursor,omitempty"`
 }
+
+// ChatMessages returns the page's results as chat messages, leaving out any that are not. A nil page
+// has none.
+func (p *PaginatedResponse) ChatMessages() []*ChatMessage {
+	if p == nil {
+		return nil
+	}
+	out := make([]*ChatMessage, 0, len(p.Results))
+	for _, item := range p.Results {
+		if msg, ok := item.(*ChatMessage); ok && msg != nil {
+			out = append(out, msg)
+		}
+	}
+	return out
+}

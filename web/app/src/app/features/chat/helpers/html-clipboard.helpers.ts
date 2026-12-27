@@ -10,6 +10,9 @@ import DOMPurify from 'dompurify';
 import { replaceRenderedMathWithTex } from '../../../core/utils/latex-math.helpers';
 import { replaceRenderedDiagramsWithSource } from '../../../core/utils/mermaid.helpers';
 
+/** The alt text of a message image that has no description of its own; it is not worth copying. */
+export const UNDESCRIBED_IMAGE_ALT = 'Message image';
+
 export function buildClipboardPayload(doc: Document, selection: Selection): { plainText: string; html: string } {
   if (selection.rangeCount < 1) {
     return { plainText: selection.toString(), html: '' };
@@ -28,9 +31,7 @@ export function sanitizeClipboardContainer(container: HTMLElement): void {
   replaceRenderedMathWithTex(container);
   replaceRenderedDiagramsWithSource(container);
   replaceTaskCheckboxInputs(container);
-  for (const element of containerElementsBottomUp(container)) {
-    sanitizeClipboardElement(container, element);
-  }
+  replaceImagesWithAltText(container);
   const purifier = clipboardDomPurify();
   if (purifier) {
     container.innerHTML = purifier.sanitize(container.innerHTML, {
@@ -77,28 +78,6 @@ const CLIPBOARD_ALLOWED_TAGS = new Set([
   'UL',
 ]);
 
-const CLIPBOARD_BLOCKED_TAGS = new Set([
-  'SCRIPT',
-  'STYLE',
-  'NOSCRIPT',
-  'IFRAME',
-  'OBJECT',
-  'META',
-  'HEAD',
-  'SVG',
-  'MATH',
-  'FORM',
-  'BUTTON',
-  'VIDEO',
-  'AUDIO',
-  'EMBED',
-  'LINK',
-  'BASE',
-  'TEMPLATE',
-  'FRAME',
-  'FRAMESET',
-]);
-
 const CLIPBOARD_ALLOWED_ATTRS_BY_TAG = new Map<string, ReadonlySet<string>>([
   ['a', new Set(['href', 'title'])],
   ['ol', new Set(['start', 'reversed', 'type'])],
@@ -115,37 +94,6 @@ function clipboardDomPurify(): ReturnType<typeof DOMPurify> | null {
     return null;
   }
   return DOMPurify(window);
-}
-
-function sanitizeClipboardElement(container: HTMLElement, element: HTMLElement): void {
-  if (!element.isConnected) {
-    return;
-  }
-
-  const tagName = element.tagName;
-  const lowerTag = tagName.toLowerCase();
-
-  if (CLIPBOARD_BLOCKED_TAGS.has(tagName)) {
-    element.remove();
-    return;
-  }
-
-  if (tagName === 'IMG') {
-    const alt = element.getAttribute('alt')?.trim();
-    if (alt) {
-      element.replaceWith(container.ownerDocument.createTextNode(alt));
-    } else {
-      element.remove();
-    }
-    return;
-  }
-
-  if (!CLIPBOARD_ALLOWED_TAGS.has(tagName)) {
-    unwrapElement(element);
-    return;
-  }
-
-  stripClipboardElementAttributes(element);
 }
 
 function stripClipboardElementAttributes(element: HTMLElement): void {
@@ -177,6 +125,14 @@ function stripClipboardElementAttributes(element: HTMLElement): void {
   }
 }
 
+/** DOMPurify drops images, so what an image shows is kept as the text describing it. */
+function replaceImagesWithAltText(container: HTMLElement): void {
+  for (const image of Array.from(container.querySelectorAll('img'))) {
+    const alt = image.getAttribute('alt')?.trim() ?? '';
+    image.replaceWith(container.ownerDocument.createTextNode(alt === UNDESCRIBED_IMAGE_ALT ? '' : alt));
+  }
+}
+
 function replaceTaskCheckboxInputs(container: HTMLElement): void {
   for (const element of Array.from(container.querySelectorAll('input'))) {
     if (!(element instanceof HTMLInputElement)) {
@@ -202,18 +158,6 @@ function restoreTaskCheckboxMarkers(container: HTMLElement): void {
     }
     node = walker.nextNode();
   }
-}
-
-function unwrapElement(element: HTMLElement): void {
-  const parent = element.parentNode;
-  if (!parent) {
-    element.remove();
-    return;
-  }
-  while (element.firstChild) {
-    parent.insertBefore(element.firstChild, element);
-  }
-  element.remove();
 }
 
 function containerElementsBottomUp(root: HTMLElement): HTMLElement[] {

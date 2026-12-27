@@ -41,10 +41,12 @@ func toToolCallModel(e *ent.ToolCall) *models.ToolCall {
 
 // createToolCallsBulk saves a message's tool calls within tx. A call an Advanced run already
 // saved as a job draft (JobDraft) is moved onto the message; the rest are created, keeping their
-// id when the caller assigned one (an Advanced run's events refer to it).
+// id when the caller assigned one (an Advanced run's events refer to it). Created rows are timed a
+// microsecond apart (the database's precision), so created_at gives the order the calls were made in.
 func (d *Datastore) createToolCallsBulk(ctx context.Context, tx *ent.Tx, chatMessageID uuid.UUID, toolCalls []*models.ToolCall) error {
 	var creates []*ent.ToolCallCreate
-	for _, toolCall := range toolCalls {
+	now := time.Now()
+	for i, toolCall := range toolCalls {
 		if toolCall.JobDraft && toolCall.ID != uuid.Nil {
 			n, err := tx.ToolCall.Update().
 				Where(toolcall.ID(toolCall.ID), toolcall.Not(toolcall.HasChatMessage())).
@@ -60,8 +62,8 @@ func (d *Datastore) createToolCallsBulk(ctx context.Context, tx *ent.Tx, chatMes
 			// The draft row is missing (its write failed): create it below with the same id.
 		}
 		create := tx.ToolCall.Create().
-			SetToolName(toolCall.ToolName).
-			SetChatMessageID(chatMessageID)
+			SetChatMessageID(chatMessageID).
+			SetCreatedAt(now.Add(time.Duration(i) * time.Microsecond))
 		if toolCall.ID != uuid.Nil {
 			create.SetID(toolCall.ID)
 		}

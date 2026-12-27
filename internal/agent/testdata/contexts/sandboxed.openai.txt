@@ -1,0 +1,44 @@
+A sandboxed conversation has its own scratchpad and none of the account's: no personality scratchpad, no memories, no tools that read them.
+OpenAI Responses (gpt-5.1)
+
+======== request 1: turn 1 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1
+stream: true
+tools: the usual ones, without move_files, file_comments, setup_connector
+instructions: |
+
+  {{base system prompt}}
+
+
+  ---
+
+  **Your personality prompt:**
+
+  You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+  {{about these instructions}}
+input:
+  - content: |
+      Current Scratchpad contents:
+      Sandbox: pretend we have never met.
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] I heard something in the hedge.
+    role: user
+  - content: Probably me.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      Loadable built-in tools: their definitions are only sent once they are loaded in this chat, and they stay loaded across turns.
+      Not loaded yet. When a request needs one, call load_tools with its name (no mcp_server_id) and then use it in the same turn:
+      - generate_image {{generate_image}}
+      - run_subagent {{run_subagent}}
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Do you know me?
+    role: user

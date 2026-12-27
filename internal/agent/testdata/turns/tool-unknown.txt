@@ -1,0 +1,14 @@
+The model calls a tool that does not exist, is told, and recovers.
+
+======== turn 1: Fly south. ========
+call 1
+  called migrate {}
+call 2
+  shown tool "migrate" is not available in this conversation
+  said "I can't."
+job: complete
+user message: "Fly south."
+assistant message: "I can't."
+  tool row, step 0: migrate {} failed: tool "migrate" is not available in this conversation
+meter: check chat_message
+meter: record chat_message on the model: 2 calls (5 in, 7 out; 5 in, 7 out)

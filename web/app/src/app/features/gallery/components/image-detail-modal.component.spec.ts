@@ -28,8 +28,10 @@ const sampleTile: GalleryTileVm = {
 describe('ImageDetailModalComponent', () => {
   let fixture: ComponentFixture<ImageDetailModalComponent>;
   let component: ImageDetailModalComponent;
+  let listChatsPage: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
+    listChatsPage = vi.fn(() => of({ results: [{ id: 'chat-1', name: 'Thread A' }] }));
     await TestBed.configureTestingModule({
       imports: [ImageDetailModalComponent],
       providers: [
@@ -38,7 +40,7 @@ describe('ImageDetailModalComponent', () => {
         {
           provide: ChatService,
           useValue: {
-            listChats: () => of({ results: [{ id: 'chat-1', name: 'Thread A' }] }),
+            listChatsPage,
           },
         },
         {
@@ -55,6 +57,12 @@ describe('ImageDetailModalComponent', () => {
     fixture.componentRef.setInput('open', true);
     fixture.componentRef.setInput('image', sampleTile);
     fixture.detectChanges();
+  });
+
+  it('reads one page of recent threads for the thread picker', () => {
+    component.openThreadPicker();
+    expect(listChatsPage).toHaveBeenCalledExactlyOnceWith(1, 12);
+    expect(component.recentThreads().map(thread => thread.name)).toEqual(['Thread A']);
   });
 
   describe('folder', () => {

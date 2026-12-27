@@ -294,6 +294,27 @@ func TestUpdateMode_AppendToActiveModeAsksNobody(t *testing.T) {
 	assert.Equal(t, []bool{false}, h.store.connectorAllowed, "an unapproved write may not bring connectors in")
 }
 
+// The limits are this tool's own: a mode written on the Modes page may be over them, and a call is
+// only answerable for the fields it changes.
+func TestUpdateMode_ChecksOnlyTheFieldsItChanges(t *testing.T) {
+	h := newConfigurationHarness(t)
+	long := strings.Repeat("d", maxModeDescriptionRunes+1)
+	_, err := h.store.UpdateAgentMood(context.Background(), uuid.Nil, h.cooking.ID, models.AgentModePatch{Description: &long}, false)
+	require.NoError(t, err)
+
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "Likes spicy food."}))
+	require.NoError(t, o.err)
+	assert.Contains(t, h.store.mood(h.cooking.ID).PromptSnippet, "Likes spicy food.")
+
+	o = wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"description": long + "d"}))
+	require.ErrorContains(t, o.err, "description is at most")
+	full := strings.Repeat("c", maxModeContextBytes)
+	_, err = h.store.UpdateAgentMood(context.Background(), uuid.Nil, h.cooking.ID, models.AgentModePatch{PromptSnippet: &full}, false)
+	require.NoError(t, err)
+	o = wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "One more line."}))
+	require.ErrorContains(t, o.err, "context is at most")
+}
+
 func TestUpdateMode_AppendLandsOnTheContextAsItIsNow(t *testing.T) {
 	h := newConfigurationHarness(t)
 	// The person edits the mode after the turn started; the add goes on their version.

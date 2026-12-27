@@ -44,7 +44,7 @@ RUN sed -i "s|__API_URL__|${API_URL}|g" src/environments/environment.docker.ts &
 FROM builder AS share-builder
 RUN npm run build:share:docker
 
-FROM nginx:1.27-alpine AS share
+FROM nginx:stable-alpine AS share
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=share-builder /app/dist/share/browser /usr/share/nginx/html
 EXPOSE 80
@@ -58,7 +58,7 @@ ARG BUILT_AT=
 ARG OVERLAY_COMMIT=
 RUN env VERSION="${VERSION}" COMMIT="${COMMIT}" BUILT_AT="${BUILT_AT}" OVERLAY_COMMIT="${OVERLAY_COMMIT}" npm run build:docker
 
-FROM nginx:1.27-alpine
+FROM nginx:stable-alpine
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=app-builder /app/dist/what-iff/browser /usr/share/nginx/html

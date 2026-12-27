@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -355,25 +356,15 @@ func createOrPromoteAdmin(ctx context.Context, client *ent.Client, logger *zap.L
 	// User doesn't exist - create new admin user
 	logger.Info("Creating new admin user")
 
-	// Generate username from email (part before @)
-	username := "admin"
-	if atIndex := strings.Index(superAdminEmail, "@"); atIndex > 0 {
-		username = superAdminEmail[:atIndex]
-	}
-
-	// Check if username already exists
-	usernameExists, err := tx.User.Query().Where(user.UsernameEqualFold(username)).Exist(ctx)
+	username, err := freeUsername(superAdminEmail, func(name string) (bool, error) {
+		return tx.User.Query().Where(user.UsernameEqualFold(name)).Exist(ctx)
+	})
 	if err != nil {
-		logger.Error("failed to check username existence", zap.Error(err))
+		logger.Error("failed to choose a username", zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			logger.Error("failed to rollback transaction", zap.Error(rerr))
 		}
 		return AdminProvisionNone, err
-	}
-
-	// If username exists, append "_admin" suffix
-	if usernameExists {
-		username = username + "_admin"
 	}
 
 	// Hash the password
@@ -429,4 +420,25 @@ func createOrPromoteAdmin(ctx context.Context, client *ent.Client, logger *zap.L
 	logger.Info("Successfully created admin user")
 
 	return AdminProvisionCreated, nil
+}
+
+// freeUsername makes a username from the part of email before the @, or "admin" when that part is
+// too short or too long for one (a username has 3 to 50 characters). A taken name gets the first
+// free number after it.
+func freeUsername(email string, taken func(string) (bool, error)) (string, error) {
+	base, _, _ := strings.Cut(email, "@")
+	if len(base) < 3 || len(base) > 40 {
+		base = "admin"
+	}
+	name := base
+	for n := 2; ; n++ {
+		used, err := taken(name)
+		if err != nil {
+			return "", fmt.Errorf("check username %q: %w", name, err)
+		}
+		if !used {
+			return name, nil
+		}
+		name = base + strconv.Itoa(n)
+	}
 }

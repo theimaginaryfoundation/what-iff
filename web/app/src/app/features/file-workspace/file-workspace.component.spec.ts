@@ -63,6 +63,7 @@ describe('FileWorkspaceComponent', () => {
   let replaceContent: ReturnType<typeof vi.fn>;
   let confirmDiscard: ReturnType<typeof vi.fn>;
   let confirm: ReturnType<typeof vi.fn>;
+  let editorLoad: ReturnType<typeof vi.fn<(kind: string) => Promise<unknown> | null>>;
   let loadViewer: ReturnType<typeof vi.fn<(kind: string) => Promise<unknown> | null>>;
   /** The chat/file pairs whose chat agent may change the file (ADR 0x046). */
   let granted: Set<string>;
@@ -78,6 +79,7 @@ describe('FileWorkspaceComponent', () => {
     replaceContent = vi.fn().mockImplementation((id: string) => of(file({ id, content_version: 2 })));
     confirmDiscard = vi.fn().mockResolvedValue(true);
     confirm = vi.fn().mockResolvedValue(true);
+    editorLoad = vi.fn((kind: string) => (kind === 'none' ? null : Promise.resolve(FakeEditorComponent)));
     loadViewer = vi.fn((kind: string) => (kind === 'none' ? null : Promise.resolve(FakeViewerComponent)));
     await TestBed.configureTestingModule({
       imports: [FileWorkspaceComponent],
@@ -100,7 +102,7 @@ describe('FileWorkspaceComponent', () => {
         },
         { provide: ConfirmationService, useValue: { alert, confirmDiscardChanges: confirmDiscard, confirm } },
         { provide: VIEWER_LOADER, useValue: (kind: string) => loadViewer(kind) },
-        { provide: EDITOR_LOADER, useValue: (kind: string) => (kind === 'none' ? null : Promise.resolve(FakeEditorComponent)) },
+        { provide: EDITOR_LOADER, useValue: (kind: string) => editorLoad(kind) },
         {
           provide: FolderFiles,
           useValue: { list: async (folder: string) => folderFiles.get(folder) ?? new Map(), conversation: async () => new Map() },
@@ -497,6 +499,155 @@ describe('FileWorkspaceComponent', () => {
       expect(await ws.saveComments(viewer(['Charts']).editor)).toBe('saved');
       expect(await ws.saveComments(viewer(['Charts']).editor)).toBe('saved');
       expect(confirm).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('a save that lands after another file was opened', () => {
+    const other = () => file({ id: 'f-2', name: 'other.txt' });
+    const landed = (id: string) => file({ id, content_version: 2 });
+
+    it('keeps an editor save off the next file, and still tells the host about the saved one', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      const changed = vi.fn();
+      ws.fileChanged.subscribe(changed);
+      await ws.startEdit();
+      const editor = ws['editorRef']!.instance as FakeEditorComponent;
+      editor.edit('text of the first file');
+      const landing = new Subject<FileAttachment>();
+      replaceContent.mockReturnValueOnce(landing);
+      const saving = ws.save();
+      await new Promise(resolve => setTimeout(resolve));
+
+      download.mockReturnValue(of(textBlob('second')));
+      downloadVersion = 5;
+      await show(other());
+      landing.next(landed('f-1'));
+      await saving;
+
+      expect(await ws.blob()!.text()).toBe('second');
+      expect(ws['loadedVersion']).toBe(5);
+      expect(ws.saveError()).toBeNull();
+      expect(ws.saving()).toBe(false);
+      expect(changed).toHaveBeenCalledWith(expect.objectContaining({ id: 'f-1', content_version: 2 }));
+    });
+
+    it('opens no conflict dialog on the next file', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      await ws.startEdit();
+      (ws['editorRef']!.instance as FakeEditorComponent).edit('x');
+      const landing = new Subject<FileAttachment>();
+      replaceContent.mockReturnValueOnce(landing);
+      const saving = ws.save();
+      await new Promise(resolve => setTimeout(resolve));
+      await show(other());
+      landing.error(new HttpErrorResponse({ status: 412, error: { details: { content_version: 7 } } }));
+      await saving;
+      expect(ws.conflictVersion()).toBeNull();
+      expect(ws.saveError()).toBeNull();
+    });
+
+    it('writes no queued comment of the first file into the next one', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      const landing = new Subject<FileAttachment>();
+      replaceContent.mockReturnValueOnce(landing);
+      const autosave = new CommentAutosave(ws, {
+        content: () => Promise.resolve(textBlob('first, with comment')),
+        markSaved: () => undefined,
+      });
+      autosave.request();
+      autosave.request();
+      await new Promise(resolve => setTimeout(resolve));
+
+      download.mockReturnValue(of(textBlob('second')));
+      await show(other());
+      landing.next(landed('f-1'));
+      await vi.waitFor(() => expect(autosave.status()).toBe('failed'));
+
+      expect(replaceContent).toHaveBeenCalledTimes(1);
+      expect(await ws.blob()!.text()).toBe('second');
+    });
+
+    it('moves on only once the comments being written are in', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      const next = vi.fn();
+      ws.next.subscribe(next);
+      const landing = new Subject<FileAttachment>();
+      replaceContent.mockReturnValueOnce(landing);
+      const saving = ws.saveComments({ content: () => Promise.resolve(textBlob('c')), markSaved: () => undefined });
+      const moving = ws.goNext();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(next).not.toHaveBeenCalled();
+      landing.next(landed('f-1'));
+      await saving;
+      await moving;
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('goes back to the viewer, saying why, when the editor cannot be loaded', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    editorLoad.mockImplementationOnce(() => Promise.reject(new Error('stale chunk')));
+    const el = await show(file());
+    await fixture.componentInstance.startEdit();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.mode()).toBe('view');
+    expect(el.querySelector('.fake-viewer')).not.toBeNull();
+    expect(el.textContent).toContain('The editor could not be loaded.');
+  });
+
+  describe('while the editor is loading', () => {
+    let arrive: () => void;
+    let fail: () => void;
+    beforeEach(() => {
+      const loading = new Promise((resolve, reject) => {
+        arrive = () => resolve(FakeEditorComponent);
+        fail = () => reject(new Error('stale chunk'));
+      });
+      editorLoad.mockReturnValueOnce(loading);
+    });
+
+    it('opens on the new bytes when the same file reloads', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      const editing = ws.startEdit();
+      download.mockReturnValue(of(textBlob('changed by the agent')));
+      ws['reloadContent']();
+      arrive();
+      await editing;
+      const editor = ws['editorRef']?.instance as FakeEditorComponent | undefined;
+      expect(await editor?.blob().text()).toBe('changed by the agent');
+    });
+
+    it('still says why it could not be loaded when the same file reloads', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await show(file());
+      const ws = fixture.componentInstance;
+      const editing = ws.startEdit();
+      ws['reloadContent']();
+      fail();
+      await editing;
+      expect(ws.mode()).toBe('view');
+      expect(ws.saveError()).toContain('The editor could not be loaded.');
+    });
+
+    it('opens over neither the next file nor a closed workspace', async () => {
+      await show(file());
+      const ws = fixture.componentInstance;
+      const editing = ws.startEdit();
+      await show(file({ id: 'f-2', name: 'other.txt' }));
+      arrive();
+      await editing;
+      expect(ws['editorRef']).toBeNull();
+      expect(ws.mode()).toBe('view');
+
+      const closing = ws.startEdit();
+      fixture.destroy();
+      await closing;
+      expect(ws['editorRef']).toBeNull();
     });
   });
 

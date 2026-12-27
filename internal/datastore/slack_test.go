@@ -247,6 +247,15 @@ func TestSlackLinksDedupeAndThreadsContinue(t *testing.T) {
 	name, err := f.ds.ExternalSpeakerForTurn(ctx, f.owner, f.chat, uuid.New())
 	require.NoError(t, err)
 	assert.Equal(t, "Alice", name, "while the turn starts, the speaker comes from the link without a message")
+	// An old link that never got its message is not credited to later turns.
+	stale, _, err := f.ds.RecordInboundSlackMessage(ctx, models.SlackInbound{BindingID: b.ID, MessageTS: "99.1", ThreadTS: "99.1", AuthorUserID: "UMAL", AuthorName: "Mallory"})
+	require.NoError(t, err)
+	_, err = f.ds.sqlDB.ExecContext(ctx, `UPDATE slack_message_links SET created_at = ? WHERE id = ?`, time.Now().Add(-time.Hour), stale.ID)
+	require.NoError(t, err)
+	name, err = f.ds.ExternalSpeakerForTurn(ctx, f.owner, f.chat, uuid.New())
+	require.NoError(t, err)
+	assert.Equal(t, "Alice", name, "the stale link is left out")
+	require.NoError(t, f.ds.DeleteSlackLink(ctx, stale.ID))
 
 	ok, err := f.ds.SlackThreadContinues(ctx, b.ID, "100.1", "UALICE")
 	require.NoError(t, err)
@@ -267,6 +276,13 @@ func TestSlackLinksDedupeAndThreadsContinue(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, created, "a retried hook finds the link")
 	assert.Equal(t, outboundLinkID(b.ID, reply), out.ID, "the id is the claim")
+	ok, err = f.ds.SlackThreadContinues(ctx, b.ID, "100.1", "UALICE")
+	require.NoError(t, err)
+	assert.False(t, ok, "nothing of the reply is in the thread yet")
+	require.NoError(t, f.ds.RecordSlackPartsPosted(ctx, out.ID, "100.1", []string{"100.2"}))
+	ok, err = f.ds.SlackThreadContinues(ctx, b.ID, "100.1", "UALICE")
+	require.NoError(t, err)
+	assert.True(t, ok, "a long reply can be answered while its last parts go out")
 	require.NoError(t, f.ds.FinishOutboundSlackLink(ctx, out.ID, "", []string{"100.2"}, nil))
 
 	for _, tc := range []struct {

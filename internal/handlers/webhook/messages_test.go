@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -58,6 +60,7 @@ func (m *mockProvider) CreateChatMessage(ctx context.Context, userID uuid.UUID, 
 type mockAgent struct {
 	handleUserMessageFn     func(ctx context.Context, request models.ChatMessage) (*models.ChatMessageResponse, error)
 	handleBackgroundAsyncFn func(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error)
+	lastBackgroundSkills    []uuid.UUID
 	lastUserMessageInput    *models.ChatMessage
 	lastBackgroundPrompt    string
 	lastBackgroundChatID    uuid.UUID
@@ -76,7 +79,8 @@ func (m *mockAgent) HandleAgentJobPrompt(ctx context.Context, chatID uuid.UUID, 
 	return nil, errors.New("not implemented")
 }
 
-func (m *mockAgent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error) {
+func (m *mockAgent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID, ritualIDs []uuid.UUID) (*models.ChatMessageResponse, error) {
+	m.lastBackgroundSkills = ritualIDs
 	m.lastBackgroundPrompt = prompt
 	m.lastBackgroundChatID = chatID
 	if m.handleBackgroundAsyncFn != nil {
@@ -200,9 +204,11 @@ func TestSendChatMessage_BackgroundMode(t *testing.T) {
 			}
 			h := NewHandler(&mockProvider{}, agent, zap.NewNop())
 
+			skillID := uuid.New()
 			body := map[string]any{
 				"mode":    "background",
 				"message": "run now",
+				"rituals": []map[string]any{{"id": skillID}},
 			}
 			if tt.modelID != nil {
 				body["model_id"] = tt.modelID
@@ -213,6 +219,7 @@ func TestSendChatMessage_BackgroundMode(t *testing.T) {
 
 			h.SendChatMessage(rec, req)
 			require.Equal(t, http.StatusAccepted, rec.Code)
+			require.Equal(t, []uuid.UUID{skillID}, agent.lastBackgroundSkills)
 		})
 	}
 }
@@ -238,4 +245,41 @@ func TestSendChatMessage_CrossUserChatNotFound(t *testing.T) {
 
 	h.SendChatMessage(rec, req)
 	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// A message a model will answer has the app's length limit, and no send may be larger than 1 MB.
+func TestSendChatMessage_Limits(t *testing.T) {
+	t.Parallel()
+	accept := &models.ChatMessageResponse{ID: uuid.New(), JobID: uuid.NewString(), Type: "chat_message"}
+	agent := &mockAgent{
+		handleUserMessageFn: func(context.Context, models.ChatMessage) (*models.ChatMessageResponse, error) { return accept, nil },
+		handleBackgroundAsyncFn: func(context.Context, uuid.UUID, string, *uuid.UUID, *uuid.UUID) (*models.ChatMessageResponse, error) {
+			return accept, nil
+		},
+	}
+	provider := &mockProvider{createChatMessageFn: func(_ context.Context, _ uuid.UUID, m models.ChatMessage) (*models.ChatMessage, error) {
+		return &m, nil
+	}}
+	h := NewHandler(provider, agent, zap.NewNop())
+	for _, tc := range []struct {
+		mode   string
+		length int
+		want   int
+	}{
+		{"user", handlerutils.TextLimitHardMax, http.StatusAccepted},
+		{"user", handlerutils.TextLimitHardMax + 1, http.StatusBadRequest},
+		{"background", handlerutils.TextLimitHardMax, http.StatusAccepted},
+		{"background", handlerutils.TextLimitHardMax + 1, http.StatusBadRequest},
+		{"assistant", handlerutils.TextLimitHardMax + 1, http.StatusCreated},
+		{"assistant", 1 << 20, http.StatusRequestEntityTooLarge},
+	} {
+		req := newWebhookRequest(t, map[string]any{"mode": tc.mode, "message": strings.Repeat("a", tc.length)}, uuid.New())
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+		rec := httptest.NewRecorder()
+		h.SendChatMessage(rec, req)
+		require.Equal(t, tc.want, rec.Code, "%s, %d characters", tc.mode, tc.length)
+		if tc.want == http.StatusBadRequest {
+			require.Contains(t, rec.Body.String(), models.ErrCodeMessageTooLong)
+		}
+	}
 }

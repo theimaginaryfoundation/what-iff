@@ -369,7 +369,7 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 	if !s.edits.newEdit(botID, msg.ID, msg.EditedAt) {
 		return // an update repeating an edit already handled
 	}
-	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
+	if !b.InboundEnabled || !target.Live() {
 		return
 	}
 	// Whether the edit tags the bot, or names it where the binding answers to its name.
@@ -431,7 +431,7 @@ func (s *Service) HandleDelete(ctx context.Context, botID uuid.UUID, d DeletedMe
 		return // not a bound channel
 	}
 	b := target.Binding
-	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
+	if !b.InboundEnabled || !target.Live() {
 		return
 	}
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()))

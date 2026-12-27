@@ -126,7 +126,7 @@ prompt – A clear instruction that will be injected as the user message when th
 - Prompt an appropriate follow-up question or action.
 - 1–3 sentences, clear and direct.
 
-skill_ids (optional) – Array of skill UUIDs to attach. When the job fires, each skill's content is prepended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
+skill_ids (optional) – Array of skill UUIDs, or slugs from the skills index, to attach. When the job fires, each skill's content is prepended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
 
 model_override (optional) – UUID or name of the model to use when the job runs, overriding the chat default. Use list (kind="models") to discover options.
 
@@ -304,7 +304,7 @@ var CreateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"skill_ids": map[string]interface{}{
 			"type":        "array",
-			"description": "Optional array of skill UUIDs to attach to the job. When the job fires, each skill's content is appended to the prompt and its MCP servers are available. Use list (kind=\"skills\") to discover available skills.",
+			"description": "Optional array of skill UUIDs or slugs to attach to the job. When the job fires, each skill's content is appended to the prompt and its MCP servers are available. Use list (kind=\"skills\") to discover available skills.",
 			"items": map[string]interface{}{
 				"type": "string",
 			},
@@ -342,7 +342,7 @@ Notes:
 - thread_id: "current" for this conversation, the id of another conversation (from list kind="conversations"; not a sandboxed one), or "new" for a dedicated thread made on the next run.
 - schedule_input is re-read in natural language, like when creating. A new schedule reactivates a finished one-off job.
 - model_override: a model name or id; "" goes back to the default model.
-- skill_ids replaces the job's skills with exactly this list; [] removes them all.
+- skill_ids replaces the job's skills with exactly this list of skill ids, or slugs from the skills index; [] removes them all.
 - status: "paused" stops the job from running until it is set back to "active".
 - follow_user_timezone: set only when the user asks for a job to follow them (or stop following them) when they travel.
 - parameters replaces the job's parameter definitions. parameter_values sets the named values and keeps the others; an empty value clears one.
@@ -379,7 +379,7 @@ var UpdateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"skill_ids": map[string]interface{}{
 			"type":        "array",
-			"description": "The job's skills, replacing the current ones (from list kind=\"skills\"); [] removes them all.",
+			"description": "The job's skills, replacing the current ones: skill UUIDs, or slugs from the skills index (from list kind=\"skills\"); [] removes them all.",
 			"items":       map[string]interface{}{"type": "string"},
 		},
 		"status": map[string]interface{}{
@@ -403,7 +403,7 @@ Inputs:
 - message (required): The exact prompt for the subagent.
 - personality_id (optional): UUID of the personality to use; defaults to the current chat personality.
 - model (optional): UUID or name (case-insensitive) of the model to use; defaults to the current chat model. Use list (kind="models") to see available options.
-- skill_ids (optional): Array of skill UUIDs whose content should be appended to the subagent message. Use list (kind="skills") to discover available skills.
+- skill_ids (optional): Array of skill UUIDs, or slugs from the skills index, whose content should be appended to the subagent message. Use list (kind="skills") to discover available skills.
 
 Context rules:
 - The subagent receives only system prompt + scratchpad from the selected personality and the provided message.
@@ -429,7 +429,7 @@ var RunSubagentToolSpec = FunctionToolSpec{
 		},
 		"skill_ids": map[string]interface{}{
 			"type":        "array",
-			"description": "Optional array of skill UUIDs whose content will be appended to the subagent message. Use list (kind=\"skills\") to discover available skills.",
+			"description": "Optional array of skill UUIDs or slugs whose content will be appended to the subagent message. Use list (kind=\"skills\") to discover available skills.",
 			"items": map[string]interface{}{
 				"type": "string",
 			},

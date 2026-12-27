@@ -3,8 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
@@ -13,34 +11,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // annotatedToolServer lists a read-only, a non-destructive and an unannotated tool.
-func annotatedToolServer(t *testing.T) *httptest.Server {
+func annotatedToolServer(t *testing.T) *mcptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req["id"] == nil {
-			w.WriteHeader(http.StatusAccepted)
-			return
-		}
-		result := map[string]any{}
-		if req["method"] == "tools/list" {
-			schema := map[string]any{"type": "object"}
-			result["tools"] = []any{
-				map[string]any{"name": "read", "inputSchema": schema, "annotations": map[string]any{"readOnlyHint": true}},
-				map[string]any{"name": "tag", "inputSchema": schema, "annotations": map[string]any{"destructiveHint": false}},
-				map[string]any{"name": "wipe", "inputSchema": schema},
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	return newTestMCPServer(t,
+		mcptest.Tool{Name: "read", Annotations: mcptest.ReadOnly()},
+		mcptest.Tool{Name: "tag", Annotations: map[string]any{"destructiveHint": false}},
+		mcptest.Tool{Name: "wipe"})
 }
 
 func TestDiscoverMCPTools_UnattendedTurnsGetWhatTheSettingAllows(t *testing.T) {
@@ -87,7 +70,7 @@ func TestCallMCPTool_UnattendedRefusesWhatTheSettingExcludes(t *testing.T) {
 	c := mcpclient.New(loopbackMCPHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "ops", ServerURL: srv.URL, Status: models.MCPServerStatusActive, UnattendedWrites: models.MCPUnattendedWritesNonDestructive}
 	servers := []*models.MCPServer{server}
-	res, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), servers, nil)
+	res, err := c.DiscoverToolsWithSessionState(context.Background(), servers, nil)
 	require.NoError(t, err)
 	full := map[string]string{}
 	for _, tool := range res.Tools {
@@ -116,8 +99,7 @@ func readOnlyConnector(s *models.MCPServer) { s.UnattendedWrites = models.MCPUna
 // from a turn nobody watches.
 func TestLoadTools_UnattendedNamesTheSettingInsteadOfLoading(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	agent, chatCtx, serverID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL, readOnlyConnector)
 	defer cleanup()
 
@@ -145,8 +127,7 @@ func TestLoadTools_UnattendedNamesTheSettingInsteadOfLoading(t *testing.T) {
 
 func TestDispatch_WithheldToolGetsTheSettingsReason(t *testing.T) {
 	ctx := context.Background()
-	srv := newTestMCPRPCServer()
-	defer srv.Close()
+	srv := newTestMCPServer(t)
 	agent, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL, readOnlyConnector)
 	defer cleanup()
 

@@ -63,9 +63,9 @@ export function chartSvg(chart: ChartData, opts: ChartSvgOptions): string {
     parts.push(
       `<text transform="translate(10 ${f(plot.y + plot.h / 2)}) rotate(-90)" text-anchor="middle" font-size="10" fill="${text}">${esc(chart.valueAxisTitle)}</text>`,
     );
-  if (chart.type === 'pie' || chart.type === 'doughnut') parts.push(...pie(chart, plot, color, text));
-  else if (chart.type === 'radar') parts.push(...radar(chart, plot, color, text));
-  else parts.push(...cartesian(chart, plot, color, text));
+  if (chart.type === 'pie' || chart.type === 'doughnut') parts.push(pie(chart, plot, color, text).join(''));
+  else if (chart.type === 'radar') parts.push(radar(chart, plot, color, text).join(''));
+  else parts.push(cartesian(chart, plot, color, text).join(''));
   if (showLegend) {
     const items =
       chart.type === 'pie' || chart.type === 'doughnut'
@@ -104,19 +104,45 @@ function niceMax(max: number): number {
   return nice * exp;
 }
 
+// A long series does not fit in the arguments of one call, so these go value by value.
+const lowest = (values: readonly number[], start: number) => values.reduce((a, b) => Math.min(a, b), start);
+const highest = (values: readonly number[], start: number) => values.reduce((a, b) => Math.max(a, b), start);
+
+interface ValueAxis {
+  low: number;
+  high: number;
+  /** How many equal steps the grid divides it into. */
+  ticks: number;
+}
+
+/** An axis that holds zero and every value, with a grid line on zero. */
+function valueAxis(min: number, max: number): ValueAxis {
+  if (!(min < 0)) return { low: 0, high: niceMax(Math.max(1, max)), ticks: 4 };
+  const top = Math.max(0, max);
+  const step = niceMax((top - min) / 4);
+  const below = Math.ceil(-min / step);
+  const above = Math.ceil(top / step);
+  return { low: -below * step, high: above * step, ticks: below + above };
+}
+
 function cartesian(chart: ChartData, plot: Plot, color: (i: number) => string, text: string): string[] {
   const out: string[] = [];
   const series = chart.series;
   const n = Math.max(1, ...series.map(s => s.values.length));
   const horizontal = chart.type === 'bar' && chart.barDirection === 'bar';
   const stacked = chart.grouping === 'stacked' || chart.grouping === 'percentStacked';
-  const totals = Array.from({ length: n }, (_, i) => series.reduce((a, s) => a + Math.max(0, s.values[i] ?? 0), 0));
-  const rawMax = stacked ? Math.max(1, ...totals) : Math.max(1, ...series.flatMap(s => s.values.map(v => Math.max(0, v))));
-  const max = niceMax(rawMax);
-  const ticks = 4;
+  // What the axis has to reach: the values, or for a stack its gains and its losses added up apart.
+  const totals = (side: (a: number, b: number) => number) =>
+    Array.from({ length: n }, (_, i) => series.reduce((a, s) => a + side(0, s.values[i] ?? 0), 0));
+  const reach = stacked ? [...totals(Math.min), ...totals(Math.max)] : series.flatMap(s => s.values);
+  const { low, high, ticks } = valueAxis(lowest(reach, 0), highest(reach, 0));
+  /** How far along the value axis a value is, from 0 to 1. */
+  const along = (v: number) => (v - low) / (high - low);
+  const xAt = (v: number) => plot.x + along(v) * plot.w;
+  const yAt = (v: number) => plot.y + plot.h - along(v) * plot.h;
   // Axis labels and grid.
   for (let t = 0; t <= ticks; t++) {
-    const v = (max * t) / ticks;
+    const v = low + ((high - low) * t) / ticks;
     if (horizontal) {
       const x = plot.x + (plot.w * t) / ticks;
       out.push(`<line x1="${f(x)}" y1="${f(plot.y)}" x2="${f(x)}" y2="${f(plot.y + plot.h)}" stroke="#D9D9D9" stroke-width="1"/>`);
@@ -131,21 +157,23 @@ function cartesian(chart: ChartData, plot: Plot, color: (i: number) => string, t
   if (chart.type === 'bar') {
     const groupSize = (horizontal ? plot.h : plot.w) / n;
     const barSize = (groupSize * 0.7) / (stacked ? 1 : Math.max(1, series.length));
-    const offsets = new Array(n).fill(0);
+    // Where the next bar of each stack starts, on either side of zero.
+    const gains = new Array<number>(n).fill(0);
+    const losses = new Array<number>(n).fill(0);
     series.forEach((s, si) => {
       s.values.forEach((v, i) => {
-        const len = (Math.max(0, v) / max) * (horizontal ? plot.w : plot.h);
-        const base = offsets[i];
+        const stack = v < 0 ? losses : gains;
+        const from = stacked ? stack[i] : 0;
+        const to = from + v;
+        const len = Math.abs(along(to) - along(from)) * (horizontal ? plot.w : plot.h);
         if (horizontal) {
           const y = plot.y + i * groupSize + groupSize * 0.15 + (stacked ? 0 : si * barSize);
-          out.push(`<rect x="${f(plot.x + base)}" y="${f(y)}" width="${f(len)}" height="${f(barSize)}" fill="${color(si)}"/>`);
+          out.push(`<rect x="${f(xAt(Math.min(from, to)))}" y="${f(y)}" width="${f(len)}" height="${f(barSize)}" fill="${color(si)}"/>`);
         } else {
           const x = plot.x + i * groupSize + groupSize * 0.15 + (stacked ? 0 : si * barSize);
-          out.push(
-            `<rect x="${f(x)}" y="${f(plot.y + plot.h - base - len)}" width="${f(barSize)}" height="${f(len)}" fill="${color(si)}"/>`,
-          );
+          out.push(`<rect x="${f(x)}" y="${f(yAt(Math.max(from, to)))}" width="${f(barSize)}" height="${f(len)}" fill="${color(si)}"/>`);
         }
-        if (stacked) offsets[i] += len;
+        stack[i] = to;
       });
     });
     labels.forEach((label, i) => {
@@ -160,29 +188,25 @@ function cartesian(chart: ChartData, plot: Plot, color: (i: number) => string, t
     });
   } else if (chart.type === 'scatter' || chart.type === 'bubble') {
     const xs = series[0]?.labels.map(Number) ?? [];
-    const xMax = niceMax(Math.max(1, ...xs.filter(Number.isFinite)));
+    const finite = xs.filter(Number.isFinite);
+    const xAxis = valueAxis(lowest(finite, 0), highest(finite, 0));
     series.forEach((s, si) => {
       s.values.forEach((v, i) => {
-        const x = plot.x + ((Number(s.labels[i]) || 0) / xMax) * plot.w;
-        const y = plot.y + plot.h - (Math.max(0, v) / max) * plot.h;
-        out.push(`<circle cx="${f(x)}" cy="${f(y)}" r="3" fill="${color(si)}"/>`);
+        const x = plot.x + (((Number(s.labels[i]) || 0) - xAxis.low) / (xAxis.high - xAxis.low)) * plot.w;
+        out.push(`<circle cx="${f(x)}" cy="${f(yAt(v))}" r="3" fill="${color(si)}"/>`);
       });
     });
   } else {
     // line and area
     series.forEach((s, si) => {
       const pts = s.values.map(
-        (v, i) =>
-          [
-            plot.x + (s.values.length > 1 ? (i / (s.values.length - 1)) * plot.w : plot.w / 2),
-            plot.y + plot.h - (Math.max(0, v) / max) * plot.h,
-          ] as const,
+        (v, i) => [plot.x + (s.values.length > 1 ? (i / (s.values.length - 1)) * plot.w : plot.w / 2), yAt(v)] as const,
       );
       if (!pts.length) return;
       const path = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${f(x)},${f(y)}`).join('');
       if (chart.type === 'area')
         out.push(
-          `<path d="${path}L${f(pts[pts.length - 1][0])},${f(plot.y + plot.h)}L${f(pts[0][0])},${f(plot.y + plot.h)}Z" fill="${color(si)}" fill-opacity="0.35"/>`,
+          `<path d="${path}L${f(pts[pts.length - 1][0])},${f(yAt(0))}L${f(pts[0][0])},${f(yAt(0))}Z" fill="${color(si)}" fill-opacity="0.35"/>`,
         );
       out.push(`<path d="${path}" fill="none" stroke="${color(si)}" stroke-width="2"/>`);
       pts.forEach(([x, y]) => out.push(`<circle cx="${f(x)}" cy="${f(y)}" r="2.5" fill="${color(si)}"/>`));
@@ -194,10 +218,18 @@ function cartesian(chart: ChartData, plot: Plot, color: (i: number) => string, t
       );
     });
   }
+  // The two axes; the one the categories sit on is at zero.
+  const axisX = horizontal ? xAt(0) : plot.x;
+  const axisY = horizontal ? plot.y + plot.h : yAt(0);
   out.push(
-    `<line x1="${f(plot.x)}" y1="${f(plot.y)}" x2="${f(plot.x)}" y2="${f(plot.y + plot.h)}" stroke="#808080"/><line x1="${f(plot.x)}" y1="${f(plot.y + plot.h)}" x2="${f(plot.x + plot.w)}" y2="${f(plot.y + plot.h)}" stroke="#808080"/>`,
+    `<line x1="${f(axisX)}" y1="${f(plot.y)}" x2="${f(axisX)}" y2="${f(plot.y + plot.h)}" stroke="#808080"/><line x1="${f(plot.x)}" y1="${f(axisY)}" x2="${f(plot.x + plot.w)}" y2="${f(axisY)}" stroke="#808080"/>`,
   );
   return out;
+}
+
+/** A circle as path data, in two half turns. */
+function ring(cx: number, cy: number, r: number): string {
+  return `M${f(cx - r)},${f(cy)}A${f(r)},${f(r)} 0 1,1 ${f(cx + r)},${f(cy)}A${f(r)},${f(r)} 0 1,1 ${f(cx - r)},${f(cy)}Z`;
 }
 
 function pie(chart: ChartData, plot: Plot, color: (i: number) => string, text: string): string[] {
@@ -216,10 +248,14 @@ function pie(chart: ChartData, plot: Plot, color: (i: number) => string, text: s
     angle = a1;
     const large = sweep > Math.PI ? 1 : 0;
     const p = (a: number, rr: number) => `${f(cx + rr * Math.cos(a))},${f(cy + rr * Math.sin(a))}`;
-    const d = inner
-      ? `M${p(a0, radius)}A${f(radius)},${f(radius)} 0 ${large},1 ${p(a1, radius)}L${p(a1, inner)}A${f(inner)},${f(inner)} 0 ${large},0 ${p(a0, inner)}Z`
-      : `M${f(cx)},${f(cy)}L${p(a0, radius)}A${f(radius)},${f(radius)} 0 ${large},1 ${p(a1, radius)}Z`;
-    out.push(`<path d="${d}" fill="${color(i)}" stroke="#FFFFFF" stroke-width="1"/>`);
+    // An arc that ends where it starts is not drawn, so a slice that is the whole chart is a ring.
+    const whole = large && p(a0, radius) === p(a1, radius);
+    const d = whole
+      ? ring(cx, cy, radius) + (inner ? ring(cx, cy, inner) : '')
+      : inner
+        ? `M${p(a0, radius)}A${f(radius)},${f(radius)} 0 ${large},1 ${p(a1, radius)}L${p(a1, inner)}A${f(inner)},${f(inner)} 0 ${large},0 ${p(a0, inner)}Z`
+        : `M${f(cx)},${f(cy)}L${p(a0, radius)}A${f(radius)},${f(radius)} 0 ${large},1 ${p(a1, radius)}Z`;
+    out.push(`<path d="${d}"${whole ? ' fill-rule="evenodd"' : ''} fill="${color(i)}" stroke="#FFFFFF" stroke-width="1"/>`);
     if (sweep > 0.3) {
       const mid = (a0 + a1) / 2;
       const rr = inner ? (radius + inner) / 2 : radius * 0.65;
@@ -239,7 +275,8 @@ function radar(chart: ChartData, plot: Plot, color: (i: number) => string, text:
   const cx = plot.x + plot.w / 2;
   const cy = plot.y + plot.h / 2;
   const radius = Math.max(4, Math.min(plot.w, plot.h) / 2 - 12);
-  const max = niceMax(Math.max(1, ...chart.series.flatMap(s => s.values)));
+  const values = chart.series.flatMap(s => s.values);
+  const max = niceMax(highest(values, 1));
   for (let ring = 1; ring <= 4; ring++) {
     const r = (radius * ring) / 4;
     const pts = Array.from({ length: n }, (_, i) => {

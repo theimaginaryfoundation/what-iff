@@ -160,7 +160,7 @@ func (h *Handler) Open(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Starting a browser can take longer than the server's usual limit on an answer.
-	handlerutils.RefreshResponseWriteDeadline(w, openLimit+5*time.Second)
+	handlerutils.RefreshResponseWriteDeadline(w, h.logger, openLimit+5*time.Second)
 	ctx, cancel := context.WithTimeout(r.Context(), openLimit)
 	defer cancel()
 	session, err := h.browsers.OpenAt(ctx, userID, chatID, body.URL)

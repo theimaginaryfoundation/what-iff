@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -230,6 +231,24 @@ func TestSharedFile_ASingleFileLinkNeverBecomesAWebApp(t *testing.T) {
 	rec = call(h, "GET", base+"/content", "")
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "<h1>hi</h1>", rec.Body.String(), "the file itself is still shared")
+}
+
+// deadlineRecorder records whether a handler changed its write deadline.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	changed bool
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(time.Time) error { d.changed = true; return nil }
+
+// A share is open to anyone with its link, so its files keep the server's own time limit.
+func TestSharedFile_KeepsTheServersTimeLimit(t *testing.T) {
+	s, h := setup(t)
+	s.passcode = ""
+	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/shared/"+testKey+"/content", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.False(t, rec.changed)
 }
 
 // A new passcode (regenerated, or turned off and on again) starts a new generation: a cookie from

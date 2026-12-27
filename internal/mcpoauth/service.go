@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -28,7 +29,7 @@ type Store interface {
 	CreateMCPOAuthSession(ctx context.Context, userID, mcpServerID uuid.UUID, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
 	ConsumeMCPOAuthSessionByState(ctx context.Context, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
 	SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpServerID uuid.UUID, set models.MCPOAuthTokenSet) error
-	MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, reason string, terminal bool) error
+	MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, failure models.MCPOAuthRefreshFailure) error
 	ListOAuthMCPServersDueForRefresh(ctx context.Context, before time.Time, limit int) ([]*models.MCPServer, error)
 	MarkMCPServerOAuthExpiring(ctx context.Context, userID, mcpServerID uuid.UUID, reason string) error
 }
@@ -216,8 +217,10 @@ type CallbackResult struct {
 }
 
 func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (CallbackResult, error) {
+	// msg may carry the provider's own words. They are cleaned here and nowhere before: cleaning
+	// text twice drops what only looks like a tag once it is decoded.
 	fail := func(redirect string, connectorID uuid.UUID, msg string) CallbackResult {
-		return CallbackResult{RedirectURL: withOAuthResult(redirect, false, msg, connectorID), Message: msg}
+		return CallbackResult{RedirectURL: withOAuthResult(redirect, false, msg, connectorID), Message: sanitizeProviderError(msg)}
 	}
 	if strings.TrimSpace(p.State) == "" {
 		return fail(s.postAuthRedirectURL, uuid.Nil, "Missing OAuth state."), nil
@@ -237,8 +240,8 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	}
 	if strings.TrimSpace(p.Error) != "" {
 		msg := "OAuth provider declined authentication."
-		if strings.TrimSpace(p.ErrorDescription) != "" {
-			msg = "OAuth provider declined authentication: " + sanitizeProviderError(p.ErrorDescription)
+		if sanitizeProviderError(p.ErrorDescription) != "" {
+			msg = "OAuth provider declined authentication: " + p.ErrorDescription
 		}
 		return fail(redirect, server.ID, msg), nil
 	}
@@ -247,12 +250,20 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	}
 
 	tokenRes, err := s.exchangeAuthorizationCode(ctx, server, p.Code, session.CodeVerifier)
+	log := s.logger.With(zap.String("server_id", session.MCPServerID.String()), zap.String("user_id", session.UserID.String()))
 	if err != nil {
-		msg := "Failed to exchange OAuth authorization code."
-		if markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, session.UserID, session.MCPServerID, msg, false); markErr != nil {
-			s.logger.Warn("failed to mark oauth exchange failure", zap.Error(markErr))
+		log.Warn("mcp oauth code exchange failed", zap.Error(err))
+		if !server.OAuthHasAccessToken {
+			// Only the person can finish a first sign-in, so this is not a problem to wait out. An
+			// earlier sign-in is untouched and keeps its status.
+			markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, session.UserID, session.MCPServerID, models.MCPOAuthRefreshFailure{
+				Reason: "Sign-in didn't finish. Select Authenticate to try again.", Terminal: true, SignIn: server.OAuthSignIn(),
+			})
+			if markErr != nil && !errors.Is(markErr, datastore.ErrMCPOAuthTokensReplaced) {
+				log.Warn("failed to mark oauth exchange failure", zap.Error(markErr))
+			}
 		}
-		return fail(redirect, server.ID, msg), nil
+		return fail(redirect, server.ID, "Failed to exchange OAuth authorization code."), nil
 	}
 	now := time.Now().UTC()
 	tokenSet := models.MCPOAuthTokenSet{
@@ -265,7 +276,12 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 		expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
 		tokenSet.AccessTokenExpiresAt = &expiresAt
 	}
-	if err := s.store.SaveMCPServerOAuthTokens(ctx, session.UserID, session.MCPServerID, tokenSet); err != nil {
+	err = s.store.SaveMCPServerOAuthTokens(ctx, session.UserID, session.MCPServerID, tokenSet)
+	if errors.Is(err, datastore.ErrMCPServerNotFound) {
+		return fail(redirect, server.ID, "This connector was deleted, so there is nothing to sign in to."), nil
+	}
+	if err != nil {
+		log.Error("failed to save mcp oauth tokens after a sign-in", zap.Error(err))
 		return fail(redirect, server.ID, "Failed to persist OAuth tokens."), nil
 	}
 	msg := "Connector authentication completed."
@@ -278,49 +294,151 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	}, nil
 }
 
+// RefreshDueConnectors gets new access tokens for the connectors whose tokens run out within
+// horizon, or whose last refresh failed.
 func (s *Service) RefreshDueConnectors(ctx context.Context, horizon time.Duration, maxFailures int) {
 	if maxFailures <= 0 {
 		maxFailures = 3
 	}
 	before := time.Now().UTC().Add(horizon)
+	started := time.Now()
 	servers, err := s.store.ListOAuthMCPServersDueForRefresh(ctx, before, 100)
 	if err != nil {
 		s.logger.Warn("oauth refresh sweep list failed", zap.Error(err))
 		return
 	}
 	for _, server := range servers {
-		if server == nil {
-			continue
+		if ctx.Err() != nil || time.Since(started) > maxSweepTime {
+			return
 		}
-		if server.OAuthAccessTokenExpiresAt != nil && time.Until(*server.OAuthAccessTokenExpiresAt) <= 10*time.Minute {
-			_ = s.store.MarkMCPServerOAuthExpiring(ctx, server.UserID, server.ID, "OAuth access token is nearing expiration.")
-		}
-		tokenRes, err := s.refreshToken(ctx, server)
-		if err != nil {
-			terminal := server.OAuthRefreshFailCount+1 >= maxFailures
-			msg := "Failed to refresh OAuth access token. Reauthenticate connector."
-			if markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, server.UserID, server.ID, msg, terminal); markErr != nil {
-				s.logger.Warn("mark oauth refresh failure failed", zap.Error(markErr))
-			}
-			continue
-		}
-		now := time.Now().UTC()
-		set := models.MCPOAuthTokenSet{
-			AccessToken:   tokenRes.AccessToken,
-			RefreshToken:  server.OAuthRefreshToken,
-			LastRefreshAt: &now,
-		}
-		if strings.TrimSpace(tokenRes.RefreshToken) != "" {
-			set.RefreshToken = tokenRes.RefreshToken
-		}
-		if tokenRes.ExpiresIn > 0 {
-			expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
-			set.AccessTokenExpiresAt = &expiresAt
-		}
-		if err := s.store.SaveMCPServerOAuthTokens(ctx, server.UserID, server.ID, set); err != nil {
-			s.logger.Warn("oauth token save failed", zap.String("server_id", server.ID.String()), zap.Error(err))
+		if server != nil {
+			s.refreshConnector(ctx, server, maxFailures)
 		}
 	}
+}
+
+// maxSweepTime is when a sweep starts no more refreshes. The next one takes the rest, so a sign-in
+// server that times out for many connectors does not hold up the others for long.
+const maxSweepTime = 5 * time.Minute
+
+const (
+	// firstRefreshRetry is less than the usual time between sweeps, so the next sweep tries again.
+	firstRefreshRetry = time.Minute
+	// maxRefreshRetry is also about how long a connector may stay unusable after a long outage ends.
+	maxRefreshRetry = 30 * time.Minute
+)
+
+// refreshRetryDelay is how long to wait after a refresh that got no usable answer, retries others
+// having gone the same way just before.
+func refreshRetryDelay(retries int) time.Duration {
+	return min(firstRefreshRetry<<min(max(retries, 0), 10), maxRefreshRetry)
+}
+
+// refreshFailure is what to record of a refresh of server that brought no tokens. Only refusals end
+// the sign-in, after maxFailures in a row; a sign-in server that is down keeps being asked.
+func refreshFailure(server *models.MCPServer, err error, maxFailures int) models.MCPOAuthRefreshFailure {
+	failure := models.MCPOAuthRefreshFailure{SignIn: server.OAuthSignIn()}
+	var refused *refusedError
+	if errors.As(err, &refused) {
+		failure.Refused = true
+		failure.Terminal = server.OAuthRefreshFailCount+1 >= maxFailures
+		failure.Reason = "The sign-in server refused to renew access. This is tried again automatically, or select Reauthenticate to sign in now."
+		if failure.Terminal {
+			failure.Reason = "Failed to refresh OAuth access token. Reauthenticate connector."
+		}
+		return failure
+	}
+	retryAt := time.Now().UTC().Add(refreshRetryDelay(server.OAuthRefreshRetries))
+	failure.RetryAt = &retryAt
+	if errors.Is(err, errUnreadableToken) {
+		// There is no token to compare with what the connector holds.
+		failure.SignIn = nil
+		failure.Reason = "Access was due for renewal, but the saved sign-in can't be read. This is tried again automatically."
+		return failure
+	}
+	failure.Reason = "Temporary problem: the sign-in server didn't answer when access was due for renewal. This is tried again automatically."
+	return failure
+}
+
+// refreshConnector gets a new access token for a connector from the sweep's list. Once started it does
+// not stop with ctx: the provider may already have ended the old refresh token, and then the answer
+// is all that is left of the sign-in. The HTTP client's timeout limits how long that takes.
+func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer, maxFailures int) {
+	ctx = context.WithoutCancel(ctx)
+	log := s.logger.With(zap.String("server_id", listed.ID.String()), zap.String("user_id", listed.UserID.String()))
+	// The connectors before this one may have taken minutes, enough for the person to sign in again.
+	server, err := s.store.GetMCPServer(ctx, listed.UserID, listed.ID)
+	if err != nil {
+		if !errors.Is(err, datastore.ErrMCPServerNotFound) {
+			log.Warn("failed to read a connector before its oauth refresh", zap.Error(err))
+		}
+		return
+	}
+	if !server.OAuthSignIn().Same(listed.OAuthSignIn()) {
+		return
+	}
+	if server.OAuthAccessTokenExpiresAt != nil && time.Until(*server.OAuthAccessTokenExpiresAt) <= 10*time.Minute {
+		_ = s.store.MarkMCPServerOAuthExpiring(ctx, server.UserID, server.ID, "OAuth access token is nearing expiration.")
+	}
+	tokenRes, err := s.refreshToken(ctx, server)
+	if err != nil {
+		failure := refreshFailure(server, err, maxFailures)
+		log.Warn("mcp oauth refresh failed", zap.Bool("refused", failure.Refused), zap.Bool("sign_in_ended", failure.Terminal), zap.Error(err))
+		markErr := s.store.MarkMCPServerOAuthRefreshFailure(ctx, server.UserID, server.ID, failure)
+		if markErr != nil && !errors.Is(markErr, datastore.ErrMCPOAuthTokensReplaced) {
+			log.Warn("failed to mark oauth refresh failure", zap.Error(markErr))
+		}
+		return
+	}
+	now := time.Now().UTC()
+	set := models.MCPOAuthTokenSet{
+		AccessToken:   tokenRes.AccessToken,
+		RefreshToken:  server.OAuthRefreshToken,
+		LastRefreshAt: &now,
+		Replaces:      server.OAuthSignIn(),
+	}
+	if strings.TrimSpace(tokenRes.RefreshToken) != "" {
+		set.RefreshToken = tokenRes.RefreshToken
+	}
+	lifetime := time.Duration(tokenRes.ExpiresIn) * time.Second
+	if lifetime <= 0 && server.OAuthAccessTokenExpiresAt != nil && server.OAuthLastRefreshAt != nil {
+		// Some providers say how long a token lasts on the sign-in only. Assuming the same again keeps
+		// the refreshes ahead of the expiry.
+		lifetime = server.OAuthAccessTokenExpiresAt.Sub(*server.OAuthLastRefreshAt)
+	}
+	if lifetime > 0 {
+		expiresAt := now.Add(lifetime)
+		set.AccessTokenExpiresAt = &expiresAt
+	}
+	err = s.store.SaveMCPServerOAuthTokens(ctx, server.UserID, server.ID, set)
+	if err != nil && !errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
+		log.Error("failed to save refreshed mcp oauth tokens", zap.Error(err))
+	}
+}
+
+// errUnreadableToken means the saved refresh token could not be decrypted. An app started with the wrong
+// encryption secret meets this for every connector, and the tokens work again with the right one.
+var errUnreadableToken = errors.New("the saved refresh token can't be read")
+
+// refusedError is a token request that the sign-in server refused, or that can't be made at all, so
+// another try gives the same answer. Any other error says nothing about the sign-in.
+type refusedError struct{ err error }
+
+func (e *refusedError) Error() string { return e.err.Error() }
+func (e *refusedError) Unwrap() error { return e.err }
+
+// isRefusal reports whether an answer without tokens is the sign-in server's own no: it names an
+// OAuth error, or has a status RFC 6749 §5.2 gives one. A server that is down or overloaded, and a
+// proxy in front of it, answer with something else.
+func isRefusal(status int, oauthError string) bool {
+	if status >= 500 || status == http.StatusTooManyRequests || status == http.StatusRequestTimeout {
+		return false
+	}
+	switch oauthError = strings.TrimSpace(oauthError); oauthError {
+	case "temporarily_unavailable", "server_error", "slow_down":
+		return false
+	}
+	return oauthError != "" || status == http.StatusBadRequest || status == http.StatusUnauthorized
 }
 
 type tokenResponse struct {
@@ -348,7 +466,10 @@ func (s *Service) exchangeAuthorizationCode(ctx context.Context, server *models.
 
 func (s *Service) refreshToken(ctx context.Context, server *models.MCPServer) (*tokenResponse, error) {
 	if strings.TrimSpace(server.OAuthRefreshToken) == "" {
-		return nil, fmt.Errorf("missing refresh token")
+		if server.OAuthHasRefreshToken {
+			return nil, errUnreadableToken
+		}
+		return nil, &refusedError{errors.New("missing refresh token")}
 	}
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
@@ -365,7 +486,7 @@ func (s *Service) refreshToken(ctx context.Context, server *models.MCPServer) (*
 func (s *Service) tokenRequest(ctx context.Context, server *models.MCPServer, form url.Values) (*tokenResponse, error) {
 	parsedTokenURL, err := parseOAuthEndpointURL(server.OAuthTokenURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid oauth token url")
+		return nil, &refusedError{errors.New("invalid oauth token url")}
 	}
 	clientID := strings.TrimSpace(server.OAuthClientID)
 	secret := strings.TrimSpace(server.OAuthClientSecret)
@@ -387,7 +508,12 @@ func (s *Service) tokenRequest(ctx context.Context, server *models.MCPServer, fo
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		// A *url.Error spells out the whole address, and one typed in may carry a key.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return nil, fmt.Errorf("oauth token request to %s failed: %w", parsedTokenURL.Host, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes+1))
@@ -406,7 +532,11 @@ func (s *Service) tokenRequest(ctx context.Context, server *models.MCPServer, fo
 		return nil, fmt.Errorf("oauth token endpoint returned malformed json")
 	}
 	if strings.TrimSpace(tr.Error) != "" {
-		return nil, fmt.Errorf("oauth token error: %s", sanitizeProviderError(tr.Error))
+		err := fmt.Errorf("oauth token error: %s", sanitizeProviderError(tr.Error))
+		if isRefusal(resp.StatusCode, tr.Error) {
+			err = &refusedError{err}
+		}
+		return nil, err
 	}
 	if strings.TrimSpace(tr.AccessToken) == "" {
 		return nil, fmt.Errorf("oauth token endpoint returned no access_token")
@@ -414,15 +544,17 @@ func (s *Service) tokenRequest(ctx context.Context, server *models.MCPServer, fo
 	return &tr, nil
 }
 
+// maxOAuthMessageRunes bounds what is shown or logged of a provider's message.
+const maxOAuthMessageRunes = 180
+
+// sanitizeProviderError makes a provider's message plain text for a log or a text element: no tags,
+// no control characters, not too long. The result is not escaped, so it is not safe as HTML.
 func sanitizeProviderError(msg string) string {
-	msg = oauthMessagePolicy.Sanitize(msg)
-	msg = oauthControlCharsRegex.ReplaceAllString(msg, "")
-	msg = strings.TrimSpace(msg)
-	if msg == "" {
-		return ""
-	}
-	if len(msg) > 180 {
-		return msg[:180] + "..."
+	// The policy escapes what it keeps, which would show "didn&#39;t" to the person.
+	msg = html.UnescapeString(oauthMessagePolicy.Sanitize(msg))
+	msg = strings.TrimSpace(oauthControlCharsRegex.ReplaceAllString(msg, ""))
+	if runes := []rune(msg); len(runes) > maxOAuthMessageRunes {
+		return string(runes[:maxOAuthMessageRunes]) + "..."
 	}
 	return msg
 }
@@ -495,7 +627,16 @@ func sanitizeCallbackRedirectURL(raw string, logger *zap.Logger) string {
 
 func parseOAuthTokenHTTPError(statusCode int, body []byte) error {
 	var tr tokenResponse
-	if err := json.Unmarshal(body, &tr); err == nil {
+	decodeErr := json.Unmarshal(body, &tr)
+	err := oauthTokenHTTPError(statusCode, tr, decodeErr == nil)
+	if isRefusal(statusCode, tr.Error) {
+		return &refusedError{err}
+	}
+	return err
+}
+
+func oauthTokenHTTPError(statusCode int, tr tokenResponse, isJSON bool) error {
+	if isJSON {
 		providerErr := sanitizeProviderError(tr.Error)
 		providerDesc := sanitizeProviderError(tr.ErrorDesc)
 		switch {

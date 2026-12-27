@@ -120,7 +120,7 @@ func TestCallToolWithLogNotificationsAheadOfResult(t *testing.T) {
 	servers := []*models.MCPServer{server}
 	sessions := make(SessionState)
 
-	res, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), servers, sessions)
+	res, err := c.DiscoverToolsWithSessionState(context.Background(), servers, sessions)
 	require.NoError(t, err)
 	require.Len(t, res.Tools, 1)
 

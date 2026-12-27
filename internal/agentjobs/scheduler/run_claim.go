@@ -19,19 +19,13 @@ const (
 	runClaimRenewInterval = time.Minute
 )
 
-// claimAgentJobRun claims the agent job in the datastore for this run, so no other instance runs
-// the same job at the same time (ADR 0x053). It reports false, after recording the outcome, when
-// the job is already claimed by a run elsewhere (skipped_overlap), no longer exists
-// (skipped_inactive), or the claim could not be read (load_failed: the run is skipped rather than
-// risk running twice). On success it renews the claim in the background until the returned
-// release is called, which stops renewing and drops the claim.
-func (m *Manager) claimAgentJobRun(ctx context.Context, userID, agentJobID uuid.UUID) (release func(), claimed bool) {
-	release, err := m.acquireAgentJobRunClaim(ctx, userID, agentJobID)
-	return release, err == nil
-}
-
-// acquireAgentJobRunClaim is claimAgentJobRun with the reason it failed: ErrJobAlreadyRunning
-// when another run holds the claim, datastore.ErrAgentJobNotFound, or the datastore error.
+// acquireAgentJobRunClaim claims the agent job in the datastore for this run, so no other instance
+// runs the same job at the same time (ADR 0x053). It returns an error, after recording the outcome,
+// when the job is already claimed by a run elsewhere (ErrJobAlreadyRunning, skipped_overlap), no
+// longer exists (datastore.ErrAgentJobNotFound, skipped_inactive), or the claim could not be read
+// (the datastore error, load_failed: the run is skipped rather than risk running twice). On success
+// it renews the claim in the background until the returned release is called, which stops renewing
+// and drops the claim.
 func (m *Manager) acquireAgentJobRunClaim(ctx context.Context, userID, agentJobID uuid.UUID) (func(), error) {
 	lease, renewEvery := m.runClaimLease, m.runClaimRenewInterval
 	if lease <= 0 {

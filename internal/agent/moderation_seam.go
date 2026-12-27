@@ -30,7 +30,8 @@ const (
 	// ModerationPathRegenerate: a turn answered again (RegenerateTurn), before its replies are taken back.
 	ModerationPathRegenerate = "regenerate"
 	// ModerationPathRun: a run whose start did not check its message (a scheduled or synchronous run,
-	// or a path added later); checked as the run starts, after the message was stored.
+	// or a path added later); checked as the run starts. A scheduled run's prompt and a webhook's
+	// background message are never stored as messages, so their check has no UserMessageID.
 	ModerationPathRun = "run"
 	// ModerationPathReply: the reply, for an output check.
 	ModerationPathReply = "reply"
@@ -44,12 +45,14 @@ type ModerationCheck struct {
 	UserID uuid.UUID
 	ChatID uuid.UUID
 	// UserMessageID is the user message the turn answers; uuid.Nil on a new send, which is checked
-	// before the message is stored.
+	// before the message is stored, and for a run's prompt, which never is.
 	UserMessageID uuid.UUID
-	// JobID is the run that is checking (uuid.Nil before a run exists).
+	// JobID is the run that is checking (uuid.Nil before a run exists). A scheduled run's is its
+	// ticket in the chat's turn queue, not the agent job it runs.
 	JobID uuid.UUID
 	// Text is the user message (input) or the reply (output). It may be empty (a message with only
-	// attachments): a build may still refuse the turn, for instance for an account it holds back.
+	// attachments, or a prompt the app wrote itself, such as the welcome message's): a build may
+	// still refuse the turn, for instance for an account it holds back.
 	Text string
 }
 
@@ -96,6 +99,11 @@ var (
 	ErrContentBlocked        = models.ErrContentBlocked
 	ErrModerationUnavailable = models.ErrModerationUnavailable
 )
+
+// ErrPromptNotChecked is the error of a run refused before it did anything, because its prompt could
+// not be checked: running it again later repeats nothing. It comes with ErrModerationUnavailable,
+// which on its own can also mean a reply that could not be checked, after the model and its tools ran.
+var ErrPromptNotChecked = errors.New("the prompt could not be checked")
 
 // moderate runs the build's check, if there is one, and turns a blocking verdict into a
 // *models.ContentBlockedError and a failed check into ErrModerationUnavailable.
@@ -164,6 +172,30 @@ func (a *Agent) moderateRunInput(ctx context.Context, job *models.Job, msg *mode
 	}
 	msg.ModerationChecked = true
 	return nil
+}
+
+// moderateRunPrompt checks the prompt of a run that stores no user message (ModerationPathRun): a
+// scheduled run or a webhook's background message. run is the run's job or queue ticket, nil when it
+// has neither. A prompt the app wrote is checked with no text: its words are not the person's, but
+// the account may still be held back.
+func (a *Agent) moderateRunPrompt(ctx context.Context, userID, chatID uuid.UUID, run *models.Job, prompt string, appWritten bool) error {
+	check := ModerationCheck{
+		Stage:  ModerationStageInput,
+		Path:   ModerationPathRun,
+		UserID: userID,
+		ChatID: chatID,
+	}
+	if run != nil {
+		check.JobID = run.ID
+	}
+	if !appWritten {
+		check.Text = prompt
+	}
+	err := a.moderate(ctx, check)
+	if errors.Is(err, ErrModerationUnavailable) {
+		return fmt.Errorf("%w: %w", ErrPromptNotChecked, err)
+	}
+	return err
 }
 
 // moderateReply checks a turn's reply before it is saved.

@@ -7,6 +7,12 @@ import { Paragraph, Run, TextBody, emptyTextBody } from './deck-model';
  * for bullets, a for links); pptxgenjs takes it as runs with options. The deck model sits between.
  */
 
+/**
+ * Marks the `<br>` that gives an empty paragraph a line on the canvas. Without a line the browser puts
+ * the caret, and what is typed, outside the paragraph and its formatting. It is not text itself.
+ */
+export const EMPTY_LINE_ATTRIBUTE = 'data-empty-line';
+
 export function htmlToParagraphs(html: string): Paragraph[] {
   if (!html) return [];
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
@@ -65,13 +71,18 @@ function collectRuns(node: Node, inherited: Omit<Run, 'text'>, out: Run[]): void
     if (child.nodeType !== 1) continue;
     const el = child as HTMLElement;
     const tag = el.tagName.toLowerCase();
+    if (tag === 'br' && el.hasAttribute(EMPTY_LINE_ATTRIBUTE)) {
+      // Formatting chosen before anything is typed is kept by a run with no text.
+      if (Object.keys(inherited).length) out.push({ text: '', ...inherited });
+      continue;
+    }
     if (tag === 'br') {
       out.push({ ...inherited, text: '\n' });
       continue;
     }
     const props: Omit<Run, 'text'> = { ...inherited, ...runStyle(el) };
     if (tag === 'a') {
-      const href = el.getAttribute('href');
+      const href = el.getAttribute('href') ?? el.getAttribute('data-kept-link');
       if (href) props.link = href;
     }
     if (tag === 'b' || tag === 'strong') props.bold = true;

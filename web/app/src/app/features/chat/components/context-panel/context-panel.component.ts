@@ -123,6 +123,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
               [chatId]="context.activeChatId()"
               [sandboxed]="isSandboxed(context.activeChat())"
               [canSave]="!!context.activeChat()?.personality_id"
+              [personalityId]="context.activeChat()?.personality_id ?? null"
               [personalityName]="context.activeChat()?.personality_name ?? null"
             />
           }

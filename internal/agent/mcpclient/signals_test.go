@@ -179,7 +179,7 @@ func TestToolCall_ListChangedDropsTheDiscoveryCache(t *testing.T) {
 	server := signalsConnector(srv.URL)
 	sessions := make(SessionState)
 
-	_, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), []*models.MCPServer{server}, sessions)
+	_, err := c.DiscoverToolsWithSessionState(context.Background(), []*models.MCPServer{server}, sessions)
 	require.NoError(t, err)
 	require.True(t, c.hasCachedDiscovery(server.ID), "discovery is cached")
 

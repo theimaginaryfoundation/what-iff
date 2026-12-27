@@ -862,11 +862,13 @@ func (d *Datastore) AdminUpdateModel(ctx context.Context, id uuid.UUID, req mode
 		update.SetProvider(providerValue)
 	}
 
+	// A speech or transcription model takes no tools or images, as on create.
+	audio := models.ModelKind(current.Kind).IsAudio()
 	if req.ToolSupport != nil {
-		update.SetToolSupport(*req.ToolSupport)
+		update.SetToolSupport(*req.ToolSupport && !audio)
 	}
 	if req.VisionSupport != nil {
-		update.SetVisionSupport(*req.VisionSupport)
+		update.SetVisionSupport(*req.VisionSupport && !audio)
 	}
 	if req.ReasoningSupportOverride != nil {
 		if v := models.ReasoningSupport(*req.ReasoningSupportOverride); v == "" {
