@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,6 +42,17 @@ const (
 
 // DefaultMemoryConfidence is the stored float anchor for medium/unknown confidence.
 const DefaultMemoryConfidence = 0.6
+
+// ParseMemoryConfidence reads a model's confidence answer as one of the three buckets, or empty when
+// it is none of them: not every provider enforces a schema's enum.
+func ParseMemoryConfidence(s string) MemoryConfidence {
+	switch c := MemoryConfidence(strings.ToLower(strings.TrimSpace(s))); c {
+	case MemoryConfidenceLow, MemoryConfidenceMedium, MemoryConfidenceHigh:
+		return c
+	default:
+		return ""
+	}
+}
 
 // Float maps a coarse confidence bucket to its stored float anchor in [0,1].
 func (c MemoryConfidence) Float() float64 {

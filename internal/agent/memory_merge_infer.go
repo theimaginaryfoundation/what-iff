@@ -449,25 +449,14 @@ func resolveGroupConfidence(groups []models.MemoryMergeGroupProposal, candidates
 		if g.Relation == models.MemoryMergeRelationLink {
 			continue // linked members each keep their own
 		}
-		answer, highest := normalizeMergeConfidence(g.Confidence), highestMemberConfidence(g.MemberIndices, candidates)
+		// An answer outside the three buckets is no answer: read as medium
+		// (MemoryConfidence.Float) it would downgrade a high group.
+		answer, highest := models.ParseMemoryConfidence(string(g.Confidence)), highestMemberConfidence(g.MemberIndices, candidates)
 		if len(g.MemberIndices) > 1 && answer != "" && highest != "" && answer.Float() < highest.Float() {
 			g.Confidence, g.ConfidenceLowered = answer, true
 			continue
 		}
 		g.Confidence = highest
-	}
-}
-
-// normalizeMergeConfidence reads the model's confidence answer as one of the three buckets, or
-// empty when it is none of them. Not every provider enforces the schema's enum, and an unknown
-// string would otherwise read as medium (MemoryConfidence.Float) and so as a downgrade of a high
-// group.
-func normalizeMergeConfidence(c models.MemoryConfidence) models.MemoryConfidence {
-	switch n := models.MemoryConfidence(strings.ToLower(strings.TrimSpace(string(c)))); n {
-	case models.MemoryConfidenceLow, models.MemoryConfidenceMedium, models.MemoryConfidenceHigh:
-		return n
-	default:
-		return ""
 	}
 }
 

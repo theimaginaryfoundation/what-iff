@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,12 @@ func TestCreateMemoryTool_InvalidArgsReturnsErrorResult(t *testing.T) {
 // can assert the memory INSERT omits pinned_personality_id.
 func newCreateMemoryTestTool(t *testing.T) (*VectorStoreMemoryTool, sqlmock.Sqlmock) {
 	t.Helper()
+	return newCreateMemoryTestToolSeeing(t, func(any) {})
+}
+
+// newCreateMemoryTestToolSeeing also shows see every value sent to the database.
+func newCreateMemoryTestToolSeeing(t *testing.T, see func(v any)) (*VectorStoreMemoryTool, sqlmock.Sqlmock) {
+	t.Helper()
 	matcher := sqlmock.QueryMatcherFunc(func(expected, actual string) error {
 		if rest, ok := strings.CutPrefix(expected, "NOT "); ok {
 			if regexp.MustCompile(rest).MatchString(actual) {
@@ -51,7 +58,7 @@ func newCreateMemoryTestTool(t *testing.T) (*VectorStoreMemoryTool, sqlmock.Sqlm
 		}
 		return sqlmock.QueryMatcherRegexp.Match(expected, actual)
 	})
-	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(matcher))
+	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(matcher), sqlmock.ValueConverterOption(seenValues(see)))
 	require.NoError(t, err)
 	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, db)))
 	t.Cleanup(func() { _ = client.Close() })
@@ -65,6 +72,50 @@ func newCreateMemoryTestTool(t *testing.T) (*VectorStoreMemoryTool, sqlmock.Sqlm
 	t.Cleanup(server.Close)
 	oai := openai.NewClient(option.WithBaseURL(server.URL), option.WithAPIKey("test-key"), option.WithMaxRetries(0))
 	return NewVectorStoreMemoryTool(ds, &oai, zap.NewNop()), mock
+}
+
+type seenValues func(v any)
+
+func (see seenValues) ConvertValue(v any) (driver.Value, error) {
+	see(v)
+	return driver.DefaultParameterConverter.ConvertValue(v)
+}
+
+// The confidence is the agent's when it gives one, and anything else saves the memory at the default.
+func TestCreateMemoryTool_SavesTheConfidenceGiven(t *testing.T) {
+	t.Parallel()
+	for arg, want := range map[string]float64{
+		``:                      models.DefaultMemoryConfidence,
+		`,"confidence":"high"`:  0.9,
+		`,"confidence":" Low "`: 0.3,
+		`,"confidence":"sure"`:  models.DefaultMemoryConfidence,
+		`,"confidence":0.95`:    models.DefaultMemoryConfidence,
+		`,"confidence":null`:    models.DefaultMemoryConfidence,
+	} {
+		t.Run(arg, func(t *testing.T) {
+			t.Parallel()
+			var floats []float64
+			tool, mock := newCreateMemoryTestToolSeeing(t, func(v any) {
+				if f, ok := v.(float64); ok {
+					floats = append(floats, f)
+				}
+			})
+			chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
+			mock.ExpectBegin()
+			mock.ExpectQuery("SELECT .* FROM `chats`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(chat.ID))
+			mock.ExpectExec("INSERT INTO `memories`").WillReturnResult(sqlmock.NewResult(1, 1))
+			mock.ExpectExec("INSERT INTO `embeddings`").WillReturnResult(sqlmock.NewResult(1, 1))
+			mock.ExpectCommit()
+
+			out, err := tool.CreateMemoryTool(context.Background(), chat, []byte(`{"content":"Prefers oolong","scope":"Chat"`+arg+`}`))
+			require.NoError(t, err)
+			require.Contains(t, out, `"success":true`)
+			require.NotEmpty(t, floats)
+			for _, f := range floats {
+				require.InDelta(t, want, f, 1e-9)
+			}
+		})
+	}
 }
 
 // create_memory passes the chat's personality to persistence, so a User-scoped memory is pinned
