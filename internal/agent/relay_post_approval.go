@@ -145,18 +145,16 @@ func (a *Agent) prepareRelayPost(ctx context.Context, chatCtx *chatContext, tool
 	if err != nil {
 		return nil, err
 	}
-	if !relayPostNeedsApproval(ctx, tool.chats(a), chat, target) {
-		return &pendingApproval{
-			preApproved: true,
-			execute:     func(ctx context.Context, _ approvalRecord) (string, error) { return target.post(ctx) },
-		}, nil
-	}
-	return &pendingApproval{
-		title: fmt.Sprintf("Post this reply to %s", target.where()),
+	pending := &pendingApproval{
+		preApproved: !relayPostNeedsApproval(ctx, tool.chats(a), chat, target),
+		title:       fmt.Sprintf("Post this reply to %s", target.where()),
 		message: fmt.Sprintf("The reply being written now will be posted to %s exactly as it is written, where the people in that channel can read it. "+
 			"There is no text to show yet: it is written after you answer.", target.where()),
 		changes: []models.AgentPromptChange{{Field: "channel", Label: "Channel", After: target.where()}},
 		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
+			if !approval.asked() {
+				return target.post(ctx)
+			}
 			// The person approved this channel; it may have been disconnected, or connected to
 			// another thread, while the card waited.
 			now, err := a.resolveRelayPost(ctx, tool, chat, input)
@@ -176,10 +174,14 @@ func (a *Agent) prepareRelayPost(ctx context.Context, chatCtx *chatContext, tool
 			return out, nil
 		},
 		notApproved: fmt.Sprintf("the reply you are writing will not be posted to %s", target.where()),
-		unavailable: fmt.Errorf("posting to %s needs the user's approval, and nobody can approve it in this run, so this reply will not be posted there. "+
+	}
+	if !pending.preApproved {
+		// Only here does the channel's own switch allow it; a build may ask for reasons of its own.
+		pending.unavailable = fmt.Errorf("posting to %s needs the user's approval, and nobody can approve it in this run, so this reply will not be posted there. "+
 			"Say so in your reply, and that they can allow it by turning on \"Agents may post here without asking\" for that channel (Config > Tools > %s)",
-			target.where(), target.platform),
-	}, nil
+			target.where(), target.platform)
+	}
+	return pending, nil
 }
 
 // relayPostNotApproved reports whether a stored post_to_* result is the one of a post the person

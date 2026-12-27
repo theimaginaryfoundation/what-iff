@@ -254,6 +254,6 @@ export function enforcedApprovalNote(toolName: string | undefined): string {
     case 'post_to_buzz':
       return 'WhatIff asks you before an agent posts from another thread into a sandboxed channel, unless “Agents may post here without asking” is on for that channel (Tools > Discord, Slack or Buzz).';
     default:
-      return 'WhatIff will always ask you before this runs.';
+      return 'WhatIff asks you before this runs.';
   }
 }

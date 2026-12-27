@@ -1030,6 +1030,10 @@ type chatContext struct {
 	// is the id of a prompt that is never saved. create_memory attributes an external memory to its
 	// relay author by default, and find_context's digest starts at the user's message before it.
 	triggerMessageID uuid.UUID
+	// triggerText is that message's text, and toolReads the latest tool results of the turn (kept
+	// only for watchToolApproval and decideToolApproval).
+	triggerText string
+	toolReads   []toolRead
 	// offeredTools is the set of function-tool names given to the model for this turn (or this
 	// sub-agent loop); dispatchToolUse refuses any other. See setOfferedTools.
 	offeredTools map[string]struct{}
@@ -2793,6 +2797,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		relayPlatform:          relayPlatform,
 		memoryPlatform:         memoryPlatform,
 		triggerMessageID:       chatMessage.ID,
+		triggerText:            chatMessage.Message,
 	}, nil
 }
 
