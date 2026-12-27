@@ -733,6 +733,18 @@ func TestImportSelectionChoosesTheNewSections(t *testing.T) {
 	require.Equal(t, 1, result.Modes.Created)
 	require.Equal(t, models.SectionImportCounts{Skipped: 1}, result.Skills, "scoped to a personality left behind")
 	require.Equal(t, 2, result.Jobs.Created)
+	modes := target.client.User.GetX(context.Background(), carol).QueryMoods()
+	require.False(t, modes.Clone().QueryPersonalities().ExistX(context.Background()))
+
+	// Importing again with the personality attaches the mode the first import made, so the thread
+	// keeps it active.
+	result = target.importZip(carol, archive, nil)
+	require.Zero(t, result.Modes.Created)
+	focus := modes.Clone().OnlyX(context.Background())
+	require.Equal(t, "Ada", focus.QueryPersonalities().OnlyX(context.Background()).Name)
+	require.Equal(t, "forms", focus.QueryRituals().OnlyX(context.Background()).Slug)
+	planning := target.client.User.GetX(context.Background(), carol).QueryChats().Where(entchat.Name("Planning")).QueryActiveMood().OnlyIDX(context.Background())
+	require.Equal(t, focus.ID, planning)
 }
 
 // TestImportOfAnOlderExport imports files as they were before the newer fields and sections.

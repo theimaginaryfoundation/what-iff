@@ -389,10 +389,39 @@ func hasModeLinks(m *ent.Mood, personalities, rituals []uuid.UUID) bool {
 	return true
 }
 
+// addImportedModeLinks attaches a mode an earlier import created to the personalities and skills
+// it lacks. An import that left a mode's personality behind creates the mode without it; this
+// attaches it once a later import brings the personality, so its threads keep the mode active.
+// It only adds links, so none the person removed since come back unless they are imported again.
+func (d *Datastore) addImportedModeLinks(ctx context.Context, moodID uuid.UUID, personalities, rituals []uuid.UUID) error {
+	if len(personalities) == 0 && len(rituals) == 0 {
+		return nil
+	}
+	m, err := d.dbClient.Mood.Query().
+		Where(mood.ID(moodID)).
+		WithPersonalities(func(q *ent.PersonalityQuery) { q.Select(personality.FieldID) }).
+		WithRituals(func(q *ent.RitualQuery) { q.Select(entritual.FieldID) }).
+		Only(ctx)
+	if err != nil {
+		return err
+	}
+	missingPersonalities := slices.DeleteFunc(slices.Clone(personalities), func(id uuid.UUID) bool {
+		return slices.ContainsFunc(m.Edges.Personalities, func(p *ent.Personality) bool { return p.ID == id })
+	})
+	missingRituals := slices.DeleteFunc(slices.Clone(rituals), func(id uuid.UUID) bool {
+		return slices.ContainsFunc(m.Edges.Rituals, func(r *ent.Ritual) bool { return r.ID == id })
+	})
+	if len(missingPersonalities) == 0 && len(missingRituals) == 0 {
+		return nil
+	}
+	return d.dbClient.Mood.UpdateOneID(moodID).AddPersonalityIDs(missingPersonalities...).AddRitualIDs(missingRituals...).Exec(ctx)
+}
+
 // ImportModes restores modes, attached to the personalities and skills that were imported, and
 // returns the account's mode for each archive id. A mode with the name and prompt of one the
 // account had before the import is that one, if that one also has every link it would get. If not,
 // it is created beside it: the account's own is never changed, and using it would lose the links.
+// One an earlier import created gains the links it lacks (addImportedModeLinks).
 func (d *Datastore) ImportModes(ctx context.Context, userID uuid.UUID, rows []exporter.Mode, refs AccountImportRefs) (models.SectionImportCounts, map[uuid.UUID]uuid.UUID, error) {
 	existing, err := d.dbClient.Mood.Query().
 		Where(mood.HasOwnerWith(user.ID(userID))).
@@ -415,11 +444,14 @@ func (d *Datastore) ImportModes(ctx context.Context, userID uuid.UUID, rows []ex
 		if err != nil {
 			return false, err
 		}
+		personalities, rituals := mappedIDs(m.PersonalityIDs, refs.Personalities), mappedIDs(m.SkillIDs, refs.Skills)
 		if exists {
 			ids[m.ID] = id
-			return false, nil
+			if id == m.ID { // the account's own mode, never changed
+				return false, nil
+			}
+			return false, d.addImportedModeLinks(ctx, id, personalities, rituals)
 		}
-		personalities, rituals := mappedIDs(m.PersonalityIDs, refs.Personalities), mappedIDs(m.SkillIDs, refs.Skills)
 		for _, same := range had[newModeKey(m.Name, m.PromptSnippet)] {
 			if hasModeLinks(same, personalities, rituals) {
 				ids[m.ID] = same.ID
