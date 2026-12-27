@@ -38,10 +38,14 @@ func (s agentTurnStarter) StartUserTurn(ctx context.Context, turn plugins.UserTu
 	return s.agent.HandleUserMessage(ctx, msg)
 }
 
-// SupersedeTurn implements plugins.TurnReviser through agent.SupersedeTurn.
+// SupersedeTurn implements plugins.TurnReviser through agent.SupersedeTurn, and changes nothing for
+// an account the build refuses.
 func (s agentTurnStarter) SupersedeTurn(ctx context.Context, userID, userMessageID uuid.UUID) error {
 	if userID == uuid.Nil || userMessageID == uuid.Nil {
 		return errTurnMissingTarget
+	}
+	if err := s.agent.DataStore().CheckAccountAccess(ctx, userID); err != nil {
+		return err
 	}
 	return s.agent.SupersedeTurn(ctx, userID, userMessageID)
 }
@@ -72,10 +76,13 @@ func (s agentTurnStarter) CallSimple(ctx context.Context, req models.BackgroundC
 }
 
 // Complete implements plugins.Completer through agent.Complete, with the user's context on
-// the call as a plugin turn has it.
+// the call as a plugin turn has it, and none for an account the build refuses.
 func (s agentTurnStarter) Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error) {
 	if req.UserID == uuid.Nil {
 		return nil, errTurnMissingTarget
+	}
+	if err := s.agent.DataStore().CheckAccountAccess(ctx, req.UserID); err != nil {
+		return nil, err
 	}
 	return s.agent.Complete(middleware.ContextWithUser(ctx, req.UserID, ""), req)
 }
