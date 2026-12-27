@@ -18,8 +18,11 @@ type Store interface {
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
 	GetChatContext(ctx context.Context, userID, id uuid.UUID) (*models.ChatContext, error)
 	UpdatePersonalityScratchpad(ctx context.Context, userID uuid.UUID, personality models.Personality) (*models.Personality, error)
-	// UpdateSandboxScratchpad saves a sandboxed chat's own scratchpad for a personality.
+	// UpdateSandboxScratchpad saves the scratchpad a sandboxed chat keeps for a personality, its own or its shared sandbox's.
 	UpdateSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, content string) error
+	// EditSandboxScratchpad does so for text edited from base; datastore.ErrScratchpadChanged when
+	// that would undo another change.
+	EditSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, base, edited string) error
 	UpdateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	DeleteChat(ctx context.Context, userID, id uuid.UUID) error
 	// ListChatFileAttachmentObjectRefs and ReferencedFileAttachmentKeys let DeleteChat remove the

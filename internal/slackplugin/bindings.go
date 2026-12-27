@@ -53,7 +53,7 @@ func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, c
 		return false, true
 	}
 	if !acknowledged {
-		h.bad(w, unrestrictedBindMsg)
+		h.bad(w, relaykit.UnacknowledgedBindMsg(chat, unrestrictedBindMsg))
 		return false, false
 	}
 	return true, true

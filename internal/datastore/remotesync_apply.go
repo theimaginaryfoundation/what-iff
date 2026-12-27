@@ -391,6 +391,9 @@ func (d *Datastore) forkRemoteMirror(ctx context.Context, tx *ent.Tx, userID uui
 		SetSource(models.ChatSourceRemoteSync).
 		SetArchived(from.Archived).
 		SetTags(from.Tags)
+	if from.ContextScope != entchat.ContextScopeSandbox { // a shared sandbox is entered only on purpose
+		create.SetNillableGroupID(from.GroupID)
+	}
 	if pid, err := from.QueryPersonality().OnlyID(ctx); err == nil {
 		create.SetPersonalityID(pid)
 	} else if !ent.IsNotFound(err) {

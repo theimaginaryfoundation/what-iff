@@ -51,6 +51,9 @@ type chatUpdateRequest struct {
 	// ContextDepth changes the thread's context depth (ADR 0x056). Omit to keep; "" clears it so
 	// the thread follows its personality.
 	ContextDepth *string `json:"context_depth,omitempty"`
+	// GroupID moves the chat into that folder; "" takes it out of the one it is in. Omit to keep it.
+	// A shared sandbox can't be moved into, and is left only with context_scope "account" (ADR 0x069).
+	GroupID *string `json:"group_id,omitempty"`
 }
 
 type chatPatchRequest struct {
@@ -81,6 +84,9 @@ type chatPatchRequest struct {
 	// ContextDepth changes the thread's context depth (ADR 0x056). Omit to keep; "" clears it so
 	// the thread follows its personality.
 	ContextDepth *string `json:"context_depth,omitempty"`
+	// GroupID moves the chat into that folder; "" takes it out of the one it is in. Omit to keep it.
+	// A shared sandbox can't be moved into, and is left only with context_scope "account" (ADR 0x069).
+	GroupID *string `json:"group_id,omitempty"`
 }
 
 type markChatReadResponse struct {
@@ -88,9 +94,10 @@ type markChatReadResponse struct {
 }
 
 // patchChatContextRequest carries the new scratchpad text and, optionally, the personality and scope
-// of the scratchpad it was edited from (as GET answered them).
+// of the scratchpad it was edited from (as GET answered them) and what that said.
 type patchChatContextRequest struct {
 	ActiveScratchpad *string              `json:"active_scratchpad"`
+	EditedFrom       *string              `json:"edited_from"`
 	PersonalityID    *uuid.UUID           `json:"personality_id"`
 	ContextScope     *models.ContextScope `json:"context_scope"`
 }
@@ -157,7 +164,9 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 
 	// Create chat
 	chat, err := h.ds.CreateChat(r.Context(), userID, req)
-	if err == datastore.ErrPersonalityNotFound {
+	if h.respondToGroupError(w, err) {
+		return
+	} else if err == datastore.ErrPersonalityNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Personality not found", nil)
 		return
 	} else if err == datastore.ErrModelNotFound {
@@ -244,6 +253,7 @@ func (h *Handler) ListChats(w http.ResponseWriter, r *http.Request) {
 	maxDateStr := queryParams.Get("max_date")
 	sourceFilter := queryParams.Get("source")
 	idsRaw := queryParams.Get("ids")
+	groupIDRaw := strings.TrimSpace(queryParams.Get("group_id"))
 	// has_hotkeys handled in GetAvailableRituals parsing below per-endpoint
 
 	filters := models.ChatFilters{}
@@ -337,6 +347,16 @@ func (h *Handler) ListChats(w http.ResponseWriter, r *http.Request) {
 		if len(ids) > 0 {
 			filters.IDs = ids
 		}
+	}
+	if groupIDRaw == "none" {
+		filters.Ungrouped = true
+	} else if groupIDRaw != "" {
+		groupID, err := uuid.Parse(groupIDRaw)
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid group_id", err)
+			return
+		}
+		filters.GroupID = &groupID
 	}
 	// (has_hotkeys handled in GetAvailableRituals where applicable)
 
@@ -438,7 +458,8 @@ func (h *Handler) GetChatContext(w http.ResponseWriter, r *http.Request) {
 
 // PatchChatContext updates the active scratchpad for the chat's active personality.
 // v1 semantics are last-write-wins, except that text edited from a scratchpad the chat no longer
-// uses is refused with 409.
+// uses is refused with 409, and in a sandbox so is a save that says what it was edited from when
+// that would undo another change: other threads may write the same scratchpad (ADR 0x069).
 func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -490,11 +511,14 @@ func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if chat.IsSandboxed() {
-		// The personality's scratchpad is shared by every thread of the personality, so a sandbox
-		// saves to its own scratchpad for this personality instead.
+	switch {
+	// The personality's scratchpad is shared by every thread of the personality, so a sandbox saves to
+	// its own scratchpad for this personality instead.
+	case chat.IsSandboxed() && req.EditedFrom != nil:
+		err = h.ds.EditSandboxScratchpad(r.Context(), userID, chat.ID, chat.PersonalityID, *req.EditedFrom, *req.ActiveScratchpad)
+	case chat.IsSandboxed():
 		err = h.ds.UpdateSandboxScratchpad(r.Context(), userID, chat.ID, chat.PersonalityID, *req.ActiveScratchpad)
-	} else {
+	default:
 		_, err = h.ds.UpdatePersonalityScratchpad(r.Context(), userID, models.Personality{
 			ID:         chat.PersonalityID,
 			Scratchpad: *req.ActiveScratchpad,
@@ -504,6 +528,10 @@ func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 		// The thread left the sandbox between the load and the save; saving the sandbox's text to
 		// the personality's scratchpad is not what was asked, so refuse.
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "The thread has left the sandbox; reload its context", err)
+		return
+	}
+	if errors.Is(err, datastore.ErrScratchpadChanged) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "These notes were changed somewhere else while you were editing them", err)
 		return
 	}
 	if ent.IsNotFound(err) || err == datastore.ErrPersonalityNotFound {
@@ -581,6 +609,7 @@ func (h *Handler) UpdateChat(w http.ResponseWriter, r *http.Request) {
 		ReasoningEffort: req.ReasoningEffort,
 		AgentLoop:       req.AgentLoop,
 		ContextDepth:    req.ContextDepth,
+		GroupID:         req.GroupID,
 	})
 }
 
@@ -647,7 +676,9 @@ func (h *Handler) saveChatPatch(w http.ResponseWriter, r *http.Request, userID, 
 
 	// Update chat
 	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
-	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
+	if h.respondToGroupError(w, err) {
+		return
+	} else if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
 		return
 	} else if err == datastore.ErrPersonalityNotFound {
@@ -751,6 +782,9 @@ func (h *Handler) applyChatPatch(w http.ResponseWriter, existing *models.Chat, r
 		return updated, false
 	}
 	if !h.applyContextDepthChange(w, &updated, req.ContextDepth) {
+		return updated, false
+	}
+	if !h.applyGroupChange(w, &updated, req.GroupID) {
 		return updated, false
 	}
 
@@ -1067,5 +1101,46 @@ func (h *Handler) applyContextDepthChange(w http.ResponseWriter, updated *models
 		updated.ContextDepth = value
 		updated.SetContextDepth = true
 	}
+	return true
+}
+
+// applyGroupChange applies group_id sent on PUT or PATCH and marks it as an explicit change. Nil
+// leaves the chat where it is; "" takes it out of its folder. The datastore decides whether the move
+// is allowed (respondToGroupError). When it returns false the response has been written.
+func (h *Handler) applyGroupChange(w http.ResponseWriter, updated *models.Chat, raw *string) bool {
+	if raw == nil {
+		return true
+	}
+	updated.SetGroup = true
+	updated.GroupID = nil
+	if *raw == "" {
+		return true
+	}
+	id, err := uuid.Parse(*raw)
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "group_id must be a folder's ID (or empty to take the thread out of its folder)", err)
+		return false
+	}
+	updated.GroupID = &id
+	return true
+}
+
+// respondToGroupError answers a create or update refused because of the folder or shared sandbox it
+// named. It reports whether err was one of those, and so whether the response has been written.
+func (h *Handler) respondToGroupError(w http.ResponseWriter, err error) bool {
+	status, message := 0, ""
+	switch {
+	case errors.Is(err, datastore.ErrChatGroupNotFound):
+		status, message = http.StatusNotFound, "Folder not found"
+	case errors.Is(err, datastore.ErrChatGroupScope):
+		status, message = http.StatusBadRequest, "A thread in a shared sandbox is always sandboxed"
+	case errors.Is(err, datastore.ErrChatGroupSandboxJoin):
+		status, message = http.StatusBadRequest, "A thread can only be put in a shared sandbox when it is created; start a new thread there instead"
+	case errors.Is(err, datastore.ErrChatGroupSandboxLeave):
+		status, message = http.StatusBadRequest, "A thread stays in its shared sandbox until it is removed from the sandbox"
+	default:
+		return false
+	}
+	handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, message, nil)
 	return true
 }

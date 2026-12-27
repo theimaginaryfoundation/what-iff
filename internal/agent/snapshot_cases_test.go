@@ -13,6 +13,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	"github.com/theimaginaryfoundation/what-iff/ent/chatgroup"
 	"github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
 	entmodel "github.com/theimaginaryfoundation/what-iff/ent/model"
@@ -144,6 +145,19 @@ var contextCases = []snapCase{
 				SetContent("Sandbox: pretend we have never met.").ExecX(w.ctx)
 			w.chatter()
 			w.says("Do you know me?")
+		},
+	},
+	{
+		name:  "shared-sandbox",
+		about: "A conversation in a shared sandbox is told that its scratchpad is shared, first while it is empty and then with a note another conversation there left.",
+		run: func(w *snapWorld) {
+			w.scratchpad()
+			table := w.db.ChatGroup.Create().SetUserID(w.userID).SetName("Game table").SetContextScope(chatgroup.ContextScopeSandbox).SaveX(w.ctx)
+			w.db.Chat.UpdateOneID(w.chatID).SetContextScope(entchat.ContextScopeSandbox).SetGroup(table).ExecX(w.ctx)
+			w.says("Shall we play?")
+			w.db.ChatGroupScratchpad.Create().SetUserID(w.userID).SetGroupID(table.ID).SetPersonalityID(w.personalityID).
+				SetContent("The dragon is called Ember.").ExecX(w.ctx)
+			w.says("Who is the dragon again?")
 		},
 	},
 

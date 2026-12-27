@@ -68,13 +68,22 @@ var exportDecisions = map[string]map[string]string{
 		"disabled_tools": copied, "tags": copied, "voice_autoplay": copied, "is_favorite": copied,
 		"is_auto_mood": copied, "archived": copied, "context_scope": copied, "context_depth": copied,
 		"reasoning_effort": copied, "agent_loop": copied,
-		"chat_model": linked, "chat_personality": linked, "chat_active_mood": linked,
+		"chat_model": linked, "chat_personality": linked, "chat_active_mood": linked, "group_id": linked,
 		"updated_at": importDate, "response_id": providerID, "checkpoint_started_at": runState,
 		"source":                 "set by the import: marks the thread as imported",
 		"import_hash":            "set by the import: finds the thread again on a second import",
 		"rehydration_state":      "set by the import: whether a summary is still to be made",
 		"forked_from_chat_id":    "a branch comes back as a thread of its own: the message it left from has no id in the archive",
 		"forked_from_message_id": "a branch comes back as a thread of its own: the message it left from has no id in the archive",
+	},
+	"chat_groups": {
+		"id": ownID, "user_id": ownOwner, "created_at": importDate, "updated_at": importDate,
+		"name": copied, "context_scope": copied,
+		"import_hash": "set by the import: finds the folder again for the next thread in it, and on a second import",
+	},
+	"chat_group_scratchpads": {
+		"id": ownID, "user_id": ownOwner, "created_at": importDate, "updated_at": importDate,
+		"content": copied, "group_id": linked, "personality_id": linked,
 	},
 	"chat_messages": {
 		"id": ownID, "message": copied, "origin": copied, "sent_at": copied,

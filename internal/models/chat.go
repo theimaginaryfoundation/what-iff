@@ -77,6 +77,14 @@ type Chat struct {
 	// without this flag they cannot write back a stale value over a change the user made while
 	// the turn ran. Only the chat HTTP handlers set it.
 	SetContextScope bool `json:"-"`
+	// GroupID is the folder or shared sandbox the chat is in (ChatGroup, ADR 0x069); nil for none.
+	// CreateChat applies it: a chat created in a shared sandbox is sandboxed. UpdateChat applies it
+	// only when SetGroup is true (nil then takes the chat out of its folder).
+	GroupID  *uuid.UUID `json:"group_id"`
+	SetGroup bool       `json:"-"`
+	// GroupContextScope is the group's own scope, populated from the group edge (not stored on the
+	// chat row): sandbox when the group is a shared sandbox. See SharesSandbox.
+	GroupContextScope ContextScope `json:"-"`
 	// RehydrationState tracks lazy summarization of imported threads on unarchive:
 	// "" (none) / "pending" / "processing" / "ready" / "failed". Surfaced read-only so the UI can
 	// show a "preparing thread" affordance while the summary is generated.
@@ -107,6 +115,13 @@ func (c *Chat) IsSandboxed() bool {
 	return c != nil && c.ContextScope == ContextScopeSandbox
 }
 
+// SharesSandbox reports whether the chat is in a shared sandbox: sandboxed, and in a group that is a
+// shared sandbox. Its scratchpad is then the shared sandbox's. A sandboxed chat in a plain folder is
+// still on its own.
+func (c *Chat) SharesSandbox() bool {
+	return c.IsSandboxed() && c.GroupID != nil && c.GroupContextScope == ContextScopeSandbox
+}
+
 // ChatFilters defines filters for listing chats
 type ChatFilters struct {
 	Name          *string    `json:"name,omitempty"`
@@ -131,6 +146,10 @@ type ChatFilters struct {
 	// HasMessages, when true, excludes empty shells (no chat messages yet). Uses last_message_time
 	// IS NOT NULL — that field is set on first message create.
 	HasMessages *bool `json:"has_messages,omitempty"`
+	// GroupID, when set, keeps the chats in this folder or shared sandbox. Ungrouped, when true,
+	// keeps the chats in none.
+	GroupID   *uuid.UUID `json:"group_id,omitempty"`
+	Ungrouped bool       `json:"ungrouped,omitempty"`
 }
 
 // ChatExport is the user-facing export of a chat

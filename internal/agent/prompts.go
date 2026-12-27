@@ -169,6 +169,14 @@ Make it information-dense. Use emojis liberally for semantic meaning. Focus on p
 
 const scratchpadUpdatePostamble = `Respond with ONLY the updated scratchpad content, nothing else, no acknowledgement, confirmation, preamble, or explanation.`
 
+// sharedScratchpadNote comes before the scratchpad in a shared sandbox (ADR 0x069), also while it is
+// still empty: the agent can use it to leave the other threads word.
+const sharedScratchpadNote = `(You share this scratchpad with the other conversations in this sandbox. Some notes may come from conversations you can't see here, and a note you add reaches them all.)`
+
+// sharedScratchpadUpdateNote goes before the scratchpad update prompt there: the update sees this
+// conversation only, and would otherwise condense away what it does not recognise.
+const sharedScratchpadUpdateNote = `You share this scratchpad with other conversations in the same sandbox. Keep the notes that came from them, even when nothing in this conversation refers to them: this update replaces the scratchpad for all of them.`
+
 const ScratchpadUpdatePrompt = scratchpadUpdatePrompt
 const MemoryQueryPrompt = memoryQueryPrompt
 

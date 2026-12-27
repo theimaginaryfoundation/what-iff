@@ -160,7 +160,10 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 		SetNillableAgentLoop(parent.AgentLoop).
 		SetNillableVoiceAutoplay(parent.VoiceAutoplay).
 		SetForkedFromChatID(parent.ID).
-		SetForkedFromMessageID(params.MessageID)
+		SetForkedFromMessageID(params.MessageID).
+		// The branch stays beside its thread. That group is a folder: a sandboxed thread, the only
+		// kind in a shared sandbox, can't be branched.
+		SetNillableGroupID(parent.GroupID)
 	if modelID, err := d.forkModelID(ctx, tx, userID, parent); err != nil {
 		return nil, err
 	} else if modelID != uuid.Nil {

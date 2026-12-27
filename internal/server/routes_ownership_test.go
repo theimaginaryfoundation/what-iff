@@ -27,9 +27,9 @@ var recordAt = map[string]string{
 	"/agent-job/{id}":                    "scheduled job",
 	"/agent-job/{id}/rituals/{ritualId}": "ritual",
 
-	"/chat/{id}":              "chat",
-	"/chat/{chatId}":          "chat",
-	"/chat/chat-message/{id}": "message",
+	"/chat/{id}":                                   "chat",
+	"/chat/{chatId}":                               "chat",
+	"/chat/chat-message/{id}":                      "message",
 	"/chat/{chatId}/chat-message/{messageId}":      "message",
 	"/chat/{chatId}/background-notices/{noticeId}": "background notice",
 	"/chat/{chatId}/tool-calls/{toolCallId}":       "tool call",
@@ -38,6 +38,8 @@ var recordAt = map[string]string{
 	"/chat/{chatId}/loaded-skills/{ritualId}":      "ritual",
 	"/chat/{chatId}/mcp-server/{mcpServerId}":      "connector",
 	"/chat/{chatId}/mcp-servers/{mcpServerId}":     "connector",
+
+	"/chat-groups/{id}": "folder",
 
 	"/file-attachment/{id}":       "file",
 	"/image-gallery/{id}":         "image",
@@ -102,6 +104,7 @@ var requestBodies = map[string]string{
 	"PATCH /buzz/agents/{id}":                                    `{"enabled":false}`,
 	"PATCH /chat/{id}":                                           `{"name":"new"}`,
 	"PATCH /chat/{id}/context":                                   `{"active_scratchpad":"new"}`,
+	"PATCH /chat-groups/{id}":                                    `{"name":"new"}`,
 	"PATCH /image-gallery/{id}":                                  `{"name":"new.png"}`,
 	"PATCH /memory/entities/{id}":                                `{"body":"new"}`,
 	"POST /chat/{chatId}/chat-message":                           `{"message":"new","origin":"User"}`,
@@ -229,6 +232,10 @@ var foreignIDRequests = []struct {
 	method, path, query, body string
 }{
 	{"GET", "/chat", "personality_id=<personality>", ""},
+	{"GET", "/chat", "group_id=<folder>", ""},
+	{"POST", "/chat", "", `{"name":"new","group_id":"<folder>"}`},
+	{"PUT", "/chat/{id}", "", `{"name":"new","group_id":"<folder>"}`},
+	{"PATCH", "/chat/{id}", "", `{"group_id":"<folder>"}`},
 	{"POST", "/chat", "", `{"name":"new","personality_id":"<personality>"}`},
 	{"PUT", "/chat/{id}", "", `{"name":"new","personality_id":"<personality>"}`},
 	{"PATCH", "/chat/{id}", "", `{"personality_id":"<personality>"}`},
@@ -340,7 +347,7 @@ func TestReadsShowOnlyTheCallersRecords(t *testing.T) {
 		}
 		shown[r.path] = strings.Contains(answer, caller.secret)
 	}
-	for _, list := range []string{"/chat", "/file-attachment", "/image-gallery", "/mcp-servers", "/memory", "/memory/entities",
+	for _, list := range []string{"/chat", "/chat-groups", "/file-attachment", "/image-gallery", "/mcp-servers", "/memory", "/memory/entities",
 		"/mood", "/personality", "/ritual", "/webhook-tokens", "/webhooks/chat"} {
 		assert.True(t, shown[list], "GET %s did not show the caller's own record, so the check above proves nothing for it", list)
 	}

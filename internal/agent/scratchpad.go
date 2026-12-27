@@ -55,7 +55,7 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 		a.logger.Error("failed to get personality by ID", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to get personality by ID: %w", err)
 	}
-	prompt := withLatestScratchpad(buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat)), personalityModel.Scratchpad, chatCtx.chat.Scratchpad)
+	prompt := a.scratchpadUpdateRequest(ctx, chatCtx.chat, personalityModel)
 
 	// callUtility rather than CallUtility: memory extraction continues from this reply's
 	// stored response, so it needs the response ID.
@@ -159,7 +159,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		a.logger.Error("failed to get personality by ID", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to get personality by ID: %w", err)
 	}
-	prompt := withLatestScratchpad(buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat)), personalityModel.Scratchpad, chatCtx.chat.Scratchpad)
+	prompt := a.scratchpadUpdateRequest(ctx, chatCtx.chat, personalityModel)
 
 	reply, err := a.callUtility(ctx, provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemory,
@@ -245,6 +245,16 @@ func (a *Agent) scratchpadPersonality(ctx context.Context, userID uuid.UUID, cha
 	}
 	sandboxed.ScratchpadHistory = nil
 	return &sandboxed, nil
+}
+
+// scratchpadUpdateRequest asks for the next version of the scratchpad chat reads; personality is
+// chat's, from scratchpadPersonality.
+func (a *Agent) scratchpadUpdateRequest(ctx context.Context, chat *models.Chat, personality *models.Personality) string {
+	prompt := buildUpdateScratchpadPrompt(personality, a.defaultScratchpadUpdatePromptFor(ctx, chat))
+	if chat.SharesSandbox() {
+		prompt = sharedScratchpadUpdateNote + "\n\n" + prompt
+	}
+	return withLatestScratchpad(prompt, personality.Scratchpad, chat.Scratchpad)
 }
 
 // buildUpdateScratchpadPrompt is the request for a personality's next scratchpad: the first one

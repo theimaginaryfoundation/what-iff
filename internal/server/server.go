@@ -33,6 +33,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/accountexport"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/agentjob"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/chat"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/chatgroup"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/health"
@@ -458,6 +459,7 @@ func (s *Server) setupRoutes() {
 	fileAttachmentHandler := fileattachment.NewHandler(dataStore, s.logger, agent)
 	imageGalleryHandler := imagegallery.NewHandler(dataStore, s.logger, agent.FileStore(), agent)
 	moodHandler := moodhandler.NewHandler(dataStore, s.logger, agent.FileStore())
+	chatGroupHandler := chatgroup.NewHandler(dataStore, s.logger)
 	roleHandler := role.NewHandler(dataStore, s.logger)
 	webhookHandler := webhook.NewHandler(dataStore, agent, s.logger)
 	toolsHandler := toolshandler.NewHandler(s.logger, agent.FirstPartyWebSearch(), agent)
@@ -522,6 +524,7 @@ func (s *Server) setupRoutes() {
 	userHandler.RegisterRoutes(authRouter)
 	webhookHandler.RegisterTokenRoutes(authRouter)
 	jobHandler.RegisterRoutes(authRouter)
+	chatGroupHandler.RegisterRoutes(authRouter)
 	chatHandler.RegisterRoutes(authRouter)
 	agentJobHandler.RegisterRoutes(authRouter)
 	memoryHandler.RegisterRoutes(authRouter)

@@ -13,6 +13,7 @@ source UUIDs for clone-style restore.
   association, and continuation UI state without affecting standard Anthropic consumers. `ParseConversations`
   reverses this for the account-import path.
   `whatiff_context_scope` carries a chat's context scope; it is omitted for an ordinary (`account`) chat, and an export without it imports as `account`.
+  `whatiff_folder` carries the folder or shared sandbox the chat is in (id, name, scope); its shared scratchpads are written on each of its conversations.
   Each message can carry its own `whatiff_*` fields (`MessageExtras`: kept out of memory, bookmarked, the model, personality and mode of a reply).
 - `personalities/{id}/personality.json` — source personality ID, name, system prompt, scratchpad with its update prompt, auto-pin, look, voice, background model and turn settings
   (self-contained).

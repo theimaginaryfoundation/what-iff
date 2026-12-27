@@ -17,8 +17,8 @@ import (
 // (or returns to) that personality's own row; leaving the sandbox deletes the chat's rows, since the
 // chat then reads the personality's scratchpad and can never be sandboxed again.
 //
-// The sandbox is a chat today (models.Chat.IsSandboxed). Should it become a project, the chat_id
-// key is what changes.
+// A chat in a shared sandbox (ChatGroup) has no rows here while it is in one: it uses the shared
+// sandbox's scratchpad (ChatGroupScratchpad).
 //
 // The edges are one-way, with the foreign keys and cascades on this table, so deleting the chat,
 // the personality or the account removes the row. Unique() on an edge bound to a field is ent's

@@ -57,7 +57,7 @@ func (a *Agent) beginCompactionEvent(
 		HasScratchpad:  hasScratchpad,
 		LoadedMemories: loadedMemoriesSnapshot(inferenceModelContext, chatCtx.liveMemories),
 		LoadedContext:  compactionLoadedContext(inferenceModelContext, turnToolCalls),
-		// A sandboxed chat's scratchpad is its own (SandboxScratchpad), snapshotted per chat.
+		// A sandboxed chat's scratchpad is its sandbox's, not the personality's: snapshotted per chat.
 		SandboxScratchpad: chatCtx.chat.IsSandboxed(),
 	}
 	if chatCtx.chat.PersonalityID != uuid.Nil {

@@ -89,8 +89,8 @@ func (t *ScratchpadTool) UpdateScratchpadTool(ctx context.Context, chat *models.
 	}
 
 	// The personality's scratchpad is shared by every conversation of the personality, so a
-	// sandboxed chat appends to its own scratchpad for the personality instead, within the same
-	// bounds.
+	// sandboxed chat appends to its sandbox's scratchpad for the personality instead (its own, or the
+	// one its shared sandbox keeps), within the same bounds.
 	var scratchpad string
 	var err error
 	if chat.IsSandboxed() {

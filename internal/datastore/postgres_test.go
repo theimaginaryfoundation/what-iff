@@ -19,6 +19,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -264,4 +265,86 @@ func TestPostgres_ParallelAcceptsKeepOnePersonality(t *testing.T) {
 			require.ErrorIs(t, err, ErrFlowAlreadyAccepted)
 		}
 	}
+}
+
+// Threads of a shared sandbox write one scratchpad (ADR 0x069), so the lock is on the sandbox's
+// row, not on each thread's: with that, notes added at the same time overwrite each other.
+func TestPostgres_ParallelNotesInASharedSandboxAllStay(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	personality := ds.dbClient.Personality.Create().SetName("Wren").SetSystemPrompt("p").SetUserID(userID).SaveX(ctx)
+	group, err := ds.CreateChatGroup(ctx, userID, models.ChatGroup{Name: "Table", ContextScope: models.ContextScopeSandbox})
+	require.NoError(t, err)
+
+	const n = 8
+	chats := make([]uuid.UUID, n)
+	for i := range chats {
+		chats[i] = ds.dbClient.Chat.Create().SetName("thread").SetOwnerID(userID).SetGroupID(group.ID).
+			SetContextScope(entchat.ContextScopeSandbox).SetPersonalityID(personality.ID).SaveX(ctx).ID
+	}
+	errs := make([]error, n)
+	add := func(i int, note string) {
+		_, errs[i] = ds.AppendSandboxScratchpad(ctx, userID, chats[i], personality.ID, note, 10_000)
+	}
+	runTogether(n, func(i int) { add(i, fmt.Sprintf("first %d.", i)) })
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	shared, err := ds.GetSandboxScratchpad(ctx, userID, chats[0], personality.ID)
+	require.NoError(t, err)
+	for i := range n {
+		require.Contains(t, shared, fmt.Sprintf("first %d.", i))
+	}
+
+	// Deleting the sandbox gives each thread the notes to keep. One written meanwhile goes to the
+	// shared notes before they are copied, or to the thread's own after: never to neither.
+	var deleteErr error
+	runTogether(n+1, func(i int) {
+		if i == n {
+			deleteErr = ds.DeleteChatGroup(ctx, userID, group.ID)
+			return
+		}
+		add(i, fmt.Sprintf("second %d.", i))
+	})
+	require.NoError(t, deleteErr)
+	for i, err := range errs {
+		require.NoError(t, err)
+		own, err := ds.GetSandboxScratchpad(ctx, userID, chats[i], personality.ID)
+		require.NoError(t, err)
+		require.Contains(t, own, shared)
+		require.Contains(t, own, fmt.Sprintf("second %d.", i))
+	}
+}
+
+// A thread asked for in a shared sandbox while that is being deleted is refused or sandboxed, never
+// an ordinary thread that reads the whole account.
+func TestPostgres_AThreadCreatedWhileItsSharedSandboxGoesIsNeverOpen(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	model := ds.dbClient.Model.Create().SetName("m").SetDisplayName("M").SetDescription("").SaveX(ctx)
+	ds.dbClient.UserPreference.Create().SetUserID(userID).SetModel(model).SaveX(ctx)
+
+	for range 5 {
+		group, err := ds.CreateChatGroup(ctx, userID, models.ChatGroup{Name: "Table", ContextScope: models.ContextScopeSandbox})
+		require.NoError(t, err)
+		const n = 4
+		var deleteErr error
+		errs := make([]error, n)
+		runTogether(n+1, func(i int) {
+			if i == n {
+				deleteErr = ds.DeleteChatGroup(ctx, userID, group.ID)
+				return
+			}
+			_, errs[i] = ds.CreateChat(ctx, userID, models.Chat{Name: "thread", GroupID: &group.ID})
+		})
+		require.NoError(t, deleteErr)
+		for _, err := range errs {
+			if err != nil {
+				require.ErrorIs(t, err, ErrChatGroupNotFound)
+			}
+		}
+	}
+	require.Zero(t, ds.dbClient.Chat.Query().Where(entchat.Or(entchat.ContextScopeNEQ(entchat.ContextScopeSandbox), entchat.GroupIDNotNil())).CountX(ctx))
 }

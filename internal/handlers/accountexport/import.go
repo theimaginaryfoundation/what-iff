@@ -823,7 +823,7 @@ func toImportConversations(parsed []exporter.ParsedConversation, refs datastore.
 		if id, found := refs.Models[c.WhatiffModel]; found {
 			modelID = &id
 		}
-		// A sandboxed thread's own scratchpads follow their personalities to the destination;
+		// A sandboxed thread's scratchpads follow their personalities to the destination;
 		// one whose personality was not imported has nobody to belong to and is dropped.
 		var sandboxScratchpads map[uuid.UUID]string
 		for _, sp := range c.WhatiffSandboxScratchpads {
@@ -858,6 +858,7 @@ func toImportConversations(parsed []exporter.ParsedConversation, refs datastore.
 			IsAutoMood:                 c.WhatiffIsAutoMood,
 			ContextScope:               models.ContextScope(c.WhatiffContextScope),
 			SandboxScratchpads:         sandboxScratchpads,
+			Folder:                     toImportFolder(c.WhatiffFolder),
 			TurnSettings:               models.TurnSettingValuesFromStrings(c.WhatiffReasoningEffort, c.WhatiffAgentLoop),
 			Archived:                   c.WhatiffArchived,
 			VoiceAutoplay:              c.WhatiffVoiceAutoplay,
@@ -873,6 +874,13 @@ func toImportConversations(parsed []exporter.ParsedConversation, refs datastore.
 		})
 	}
 	return out
+}
+
+func toImportFolder(f *exporter.Folder) *models.ImportFolder {
+	if f == nil || f.ID == uuid.Nil {
+		return nil
+	}
+	return &models.ImportFolder{ID: f.ID, Name: f.Name, ContextScope: models.ContextScope(f.ContextScope).OrDefault()}
 }
 
 func senderToOrigin(sender string) (models.MessageOrigin, bool) {

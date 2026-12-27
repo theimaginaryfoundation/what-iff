@@ -39,8 +39,12 @@ type ConversationInput struct {
 	// ReasoningEffort / AgentLoop are the thread's turn settings (ADR 0x026); empty is not set.
 	ReasoningEffort string
 	AgentLoop       string
-	// SandboxScratchpads are a sandboxed chat's own scratchpads, one per personality it ran as.
+	// SandboxScratchpads are the scratchpads a sandboxed chat reads, one per personality: its own, or
+	// those of its shared sandbox. Every chat of a shared sandbox carries them, so that one exported or
+	// imported without the others still has its notes.
 	SandboxScratchpads []SandboxScratchpadInput
+	// Folder is the folder or shared sandbox the chat is in; nil when it is in none.
+	Folder *Folder
 	// Archived is whether the thread is in the archive.
 	Archived bool
 	// NeedsSummary marks a thread that was itself imported and has not had its first-use summary
@@ -56,7 +60,16 @@ type ConversationInput struct {
 	ActiveModeID *uuid.UUID
 }
 
-// SandboxScratchpadInput is the scratchpad a personality keeps inside one sandboxed chat.
+// Folder is a folder or shared sandbox (ADR 0x069), as written with each conversation in it. The
+// archive has no list of them, so one without conversations is not exported.
+type Folder struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	// ContextScope is "sandbox" for a shared sandbox; empty for a folder.
+	ContextScope string `json:"context_scope,omitempty"`
+}
+
+// SandboxScratchpadInput is the scratchpad a personality keeps in a sandbox.
 type SandboxScratchpadInput struct {
 	PersonalityID uuid.UUID
 	Content       string
@@ -111,8 +124,9 @@ type exportConversation struct {
 	// Omitted when not set, so exports of threads without turn settings look as before.
 	WhatiffReasoningEffort string `json:"whatiff_reasoning_effort,omitempty"`
 	WhatiffAgentLoop       string `json:"whatiff_agent_loop,omitempty"`
-	// A sandboxed thread's own scratchpads (one per personality); omitted when it has none.
+	// A sandboxed thread's scratchpads (one per personality); omitted when it has none.
 	WhatiffSandboxScratchpads []exportSandboxScratchpad `json:"whatiff_sandbox_scratchpads,omitempty"`
+	WhatiffFolder             *Folder                   `json:"whatiff_folder,omitempty"`
 	// Always written: an export from before it existed has none, and its threads without a summary
 	// are imported archived.
 	WhatiffArchived      *bool      `json:"whatiff_archived,omitempty"`
@@ -175,6 +189,7 @@ type ParsedConversation struct {
 	WhatiffReasoningEffort          string
 	WhatiffAgentLoop                string
 	WhatiffSandboxScratchpads       []SandboxScratchpadInput
+	WhatiffFolder                   *Folder
 	// WhatiffArchived is nil in an export from before it was written.
 	WhatiffArchived      *bool
 	WhatiffNeedsSummary  bool
@@ -221,6 +236,7 @@ func ParseConversations(data []byte) ([]ParsedConversation, error) {
 			WhatiffReasoningEffort:          c.WhatiffReasoningEffort,
 			WhatiffAgentLoop:                c.WhatiffAgentLoop,
 			WhatiffSandboxScratchpads:       parsedSandboxScratchpads(c.WhatiffSandboxScratchpads),
+			WhatiffFolder:                   c.WhatiffFolder,
 			WhatiffArchived:                 c.WhatiffArchived,
 			WhatiffNeedsSummary:             c.WhatiffNeedsSummary,
 			WhatiffVoiceAutoplay:            c.WhatiffVoiceAutoplay,
@@ -353,6 +369,7 @@ func projectConversation(c ConversationInput) (exportConversation, bool) {
 		WhatiffReasoningEffort:          c.ReasoningEffort,
 		WhatiffAgentLoop:                c.AgentLoop,
 		WhatiffSandboxScratchpads:       exportedSandboxScratchpads(c.SandboxScratchpads),
+		WhatiffFolder:                   c.Folder,
 		WhatiffArchived:                 &c.Archived,
 		WhatiffNeedsSummary:             c.NeedsSummary,
 		WhatiffVoiceAutoplay:            c.VoiceAutoplay,

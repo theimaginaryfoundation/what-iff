@@ -103,6 +103,7 @@ A branch without a summary is held to the first-checkpoint threshold, as any thr
   Once such a thread has two logged checkpoints before the branch point it branches by the normal rule, since those summaries already include the older history.
 - **Sandboxed threads.** A sandbox holds one thread today, and a branch of a sandboxed thread should end up in the same sandbox, not in a copy of it.
   So branching a sandboxed thread is refused (`ErrForkSandboxed`, HTTP 409) until sandboxes can hold more than one thread; then the branch joins its parent's sandbox.
+  [ADR 0x069](0x069-thread-groups-and-shared-sandboxes.md) adds such sandboxes and leaves this refusal in place for now.
 
 ### 7. What a branch copies
 

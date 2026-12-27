@@ -77,7 +77,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 - **Fail closed on the thread.**
   The bound thread's current sandbox flag is read on every tag and again when a queued tag is run (then against the binding as it is now: a tag for a binding repointed meanwhile is dropped).
-  A thread that is not sandboxed and has no owner acknowledgement (`RelayThreadOpenWithoutAcknowledgement`) drops tags and records `UnrestrictedWarning` on the binding (nothing is posted to Discord); a sandboxed thread withdraws a stale acknowledgement.
+  A thread that is not sandboxed, or shares its sandbox with others (ADR 0x069), and has no owner acknowledgement (`RelayThreadOpenWithoutAcknowledgement`) drops tags and records a warning on the binding (nothing is posted to Discord); a thread sandboxed on its own withdraws a stale acknowledgement.
 - **No owner details in relay turns:** turns start without the owner's time zone, and display names are cleaned (`speakerLabel`) so a nickname cannot forge the `name (Discord, #channel):` label.
 - **A reply can beat its inbound link.**
   The turn starter returns after the turn starts, so the link is attached late; a reply that finds no link while a relay turn runs in its thread is kept (`keepOrphan`) and posted once the link is attached.

@@ -115,7 +115,7 @@ const (
 )
 
 // RelayThreadOpenWithoutAcknowledgement reports whether a thread may be driven from
-// Discord without the owner's acknowledgement: only a sandboxed one
+// Discord without the owner's acknowledgement: only a sandboxed one that is on its own
 // (relaykit.RelayThreadOpenWithoutAcknowledgement).
 func RelayThreadOpenWithoutAcknowledgement(chat *models.Chat) bool {
 	return relaykit.RelayThreadOpenWithoutAcknowledgement(chat)

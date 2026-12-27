@@ -12450,6 +12450,241 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List folders and shared sandboxes
+         * @description All of them, by name. There are at most 200, so the list has no pages.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The folders and shared sandboxes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: components["schemas"]["ChatGroup"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a folder or shared sandbox
+         * @description Put threads in it with `group_id` on `POST /chat`, or for a folder also on `PATCH /chat/{id}`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /**
+                         * @description `sandbox` for a shared sandbox. It cannot be changed later.
+                         * @default account
+                         * @enum {string}
+                         */
+                        context_scope?: "account" | "sandbox";
+                    };
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatGroup"];
+                    };
+                };
+                /** @description No name, a name over 80 characters, or an unknown context_scope */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The account has 200 already */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a folder or shared sandbox
+         * @description Its threads stay. Those of a shared sandbox stay sandboxed, each on its own from then on with a copy of the shared scratchpads.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Folder or shared sandbox ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Folder not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Rename a folder or shared sandbox */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Folder or shared sandbox ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Renamed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatGroup"];
+                    };
+                };
+                /** @description Invalid ID, no name, or a name over 80 characters */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Folder not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/chat": {
         parameters: {
             query?: never;
@@ -12489,6 +12724,8 @@ export interface paths {
                     max_date?: string;
                     /** @description Filter to chats imported from this source (e.g. 'openai', 'anthropic'). Used by the post-import thread picker. */
                     source?: "openai" | "anthropic";
+                    /** @description Only threads in this folder or shared sandbox (see `/chat-groups`), or `none` for threads in none. Omitted returns threads whatever they are in. */
+                    group_id?: string;
                 };
                 header?: never;
                 path?: never;
@@ -12561,10 +12798,15 @@ export interface paths {
                         /** @description Whether the chat is marked as favorite */
                         is_favorite?: boolean;
                         /**
-                         * @description Optional. `sandbox` creates the thread sandboxed; see the `context_scope` property of the Chat schema. Defaults to `account`.
+                         * @description Optional. `sandbox` creates the thread sandboxed; see the `context_scope` property of the Chat schema. Defaults to `account`, or to `sandbox` when `group_id` names a shared sandbox (where `account` is a 400).
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
+                        /**
+                         * Format: uuid
+                         * @description Optional. Creates the thread in this folder or shared sandbox (see `/chat-groups`). Creating a thread in a shared sandbox is the only way into one.
+                         */
+                        group_id?: string;
                     };
                 };
             };
@@ -12727,6 +12969,8 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
+                        /** @description Optional. Moves the thread into this folder; `""` takes it out of the one it is in. A thread can't be moved into a shared sandbox, nor out of one except together with `context_scope` `account`, which on its own takes it out too. Omit it to leave the thread where it is. */
+                        group_id?: string;
                     };
                 };
             };
@@ -12875,6 +13119,8 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
+                        /** @description Optional. Moves the thread into this folder; `""` takes it out of the one it is in. A thread can't be moved into a shared sandbox, nor out of one except together with `context_scope` `account`, which on its own takes it out too. Omit it to leave the thread where it is. */
+                        group_id?: string;
                     };
                 };
             };
@@ -13177,7 +13423,7 @@ export interface paths {
         };
         /**
          * Get chat context
-         * @description Returns the current scratchpad and checkpoint summary that power the chat session. For a sandboxed thread (`context_scope` of `sandbox`) `active_scratchpad` is the thread's own scratchpad for its current personality, never the personality's.
+         * @description Returns the current scratchpad and checkpoint summary that power the chat session. For a sandboxed thread (`context_scope` of `sandbox`) `active_scratchpad` is the thread's own scratchpad for its current personality, or the one its shared sandbox keeps, never the personality's.
          */
         get: {
             parameters: {
@@ -20232,6 +20478,7 @@ export interface components {
          *       "is_favorite": false,
          *       "archived": false,
          *       "context_scope": "account",
+         *       "group_id": null,
          *       "created_at": "2024-01-01T00:00:00Z",
          *       "updated_at": "2024-01-01T00:00:00Z"
          *     }
@@ -20267,10 +20514,15 @@ export interface components {
             /** @description When true, the thread is in the archive and omitted from default list responses */
             archived?: boolean;
             /**
-             * @description How much of the account the thread may read. `account` (the default) reads everything, as any thread. `sandbox` reads nothing outside itself: no memories except those created in the thread, no other conversation, not the personality's scratchpad, no account-wide files, jobs, skills or other personalities, and only the files uploaded to the thread. Memories it creates are Chat-scoped and visible only inside the thread. Instead of the personality's scratchpad it keeps its own, one per personality it runs as, which is deleted when the thread leaves the sandbox. It cannot schedule jobs or sort the gallery, and a sub-agent it runs keeps its own personality and no skills. It is created with no MCP connectors and with web search, page fetching, image generation and sub-agents in its `disabled_tools` (the owner can enable any of these afterwards), and it is never given the owner's name or auto-selected moods. Chosen at creation: a thread can leave the sandbox (`account`) but never enter one later.
+             * @description How much of the account the thread may read. `account` (the default) reads everything, as any thread. `sandbox` reads nothing outside itself: no memories except those created in the thread, no other conversation, not the personality's scratchpad, no account-wide files, jobs, skills or other personalities, and only the files uploaded to the thread. Memories it creates are Chat-scoped and visible only inside the thread. Instead of the personality's scratchpad it keeps its own, one per personality it runs as, which is deleted when the thread leaves the sandbox. It cannot schedule jobs or sort the gallery, and a sub-agent it runs keeps its own personality and no skills. It is created with no MCP connectors and with web search, page fetching, image generation and sub-agents in its `disabled_tools` (the owner can enable any of these afterwards), and it is never given the owner's name or auto-selected moods. Chosen at creation: a thread can leave the sandbox (`account`) but never enter one later. Threads of one shared sandbox (`group_id`) keep their scratchpads together: each reads and writes the same one for its personality, and it stays when a thread leaves. Everything else stays each thread's own.
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
+            /**
+             * Format: uuid
+             * @description The folder or shared sandbox the thread is in (see `/chat-groups`); null for none.
+             */
+            group_id?: string | null;
             /**
              * Format: uuid
              * @description Set on "What if…" branches: the thread this chat was branched from. The parent may since have been deleted (see `GET /chat/{id}/lineage`).
@@ -20285,6 +20537,24 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        /** @description A folder or shared sandbox (ADR 0x069). A thread is in at most one, its `group_id`. */
+        ChatGroup: {
+            /** Format: uuid */
+            id: string;
+            /** @description Not necessarily unique. */
+            name: string;
+            /**
+             * @description `account` is a folder: it only organizes, and threads move in and out freely. `sandbox` is a shared sandbox: threads are created in it, all of them sandboxed, and share one scratchpad per personality. Fixed when it is created.
+             * @enum {string}
+             */
+            context_scope: "account" | "sandbox";
+            /** @description Threads in it, archived ones included. */
+            thread_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         ForkChatRequest: {
             /**
@@ -20351,7 +20621,7 @@ export interface components {
              */
             personality_id?: string;
             /**
-             * @description `sandbox` when `active_scratchpad` is the sandboxed thread's own; `account` when it is the personality's.
+             * @description `sandbox` when `active_scratchpad` is the sandboxed thread's own or its shared sandbox's; `account` when it is the personality's.
              * @enum {string}
              */
             context_scope: "account" | "sandbox";
@@ -20373,6 +20643,8 @@ export interface components {
             context_scope?: "account" | "sandbox";
             /** @description Scratchpad text to persist for the active personality. */
             active_scratchpad: string;
+            /** @description The `active_scratchpad` this text was edited from. Only a sandboxed thread's save uses it, since other threads may write the same scratchpad: notes added since are kept after the edit, and after any other change the save is refused (409). Without it the save replaces whatever is there. */
+            edited_from?: string;
         };
         /** @description User-configured remote MCP server. Authentication token is never returned by API responses. */
         MCPServer: {
@@ -20814,7 +21086,7 @@ export interface components {
             /** @description First 12 hex characters of the SHA-256 of the checkpoint summary that was in context. */
             summary_sha?: string;
             /**
-             * @description The chat's context scope when this turn ran. A sandboxed turn has only memories created in the chat and only its own sandbox scratchpad, never the personality's. Always present on turns with a manifest.
+             * @description The chat's context scope when this turn ran. A sandboxed turn has only memories created in the chat and only its sandbox's scratchpad, never the personality's. Always present on turns with a manifest.
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";

@@ -17,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
@@ -450,7 +451,7 @@ func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, c
 		return false, true
 	}
 	if !acknowledged {
-		h.bad(w, unrestrictedBindMsg)
+		h.bad(w, relaykit.UnacknowledgedBindMsg(chat, unrestrictedBindMsg))
 		return false, false
 	}
 	return true, true

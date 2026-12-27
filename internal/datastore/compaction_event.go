@@ -394,7 +394,8 @@ func (d *Datastore) populateCompactionEventChatNames(ctx context.Context, userID
 // RevertCheckpointSnapshot restores a snapshot's content to the live summary or scratchpad it came
 // from. Summary snapshots restore Chat.checkpoint_summary; scratchpad snapshots restore
 // Personality.scratchpad (which is shared across that personality's chats), or, for a snapshot
-// that also names a chat, that sandboxed chat's own scratchpad. Snapshot rows are never
+// that also names a chat, the scratchpad of that chat's sandbox (every chat of a shared one reads
+// it, as every chat of a personality reads that one). Snapshot rows are never
 // mutated or deleted — reverting only rewrites the live value.
 func (d *Datastore) RevertCheckpointSnapshot(ctx context.Context, userID, snapshotID uuid.UUID) (*models.CheckpointSnapshot, error) {
 	tx, err := d.dbClient.Tx(ctx)
@@ -443,7 +444,7 @@ func (d *Datastore) RevertCheckpointSnapshot(ctx context.Context, userID, snapsh
 			return nil, ErrCheckpointSnapshotOwnerMissing
 		}
 		if snap.ChatID != nil {
-			// A sandboxed chat's own scratchpad. It goes back to that sandbox only: a chat that has
+			// A sandbox's scratchpad. It goes back to that sandbox only: a chat that has
 			// since left the sandbox refuses (ErrChatNotSandboxed) rather than taking it into the
 			// personality's scratchpad.
 			if err := upsertSandboxScratchpadTx(ctx, tx, userID, *snap.ChatID, *snap.PersonalityID, snap.Content); err != nil {

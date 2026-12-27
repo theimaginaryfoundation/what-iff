@@ -8,11 +8,29 @@ import (
 )
 
 // RelayThreadOpenWithoutAcknowledgement reports whether a thread may be driven from another
-// chat service without the owner's acknowledgement: only a sandboxed one. Anything else can
-// read the owner's account (their name, memories, other conversations, files, scratchpad) on
-// behalf of whoever may tag the persona.
+// chat service without the owner's acknowledgement: only a sandboxed one that is on its own.
+// Anything else can read the owner's account (their name, memories, other conversations, files,
+// scratchpad) on behalf of whoever may tag the persona, and a thread in a shared sandbox can read and
+// change the notes the owner's other threads there go by (ADR 0x069).
 func RelayThreadOpenWithoutAcknowledgement(chat *models.Chat) bool {
-	return chat.IsSandboxed()
+	return chat.IsSandboxed() && !chat.SharesSandbox()
+}
+
+const (
+	sharedSandboxBindMsg = "That thread is in a shared sandbox, so anyone allowed to mention the persona could read and change " +
+		"the scratchpad its other threads use. Connect a sandboxed thread of its own, or confirm with allow_unrestricted."
+	sharedSandboxWarning = "Paused: this thread is in a shared sandbox, so mentions are not answered. " +
+		"Connect a sandboxed thread of its own, or acknowledge that anyone allowed to mention the persona may read and change " +
+		"the scratchpad the sandbox's threads share."
+)
+
+// UnacknowledgedBindMsg is the 400 for binding chat without the acknowledgement it needs: notSandboxed,
+// the service's own wording, or what a shared sandbox means.
+func UnacknowledgedBindMsg(chat *models.Chat, notSandboxed string) string {
+	if chat.SharesSandbox() {
+		return sharedSandboxBindMsg
+	}
+	return notSandboxed
 }
 
 // Gate is one binding's bound thread, as ThreadOpen needs it, with the callbacks that record
@@ -30,7 +48,8 @@ type Gate struct {
 	Broken    bool
 	LastError *string
 	// Warning is recorded on the binding while tags are dropped because the thread is not
-	// sandboxed; DeletedError when the thread no longer exists.
+	// sandboxed (a thread in a shared sandbox gets its own wording); DeletedError when the thread no
+	// longer exists.
 	Warning      string
 	DeletedError string
 
@@ -43,7 +62,7 @@ type Gate struct {
 }
 
 // ThreadOpen is the relays' fail-closed check that a bound thread may be driven from outside:
-// it must be sandboxed, or the owner must have acknowledged the binding. The thread's CURRENT
+// it must be sandboxed on its own, or the owner must have acknowledged the binding. The thread's CURRENT
 // sandbox flag is used (it can be switched off in the app after binding), and any doubt
 // (thread or persona missing, lookup failing) means closed.
 //
@@ -67,8 +86,12 @@ func ThreadOpen(g Gate) bool {
 		}
 		return false
 	}
+	warning := g.Warning
+	if g.Chat.SharesSandbox() {
+		warning = sharedSandboxWarning
+	}
 	clearWarning := func() {
-		if g.LastError != nil && *g.LastError == g.Warning && g.SetLastError != nil {
+		if g.LastError != nil && (*g.LastError == g.Warning || *g.LastError == sharedSandboxWarning) && g.SetLastError != nil {
 			g.SetLastError("")
 		}
 	}
@@ -83,8 +106,8 @@ func ThreadOpen(g Gate) bool {
 		clearWarning()
 		return true
 	}
-	if (g.LastError == nil || *g.LastError != g.Warning) && g.SetLastError != nil {
-		g.SetLastError(g.Warning)
+	if (g.LastError == nil || *g.LastError != warning) && g.SetLastError != nil {
+		g.SetLastError(warning)
 	}
 	return false
 }

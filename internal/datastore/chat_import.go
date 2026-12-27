@@ -267,6 +267,18 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 	} else {
 		create.SetArchived(true).SetIsAutoMood(true)
 	}
+	var group *ent.ChatGroup
+	if conv.AccountExport && conv.Folder != nil {
+		if group, err = importedChatGroupTx(ctx, tx, userID, *conv.Folder, conv.ContextScope.OrDefault()); err != nil {
+			rollback()
+			d.logger.Error("chat import: failed to restore a folder", zap.String("title", conv.Title), zap.Error(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error restoring its folder", models.TruncateImportTitle(conv.Title)))
+			return false
+		}
+		if group != nil {
+			create.SetGroupID(group.ID)
+		}
+	}
 	entChat, err := create.Save(ctx)
 	if err != nil {
 		rollback()
@@ -315,24 +327,14 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 		}
 	}
 
-	// A sandboxed chat's own scratchpads come with it (account export only).
+	// A sandboxed chat's scratchpads come with it (account export only).
 	if conv.AccountExport && conv.ContextScope == models.ContextScopeSandbox {
-		for personalityID, content := range conv.SandboxScratchpads {
-			if content == "" {
-				continue
-			}
-			if err := tx.SandboxScratchpad.Create().
-				SetUserID(userID).
-				SetChatID(entChat.ID).
-				SetPersonalityID(personalityID).
-				SetContent(content).
-				Exec(ctx); err != nil {
-				rollback()
-				d.logger.Error("chat import: failed to create sandbox scratchpad",
-					zap.String("title", conv.Title), zap.Error(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error creating its scratchpad", models.TruncateImportTitle(conv.Title)))
-				return false
-			}
+		if err := importSandboxScratchpadsTx(ctx, tx, userID, entChat.ID, group, conv.SandboxScratchpads); err != nil {
+			rollback()
+			d.logger.Error("chat import: failed to create sandbox scratchpad",
+				zap.String("title", conv.Title), zap.Error(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error creating its scratchpad", models.TruncateImportTitle(conv.Title)))
+			return false
 		}
 	}
 
