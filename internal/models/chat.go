@@ -49,8 +49,11 @@ type Chat struct {
 	// PersonalityContextDepth is the personality's context depth, populated from the personality
 	// edge on GetChat (not stored on the chat row). See EffectiveContextDepth.
 	PersonalityContextDepth *ContextDepth `json:"-"`
-	SystemPrompt            string        `json:"-"`
-	Scratchpad              string        `json:"-"`
+	// PersonalityBackgroundModelID is the model the personality's background work runs on,
+	// populated like PersonalityContextDepth; nil follows the account's and deployment's choices.
+	PersonalityBackgroundModelID *uuid.UUID `json:"-"`
+	SystemPrompt                 string     `json:"-"`
+	Scratchpad                   string     `json:"-"`
 	// ActiveMoodID is the effective mood currently used for response generation.
 	ActiveMoodID *uuid.UUID `json:"active_mood_id,omitempty"`
 	// IsAutoMood controls mood selection policy (true = auto, false = manually pinned mood).

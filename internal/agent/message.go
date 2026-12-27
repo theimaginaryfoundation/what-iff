@@ -1265,6 +1265,9 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		a.logger.Error("failed to prepare chat context", zap.Error(err))
 		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
 	}
+	// The rest of the turn's background work, its checkpoint included, runs on the personality's
+	// own model where it has one.
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
 	chatCtx.promptJob = interactivePromptJob(ctx, chatJob, chatCtx)
 	// Resolve active mood and load mood-driven rituals before determining action type
 	// (a mood may inject image-generation rituals). Mode skills are injected into the
@@ -2685,7 +2688,7 @@ func (a *Agent) prepareChatContext(ctx context.Context, userID uuid.UUID, chatMe
 // when it is given: a job that names a model runs on it, so the thread's model,
 // turned off or gone, is never checked for it. personality is the one the turn speaks as, when it is
 // not the chat's: it is set on the turn's copy of the chat before recall, so its own memories are the
-// ones recalled.
+// ones recalled, and recall's background calls run on its model.
 func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model, personality *models.Personality) (*chatContext, error) {
 	defer a.timeTurnStage(ctx, turnStagePrepareContext)()
 	// Get parent chat
@@ -2698,6 +2701,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		parentChat.PersonalityName = personality.Name
 		parentChat.SystemPrompt = personality.SystemPrompt
 		parentChat.PersonalityExpressionsEnabled = personality.ExpressionsEnabled
+		parentChat.PersonalityBackgroundModelID = personality.BackgroundModelID
 		parentChat.Scratchpad = personality.Scratchpad
 		if parentChat.IsSandboxed() {
 			// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
@@ -2708,6 +2712,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 			}
 		}
 	}
+	ctx = withPersonalityModel(ctx, parentChat.PersonalityBackgroundModelID)
 
 	// Get relevant memories (only the user-name line when the turn's options turn recall off).
 	// Retrieved items besides memories follow the chat's context depth (ADR 0x056).

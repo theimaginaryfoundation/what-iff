@@ -394,6 +394,8 @@ func (a *Agent) handleEphemeralPrompt(
 		runChatOnModel(chatCtx.chat, model)
 	}
 
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
+
 	// Reasoning effort and agent loop: the job's (on ctx), then the thread's active mode, then
 	// the thread (ADR 0x026). This path does not select a mode, so the current one is read.
 	a.resolveTurnSettings(ctx, chatCtx, a.threadActiveMood(ctx, chatCtx))
