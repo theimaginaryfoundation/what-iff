@@ -76,7 +76,8 @@ func mergeGroup(relation models.MemoryMergeRelation, text string, members ...int
 }
 
 // The context a turn was built with still names a memory that was archived or edited since. The merge
-// step must not fold a new fact into the archived one, and must judge the edited one by its new text.
+// step must not fold a new fact into the archived one, and must judge the edited one by its new text
+// and confidence.
 func TestCompactMemoriesFromCheckpoint_ReadsStoredMemoriesAgain(t *testing.T) {
 	ctx := withTestUtilityModels(context.Background())
 	for _, archived := range []bool{true, false} {
@@ -85,7 +86,8 @@ func TestCompactMemoriesFromCheckpoint_ReadsStoredMemoriesAgain(t *testing.T) {
 		if archived {
 			require.NoError(t, f.client.Memory.UpdateOneID(stored.ID).SetStatus(entmemory.StatusInactive).Exec(ctx))
 		} else {
-			require.NoError(t, f.client.Memory.UpdateOneID(stored.ID).SetContent("Lives in Hamburg").Exec(ctx))
+			require.NoError(t, f.client.Memory.UpdateOneID(stored.ID).SetContent("Lives in Hamburg").
+				SetConfidence(models.MemoryConfidenceLow.Float()).Exec(ctx))
 		}
 		asked := f.groupingModel(t, mergeGroup(models.MemoryMergeRelationMerge, "Lives in Munich", 0, 1))
 		built := &provider.ModelContext{MemoryRefs: []provider.ContextMemoryRef{{MemoryID: stored.ID.String(), Content: "Lives in Berlin", Scope: "User"}}}
@@ -102,6 +104,7 @@ func TestCompactMemoriesFromCheckpoint_ReadsStoredMemoriesAgain(t *testing.T) {
 		require.Len(t, *asked, 1)
 		require.Contains(t, (*asked)[0], "Lives in Hamburg")
 		require.NotContains(t, (*asked)[0], "Lives in Berlin")
+		require.Regexp(t, `Lives in Hamburg[^\n]*\[confidence=low\]`, strings.ReplaceAll((*asked)[0], `\n`, "\n"))
 	}
 }
 
