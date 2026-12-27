@@ -133,13 +133,11 @@ describe('MoodListComponent', () => {
         {
           provide: PersonalityService,
           useValue: {
-            listPersonalities: () =>
-              of({
-                results: [
-                  { id: 'persona-1', name: 'Ada' },
-                  { id: 'persona-2', name: 'Vera' },
-                ],
-              }),
+            listAllPersonalities: () =>
+              of([
+                { id: 'persona-1', name: 'Ada' },
+                { id: 'persona-2', name: 'Vera' },
+              ]),
           },
         },
         { provide: RitualService, useValue: { listRituals: () => of({ results: [] }) } },
@@ -330,6 +328,81 @@ describe('MoodListComponent', () => {
     const cleared = moodServiceSpy.updateMood.mock.lastCall![1];
     expect(cleared.reasoning_effort).toBeNull();
     expect('agent_loop' in cleared).toBe(false);
+  });
+
+  describe('when a mode cannot be read', () => {
+    const modeA = {
+      id: 'mode-1',
+      name: 'Mode A',
+      description: 'about A',
+      prompt_snippet: 'prompt A',
+      image_ids: [],
+      ritual_ids: ['r-1'],
+      personality_ids: [],
+      created_at: '',
+      updated_at: '',
+    } as any;
+
+    function open(id: string) {
+      const fixture = TestBed.createComponent(MoodListComponent);
+      fixture.detectChanges();
+      fixture.componentInstance.vm.openEditMood(id, false);
+      fixture.detectChanges();
+      return fixture;
+    }
+
+    it('shows the error with a retry in place of the form, and saves nothing', () => {
+      moodServiceSpy.getMood.mockReturnValueOnce(throwError(() => new Error('down')));
+      const fixture = open('mode-1');
+      const modal = fixture.nativeElement.querySelector('.mode-modal') as HTMLElement;
+      expect(modal.querySelector('.mode-modal__error')?.textContent).toContain('Failed to load');
+      expect(modal.querySelector('.mode-modal__name-input')).toBeNull();
+
+      fixture.componentInstance.vm.setFormName('typed back in');
+      fixture.componentInstance.vm.saveEditMood();
+      expect(moodServiceSpy.updateMood).not.toHaveBeenCalled();
+
+      moodServiceSpy.getMood.mockReturnValueOnce(of(modeA));
+      const retry = Array.from(modal.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Try again');
+      retry!.click();
+      fixture.detectChanges();
+      expect(fixture.componentInstance.vm.formPromptSnippet()).toBe('prompt A');
+      expect(modal.querySelector('.mode-modal__name-input')).not.toBeNull();
+    });
+
+    it('does not show or save the mode opened before it', () => {
+      moodServiceSpy.getMood.mockReturnValueOnce(of(modeA));
+      const fixture = open('mode-1');
+      moodServiceSpy.getMood.mockReturnValueOnce(throwError(() => new Error('down')));
+      fixture.componentInstance.vm.openEditMood('mode-2', false);
+      expect(fixture.componentInstance.vm.formName()).toBe('');
+      fixture.componentInstance.vm.saveEditMood();
+      expect(moodServiceSpy.updateMood).not.toHaveBeenCalled();
+    });
+
+    it('ignores a late answer for a mode opened before', () => {
+      const late = new Subject<any>();
+      moodServiceSpy.getMood.mockReturnValueOnce(late);
+      const fixture = open('mode-1');
+      moodServiceSpy.getMood.mockReturnValueOnce(of({ ...modeA, id: 'mode-2', name: 'Mode B' }));
+      fixture.componentInstance.vm.openEditMood('mode-2', false);
+      late.next(modeA);
+      expect(fixture.componentInstance.vm.formName()).toBe('Mode B');
+    });
+  });
+
+  it('keeps the form open with a message when a save fails', () => {
+    const fixture = TestBed.createComponent(MoodListComponent);
+    fixture.detectChanges();
+    const vm = fixture.componentInstance.vm;
+    vm.openEditMood('mode-1', false);
+    vm.setFormName('Renamed');
+    moodServiceSpy.updateMood.mockReturnValueOnce(throwError(() => new Error('down')));
+    vm.saveEditMood();
+    expect(vm.editError()).toContain('Failed to save');
+    expect(vm.editSaving()).toBe(false);
+    expect(vm.isEditModalOpen()).toBe(true);
+    expect(vm.formName()).toBe('Renamed');
   });
 
   it('leaves a turn setting it does not recognise out of the save, so it is not cleared', () => {

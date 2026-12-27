@@ -17,6 +17,7 @@ const REL_ID = /^rId(\d+)$/;
 
 export class PatchSource {
   private mediaIndex: Map<string, string> | null = null;
+  private readonly mediaUrls = new Map<string, string>();
   private contentDefaults = new Map<string, string>();
   private contentOverrides = new Map<string, string>();
 
@@ -63,13 +64,21 @@ export class PatchSource {
       const bytes = await this.pkg.bytes(path);
       if (!bytes) continue;
       const mime = mimeForExtension(path.slice(path.lastIndexOf('.') + 1));
-      if (mime !== 'application/octet-stream') this.mediaIndex.set(`data:${mime};base64,${bytesToBase64(bytes)}`, path);
+      if (mime === 'application/octet-stream') continue;
+      const url = `data:${mime};base64,${bytesToBase64(bytes)}`;
+      this.mediaIndex.set(url, path);
+      this.mediaUrls.set(path, url);
     }
   }
 
   /** The media part holding exactly these bytes, if the original has one, so a picture is not written twice. */
   mediaPathFor(dataUrl: string): string | null {
     return this.mediaIndex?.get(dataUrl) ?? null;
+  }
+
+  /** Whether a media part holds exactly these bytes. */
+  isMedia(path: string, dataUrl: string): boolean {
+    return this.mediaUrls.get(path) === dataUrl;
   }
 
   /** Media part names already taken, so new pictures get fresh ones. */

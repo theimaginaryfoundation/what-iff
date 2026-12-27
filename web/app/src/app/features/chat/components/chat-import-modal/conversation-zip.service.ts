@@ -106,6 +106,12 @@ function parseShardRoot(text: string, label: string): unknown[] {
   throw new Error(`${label} is not a conversations export (expected a JSON array).`);
 }
 
+/** What a `.zip` export held: the merged conversations, and the conversation files that could not be read. */
+export interface ExtractedConversations {
+  blob: Blob;
+  unreadableFiles: string[];
+}
+
 /**
  * Extracts and merges ChatGPT/Claude conversation export JSON from a `.zip` client-side.
  * JSZip is imported lazily. Callers must size-guard (see MAX_ZIP_BYTES in the import modal).
@@ -116,8 +122,8 @@ function parseShardRoot(text: string, label: string): unknown[] {
  */
 @Injectable({ providedIn: 'root' })
 export class ConversationZipService {
-  /** Loads JSZip, finds all conversations*.json export files, merges them, returns one Blob. */
-  async extractConversationsJson(file: File): Promise<Blob> {
+  /** Loads JSZip, finds all conversations*.json export files, merges them into one Blob. */
+  async extractConversationsJson(file: File): Promise<ExtractedConversations> {
     const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(file);
     const names = Object.keys(zip.files).filter(n => !zip.files[n].dir);
@@ -129,6 +135,7 @@ export class ConversationZipService {
 
     const shards: unknown[][] = [];
     const errors: string[] = [];
+    const unreadableFiles: string[] = [];
 
     for (const path of exportPaths) {
       const entry = zip.files[path];
@@ -140,6 +147,7 @@ export class ConversationZipService {
       } catch (err) {
         const msg = err instanceof Error ? err.message : `Could not read ${base}`;
         errors.push(msg);
+        unreadableFiles.push(base);
       }
     }
 
@@ -156,6 +164,6 @@ export class ConversationZipService {
       throw new Error('That export contains no conversations.');
     }
 
-    return new Blob([JSON.stringify(merged)], { type: 'application/json' });
+    return { blob: new Blob([JSON.stringify(merged)], { type: 'application/json' }), unreadableFiles };
   }
 }

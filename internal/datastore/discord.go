@@ -1,6 +1,7 @@
 package datastore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,6 +52,9 @@ var (
 	// private conversation and owner-only instructions), so no channel may be bound to it, and a
 	// DM binding needs a thread nothing else is bound to.
 	ErrDiscordDMThreadExclusive = errors.New("a discord DM thread cannot share its thread with another binding")
+	// ErrDiscordBindingPaused: the binding is broken, or its bot is paused, so nothing can be armed
+	// for it.
+	ErrDiscordBindingPaused = errors.New("discord binding is paused or broken")
 )
 
 // DiscordDMLinkTTL is how long a DM link code works after the owner starts the link.
@@ -126,10 +130,21 @@ func (d *Datastore) UpdateDiscordBot(ctx context.Context, userID, id uuid.UUID, 
 }
 
 // SetDiscordBotStatus records a bot's health (the relay's view: a rejected token,
-// say). An empty lastError clears it.
+// say). An empty lastError clears it. A bot the owner paused is left paused: a connection or
+// post refused just after the pause cannot undo it.
 func (d *Datastore) SetDiscordBotStatus(ctx context.Context, id uuid.UUID, status models.DiscordBotStatus, lastError string) error {
-	_, err := d.patchDiscordBot(ctx, id, models.DiscordBotPatch{Status: &status, LastError: &lastError})
-	return err
+	upd := d.dbClient.DiscordBot.Update().
+		Where(discordbot.ID(id), discordbot.StatusNEQ(discordbot.StatusDisabled)).
+		SetStatus(discordbot.Status(status))
+	if lastError == "" {
+		upd.ClearLastError()
+	} else {
+		upd.SetLastError(lastError)
+	}
+	if _, err := upd.Save(ctx); err != nil {
+		return fmt.Errorf("set discord bot status: %w", err)
+	}
+	return nil
 }
 
 func (d *Datastore) patchDiscordBot(ctx context.Context, id uuid.UUID, p models.DiscordBotPatch) (*models.DiscordBot, error) {
@@ -312,7 +327,8 @@ func linkDiscordDM(ctx context.Context, client *ent.Client, botID, chatID uuid.U
 		SetDiscordChannelID(in.DiscordChannelID).
 		SetAuthorID(in.AuthorID).
 		SetAuthorName(in.AuthorName).
-		SetStatus(discordmessagelink.StatusReceived).
+		// Dealt with: the code starts no turn, so nothing is owed an answer (UnansweredDiscordLinks).
+		SetStatus(discordmessagelink.StatusSent).
 		Exec(ctx); err != nil {
 		return nil, fmt.Errorf("record the discord dm link message: %w", err)
 	}
@@ -873,6 +889,82 @@ func (d *Datastore) LastInboundDiscordLink(ctx context.Context, bindingID uuid.U
 	return discordLinkModel(row, bindingID), nil
 }
 
+// maxDiscordSpeakerLinks bounds how many inbound links RecentDiscordSpeakers reads.
+const maxDiscordSpeakerLinks = 500
+
+// RecentDiscordSpeakers lists the authors of the binding's inbound messages since a time, the
+// latest first, each once under the name they last used. One whose messages count as agent turns
+// (agent_depth) is a bot.
+func (d *Datastore) RecentDiscordSpeakers(ctx context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error) {
+	rows, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.CreatedAtGT(since),
+			discordmessagelink.HasBindingWith(discordbinding.ID(bindingID)),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionInbound),
+			discordmessagelink.AuthorIDNEQ(""),
+		).
+		Order(ent.Desc(discordmessagelink.FieldCreatedAt)).
+		Limit(maxDiscordSpeakerLinks).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("recent discord speakers: %w", err)
+	}
+	var out []models.DiscordMentionable
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if seen[r.AuthorID] {
+			continue
+		}
+		seen[r.AuthorID] = true
+		out = append(out, models.DiscordMentionable{UserID: r.AuthorID, Name: r.AuthorName, Bot: r.AgentDepth > 0})
+	}
+	return out, nil
+}
+
+// DiscordPeerBots lists the other personas' bots, of any account, that would answer the
+// binding's bot if it tagged them in the binding's channel: active, answering tags and other
+// bots there, and not excluding it by their allow and deny lists. Only what everyone in the
+// channel sees of them (user id and username) is returned, by name.
+func (d *Datastore) DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error) {
+	own, err := d.dbClient.DiscordBinding.Query().Where(discordbinding.ID(bindingID)).WithBot().Only(ctx)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrDiscordBindingNotFound
+		}
+		return nil, fmt.Errorf("discord peer bots: %w", err)
+	}
+	if own.Edges.Bot == nil {
+		return nil, ErrDiscordBindingNotFound
+	}
+	self := own.Edges.Bot.BotUserID
+	rows, err := d.dbClient.DiscordBinding.Query().
+		Where(
+			discordbinding.IDNEQ(bindingID),
+			discordbinding.ChannelID(own.ChannelID),
+			discordbinding.StatusEQ(discordbinding.StatusActive),
+			discordbinding.InboundEnabled(true),
+			discordbinding.AnswerAgents(true),
+			discordbinding.HasBotWith(discordbot.StatusEQ(discordbot.StatusActive)),
+		).
+		WithBot().
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("discord peer bots: %w", err)
+	}
+	var out []models.DiscordMentionable
+	for _, r := range rows {
+		if r.Edges.Bot == nil || r.Edges.Bot.BotUsername == "" || slices.Contains(r.DenyUserIds, self) ||
+			(len(r.AllowUserIds) > 0 && !slices.Contains(r.AllowUserIds, self)) {
+			continue
+		}
+		out = append(out, models.DiscordMentionable{UserID: r.Edges.Bot.BotUserID, Name: r.Edges.Bot.BotUsername, Bot: true})
+	}
+	slices.SortFunc(out, func(a, b models.DiscordMentionable) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.UserID, b.UserID))
+	})
+	return out, nil
+}
+
 // StartOutboundDiscordLink claims the posting of a reply to a binding: only the caller told true
 // posts it. The link's id is derived from the two (outboundLinkID), so of two callers at the same
 // moment, in one process or two, the database lets one in. A claimed reply is returned with false,
@@ -944,6 +1036,74 @@ func (d *Datastore) FinishOutboundDiscordLink(ctx context.Context, linkID uuid.U
 	return upd.Exec(ctx)
 }
 
+// UnansweredDiscordLinks returns the inbound links created after since whose message got neither a
+// reply (posted, or being posted) nor a notice that there is none, oldest first: what a server that
+// ended left behind (relaykit.Recovery). With them come the other links of the same turn, whose
+// status says that their author was told (unanswered).
+func (d *Datastore) UnansweredDiscordLinks(ctx context.Context, since time.Time) ([]models.DiscordMessageLink, error) {
+	rows, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.CreatedAtGT(since),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionInbound),
+		).
+		WithBinding().
+		Order(ent.Asc(discordmessagelink.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent inbound discord links: %w", err)
+	}
+	replies, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.CreatedAtGT(since),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionOutbound),
+			discordmessagelink.ReplyToLinkIDNotNil(),
+			discordmessagelink.StatusNEQ(discordmessagelink.StatusFailed),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list recent discord replies: %w", err)
+	}
+	answered := map[uuid.UUID]bool{}
+	for _, r := range replies {
+		answered[*r.ReplyToLinkID] = true
+	}
+	var out []models.DiscordMessageLink
+	for _, r := range unanswered(rows, func(r *ent.DiscordMessageLink) inboundState {
+		return inboundState{turn: r.ChatMessageID, answered: answered[r.ID], told: r.Status != discordmessagelink.StatusReceived}
+	}) {
+		out = append(out, *discordLinkModel(r, r.Edges.Binding.ID))
+	}
+	return out, nil
+}
+
+// ClaimDiscordNotice takes an inbound link whose message will get no reply, for telling its author:
+// only the caller told true does. The link is failed from then on.
+func (d *Datastore) ClaimDiscordNotice(ctx context.Context, linkID uuid.UUID) (bool, error) {
+	n, err := d.dbClient.DiscordMessageLink.Update().
+		Where(discordmessagelink.ID(linkID), discordmessagelink.StatusEQ(discordmessagelink.StatusReceived)).
+		SetStatus(discordmessagelink.StatusFailed).
+		Save(ctx)
+	return n == 1, err
+}
+
+// ReleaseDiscordNotice gives back a claim whose notice could not be posted.
+func (d *Datastore) ReleaseDiscordNotice(ctx context.Context, linkID uuid.UUID) error {
+	return d.dbClient.DiscordMessageLink.UpdateOneID(linkID).SetStatus(discordmessagelink.StatusReceived).Exec(ctx)
+}
+
+// SettleDiscordTurn marks the inbound links of a turn (its saved user message) as dealt with, though its
+// reply was not posted: nothing is owed them any more (UnansweredDiscordLinks).
+func (d *Datastore) SettleDiscordTurn(ctx context.Context, turn uuid.UUID) error {
+	return d.dbClient.DiscordMessageLink.Update().
+		Where(
+			discordmessagelink.ChatMessageID(turn),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionInbound),
+			discordmessagelink.StatusEQ(discordmessagelink.StatusReceived),
+		).
+		SetStatus(discordmessagelink.StatusSent).
+		Exec(ctx)
+}
+
 // ListDiscordLinksForChat returns the most recent links of one of the user's chats,
 // for showing "via Discord" and "Posted to #channel" in the UI.
 func (d *Datastore) ListDiscordLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.DiscordMessageLink, error) {
@@ -974,6 +1134,19 @@ func (d *Datastore) ListDiscordLinksForChat(ctx context.Context, userID, chatID 
 func (d *Datastore) SetDiscordPendingPost(ctx context.Context, userID, bindingID, chatID uuid.UUID, source models.DiscordPendingPostSource) error {
 	if _, err := d.GetDiscordBinding(ctx, userID, bindingID); err != nil {
 		return err
+	}
+	live, err := d.dbClient.DiscordBinding.Query().
+		Where(
+			discordbinding.ID(bindingID),
+			discordbinding.StatusEQ(discordbinding.StatusActive),
+			discordbinding.HasBotWith(discordbot.StatusNEQ(discordbot.StatusDisabled)),
+		).
+		Exist(ctx)
+	if err != nil {
+		return fmt.Errorf("check discord binding: %w", err)
+	}
+	if !live {
+		return ErrDiscordBindingPaused
 	}
 	if err := d.ClearDiscordPendingPost(ctx, userID, bindingID, chatID); err != nil {
 		return err
@@ -1037,17 +1210,18 @@ func (d *Datastore) ConsumeDiscordPendingPosts(ctx context.Context, userID, chat
 	now := time.Now()
 	seen := map[uuid.UUID]bool{}
 	var ids []uuid.UUID
-	var rowIDs []uuid.UUID
 	for _, r := range rows {
-		rowIDs = append(rowIDs, r.ID)
-		if r.ExpiresAt.Before(now) || r.Edges.Binding == nil || seen[r.Edges.Binding.ID] {
+		// Each request is claimed by deleting it: only the caller whose delete removed the row
+		// posts, so when two replies finish together in a thread, one of them answers it.
+		n, err := d.dbClient.DiscordPendingPost.Delete().Where(discordpendingpost.ID(r.ID)).Exec(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("consume discord pending posts: %w", err)
+		}
+		if n == 0 || r.ExpiresAt.Before(now) || r.Edges.Binding == nil || seen[r.Edges.Binding.ID] {
 			continue
 		}
 		seen[r.Edges.Binding.ID] = true
 		ids = append(ids, r.Edges.Binding.ID)
-	}
-	if _, err := d.dbClient.DiscordPendingPost.Delete().Where(discordpendingpost.IDIn(rowIDs...)).Exec(ctx); err != nil {
-		return nil, fmt.Errorf("consume discord pending posts: %w", err)
 	}
 	return ids, nil
 }
@@ -1200,7 +1374,9 @@ func (d *Datastore) discordSpeakerForTurn(ctx context.Context, userID, chatID, c
 		Where(
 			discordmessagelink.ChatMessageIDIsNil(),
 			// Only links of a turn that may still be starting: one that never got its message
-			// (a failed attach, a shutdown before the cleanup) must not be credited forever.
+			// (a failed attach, a shutdown before the cleanup) must not be credited forever, nor
+			// one whose author was told that no turn will answer it.
+			discordmessagelink.StatusEQ(discordmessagelink.StatusReceived),
 			discordmessagelink.CreatedAtGT(time.Now().Add(-pendingSpeakerWindow)),
 			inbound,
 			discordmessagelink.HasBindingWith(discordbinding.ChatID(chatID)),
@@ -1265,6 +1441,7 @@ func (d *Datastore) discordCredentials(row *ent.DiscordBot, ownerID uuid.UUID) (
 		BotUserID:      row.BotUserID,
 		Token:          token,
 		MessageContent: row.MessageContent,
+		Status:         models.DiscordBotStatus(row.Status),
 	}, nil
 }
 

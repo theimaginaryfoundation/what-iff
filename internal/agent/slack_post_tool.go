@@ -94,7 +94,11 @@ func init() {
 				disabled[k] = v
 			}
 		}
-		if len(slackChannelsFor(context.Background(), slackToolStoreFor(a), chat)) == 0 {
+		channels, err := slackChannelsFor(context.Background(), slackToolStoreFor(a), chat)
+		if err != nil {
+			a.logChannelsUnread(slackPostToolName, chat, err)
+		}
+		if len(channels) == 0 {
 			disabled[slackPostToolName] = true
 		}
 		return disabled
@@ -108,7 +112,11 @@ func init() {
 				parts = append(parts, s)
 			}
 		}
-		if s := slackDeveloperContext(slackChannelsFor(context.Background(), slackToolStoreFor(a), chat), chat, slackToolAvailable(chat)); s != "" {
+		channels, err := slackChannelsFor(context.Background(), slackToolStoreFor(a), chat)
+		if err != nil {
+			a.logChannelsUnread(slackPostToolName, chat, err)
+		}
+		if s := slackDeveloperContext(channels, chat, slackToolAvailable(chat)); s != "" {
 			parts = append(parts, s)
 		}
 		return strings.Join(parts, "\n\n")
@@ -117,14 +125,14 @@ func init() {
 
 // slackChannelsFor lists the Slack channels the chat can post to. As for Discord, an ordinary
 // chat may reach every channel its persona is bound to; a sandboxed chat, or a relay thread,
-// only the channel(s) bound to this very thread.
-func slackChannelsFor(ctx context.Context, store slackToolStore, chat *models.Chat) []models.SlackBinding {
+// only the channel(s) bound to this very thread. An error is a failed read.
+func slackChannelsFor(ctx context.Context, store slackToolStore, chat *models.Chat) ([]models.SlackBinding, error) {
 	if store == nil || chat == nil || chat.PersonalityID == uuid.Nil || !slackRelayOn() {
-		return nil
+		return nil, nil
 	}
 	bindings, err := store.ListSlackBindingsForPersonality(ctx, chat.UserID, chat.PersonalityID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	ownOnly := relayScoped(ctx, store, chat)
 	var usable []models.SlackBinding
@@ -134,7 +142,7 @@ func slackChannelsFor(ctx context.Context, store slackToolStore, chat *models.Ch
 		}
 		usable = append(usable, b)
 	}
-	return usable
+	return usable, nil
 }
 
 func slackToolAvailable(chat *models.Chat) bool {
@@ -204,7 +212,10 @@ func resolveSlackPost(ctx context.Context, store slackToolStore, chat *models.Ch
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Channel) == "" {
 		return relayPostTarget{}, fmt.Errorf("post_to_slack needs a channel")
 	}
-	bindings := slackChannelsFor(ctx, store, chat)
+	bindings, err := slackChannelsFor(ctx, store, chat)
+	if err != nil {
+		return relayPostTarget{}, fmt.Errorf("%w: %w", errChannelsUnread, err)
+	}
 	if len(bindings) == 0 {
 		return relayPostTarget{}, fmt.Errorf("this persona has no connected Slack channels")
 	}

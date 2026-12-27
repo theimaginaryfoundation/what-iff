@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { JsonRpcMessage, McpAppBridge, McpAppBridgeDeps, isWebUrl, toolDefinition } from './mcp-app-bridge';
 
 function setup(result: unknown = { content: [{ type: 'text', text: 'ok' }] }) {
@@ -102,9 +103,18 @@ describe('McpAppBridge', () => {
     expect(deps.callTool).toHaveBeenCalledWith('refresh', { n: 1 });
     expect(posted[0]).toMatchObject({ id: 'a', result: { content: [{ text: 'ran refresh' }] } });
 
-    (deps.callTool as ReturnType<typeof vi.fn>).mockRejectedValueOnce({ error: { error: 'this tool cannot be called from an app' } });
+    (deps.callTool as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new HttpErrorResponse({ status: 403, error: { message: 'this tool cannot be called from an app' } }),
+    );
     await bridge.handle({ jsonrpc: '2.0', id: 'b', method: 'tools/call', params: { name: 'delete_all' } });
     expect(posted[1]).toEqual({ jsonrpc: '2.0', id: 'b', error: { code: -32000, message: 'this tool cannot be called from an app' } });
+
+    // With no answer there is only Angular's own text, which names the API's URL.
+    (deps.callTool as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new HttpErrorResponse({ status: 0, url: 'https://api.internal/tools' }),
+    );
+    await bridge.handle({ jsonrpc: '2.0', id: 'c', method: 'tools/call', params: { name: 'x', arguments: {} } });
+    expect(posted[2]).toEqual({ jsonrpc: '2.0', id: 'c', error: { code: -32000, message: 'The tool call failed' } });
   });
 
   it('opens only web links, and only when the person agrees', async () => {

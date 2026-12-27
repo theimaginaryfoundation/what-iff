@@ -66,6 +66,9 @@ func TestToMrkdwn(t *testing.T) {
 		{"blockquotes keep their marker", "> quoted <b>", "> quoted &lt;b&gt;"},
 		{"inline code is left alone", "use `**x** <y>` now", "use `**x** &lt;y&gt;` now"},
 		{"code blocks are left alone but escaped", "```go\na := **b** < c\n```", "```\na := **b** &lt; c\n```"},
+		{"code on one line between fences is kept", "Run:\n```npm install```\nthen **restart**", "Run:\n```npm install```\nthen *restart*"},
+		{"text behind a closing fence is kept", "```\nx\n``` and **then** <b>\n**y**", "```\nx\n``` and *then* &lt;b&gt;\n*y*"},
+		{"a longer fence is closed by its like", "````md\n```\n**x**\n```\n````\n**y**", "```\n```\n**x**\n```\n```\n*y*"},
 		{"tables become code blocks", "| a | b |\n|---|---|\n| 1 | 2 |", "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```"},
 		{"a list item is not italics", "* item with *stress*", "• item with _stress_"},
 	} {

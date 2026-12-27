@@ -68,6 +68,7 @@ type DiscordBotCredentials struct {
 	BotUserID      string
 	Token          string `json:"-"`
 	MessageContent bool
+	Status         DiscordBotStatus
 }
 
 // DiscordBindingStatus is the health of a binding.
@@ -186,6 +187,14 @@ type DiscordBindingTarget struct {
 	Bot     DiscordBotCredentials
 }
 
+// Live reports whether the relay may act through t now: the owner has not paused the bot and the
+// binding is not broken. Checked before every post, so a pause also stops replies already queued
+// or armed. A bot without the Message Content intent can still post, and one whose token was
+// refused is found out by the post itself.
+func (t DiscordBindingTarget) Live() bool {
+	return t.Bot.Status != DiscordBotDisabled && t.Binding.Status == DiscordBindingActive
+}
+
 // DiscordLinkStatus is where a crossing message is.
 type DiscordLinkStatus string
 
@@ -235,3 +244,16 @@ const (
 	DiscordPostFromComposer DiscordPendingPostSource = "composer"
 	DiscordPostFromTool     DiscordPendingPostSource = "tool"
 )
+
+// DiscordMentionable is someone a persona may tag in a bound channel: a person or bot it
+// answered there, or another persona's bot.
+type DiscordMentionable struct {
+	UserID string
+	// Name is their display name when they last spoke, or the bot's username.
+	Name string
+	Bot  bool
+}
+
+// DiscordMaxMentions is how many people and bots one reply may notify in Discord, besides the
+// author it replies to.
+const DiscordMaxMentions = 3

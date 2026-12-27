@@ -345,7 +345,7 @@ func TestToInboundMapsAMessage(t *testing.T) {
 		Member:   &discordgo.Member{Nick: "Al"},
 		Mentions: []*discordgo.User{{ID: "111"}},
 		ReferencedMessage: &discordgo.Message{
-			ID: "r", Content: "earlier", Author: &discordgo.User{ID: "111", Username: "vix"},
+			ID: "r", Content: "earlier", Author: &discordgo.User{ID: "111", Username: "vix", Bot: true},
 		},
 	}
 
@@ -356,6 +356,7 @@ func TestToInboundMapsAMessage(t *testing.T) {
 		AuthorID: "222", AuthorName: "Al",
 		MentionUserIDs:      []string{"111"},
 		ReferencedMessageID: "r", ReferencedAuthorID: "111", ReferencedAuthorName: "vix", ReferencedContent: "earlier",
+		ReferencedAuthorIsBot: true,
 	}, in)
 }
 

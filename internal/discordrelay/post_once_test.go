@@ -2,6 +2,7 @@ package discordrelay
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -143,7 +144,7 @@ func TestAReplyWhoseAnswerIsLostIsPostedOnce(t *testing.T) {
 				}
 				h.store.messages[replyID] = reply
 
-				h.svc.post(h.ctx, *h.target, replyID, "c", "m1", nil)
+				h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "m1", nil)
 
 				assert.Equal(t, []string{"only once"}, api.channel())
 				out := h.store.outbound()
@@ -165,7 +166,7 @@ func TestEqualPartsAndRepliesAreAllPosted(t *testing.T) {
 	for range 2 {
 		id := uuid.New()
 		h.store.messages[id] = &models.ChatMessage{ID: id, Message: para + "\n\n" + para}
-		h.svc.post(h.ctx, *h.target, id, "c", "", nil)
+		h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: id}, "c", "", nil)
 	}
 	assert.Equal(t, []string{para, para, para, para}, api.channel())
 }
@@ -182,13 +183,13 @@ func TestTwoSendsAtOncePostTheReplyOnce(t *testing.T) {
 	first := make(chan struct{})
 	go func() {
 		defer close(first)
-		h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+		h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	}()
 	require.Eventually(t, func() bool { return len(h.store.outbound()) == 1 }, time.Second, time.Millisecond)
 	second := make(chan struct{})
 	go func() {
 		defer close(second)
-		h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+		h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	}()
 	select {
 	case <-second:
@@ -248,6 +249,51 @@ func TestFoldedNarrationIsNotPosted(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Origin: models.MessageOriginAssistant, Message: notes + answer,
 		FinalRoundOffset: len(notes), PreambleCommentary: true}
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Equal(t, []post{{channel: "c", parts: []string{answer}}}, h.discord.allPosts())
 }
+
+// Both ways a rate limit is waited for, Discord's refusal and the budget its last answer said is used
+// up, end with the context, so that a stopping server can still record that nothing was sent.
+func TestAPostWaitingForARateLimitIsGivenUpInTime(t *testing.T) {
+	limited := func(req *http.Request, status int, body string) *http.Response {
+		resp := httpAnswer(req, status, body)
+		resp.Header = http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset-After": {"3600"}}
+		return resp
+	}
+	for name, tt := range map[string]struct {
+		answer func(*http.Request) *http.Response
+		before int // messages that went out first
+	}{
+		"refused": {answer: func(req *http.Request) *http.Response {
+			return httpAnswer(req, http.StatusTooManyRequests, `{"message":"slow down","retry_after":3600}`)
+		}},
+		"used up": {before: 1, answer: func(req *http.Request) *http.Response { return limited(req, http.StatusOK, `{"id":"d1"}`) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			rest := NewREST()
+			rest.Client = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				calls++
+				return tt.answer(req), nil
+			})}
+			for range tt.before {
+				_, err := rest.Post(t.Context(), "tok", "c", "", []string{"first"}, []string{"n0"}, nil, nil)
+				require.NoError(t, err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+
+			ids, err := rest.Post(ctx, "tok", "c", "", []string{"hello"}, []string{"n1"}, nil, nil)
+
+			assert.Empty(t, ids)
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.True(t, notTaken(err), "another server may send it")
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

@@ -48,7 +48,7 @@ describe('AppSidebarComponent', () => {
   let navMode: 'app' | 'config';
   let navCollapsed: boolean;
   let confirmationSpy: Pick<MockedObject<ConfirmationService>, 'confirm'>;
-  let personalityService: { listPersonalities: Mock; changes$: Subject<PersonalityChange> };
+  let personalityService: { listAllPersonalities: Mock; changes$: Subject<PersonalityChange> };
 
   beforeEach(async () => {
     navMode = 'app';
@@ -95,29 +95,25 @@ describe('AppSidebarComponent', () => {
       currentUser: (() => ({ id: '1', username: 'jane', email: 'j@x.io' })) as any,
     };
     personalityService = {
-      listPersonalities: vi.fn().mockName('PersonalityService.listPersonalities'),
+      listAllPersonalities: vi.fn().mockName('PersonalityService.listAllPersonalities'),
       changes$: new Subject<PersonalityChange>(),
     };
-    personalityService.listPersonalities.mockReturnValue(
-      new BehaviorSubject({
-        results: [
-          {
-            id: 'persona-1',
-            name: 'Ada',
-            system_prompt: '',
-            auto_pin_memories: false,
-            expressions_enabled: true,
-            image_style: 'auto',
-            cover_image_id: null,
-            cover_image_url: '/zook.jpg',
-            created_at: '',
-            updated_at: '',
-            stats: { chat_count: 1, last_used_at: null },
-          },
-        ],
-        total_count: 1,
-        page: 1,
-      }).asObservable(),
+    personalityService.listAllPersonalities.mockReturnValue(
+      new BehaviorSubject([
+        {
+          id: 'persona-1',
+          name: 'Ada',
+          system_prompt: '',
+          auto_pin_memories: false,
+          expressions_enabled: true,
+          image_style: 'auto',
+          cover_image_id: null,
+          cover_image_url: '/zook.jpg',
+          created_at: '',
+          updated_at: '',
+          stats: { chat_count: 1, last_used_at: null },
+        },
+      ]).asObservable(),
     );
     threadsStub = {
       refresh: vi.fn().mockName('refresh').mockResolvedValue(undefined),
@@ -456,37 +452,33 @@ describe('AppSidebarComponent', () => {
   });
 
   it('filters personality options by typed name while keeping the picker open', () => {
-    personalityService.listPersonalities.mockReturnValue(
-      of({
-        results: [
-          {
-            id: 'persona-1',
-            name: 'Ada',
-            system_prompt: '',
-            auto_pin_memories: false,
-            expressions_enabled: true,
-            image_style: 'auto',
-            cover_image_id: null,
-            cover_image_url: null,
-            created_at: '',
-            updated_at: '',
-          },
-          {
-            id: 'persona-2',
-            name: 'Vera',
-            system_prompt: '',
-            auto_pin_memories: false,
-            expressions_enabled: true,
-            image_style: 'auto',
-            cover_image_id: null,
-            cover_image_url: null,
-            created_at: '',
-            updated_at: '',
-          },
-        ],
-        total_count: 2,
-        page: 1,
-      }),
+    personalityService.listAllPersonalities.mockReturnValue(
+      of([
+        {
+          id: 'persona-1',
+          name: 'Ada',
+          system_prompt: '',
+          auto_pin_memories: false,
+          expressions_enabled: true,
+          image_style: 'auto',
+          cover_image_id: null,
+          cover_image_url: null,
+          created_at: '',
+          updated_at: '',
+        },
+        {
+          id: 'persona-2',
+          name: 'Vera',
+          system_prompt: '',
+          auto_pin_memories: false,
+          expressions_enabled: true,
+          image_style: 'auto',
+          cover_image_id: null,
+          cover_image_url: null,
+          created_at: '',
+          updated_at: '',
+        },
+      ]),
     );
     const fixture = create();
     const input = fixture.nativeElement.querySelector('.app-sidebar__personality-search') as HTMLInputElement;
@@ -542,11 +534,11 @@ describe('AppSidebarComponent', () => {
       created_at: '',
       updated_at: '',
     };
-    personalityService.listPersonalities.mockReturnValue(of({ results: [...currentCatalog(fixture), imported], total_count: 3, page: 1 }));
+    personalityService.listAllPersonalities.mockReturnValue(of([...currentCatalog(fixture), imported]));
     personalityService.changes$.next({ kind: 'created', personality: imported as any });
     fixture.detectChanges();
 
-    expect(personalityService.listPersonalities).toHaveBeenCalledTimes(2);
+    expect(personalityService.listAllPersonalities).toHaveBeenCalledTimes(2);
     expect(optionLabels(fixture)).toEqual(['Ada', 'Imported Card']);
   });
 
@@ -554,7 +546,7 @@ describe('AppSidebarComponent', () => {
     const fixture = create();
     const before = currentCatalog(fixture);
     expect(before.map(p => p.name)).toEqual(['Ada']);
-    personalityService.listPersonalities.mockReturnValue(throwError(() => new Error('offline')));
+    personalityService.listAllPersonalities.mockReturnValue(throwError(() => new Error('offline')));
     personalityService.changes$.next({ kind: 'invalidated' });
     fixture.detectChanges();
 
@@ -661,6 +653,23 @@ describe('AppSidebarComponent', () => {
     expect(memoryViewStub.selectAllAssociations).toHaveBeenCalled();
     expect(memoryViewStub.selectGlobalAssociations).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { create: '1' }, queryParamsHandling: 'merge' });
+  });
+
+  it('puts a picked memory personality in the URL, where the Memories page reads its filters back from', () => {
+    routerUrlSpy.mockReturnValue('/memories');
+    vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    memoryViewStub.setSelectedPersonalityIds.mockImplementation((ids: string[]) =>
+      memoryViewStub.filters.update((filters: object) => ({ ...filters, personalityId: ids.join(',') })),
+    );
+    const fixture = create();
+
+    fixture.componentInstance.toggleMemoryPersonalityFilter('p-1');
+
+    expect(router.navigate).toHaveBeenLastCalledWith([], {
+      queryParams: { personality_id: 'p-1', level: null, page: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   });
 
   it('shows skills controls on skills route and handles filter + create actions', () => {

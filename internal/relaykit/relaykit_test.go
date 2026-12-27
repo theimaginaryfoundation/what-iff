@@ -2,6 +2,8 @@ package relaykit
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -12,9 +14,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestTurnQueueRunsOneAtATimePerThreadAndBoundsTheQueue(t *testing.T) {
@@ -249,24 +253,25 @@ func TestLoopGuardDepthAndHints(t *testing.T) {
 	recent := &LastInbound{Depth: 2, At: clock.Now().Add(-time.Minute)}
 	stale := &LastInbound{Depth: 2, At: clock.Now().Add(-time.Hour)}
 	tests := []struct {
-		name      string
-		fromAgent bool
-		prev      *LastInbound
-		want      int
-		allowed   bool
-		hint      string
+		name    string
+		from    Sender
+		prev    *LastInbound
+		want    int
+		allowed bool
+		hint    string
 	}{
-		{"a person resets the chain", false, recent, 0, true, ""},
-		{"an agent first", true, nil, 1, true, ""},
-		{"an agent after a person", true, &LastInbound{Depth: 0, At: clock.Now()}, 1, true, ""},
-		{"an agent near the cap is told to wrap up", true, &LastInbound{Depth: 1, At: clock.Now()}, 2, true, "1 more time"},
-		{"the last allowed reply says so", true, recent, 3, true, "last reply"},
-		{"past the cap is not answered", true, &LastInbound{Depth: 3, At: clock.Now()}, 4, false, "last reply"},
-		{"a quiet binding starts over", true, stale, 1, true, ""},
+		{"a person resets the chain", Person, recent, 0, true, ""},
+		{"an agent first", Agent, nil, 1, true, ""},
+		{"an agent after a person", Agent, &LastInbound{Depth: 0, At: clock.Now()}, 1, true, ""},
+		{"an agent near the cap is told to wrap up", Agent, &LastInbound{Depth: 1, At: clock.Now()}, 2, true, "1 more time"},
+		{"the last allowed reply says so", Agent, recent, 3, true, "last reply"},
+		{"past the cap is not answered", Agent, &LastInbound{Depth: 3, At: clock.Now()}, 4, false, "last reply"},
+		{"a quiet binding starts over", Agent, stale, 1, true, ""},
+		{"an agent answering a person starts over", AgentForPerson, &LastInbound{Depth: 3, At: clock.Now()}, 1, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := g.Depth(tt.fromAgent, tt.prev)
+			d := g.Depth(tt.from, tt.prev)
 			assert.Equal(t, tt.want, d)
 			assert.Equal(t, tt.allowed, g.Allows(d))
 			if tt.hint == "" {
@@ -281,22 +286,24 @@ func TestLoopGuardDepthAndHints(t *testing.T) {
 func TestLoopGuardBatch(t *testing.T) {
 	tests := []struct {
 		name      string
-		fromAgent []bool
+		from      []Sender
 		prev      *LastInbound
 		budget    int
 		want      []int
 		turnDepth int
 		ok        bool
 	}{
-		{name: "a person's message", fromAgent: []bool{false}, want: []int{0}, ok: true},
+		{name: "a person's message", from: []Sender{Person}, want: []int{0}, ok: true},
 		// The hint counts from where the chain stands after the turn: its deepest message.
-		{name: "agents chain within the batch", fromAgent: []bool{true, true}, prev: &LastInbound{Depth: 1}, want: []int{2, 3}, turnDepth: 3, ok: true},
-		{name: "agents from the start of a chain", fromAgent: []bool{true, true, true}, want: []int{1, 2, 3}, turnDepth: 3, ok: true},
-		{name: "past the cap is dropped, the rest kept", fromAgent: []bool{true, true, true}, prev: &LastInbound{Depth: 2}, want: []int{3, -1, -1}, turnDepth: 3, ok: true},
-		{name: "a person in the batch resets it", fromAgent: []bool{true, false, true}, prev: &LastInbound{Depth: 3}, want: []int{-1, 0, 1}, turnDepth: 0, ok: true},
-		{name: "nothing left", fromAgent: []bool{true}, prev: &LastInbound{Depth: 3}, want: []int{-1}},
-		{name: "agents only, over budget", fromAgent: []bool{true}, budget: -1, want: []int{1}},
-		{name: "a person's turn spends no budget", fromAgent: []bool{false, true}, budget: -1, want: []int{0, 1}, ok: true},
+		{name: "agents chain within the batch", from: []Sender{Agent, Agent}, prev: &LastInbound{Depth: 1}, want: []int{2, 3}, turnDepth: 3, ok: true},
+		{name: "agents from the start of a chain", from: []Sender{Agent, Agent, Agent}, want: []int{1, 2, 3}, turnDepth: 3, ok: true},
+		{name: "past the cap is dropped, the rest kept", from: []Sender{Agent, Agent, Agent}, prev: &LastInbound{Depth: 2}, want: []int{3, -1, -1}, turnDepth: 3, ok: true},
+		{name: "a person in the batch resets it", from: []Sender{Agent, Person, Agent}, prev: &LastInbound{Depth: 3}, want: []int{-1, 0, 1}, turnDepth: 0, ok: true},
+		{name: "an agent answering a person starts over", from: []Sender{AgentForPerson, Agent}, prev: &LastInbound{Depth: 3}, want: []int{1, 2}, turnDepth: 2, ok: true},
+		{name: "an agent answering a person spends the budget", from: []Sender{AgentForPerson}, budget: -1, want: []int{1}},
+		{name: "nothing left", from: []Sender{Agent}, prev: &LastInbound{Depth: 3}, want: []int{-1}},
+		{name: "agents only, over budget", from: []Sender{Agent}, budget: -1, want: []int{1}},
+		{name: "a person's turn spends no budget", from: []Sender{Person, Agent}, budget: -1, want: []int{0, 1}, ok: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,7 +316,7 @@ func TestLoopGuardBatch(t *testing.T) {
 			if tt.budget < 0 {
 				require.True(t, g.TakeAgentTurn(binding)) // spend the hour's one turn
 			}
-			depths, turnDepth, ok := g.Batch(binding, tt.fromAgent, tt.prev)
+			depths, turnDepth, ok := g.Batch(binding, tt.from, tt.prev)
 			assert.Equal(t, tt.want, depths)
 			assert.Equal(t, tt.ok, ok)
 			if ok {
@@ -329,7 +336,7 @@ func TestLoopGuardStaysClosedWhileAnAgentKeepsTrying(t *testing.T) {
 	assert.True(t, g.Closed(binding, capped))
 	for range 3 {
 		clock.Advance(20 * time.Minute) // past ChainGap from the last answered message
-		depths, _, ok := g.Batch(binding, []bool{true}, capped)
+		depths, _, ok := g.Batch(binding, []Sender{Agent}, capped)
 		assert.Equal(t, []int{-1}, depths)
 		assert.False(t, ok)
 	}
@@ -346,7 +353,7 @@ func TestLoopGuardStaysClosedWhileAnAgentKeepsTrying(t *testing.T) {
 // dropped, people are still answered.
 func TestLoopGuardSaturated(t *testing.T) {
 	g := &LoopGuard{MaxDepth: 3, Clock: newFakeClock()}
-	depths, turnDepth, ok := g.Batch(uuid.New(), []bool{true, false}, g.Saturated())
+	depths, turnDepth, ok := g.Batch(uuid.New(), []Sender{Agent, Person}, g.Saturated())
 	assert.Equal(t, []int{-1, 0}, depths)
 	assert.True(t, ok)
 	assert.Equal(t, 0, turnDepth)
@@ -442,6 +449,17 @@ type fakeConn struct{ closed atomic.Bool }
 
 func (c *fakeConn) Close() error { c.closed.Store(true); return nil }
 
+func TestOnlyAFailedLookupOfAConnectionIsLogged(t *testing.T) {
+	gone := errors.New("binding not found")
+	core, logs := observer.New(zap.InfoLevel)
+
+	LogUnreadBinding(zap.New(core), fmt.Errorf("read: %w", gone), gone, uuid.New(), uuid.New())
+	assert.Zero(t, logs.Len(), "the owner removed it")
+
+	LogUnreadBinding(zap.New(core), errors.New("database is busy"), gone, uuid.New(), uuid.New())
+	assert.Equal(t, 1, logs.FilterLevelExact(zap.ErrorLevel).Len())
+}
+
 func TestSupervisorReconcileFollowsFingerprints(t *testing.T) {
 	type target struct {
 		id uuid.UUID
@@ -515,6 +533,74 @@ func TestSplitTextTakesThePlatformsLimit(t *testing.T) {
 	}
 	assert.Len(t, SplitText(text, 4000), 1)
 	assert.Equal(t, "Couldn't attach to Slack (too large, too many, or unavailable): a.png, b.pdf", SkippedNote("Slack", []string{"a.png", "b.pdf"}))
+}
+
+func TestSplitTextReadsCodeOnOneLineAsText(t *testing.T) {
+	table, wrapped := "| a | b |\n|---|---|\n| 1 | 2 |", "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```"
+	prose := strings.TrimSpace(strings.Repeat("more words ", 8))
+	assert.Equal(t, []string{"Run:\n\n```npm install```\n\nThen see:\n\n" + wrapped, prose, prose},
+		SplitText("Run:\n\n```npm install```\n\nThen see:\n\n"+table+"\n\n"+prose+"\n\n"+prose, 100))
+	for _, text := range []string{
+		"````md\n```\n" + table + "\n```\n" + table + "\n````", // a shorter fence inside a longer one
+		"```\n" + table + "\n````",                             // a longer closing fence
+	} {
+		assert.Equal(t, text+"\n"+wrapped, TablesToCodeBlocks(text+"\n"+table))
+	}
+	assert.Equal(t, "```\nx\n``` and then\n"+wrapped, TablesToCodeBlocks("```\nx\n``` and then\n"+table), "text may follow a closing fence")
+}
+
+// Every length of block around the limit: no part too long, none unbalanced, none without code.
+func TestSplitTextNeverPostsAnEmptyCodeBlock(t *testing.T) {
+	for _, fence := range []string{"```", "````"} {
+		for lines := 1; lines < 200; lines++ {
+			parts := SplitText(fence+"go\n"+strings.Repeat("x\n", lines)+fence, 100)
+			got := 0
+			for _, p := range parts {
+				require.LessOrEqual(t, len([]rune(p)), 100, "%d lines", lines)
+				require.True(t, strings.HasPrefix(p, fence+"go\nx") && strings.HasSuffix(p, "x\n"+fence), "%d lines: %q", lines, p)
+				got += strings.Count(p, "x\n")
+			}
+			require.Equal(t, lines, got)
+		}
+	}
+}
+
+func TestSplitTextKeepsAFenceWithItsCode(t *testing.T) {
+	const limit = 200
+	for _, code := range []string{"x", strings.Repeat("x", 60), strings.Repeat("x", 450), "\nx"} {
+		for above := range limit + 5 {
+			text := strings.Repeat("a", above) + "\n```go\n" + strings.Repeat(code+"\n", 5) + "```\nand more " + strings.Repeat("b", limit)
+			var all string
+			for _, p := range SplitText(text, limit) {
+				require.LessOrEqual(t, len([]rune(p)), limit, "%d characters above the code", above)
+				require.Zero(t, strings.Count(p, "```")%2, "every part closes its code: %q", p)
+				require.NotRegexp(t, "```go\\s*```", p, "%d characters above the code", above)
+				all += p
+			}
+			for _, c := range "axb" {
+				require.Equal(t, strings.Count(text, string(c)), strings.Count(all, string(c)), "%d characters above the code", above)
+			}
+		}
+	}
+}
+
+func TestAThreadIsClosedWithoutItsPersona(t *testing.T) {
+	for _, tt := range []struct {
+		err    error
+		broken string
+	}{
+		{datastore.ErrPersonalityNotFound, datastore.PersonaDeletedError},
+		{errors.New("database down"), ""},
+	} {
+		broken := ""
+		open := ThreadOpen(Gate{
+			Chat:       &models.Chat{ContextScope: models.ContextScopeSandbox},
+			PersonaErr: tt.err,
+			MarkBroken: func(reason string) { broken = reason },
+		})
+		assert.False(t, open, "%v", tt.err)
+		assert.Equal(t, tt.broken, broken)
+	}
 }
 
 func TestMessageBody(t *testing.T) {

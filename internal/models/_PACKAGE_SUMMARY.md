@@ -22,9 +22,9 @@
 
 - Split across files by domain: `chat.go`, `chatmessage.go`, `memory.go`, `personality.go`, `ritual.go`, `agentjob.go`, `agentjob_schedule.go`, `fileattachment.go`, `user.go`, `mcpserver.go`, etc.
 - **Conversation import (`chat_import.go`):** `ImportConversation` (parsed thread incl.
-  `Source`) carries optional account-export continuation fields (checkpoint state, remapped personality, and per-chat UI/tool state) while regular OpenAI/Anthropic imports retain the archived/lazy-rehydration defaults; `ImportResult` and `ImportProgress` report `chat_import` work (the JSON written to `Job.progress`: phase/source/total/imported/skipped).
+  `Source`) carries optional account-export continuation fields (checkpoint state, remapped personality, and per-chat UI/tool state) while regular OpenAI/Anthropic imports retain the archived/lazy-rehydration defaults; `ImportResult` and `ImportProgress` report `chat_import` work (the JSON written to `Job.progress`: phase/source/total/imported/skipped/failed).
   Source constants (`ChatSourceOpenAI`/`ChatSourceAnthropic`) and rehydration-state constants (`RehydrationState*`) also live here; `Chat.RehydrationState` and `Job.Progress` surface them.
-  Two title helpers sit alongside them and are easy to confuse: `TruncateImportTitle` shortens a title to `MaxImportTitleLen` **runes** purely so it can be quoted inside a warning string, while `NormalizeImportedTitle` prepares a title for **persistence** — trimming blank and zero-width characters, substituting a caller-supplied fallback, and fitting `MaxChatTitleBytes`, which mirrors the byte-counted `MaxLen(200)` validator on `Chat.name`.
+  Two title helpers sit alongside them and are easy to confuse: `TruncateImportTitle` shortens a title to `MaxImportTitleLen` **runes** purely so it can be quoted inside a warning string, while `NormalizeImportedTitle` prepares a title for **persistence** — trimming blank and zero-width characters, substituting a caller-supplied fallback, and fitting `MaxChatNameRunes`, the limit `Chat.name` validates and the chat handlers check.
 - **`model_defaults_test.go`** — documents expected defaults for model DTOs.
 - **Context X-ray (`contextbreakdown.go`):** `ContextBreakdown` + `ContextSegmentStat` describe the per-turn model-context composition surfaced on `ChatMessage.ContextBreakdown` (assistant rows).
   `BudgetTokens` is the thread's checkpoint ceiling as the agent resolves it for the chat (`resolveContextBudget`), and `CheckpointInputTokens` is the input it is compared to (an Advanced turn's first call, otherwise the total).
@@ -54,7 +54,7 @@
   `transcription` (dictation, ADR 0x052) is a role too, listed apart in `SpeechUtilityRoles` since it is optional and nothing asks for it; `UtilityRole.ModelKind` is the model kind each role runs on.
 - **Error envelope (`error.go`):** `ErrorResponse` plus the error-code registry — `ErrCode*` constants and `GenericErrorCode(status)`.
   This is the single source of truth for the taxonomy; the `ErrorCode` enum in `openapi.yaml` mirrors it and must be updated alongside.
-  Adding a provider connection that fails answers with `provider_unreachable`, `provider_key_rejected`, `provider_incompatible` or `provider_unavailable`, `custom_address_not_allowed` when the deployment does not let accounts choose an address, `provider_connection_exists` for a second connection to a built-in provider, and `default_model_in_use` when a change would take away the account's default model (ADR 0x027).
+  Adding a provider connection that fails answers with `provider_unreachable`, `provider_key_rejected`, `provider_incompatible`, `provider_unavailable` or `provider_address_not_public`, `custom_address_not_allowed` when the deployment does not let accounts choose an address, `provider_connection_exists` for a second connection to a built-in provider, and `default_model_in_use` when a change would take away the account's default model (ADR 0x027).
 
 ## Dependencies
 
@@ -102,6 +102,7 @@
   `extraction_log.go` aliases `modeltypes.ExtractionLog` and its entries: what a checkpoint's memory extraction did (tool calls, memories touched, skips and why, entity pages changed), stored on `CompactionEvent.ExtractionLog` (ADR 0x058).
   The model tables fail closed: a model they do not list gets no reasoning control.
   `ContextWindowFor` (`context_window.go`) gives a model's context window by name prefix (`DefaultContextWindow` when unknown; a family's smallest member), for Advanced compaction.
+  `model_tables_test.go` fails when a model in `AvailableModels` is in neither the reasoning tables nor the window table, unless the test names it with a reason.
 - **Discord relay:** `discord.go` holds the relay's models (`DiscordBot`, `DiscordBinding` with its `DiscordBindingKind` of channel or dm, `DiscordMessageLink`, and the server-only `DiscordBotCredentials`, which carries the decrypted token and never leaves the server).
 - **Remote sync:** `remote_sync.go` holds the settings, run results and apply inputs and outcomes (ADR 0x033); `RemoteSyncAccount` carries the decrypted token and never leaves the server.
   `ConversationImportHash` (`chat_import.go`) is the import dedup key shared by chat import, account import and remote sync.

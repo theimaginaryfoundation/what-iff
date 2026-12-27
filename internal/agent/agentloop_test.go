@@ -289,7 +289,7 @@ func TestExecuteToolUses_PassesContextOnlyAttachmentsOnStillMarked(t *testing.T)
 	}
 	a := &Agent{logger: zap.NewNop()}
 	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), PersonalityID: uuid.New()}
-	ctx := offering(&chatContext{chat: chat}, "fake_fetch")
+	ctx := offering(&chatContext{chat: chat, modelVisionSupport: true}, "fake_fetch")
 
 	results, _, attachments := a.executeToolUses(context.Background(), ctx, 0, []provider.ToolUse{{ID: "u1", Name: "fake_fetch", Input: []byte(`{}`)}})
 	require.Len(t, attachments, 2, "the person sees what the model saw")
@@ -299,4 +299,9 @@ func TestExecuteToolUses_PassesContextOnlyAttachmentsOnStillMarked(t *testing.T)
 	assert.False(t, attachments[1].ContextOnly)
 	require.Len(t, results, 1)
 	assert.Len(t, results[0].Images, 2, "the model still sees both")
+
+	ctx.modelVisionSupport = false
+	results, _, attachments = a.executeToolUses(context.Background(), ctx, 0, []provider.ToolUse{{ID: "u2", Name: "fake_fetch", Input: []byte(`{}`)}})
+	assert.Len(t, attachments, 2, "the person still gets the files")
+	assert.Empty(t, results[0].Images, "a text-only model is sent no images")
 }

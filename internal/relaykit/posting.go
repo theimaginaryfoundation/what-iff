@@ -5,8 +5,22 @@ import (
 	"fmt"
 	"net"
 
+	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
+
+// LogUnreadBinding logs that a finished reply was not posted because its binding could not be read
+// (the database, or a token that no longer decrypts). Nothing else records that: the reply has no
+// outbound link yet. A binding the owner removed (gone, the relay's not-found error) is no failure, and
+// is not logged.
+func LogUnreadBinding(logger *zap.Logger, err, gone error, bindingID, messageID uuid.UUID) {
+	if errors.Is(err, gone) {
+		return
+	}
+	logger.Error("relay: could not read the channel's connection; the reply was not posted",
+		zap.String("binding_id", bindingID.String()), zap.String("message_id", messageID.String()), zap.Error(err))
+}
 
 // NeverSent reports whether err is a connection that could not be opened (no DNS answer, refused,
 // no route). The request never left, so the other side cannot have acted on it.

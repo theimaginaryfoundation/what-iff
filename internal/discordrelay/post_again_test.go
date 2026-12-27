@@ -52,6 +52,14 @@ func (h *harness) armedHook(replyID uuid.UUID) {
 	h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID})
 }
 
+// reconnect has the owner fix the channel a refused post marked broken: until then nothing is
+// posted there.
+func (h *harness) reconnect() {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	h.target.Binding.Status = models.DiscordBindingActive
+}
+
 // A post that certainly left nothing in Discord is posted by the next hook, once.
 func TestAFailedReplyIsPostedByALaterHook(t *testing.T) {
 	status := func(code int) func(*http.Request) (*http.Response, error) {
@@ -107,8 +115,8 @@ func TestAnEarlierLostAnswerKeepsTheClaim(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "hello"}
 	h.discord.errs = []error{context.DeadlineExceeded, ErrNoAccess}
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Empty(t, h.discord.allPosts())
 	assert.Equal(t, models.DiscordLinkPending, h.store.outbound()[0].Status)
 }
@@ -122,7 +130,7 @@ func TestAReplySentPartwayIsFinishedByALaterHook(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: a + "\n\n" + b}
 
-	h.svc.post(h.ctx, *h.target, replyID, "thread", "m1", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "thread", "m1", nil)
 	assert.Equal(t, []string{a}, discord.api.channel())
 	out := h.store.outbound()
 	require.Len(t, out, 1)
@@ -137,16 +145,60 @@ func TestAReplySentPartwayIsFinishedByALaterHook(t *testing.T) {
 	assert.Len(t, out[0].PostedMessageIDs, 2)
 }
 
+// Who can be tagged may change before a later hook finishes a reply. The parts are still cut in the
+// same places, so nothing is lost or said twice.
+func TestAReplyFinishedLaterIsCutTheSameWay(t *testing.T) {
+	h := newHarness(t)
+	h.target.Binding.AnswerAgents = true
+	first, second := strings.Repeat("a", 1981)+" @Magpie", "And then, @Magpie, the rest. "+strings.Repeat("b", 1500)
+	replyID := uuid.New()
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: first + "\n\n" + second}
+	ev := replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID}
+
+	h.discord.errs, h.discord.partial = []error{ErrNoAccess}, 1
+	h.svc.post(h.ctx, *h.target, ev, "c", "", nil)
+	h.reconnect()
+	h.store.peers = []models.DiscordMentionable{{UserID: "123456789012345678", Name: "Magpie", Bot: true}}
+	h.svc.post(h.ctx, *h.target, ev, "c", "", nil)
+
+	var sent []string
+	for _, p := range h.discord.allPosts() {
+		sent = append(sent, p.parts...)
+	}
+	assert.Equal(t, []string{first, strings.Replace(second, "@Magpie", "<@123456789012345678>", 1)}, sent)
+}
+
+// A later hook that does not know what the reply answers cannot ask the loop guard, so it tags nobody.
+func TestAReplyFinishedWithoutItsQuestionTagsNobody(t *testing.T) {
+	h := newHarness(t)
+	h.target.Binding.AnswerAgents = true
+	h.store.peers = []models.DiscordMentionable{{UserID: "999", Name: "Magpie", Bot: true}}
+	replyID := uuid.New()
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "@Magpie?"}
+	ev := replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID}
+	answered := &models.DiscordMessageLink{ID: uuid.New(), BindingID: h.target.Binding.ID, AuthorID: "222", AgentDepth: 3}
+
+	h.discord.errs = []error{ErrNoAccess}
+	h.svc.post(h.ctx, *h.target, ev, "c", "", answered)
+	h.reconnect()
+	h.svc.post(h.ctx, *h.target, ev, "c", "", nil)
+
+	posts := h.discord.allPosts()
+	require.NotEmpty(t, posts)
+	assert.Equal(t, []string{"@Magpie?"}, posts[len(posts)-1].parts)
+}
+
 // The reply was edited shorter meanwhile: everything it has now went out.
 func TestAReplySentPartwayAndCutShortIsDone(t *testing.T) {
 	h := newHarness(t)
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: strings.Repeat("a", 4100)}
 	h.discord.errs, h.discord.partial = []error{ErrNoAccess}, 2
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	require.Len(t, h.discord.allPosts(), 2)
+	h.reconnect()
 	h.store.messages[replyID].Message = "short"
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Len(t, h.discord.allPosts(), 2)
 	assert.Equal(t, models.DiscordLinkSent, h.store.outbound()[0].Status)
 }

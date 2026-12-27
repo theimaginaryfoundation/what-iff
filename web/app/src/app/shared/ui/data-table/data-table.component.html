@@ -1,4 +1,27 @@
 <div class="ui-data-table">
+  <!-- Hidden rather than removed so the projected rows are never re-projected. -->
+  <table [hidden]="!!message() && !keepHeader()">
+    <thead>
+      <tr>
+        <th scope="col" class="ui-data-table__select-col">
+          @if (!message()) {
+            <ui-checkbox
+              inputClass="ui-data-table__select-all"
+              [checked]="selectAllState() === 'all'"
+              [indeterminate]="selectAllState() === 'some'"
+              (change)="selectAllChange.emit()"
+              [ariaLabel]="selectAllLabel()"
+              [tooltip]="selectAllTooltip()"
+            />
+          }
+        </th>
+        <ng-content select="[uiTableHead]" />
+      </tr>
+    </thead>
+    <tbody [hidden]="!!message()" [attr.role]="bodyRole()" [attr.aria-label]="bodyLabel()">
+      <ng-content />
+    </tbody>
+  </table>
   @if (message(); as text) {
     <p
       class="ui-data-table__message"
@@ -8,25 +31,4 @@
       {{ text }}
     </p>
   }
-  <!-- Hidden rather than removed so the projected rows are never re-projected. -->
-  <table [hidden]="!!message()">
-    <thead>
-      <tr>
-        <th scope="col" class="ui-data-table__select-col">
-          <ui-checkbox
-            inputClass="ui-data-table__select-all"
-            [checked]="selectAllState() === 'all'"
-            [indeterminate]="selectAllState() === 'some'"
-            (change)="selectAllChange.emit()"
-            [ariaLabel]="selectAllLabel()"
-            [tooltip]="selectAllTooltip()"
-          />
-        </th>
-        <ng-content select="[uiTableHead]" />
-      </tr>
-    </thead>
-    <tbody [attr.role]="bodyRole()" [attr.aria-label]="bodyLabel()">
-      <ng-content />
-    </tbody>
-  </table>
 </div>

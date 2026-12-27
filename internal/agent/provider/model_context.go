@@ -323,6 +323,17 @@ func (m *ModelContext) PrepareForTextOnly() {
 	m.Segments = m.Segments[:write]
 }
 
+// withoutHistoryImages returns a copy whose earlier turns carry text only.
+func (m *ModelContext) withoutHistoryImages() *ModelContext {
+	out := m.Clone()
+	for i := range out.Segments {
+		if out.Segments[i].Kind == SegmentKindHistoryTurn {
+			out.Segments[i].UserImages = nil
+		}
+	}
+	return out
+}
+
 func (m *ModelContext) SystemPrompt() string {
 	if m == nil {
 		return ""

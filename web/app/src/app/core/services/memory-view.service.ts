@@ -4,7 +4,13 @@ import { catchError, finalize, from, map, mergeMap, Observable, of, toArray } fr
 import { Memory, MemoryPatch, MemoryScopeMoveInput } from '../models/memory.model';
 import { apiErrorMessage } from '../utils/api-error.helpers';
 import { MemoryService } from './memory.service';
-import { DEFAULT_MEMORY_VIEW_FILTERS, MemoryViewFilters, toApiFilters } from '../../features/memory/helpers/memory-filter.helpers';
+import {
+  DEFAULT_MEMORY_VIEW_FILTERS,
+  filteredPersonalityIds,
+  GLOBAL_PERSONALITY_FILTER,
+  MemoryViewFilters,
+  toApiFilters,
+} from '../../features/memory/helpers/memory-filter.helpers';
 
 /** Scope moves in flight at once; the endpoint takes one memory per request. */
 const SCOPE_MOVE_CONCURRENCY = 4;
@@ -24,8 +30,12 @@ export class MemoryViewService {
   readonly error = signal<string | null>(null);
   readonly filters = signal<MemoryViewFilters>({ ...DEFAULT_MEMORY_VIEW_FILTERS });
   readonly selectedIds = signal<string[]>([]);
-  readonly associationFilterMode = signal<'all' | 'global' | 'personality'>('all');
-  readonly selectedPersonalityIds = signal<string[]>([]);
+  /** The sidebar's view of the personality filter; `filters().personalityId` is the one place it is kept. */
+  readonly selectedPersonalityIds = computed(() => filteredPersonalityIds(this.filters()));
+  readonly associationFilterMode = computed<'all' | 'global' | 'personality'>(() => {
+    if (this.filters().personalityId === GLOBAL_PERSONALITY_FILTER) return 'global';
+    return this.selectedPersonalityIds().length > 0 ? 'personality' : 'all';
+  });
 
   readonly hasMemories = computed(() => this.memories().length > 0);
   readonly totalPages = computed(() => Math.max(1, Math.ceil(this.totalCount() / this.pageSize)));
@@ -47,7 +57,7 @@ export class MemoryViewService {
     this.error.set(null);
     this.currentPage.set(page);
     this.memoryService
-      .getMemories(page, this.pageSize, this.toRequestFilters())
+      .getMemories(page, this.pageSize, toApiFilters(this.filters()))
       .pipe(
         finalize(() => {
           if (requestID === this.loadRequestID) {
@@ -163,46 +173,14 @@ export class MemoryViewService {
   }
 
   setSelectedPersonalityIds(ids: readonly string[]): void {
-    this.selectedPersonalityIds.set([...ids]);
-    this.associationFilterMode.set(ids.length > 0 ? 'personality' : 'all');
-    this.load(1);
+    this.setFilters({ personalityId: ids.join(',') });
   }
 
   selectAllAssociations(): void {
-    this.selectedPersonalityIds.set([]);
-    this.associationFilterMode.set('all');
-    this.load(1);
+    this.setFilters({ personalityId: '' });
   }
 
   selectGlobalAssociations(): void {
-    this.selectedPersonalityIds.set([]);
-    this.associationFilterMode.set('global');
-    this.load(1);
-  }
-
-  private toRequestFilters() {
-    const base = toApiFilters(this.filters());
-    const mode = this.associationFilterMode();
-    if (mode === 'global') {
-      return {
-        ...base,
-        pinned_personality_id: undefined,
-        pinned_personality_ids: undefined,
-        global_only: true,
-      };
-    }
-    if (mode === 'personality' && this.selectedPersonalityIds().length > 0) {
-      return {
-        ...base,
-        pinned_personality_id: undefined,
-        pinned_personality_ids: [...this.selectedPersonalityIds()],
-        global_only: undefined,
-      };
-    }
-    return {
-      ...base,
-      pinned_personality_ids: undefined,
-      global_only: undefined,
-    };
+    this.setFilters({ personalityId: GLOBAL_PERSONALITY_FILTER });
   }
 }

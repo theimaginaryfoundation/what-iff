@@ -41,22 +41,6 @@ func FormatClaudeWebSearchResultBlock(ws anthropic.WebSearchToolResultBlock) str
 	return formatClaudeWebSearchOpaqueContentNotice()
 }
 
-// FormatClaudeBetaWebSearchResultBlock renders a beta web search result block as plain text.
-func FormatClaudeBetaWebSearchResultBlock(ws anthropic.BetaWebSearchToolResultBlock) string {
-	if errResult := ws.Content.AsResponseWebSearchToolResultError(); errResult.ErrorCode != "" {
-		return formatClaudeWebSearchError(string(errResult.ErrorCode))
-	}
-	results := claudeBetaWebSearchResultsFromContent(ws.Content)
-	if len(results) > 0 {
-		return FormatClaudeWebSearchResults(results)
-	}
-	raw := strings.TrimSpace(ws.Content.RawJSON())
-	if raw == "" || raw == "null" || raw == "[]" {
-		return ""
-	}
-	return formatClaudeWebSearchOpaqueContentNotice()
-}
-
 func formatClaudeWebSearchError(code string) string {
 	code = strings.TrimSpace(code)
 	if code == "" {
@@ -98,22 +82,6 @@ func claudeWebSearchResultsFromContent(content anthropic.WebSearchToolResultBloc
 	}
 	if len(content.OfWebSearchResultBlockArray) > 0 {
 		return content.OfWebSearchResultBlockArray
-	}
-	return parseClaudeWebSearchResultsRaw(content.RawJSON())
-}
-
-func claudeBetaWebSearchResultsFromContent(content anthropic.BetaWebSearchToolResultBlockContentUnion) []anthropic.WebSearchResultBlock {
-	if results := content.AsBetaWebSearchResultBlockArray(); len(results) > 0 {
-		converted := make([]anthropic.WebSearchResultBlock, 0, len(results))
-		for _, r := range results {
-			converted = append(converted, anthropic.WebSearchResultBlock{
-				Title:            r.Title,
-				URL:              r.URL,
-				PageAge:          r.PageAge,
-				EncryptedContent: r.EncryptedContent,
-			})
-		}
-		return converted
 	}
 	return parseClaudeWebSearchResultsRaw(content.RawJSON())
 }
@@ -202,29 +170,8 @@ func countWebSearchToolResultsInMessage(msg *anthropic.Message) int {
 	return n
 }
 
-func countWebSearchToolResultsInBetaMessage(msg *anthropic.BetaMessage) int {
-	if msg == nil {
-		return 0
-	}
-	n := 0
-	for _, block := range msg.Content {
-		if _, ok := block.AsAny().(anthropic.BetaWebSearchToolResultBlock); ok {
-			n++
-		}
-	}
-	return n
-}
-
 func claudeWebSearchToolResultReplayable(ws anthropic.WebSearchToolResultBlock) bool {
 	if len(claudeWebSearchResultsFromContent(ws.Content)) > 0 {
-		return true
-	}
-	err := ws.Content.AsResponseWebSearchToolResultError()
-	return err.ErrorCode != ""
-}
-
-func claudeBetaWebSearchToolResultReplayable(ws anthropic.BetaWebSearchToolResultBlock) bool {
-	if len(ws.Content.AsBetaWebSearchResultBlockArray()) > 0 {
 		return true
 	}
 	err := ws.Content.AsResponseWebSearchToolResultError()
@@ -237,14 +184,5 @@ func appendClaudeInLoopWebSearchContextText(params *anthropic.MessageNewParams, 
 	}
 	params.Messages = append(params.Messages, anthropic.NewUserMessage(
 		anthropic.NewTextBlock(text),
-	))
-}
-
-func appendClaudeBetaInLoopWebSearchContextText(params *anthropic.BetaMessageNewParams, text string) {
-	if params == nil || strings.TrimSpace(text) == "" {
-		return
-	}
-	params.Messages = append(params.Messages, anthropic.NewBetaUserMessage(
-		anthropic.NewBetaTextBlock(text),
 	))
 }

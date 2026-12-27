@@ -118,7 +118,7 @@ func TestTheNextTurnKnowsWhatHappenedInASilentForm(t *testing.T) {
 				{ID: uuid.New(), Origin: models.MessageOriginUser, Message: "file an issue"},
 			}
 		}
-		mc, _, _, err := b.buildHistoryContext(context.Background(), chat.UserID, chat, contextBudget{HistoryPageSize: 20}, nil, false, false, "", "")
+		mc, _, _, _, err := b.buildHistoryContext(context.Background(), chat.UserID, chat, contextBudget{HistoryPageSize: 20}, nil, false, false, "", "")
 		require.NoError(t, err)
 		var all []string
 		for _, s := range mc.Segments {

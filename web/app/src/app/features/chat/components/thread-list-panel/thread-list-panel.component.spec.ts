@@ -24,7 +24,7 @@ function makeChat(overrides: Partial<Chat> = {}): Chat {
   };
 }
 
-type ChatServiceMock = Pick<MockedObject<ChatService>, 'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead'>;
+type ChatServiceMock = Pick<MockedObject<ChatService>, 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead'>;
 type ConfirmationServiceMock = Pick<MockedObject<ConfirmationService>, 'confirm'>;
 
 describe('ThreadListPanelComponent', () => {
@@ -41,7 +41,6 @@ describe('ThreadListPanelComponent', () => {
       listAgentJobs: vi.fn().mockReturnValue(of({ results: [], total_count: 0, page: 1 })),
     };
     chatService = {
-      listChats: vi.fn().mockName('ChatService.listChats'),
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
       patchChat: vi.fn().mockName('ChatService.patchChat'),
       deleteChat: vi.fn().mockName('ChatService.deleteChat'),
@@ -68,7 +67,6 @@ describe('ThreadListPanelComponent', () => {
         tags: ['finance'],
       }),
     ];
-    chatService.listChats.mockReturnValue(of({ results: seedChats, page: 1, total_count: 2 }));
     chatService.listAllChats.mockReturnValue(of({ chats: seedChats, truncated: false }));
     chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => of(makeChat({ id, ...(patch as Partial<Chat>) })));
     chatService.deleteChat.mockReturnValue(of(void 0));
@@ -199,6 +197,84 @@ describe('ThreadListPanelComponent', () => {
       expect(button.classList).toContain('panel__starred-filter--on');
       expect(service.sort()).toBe('recent');
     });
+  });
+
+  describe('personality filter', () => {
+    const select = () => fixture.nativeElement.querySelector('select[aria-label="Filter by personality"]') as HTMLSelectElement;
+    const pick = async (id: string) => {
+      select().value = id;
+      select().dispatchEvent(new Event('change'));
+      await settle();
+    };
+    const settle = async () => {
+      await new Promise(resolve => setTimeout(resolve));
+      fixture.detectChanges();
+    };
+
+    beforeEach(async () => {
+      const chats = [
+        makeChat({ id: 'p', personality_id: 'phantom', personality_name: 'Phantom' }),
+        makeChat({ id: 'a', personality_id: 'aster', personality_name: 'Aster C.' }),
+      ];
+      chatService.listAllChats.mockImplementation((_limit?: number, filters?: { personality_id?: string }) =>
+        of({ chats: chats.filter(chat => !filters?.personality_id || chat.personality_id === filters.personality_id), truncated: false }),
+      );
+      fixture.componentRef.setInput('personalities', [
+        { id: 'phantom', name: 'Phantom' },
+        { id: 'aster', name: 'Aster C.' },
+        { id: 'quiet', name: 'Quiet' },
+      ]);
+      await service.refresh();
+      fixture.detectChanges();
+    });
+
+    it('goes straight from one personality to another and back to all', async () => {
+      await pick('phantom');
+      expect(component.visibleThreads().map(thread => thread.id)).toEqual(['p']);
+      expect(Array.from(select().options).map(option => option.textContent?.trim())).toEqual(['All', 'Aster C.', 'Phantom', 'Quiet']);
+      expect(select().value).toBe('phantom');
+
+      await pick('aster');
+      expect(component.visibleThreads().map(thread => thread.id)).toEqual(['a']);
+      await pick('');
+      expect(component.visibleThreads().length).toBe(2);
+    });
+
+    it('stays within reach when it leaves no threads', async () => {
+      await pick('quiet');
+
+      expect(fixture.nativeElement.textContent).toContain('No threads found');
+      expect((fixture.nativeElement.querySelector('table') as HTMLTableElement).hidden).toBe(false);
+      expect((fixture.nativeElement.querySelector('tbody') as HTMLElement).hidden).toBe(true);
+    });
+  });
+
+  it('leaves arrow keys to the control they are pressed in', () => {
+    const opened: string[] = [];
+    component.selectThread.subscribe(id => opened.push(id));
+    const controls = ['select[aria-label="Filter by personality"]', '.thread-row__main', '.thread-row__select'];
+
+    for (const selector of controls) {
+      const control = fixture.nativeElement.querySelector(selector) as HTMLElement;
+      const press = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+      control.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(false);
+    }
+    expect(opened).toEqual([]);
+  });
+
+  it('keeps the rows on screen when one change fails, with a notice that can be dismissed', async () => {
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+    chatService.patchChat.mockReturnValue(throwError(() => new Error('Connection lost')));
+    await component.togglePin(service.filteredThreads()[0]);
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement.querySelector('table') as HTMLTableElement).hidden).toBe(false);
+    const notice = fixture.nativeElement.querySelector('.panel__notice') as HTMLElement;
+    expect(notice.textContent).toContain('Connection lost');
+    (notice.querySelector('button[aria-label="Dismiss"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.panel__notice')).toBeNull();
   });
 
   it('loads archived threads when archived tab is selected', async () => {

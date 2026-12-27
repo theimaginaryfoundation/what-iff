@@ -16,6 +16,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -24,6 +25,8 @@ import (
 // fakeStore is an in-memory Store for one owner.
 type fakeStore struct {
 	mu         sync.Mutex
+	job        *models.Job   // the newest of every turn (LatestTurnJob)
+	claimTakes time.Duration // how long taking a message for a notice takes
 	owner      uuid.UUID
 	targets    map[uuid.UUID]*models.DiscordBindingTarget // by binding id
 	links      map[uuid.UUID]*models.DiscordMessageLink
@@ -38,6 +41,8 @@ type fakeStore struct {
 	withdrawn  []uuid.UUID // bindings whose "not sandboxed" acknowledgement was withdrawn
 	recorded   int         // links recorded, for their created_at order
 	renames    []string    // "botID/channelID=name"
+	peers      []models.DiscordMentionable
+	rosterErr  error // returned by RecentDiscordSpeakers and DiscordPeerBots
 	// The persona's name the name trigger reads, how often the bot's names were read, and how
 	// often a binding was looked up.
 	personaName string
@@ -157,6 +162,28 @@ func (f *fakeStore) LastInboundDiscordLink(_ context.Context, bindingID uuid.UUI
 	return &c, nil
 }
 
+func (f *fakeStore) RecentDiscordSpeakers(_ context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rosterErr != nil {
+		return nil, f.rosterErr
+	}
+	var out []models.DiscordMentionable
+	for _, l := range f.links {
+		m := models.DiscordMentionable{UserID: l.AuthorID, Name: l.AuthorName, Bot: l.AgentDepth > 0}
+		if l.Direction == "inbound" && l.BindingID == bindingID && l.CreatedAt.After(since) && !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) DiscordPeerBots(context.Context, uuid.UUID) ([]models.DiscordMentionable, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.peers, f.rosterErr
+}
+
 func (f *fakeStore) ListDiscordBindings(_ context.Context, userID uuid.UUID) ([]models.DiscordBinding, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -233,7 +260,10 @@ func (f *fakeStore) StartOutboundDiscordLink(_ context.Context, bindingID, msgID
 	return l, true, nil
 }
 
-func (f *fakeStore) FinishOutboundDiscordLink(_ context.Context, id uuid.UUID, ids []string, err error) error {
+func (f *fakeStore) FinishOutboundDiscordLink(ctx context.Context, id uuid.UUID, ids []string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	l := f.links[id]
@@ -282,6 +312,8 @@ func (f *fakeStore) SetDiscordBindingStatus(_ context.Context, id uuid.UUID, st 
 	}
 	return nil
 }
+
+func (f *fakeStore) CheckRelayPersona(context.Context, uuid.UUID, uuid.UUID) error { return nil }
 
 func (f *fakeStore) GetChat(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.Chat, error) {
 	f.mu.Lock()
@@ -447,6 +479,7 @@ type fakeDiscord struct {
 	partial int           // on an erroring call, how many parts "went out" first
 	files   [][]string    // per Post call: "name:bytes" of each file sent with it
 	hold    chan struct{} // when set, Post waits for it to close
+	pinged  [][]string    // per Post call: the user ids it may notify
 }
 
 func (d *fakeDiscord) Identify(context.Context, string) (BotIdentity, error) {
@@ -458,12 +491,13 @@ func (d *fakeDiscord) Channels(context.Context, string, string) ([]Channel, erro
 }
 func (d *fakeDiscord) SetProfile(context.Context, string, string, string) error { return nil }
 
-func (d *fakeDiscord) Post(_ context.Context, _, channel, replyTo string, parts, _ []string, files []File) ([]string, error) {
+func (d *fakeDiscord) Post(_ context.Context, _, channel, replyTo string, parts, _ []string, files []File, mentions []string) ([]string, error) {
 	if d.hold != nil {
 		<-d.hold
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.pinged = append(d.pinged, mentions)
 	var sent []string
 	for _, f := range files {
 		data, _ := io.ReadAll(f.Reader)
@@ -508,11 +542,17 @@ type fakeTurns struct {
 	turns []plugins.UserTurn
 	ids   []uuid.UUID // the saved user message of each started turn
 	err   error
+	// onStart runs as a turn starts; fails has every turn's job fail.
+	onStart func()
+	fails   bool
 }
 
 func (t *fakeTurns) StartUserTurn(_ context.Context, turn plugins.UserTurn) (*models.ChatMessageResponse, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.onStart != nil {
+		t.onStart()
+	}
 	if t.err != nil {
 		return nil, t.err
 	}
@@ -521,6 +561,9 @@ func (t *fakeTurns) StartUserTurn(_ context.Context, turn plugins.UserTurn) (*mo
 	t.ids = append(t.ids, msgID)
 	t.store.mu.Lock()
 	t.store.jobs[jobID] = &models.Job{ID: jobID, Status: models.JobStatusProcessing}
+	if t.fails {
+		t.store.jobs[jobID].Status = models.JobStatusFailed
+	}
 	// The saved user message, as the agent keeps it (a listening turn's reply reads it).
 	t.store.messages[msgID] = &models.ChatMessage{ID: msgID, ChatID: turn.Message.ChatID, Message: turn.Message.Message}
 	t.store.mu.Unlock()
@@ -534,12 +577,13 @@ func (t *fakeTurns) started() []plugins.UserTurn {
 }
 
 type harness struct {
-	svc     *Service
-	store   *fakeStore
-	discord *fakeDiscord
-	turns   *fakeTurns
-	target  *models.DiscordBindingTarget
-	ctx     context.Context
+	triggerText string // of the message answerWith answers
+	svc         *Service
+	store       *fakeStore
+	discord     *fakeDiscord
+	turns       *fakeTurns
+	target      *models.DiscordBindingTarget
+	ctx         context.Context
 }
 
 const testBotUser = "111"
@@ -703,6 +747,29 @@ func TestANameTriggerGetsEveryUsualCheck(t *testing.T) {
 	h.noTurnStarted(t)
 }
 
+// A persona's "@Vix" that the relay left as text (the last reply of an exchange) must not wake Vix.
+func TestAnotherBotWakesThePersonaByTaggingItNotByNamingIt(t *testing.T) {
+	h := newHarness(t)
+	h.setAnswerName(true)
+	h.store.mu.Lock()
+	h.target.Binding.AnswerAgents = true
+	h.store.mu.Unlock()
+	msg := h.named(snowflake(time.Now().Add(-time.Second)), "@VixBot, thanks!")
+	msg.AuthorIsBot = true
+
+	started := func() bool { return len(h.turns.started()) > 0 }
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, msg)
+	assert.Never(t, started, 100*time.Millisecond, 5*time.Millisecond, "a message that only names it")
+	msg.Content, msg.EditedAt = "@VixBot, thank you!", time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, msg)
+	assert.Never(t, started, 100*time.Millisecond, 5*time.Millisecond, "nor an edit of one")
+
+	tag := h.tag("m2")
+	tag.AuthorIsBot = true
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, tag)
+	require.Eventually(t, started, time.Second, 5*time.Millisecond, "a real tag still does")
+}
+
 func TestAQueuedNameTriggerIsDroppedOnceTheChannelStopsAnsweringToItsName(t *testing.T) {
 	h := newHarness(t)
 	h.store.personaName = "Vix"
@@ -848,6 +915,122 @@ func TestAPendingPostIsNotSentThroughABrokenBinding(t *testing.T) {
 	assert.Empty(t, h.discord.allPosts())
 }
 
+// A pause stops what is queued, running or armed, not only new tags.
+func TestNothingIsPostedThroughAPausedBot(t *testing.T) {
+	pause := func(h *harness) {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		h.target.Bot.Status = models.DiscordBotDisabled
+	}
+	for name, run := range map[string]func(t *testing.T, h *harness){
+		"armed": func(t *testing.T, h *harness) {
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "armed before the pause"}
+			h.store.pending[h.target.Binding.ChatID] = []uuid.UUID{h.target.Binding.ID}
+			pause(h)
+			h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID})
+		},
+		"a new tag": func(t *testing.T, h *harness) {
+			pause(h)
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+			time.Sleep(30 * time.Millisecond)
+			assert.Empty(t, h.turns.started())
+		},
+		"a queued tag": func(t *testing.T, h *harness) {
+			before := *h.target
+			pause(h)
+			h.svc.runInbound(h.ctx, []inboundWork{{target: before, msg: h.tag("m1")}})
+			assert.Empty(t, h.turns.started())
+		},
+		"the notice of a failed turn": func(t *testing.T, h *harness) {
+			pause(h)
+			h.svc.channelNotice(h.ctx, h.target.Binding.ID, h.tag("m1"), NoticeFailed)
+		},
+		"a turn that cannot start": func(t *testing.T, h *harness) {
+			h.turns.onStart, h.turns.err = func() { pause(h) }, errors.New("down")
+			h.svc.runInbound(h.ctx, []inboundWork{{target: *h.target, msg: h.tag("m1")}})
+		},
+		"a turn that fails midway": func(t *testing.T, h *harness) {
+			h.turns.onStart, h.turns.fails = func() { pause(h) }, true
+			h.svc.runInbound(h.ctx, []inboundWork{{target: *h.target, msg: h.tag("m1")}})
+			assert.Len(t, h.turns.started(), 1)
+		},
+		"the notice of a turn cut off by a restart": func(t *testing.T, h *harness) {
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+			require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, time.Millisecond)
+			pause(h)
+			h.stop(t)
+		},
+		"a conversation it overheard": func(t *testing.T, h *harness) {
+			bg := h.listening(t, "JOIN")
+			before := *h.target
+			pause(h)
+			assert.Empty(t, h.svc.decideListen(h.ctx, []inboundWork{{target: before, msg: h.chatter("m1", "222", "anyone around?")}}))
+			assert.Empty(t, bg.asked(), "no check is spent on it")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.defaults()
+			run(t, h)
+			assert.Empty(t, h.discord.allPosts())
+		})
+	}
+}
+
+func TestEditsWhilePausedAreNotNoted(t *testing.T) {
+	h := newHarness(t)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	h.replyToTurn(t, 0, "hi")
+	h.store.mu.Lock()
+	h.target.Bot.Status = models.DiscordBotDisabled
+	h.store.mu.Unlock()
+
+	edited := h.tag("m1")
+	edited.Content, edited.EditedAt = "<@111> hello there", time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, edited)
+
+	assert.Empty(t, h.svc.edits.takeNotes(h.target.Binding.ChatID))
+}
+
+func TestAPausedBotStopsTyping(t *testing.T) {
+	h := newHarness(t)
+	h.svc.TypingEvery = 5 * time.Millisecond
+	typed := func() int {
+		h.discord.mu.Lock()
+		defer h.discord.mu.Unlock()
+		return h.discord.typing
+	}
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return typed() > 2 }, time.Second, time.Millisecond)
+
+	h.store.mu.Lock()
+	h.target.Bot.Status = models.DiscordBotDisabled
+	h.store.mu.Unlock()
+
+	time.Sleep(30 * time.Millisecond) // one may be under way
+	before := typed()
+	time.Sleep(60 * time.Millisecond)
+	assert.Equal(t, before, typed())
+}
+
+// The person who asked gets nothing, and no outbound link says why.
+func TestAReplyWhoseConnectionCannotBeReadIsLogged(t *testing.T) {
+	h := newHarness(t)
+	core, logs := observer.New(zap.ErrorLevel)
+	h.svc.Logger = zap.New(core)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return h.inboundAttached(0) }, time.Second, 5*time.Millisecond)
+	h.store.mu.Lock()
+	delete(h.store.targets, h.target.Binding.ID)
+	h.store.mu.Unlock()
+
+	h.reply(t, 0, "hi")
+
+	assert.Empty(t, h.discord.allPosts())
+	assert.Equal(t, 1, logs.Len())
+}
+
 func TestAReplyWithNoDiscordConnectionPostsNothing(t *testing.T) {
 	h := newHarness(t)
 	trigger := uuid.New()
@@ -860,8 +1043,8 @@ func TestAnAlreadySentReplyIsNotPostedAgain(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
 
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Len(t, h.discord.allPosts(), 1)
 }
 
@@ -876,7 +1059,7 @@ func TestTransientPostErrorsAreRetriedFromWhereTheyStopped(t *testing.T) {
 	h.discord.errs = []error{errors.New("502")}
 	h.discord.partial = 1
 
-	h.svc.post(h.ctx, *h.target, replyID, "c", "m1", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "m1", nil)
 
 	posts := h.discord.allPosts()
 	require.Len(t, posts, 2)
@@ -892,14 +1075,14 @@ func TestAnInvalidTokenMarksTheBotAndNoAccessMarksTheBinding(t *testing.T) {
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
 
 	h.discord.errs = []error{ErrInvalidToken}
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Equal(t, models.DiscordBotInvalidToken, h.store.botStatus[h.target.Bot.ID])
 	assert.Equal(t, models.DiscordLinkFailed, h.store.outbound()[0].Status)
 
 	other := uuid.New()
 	h.store.messages[other] = &models.ChatMessage{ID: other, Message: "y"}
 	h.discord.errs = []error{ErrNoAccess}
-	h.svc.post(h.ctx, *h.target, other, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: other}, "c", "", nil)
 	assert.Equal(t, models.DiscordBindingBroken, h.store.bindStatus[h.target.Binding.ID])
 }
 
@@ -1160,6 +1343,45 @@ func TestBotsAreAnsweredOnlyWhenTheBindingAllowsIt(t *testing.T) {
 	defer h.store.mu.Unlock()
 	for _, l := range h.store.links {
 		assert.Equal(t, 1, l.AgentDepth, "the depth is recorded on the link")
+	}
+}
+
+// "Vera, ask Bram": Vera's reply to the person tags Bram, who answers even where bots had used up
+// their turns. A reply to a bot, to nobody, or to someone Bram's owner shut out does not reopen it.
+func TestABotAnsweringAPersonStartsANewExchange(t *testing.T) {
+	tests := map[string]struct {
+		refAuthor string
+		refBot    bool
+		deny      []string
+		answered  bool
+	}{
+		"replying to a person": {refAuthor: "222", answered: true},
+		"replying to a bot":    {refAuthor: "333", refBot: true},
+		"to a denied person":   {refAuthor: "222", deny: []string{"222"}},
+		"not a reply":          {},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.svc.TurnTimeout = 10 * time.Millisecond // nobody replies
+			h.target.Binding.AnswerAgents, h.target.Binding.DenyUserIDs = true, tt.deny
+			_, _, err := h.store.RecordInboundDiscordMessage(h.ctx, models.DiscordInbound{BindingID: h.target.Binding.ID, DiscordMessageID: "before", AgentDepth: relaykit.DefaultAgentMaxDepth})
+			require.NoError(t, err)
+			msg := h.tagFrom("m1", "nova", true)
+			if tt.refAuthor != "" {
+				msg.ReferencedMessageID, msg.ReferencedAuthorID, msg.ReferencedAuthorIsBot = "asked", tt.refAuthor, tt.refBot
+			}
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, msg)
+			if !tt.answered {
+				time.Sleep(30 * time.Millisecond)
+				assert.Empty(t, h.turns.started())
+				return
+			}
+			require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+			last, err := h.store.LastInboundDiscordLink(h.ctx, h.target.Binding.ID, time.Now().Add(-time.Hour))
+			require.NoError(t, err)
+			assert.Equal(t, 1, last.AgentDepth, "their exchange is counted from here")
+		})
 	}
 }
 

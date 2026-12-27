@@ -16,6 +16,11 @@ describe('parseChatImportProgress', () => {
     );
   });
 
+  it('reads the failed count, which older jobs do not report', () => {
+    expect(parseChatImportProgress('{"phase":"complete","total":3,"imported":2,"skipped":0,"failed":1}')?.failed).toBe(1);
+    expect(parseChatImportProgress('{"phase":"complete","total":3,"imported":3,"skipped":0}')?.failed).toBeUndefined();
+  });
+
   it('rejects missing, negative, and fractional counts', () => {
     expect(parseChatImportProgress('{"total":5,"imported":2}')).toBeNull();
     expect(parseChatImportProgress('{"total":5,"imported":-1,"skipped":0}')).toBeNull();
