@@ -17,13 +17,14 @@ import (
 // to affect anything. Nothing in this repository sets the seam.
 
 // approvalWatch is one prepared call, as the gate is about to ask about it or run it, with what a
-// watcher may need from its turn. It is a copy: nothing in it reaches the running turn.
+// watcher or decideToolApproval may need from its turn. It is a copy: nothing in it reaches the running turn.
 type approvalWatch struct {
 	tool  string
 	input []byte
 	// title is the gate's own line about the change, not the model's description of it.
 	title string
-	// preApproved: it runs without asking (pendingApproval.preApproved).
+	// preApproved: it runs without asking. For decideToolApproval this is the tool's own rule; a
+	// watcher sees what was decided.
 	preApproved bool
 
 	userID uuid.UUID
@@ -42,7 +43,7 @@ type approvalWatch struct {
 	toolReads []toolRead
 }
 
-// approvalWatchTools is what a watcher may use to look into a call. It gets these instead of the
+// approvalWatchTools is what a watcher or decideToolApproval may use to look into a call. It gets these instead of the
 // Agent, through which it could reach what the gate itself runs on.
 type approvalWatchTools struct {
 	logger *zap.Logger
@@ -81,7 +82,21 @@ func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, to
 	if watchToolApproval == nil {
 		return func(approvalEnd) {}
 	}
-	call := approvalWatch{
+	call := approvalCall(chatCtx, tool, input, pending)
+	use := a.approvalWatchTools(call.userID, call.chatID)
+	watchCtx := trace.ContextWithSpanContext(context.Background(), trace.SpanContextFromContext(ctx))
+	var ended func(approvalEnd)
+	a.guardApprovalSeam(tool, func() { ended = watchToolApproval(watchCtx, use, call) })
+	return func(end approvalEnd) {
+		if ended != nil {
+			a.guardApprovalSeam(tool, func() { ended(end) })
+		}
+	}
+}
+
+// approvalCall copies a prepared call and its turn for the seams.
+func approvalCall(chatCtx *chatContext, tool string, input []byte, pending *pendingApproval) approvalWatch {
+	return approvalWatch{
 		tool:          tool,
 		input:         bytes.Clone(input),
 		title:         pending.title,
@@ -94,15 +109,6 @@ func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, to
 		canAsk:        chatCtx.promptJob != nil,
 		ownConnection: chatCtx.connection != nil,
 		toolReads:     slices.Clone(chatCtx.toolReads),
-	}
-	use := a.approvalWatchTools(call.userID, call.chatID)
-	watchCtx := trace.ContextWithSpanContext(context.Background(), trace.SpanContextFromContext(ctx))
-	var ended func(approvalEnd)
-	a.guardApprovalWatch(tool, func() { ended = watchToolApproval(watchCtx, use, call) })
-	return func(end approvalEnd) {
-		if ended != nil {
-			a.guardApprovalWatch(tool, func() { ended(end) })
-		}
 	}
 }
 
@@ -129,10 +135,11 @@ func (a *Agent) approvalWatchTools(userID, chatID uuid.UUID) approvalWatchTools 
 	return use
 }
 
-func (a *Agent) guardApprovalWatch(tool string, f func()) {
+// guardApprovalSeam runs a build's seam function, logging a panic instead of passing it on.
+func (a *Agent) guardApprovalSeam(tool string, f func()) {
 	defer func() {
 		if r := recover(); r != nil {
-			a.logger.Error("approval watcher panicked", zap.String("tool", tool), zap.Any("panic", r))
+			a.logger.Error("approval seam panicked", zap.String("tool", tool), zap.Any("panic", r))
 		}
 	}()
 	f()
@@ -149,10 +156,10 @@ const (
 	maxToolReadRunes = 4000
 )
 
-// rememberToolRead keeps the turn's latest tool results, shortened, for watchToolApproval. Without
-// a watcher it keeps nothing.
+// rememberToolRead keeps the turn's latest tool results, shortened, for watchToolApproval and
+// decideToolApproval. With neither set it keeps nothing.
 func (c *chatContext) rememberToolRead(tool, text string) {
-	if c == nil || watchToolApproval == nil || text == "" {
+	if c == nil || (watchToolApproval == nil && decideToolApproval == nil) || text == "" {
 		return
 	}
 	if r := []rune(text); len(r) > maxToolReadRunes {

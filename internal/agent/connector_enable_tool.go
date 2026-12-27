@@ -241,7 +241,7 @@ func (a *Agent) prepareEnableConnectors(ctx context.Context, chatCtx *chatContex
 	}
 	if len(toEnable) == 0 {
 		// Nothing to change, so nothing to ask.
-		return &pendingApproval{preApproved: true, execute: execute}, nil
+		return &pendingApproval{preApproved: true, nothingToDo: true, execute: execute}, nil
 	}
 
 	preApproved := true
