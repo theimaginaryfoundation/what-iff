@@ -31,6 +31,8 @@ import { CommandPaletteService } from '../core/services/command-palette.service'
 import { KeyboardShortcutService, ShortcutHandle } from '../core/services/keyboard-shortcut.service';
 import { NavService } from '../core/services/nav.service';
 import { RightPanelService } from '../core/services/right-panel.service';
+import { BrowserPanelComponent } from '../features/browser/browser-panel.component';
+import { BrowserPaneService } from '../features/browser/browser-pane.service';
 import { FileWorkspacePanelComponent } from '../features/file-workspace/file-workspace-panel.component';
 import { FileWorkspaceService } from '../features/file-workspace/file-workspace.service';
 import { SearchApiService } from '../core/services/search-api.service';
@@ -78,6 +80,7 @@ import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone
   selector: 'app-layout',
   standalone: true,
   imports: [
+    BrowserPanelComponent,
     FileWorkspacePanelComponent,
     AppSidebarComponent,
     CommandPaletteComponent,
@@ -129,6 +132,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   private lastPath = AppLayoutComponent.pathOf(this.router.url);
   readonly rightPanelService = inject(RightPanelService);
   readonly workspace = inject(FileWorkspaceService);
+  readonly browser = inject(BrowserPaneService);
   readonly rightPanelContext = inject(ContextPanelService);
   private readonly document = inject(DOCUMENT);
   private readonly mobileMenu = viewChild<ElementRef<HTMLButtonElement>>('mobileMenu');

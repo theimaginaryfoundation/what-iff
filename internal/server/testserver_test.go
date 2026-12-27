@@ -44,6 +44,10 @@ func newTestServer(t *testing.T) (*Server, *ent.Client) {
 	t.Setenv("SLACK_RELAY_ENABLED", "true")
 	t.Setenv("REMOTE_SYNC_ENABLED", "true")
 	t.Setenv("REMOTE_SYNC_INTERVAL", "off")
+	// The shared browser's routes, with no Chromium behind them: opening one fails.
+	t.Setenv("BROWSER_HOST", "chromium")
+	t.Setenv("BROWSER_CHROMIUM_URL", "http://127.0.0.1:1")
+	t.Setenv("BROWSER_PROXY_LISTEN", "127.0.0.1:0")
 
 	db, err := sql.Open("sqlite3", "file:"+uuid.NewString()+"?mode=memory&cache=shared&_fk=1")
 	require.NoError(t, err)

@@ -51,6 +51,7 @@ var publicRoutes = map[string]string{
 	"GET /mcp-servers/oauth/client-metadata.json": "public client metadata",
 	"GET /mcp-server/oauth/callback":              "alias of /mcp-servers",
 	"GET /mcp-server/oauth/client-metadata.json":  "alias of /mcp-servers",
+	"GET /browser/live":                           "a single-use ticket stands in for the header",
 }
 
 // missingCredentials is what the sign-in and webhook-token middlewares answer without an

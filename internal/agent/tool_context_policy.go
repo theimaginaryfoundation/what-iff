@@ -30,6 +30,7 @@ const (
 	// agentStoreReadTTLTurns keeps agent_file_read and entity_get results (ADR 0x034).
 	agentStoreReadTTLTurns = 10
 	mcpMessagesTTLTurns    = 3
+	browserTTLTurns        = 3
 	noTTL                  = 0
 )
 
@@ -115,6 +116,9 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		// as returned speaks of "the reply you are writing now" and a later turn read it as
 		// applying to its own reply (#389).
 		return toolContextPolicy{persist: true, ttlTurns: noTTL}
+	case browserToolName:
+		// What a page said a few turns ago: long, and stale once anybody clicks.
+		return toolContextPolicy{persist: true, ttlTurns: browserTTLTurns, staleWarning: true}
 	case tools.ToolNameWebSearch, tools.ToolNameFetchPage:
 		// Web search snapshots and fetched pages go stale; keep for a handful of turns. Pages can
 		// be long (up to ~20k chars), so they must not fall through to the no-expiry default.

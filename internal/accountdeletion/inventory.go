@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/agentjobrun"
 	"github.com/theimaginaryfoundation/what-iff/ent/agentprompt"
 	"github.com/theimaginaryfoundation/what-iff/ent/auditlog"
+	"github.com/theimaginaryfoundation/what-iff/ent/browsersession"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
@@ -98,6 +99,8 @@ var publicSteps = []Step{
 	{Table: checkpointsnapshot.Table, Key: checkpointsnapshot.FieldUserID},
 	{Table: personalitypromptchange.Table, Key: personalitypromptchange.FieldUserID},
 	{Table: agentprompt.Table, Key: agentprompt.FieldUserID},
+	// Only the record of it: the browser itself closes within its idle timeout.
+	{Table: browsersession.Table, Key: browsersession.FieldUserID},
 	{Table: agentjobrun.Table, Key: agentjobrun.FieldUserID},
 	{Table: auditlog.Table, Key: auditlog.FieldSubjectUserID},
 	// The big parents, batched so the final cascade from the user row is small.

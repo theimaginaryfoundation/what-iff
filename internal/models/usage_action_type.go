@@ -14,4 +14,6 @@ const (
 	// preview (ADR 0x052 §11); ActionTypeTranscription is one dictated clip.
 	ActionTypeSpeechSynthesis = "speech_synthesis"
 	ActionTypeTranscription   = "transcription"
+	// ActionTypeSharedBrowser is the time one shared browser was open (ADR 0x066 §9).
+	ActionTypeSharedBrowser = "shared_browser"
 )

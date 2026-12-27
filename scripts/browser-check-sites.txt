@@ -1,0 +1,24 @@
+# Sites for cmd/browser-check: everyday errands. Replace them with the ones your people use.
+# Reference
+https://en.wikipedia.org
+https://www.weather.gov
+# Libraries, government, post
+https://www.usps.com
+https://www.irs.gov
+https://www.worldcat.org
+# Shops
+https://www.target.com
+https://www.ikea.com
+https://www.etsy.com
+https://www.instacart.com
+# Food and going out
+https://www.opentable.com
+https://www.yelp.com
+https://www.eventbrite.com
+# Travel
+https://www.amtrak.com
+https://www.kayak.com
+https://www.booking.com
+# Search, recipes
+https://duckduckgo.com
+https://www.allrecipes.com

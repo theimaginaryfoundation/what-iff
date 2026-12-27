@@ -33,7 +33,9 @@ import (
 // at the end, all with the gate Decision, even an hour later: the implementation must read
 // anything that can change during the run (balances, caps) at Record time, not from the snapshot.
 // The Checks an Advanced run makes before its further calls return Decisions that are only read
-// for Allowed and Err; they are never passed to Record. The agent treats a Decision as opaque
+// for Allowed and Err; they are never passed to Record. A shared browser (ADR 0x066 §9) is checked
+// before it opens and recorded when it closes, up to hours later, with a Decision from a second
+// Check made then; that one may be a refusal, and the use is recorded all the same. The agent treats a Decision as opaque
 // apart from Allowed, DontRecordUsage and Err.
 type Meter interface {
 	// Check reports whether userID may start a turn on a model of the given
@@ -144,6 +146,12 @@ type Usage struct {
 	// AudioSeconds is the length of one transcribed clip. Only meaningful for
 	// models.ActionTypeTranscription.
 	AudioSeconds float64
+	// BrowserSeconds is how long a shared browser was open, and BrowserHost where it ran
+	// ("chromium" or "cloudflare"; ADR 0x066 §9), which cost the operator differently. One record
+	// covers one browser, from opening to closing. Only meaningful for
+	// models.ActionTypeSharedBrowser.
+	BrowserSeconds float64
+	BrowserHost    string
 	// ReasoningEffort is the reasoning effort ("off"|"low"|"medium"|"high") the turn was run
 	// at when the user explicitly selected one, the model honours it, and it is above the
 	// model's native level (models.ReasoningEffortAboveNative; ADR 0x026). Empty when no effort

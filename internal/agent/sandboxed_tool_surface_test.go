@@ -52,6 +52,7 @@ var sandboxedToolSurface = map[string]struct {
 	discordPostToolName:                         {true, "a sandboxed chat may only post to its own bound channel (discordChannelsFor); other channels are refused"},
 	buzzPostToolName:                            {true, "a sandboxed chat may only post to its own bound Buzz channel (buzzChannelsFor); other channels are refused"},
 	slackPostToolName:                           {true, "a sandboxed chat may only post to its own bound Slack channel (slackChannelsFor); other channels are refused"},
+	browserToolName:                             {false, "the browser may be signed in as the owner, and strangers may talk in a sandbox"},
 	agenttools.CreatePersonalityToolSpec.Name:   {false, "creates a personality in the owner's account, outside the sandbox"},
 	agenttools.UpdatePersonalityToolSpec.Name:   {false, "changes the owner's personality, which every other thread with it shares"},
 	agenttools.EnableConnectorsToolSpec.Name:    {false, "attaches the owner's account connectors; a sandbox sees none"},
@@ -68,6 +69,7 @@ var conditionalSandboxedTools = map[string]struct{}{
 	discordPostToolName:                       {}, // only where the persona's bot has a connected channel
 	buzzPostToolName:                          {}, // only where the persona has a bound Buzz channel
 	slackPostToolName:                         {}, // only where the persona's Slack app has a bound channel
+	browserToolName:                           {}, // only with a browser host (BROWSER_HOST)
 	agenttools.EnableConnectorsToolSpec.Name:  {}, // only when the user has a connector that is not on in the thread
 }
 
@@ -83,6 +85,7 @@ func sortedNames(set map[string]struct{}) []string {
 func TestSandboxedChatToolSurface_EveryCatalogToolIsClassified(t *testing.T) {
 	allowBuzz(t, true) // post_to_buzz and post_to_slack are only in the catalog with their relay on
 	allowSlack(t, true)
+	allowBrowser(t, true) // browser only with a browser host
 	catalog := map[string]struct{}{}
 	for _, spec := range agenttools.ExecutableFunctionToolSpecs() {
 		catalog[spec.Name] = struct{}{}

@@ -126,7 +126,7 @@ function:
   description: |
     Ask the user a question and wait for their answer, or ask their approval before you do something.
 
-    Use it when you need a decision or information only they have, or before an action they would want to OK first (sending something on their behalf, deleting or overwriting their data, spending money, anything hard to undo). Don't use it for things you can find out yourself, to confirm something they already told you, or for small choices with a sensible default: make the call and say what you chose.
+    Use it when you need a decision or information only they have, or before an action they would want to OK first (sending something on their behalf, deleting or overwriting their data, spending money, anything hard to undo). Don't use it for things you can find out yourself, to confirm something they already told you, or for small choices with a sensible default: make the call and say what you chose. Don't ask before using a tool that asks the user itself, such as browser: they would have to approve the same thing twice.
 
     Questions: send 1 to 4 in "questions". Give each question 2 to 4 short options when the likely answers are known (the user can always write their own answer instead), or no options for an open question. Put your recommended option first and add " (Recommended)" to its label. Set multi_select when several options can apply. Set optional on a question the user can reasonably leave unanswered, such as "Anything else I should know?".
 
