@@ -11,9 +11,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-func setupNoteChat(model, displayName string, p models.ModelProvider) *chatContext {
+func setupNoteChat(model string, p models.ModelProvider) *chatContext {
 	c := makeChatContext(model)
-	c.modelDisplayName = displayName
 	c.modelProvider = string(p)
 	c.modelVisionSupport = true
 	c.chat.ToolsEnabled = true
@@ -30,7 +29,7 @@ func TestTurnSetupNote(t *testing.T) {
 		{
 			name: "names the model, its provider, and where each setting came from",
 			chatCtx: func() *chatContext {
-				c := setupNoteChat("gpt-5.1", "GPT-5.1", models.ModelProviderOpenAI)
+				c := setupNoteChat("gpt-5.1", models.ModelProviderOpenAI)
 				c.modelReasoningSupport = models.ReasoningSupportOptional
 				c.reasoningEffort = models.ReasoningEffortHigh
 				c.turnSettings = models.TurnSettings{
@@ -40,27 +39,27 @@ func TestTurnSetupNote(t *testing.T) {
 				return c
 			},
 			want: []string{
-				"- Model: gpt-5.1, from OpenAI\n",
+				"- Model: gpt-5.1 from OpenAI\n",
 				"- Reasoning effort: high, set on this thread.\n",
 				"- Agent loop: Advanced, set by the active mode.\n",
 			},
 			notWant: []string{"Images:", "Tools:"},
 		},
 		{
-			name: "gives the API name beside a different display name",
+			name: "names the model by its API name, with nothing for what it lacks",
 			chatCtx: func() *chatContext {
-				return setupNoteChat("claude-opus-5-5", "Claude Opus 5.5", models.ModelProviderAnthropic)
+				return setupNoteChat("claude-opus-5-5", models.ModelProviderAnthropic)
 			},
 			want: []string{
-				"- Model: Claude Opus 5.5 (claude-opus-5-5), from Anthropic\n",
-				"- Reasoning effort: not set, so the default for this model.\n",
+				"- Model: claude-opus-5-5 from Anthropic\n",
+				"- Reasoning effort: not set (model default).\n",
 				"- Agent loop: Standard.\n",
 			},
 		},
 		{
 			name: "reports the effort the model runs at, not the one picked",
 			chatCtx: func() *chatContext {
-				c := setupNoteChat("glm-5", "GLM 5", models.ModelProviderZAI)
+				c := setupNoteChat("glm-5", models.ModelProviderZAI)
 				c.modelReasoningSupport = models.ReasoningSupportAlways
 				c.turnSettings = models.TurnSettings{ReasoningEffort: models.ReasoningEffortOff, ReasoningEffortSource: models.SettingSourceAccount}
 				c.reasoningEffort = models.EffectiveReasoningEffort(models.ReasoningSupportAlways, models.ReasoningEffortOff)
@@ -71,7 +70,7 @@ func TestTurnSetupNote(t *testing.T) {
 		{
 			name: "an effort an always-reasoning model takes as picked has no clamp note",
 			chatCtx: func() *chatContext {
-				c := setupNoteChat("glm-5", "GLM 5", models.ModelProviderZAI)
+				c := setupNoteChat("glm-5", models.ModelProviderZAI)
 				c.modelReasoningSupport = models.ReasoningSupportAlways
 				c.turnSettings = models.TurnSettings{ReasoningEffort: models.ReasoningEffortHigh, ReasoningEffortSource: models.SettingSourceThread}
 				c.reasoningEffort = models.EffectiveReasoningEffort(models.ReasoningSupportAlways, models.ReasoningEffortHigh)
@@ -82,7 +81,7 @@ func TestTurnSetupNote(t *testing.T) {
 		{
 			name: "a chosen Standard loop says who chose it",
 			chatCtx: func() *chatContext {
-				c := setupNoteChat("gpt-5.1", "GPT-5.1", models.ModelProviderOpenAI)
+				c := setupNoteChat("gpt-5.1", models.ModelProviderOpenAI)
 				c.turnSettings = models.TurnSettings{AgentLoop: models.AgentLoopStandard, AgentLoopSource: models.SettingSourceThread}
 				return c
 			},
@@ -91,7 +90,7 @@ func TestTurnSetupNote(t *testing.T) {
 		{
 			name: "an on/off model says on",
 			chatCtx: func() *chatContext {
-				c := setupNoteChat("mimo-x", "MiMo X", models.ModelProviderXiaomi)
+				c := setupNoteChat("mimo-x", models.ModelProviderXiaomi)
 				c.modelReasoningSupport = models.ReasoningSupportToggle
 				c.turnSettings = models.TurnSettings{ReasoningEffort: models.ReasoningEffortHigh, ReasoningEffortSource: models.SettingSourceJob}
 				c.reasoningEffort = models.EffectiveReasoningEffort(models.ReasoningSupportToggle, models.ReasoningEffortHigh)
@@ -102,7 +101,7 @@ func TestTurnSetupNote(t *testing.T) {
 		{
 			name: "says what the turn lacks",
 			chatCtx: func() *chatContext {
-				c := setupNoteChat("plain", "Plain", models.ModelProviderOpenAI)
+				c := setupNoteChat("plain", models.ModelProviderOpenAI)
 				c.modelReasoningSupport = models.ReasoningSupportNone
 				c.modelVisionSupport = false
 				c.chat.ToolsEnabled = false
@@ -117,17 +116,17 @@ func TestTurnSetupNote(t *testing.T) {
 		{
 			name: "a connection's address and key stay out",
 			chatCtx: func() *chatContext {
-				c := setupNoteChat("llama", "Llama", "custom")
+				c := setupNoteChat("llama", "custom")
 				c.connection = &ConnectionEndpoint{Preset: "custom", BaseURL: "http://10.0.0.5:8080/v1", Key: "sk-secret"}
 				return c
 			},
-			want:    []string{"- Model: llama, through the user's own provider connection\n"},
+			want:    []string{"- Model: llama through the user's own provider connection\n"},
 			notWant: []string{"10.0.0.5", "sk-secret"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := turnSetupNote(tt.chatCtx())
+			got := turnSetupNote(tt.chatCtx(), "")
 			for _, w := range tt.want {
 				require.Contains(t, got, w)
 			}
@@ -136,7 +135,28 @@ func TestTurnSetupNote(t *testing.T) {
 			}
 		})
 	}
-	require.Empty(t, turnSetupNote(makeChatContext(" ")), "a turn with no model says nothing")
+	require.Empty(t, turnSetupNote(makeChatContext(" "), ""), "a turn with no model says nothing")
+}
+
+func TestTurnSetupNote_ModelChange(t *testing.T) {
+	c := setupNoteChat("gemini-2.5-pro", models.ModelProviderGoogle)
+	require.Contains(t, turnSetupNote(c, "gpt-5.6-luna"),
+		"- Model: gemini-2.5-pro from Google Gemini (new; the last reply was from gpt-5.6-luna)\n")
+	require.Contains(t, turnSetupNote(c, "gemini-2.5-pro"), "- Model: gemini-2.5-pro from Google Gemini\n", "the same model is not news")
+	require.Contains(t, turnSetupNote(c, ""), "- Model: gemini-2.5-pro from Google Gemini\n", "a thread with no earlier reply has nothing to compare")
+}
+
+func TestPriorGenerationModel(t *testing.T) {
+	reply := func(model string) *models.ChatMessage {
+		return &models.ChatMessage{Origin: models.MessageOriginAssistant, GenerationModel: model}
+	}
+	user := &models.ChatMessage{Origin: models.MessageOriginUser, GenerationModel: "ignored"}
+	require.Equal(t, "gpt-5.1", priorGenerationModel([]*models.ChatMessage{reply("gpt-4.1"), reply("gpt-5.1"), user}, nil))
+	require.Equal(t, "gpt-4.1", priorGenerationModel([]*models.ChatMessage{reply("gpt-4.1"), reply("none"), reply("")}, nil),
+		"a reply no model wrote is skipped")
+	require.Equal(t, "claude-opus-5-5", priorGenerationModel(nil, [][2]*models.ChatMessage{{user, reply("claude-opus-5-5")}}),
+		"falls back to the carry-over before the checkpoint")
+	require.Empty(t, priorGenerationModel(nil, nil))
 }
 
 // buildSetupNoteTurn is the turn's context through the real call site.
@@ -154,8 +174,8 @@ const setupNoteOpening = "Your setup for this reply"
 // Switching model or effort must leave everything before the note, the part a provider caches,
 // byte for byte the same.
 func TestBuildModelContext_SetupNoteStaysAfterTheCachedPart(t *testing.T) {
-	first := setupNoteChat("gpt-5.1", "GPT-5.1", models.ModelProviderOpenAI)
-	second := setupNoteChat("gpt-5.2", "GPT-5.2", models.ModelProviderOpenAI)
+	first := setupNoteChat("gpt-5.1", models.ModelProviderOpenAI)
+	second := setupNoteChat("gpt-5.2", models.ModelProviderOpenAI)
 	second.chat = first.chat
 	second.modelReasoningSupport = models.ReasoningSupportOptional
 	second.reasoningEffort = models.ReasoningEffortHigh
@@ -186,7 +206,7 @@ func hasSetupNote(mc *provider.ModelContext) bool {
 }
 
 func TestBuildModelContext_SetupNoteSeam(t *testing.T) {
-	chatCtx := setupNoteChat("gpt-5.1", "GPT-5.1", models.ModelProviderOpenAI)
+	chatCtx := setupNoteChat("gpt-5.1", models.ModelProviderOpenAI)
 	require.True(t, hasSetupNote(buildSetupNoteTurn(t, chatCtx)))
 
 	setPromptSeam(t, &baseSystemPromptNormsForChat, answer("Tenant norms."))

@@ -9,4 +9,4 @@ call 2
 job: cancelled
 user message: "What files do I have?"
 meter: check chat_message
-meter: record chat_message on the model: 2 calls (5 in, 7 out; 1548 in, 0 out), not tied to a reply
+meter: record chat_message on the model: 2 calls (5 in, 7 out; 1541 in, 0 out), not tied to a reply

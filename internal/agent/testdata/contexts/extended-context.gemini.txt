@@ -45,8 +45,8 @@ messages:
       {{loadable tools note}}
 
       Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-      - Model: Gemini (gemini-2.5-pro), from Google Gemini
-      - Reasoning effort: not set, so the default for this model.
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
       - Agent loop: Standard.
       This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
@@ -88,8 +88,8 @@ messages: the first 1 the same as request 1, then
       {{loadable tools note}}
 
       Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-      - Model: Gemini (gemini-2.5-pro), from Google Gemini
-      - Reasoning effort: not set, so the default for this model.
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
       - Agent loop: Standard.
       This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user

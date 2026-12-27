@@ -1,4 +1,4 @@
-One turn on a different model than the conversation's.
+One turn on a different model than the conversation's, whose setup note names the model of the reply before.
 OpenAI Responses (gpt-5.1)
 
 ======== request 1: turn 1 ========
@@ -8,7 +8,7 @@ safety_identifier: {{id of the user}}
 include:
   - web_search_call.results
   - web_search_call.action.sources
-model: gpt-5.1-mini
+model: gpt-5.1
 stream: true
 tools: the usual ones
 instructions: |
@@ -36,10 +36,42 @@ input:
       {{loadable tools note}}
 
       Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-      - Model: Mini (gpt-5.1-mini), from OpenAI
-      - Reasoning effort: not set, so the default for this model.
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
       - Agent loop: Standard.
       This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
-  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Quickly.
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Hello.
+    role: user
+
+======== request 2: turn 2 ========
+max_output_tokens: 8192
+parallel_tool_calls: true
+safety_identifier: {{id of the user}}
+include:
+  - web_search_call.results
+  - web_search_call.action.sources
+model: gpt-5.1-mini
+stream: true
+tools: the same as request 1
+instructions: the same as request 1
+input: the first 2 the same as request 1, then
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Hello.
+    role: user
+  - content: Noted.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gpt-5.1-mini from OpenAI (new; the last reply was from gpt-5.1)
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: developer
+  - content: [sys:Mon 2026-03-02 09:04:00 +00:00] Quickly.
     role: user

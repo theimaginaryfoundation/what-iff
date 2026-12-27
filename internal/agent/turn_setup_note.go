@@ -17,21 +17,22 @@ import (
 // sets it must not run in parallel.
 var turnSetupNoteForChat func(ctx context.Context, a *Agent, chat *models.Chat) bool
 
-// turnSetupNoteFor is the setup note for a turn, or "" when its chat does not carry one.
+// turnSetupNoteFor builds a turn's setup note from the model of the thread's last reply, which only
+// the context builder knows once it has read the history; nil when the chat does not carry one.
 // baseNormsOverride is the chat's replacement for What Iff's norms (baseSystemPromptNormsForChat),
 // which the caller has already resolved for the base prompt; "" means none.
-func (a *Agent) turnSetupNoteFor(ctx context.Context, chatCtx *chatContext, baseNormsOverride string) string {
+func (a *Agent) turnSetupNoteFor(ctx context.Context, chatCtx *chatContext, baseNormsOverride string) func(previousModel string) string {
 	if chatCtx == nil || chatCtx.chat == nil {
-		return ""
+		return nil
 	}
 	if turnSetupNoteForChat != nil {
 		if !turnSetupNoteForChat(ctx, a, chatCtx.chat) {
-			return ""
+			return nil
 		}
 	} else if baseNormsOverride != "" {
-		return ""
+		return nil
 	}
-	return turnSetupNote(chatCtx)
+	return func(previousModel string) string { return turnSetupNote(chatCtx, previousModel) }
 }
 
 // turnSetupNote tells the model what it is running on this turn: its model and provider, reasoning
@@ -39,13 +40,15 @@ func (a *Agent) turnSetupNoteFor(ctx context.Context, chatCtx *chatContext, base
 // thread, so the note goes at the end of the context, after everything a provider caches; it must
 // never move into the cacheable prefix. It is built from what the turn sends, not from stored
 // settings, so it stays true for a job on its own model or a setting the model cannot take.
-func turnSetupNote(chatCtx *chatContext) string {
+// previousModel is the model of the thread's last reply ("" when unknown); the note says so when
+// this turn's model differs.
+func turnSetupNote(chatCtx *chatContext, previousModel string) string {
 	if strings.TrimSpace(chatCtx.model) == "" {
 		return ""
 	}
 	lines := []string{
 		"Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):",
-		"- Model: " + turnSetupModel(chatCtx),
+		"- Model: " + turnSetupModel(chatCtx) + turnSetupModelChange(chatCtx.model, previousModel),
 		"- Reasoning effort: " + turnSetupReasoning(chatCtx),
 		"- Agent loop: " + turnSetupLoop(chatCtx.turnSettings),
 	}
@@ -59,20 +62,26 @@ func turnSetupNote(chatCtx *chatContext) string {
 	return strings.Join(lines, "\n")
 }
 
-// turnSetupModel names the model as the app shows it, with its API name and who serves it.
+// turnSetupModel names the model by its API name, the one mode and job tools take, and who serves it.
 func turnSetupModel(chatCtx *chatContext) string {
-	name, display := strings.TrimSpace(chatCtx.model), strings.TrimSpace(chatCtx.modelDisplayName)
-	label := name
-	if display != "" && !strings.EqualFold(display, name) {
-		label = fmt.Sprintf("%s (%s)", display, name)
-	}
+	name := strings.TrimSpace(chatCtx.model)
 	if chatCtx.connection != nil {
-		return label + ", through the user's own provider connection"
+		return name + " through the user's own provider connection"
 	}
 	if p := models.ModelProvider(chatCtx.modelProvider); p.Known() {
-		return label + ", from " + p.DisplayName()
+		return name + " from " + p.DisplayName()
 	}
-	return label
+	return name
+}
+
+// turnSetupModelChange notes a model other than the one of the thread's last reply, so the agent
+// does not take that reply's voice or mistakes for its own.
+func turnSetupModelChange(model, previousModel string) string {
+	model, previousModel = strings.TrimSpace(model), strings.TrimSpace(previousModel)
+	if previousModel == "" || strings.EqualFold(model, previousModel) {
+		return ""
+	}
+	return " (new; the last reply was from " + previousModel + ")"
 }
 
 func turnSetupReasoning(chatCtx *chatContext) string {
@@ -84,7 +93,7 @@ func turnSetupReasoning(chatCtx *chatContext) string {
 	// reported as what it runs at.
 	effort := string(chatCtx.reasoningEffort)
 	if effort == "" {
-		return "not set, so the default for this model."
+		return "not set (model default)."
 	}
 	if support == models.ReasoningSupportToggle && chatCtx.reasoningEffort != models.ReasoningEffortOff {
 		effort = "on"

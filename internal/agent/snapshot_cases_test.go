@@ -621,9 +621,10 @@ var contextCases = []snapCase{
 	},
 	{
 		name:  "other-model",
-		about: "One turn on a different model than the conversation's.",
+		about: "One turn on a different model than the conversation's, whose setup note names the model of the reply before.",
 		run: func(w *snapWorld) {
 			w.chatter()
+			w.send(models.ChatMessage{Message: "Hello."})
 			mini := w.id("other model")
 			w.db.Model.Create().SetID(mini).SetName("gpt-5.1-mini").SetDisplayName("Mini").SetDescription("").
 				SetProvider("openai").SetToolSupport(true).SetVisionSupport(true).SaveX(w.ctx)

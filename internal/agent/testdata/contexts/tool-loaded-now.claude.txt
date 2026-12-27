@@ -33,8 +33,8 @@ messages:
           {{loadable tools note}}
 
           Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-          - Model: Claude (claude-sonnet-4-5), from Anthropic
-          - Reasoning effort: not set, so the default for this model.
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
           - Agent loop: Standard.
           This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
@@ -78,8 +78,8 @@ messages:
           {{loadable tools note}}
 
           Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-          - Model: Claude (claude-sonnet-4-5), from Anthropic
-          - Reasoning effort: not set, so the default for this model.
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
           - Agent loop: Standard.
           This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
@@ -164,8 +164,8 @@ messages:
           - update_skill {{update_skill}}
 
           Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-          - Model: Claude (claude-sonnet-4-5), from Anthropic
-          - Reasoning effort: not set, so the default for this model.
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
           - Agent loop: Standard.
           This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text

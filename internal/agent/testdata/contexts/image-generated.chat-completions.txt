@@ -49,7 +49,7 @@ messages:
       {{loadable tools note}}
 
       Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-      - Model: Chat Completions (mistral-large-latest), from Mistral
+      - Model: mistral-large-latest from Mistral
       - Reasoning effort: this model has no reasoning setting.
       - Agent loop: Standard.
       This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.

@@ -39,8 +39,8 @@ input:
       {{loadable tools note}}
 
       Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-      - Model: OpenAI Responses (gpt-5.1), from OpenAI
-      - Reasoning effort: not set, so the default for this model.
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
       - Agent loop: Standard.
       This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
@@ -78,8 +78,8 @@ input:
       {{loadable tools note}}
 
       Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
-      - Model: OpenAI Responses (gpt-5.1), from OpenAI
-      - Reasoning effort: not set, so the default for this model.
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
       - Agent loop: Standard.
       This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
