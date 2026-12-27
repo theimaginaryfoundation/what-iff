@@ -337,8 +337,17 @@ func (p *Page) watch(ctx context.Context, tell func(json.RawMessage)) error {
 			tell(json.RawMessage(got.Payload))
 		}
 	})
+	bind := func(session string) error {
+		return p.callIn(ctx, session, "Runtime.addBinding", map[string]any{"name": paneBinding}, nil)
+	}
+	// Going to another site starts a new process, and the script comes along but the binding doesn't.
+	p.conn.OnEvent(func(e cdp.Event) {
+		if e.Method == "Page.frameNavigated" {
+			go func() { _ = bind(e.SessionID) }() // Not here: this is the connection's read loop.
+		}
+	})
 	start := func(session string) error {
-		if err := p.callIn(ctx, session, "Runtime.addBinding", map[string]any{"name": paneBinding}, nil); err != nil {
+		if err := bind(session); err != nil {
 			return err
 		}
 		if err := p.callIn(ctx, session, "Page.enable", nil, nil); err != nil {
