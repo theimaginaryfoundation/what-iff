@@ -20,10 +20,16 @@ type ChatGroup struct {
 	ID           uuid.UUID    `json:"id"`
 	Name         string       `json:"name"`
 	ContextScope ContextScope `json:"context_scope"`
-	// ThreadCount is how many chats are in the group, archived ones included.
-	ThreadCount int       `json:"thread_count"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ChatGroupCounts
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ChatGroupCounts is how many chats a group holds. Archived ones are counted apart, as the thread
+// list keeps them apart.
+type ChatGroupCounts struct {
+	ThreadCount   int `json:"thread_count"`
+	ArchivedCount int `json:"archived_count"`
 }
 
 // IsSharedSandbox reports whether the group is a shared sandbox rather than a folder.

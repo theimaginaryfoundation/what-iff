@@ -20549,8 +20549,10 @@ export interface components {
              * @enum {string}
              */
             context_scope: "account" | "sandbox";
-            /** @description Threads in it, archived ones included. */
+            /** @description Threads in it that are not archived. */
             thread_count: number;
+            /** @description Archived threads in it. */
+            archived_count: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

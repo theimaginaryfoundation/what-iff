@@ -56,7 +56,8 @@ func serve(s *store, method, path, body string) *httptest.ResponseRecorder {
 }
 
 func TestRequestsReachTheStore(t *testing.T) {
-	s := &store{group: &models.ChatGroup{ID: uuid.New(), Name: "Garden", ContextScope: models.ContextScopeSandbox, ThreadCount: 3}}
+	s := &store{group: &models.ChatGroup{ID: uuid.New(), Name: "Garden", ContextScope: models.ContextScopeSandbox,
+		ChatGroupCounts: models.ChatGroupCounts{ThreadCount: 3, ArchivedCount: 1}}}
 	path := "/chat-groups/" + s.group.ID.String()
 
 	w := serve(s, http.MethodGet, "/chat-groups", "")
@@ -67,6 +68,7 @@ func TestRequestsReachTheStore(t *testing.T) {
 	require.Equal(t, "Garden", list.Results[0]["name"])
 	require.Equal(t, "sandbox", list.Results[0]["context_scope"])
 	require.EqualValues(t, 3, list.Results[0]["thread_count"])
+	require.EqualValues(t, 1, list.Results[0]["archived_count"])
 
 	w = serve(s, http.MethodPost, "/chat-groups", `{"name":"Garden","context_scope":"sandbox"}`)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body)

@@ -14771,14 +14771,17 @@ components:
             Fixed when it is created.
         thread_count:
           type: integer
-          description: Threads in it, archived ones included.
+          description: Threads in it that are not archived.
+        archived_count:
+          type: integer
+          description: Archived threads in it.
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, name, context_scope, thread_count, created_at, updated_at]
+      required: [id, name, context_scope, thread_count, archived_count, created_at, updated_at]
 
     ForkChatRequest:
       type: object

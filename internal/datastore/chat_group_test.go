@@ -100,21 +100,25 @@ func TestChatGroup_Lifecycle(t *testing.T) {
 	w.mustChat(w.ada, w.folder, "")
 	w.mustChat(w.ada, w.folder, "")
 	w.mustChat(w.ada, nil, "")
+	archived, filed := true, *w.mustChat(w.ada, w.folder, "")
+	filed.Archived = &archived
+	_, err := w.ds.UpdateChat(w.ctx, w.user, filed)
+	require.NoError(t, err)
 
 	groups, err := w.ds.ListChatGroups(w.ctx, w.user)
 	require.NoError(t, err)
 	require.Len(t, groups, 2, "only the account's own")
 	require.Equal(t, "Garden", groups[0].Name)
-	require.Equal(t, 2, groups[0].ThreadCount)
+	require.Equal(t, models.ChatGroupCounts{ThreadCount: 2, ArchivedCount: 1}, groups[0].ChatGroupCounts)
 	require.False(t, groups[0].IsSharedSandbox())
 	require.Equal(t, "Play test", groups[1].Name)
-	require.Zero(t, groups[1].ThreadCount)
+	require.Zero(t, groups[1].ChatGroupCounts)
 	require.True(t, groups[1].IsSharedSandbox())
 
 	renamed, err := w.ds.RenameChatGroup(w.ctx, w.user, w.folder.ID, "  Allotment ")
 	require.NoError(t, err)
 	require.Equal(t, "Allotment", renamed.Name)
-	require.Equal(t, 2, renamed.ThreadCount)
+	require.Equal(t, groups[0].ChatGroupCounts, renamed.ChatGroupCounts)
 
 	for _, name := range []string{"", "  ", strings.Repeat("é", models.MaxChatGroupNameRunes+1)} {
 		_, err = w.ds.CreateChatGroup(w.ctx, w.user, models.ChatGroup{Name: name})
@@ -193,6 +197,8 @@ func TestChatGroup_ListFilter(t *testing.T) {
 }
 
 func TestSharedSandbox_ThreadIsSandboxedByBeingMadeThere(t *testing.T) {
+	// The tools register themselves in the running server.
+	models.RegisterSandboxDefaultDisabledTool("sandbox_test_tool")
 	w := newGroupWorld(t)
 	c := w.mustChat(w.ada, w.sandbox, "")
 	alone := w.mustChat(w.ada, nil, models.ContextScopeSandbox)

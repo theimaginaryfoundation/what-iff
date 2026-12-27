@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entchatgroup "github.com/theimaginaryfoundation/what-iff/ent/chatgroup"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -21,14 +22,14 @@ import (
 // Folders and shared sandboxes (ChatGroup, ADR 0x069). A chat's own group is set through CreateChat
 // and UpdateChat; this file holds the groups themselves and the rules those two apply.
 
-func toChatGroupModel(g *ent.ChatGroup, threads int) *models.ChatGroup {
+func toChatGroupModel(g *ent.ChatGroup, counts models.ChatGroupCounts) *models.ChatGroup {
 	return &models.ChatGroup{
-		ID:           g.ID,
-		Name:         g.Name,
-		ContextScope: models.ContextScope(g.ContextScope).OrDefault(),
-		ThreadCount:  threads,
-		CreatedAt:    g.CreatedAt,
-		UpdatedAt:    g.UpdatedAt,
+		ID:              g.ID,
+		Name:            g.Name,
+		ContextScope:    models.ContextScope(g.ContextScope).OrDefault(),
+		ChatGroupCounts: counts,
+		CreatedAt:       g.CreatedAt,
+		UpdatedAt:       g.UpdatedAt,
 	}
 }
 
@@ -55,7 +56,7 @@ func (d *Datastore) ListChatGroups(ctx context.Context, userID uuid.UUID) ([]*mo
 		d.logger.Error(i18n.T1("list.failed", "Entity", "chat groups"), zap.Error(err))
 		return nil, err
 	}
-	counts, err := d.chatGroupCounts(ctx, userID)
+	counts, err := d.chatGroupCounts(ctx, userID, entchat.GroupIDNotNil())
 	if err != nil {
 		return nil, err
 	}
@@ -66,24 +67,32 @@ func (d *Datastore) ListChatGroups(ctx context.Context, userID uuid.UUID) ([]*mo
 	return out, nil
 }
 
-// chatGroupCounts is how many of userID's chats each of their groups holds, archived ones included.
-func (d *Datastore) chatGroupCounts(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]int, error) {
+// chatGroupCounts is how many of userID's chats each of their groups holds, of the chats in the groups
+// that which picks.
+func (d *Datastore) chatGroupCounts(ctx context.Context, userID uuid.UUID, which predicate.Chat) (map[uuid.UUID]models.ChatGroupCounts, error) {
 	var rows []struct {
-		GroupID uuid.UUID `json:"group_id"`
-		Count   int       `json:"count"`
+		GroupID  uuid.UUID `json:"group_id"`
+		Archived bool      `json:"archived"`
+		Count    int       `json:"count"`
 	}
 	err := d.dbClient.Chat.Query().
-		Where(entchat.HasOwnerWith(user.ID(userID)), entchat.GroupIDNotNil()).
-		GroupBy(entchat.FieldGroupID).
+		Where(entchat.HasOwnerWith(user.ID(userID)), which).
+		GroupBy(entchat.FieldGroupID, entchat.FieldArchived).
 		Aggregate(ent.Count()).
 		Scan(ctx, &rows)
 	if err != nil {
 		d.logger.Error(i18n.T1("count.failed", "Entity", "chats"), zap.Error(err))
 		return nil, err
 	}
-	counts := make(map[uuid.UUID]int, len(rows))
+	counts := make(map[uuid.UUID]models.ChatGroupCounts, len(rows))
 	for _, r := range rows {
-		counts[r.GroupID] = r.Count
+		c := counts[r.GroupID]
+		if r.Archived {
+			c.ArchivedCount = r.Count
+		} else {
+			c.ThreadCount = r.Count
+		}
+		counts[r.GroupID] = c
 	}
 	return counts, nil
 }
@@ -118,7 +127,7 @@ func (d *Datastore) CreateChatGroup(ctx context.Context, userID uuid.UUID, group
 		d.logger.Error(i18n.T1("create.failed", "Entity", "chat group"), zap.Error(err))
 		return nil, err
 	}
-	return toChatGroupModel(created, 0), nil
+	return toChatGroupModel(created, models.ChatGroupCounts{}), nil
 }
 
 // RenameChatGroup changes the name of userID's folder or shared sandbox id.
@@ -138,14 +147,11 @@ func (d *Datastore) RenameChatGroup(ctx context.Context, userID, id uuid.UUID, n
 		d.logger.Error(i18n.T1("update.failed", "Entity", "chat group"), zap.Error(err))
 		return nil, err
 	}
-	threads, err := d.dbClient.Chat.Query().
-		Where(entchat.GroupID(id), entchat.HasOwnerWith(user.ID(userID))).
-		Count(ctx)
+	counts, err := d.chatGroupCounts(ctx, userID, entchat.GroupID(id))
 	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "chats"), zap.Error(err))
 		return nil, err
 	}
-	return toChatGroupModel(updated, threads), nil
+	return toChatGroupModel(updated, counts[id]), nil
 }
 
 // DeleteChatGroup deletes userID's folder or shared sandbox id and keeps its chats. Those of a shared

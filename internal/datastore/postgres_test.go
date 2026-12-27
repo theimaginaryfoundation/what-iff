@@ -297,6 +297,12 @@ func TestPostgres_ParallelNotesInASharedSandboxAllStay(t *testing.T) {
 		require.Contains(t, shared, fmt.Sprintf("first %d.", i))
 	}
 
+	ds.dbClient.Chat.UpdateOneID(chats[0]).SetArchived(true).ExecX(ctx)
+	groups, err := ds.ListChatGroups(ctx, userID)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	require.Equal(t, models.ChatGroupCounts{ThreadCount: n - 1, ArchivedCount: 1}, groups[0].ChatGroupCounts)
+
 	// Deleting the sandbox gives each thread the notes to keep. One written meanwhile goes to the
 	// shared notes before they are copied, or to the thread's own after: never to neither.
 	var deleteErr error
