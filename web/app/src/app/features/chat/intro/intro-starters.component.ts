@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
 import { ButtonComponent } from '../../../shared/ui/button/button.component';
-import { TourLinkComponent } from '../../learning/tour-link.component';
 import { StarterPrompt } from './intro-starters';
 
 /**
@@ -11,7 +10,7 @@ import { StarterPrompt } from './intro-starters';
 @Component({
   selector: 'app-intro-starters',
   standalone: true,
-  imports: [ButtonComponent, TourLinkComponent],
+  imports: [ButtonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="intro" aria-labelledby="intro-starters-heading">
@@ -27,7 +26,6 @@ import { StarterPrompt } from './intro-starters';
       @if (disabled() && disabledHint()) {
         <p class="intro__hint" role="note">{{ disabledHint() }}</p>
       }
-      <app-tour-link />
     </section>
   `,
   styles: [

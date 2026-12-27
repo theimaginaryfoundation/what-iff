@@ -17,7 +17,7 @@ This guide walks you from a fresh account to a working conversation in one sitti
 
 ## Look around first
 
-Want to see what WhatIff can do before you set anything up? Choose **See what it does first** in the key setup, a link to the **two-minute tour** wherever you see one, or open the **Learning center** with the graduation cap beside the help button.
+Want to see what WhatIff can do before you set anything up? Choose **See what it does first** in the key setup or **Show me around** on the card a new account sees when it adds a first personality and in its first chats, or open the **Learning center** with the graduation cap beside the help button.
 
 A lesson is a tour of two or three minutes through a sample space: the real app, filled with the made-up data of someone called Robin. Click anything you like. Nothing there is saved, and nothing touches your own account. **Hide the tour and look around** gives you the whole screen, and **Leave the tour** takes you to the learning center.
 

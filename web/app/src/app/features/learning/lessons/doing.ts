@@ -31,7 +31,7 @@ export const CONNECTORS: Lesson = {
       route: `/chat/${THREADS.trip}`,
       ...inPanel('Tools', 'threadConnectors', ['threadConnectorsClosed']),
       title: 'Switched on per thread',
-      body: 'A connector works in the threads you attach it to (the panel calls them MCP servers). If a task needs one that is off, your personality can ask you to turn it on.',
+      body: 'A connector works in the threads you attach it to. If a task needs one that is off, your personality can ask you to turn it on.',
     },
     {
       id: 'discord',
@@ -47,7 +47,7 @@ export const CONNECTORS: Lesson = {
       anchor: 'slackChannel',
       open: ['slackTab'],
       title: 'Slack works the same way',
-      body: 'A channel there, a walled-off thread here. Slack has to be switched on for your WhatIff first, so you may not see this tab.',
+      body: 'A channel there, a walled-off thread here. No Slack tab in your own WhatIff? Then it is not switched on for your server yet.',
     },
   ],
 };
@@ -81,6 +81,13 @@ export const JOBS_LESSON: Lesson = {
       anchor: 'jobSchedule',
       title: 'When, in your own words',
       body: '"Every Sunday at 6pm" is all it takes. You can also skip this page and ask in a thread: "Remind me on Friday to call the vet."',
+    },
+    {
+      id: 'overrides',
+      route: `/agent-jobs/${JOBS.letter}`,
+      anchor: 'jobOverrides',
+      title: 'Who does it, and with what',
+      body: 'A job can use its own personality, model and reasoning, and the thread keeps its own. Have Marlow drop in on a thread you share with Juno, or give a simple daily check a small model.',
     },
     {
       id: 'result',
@@ -163,7 +170,7 @@ export const MAKING: Lesson = {
       anchor: 'toolCalls',
       open: ['toolCallsToggle'],
       title: 'It looks things up',
-      body: 'Ask about something recent and it searches the web and reads the pages, if your model can search. Open the row for the sources.',
+      body: 'Ask about something recent and it searches the web and reads the pages. Small models can do this too, so there is no need for a big one. Open the row for the sources.',
     },
     {
       id: 'picture',
@@ -203,14 +210,14 @@ export const THINKING: Lesson = {
       route: `/chat/${THREADS.trip}`,
       ...inThreadSettings('reasoning'),
       title: 'Reasoning: think before answering',
-      body: 'Higher is slower and costs more, and it helps with puzzles, plans and tricky questions. For a chat about your day, leave it alone.',
+      body: 'A higher setting helps with puzzles, plans and tricky questions. It is slower and costs more, and everyday chat is usually fine without it.',
     },
     {
       id: 'agent-loop',
       route: `/chat/${THREADS.trip}`,
       ...inThreadSettings('agentLoop'),
       title: 'Advanced: work in steps',
-      body: 'Standard answers in one go. Advanced makes a plan and works through it, which suits a real task with several parts. It costs the most of the three.',
+      body: 'Standard answers in one go. Advanced makes a plan and works through it, which suits a real task with several parts. A quick question costs about the same either way. A long task costs more, because more work gets done.',
     },
     {
       id: 'notes',
@@ -225,7 +232,7 @@ export const THINKING: Lesson = {
       route: `/chat/${THREADS.trip}`,
       ...inThreadSettings('contextDepth'),
       title: 'Extended: remember more at once',
-      body: 'It looks up earlier conversations with the same personality before each reply, and holds on to more of this one. Good for a big project that spans many threads.',
+      body: 'It looks up earlier conversations with the same personality before each reply, and holds on to more of this one. That gives the model a lot more to read, so every reply costs more. Save it for a big project that spans many threads.',
     },
     {
       id: 'modes',

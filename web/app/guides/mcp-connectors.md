@@ -156,10 +156,10 @@ For OAuth connectors, first save and select **Authenticate**. WhatIff automatica
 A connector sits quietly until you invite it into a conversation. That's on purpose: you decide which threads can use which services. To attach one:
 
 1. Open the thread and select the **Tools** wrench icon in the rail beside the conversation. (On a phone, open the thread's context panel and choose **Tools**.)
-2. Expand **MCP servers**. **Connected** shows what this thread can use; **Available** shows your other connectors.
+2. Expand **Connectors**. **Connected** shows what this thread can use; **Available** shows your other connectors.
 3. Select **Attach** to bring one in, or **Detach** to send it away. This only changes this thread.
 
-![A thread's Tools panel: built-in tools with checkboxes, and an expanded MCP servers section with Tracker under Connected (with a Detach button) and Grafana and Team wiki under Available (each with an Attach button)](images/mcp-connectors/thread-tools-panel@2x.png)
+![A thread's Tools panel: the built-in tools in groups, each with a checkbox, and an expanded Connectors section with Tracker under Connected (with a Detach button) and Grafana and Team wiki under Available (each with an Attach button)](images/mcp-connectors/thread-tools-panel@2x.png)
 *The thread's Tools panel. Here, Tracker is attached, and Grafana and Team wiki are a click away.*
 
 New connectors aren't attached anywhere until you say so. When a task needs one that isn't on in the thread, your personality can ask to turn it on, and you approve or deny it. Tick **Let agents turn this on without asking** on the connector to skip the question, including in scheduled jobs. If there's a service you want in most conversations, tick **Enabled by default in new threads** on the connector, and every thread you start from then on will have it attached. Threads you already have stay as they are; attach it to those by hand.

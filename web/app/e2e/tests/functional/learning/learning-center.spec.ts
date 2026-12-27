@@ -57,6 +57,33 @@ test('the Back button leaves a tour, whichever stop it is at', async ({ page, us
   await expect(page.getByTestId('learn-progress')).toContainText('0 of');
 });
 
+test('a newcomer is offered the tour in a first chat, until they turn it down', async ({ page, seed, userWithPersonality }) => {
+  const thread = await seed.thread();
+  await page.goto(`/chat/${thread.id}`);
+  const invite = page.getByTestId('tour-invite');
+  await invite.getByRole('button', { name: 'Show me around' }).click();
+  const card = page.getByTestId('tour-card');
+  await expect(card).toHaveAttribute('data-phase', 'showing');
+  await card.getByRole('button', { name: 'Leave the tour' }).click();
+  await expect(page).toHaveURL(/\/learn$/);
+
+  await page.goto(`/chat/${thread.id}`);
+  await invite.getByRole('button', { name: 'Not now' }).click();
+  await expect(invite).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText(thread.name).first()).toBeVisible();
+  await expect(invite).toHaveCount(0);
+});
+
+test('chat opens on the thread list when the last thread was deleted elsewhere', async ({ page, userWithPersonality }) => {
+  await page.goto('/learn');
+  await page.evaluate(() => localStorage.setItem('lastChatId', '00000000-0000-4000-8000-000000000000'));
+  await page.goto('/chat');
+  await expect(page.locator('app-thread-list-panel aside.panel')).toBeVisible();
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(page.getByText(/404|Failed to load/)).toHaveCount(0);
+});
+
 // Deployed builds supply the keys and never ask for one.
 test('needs no provider key: nothing covers it after a tour', { tag: '@mock-only' }, async ({ page }) => {
   const { user, accessToken } = await authenticateAsNewUser({ providerKey: false });

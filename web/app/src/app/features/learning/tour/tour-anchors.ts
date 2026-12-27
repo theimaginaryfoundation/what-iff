@@ -52,8 +52,8 @@ export const TOUR_ANCHORS = {
   memoryToolsClosed: { css: '[data-testid="tool-group-memory"] .tool-group__toggle[aria-expanded="false"]' },
   activityTools: { css: '[data-testid="tool-group-activities"]:has([aria-expanded="true"])' },
   activityToolsClosed: { css: '[data-testid="tool-group-activities"] .tool-group__toggle[aria-expanded="false"]' },
-  threadConnectors: { css: 'app-context-tools-tab details.mcp-section[open]', text: 'MCP servers' },
-  threadConnectorsClosed: { css: 'app-context-tools-tab details.mcp-section:not([open]) > summary', text: 'MCP servers' },
+  threadConnectors: { css: 'app-context-tools-tab details.mcp-section[open]', text: 'Connectors' },
+  threadConnectorsClosed: { css: 'app-context-tools-tab details.mcp-section:not([open]) > summary', text: 'Connectors' },
   contextGauge: { css: 'app-context-breakdown-tab .gauge' },
   contextHistory: { css: '[data-testid="context-history"]' },
   contextLegend: { css: 'app-context-breakdown-tab .legend' },
@@ -93,6 +93,7 @@ export const TOUR_ANCHORS = {
   // Jobs, skills and modes
   jobCard: { css: 'app-job-card article' },
   jobPrompt: { css: 'app-job-form textarea' },
+  jobOverrides: { css: 'app-job-form [data-testid="job-overrides"]' },
   jobSchedule: { css: '#schedule-input' },
   skillCard: { css: 'article.skills-page__card', text: 'Packing list' },
   skillActivation: { css: 'app-ritual-form [data-section="activation"]' },

@@ -104,7 +104,8 @@ export class TourGuideComponent {
 
   tryItForReal(): void {
     const tryIt = this.tour.lesson()?.tryIt;
-    if (tryIt) leaveSampleSpace(this.router.serializeUrl(this.router.createUrlTree([tryIt.route], { queryParams: tryIt.queryParams })));
+    if (!tryIt) return;
+    leaveSampleSpace(this.router.serializeUrl(this.router.createUrlTree([tryIt.route], { queryParams: tryIt.queryParams })), tryIt);
   }
 
   startNext(): void {

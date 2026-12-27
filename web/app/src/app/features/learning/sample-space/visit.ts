@@ -13,6 +13,8 @@ const FINISHED_KEY = 'whatiff-learning-finished';
 const SAMPLE_TOKEN = 'sample-space';
 /** How the app looks is the one thing a visit takes along. */
 const CARRIED_KEYS = ['userThemePreference', 'userTextSize'];
+/** The app's own note of the thread to go back to (ChatService). */
+const LAST_THREAD_KEY = 'lastChatId';
 /** Marks the history entry of the page a visit started from. */
 const REAL_PAGE = 'whatiffRealPage';
 
@@ -64,9 +66,13 @@ export function enterSampleSpace(start: SampleVisit, url: string): void {
   window.location.assign(url);
 }
 
-/** Loads the person's own app at `url`, in place of the sample page: Back must not lead to a thread nobody has. */
-export function leaveSampleSpace(url: string): void {
+/**
+ * Loads the person's own app at `url`, in place of the sample page: Back must not lead to a thread
+ * nobody has. `threadList` makes /chat open on the list of threads, not on the last one.
+ */
+export function leaveSampleSpace(url: string, options: { threadList?: boolean } = {}): void {
   session.removeItem(VISIT_KEY);
+  if (options.threadList) local.removeItem(LAST_THREAD_KEY);
   window.location.replace(url);
 }
 

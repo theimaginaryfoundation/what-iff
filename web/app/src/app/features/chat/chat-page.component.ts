@@ -115,6 +115,7 @@ import { ProviderKeysService } from '../../core/services/provider-keys.service';
 import { hasDefaultModel } from '../../core/utils/default-model';
 import { IntroChatService } from './intro/intro-chat.service';
 import { IntroStartersComponent } from './intro/intro-starters.component';
+import { TourInviteComponent } from '../learning/tour-invite.component';
 import { StarterPrompt, introWelcomeLine } from './intro/intro-starters';
 
 const PORTRAIT_SOURCE_WIDTH = 200;
@@ -146,6 +147,7 @@ const EXPORT_FEEDBACK_MS = 6000;
     ContextPanelToggleComponent,
     ThreadSandboxedChipComponent,
     IntroStartersComponent,
+    TourInviteComponent,
     HelpHintComponent,
     TooltipDirective,
     BrainIconComponent,
@@ -520,6 +522,16 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly introChat = inject(IntroChatService);
   /** The thread id in the current route, or null on bare /chat. */
   readonly routeThreadId = signal<string | null>(null);
+  /** The thread /chat went back to because this browser had it open last. */
+  private resumedThreadId: string | null = null;
+  /** That thread may have been deleted since, on another device: start from the thread list then, not from an error. */
+  private readonly leaveGoneThread = effect(() => {
+    const gone = this.session.goneThreadId();
+    if (!gone || gone !== this.resumedThreadId || gone !== this.routeThreadId()) return;
+    this.resumedThreadId = null;
+    this.chatService.clearLastChatId();
+    void this.router.navigate(['/chat'], { replaceUrl: true });
+  });
   /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
   private pageDestroyed = false;
   private readonly providerKeys = inject(ProviderKeysService);
@@ -531,6 +543,10 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       !this.session.loading() &&
       this.groups().length === 0 &&
       this.introChat.isIntroThread(this.session.thread(), this.accountPreferences()?.starter_personality_id),
+  );
+  /** Until the person has said something here. A personality's own welcome message does not count. */
+  readonly showTourInvite = computed(
+    () => !!this.session.thread() && !this.session.loading() && !this.session.messages().some(message => message.origin === 'User'),
   );
   /** Fetches the chosen starter's chips the first time the intro starters show. */
   private readonly loadIntroStarters = effect(() => {
@@ -750,6 +766,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
         const lastChatId = this.chatService.getLastChatId();
         if (lastChatId) {
+          this.resumedThreadId = lastChatId;
           void this.router.navigate(['/chat', lastChatId], { replaceUrl: true });
           return;
         }

@@ -85,11 +85,14 @@ Any amount has to be fine to give away to every new account once.
 
 | Where | When |
 | --- | --- |
-| A link in the key setup prompt, the first-personality page and the first chat with a starter personality | Before someone has done anything |
+| A card with "Show me around" on the first-personality page | Until there is a personality |
+| The same card in a chat nobody has written in yet, whether its personality was picked, generated or made by hand | In an account's first 30 days, until a lesson is finished or "Not now" |
+| A link in the key setup prompt | Until a key is set up |
 | A graduation cap beside Help in the sidebar | Always |
 | "Open learning center" in the command palette | Always |
 
-Nothing starts by itself, and there is no badge or dot that asks for attention.
+Nothing starts by itself. The card was first a small link, and people who made their own personality never saw it, so it now stands out and follows them into their first chat.
+"Not now" is remembered in the browser, so it may come back once on another device.
 
 ## Gamification: how much
 
@@ -116,7 +119,7 @@ Every lesson is open from the start, because someone who came for Discord should
 
 ## Open questions
 
-1. **Should the first look start by itself for a brand-new account?** Proposed: no. Offer it in three places first and see how many take it.
+1. **Should the first look start by itself for a brand-new account?** Proposed: no. Offer it where newcomers land first and see how many take it.
 2. **Should a lesson count only after trying it for real?** "Your first job ran" is better proof than "Finish" was clicked, and a better thing to pay for. Proposed as a next step, on top of what is here, once we know which lessons people open.
 3. **Is 13 lessons right?** The order follows what newcomers ask about most. Fewer is always possible.
 4. **"Start with a small model."** Two lessons say that small models are often enough because the app brings the notes and memories along. That is a recommendation we have not made in the app before, so it needs a yes from the team.

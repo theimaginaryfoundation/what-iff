@@ -32,6 +32,8 @@ export interface TryIt {
   readonly label: string;
   readonly route: string;
   readonly queryParams?: Readonly<Record<string, string>>;
+  /** Shows the list of threads at /chat, where the last open one would come up otherwise. */
+  readonly threadList?: boolean;
 }
 
 /** How a stop gets its target on screen. */

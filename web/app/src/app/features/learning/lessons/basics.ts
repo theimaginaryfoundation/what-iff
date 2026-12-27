@@ -31,14 +31,14 @@ export const HISTORY: Lesson = {
       route: '/personality',
       anchor: 'importCard',
       title: 'Characters can move too',
-      body: 'Have a character card from SillyTavern? Import it here and it joins your cast. Any personality can be exported as a card again.',
+      body: 'Have a character card in SillyTavern format? Many apps and sites use it. Import the card here and the character joins your cast. Any personality can be exported as a card too.',
     },
     {
       id: 'export',
       route: '/data',
       anchor: 'exportCard',
       title: 'Nothing is locked in',
-      body: 'Pack your conversations, personalities and memories into one ZIP whenever you like. The cards below do the same for your files, and put an export back.',
+      body: 'Pack your conversations, personalities and memories into one ZIP whenever you like. Pictures and files have an export of their own, just below. To bring a ZIP back, use Restore: it skips whatever you already have, so importing the same one twice is safe.',
     },
   ],
 };
@@ -49,7 +49,7 @@ export const THREAD: Lesson = {
   title: 'Around a thread',
   summary: 'Find your way around a conversation, and see what happened in it.',
   minutes: 3,
-  tryIt: { label: 'Tidy your own threads', route: '/chat' },
+  tryIt: { label: 'Tidy your own threads', route: '/chat', threadList: true },
   stops: [
     {
       id: 'manager',
@@ -166,7 +166,7 @@ export const PERSONALITY: Lesson = {
       route: '/personality',
       anchor: 'cast',
       title: 'Your cast',
-      body: 'Juno for every day, Marlow for stories, Atlas for numbers. Each keeps its own notes about you. You pick one when you start a thread.',
+      body: 'Juno for every day, Marlow for stories, Atlas for numbers. Each keeps its own notes about you. You pick one when you start a thread, and can switch to another at any time.',
     },
     {
       id: 'prompt',

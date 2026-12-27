@@ -122,7 +122,7 @@
             <span class="mode-modal__section-count">{{ attachedSkillsCountLabel() }}</span>
           </div>
           <p class="mode-modal__helper-text">
-            While this mode is active, attached skills' content is added to replies and their MCP servers are turned on.
+            While this mode is active, attached skills' content is added to replies and their connectors are turned on.
           </p>
           <app-mode-search-picker
             [placeholder]="'Search a skill to attach...'"
@@ -158,7 +158,7 @@
 
         <section class="mode-modal__section">
           <div class="mode-modal__section-head">
-            <h3>ATTACHED MCP SERVERS</h3>
+            <h3>ATTACHED CONNECTORS</h3>
             <span class="mode-modal__section-count">{{ attachedMcpCountLabel() }}</span>
           </div>
           <p class="mode-modal__helper-text">
@@ -167,7 +167,7 @@
           </p>
           <div class="mode-modal__chips">
             @if (state().attachedMCPServers.length === 0) {
-              <span>No MCP servers attached</span>
+              <span>No connectors attached</span>
             } @else {
               @for (mcp of state().attachedMCPServers; track mcp.id) {
                 <span
