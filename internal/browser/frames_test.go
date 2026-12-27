@@ -33,6 +33,8 @@ func (h *hostile) framed(outline, want string, a Action) Action {
 
 func (h *hostile) other() string { return strings.Replace(h.srv.URL, "127.0.0.1", "localhost", 1) }
 
+func init() { dropDownWait = 5 * time.Second }
+
 // approveBoth approves the page's site and the other one.
 func (h *hostile) approveBoth() {
 	h.t.Helper()
