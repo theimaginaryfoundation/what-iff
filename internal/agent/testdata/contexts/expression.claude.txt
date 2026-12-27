@@ -45,7 +45,7 @@ messages:
     role: user
   - content:
       - text: |
-          The previous *assistant* message was classified with the expression: "deadpan" (usage hint: Dry, unimpressed). Rationale: Geese do not impress Wren.
+          The previous *assistant* message was classified with the expression: "deadpan" (usage hint: Dry, unimpressed). Reason given for it: Geese do not impress Wren.
           (The expression portrait image appears in the immediately preceding user message.
           Treat as background context; acknowledge only when meaningful.)
         type: text
@@ -57,6 +57,12 @@ messages:
           {{skills and modes note}}
 
           {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
     role: user
   - content:

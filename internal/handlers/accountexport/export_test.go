@@ -59,6 +59,22 @@ func (s *fakeExportSource) ExportPersonalityInputs(context.Context, uuid.UUID) (
 	return s.personas, nil
 }
 
+func (s *fakeExportSource) ExportEntities(context.Context, uuid.UUID) ([]exporter.Entity, error) {
+	return nil, nil
+}
+
+func (s *fakeExportSource) ExportSkills(context.Context, uuid.UUID) ([]exporter.Skill, error) {
+	return nil, nil
+}
+
+func (s *fakeExportSource) ExportModes(context.Context, uuid.UUID) ([]exporter.Mode, error) {
+	return nil, nil
+}
+
+func (s *fakeExportSource) ExportJobs(context.Context, uuid.UUID) ([]exporter.Job, error) {
+	return nil, nil
+}
+
 // ExportMemories writes the memory-export ZIP shape (JSONL per section) the datastore streams.
 func (s *fakeExportSource) ExportMemories(_ context.Context, _ uuid.UUID, w io.Writer) error {
 	zw := zip.NewWriter(w)
@@ -197,6 +213,9 @@ func bufferedAccountZip(t *testing.T, src *fakeExportSource, userID uuid.UUID, f
 	var memBuf bytes.Buffer
 	require.NoError(t, src.ExportMemories(context.Background(), userID, &memBuf))
 	require.NoError(t, tree.Write("memories.zip", memBuf.Bytes()))
+	for _, name := range []string{exporter.EntitiesFile, exporter.SkillsFile, exporter.ModesFile, exporter.JobsFile} {
+		require.NoError(t, tree.Write(name, []byte("[]\n")))
+	}
 	require.NoError(t, exporter.WriteFilesManifest(tree, "users/"+userID.String()+"/", files))
 	require.NoError(t, exporter.WriteManifest(tree, manifest))
 	require.NoError(t, zw.Close())
@@ -246,7 +265,7 @@ func TestStreamAccountZipStreamsArchiveIntoUpload(t *testing.T) {
 	require.Equal(t, int64(len(stored)), builtSize, "the counted size is the uploaded size")
 	// 300, not 301: the fixture's empty conversation is omitted from conversations.json, so it
 	// isn't counted either.
-	wantCounts := map[string]int{"conversations": 300, "personalities": 1, "files": 1}
+	wantCounts := map[string]int{"conversations": 300, "personalities": 1, "files": 1, "entities": 0, "skills": 0, "modes": 0, "jobs": 0}
 	require.Equal(t, wantCounts, counts)
 	require.Equal(t, wantCounts, builtCounts)
 

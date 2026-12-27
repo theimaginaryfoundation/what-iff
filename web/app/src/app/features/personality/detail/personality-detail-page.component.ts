@@ -1,3 +1,4 @@
+import { PersonalityBackgroundModelComponent } from '../components/personality-background-model.component';
 import { PersonalityVoiceComponent } from '../components/personality-voice.component';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, OnInit, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -45,6 +46,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
   selector: 'app-personality-detail-page',
   standalone: true,
   imports: [
+    PersonalityBackgroundModelComponent,
     PersonalityVoiceComponent,
     PersonaAccentScopeComponent,
     PersonaCoverComponent,
@@ -210,6 +212,12 @@ export class PersonalityDetailPageComponent implements OnInit {
   onVoiceChanged(updated: Personality): void {
     const personality = this.personality();
     if (personality) this.view.setPersonality({ ...personality, voice: updated.voice ?? null });
+  }
+
+  /** The background model was saved or given back on its own route, like the voice. */
+  onBackgroundModelChanged(updated: Personality): void {
+    const personality = this.personality();
+    if (personality) this.view.setPersonality({ ...personality, background_model_id: updated.background_model_id ?? null });
   }
 
   onExpressionsEnabledChanged(enabled: boolean): void {

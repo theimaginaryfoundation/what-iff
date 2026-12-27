@@ -71,7 +71,7 @@ func TestToolAsksThePersonAndNobodyAnswers(t *testing.T) {
 func TestStopTellsTheServerToStop(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "export", Run: (*mcptest.Call).WaitUntilCancelled})
@@ -106,7 +106,7 @@ func TestFixedArguments(t *testing.T) {
 
 	require.Len(t, srv.Calls("create"), 1)
 	assert.Equal(t, map[string]any{"title": "Crash", "workspace": "web"}, srv.Calls("create")[0].Arguments)
-	offered, _ := tn.rounds[1].tool(create)
+	offered, _ := tn.rounds[1].Tool(create)
 	assert.NotContains(t, object(offered.Schema["properties"]), "workspace")
 	assert.NotContains(t, offered.Schema["required"], "workspace")
 }
@@ -126,7 +126,7 @@ func (r *rig) skill(name string, connectors ...connector) models.Ritual {
 func TestConnectorThatComesWithASkill(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, searchTool())
@@ -141,7 +141,7 @@ func TestConnectorThatComesWithASkill(t *testing.T) {
 
 			// The model still sees the tool in the chat's history and may try it.
 			next := r.say("and without it?", calls(tracker.tool("search"), map[string]any{"query": "ideas"}), says("I can't."))
-			assert.False(t, next.rounds[0].offers(tracker.tool("search")))
+			assert.False(t, next.rounds[0].Offers(tracker.tool("search")))
 			assert.Len(t, srv.Calls("search"), 1)
 		})
 	}
@@ -164,7 +164,7 @@ func TestJobTellsTheServerNobodyIsThere(t *testing.T) {
 		calls(tracker.tool("create"), nil), calls(tracker.tool("open_form"), nil), says("Reported."))
 
 	assert.Equal(t, "Reported.", reply.Message)
-	rounds, _ := r.model.received()
+	rounds, _ := r.model.Received()
 	assert.Equal(t, "filed in the default project", rounds[2].Results[0].Text)
 	assert.Contains(t, rounds[3].Results[0].Text, "filed directly")
 	assert.Contains(t, rounds[3].Results[0].Text, "could not be shown here", "the model is told no form is waiting")
@@ -181,8 +181,8 @@ func TestJobRunsOnlyTheToolsItsConnectorAllows(t *testing.T) {
 	reply := r.runJob(nil, calls(tracker.tool("search"), map[string]any{"query": "bugs"}), calls(tracker.tool("delete"), nil), says("Reported."))
 
 	assert.Equal(t, "Reported.", reply.Message)
-	rounds, _ := r.model.received()
-	assert.False(t, rounds[0].offers(tracker.tool("delete")))
+	rounds, _ := r.model.Received()
+	assert.False(t, rounds[0].Offers(tracker.tool("delete")))
 	assert.Equal(t, "found bugs", rounds[1].Results[0].Text)
 	assert.True(t, rounds[2].Results[0].IsError)
 	assert.Empty(t, srv.Calls("delete"))
@@ -191,7 +191,7 @@ func TestJobRunsOnlyTheToolsItsConnectorAllows(t *testing.T) {
 // runJob runs a scheduled job's prompt in the chat, as the scheduler does.
 func (r *rig) runJob(skills []models.Ritual, script ...step) *models.ChatMessage {
 	r.t.Helper()
-	r.model.play(script)
+	r.model.Play(script)
 	skillIDs := make([]uuid.UUID, len(skills))
 	for i, s := range skills {
 		skillIDs[i] = s.ID
@@ -206,7 +206,7 @@ func (r *rig) runJob(skills []models.Ritual, script ...step) *models.ChatMessage
 func TestSubagentUsesItsSkillsConnector(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			tracker := r.add(r.server(mcptest.Options{}, searchTool()), nil)
@@ -219,7 +219,7 @@ func TestSubagentUsesItsSkillsConnector(t *testing.T) {
 				calls(search, map[string]any{"query": "bugs"}), says("Three bugs."),
 				says("It found three."))
 
-			require.True(t, tn.rounds[2].offers(search), "the sub-agent has the connector's tools")
+			require.True(t, tn.rounds[2].Offers(search), "the sub-agent has the connector's tools")
 			assert.Equal(t, "found bugs", tn.rounds[3].Results[0].Text)
 			assert.Contains(t, tn.rounds[4].Results[0].Text, "Three bugs.")
 		})

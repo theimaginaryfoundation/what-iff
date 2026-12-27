@@ -154,7 +154,7 @@ func TestToolListChangesDuringATurn(t *testing.T) {
 func TestDroppedConnectionIsNotRepeated(t *testing.T) {
 	t.Parallel()
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			srv := r.server(mcptest.Options{}, mcptest.Tool{Name: "create", Run: (*mcptest.Call).Drop})

@@ -8,6 +8,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -25,14 +26,14 @@ func (h *Handler) ListCompactionEvents(w http.ResponseWriter, r *http.Request) {
 	queryParams := r.URL.Query()
 	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
 	pageSize := handlerutils.ClampIntParam(queryParams.Get("limit"), 20, 1, 100)
-	var chatID, personalityID *uuid.UUID
+	var filters models.CompactionEventFilters
 	if raw := queryParams.Get("chat_id"); raw != "" {
 		id, err := uuid.Parse(raw)
 		if err != nil {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid chat ID", err)
 			return
 		}
-		chatID = &id
+		filters.ChatID = &id
 	}
 	if raw := queryParams.Get("personality_id"); raw != "" {
 		id, err := uuid.Parse(raw)
@@ -40,10 +41,18 @@ func (h *Handler) ListCompactionEvents(w http.ResponseWriter, r *http.Request) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid personality ID", err)
 			return
 		}
-		personalityID = &id
+		filters.PersonalityID = &id
+	}
+	if raw := queryParams.Get("assistant_message_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid assistant message ID", err)
+			return
+		}
+		filters.AssistantMessageID = &id
 	}
 
-	events, err := h.ds.ListCompactionEvents(r.Context(), userID, page, pageSize, chatID, personalityID)
+	events, err := h.ds.ListCompactionEvents(r.Context(), userID, page, pageSize, filters)
 	if err != nil {
 		h.logger.Error("failed to list compaction events",
 			zap.String("user_id", userID.String()),

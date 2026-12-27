@@ -159,10 +159,51 @@ func TestListCompactionEventsCapsPageSize(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	events, err := ds.ListCompactionEvents(ctx, userID, 1, maxCompactionEventsPageSize+1, nil, nil)
+	events, err := ds.ListCompactionEvents(ctx, userID, 1, maxCompactionEventsPageSize+1, models.CompactionEventFilters{})
 	require.NoError(t, err)
 	require.Len(t, events.Results, maxCompactionEventsPageSize)
 	require.Equal(t, maxCompactionEventsPageSize+1, events.TotalCount)
+}
+
+// The chat's checkpoint marker looks its record up by the reply it follows. The filter only ever
+// narrows the caller's own events: another user's reply id finds nothing.
+func TestListCompactionEventsByAssistantMessage(t *testing.T) {
+	ds, cleanup := newCompactionEventTestDatastore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	userID, otherID := uuid.New(), uuid.New()
+	chatID, otherChatID := uuid.New(), uuid.New()
+	require.NoError(t, insertMemoryMergeTestUser(t, ds, userID))
+	require.NoError(t, insertMemoryMergeTestUser(t, ds, otherID))
+	require.NoError(t, insertMemoryMergeTestChat(t, ds, userID, chatID))
+	require.NoError(t, insertMemoryMergeTestChat(t, ds, otherID, otherChatID))
+
+	create := func(owner, chat uuid.UUID, message *uuid.UUID) uuid.UUID {
+		ev, err := ds.CreateCompactionEvent(ctx, owner, models.CompactionEventInput{ChatID: chat, AssistantMessageID: message, OldSummary: "before"})
+		require.NoError(t, err)
+		return ev.ID
+	}
+	first, second, theirs := uuid.New(), uuid.New(), uuid.New()
+	want := create(userID, chatID, &first)
+	create(userID, chatID, &second)
+	create(userID, chatID, nil)
+	create(otherID, otherChatID, &theirs)
+
+	list := func(filters models.CompactionEventFilters) *models.PaginatedResponse {
+		page, err := ds.ListCompactionEvents(ctx, userID, 1, 10, filters)
+		require.NoError(t, err)
+		return page
+	}
+	page := list(models.CompactionEventFilters{AssistantMessageID: &first})
+	require.Equal(t, 1, page.TotalCount)
+	require.Len(t, page.Results, 1)
+	require.Equal(t, want, page.Results[0].(*models.CompactionEvent).ID)
+
+	require.Equal(t, 1, list(models.CompactionEventFilters{ChatID: &chatID, AssistantMessageID: &first}).TotalCount)
+	require.Zero(t, list(models.CompactionEventFilters{ChatID: &otherChatID, AssistantMessageID: &first}).TotalCount, "filters combine")
+	require.Zero(t, list(models.CompactionEventFilters{AssistantMessageID: &theirs}).TotalCount, "another user's checkpoint")
+	require.Equal(t, 3, list(models.CompactionEventFilters{}).TotalCount)
 }
 
 // TestCompactionEventRecordsCreatedMemories verifies a new-only persist under a compaction attaches

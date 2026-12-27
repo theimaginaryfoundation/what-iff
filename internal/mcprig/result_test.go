@@ -73,7 +73,7 @@ func TestImageResultIsAttachedToTheReply(t *testing.T) {
 	t.Parallel()
 	pixel := onePixel(t)
 	for _, v := range vendors {
-		t.Run(v.name, func(t *testing.T) {
+		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, v)
 			tracker := r.connect(r.server(mcptest.Options{}, mcptest.Tool{Name: "chart", Run: func(*mcptest.Call) mcptest.Result {
@@ -130,7 +130,7 @@ func TestToolWithAView(t *testing.T) {
 
 			tn := r.say("file an issue", tracker.loads("*"), calls(open, map[string]any{"title": "Crash"}), says("Fill in the form."))
 
-			assert.False(t, tn.rounds[1].offers(tracker.tool("submit")), "the view's own tool is not for the model")
+			assert.False(t, tn.rounds[1].Offers(tracker.tool("submit")), "the view's own tool is not for the model")
 			require.NotNil(t, tn.savedOne(open).App, "the reply records the view")
 			if !waiting.IsError {
 				assert.Contains(t, tn.shown(1).Text, "new issue", "the model gets what the view draws from")

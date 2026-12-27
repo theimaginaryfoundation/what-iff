@@ -163,9 +163,11 @@ export class BackgroundNoticesComponent {
 
   private view(key: string, group: BackgroundNotice[]): NoticeView {
     const view = { ...this.describe(group), ids: group.map(n => n.id), key };
-    // Where the deployment supplies the keys, it also chooses the models: nothing here is the
-    // person's to fix, so the notice only informs.
-    return this.keys.accountsSupplyKeys() ? view : { ...view, action: null, actionLabel: '' };
+    // Where the deployment supplies the keys, it also chooses the models, so most notices only
+    // inform. A fallback is still the person's to fix: only a choice of theirs, or of one of their
+    // personalities, can be passed over for the deployment's.
+    const theirs = this.keys.accountsSupplyKeys() || group[0].step.startsWith('fallback_');
+    return theirs ? view : { ...view, action: null, actionLabel: '' };
   }
 
   private describe(group: BackgroundNotice[]): Omit<NoticeView, 'ids' | 'key'> {
@@ -179,7 +181,7 @@ export class BackgroundNoticesComponent {
       const label = roleLabel(n.step.slice('fallback_'.length));
       return {
         what: label ? `The model chosen for ${label} wasn't available.` : "A model chosen for background work wasn't available.",
-        why: `It may have been turned off, or its provider removed.${this.keys.accountsSupplyKeys() ? ' Choose another.' : ''}${times}`,
+        why: `It may have been turned off, or its provider removed. Choose another, in Settings or on the personality's page.${times}`,
         action: 'background-models',
         actionLabel: 'Change background models',
       };

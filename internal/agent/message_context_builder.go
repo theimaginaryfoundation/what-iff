@@ -106,6 +106,9 @@ type messageContextBuildRequest struct {
 	ExpressionsEnabled         bool
 	IncludeAttachmentContext   bool
 	AdditionalDeveloperContext string
+	// SetupNote, when set, builds the turn's setup note (turnSetupNote) from the model of the
+	// thread's last reply; it goes after AdditionalDeveloperContext, the last per-turn note.
+	SetupNote func(previousModel string) string
 	// LoadHistoryImageBytes controls whether prior-turn image attachments are inlined for
 	// vision (set for every vision-capable model): the thumbnails of the most recent
 	// maxHistoryImages of them.
@@ -188,7 +191,13 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	if req.ExpressionsEnabled {
 		b.appendPriorTurnExpressionContinuity(ctx, req.UserID, modelCtx, carryOver, history)
 	}
-	if extra := strings.TrimSpace(req.AdditionalDeveloperContext); extra != "" {
+	extra := strings.TrimSpace(req.AdditionalDeveloperContext)
+	if req.SetupNote != nil {
+		if note := req.SetupNote(priorGenerationModel(history, carryOver)); note != "" {
+			extra = strings.TrimSpace(extra + "\n\n" + note)
+		}
+	}
+	if extra != "" {
 		modelCtx.Append(provider.SegmentKindDeveloperContext, provider.RoleDeveloper, extra, false)
 	}
 	if strings.TrimSpace(req.PostContext) != "" {
@@ -505,7 +514,8 @@ func (b *messageContextBuilder) appendPriorTurnExpressionContinuity(ctx context.
 		fmt.Fprintf(&buf, ` (usage hint: %s)`, t)
 	}
 	if r := strings.TrimSpace(reasoningText); r != "" {
-		fmt.Fprintf(&buf, `. Rationale: %s`, r)
+		// In the personality's own voice since expressionPickInstructions asks for that, in the third person before.
+		fmt.Fprintf(&buf, `. Reason given for it: %s`, r)
 	} else {
 		fmt.Fprintf(&buf, ".")
 	}
@@ -554,6 +564,31 @@ func (b *messageContextBuilder) appendPriorTurnExpressionContinuity(ctx context.
 		return
 	}
 	modelCtx.Append(provider.SegmentKindDeveloperContext, provider.RoleDeveloper, text, false)
+}
+
+// priorGenerationModel is the model that wrote the latest reply in the replayed conversation, or ""
+// when no model wrote one (a scheduler's own messages record "none").
+func priorGenerationModel(history []*models.ChatMessage, carryOver [][2]*models.ChatMessage) string {
+	generated := func(m *models.ChatMessage) string {
+		if m == nil || m.Origin != models.MessageOriginAssistant {
+			return ""
+		}
+		if name := strings.TrimSpace(m.GenerationModel); name != "none" {
+			return name
+		}
+		return ""
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if name := generated(history[i]); name != "" {
+			return name
+		}
+	}
+	for i := len(carryOver) - 1; i >= 0; i-- {
+		if name := generated(carryOver[i][1]); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 func priorAssistantMessageWithExpression(history []*models.ChatMessage, carryOver [][2]*models.ChatMessage) *models.ChatMessage {

@@ -101,7 +101,7 @@ func TestContextSnapshots(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	if slices.ContainsFunc(runs, func(r *run) bool { return r.w == nil }) {
+	if len(runs) == 0 || slices.ContainsFunc(runs, func(r *run) bool { return r.w == nil }) {
 		t.Skip(onlySomeRan)
 	}
 
