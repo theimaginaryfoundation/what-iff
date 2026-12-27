@@ -136,6 +136,13 @@ export const MEMORY: Lesson = {
       body: 'Memories that fit your message are added to it automatically. When that is not enough, Find Context searches your memories, files and past threads. You just ask: "What did we decide about the hotel?"',
     },
     {
+      id: 'catch-up',
+      route: `/chat/${THREADS.trip}`,
+      ...inPanel('Tools', 'memoryTools', ['memoryToolsClosed']),
+      title: 'It can catch up on your other threads',
+      body: 'Find Context reads whole threads too: type /thread to hand it one. Or ask "What have I been up to since we last talked?" for the latest from your other threads, whoever they are with. And it opens photos from your Gallery, to look at them with you.',
+    },
+    {
       id: 'manager',
       route: '/memories?scope=user',
       anchor: 'memoryCard',

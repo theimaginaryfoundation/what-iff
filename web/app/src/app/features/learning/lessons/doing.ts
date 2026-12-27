@@ -191,7 +191,7 @@ export const MAKING: Lesson = {
       route: '/gallery',
       anchor: 'gallery',
       title: 'It is all kept here',
-      body: 'Every picture and file from every thread, in one place.',
+      body: 'Every picture and file from every thread, in one place. Your personality can open them again: import your own photos, then ask it to find one and tell you what it sees.',
     },
   ],
 };

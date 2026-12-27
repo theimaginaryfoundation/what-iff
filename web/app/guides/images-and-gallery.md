@@ -61,6 +61,7 @@ For a crop, a brightness tweak or a filter, open the image in the Gallery and ch
 - **Find things:** search by name, prompt or thread. Filter by **All**, **Images** or **Files**, by **Generated** or **Imported**, and by personality. Switch between **Grid** and **List**.
 - **Add things:** **Import file** adds an image, diagram or other file from your device.
 - **Open one** to rename it, download it full size, move it to a folder, start a new thread with it, add it to an existing thread, use it as an expression (**Assign as expression**), or delete it.
+- **Let your personality look:** ask it to open a picture from here ("look at garden-june.jpg from my Gallery"), in any thread that isn't sandboxed. See [Looking Things Up](memory-and-context.md#looking-back).
 - **Expression Manager**, the switch at the top, shows the expression images for each personality.
 
 **Deleting is permanent.** A deleted file can't be recovered, and threads that used it lose access to it.
