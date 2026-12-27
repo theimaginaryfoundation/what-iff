@@ -694,6 +694,8 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 			additionalDeveloperContextForChat(a, chatCtx.chat),
 		}, "\n\n"))
 	}
+	// The builder adds the setup note last, after everything a provider caches: it changes with the model.
+	baseNormsOverride := a.chatPromptOverride(ctx, baseSystemPromptNormsForChat, chatCtx.chat)
 	// The skills index tells the model to call load_skill, and the mode hint to call list_modes and
 	// change_mode; neither is sent when a build's allowlist leaves those tools out.
 	skillsIndex := ""
@@ -725,9 +727,10 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		IncludeAttachmentContext:   chatCtx.chat.ToolsEnabled,
 		AdditionalDeveloperContext: additionalDevContext,
 		LoadHistoryImageBytes:      chatCtx.modelVisionSupport,
+		SetupNote:                  a.turnSetupNoteFor(ctx, chatCtx, baseNormsOverride),
 		PreContext:                 chatCtx.turnOptions.TurnPreContext(),
 		PostContext:                chatCtx.turnOptions.TurnPostContext(),
-		BaseSystemPrompt:           a.baseSystemPromptForChat(ctx, chatCtx.chat),
+		BaseSystemPrompt:           composeBaseSystemPrompt(baseNormsOverride),
 		WithoutMemoryRecall:        !chatCtx.turnOptions.RecallsMemory(),
 		Budget:                     &turnBudget,
 		Retrieved:                  chatCtx.retrievedItems,

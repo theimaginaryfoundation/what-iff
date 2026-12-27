@@ -43,6 +43,8 @@ func (a *Agent) resolveTurnSettings(ctx context.Context, chatCtx *chatContext, m
 		a.logger.Warn("Advanced agent loop selected but LLM_BACKEND=local has no Advanced loop; running Standard",
 			zap.String("agent_loop_source", string(settings.AgentLoopSource)))
 		settings.AgentLoop = models.AgentLoopStandard
+		// No level chose this Standard, so the setup note must not credit one (turnSetupLoop).
+		settings.AgentLoopSource = models.SettingSourceUnset
 	}
 	chatCtx.turnSettings = settings
 	chatCtx.reasoningEffort = models.EffectiveReasoningEffort(chatCtx.reasoningSupport(), settings.ReasoningEffort)
