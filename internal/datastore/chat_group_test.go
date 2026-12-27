@@ -10,7 +10,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/buzzbinding"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	"github.com/theimaginaryfoundation/what-iff/ent/discordbinding"
+	"github.com/theimaginaryfoundation/what-iff/ent/slackbinding"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore/sqlitetest"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -110,10 +113,10 @@ func TestChatGroup_Lifecycle(t *testing.T) {
 	require.Len(t, groups, 2, "only the account's own")
 	require.Equal(t, "Garden", groups[0].Name)
 	require.Equal(t, models.ChatGroupCounts{ThreadCount: 2, ArchivedCount: 1}, groups[0].ChatGroupCounts)
-	require.False(t, groups[0].IsSharedSandbox())
+	require.Equal(t, models.ContextScopeAccount, groups[0].ContextScope)
 	require.Equal(t, "Play test", groups[1].Name)
 	require.Zero(t, groups[1].ChatGroupCounts)
-	require.True(t, groups[1].IsSharedSandbox())
+	require.Equal(t, models.ContextScopeSandbox, groups[1].ContextScope)
 
 	renamed, err := w.ds.RenameChatGroup(w.ctx, w.user, w.folder.ID, "  Allotment ")
 	require.NoError(t, err)
@@ -251,19 +254,60 @@ func TestSharedSandbox_CheckpointKeepsAnotherThreadsRewrite(t *testing.T) {
 	w := newGroupWorld(t)
 	first, second := w.mustChat(w.ada, w.sandbox, ""), w.mustChat(w.ada, w.sandbox, "")
 	w.note(first, "base")
-	saved, err := w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(first.ID), "base", "first's version")
+	saved, replaced, err := w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(first.ID), "base", "first's version")
 	require.NoError(t, err)
 	require.Equal(t, "first's version", saved)
-	saved, err = w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(second.ID), "base", "second's version")
+	require.Equal(t, "base", replaced)
+	saved, replaced, err = w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(second.ID), "base", "second's version")
 	require.NoError(t, err)
 	require.Equal(t, "first's version", saved, "it says what is stored")
+	require.Equal(t, saved, replaced, "it changed nothing, so its checkpoint has nothing to undo")
 	require.Equal(t, "first's version", w.read(first.ID).Scratchpad)
 
 	// A note added meanwhile is kept, as anywhere.
 	w.note(first, "late note")
-	saved, err = w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(second.ID), "first's version", "third version")
+	saved, _, err = w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(second.ID), "first's version", "third version")
 	require.NoError(t, err)
 	require.Equal(t, "third version\n\nlate note", saved)
+}
+
+// Tying a channel to a shared sandbox's notes is not agreeing to hand it the account: once its chat
+// has left the sandbox, the owner is asked again.
+func TestLeavingASandboxWithdrawsChannelAcknowledgements(t *testing.T) {
+	w := newGroupWorld(t)
+	chat, other := w.mustChat(w.ada, w.sandbox, ""), w.mustChat(w.ada, w.sandbox, "")
+	bot := w.db.DiscordBot.Create().SetOwnerID(w.user).SetPersonalityID(w.ada).SetApplicationID("A").SetBotUserID("B").SetToken("t").SaveX(w.ctx)
+	app := w.db.SlackApp.Create().SetOwnerID(w.user).SetPersonalityID(w.ada).SetAppID("A").SetTeamID("T").SetBotUserID("B").
+		SetBotToken("t").SetAppToken("t").SaveX(w.ctx)
+	agent := w.db.BuzzAgent.Create().SetOwnerID(w.user).SetPersonalityID(w.ada).SetPubkey("p").SetSecretKey("s").SaveX(w.ctx)
+	community := w.db.BuzzCommunity.Create().SetAgent(agent).SetRelayURL("wss://buzz.example").SaveX(w.ctx)
+	for _, c := range []*models.Chat{chat, other} {
+		channel := c.ID.String()
+		w.db.DiscordBinding.Create().SetBot(bot).SetChatID(c.ID).SetChannelID(channel).SetAllowUnrestricted(true).SaveX(w.ctx)
+		w.db.SlackBinding.Create().SetApp(app).SetChatID(c.ID).SetChannelID(channel).SetAllowUnrestricted(true).SaveX(w.ctx)
+		w.db.BuzzBinding.Create().SetCommunity(community).SetChatID(c.ID).SetChannelID(channel).SetAllowUnrestricted(true).SaveX(w.ctx)
+	}
+	leave := func(c *models.Chat) {
+		moved := *w.read(c.ID)
+		moved.ContextScope, moved.SetContextScope = models.ContextScopeAccount, true
+		_, err := w.ds.UpdateChat(w.ctx, w.user, moved)
+		require.NoError(t, err)
+	}
+	acknowledged := func(c *models.Chat) []bool {
+		return []bool{
+			w.db.DiscordBinding.Query().Where(discordbinding.ChatID(c.ID)).OnlyX(w.ctx).AllowUnrestricted,
+			w.db.SlackBinding.Query().Where(slackbinding.ChatID(c.ID)).OnlyX(w.ctx).AllowUnrestricted,
+			w.db.BuzzBinding.Query().Where(buzzbinding.ChatID(c.ID)).OnlyX(w.ctx).AllowUnrestricted,
+		}
+	}
+	leave(chat)
+	require.Equal(t, []bool{false, false, false}, acknowledged(chat))
+	require.Equal(t, []bool{true, true, true}, acknowledged(other), "the chat that stayed keeps its own")
+
+	// Acknowledged for the account now, it stays so when the scope is only said again.
+	w.db.DiscordBinding.Update().Where(discordbinding.ChatID(chat.ID)).SetAllowUnrestricted(true).ExecX(w.ctx)
+	leave(chat)
+	require.Equal(t, []bool{true, false, false}, acknowledged(chat))
 }
 
 // The scratchpad panel saves its whole text while the owner types. What another thread wrote since

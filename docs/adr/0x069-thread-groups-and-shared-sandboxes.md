@@ -89,6 +89,7 @@ A sandboxed thread can be connected to a Discord, Slack or Buzz channel without 
 In a shared sandbox they also reach the notes the owner's other threads go by, and can put words in them.
 So such a thread needs the owner's acknowledgement, like a thread that is not sandboxed, with its own wording.
 The rule is read on every message.
+The acknowledgement covers those notes only, so a thread leaving its sandbox takes it back: the channel pauses until the owner agrees to the whole account being in reach.
 
 A thread the server creates for a channel is still sandboxed on its own.
 

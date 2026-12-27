@@ -73,9 +73,10 @@ type Gate struct {
 // under the deleted one's name.
 //
 // It also keeps the binding's record honest: a deleted thread or persona marks the binding
-// broken; a sandboxed thread withdraws a stale acknowledgement, so switching the sandbox off later
-// pauses the binding instead of silently re-opening it; and an unacknowledged thread that is
-// not sandboxed records Warning (nothing is posted to the channel).
+// broken; a thread that needs no acknowledgement withdraws a stale one, so switching the sandbox off
+// later pauses the binding instead of silently re-opening it (datastore.UpdateChat withdraws the one
+// given for a shared sandbox when the thread leaves it); and a thread that needs one it doesn't have
+// records why (nothing is posted to the channel).
 func ThreadOpen(g Gate) bool {
 	if g.ChatErr != nil || g.Chat == nil {
 		if errors.Is(g.ChatErr, datastore.ErrChatNotFound) && !g.Broken && g.MarkBroken != nil {

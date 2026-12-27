@@ -1631,7 +1631,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a channel to a relay thread
-         * @description Binds a channel the bot can see to a thread. Without `chat_id` a new relay thread is created for the bot's personality, `sandboxed` (it reads only itself and writes only Chat-scoped memories), with no MCP connectors, and the tools that act beyond the conversation switched off in its `disabled_tools` (create_agent_job, run_subagent, web_search, fetch_page, generate_image, plus any a build registers). Binding an existing thread leaves its settings alone; a thread that is not sandboxed is refused unless `allow_unrestricted` is true.
+         * @description Binds a channel the bot can see to a thread. Without `chat_id` a new relay thread is created for the bot's personality, `sandboxed` (it reads only itself and writes only Chat-scoped memories), with no MCP connectors, and the tools that act beyond the conversation switched off in its `disabled_tools` (create_agent_job, run_subagent, web_search, fetch_page, generate_image, plus any a build registers). Binding an existing thread leaves its settings alone; a thread that is not sandboxed, or that is in a shared sandbox, is refused unless `allow_unrestricted` is true.
          */
         post: {
             parameters: {
@@ -1708,7 +1708,7 @@ export interface paths {
         head?: never;
         /**
          * Update a channel binding
-         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed, or that is in a shared sandbox, needs `allow_unrestricted`; the acknowledgement is only recorded while the thread needs it, and withdrawn when the thread leaves its sandbox. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -2375,7 +2375,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a channel to a thread
-         * @description Binds a community channel to a relay thread. Without chat_id a new sandboxed relay thread is created. Binding an existing thread that is not sandboxed needs allow_unrestricted.
+         * @description Binds a community channel to a relay thread. Without chat_id a new sandboxed relay thread is created. Binding an existing thread that is not sandboxed, or that is in a shared sandbox, needs allow_unrestricted.
          */
         post: {
             parameters: {
@@ -2452,7 +2452,7 @@ export interface paths {
         head?: never;
         /**
          * Update a binding
-         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed, or that is in a shared sandbox, needs `allow_unrestricted`; the acknowledgement is only recorded while the thread needs it, and withdrawn when the thread leaves its sandbox. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -2934,7 +2934,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a Slack channel to a relay thread
-         * @description Binds a channel of the app's workspace to a thread. Without `chat_id` a new relay thread is created for the app's personality, sandboxed, with no MCP connectors and the sandbox's default-off tools. Binding an existing thread leaves its settings alone; a thread that is not sandboxed is refused unless `allow_unrestricted` is true.
+         * @description Binds a channel of the app's workspace to a thread. Without `chat_id` a new relay thread is created for the app's personality, sandboxed, with no MCP connectors and the sandbox's default-off tools. Binding an existing thread leaves its settings alone; a thread that is not sandboxed, or that is in a shared sandbox, is refused unless `allow_unrestricted` is true.
          */
         post: {
             parameters: {
@@ -3013,7 +3013,7 @@ export interface paths {
         head?: never;
         /**
          * Update a Slack channel binding
-         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed, or that is in a shared sandbox, needs `allow_unrestricted`; the acknowledgement is only recorded while the thread needs it, and withdrawn when the thread leaves its sandbox. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -22824,7 +22824,7 @@ export interface components {
             listen: boolean;
             /** @description How many of those decisions the channel may use a day (UTC). Each costs one call on the simple background model; a decision to join also starts a turn. */
             listen_daily_checks: number;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account, or that it is in a shared sandbox, whose notes other threads go by. Without it the relay does not answer such a thread, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
@@ -22864,7 +22864,7 @@ export interface components {
             listen: boolean;
             /** @default 100 */
             listen_daily_checks: number;
-            /** @description Acknowledge binding an existing thread that is not sandboxed */
+            /** @description Acknowledge binding an existing thread that is not sandboxed, or that is in a shared sandbox */
             allow_unrestricted?: boolean;
             /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
             post_without_asking?: boolean;
@@ -23029,7 +23029,7 @@ export interface components {
             deny_pubkeys: string[];
             /** @description Whether other agents (events carrying an owner attestation) may start turns */
             answer_agents: boolean;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, or that it is in a shared sandbox. Without it the relay does not answer such a thread. */
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
@@ -23198,7 +23198,7 @@ export interface components {
             deny_user_ids: string[];
             /** @description Let other apps' bots start turns, behind the relay's loop guard (ADR 0x031) */
             answer_agents: boolean;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed. Without it the relay answers only sandboxed threads. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, or that it is in a shared sandbox. Without it the relay does not answer such a thread. */
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
@@ -23232,7 +23232,7 @@ export interface components {
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
-            /** @description Acknowledge binding an existing thread that is not sandboxed */
+            /** @description Acknowledge binding an existing thread that is not sandboxed, or that is in a shared sandbox */
             allow_unrestricted?: boolean;
             /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
             post_without_asking?: boolean;

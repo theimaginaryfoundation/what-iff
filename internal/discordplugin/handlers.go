@@ -438,9 +438,10 @@ const unrestrictedBindMsg = "That thread is not sandboxed, so anyone allowed to 
 	"other conversations, files and scratchpad. Choose a new sandboxed thread, or confirm with allow_unrestricted."
 
 // bindableChat decides whether chatID may be bound to a Discord channel (or a
-// binding repointed to it). A sandboxed thread always may; any other only with the
-// owner's explicit acknowledgement. record is the value to store as the binding's
-// allow_unrestricted: true only for an acknowledged thread that is not sandboxed. When ok is false the response has been written.
+// binding repointed to it): one that needs no acknowledgement always may
+// (RelayThreadOpenWithoutAcknowledgement), any other only with the owner's. record is
+// the value to store as the binding's allow_unrestricted: true only for a thread that
+// needs it. When ok is false the response has been written.
 func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, chatID uuid.UUID, acknowledged bool) (record, ok bool) {
 	chat, err := h.Store.GetChat(r.Context(), userID, chatID)
 	if err != nil {

@@ -92,7 +92,8 @@ func (p sandboxPad) read(ctx context.Context, client *ent.Client) (string, error
 	return content, nil
 }
 
-// writeTx saves the scratchpad's content; the caller got p from lockSandboxPadTx in tx.
+// writeTx saves the scratchpad's content. The caller holds off other writes to it: through
+// lockSandboxPadTx, or because it locked the shared sandbox it is deleting or just created the chat.
 func (p sandboxPad) writeTx(ctx context.Context, tx *ent.Tx, content string) error {
 	if p.sharedID != uuid.Nil {
 		return tx.ChatGroupScratchpad.Create().
@@ -251,30 +252,35 @@ func (d *Datastore) AppendSandboxScratchpad(ctx context.Context, userID, chatID,
 }
 
 // RewriteChatScratchpad saves a checkpoint rewrite of the scratchpad chat reads, generated from
-// base (that scratchpad as read before the rewrite began), and returns what was saved. Notes
+// base (that scratchpad as read before the rewrite began), and returns what is stored now and the
+// text that replaced. Notes
 // appended while the rewrite was being generated are kept, as RewritePersonalityScratchpad keeps
 // them: for a sandboxed chat in its sandbox's scratchpad, otherwise in the personality's.
 //
 // Another chat of a shared sandbox may have rewritten the scratchpad meanwhile. That rewrite then
 // stays and this one is dropped: what this chat would have added is also in the summary and memories
 // its checkpoint goes on to write, while this chat can't read the other's to put back what it wrote.
-func (d *Datastore) RewriteChatScratchpad(ctx context.Context, userID uuid.UUID, chat *models.Chat, base, rewritten string) (string, error) {
+// replaced then equals saved, so the checkpoint is not logged as (and can't undo) the other's change.
+func (d *Datastore) RewriteChatScratchpad(ctx context.Context, userID uuid.UUID, chat *models.Chat, base, rewritten string) (saved, replaced string, err error) {
 	if chat.PersonalityID == uuid.Nil {
-		return "", ErrPersonalityNotFound
+		return "", "", ErrPersonalityNotFound
 	}
 	if !chat.IsSandboxed() {
-		saved, err := d.RewritePersonalityScratchpad(ctx, userID, chat.PersonalityID, base, rewritten)
+		p, err := d.RewritePersonalityScratchpad(ctx, userID, chat.PersonalityID, base, rewritten)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return saved.Scratchpad, nil
+		return p.Scratchpad, base, nil
 	}
-	return d.inSandboxScratchpadTx(ctx, userID, chat.ID, chat.PersonalityID, func(pad sandboxPad, stored string) (string, error) {
+	replaced = base
+	saved, err = d.inSandboxScratchpadTx(ctx, userID, chat.ID, chat.PersonalityID, func(pad sandboxPad, stored string) (string, error) {
 		if _, ok := notesAddedSince(stored, base); !ok && pad.sharedID != uuid.Nil {
+			replaced = stored
 			return stored, nil
 		}
 		return rewrittenKeepingLateNotes(stored, base, rewritten), nil
 	})
+	return saved, replaced, err
 }
 
 // inSandboxScratchpadTx reads the sandbox scratchpad under its lock, saves what next makes of it, and

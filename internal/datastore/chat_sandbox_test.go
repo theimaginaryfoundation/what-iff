@@ -207,7 +207,7 @@ func TestSandboxScratchpad_AppendAndRewriteKeepLateNotes(t *testing.T) {
 	require.NoError(t, err)
 	chat, err := ds.GetChat(ctx, userID, chatID)
 	require.NoError(t, err)
-	saved, err := ds.RewriteChatScratchpad(ctx, userID, chat, base, "condensed")
+	saved, _, err := ds.RewriteChatScratchpad(ctx, userID, chat, base, "condensed")
 	require.NoError(t, err)
 	require.Equal(t, JoinScratchpadNote("condensed", "late note"), saved)
 	stored, err = ds.GetSandboxScratchpad(ctx, userID, chatID, personalityID)

@@ -119,8 +119,8 @@ func (BuzzBinding) Fields() []ent.Field {
 		// Whether other agents (events carrying a NIP-OA attestation) may start turns.
 		// Off by default: agent-to-agent conversation and its loop guards are a follow-up.
 		field.Bool("answer_agents").Default(false),
-		// As for Discord: the owner's acknowledgement that the thread is NOT sandboxed, only
-		// ever recorded while it is not, so the relay fails closed.
+		// As for Discord: the owner's acknowledgement that the thread is NOT sandboxed, or in a
+		// shared sandbox, only ever recorded while it is, so the relay fails closed.
 		field.Bool("allow_unrestricted").Default(false),
 		// "Agents may post here without asking": post_to_buzz from another thread into this channel
 		// needs the owner's approval while the relay thread is sandboxed, unless this is on

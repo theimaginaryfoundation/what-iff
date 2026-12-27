@@ -1135,6 +1135,13 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 		} else if group != nil && group.ContextScope == entchatgroup.ContextScopeSandbox {
 			update.ClearGroupID()
 		}
+		// Not for a chat outside a sandbox: "account" said again of it changes nothing.
+		if leavingSandbox && current.ContextScope == entchat.ContextScopeSandbox {
+			if err := withdrawRelayAcknowledgementsTx(ctx, tx, chat.ID); err != nil {
+				d.logger.Error(i18n.T1("update.failed", "Entity", "channel binding"), zap.Error(err))
+				return nil, rollbackWith(tx, d.logger, err)
+			}
+		}
 	}
 	// Only an explicit change writes the scope (see models.Chat.SetContextScope): a stale copy saved
 	// by a turn that started before the user changed it must not write the old value back.

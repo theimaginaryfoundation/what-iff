@@ -145,8 +145,8 @@ type BuzzBinding struct {
 	AllowPubKeys   []string  `json:"allow_pubkeys"`
 	DenyPubKeys    []string  `json:"deny_pubkeys"`
 	AnswerAgents   bool      `json:"answer_agents"`
-	// AllowUnrestricted is the owner's stored acknowledgement that the bound thread is not
-	// sandboxed. Without it the relay answers only sandboxed threads.
+	// AllowUnrestricted is the owner's stored acknowledgement for a thread that needs one: it is not
+	// sandboxed, or in a shared sandbox. Without it the relay does not answer there.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking the
 	// owner first, although the bound thread is sandboxed.

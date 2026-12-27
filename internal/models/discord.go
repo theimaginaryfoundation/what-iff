@@ -116,8 +116,8 @@ type DiscordBinding struct {
 	// Message Content. ListenDailyChecks caps those decisions a day.
 	Listen            bool `json:"listen"`
 	ListenDailyChecks int  `json:"listen_daily_checks"`
-	// AllowUnrestricted is the owner's stored acknowledgement that the bound thread
-	// is not sandboxed. Without it the relay answers only sandboxed threads.
+	// AllowUnrestricted is the owner's stored acknowledgement for a thread that needs one: it is not
+	// sandboxed, or in a shared sandbox. Without it the relay does not answer there.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking the
 	// owner first, although the bound thread is sandboxed.

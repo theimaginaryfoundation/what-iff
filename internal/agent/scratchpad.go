@@ -92,7 +92,7 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 
 	// Save it: the personality's scratchpad, or a sandboxed chat's own, keeping notes appended
 	// while the rewrite was being generated.
-	saved, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
+	saved, replaced, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
 	if err != nil {
 		a.logger.Error("failed to save updated scratchpad", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to save updated scratchpad: %w", err)
@@ -105,7 +105,7 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 		zap.Bool("sandboxed", chatCtx.chat.IsSandboxed()))
 	// Memory extraction continues from this response; with no ID it would run without the
 	// conversation, so report none and let it refuse.
-	update := ScratchpadUpdate{Content: updatedScratchpad, Previous: personalityModel.Scratchpad}
+	update := ScratchpadUpdate{Content: updatedScratchpad, Previous: replaced}
 	if reply.ResponseID != "" {
 		update.ResponseID = &reply.ResponseID
 	}
@@ -126,6 +126,11 @@ func (a *Agent) summarizeScratchpad(ctx context.Context, userID uuid.UUID, respo
 		return "", fmt.Errorf("scratchpad summarization not available without a personality")
 	}
 
+	input := buildScratchpadSummarizationInput(scratchpad)
+	if chatCtx.chat.SharesSandbox() {
+		// This continues from the chat's conversation, to which the other chats' notes look stale.
+		input = sharedScratchpadUpdateNote + "\n\n" + input
+	}
 	// we always use the mini model for scratchpad summarization because it is faster and cheaper, should not require deep personality context.
 	instructions := fmt.Sprintf(scratchpadSummarizeInstructions+"\n\n TOKEN BUDGET: %d", provider.ScratchpadMaxContentLength)
 	summarized, err := a.CallUtility(ctx, provider.UtilityRequest{
@@ -133,7 +138,7 @@ func (a *Agent) summarizeScratchpad(ctx context.Context, userID uuid.UUID, respo
 		CallPath:           telemetry.CallPathScratchpad,
 		Instructions:       instructions,
 		PreviousResponseID: *responseID,
-		Input:              buildScratchpadSummarizationInput(scratchpad),
+		Input:              input,
 		MaxOutputTokens:    provider.ScratchpadMaxContentLength,
 		SafetyUserID:       userID.String(),
 	})
@@ -190,7 +195,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		}
 	}
 
-	saved, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
+	saved, replaced, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
 	if err != nil {
 		return ScratchpadUpdate{}, fmt.Errorf("failed to save updated scratchpad: %w", err)
 	}
@@ -202,7 +207,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		zap.Bool("sandboxed", chatCtx.chat.IsSandboxed()))
 	// ResponseID is intentionally nil — the Claude path passes scratchpad content
 	// explicitly to memory extraction rather than chaining via a response ID.
-	return ScratchpadUpdate{Content: updatedScratchpad, Previous: personalityModel.Scratchpad}, nil
+	return ScratchpadUpdate{Content: updatedScratchpad, Previous: replaced}, nil
 }
 
 // summarizeScratchpadClaude compresses an overlong scratchpad for the Claude archival path.

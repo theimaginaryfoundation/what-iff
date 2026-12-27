@@ -31,8 +31,3 @@ type ChatGroupCounts struct {
 	ThreadCount   int `json:"thread_count"`
 	ArchivedCount int `json:"archived_count"`
 }
-
-// IsSharedSandbox reports whether the group is a shared sandbox rather than a folder.
-func (g *ChatGroup) IsSharedSandbox() bool {
-	return g != nil && g.ContextScope == ContextScopeSandbox
-}
