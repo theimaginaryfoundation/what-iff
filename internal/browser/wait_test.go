@@ -43,7 +43,7 @@ func TestWait_ReturnsAReplyThatIsWrittenSlowly(t *testing.T) {
 	out := h.visit("/")
 	h.approveBoth()
 	require.NotContains(t, out, "Old message 399", "the end is past what a read shows")
-	h.must(Action{Kind: "click", NodeID: h.ref(out, "Send")})
+	h.must(Action{Kind: "click", NodeID: h.ref(h.must(Action{Kind: "read", Find: "Send"}), "Send")})
 	start := time.Now()
 	got := h.must(Action{Kind: "wait", Wait: 40 * time.Second})
 	assert.Contains(t, got, "stopped changing")

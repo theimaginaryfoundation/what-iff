@@ -29,7 +29,7 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 
 ## Non-obvious decisions
 
-- Nothing about a session lives in memory: any instance can attach to a browser from its row, so the agent's turn and the live view need not share a process.
+- Nothing a session depends on lives in memory (only what `wait` compares with): any instance can attach to a browser from its row, so the agent's turn and the live view need not share a process.
 - What must be asked is decided from the element found on the page, never from what the model says about it, and the element is read again after the answer.
 - A click is judged by what is at its point on the page (`target`), not by the element the agent named, and looked at again once the pointer is there: pages can put one thing over another.
 - `Element.Digest` covers everything a form holds in full; `Fields` is only what the card shows.
@@ -44,6 +44,6 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 - Site approvals live on the session rows and each new browser starts with those of the person's earlier ones, so there is no table of them; `ForgetBrowserSite` clears one from all rows.
 - Everything a page shows is labelled as page content for the model; secret fields' values are left out.
 - `live.moveMu` is held across calls to the browser and `live.mu` never is: the connection's read loop takes only `mu`, so holding it across a call would deadlock.
-- `wait` compares the page with what the agent last saw (`wait.go`, kept in memory per instance) and returns only what is new.
+- `wait` compares the page with what the agent last saw (`wait.go`) and returns only what is new.
 - Input from the person is posted without waiting: a click that opens a message box isn't answered until the box is.
 - Tests drive a real Chromium (`BROWSER_TEST_PATH`, or an installed Chrome, Chromium or Edge) and are skipped where there is none.
