@@ -30,6 +30,9 @@
   `last_error` keeps the reason, starting with `SkippedRunMarker` or `SlowedRunMarker`, which the web app matches (`job-status.helpers.ts`) to show "On hold" or "Slowed".
   The owner is told once, when the stored reason changes; the out-of-credits reason names the reset date, so next month's pause is told again.
   One-off jobs have no later run, so they fail.
+- **Accounts that may not run (`job.go`, `account_access.go`):** a run is skipped, with no run recorded and no message, when its account is scheduled for deletion, refused by the build, or could not be checked (`Datastore.CheckAccountAccess`).
+  The job stays active and its later runs ask again.
+  A one-off job that could not be checked gets a new trigger from reconcile once the skipped run's claim has lapsed (5 minutes); a refused one waits for the scheduler's next start.
 - **Runs content moderation refuses (`moderation.go`, [ADR 0x055](../../../docs/adr/0x055-content-moderation-seam.md)):** a blocked run fails, worded by `runFailureText`; a repeating job stays active and its thread is told once (`blockedAgain`), or each time for a run made by hand.
   A run whose prompt could not be checked (`agent.ErrPromptNotChecked`) did nothing, so `putOffUnchecked` keeps the job as it is: a repeating job or a run made by hand is skipped without being counted, and a one-off job gets the two deferred retries and then fails.
   A one-off job moved to a later time while a retry waits is left for its new time (`oneOffEarlySlack`).
@@ -90,6 +93,7 @@
 
 - `run_claim_test.go` — the run claim: shared by two managers over one store, per job, a lapsed claim taken over, renewal during a long run, a run without the claim skipped before it loads the job, and Run now refused up front while the job is running.
 - `run_limit_test.go` — whole runs over the real datastore with a scripted agent: every outcome counts once, deferred retries, duplicate dispatch, concurrent runs on two instances, crashed runs, plan refusals, running jobs kept apart from the rate, and the diagnostic log.
+- `account_access_test.go` — a run whose account is refused or could not be checked leaves no trace, whether the scheduler or the agent finds out, and a one-off job that could not be checked runs later.
 - `run_now_test.go` — manual runs: accepted on a follower, refused with `ErrSchedulerNotActive` only when not running, a rate-limited run is a `*RunLimitError` (never `ErrSchedulerNotActive`), reset-time arithmetic.
 - `manager_test.go`, `job_test.go` — scheduling and execution behavior with fakes/mocks; `job_test.go` also covers the last error a stopped run records.
 - `timezone_test.go` — following the user's timezone, the no-rerun guard (west, east, hourly), the eastbound catch-up (early and late sign-in, hourly), the fingerprint, and storing the next run on reconcile.

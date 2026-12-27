@@ -31,6 +31,12 @@ messages:
           {{skills and modes note}}
 
           {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
     role: user
   - content:
@@ -70,6 +76,12 @@ messages:
           {{skills and modes note}}
 
           {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
     role: user
   - content:
@@ -150,6 +162,12 @@ messages:
           - update_mode {{update_mode}}
           - update_personality {{update_personality}}
           - update_skill {{update_skill}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
         type: text
     role: user
   - content:

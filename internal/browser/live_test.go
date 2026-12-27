@@ -243,6 +243,23 @@ func TestLive_AMessageBoxEndsWithTheView(t *testing.T) {
 	assert.Contains(t, r.must(Action{Kind: "read"}), "Title: no")
 }
 
+// Another site is another process, which starts without what was set up in the last one.
+func TestLive_CopyingWorksAfterGoingToAnotherSite(t *testing.T) {
+	t.Parallel()
+	h := newHostile(t, map[string]string{
+		"/":  `<html lang=en><title>First</title>`,
+		"/b": `<html lang=en><title>Second</title><body style="margin:0"><button style="position:absolute;left:0;top:0;width:200px;height:40px" onclick="navigator.clipboard.writeText('over there')">Copy</button>`,
+	})
+	h.visit("/")
+	v := h.view()
+	v.state("the page", func(m map[string]any) bool { return m["title"] == "First" })
+	v.send(map[string]any{"type": "navigate", "url": h.other() + "/b"})
+	v.state("the other site", func(m map[string]any) bool { return m["title"] == "Second" })
+	v.click(100, 20)
+	got := v.until("the copy", func(m map[string]any) bool { return m["type"] == "copied" })
+	assert.Equal(t, "over there", got["text"])
+}
+
 func TestLive_WhatThePageCopiesReachesThePerson(t *testing.T) {
 	t.Parallel()
 	const at = `position:absolute;left:0;width:200px;height:40px;margin:0;border:0;top:`

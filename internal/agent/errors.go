@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
@@ -52,7 +53,10 @@ func RefusedByPlan(err error) bool {
 // none.
 func failureCode(err error) string {
 	var notConfigured *providerkeys.NotConfiguredError
+	var refused *datastore.AccountRefusedError
 	switch {
+	case errors.As(err, &refused):
+		return refused.Code
 	case errors.As(err, &notConfigured):
 		return models.ErrCodeProviderNotConfigured
 	case errors.Is(err, ErrUtilityRoleNotSet):
