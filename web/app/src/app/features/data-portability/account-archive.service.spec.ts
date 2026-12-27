@@ -46,6 +46,14 @@ describe('AccountArchiveService', () => {
     expect(contents.personalities).toEqual([{ id: p1, name: 'NoIdField' }]);
     expect(contents.conversations).toEqual([{ id: c1, title: 'Untitled conversation' }]);
     expect(contents.hasMemories).toBe(false);
+    expect(contents.hasSetup).toBe(false);
+  });
+
+  it.each(['skills.json', 'modes.json', 'jobs.json'])('detects rows in %s, on their own', async entry => {
+    const base = { 'manifest.json': JSON.stringify({ schema_version: 1 }), 'skills.json': '[]', 'modes.json': 'not json' };
+    const contents = await svc.inspect(await makeZip({ ...base, [entry]: JSON.stringify([{ id: p1 }]) }));
+    expect(contents.hasSetup).toBe(true);
+    await expect(svc.inspect(await makeZip(base))).rejects.toThrow(/no conversations/);
   });
 
   it('rejects an oversized file before decompressing it', async () => {

@@ -4,7 +4,7 @@
       <h1 class="text-2xl font-bold text-(--color-text-primary)">Import &amp; Export</h1>
       <p class="mt-1 text-sm text-(--color-text-secondary)">
         Export your account for safekeeping, or bring data into this account. Account exports and restores cover your conversations,
-        personalities, and memories. Your files (images, attachments) export separately, below.
+        personalities, memories, entities, skills, modes, and jobs. Your files (images, attachments) export separately, below.
       </p>
     </div>
     <button
@@ -158,10 +158,21 @@
         @if (contents.hasMemories) {
           <label
             class="flex w-fit items-center gap-2 text-sm text-(--color-text-primary)"
-            uiTooltip="Imports every memory in this export; they can't be picked one by one"
+            uiTooltip="Imports every memory and entity page in this export; they can't be picked one by one"
           >
             <ui-checkbox [checked]="includeMemories()" (checkedChange)="includeMemories.set($event)" />
-            <span>Include memories</span>
+            <span>Include memories and entities</span>
+          </label>
+        }
+
+        <!-- Skills, modes and jobs (all-or-nothing) -->
+        @if (contents.hasSetup) {
+          <label
+            class="flex w-fit items-center gap-2 text-sm text-(--color-text-primary)"
+            uiTooltip="Jobs come in paused, so nothing runs until you resume it"
+          >
+            <ui-checkbox [checked]="includeSetup()" (checkedChange)="includeSetup.set($event)" />
+            <span>Include skills, modes, and jobs (jobs come in paused)</span>
           </label>
         }
 
@@ -237,6 +248,24 @@
             <dd class="text-(--color-text-primary)">
               {{ result.memories?.imported_count ?? 0 }} imported, {{ result.memories?.duplicate_count ?? 0 }} duplicates
             </dd>
+          </div>
+          <div>
+            <dt class="text-xs font-medium uppercase tracking-wide text-(--color-text-secondary)">Entities</dt>
+            <dd class="text-(--color-text-primary)">
+              {{ result.entities?.created ?? 0 }} added, {{ result.entities?.skipped ?? 0 }} skipped
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs font-medium uppercase tracking-wide text-(--color-text-secondary)">Skills</dt>
+            <dd class="text-(--color-text-primary)">{{ result.skills?.created ?? 0 }} added, {{ result.skills?.skipped ?? 0 }} skipped</dd>
+          </div>
+          <div>
+            <dt class="text-xs font-medium uppercase tracking-wide text-(--color-text-secondary)">Modes</dt>
+            <dd class="text-(--color-text-primary)">{{ result.modes?.created ?? 0 }} added, {{ result.modes?.skipped ?? 0 }} skipped</dd>
+          </div>
+          <div>
+            <dt class="text-xs font-medium uppercase tracking-wide text-(--color-text-secondary)">Jobs</dt>
+            <dd class="text-(--color-text-primary)">{{ result.jobs?.created ?? 0 }} added, {{ result.jobs?.skipped ?? 0 }} skipped</dd>
           </div>
         </dl>
 
