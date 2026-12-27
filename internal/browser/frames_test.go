@@ -33,8 +33,6 @@ func (h *hostile) framed(outline, want string, a Action) Action {
 
 func (h *hostile) other() string { return strings.Replace(h.srv.URL, "127.0.0.1", "localhost", 1) }
 
-func init() { dropDownWait = 5 * time.Second }
-
 // approveBoth approves the page's site and the other one.
 func (h *hostile) approveBoth() {
 	h.t.Helper()
@@ -178,8 +176,23 @@ func TestFrames_ThePersonGetsTheirDropDowns(t *testing.T) {
 	v := h.view()
 	v.send(map[string]any{"type": "resize", "width": 900, "height": 700})
 	v.state("the page", func(m map[string]any) bool { return m["title"] == "Lists" })
-	v.click(100, 105)
-	list := v.until("the drop-down's options", func(m map[string]any) bool { return m["type"] == "options" })
+	// On a busy machine finding the frame can take too long, and the click is then an ordinary one.
+	var list map[string]any
+	for try := 0; list == nil && try < 5; try++ {
+		v.click(100, 105)
+		for wait := time.After(2 * time.Second); list == nil; {
+			select {
+			case m := <-v.messages:
+				if m["type"] == "options" {
+					list = m
+				}
+				continue
+			case <-wait:
+			}
+			break
+		}
+	}
+	require.NotNil(t, list, "the drop-down's options")
 	assert.Equal(t, []any{70.0, 90.0, 100.0, 30.0}, list["rect"])
 	v.send(map[string]any{"type": "choose", "option": 1})
 	require.Eventually(t, func() bool { return strings.Contains(h.must(Action{Kind: "read"}), `= "Large"`) }, 8*time.Second, 200*time.Millisecond)

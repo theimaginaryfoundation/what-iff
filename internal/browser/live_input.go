@@ -10,10 +10,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// dropDownWait is how long to look for where a frame lies before a click on its drop-down is passed
-// on as an ordinary one. Tests on a busy machine allow more.
-var dropDownWait = 500 * time.Millisecond
-
 // receive handles the client's messages in order until the connection ends. What is typed is
 // never logged.
 func (l *live) receive(ctx context.Context) {
@@ -192,7 +188,7 @@ func (l *live) key(page *Page, in liveInput) error {
 // openList sends the options of the drop-down at a point, if there is one.
 func (l *live) openList(ctx context.Context, page *Page, x, y float64) (bool, error) {
 	// A page that is busy, or has just opened a message box, must not hold up what comes next.
-	wait := dropDownWait
+	const wait = 500 * time.Millisecond
 	outer := ctx
 	ctx, cancel := context.WithTimeout(outer, wait)
 	defer cancel()
