@@ -7,6 +7,7 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
 import { RELAY_EMPTY_ALLOW_NOTE, RELAY_POST_WITHOUT_ASKING_HINT, RELAY_UNRESTRICTED_WARNING } from '../relay/relay-copy';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
+import { RelayBindingAckComponent, RelaySandboxPillComponent } from '../relay/relay-binding-sandbox.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { RELAY_TONE_CLASS, RELAY_UI } from '../relay/relay-ui';
 import { SLACK_USER_IDS, SlackBinding, SlackService, UpdateSlackBindingRequest, slackBindingLabel } from './slack.service';
@@ -29,7 +30,15 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents' | 
 @Component({
   selector: 'app-slack-binding',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, RouterLink, RelayBindingThreadComponent, RelayIdChipsComponent],
+  imports: [
+    CheckboxComponent,
+    DatePipe,
+    RouterLink,
+    RelayBindingAckComponent,
+    RelayBindingThreadComponent,
+    RelayIdChipsComponent,
+    RelaySandboxPillComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let b = binding();
@@ -46,13 +55,7 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents' | 
             <span [class]="ui.chip + ' ' + statusClass(b.status)" data-testid="slack-binding-status">{{
               b.status === 'active' ? 'Connected' : 'Broken'
             }}</span>
-            @if (b.chat_sandboxed === true) {
-              <span [class]="ui.chip + ' ' + tone.good" data-testid="slack-binding-sandboxed">Sandboxed thread</span>
-            } @else if (b.chat_sandboxed === false) {
-              <span [class]="ui.chip + ' ' + tone.warn" data-testid="slack-binding-unsandboxed">
-                {{ b.allow_unrestricted ? 'Not sandboxed (acknowledged)' : 'Not sandboxed: paused' }}
-              </span>
-            }
+            <app-relay-sandbox-pill [binding]="b" testIdPrefix="slack-binding" />
             @if (!b.allow_user_ids.length) {
               <span [class]="ui.chip + ' ' + tone.paused" data-testid="slack-binding-open-to-anyone">Open to anyone in the channel</span>
             }
@@ -76,18 +79,14 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents' | 
           @if (b.last_error) {
             <p [class]="ui.error" data-testid="slack-binding-error">{{ b.last_error }}</p>
           }
-          @if (b.chat_sandboxed === false) {
-            <label class="mt-2 flex max-w-xl items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
-              <ui-checkbox
-                class="mt-0.5"
-                [checked]="b.allow_unrestricted"
-                [disabled]="state.busy()"
-                (change)="setFlag('allow_unrestricted', $any($event.target))"
-                testId="slack-binding-ack"
-              />
-              <span>This thread is not sandboxed. {{ unrestrictedWarning }} Until this is ticked, mentions here are not answered.</span>
-            </label>
-          }
+          <app-relay-binding-ack
+            [binding]="b"
+            [unsandboxedWarning]="unrestrictedWarning"
+            triggers="mentions"
+            testIdPrefix="slack-binding"
+            [disabled]="state.busy()"
+            (toggled)="setFlag('allow_unrestricted', $event)"
+          />
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">

@@ -4,6 +4,7 @@ import { provideRouter } from '@angular/router';
 import { Subject, of } from 'rxjs';
 
 import { ContextPanelService } from '../chat/services/context-panel.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { RelayComposerBinding, RelayComposerToggleComponent } from './relay-composer-toggle.component';
 
 interface ChatState {
@@ -51,6 +52,7 @@ describe('RelayComposerToggleComponent when the chat changes', () => {
       imports: [RelayComposerToggleComponent],
       providers: [
         provideRouter([]),
+        provideTestChatGroups(),
         {
           provide: ContextPanelService,
           useValue: { activeChatId, latestBreakdown: signal(null), activeChat: signal({ id: 'chat-1', context_scope: 'sandbox' }) },

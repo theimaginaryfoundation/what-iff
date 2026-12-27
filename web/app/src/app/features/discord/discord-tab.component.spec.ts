@@ -6,6 +6,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { DiscordTabComponent } from './discord-tab.component';
 import { DiscordBinding, DiscordBot, DiscordService } from './discord.service';
 
@@ -66,6 +67,7 @@ describe('DiscordTabComponent', () => {
       imports: [DiscordTabComponent],
       providers: [
         provideRouter([]),
+        provideTestChatGroups(),
         { provide: DiscordService, useValue: discord },
         { provide: ConfirmationService, useValue: { confirm: vi.fn(async () => true) } },
         {
@@ -77,8 +79,9 @@ describe('DiscordTabComponent', () => {
                   { id: 'chat-open', name: 'My main thread', context_scope: 'account' },
                   { id: 'chat-unset', name: 'Old thread' },
                   { id: 'chat-safe', name: 'Sandbox', context_scope: 'sandbox' },
+                  { id: 'chat-shared', name: 'Session 2', context_scope: 'sandbox', group_id: 'g-shared' },
                 ],
-                total_count: 3,
+                total_count: 4,
                 page: 1,
               }),
             ),
@@ -178,6 +181,7 @@ describe('DiscordTabComponent', () => {
       await c.openConnect(c.bots()[0]);
       await c.pickGuild(c.bots()[0], 'g');
       c.pickChannel(c.bots()[0], 'c');
+      await settle();
       fixture.detectChanges();
       return c;
     }
@@ -204,6 +208,7 @@ describe('DiscordTabComponent', () => {
       expect(options).toContain('My main thread (not sandboxed)');
       expect(options).toContain('Old thread (not sandboxed)');
       expect(options).toContain('Sandbox (sandboxed)');
+      expect(options).toContain('Session 2 (shared sandbox)');
     });
 
     it('warns about a thread that is not sandboxed and will not connect it until the box is ticked', async () => {
@@ -240,6 +245,32 @@ describe('DiscordTabComponent', () => {
       const sent = discord['addBinding'].mock.calls[0][0];
       expect(sent.chat_id).toBe('chat-safe');
       expect(sent.allow_unrestricted).toBeUndefined();
+    });
+
+    it('needs the box for a thread in a shared sandbox, and says what the channel gets there', async () => {
+      const fixture = await create();
+      const c = await openConnect(fixture);
+      c.pickThread(c.bots()[0], 'chat-shared');
+      fixture.detectChanges();
+      const warning = q(fixture, 'discord-unrestricted-warning')!.textContent!;
+      expect(warning).toContain('This thread is in the shared sandbox “Harbor”.');
+      expect(warning).toContain('People in the channel could read notes from its other threads');
+      expect(warning).not.toContain('memories');
+      expect(c.canConnect(c.connectFor('bot1')!)).toBe(false);
+
+      q(fixture, 'discord-ack-unrestricted')!.click();
+      fixture.detectChanges();
+      await c.connect(c.bots()[0]);
+      expect(discord['addBinding']).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 'chat-shared', allow_unrestricted: true }));
+    });
+
+    it('names the shared sandbox of a channel’s thread, and what is left to do about it', async () => {
+      const fixture = await create([{ ...binding, chat_id: 'chat-shared', chat_sandboxed: false }]);
+      expect(q(fixture, 'discord-binding-unsandboxed')).toBeNull();
+      expect(q(fixture, 'discord-binding-shared-sandbox')!.textContent?.trim()).toBe('Shared sandbox: paused');
+      const row = q(fixture, 'discord-binding')!.textContent!.replace(/\s+/g, ' ');
+      expect(row).toContain('This thread is in the shared sandbox “Harbor”.');
+      expect(row).toContain('Until this is ticked, tags here are not answered. Or move the channel to a new sandboxed thread.');
     });
 
     it('resets the acknowledgement when another thread is chosen', async () => {

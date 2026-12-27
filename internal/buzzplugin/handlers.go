@@ -825,7 +825,7 @@ func (h *Handler) listBindings(w http.ResponseWriter, r *http.Request) {
 
 // unrestrictedBindMsg is the 400 for binding a thread that is not sandboxed.
 const unrestrictedBindMsg = "That thread is not sandboxed, so anyone allowed to mention the persona could use your memories, " +
-	"other conversations, files and scratchpad. Sandbox the thread first, or confirm with allow_unrestricted."
+	"other conversations, files and scratchpad. Choose a new sandboxed thread, or confirm with allow_unrestricted."
 
 // bindableChat decides whether chatID may be bound to a Buzz channel (or a binding repointed to
 // it), as for Discord: a sandboxed thread always may; any other only with the owner's explicit

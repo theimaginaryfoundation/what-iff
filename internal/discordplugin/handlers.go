@@ -435,7 +435,7 @@ func (h *Handler) listBindings(w http.ResponseWriter, r *http.Request) {
 // drives this thread, so a thread that can read the account hands them the owner's
 // name, memories, other conversations, files and scratchpad.
 const unrestrictedBindMsg = "That thread is not sandboxed, so anyone allowed to tag the bot could use your memories, " +
-	"other conversations, files and scratchpad. Sandbox the thread first, or confirm with allow_unrestricted."
+	"other conversations, files and scratchpad. Choose a new sandboxed thread, or confirm with allow_unrestricted."
 
 // bindableChat decides whether chatID may be bound to a Discord channel (or a
 // binding repointed to it). A sandboxed thread always may; any other only with the

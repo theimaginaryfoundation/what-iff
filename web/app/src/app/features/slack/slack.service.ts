@@ -72,9 +72,12 @@ export interface SlackBinding {
   answer_agents: boolean;
   /** The persona may post here from its other threads without asking, though this one is sandboxed. */
   post_without_asking: boolean;
-  /** The owner's acknowledgement that the bound thread is not sandboxed. */
+  /** The owner's acknowledgement that the bound thread is not sandboxed on its own. */
   allow_unrestricted: boolean;
-  /** Whether the bound thread is sandboxed right now (computed by the API; absent when unknown). */
+  /**
+   * Whether the bound thread is sandboxed on its own right now (computed by the API; absent when
+   * unknown). False for one in a shared sandbox too, which needs the acknowledgement as well.
+   */
   chat_sandboxed?: boolean;
   status: SlackBindingStatus;
   last_error?: string | null;
@@ -136,7 +139,7 @@ export interface CreateSlackBindingRequest {
   deny_user_ids?: string[];
   answer_agents?: boolean;
   post_without_asking?: boolean;
-  /** Required to bind an existing thread that is not sandboxed. */
+  /** Required to bind an existing thread that is not sandboxed on its own. */
   allow_unrestricted?: boolean;
 }
 

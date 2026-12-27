@@ -2,6 +2,7 @@ package relaykit
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -19,7 +20,9 @@ func RelayThreadOpenWithoutAcknowledgement(chat *models.Chat) bool {
 const (
 	sharedSandboxBindMsg = "That thread is in a shared sandbox, so anyone allowed to mention the persona could read and change " +
 		"the scratchpad its other threads use. Connect a sandboxed thread of its own, or confirm with allow_unrestricted."
-	sharedSandboxWarning = "Paused: this thread is in a shared sandbox, so mentions are not answered. " +
+	// pausedPrefix starts every warning ThreadOpen records, whatever version of the wording it was written with.
+	pausedPrefix         = "Paused: this thread is "
+	sharedSandboxWarning = pausedPrefix + "in a shared sandbox, so mentions are not answered. " +
 		"Connect a sandboxed thread of its own, or acknowledge that anyone allowed to mention the persona may read and change " +
 		"the scratchpad the sandbox's threads share."
 )
@@ -48,8 +51,8 @@ type Gate struct {
 	Broken    bool
 	LastError *string
 	// Warning is recorded on the binding while tags are dropped because the thread is not
-	// sandboxed (a thread in a shared sandbox gets its own wording); DeletedError when the thread no
-	// longer exists.
+	// sandboxed (a thread in a shared sandbox gets its own wording). It starts with pausedPrefix, by
+	// which it is found and cleared later. DeletedError is recorded when the thread no longer exists.
 	Warning      string
 	DeletedError string
 
@@ -91,7 +94,7 @@ func ThreadOpen(g Gate) bool {
 		warning = sharedSandboxWarning
 	}
 	clearWarning := func() {
-		if g.LastError != nil && (*g.LastError == g.Warning || *g.LastError == sharedSandboxWarning) && g.SetLastError != nil {
+		if g.LastError != nil && strings.HasPrefix(*g.LastError, pausedPrefix) && g.SetLastError != nil {
 			g.SetLastError("")
 		}
 	}

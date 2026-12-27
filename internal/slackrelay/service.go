@@ -93,7 +93,7 @@ const WorkingReaction = "eyes"
 // Recorded on a binding or app (shown in the app, never posted to Slack).
 const (
 	UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Slack mentions are not answered. " +
-		"Sandbox the thread again, or acknowledge that anyone allowed to mention the persona may use everything the thread can read."
+		"Move the channel to a new sandboxed thread, or acknowledge that anyone allowed to mention the persona may use everything the thread can read."
 	ThreadDeletedError     = "The relay thread was deleted. Connect this channel to another thread."
 	RemovedFromChannel     = "The persona's app was removed from this channel. Invite it back in Slack (/invite), then reactivate."
 	AppUninstalledError    = "The app was uninstalled from the workspace, or its token was revoked. Reinstall it and paste the new bot token."

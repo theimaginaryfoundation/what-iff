@@ -100,7 +100,7 @@ const TurnSource = "discord"
 // never posted to Discord) when tags are being dropped because the bound thread
 // is no longer sandboxed and the binding carries no acknowledgement.
 const UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Discord tags are not answered. " +
-	"Sandbox the thread again, or acknowledge that anyone allowed to tag the bot may use everything the thread can read."
+	"Move the channel to a new sandboxed thread, or acknowledge that anyone allowed to tag the bot may use everything the thread can read."
 
 // busyNoticeEvery bounds how often one binding posts NoticeBusy, so a flood of
 // tags cannot make the bot flood the channel back.

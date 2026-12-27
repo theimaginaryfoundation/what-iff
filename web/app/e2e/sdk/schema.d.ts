@@ -22828,7 +22828,7 @@ export interface components {
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
-            /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
+            /** @description Whether the bound thread is sandboxed on its own right now; false in a shared sandbox, which needs the acknowledgement too (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
             status: "active" | "broken";
@@ -23033,7 +23033,7 @@ export interface components {
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
-            /** @description Whether the bound thread is sandboxed right now (computed) */
+            /** @description Whether the bound thread is sandboxed on its own right now; false in a shared sandbox, which needs the acknowledgement too (computed) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
             status: "active" | "broken";
@@ -23202,7 +23202,7 @@ export interface components {
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
-            /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
+            /** @description Whether the bound thread is sandboxed on its own right now; false in a shared sandbox, which needs the acknowledgement too (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
             status: "active" | "broken";

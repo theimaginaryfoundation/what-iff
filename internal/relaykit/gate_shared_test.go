@@ -30,6 +30,14 @@ func TestThreadOpen_SharedSandboxNeedsTheAcknowledgement(t *testing.T) {
 	require.Empty(t, recorded, "acknowledging it clears the warning")
 	require.False(t, withdrawn, "the acknowledgement is still needed, so it stays")
 
+	// A warning recorded before its wording changed is cleared too; an error that isn't one stays.
+	older, other := "Paused: this thread is no longer sandboxed. Sandbox it again.", "The app was uninstalled."
+	recorded = "unchanged"
+	require.True(t, ThreadOpen(gate(shared, true, &other)))
+	require.Equal(t, "unchanged", recorded)
+	require.True(t, ThreadOpen(gate(shared, true, &older)))
+	require.Empty(t, recorded)
+
 	// The shared sandbox is deleted: the thread is on its own again.
 	stale := sharedSandboxWarning
 	recorded = "unchanged"

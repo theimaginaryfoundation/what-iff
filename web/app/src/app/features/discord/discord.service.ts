@@ -3,6 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
+import { ChatGroup } from '../../core/models/chat-group.model';
+import { Chat, isSandboxed } from '../../core/models/chat.model';
 import { relayAvailability } from '../relay/relay-availability';
 import { RELAY_EMPTY_ALLOW_NOTE } from '../relay/relay-copy';
 import { RelayIdKind } from '../relay/relay-id-chips.component';
@@ -54,11 +56,14 @@ export interface DiscordBinding {
   /** How many of those decisions the channel may use a day (UTC), 1 to MAX_LISTEN_DAILY_CHECKS. */
   listen_daily_checks: number;
   /**
-   * The owner's acknowledgement that the bound thread is not sandboxed: anyone allowed to tag the
-   * bot can use what it reads. Without it the relay answers only sandboxed threads.
+   * The owner's acknowledgement that the bound thread is not sandboxed on its own: anyone allowed to
+   * tag the bot can use what it reads. Without it the relay answers only threads that are.
    */
   allow_unrestricted: boolean;
-  /** Whether the bound thread is sandboxed right now (computed by the API; absent when unknown). */
+  /**
+   * Whether the bound thread is sandboxed on its own right now (computed by the API; absent when
+   * unknown). False for one in a shared sandbox too, which needs the acknowledgement as well.
+   */
   chat_sandboxed?: boolean;
   status: DiscordBindingStatus;
   last_error?: string | null;
@@ -113,7 +118,7 @@ export interface CreateDiscordBindingRequest {
   inbound_enabled?: boolean;
   allow_user_ids?: string[];
   deny_user_ids?: string[];
-  /** Required to bind an existing thread that is not sandboxed. */
+  /** Required to bind an existing thread that is not sandboxed on its own. */
   allow_unrestricted?: boolean;
 }
 
@@ -127,7 +132,7 @@ export interface UpdateDiscordBindingRequest {
   answer_name?: boolean;
   listen?: boolean;
   listen_daily_checks?: number;
-  /** Acknowledge (true) or withdraw (false) that the bound thread is not sandboxed. */
+  /** Acknowledge (true) or withdraw (false) that the bound thread is not sandboxed on its own. */
   allow_unrestricted?: boolean;
   reactivate?: boolean;
 }
@@ -150,11 +155,12 @@ export const DISCORD_USER_IDS: RelayIdKind = {
 };
 
 /**
- * Whether a thread needs the owner's acknowledgement to be driven from Discord: anything that is
- * not sandboxed (an unset flag means not sandboxed). Mirrors the backend rule.
+ * Whether a thread needs the owner's acknowledgement to be driven from Discord, Slack or Buzz: any
+ * that is not sandboxed (an unset scope means not sandboxed), and one in a shared sandbox, whose notes
+ * its other threads go by (ADR 0x069). Mirrors relaykit.RelayThreadOpenWithoutAcknowledgement.
  */
-export function needsRelayAcknowledgement(sandboxed: boolean | null | undefined): boolean {
-  return sandboxed !== true;
+export function needsRelayAcknowledgement(thread: Pick<Chat, 'context_scope'>, sharedSandbox: ChatGroup | null): boolean {
+  return !isSandboxed(thread) || sharedSandbox !== null;
 }
 
 /** "#general · Home" for a binding; "Direct messages" for the owner's DMs. */

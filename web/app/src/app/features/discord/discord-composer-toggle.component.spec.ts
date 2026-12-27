@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
 import { ContextPanelService } from '../chat/services/context-panel.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { DiscordComposerToggleComponent } from './discord-composer-toggle.component';
 import { DiscordBinding, DiscordChatState, DiscordService } from './discord.service';
 
@@ -38,7 +39,10 @@ async function settle(): Promise<void> {
 describe('DiscordComposerToggleComponent', () => {
   const activeChatId = signal<string | null>('chat-1');
   const latestBreakdown = signal<unknown>(null);
-  const activeChat = signal<{ id: string; context_scope?: 'account' | 'sandbox' } | null>({ id: 'chat-1', context_scope: 'sandbox' });
+  const activeChat = signal<{ id: string; context_scope?: 'account' | 'sandbox'; group_id?: string } | null>({
+    id: 'chat-1',
+    context_scope: 'sandbox',
+  });
   let state: DiscordChatState;
   let setPostNextReply: ReturnType<typeof vi.fn>;
 
@@ -48,6 +52,7 @@ describe('DiscordComposerToggleComponent', () => {
       imports: [DiscordComposerToggleComponent],
       providers: [
         provideRouter([]),
+        provideTestChatGroups(),
         { provide: ContextPanelService, useValue: { activeChatId, latestBreakdown, activeChat } },
         { provide: DiscordService, useValue: { available: () => of(enabled), chatState: () => of(state), setPostNextReply } },
       ],
@@ -92,8 +97,24 @@ describe('DiscordComposerToggleComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid=discord-paused-note]')).toBeNull();
   });
 
-  it('says nothing once the binding is acknowledged', async () => {
-    activeChat.set({ id: 'chat-1', context_scope: 'account' });
+  it('says tags are paused in a shared sandbox too, by its name, but not for a sandboxed thread in a folder', async () => {
+    activeChat.set({ id: 'chat-1', context_scope: 'sandbox', group_id: 'g-shared' });
+    const fixture = await create();
+    const note = () => fixture.nativeElement.querySelector('[data-testid=discord-paused-note]') as HTMLElement | null;
+    expect(note()!.textContent!.replace(/\s+/g, ' ')).toContain(
+      'This thread is in the shared sandbox “Harbor”, so Discord tags in #general · Home are paused until you acknowledge it',
+    );
+
+    activeChat.set({ id: 'chat-1', context_scope: 'sandbox', group_id: 'g-folder' });
+    fixture.detectChanges();
+    expect(note()).toBeNull();
+  });
+
+  it.each([
+    { id: 'chat-1', context_scope: 'account' as const },
+    { id: 'chat-1', context_scope: 'sandbox' as const, group_id: 'g-shared' },
+  ])('says nothing once the binding is acknowledged ($context_scope)', async chat => {
+    activeChat.set(chat);
     state = { bindings: [{ ...binding, allow_unrestricted: true }], pending_binding_ids: [], links: [] };
     const fixture = await create();
     expect(fixture.nativeElement.querySelector('[data-testid=discord-paused-note]')).toBeNull();

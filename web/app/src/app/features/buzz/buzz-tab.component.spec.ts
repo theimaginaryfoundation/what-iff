@@ -7,6 +7,7 @@ import { of, throwError } from 'rxjs';
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { BuzzTabComponent } from './buzz-tab.component';
 import { BuzzAgent, BuzzBinding, BuzzCommunity, BuzzJoinPolicy, BuzzService } from './buzz.service';
 
@@ -105,6 +106,7 @@ describe('BuzzTabComponent', () => {
       imports: [BuzzTabComponent],
       providers: [
         provideRouter([]),
+        provideTestChatGroups(),
         provideMarkdown(),
         { provide: BuzzService, useValue: buzz },
         { provide: ConfirmationService, useValue: { confirm: vi.fn(async () => true) } },
@@ -116,6 +118,7 @@ describe('BuzzTabComponent', () => {
                 results: [
                   { id: 'chat-open', name: 'My main thread', context_scope: 'account' },
                   { id: 'chat-safe', name: 'Sandbox', context_scope: 'sandbox' },
+                  { id: 'chat-shared', name: 'Session 2', context_scope: 'sandbox', group_id: 'g-shared' },
                 ],
                 total_count: 2,
                 page: 1,
@@ -433,6 +436,21 @@ describe('BuzzTabComponent', () => {
       await click('buzz-connect');
       expect(buzz['addBinding']).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 'chat-open', allow_unrestricted: true }));
     });
+
+    it('needs the acknowledgement for a thread in a shared sandbox too', async () => {
+      const { all, click, tick, q, refresh } = await openChannels();
+      await click('buzz-channel-connect', channelRow(all, 'dev'));
+      const select = q<HTMLSelectElement>('buzz-thread-select')!;
+      select.value = 'chat-shared';
+      select.dispatchEvent(new Event('change'));
+      await refresh();
+
+      expect(q('buzz-unrestricted-warning')!.textContent).toContain('This thread is in the shared sandbox “Harbor”.');
+      expect(q<HTMLButtonElement>('buzz-connect')!.disabled).toBe(true);
+      await tick('buzz-ack-unrestricted');
+      await click('buzz-connect');
+      expect(buzz['addBinding']).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 'chat-shared', allow_unrestricted: true }));
+    });
   });
 
   describe('a binding', () => {
@@ -478,6 +496,12 @@ describe('BuzzTabComponent', () => {
       await tick(id, !saved);
       expect(q<HTMLInputElement>(id)!.checked).toBe(saved);
       expect(q('buzz-error')!.textContent).toContain('Relay is down.');
+    });
+
+    it('names the shared sandbox of a channel’s thread', async () => {
+      const { q } = await create({ bindings: [{ ...binding, chat_id: 'chat-shared', chat_sandboxed: false, allow_unrestricted: true }] });
+      expect(q('buzz-binding-shared-sandbox')!.textContent?.trim()).toBe('Shared sandbox (acknowledged)');
+      expect(q('buzz-binding')!.textContent).toContain('This thread is in the shared sandbox “Harbor”.');
     });
 
     it('saves who can mention the persona, as hex keys', async () => {

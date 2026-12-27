@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 
 import { ContextPanelService } from '../chat/services/context-panel.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { SlackComposerToggleComponent } from './slack-composer-toggle.component';
 import { SlackBinding, SlackChatState, SlackService } from './slack.service';
 
@@ -44,6 +45,7 @@ describe('SlackComposerToggleComponent', () => {
       imports: [SlackComposerToggleComponent],
       providers: [
         provideRouter([]),
+        provideTestChatGroups(),
         { provide: ContextPanelService, useValue: { activeChatId, latestBreakdown, activeChat } },
         { provide: SlackService, useValue: { available: () => of(enabled), chatState: () => of(state), setPostNextReply } },
       ],

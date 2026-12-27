@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
 import { ContextPanelService } from '../chat/services/context-panel.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { BuzzComposerToggleComponent } from './buzz-composer-toggle.component';
 import { BuzzBinding, BuzzChatState, BuzzService } from './buzz.service';
 
@@ -43,6 +44,7 @@ describe('BuzzComposerToggleComponent', () => {
       imports: [BuzzComposerToggleComponent],
       providers: [
         provideRouter([]),
+        provideTestChatGroups(),
         { provide: ContextPanelService, useValue: { activeChatId, latestBreakdown, activeChat } },
         { provide: BuzzService, useValue: { available: () => of(enabled), chatState: () => of(state), setPostNextReply } },
       ],
