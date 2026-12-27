@@ -30,6 +30,7 @@ Notes:
 - memory_id must be the full id (memory:<uuid> or the bare uuid) from find_context or the loaded memories.
 - content replaces the memory's text entirely: write the whole corrected memory, not a diff.
 - The same memories archive_memory may touch can be updated; starred memories and conversation summaries cannot.
+- confidence can change with the wording; leave it out to keep the memory's own.
 - reason (short) says what changed and why; it is kept in the extraction log the user can read.`
 
 // UpdateMemoryToolSpec is the function-tool shape for update_memory.
@@ -45,6 +46,7 @@ var UpdateMemoryToolSpec = FunctionToolSpec{
 			"type":        "string",
 			"description": "The whole corrected memory text, which replaces the old text.",
 		},
+		"confidence": MemoryConfidenceProperty,
 		"reason": map[string]interface{}{
 			"type":        "string",
 			"description": "What changed and why, in a few words (e.g. 'promoted to senior in October').",
@@ -79,6 +81,8 @@ type updateMemoryArgs struct {
 	MemoryID string `json:"memory_id"`
 	Content  string `json:"content"`
 	Reason   string `json:"reason"`
+	// Confidence is optional and read with memoryConfidenceArg.
+	Confidence any `json:"confidence,omitempty"`
 }
 
 type updateMemoryResult struct {
@@ -147,7 +151,11 @@ func (t *UpdateMemoryTool) Update(ctx context.Context, chat *models.Chat, extern
 		return fail("the new content is the same as the memory's; nothing to update")
 	}
 
-	updated, err := t.store.UpdateMemory(ctx, chat.UserID, id, models.MemoryPatch{Content: &content, UnlessStarred: true})
+	patch := models.MemoryPatch{Content: &content, UnlessStarred: true}
+	if confidence := memoryConfidenceArg(a.Confidence); confidence != "" {
+		patch.Confidence = &confidence
+	}
+	updated, err := t.store.UpdateMemory(ctx, chat.UserID, id, patch)
 	if errors.Is(err, datastore.ErrMemoryStarred) {
 		// Starred between the check above and the write.
 		return fail(fmt.Sprintf("memory %s cannot be updated: %s", id, memoryStarredReason))

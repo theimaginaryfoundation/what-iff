@@ -500,6 +500,12 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   **`checkpointArchivalContext`** appends the just-completed assistant reply before cloning (inference `ModelContext` predates that turn; OpenAI gets it via `PreviousResponseID`).
   The summarizer uses the **pristine** original `ModelContext` plus explicit `AssistantReply` through unified `summarizeConversationForCheckpoint` (the memory-role utility model, same prompt as OpenAI); it must not reuse the scratchpad clone.
   OpenAI summarizer threads off assistant `ResponseID`; Claude has no OpenAI thread ID.
+- **Checkpoint memory merge confidence:** the merge pass sees each candidate's confidence, and `resolveGroupConfidence` (`memory_merge_infer.go`) keeps the highest in each group, because repetition is corroboration.
+  An answer below that highest is taken as the model finding the members disagree, and is passed to the datastore as `ConfidenceLowered`.
+  `refreshStoredCandidates` reads the stored members' current confidence.
+  If that read fails, a stored memory known only from the `MemoryRefs` snapshot has no known confidence; it is left out rather than assumed medium.
+  The model's answer is normalized to a bucket first; anything else counts as no answer, never as a downgrade.
+  `planFoldGroup` resolves it again once `withoutOtherStarred` has dropped the starred members the fold leaves alone, and with a survivor passes on only the new members' highest, since the datastore reads the stored members' values from their locked rows.
 - **Checkpoint merge candidates (`memory.go`, `memory_merge_infer.go`):** `refreshStoredCandidates` reads the loaded and replayed memories again before grouping, so an archived one is left out and an edited one is judged by its current text.
   `normalizeMergeGroups` drops what the grouping model gets wrong (a candidate in two groups, or twice in one, an empty group, a link of one), and `ensureAllCandidatesCovered` picks up whatever that leaves out, so each new fact is stored once.
   A fold whose survivor was archived in the meantime stores its new members on their own (`memoryFoldPlan.NewMembersAlone`), and a link member that can't be embedded doesn't keep the others from being stored.

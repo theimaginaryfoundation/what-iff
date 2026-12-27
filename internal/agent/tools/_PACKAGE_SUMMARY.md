@@ -139,6 +139,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   Refusals share `sandboxedNote`, so the model gets one consistent message.
 - **One save path (ADR 0x059):** `create_memory` saves through `internal/memorysave`.
   Its optional `about` names (and `[[Name]]` links in the content) file the fact under those subjects' entity pages: created, appended as a bullet, or skipped with a reason, which the result lists under `entities` (or `note` when no page could be touched).
+  Its optional `confidence` (low, medium, high) is read by `memoryConfidenceArg`: a missing or wrong value saves the default and never costs the memory.
   `entity_write` is for curating whole pages; its `append` creates a missing page and says so in the result's note.
 - **Memory provenance:** `CreateMemoryToolWithOrigin` writes the origin the agent computed for the turn (external in a Discord relay thread); its optional `speaker` argument names the Discord user a memory came from and is ignored elsewhere.
   `find_context` shows external memories through the shared formatter (`source=external(...)`) and marks a relay thread's summary chunks with `provenance`; distillation material carries the same note.

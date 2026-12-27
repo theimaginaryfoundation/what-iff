@@ -430,6 +430,7 @@ func (a *Agent) refreshStoredCandidates(ctx context.Context, userID uuid.UUID, c
 			c.Content = strings.TrimSpace(mem.Content)
 			c.Scope = normalizeMemoryScope(mem.Scope)
 			c.Starred = mem.Starred
+			c.Confidence = models.MemoryConfidenceFromFloat(mem.Confidence)
 		}
 		out = append(out, c)
 	}

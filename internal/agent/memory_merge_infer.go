@@ -33,10 +33,12 @@ import (
 //     related-but-distinct and must be preserved as separate surfaces (link). Collapsing the
 //     latter loses functional surface area.
 //   - Repetition is corroboration: independent re-arrival at the same fact should RAISE
-//     confidence, not lower it. Only downgrade when members actually disagree.
+//     confidence, not lower it. Only downgrade when members actually disagree. The candidates
+//     show their confidence so an answer below the highest is a judgment, not a guess; code
+//     applies the rule either way (resolveGroupConfidence).
 const memoryMergeGroupingPrompt = `You are reviewing your own long-term memory for consistency, in your own voice and point of view. You wrote (or would have written) these; decide which are really the same thing.
 
-You receive a numbered list of memory candidates. Each has a scope tag (User = global, Chat = thread-specific) and may include an existing memory_id.
+You receive a numbered list of memory candidates. Each has a scope tag (User = global, Chat = thread-specific) and may include its confidence and an existing memory_id.
 
 ## Your task
 
@@ -53,7 +55,7 @@ For each cluster, choose ONE relation:
 - Every candidate appears in exactly one group. Singletons use relation "merge".
 - NEVER group across scopes. User and Chat are always separate groups.
 - Do not group genuinely unrelated facts.
-- Confidence: independent re-arrival at the same fact = corroboration → keep HIGHEST confidence. Only downgrade when members disagree or seem uncertain.
+- Confidence: independent re-arrival at the same fact = corroboration → keep HIGHEST confidence. Only downgrade when members contradict each other; a member's own low confidence is not by itself a reason to lower the group.
 - Keep output compact: for any SINGLE-member group (a memory kept as-is), leave canonical_content EMPTY ("") — never echo the memory's text back. Only fill canonical_content when merging two or more members (the folded statement) or labeling a link.
 
 Return JSON groups with member_indices, relation, canonical_content, scope, and confidence.`
@@ -67,8 +69,10 @@ var memoryMergeGroupingSchema = provider.GenerateSchema[models.MemoryMergeGroupi
 const memoryMergeMaxOutputTokens = 16384
 
 type memoryMergeCandidate struct {
-	Content    string
-	Scope      string
+	Content string
+	Scope   string
+	// Confidence is empty when unknown: a stored memory reached only through the MemoryRefs
+	// snapshot, which carries none, until refreshStoredCandidates reads it.
 	Confidence models.MemoryConfidence
 	MemoryID   *uuid.UUID
 	IsNew      bool
@@ -170,10 +174,9 @@ func buildMemoryMergeCandidates(modelContext *provider.ModelContext, liveMemorie
 			continue
 		}
 		candidates = append(candidates, memoryMergeCandidate{
-			Content:    content,
-			Scope:      ref.Scope,
-			Confidence: models.MemoryConfidenceMedium,
-			MemoryID:   ref.MemoryID,
+			Content:  content,
+			Scope:    ref.Scope,
+			MemoryID: ref.MemoryID,
 		})
 		markSeen(ref.MemoryID, content, ref.Scope)
 	}
@@ -209,7 +212,7 @@ func buildMemoryMergeCandidates(modelContext *provider.ModelContext, liveMemorie
 		markSeen(idPtr, content, scope)
 	}
 
-	markStarredCandidates(candidates, liveMemories)
+	applyLiveMemoryTraits(candidates, liveMemories)
 
 	for _, item := range extracted {
 		scope := normalizeMemoryScope(item.Scope)
@@ -249,6 +252,9 @@ func formatMemoryMergeCandidateList(candidates []memoryMergeCandidate) string {
 		}
 		if c.Scope != "" {
 			line += fmt.Sprintf(" [scope=%s]", c.Scope)
+		}
+		if c.Confidence != "" {
+			line += fmt.Sprintf(" [confidence=%s]", c.Confidence)
 		}
 		b.WriteString(line)
 		b.WriteByte('\n')
@@ -342,6 +348,7 @@ func (a *Agent) inferMemoryMergeGroups(ctx context.Context, userID uuid.UUID, pe
 	// Singletons now arrive with empty canonical_content (prompt trims them to shrink output); fill
 	// it from the member before planning, since persistence requires non-empty canonical content.
 	backfillCanonicalContent(groups, candidates)
+	resolveGroupConfidence(groups, candidates)
 	// Completeness net: any candidate the model omitted or a truncation dropped is exact-grouped so
 	// it is still processed. Fail-forward — this may create a duplicate that a later checkpoint
 	// merges back, which is acceptable.
@@ -369,7 +376,6 @@ func exactMergeGroupsForIndices(candidates []memoryMergeCandidate, indices []int
 	type bucket struct {
 		indices []int
 		scope   string
-		conf    models.MemoryConfidence
 	}
 	buckets := make(map[string]*bucket)
 	order := make([]string, 0)
@@ -381,14 +387,11 @@ func exactMergeGroupsForIndices(candidates []memoryMergeCandidate, indices []int
 		key := memoryutil.NormalizeContentForDedupe(c.Content) + "\x00" + c.Scope
 		b, ok := buckets[key]
 		if !ok {
-			b = &bucket{scope: c.Scope, conf: c.Confidence}
+			b = &bucket{scope: c.Scope}
 			buckets[key] = b
 			order = append(order, key)
 		}
 		b.indices = append(b.indices, i)
-		if memoryConfidenceRank[c.Confidence] < memoryConfidenceRank[b.conf] {
-			b.conf = c.Confidence
-		}
 	}
 	groups := make([]models.MemoryMergeGroupProposal, 0, len(order))
 	for _, key := range order {
@@ -398,7 +401,7 @@ func exactMergeGroupsForIndices(candidates []memoryMergeCandidate, indices []int
 			Relation:         models.MemoryMergeRelationMerge,
 			CanonicalContent: candidates[b.indices[0]].Content,
 			Scope:            b.scope,
-			Confidence:       b.conf,
+			Confidence:       highestMemberConfidence(b.indices, candidates),
 		})
 	}
 	return groups
@@ -419,6 +422,66 @@ func backfillCanonicalContent(groups []models.MemoryMergeGroupProposal, candidat
 			}
 		}
 	}
+}
+
+// highestMemberConfidence is the highest known confidence among a group's members, or empty when
+// none is known.
+func highestMemberConfidence(indices []int, candidates []memoryMergeCandidate) models.MemoryConfidence {
+	var highest models.MemoryConfidence
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(candidates) || candidates[idx].Confidence == "" {
+			continue
+		}
+		if c := candidates[idx].Confidence; highest == "" || c.Float() > highest.Float() {
+			highest = c
+		}
+	}
+	return highest
+}
+
+// resolveGroupConfidence sets each merge group's confidence from its members. Repetition is
+// corroboration, so it is their highest, whatever the model answered above that. An answer below
+// the highest for two or more members is the downgrade the prompt allows when they disagree, and
+// stands, marked ConfidenceLowered. A memory on its own keeps its confidence.
+func resolveGroupConfidence(groups []models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) {
+	for i := range groups {
+		g := &groups[i]
+		if g.Relation == models.MemoryMergeRelationLink {
+			continue // linked members each keep their own
+		}
+		// An answer outside the three buckets is no answer: read as medium
+		// (MemoryConfidence.Float) it would downgrade a high group.
+		answer, highest := models.ParseMemoryConfidence(string(g.Confidence)), highestMemberConfidence(g.MemberIndices, candidates)
+		if len(g.MemberIndices) > 1 && answer != "" && highest != "" && answer.Float() < highest.Float() {
+			g.Confidence, g.ConfidenceLowered = answer, true
+			continue
+		}
+		g.Confidence = highest
+	}
+}
+
+// foldGroupConfidence settles the confidence a fold passes on once withoutOtherStarred has dropped
+// the starred members it leaves alone: none of them may raise it, or make the model's answer read
+// as a downgrade. It resolves the group again over the remaining members (a downgrade's Confidence
+// is still the model's answer; otherwise it is the old highest, which is at least the new one).
+// With a survivor the datastore reads the stored members' values from their locked rows, which
+// also leaves out a member starred after planning, so only the new members' highest is passed on,
+// empty when there are none. A downgrade passes as it is.
+func foldGroupConfidence(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate, hasSurvivor bool) models.MemoryMergeGroupProposal {
+	groups := []models.MemoryMergeGroupProposal{group}
+	groups[0].ConfidenceLowered = false
+	resolveGroupConfidence(groups, candidates)
+	group = groups[0]
+	if hasSurvivor && !group.ConfidenceLowered && group.Relation != models.MemoryMergeRelationLink {
+		var newMembers []int
+		for _, idx := range group.MemberIndices {
+			if idx >= 0 && idx < len(candidates) && candidates[idx].IsNew {
+				newMembers = append(newMembers, idx)
+			}
+		}
+		group.Confidence = highestMemberConfidence(newMembers, candidates)
+	}
+	return group
 }
 
 // ensureAllCandidatesCovered appends exact-merge groups for any candidate not already referenced by
@@ -443,12 +506,6 @@ func ensureAllCandidatesCovered(groups []models.MemoryMergeGroupProposal, candid
 		return groups
 	}
 	return append(groups, exactMergeGroupsForIndices(candidates, uncovered)...)
-}
-
-var memoryConfidenceRank = map[models.MemoryConfidence]int{
-	models.MemoryConfidenceLow:    0,
-	models.MemoryConfidenceMedium: 1,
-	models.MemoryConfidenceHigh:   2,
 }
 
 func filterGroupsByScopeConsistency(groups []models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) []models.MemoryMergeGroupProposal {
@@ -531,23 +588,21 @@ func groupHasNewMember(group models.MemoryMergeGroupProposal, candidates []memor
 	return false
 }
 
-// markStarredCandidates flags id-bearing candidates whose loaded memory is starred. Done as a pass
-// after building because a memory first reached through the MemoryRefs snapshot (which carries no
-// starred flag) is deduped against its liveMemories copy.
-func markStarredCandidates(candidates []memoryMergeCandidate, liveMemories []*models.Memory) {
-	starred := make(map[uuid.UUID]struct{})
+// applyLiveMemoryTraits copies the starred flag and confidence of loaded memories onto their
+// candidates. Done as a pass after building because a memory first reached through the MemoryRefs
+// snapshot (which carries neither) is deduped against its liveMemories copy.
+func applyLiveMemoryTraits(candidates []memoryMergeCandidate, liveMemories []*models.Memory) {
+	live := make(map[uuid.UUID]*models.Memory, len(liveMemories))
 	for _, mem := range liveMemories {
-		if mem != nil && mem.Starred && mem.ID != uuid.Nil {
-			starred[mem.ID] = struct{}{}
+		if mem != nil && mem.ID != uuid.Nil {
+			live[mem.ID] = mem
 		}
-	}
-	if len(starred) == 0 {
-		return
 	}
 	for i := range candidates {
 		if id := candidates[i].MemoryID; id != nil {
-			if _, ok := starred[*id]; ok {
-				candidates[i].Starred = true
+			if mem, ok := live[*id]; ok {
+				candidates[i].Starred = mem.Starred
+				candidates[i].Confidence = models.MemoryConfidenceFromFloat(mem.Confidence)
 			}
 		}
 	}
@@ -710,6 +765,7 @@ func planMemoryCompaction(groups []models.MemoryMergeGroupProposal, candidates [
 func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (memoryFoldPlan, bool) {
 	survivorID, absorbIDs := survivorMemoryIDForGroup(group, candidates)
 	group = withoutOtherStarred(group, candidates, survivorID)
+	group = foldGroupConfidence(group, candidates, survivorID != nil)
 	hasNew := groupHasNewMember(group, candidates)
 
 	// No-op guard: a single already-stored memory with nothing to fold would otherwise
