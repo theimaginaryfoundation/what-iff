@@ -106,7 +106,7 @@ func (s *extractionLoopServer) count(marker string) int {
 func onlyCompactionEvent(t *testing.T, ds *datastore.Datastore, userID, chatID uuid.UUID) *models.CompactionEvent {
 	t.Helper()
 	ctx := context.Background()
-	page, err := ds.ListCompactionEvents(ctx, userID, 1, 10, &chatID, nil)
+	page, err := ds.ListCompactionEvents(ctx, userID, 1, 10, models.CompactionEventFilters{ChatID: &chatID})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	var id uuid.UUID
