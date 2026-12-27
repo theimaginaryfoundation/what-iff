@@ -82,13 +82,16 @@ func (NoopNotifier) Notify(context.Context, Event) {}
 // cross this boundary.
 var New func(ds *datastore.Datastore, logger *zap.Logger) Notifier
 
-// lockChecker reports whether an account is scheduled for deletion (datastore.Datastore).
+// lockChecker reports whether an account is scheduled for deletion, or refused by the build
+// (datastore.Datastore).
 type lockChecker interface {
 	RefuseIfAccountPendingDeletion(ctx context.Context, userID uuid.UUID) error
+	CheckAccountAccess(ctx context.Context, userID uuid.UUID) error
 }
 
 // SkipLockedAccounts wraps n so accounts scheduled for deletion (internal/accountdeletion) get no
-// notifications while locked. A nil n stays nil.
+// notifications while locked, nor do accounts the build refuses or could not check. A nil n stays
+// nil.
 func SkipLockedAccounts(n Notifier, locks lockChecker, logger *zap.Logger) Notifier {
 	if n == nil || locks == nil {
 		return n
@@ -112,6 +115,13 @@ func (s lockedSkipper) Notify(ctx context.Context, ev Event) {
 		// than hiding delivery problems behind the lock.
 		s.logger.Error("push: could not check the account's deletion lock; notifying anyway",
 			zap.String("user_id", ev.UserID.String()), zap.Error(err))
+	}
+	if err := s.locks.CheckAccountAccess(ctx, ev.UserID); err != nil {
+		if errors.Is(err, datastore.ErrAccountCheckFailed) && s.logger != nil {
+			s.logger.Error("push: could not check the account; not notifying",
+				zap.String("user_id", ev.UserID.String()), zap.Error(err))
+		}
+		return
 	}
 	s.inner.Notify(ctx, ev)
 }

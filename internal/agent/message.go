@@ -700,6 +700,8 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 			additionalDeveloperContextForChat(a, chatCtx.chat),
 		}, "\n\n"))
 	}
+	// The builder adds the setup note last, after everything a provider caches: it changes with the model.
+	baseNormsOverride := a.chatPromptOverride(ctx, baseSystemPromptNormsForChat, chatCtx.chat)
 	// The skills index tells the model to call load_skill, and the mode hint to call list_modes and
 	// change_mode; neither is sent when a build's allowlist leaves those tools out.
 	skillsIndex := ""
@@ -731,9 +733,10 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		IncludeAttachmentContext:   chatCtx.chat.ToolsEnabled,
 		AdditionalDeveloperContext: additionalDevContext,
 		LoadHistoryImageBytes:      chatCtx.modelVisionSupport,
+		SetupNote:                  a.turnSetupNoteFor(ctx, chatCtx, baseNormsOverride),
 		PreContext:                 chatCtx.turnOptions.TurnPreContext(),
 		PostContext:                chatCtx.turnOptions.TurnPostContext(),
-		BaseSystemPrompt:           a.baseSystemPromptForChat(ctx, chatCtx.chat),
+		BaseSystemPrompt:           composeBaseSystemPrompt(baseNormsOverride),
 		WithoutMemoryRecall:        !chatCtx.turnOptions.RecallsMemory(),
 		Budget:                     &turnBudget,
 		Retrieved:                  chatCtx.retrievedItems,
@@ -919,6 +922,9 @@ func (a *Agent) endPanickedTurn(ctx context.Context, userID, jobID, chatMessageI
 func (a *Agent) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid.UUID) (*models.ChatMessageResponse, error) {
 	detachedCtx, userID, err := detachTurnContext(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.ds.CheckAccountAccess(detachedCtx, userID); err != nil {
 		return nil, err
 	}
 
@@ -1271,6 +1277,9 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		a.logger.Error("failed to prepare chat context", zap.Error(err))
 		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
 	}
+	// The rest of the turn's background work, its checkpoint included, runs on the personality's
+	// own model where it has one.
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
 	chatCtx.promptJob = interactivePromptJob(ctx, chatJob, chatCtx)
 	// Resolve active mood and load mood-driven rituals before determining action type
 	// (a mood may inject image-generation rituals). Mode skills are injected into the
@@ -2691,7 +2700,7 @@ func (a *Agent) prepareChatContext(ctx context.Context, userID uuid.UUID, chatMe
 // when it is given: a job that names a model runs on it, so the thread's model,
 // turned off or gone, is never checked for it. personality is the one the turn speaks as, when it is
 // not the chat's: it is set on the turn's copy of the chat before recall, so its own memories are the
-// ones recalled.
+// ones recalled, and recall's background calls run on its model.
 func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model, personality *models.Personality) (*chatContext, error) {
 	defer a.timeTurnStage(ctx, turnStagePrepareContext)()
 	// Get parent chat
@@ -2704,6 +2713,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		parentChat.PersonalityName = personality.Name
 		parentChat.SystemPrompt = personality.SystemPrompt
 		parentChat.PersonalityExpressionsEnabled = personality.ExpressionsEnabled
+		parentChat.PersonalityBackgroundModelID = personality.BackgroundModelID
 		parentChat.Scratchpad = personality.Scratchpad
 		if parentChat.IsSandboxed() {
 			// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
@@ -2714,6 +2724,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 			}
 		}
 	}
+	ctx = withPersonalityModel(ctx, parentChat.PersonalityBackgroundModelID)
 
 	// Get relevant memories (only the user-name line when the turn's options turn recall off).
 	// Retrieved items besides memories follow the chat's context depth (ADR 0x056).

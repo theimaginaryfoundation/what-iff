@@ -67,6 +67,7 @@ Large files and near-duplicate code are a recurring review finding here. They bu
   (see `e2e/README.md` for prerequisites). Full guidance: the
   `playwright-e2e` Claude Code skill and `web/app/e2e/README.md`.
 - Prefer unit tests with mocks over hitting external services. Cover handlers, services, and critical utils.
+- Context snapshots: when you add something a model can be sent, or a new situation that changes it (a setting, a source of context, a change between turns), add a conversation for it to `contextCases` in `internal/agent/snapshot_cases_test.go` and run `make contexts`. A change no conversation shows is a change nobody reviews. See `docs/context-snapshots.md`.
 
 ## Commit & Pull Request Guidelines
 - Conventional Commits (seen in history): `feat:`, `fix:`, `docs:`, `ci:`, etc.

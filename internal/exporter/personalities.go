@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/stcard"
 )
 
@@ -26,8 +27,25 @@ type PersonalityInput struct {
 	// OmittedCardFields are card fields import left out of the prompt (see stcard.ExportInput).
 	OmittedCardFields []string
 	// ReasoningEffort / AgentLoop are the personality's turn settings (ADR 0x026); empty is not set.
-	ReasoningEffort string
-	AgentLoop       string
+	ReasoningEffort        string
+	AgentLoop              string
+	ScratchpadUpdatePrompt string
+	AccentColor            *string
+	ThumbnailCircle        *models.PersonalityThumbnailCircle
+	ExpressionsEnabled     bool
+	ImageStyle             string
+	// ContextDepth is the personality's context depth (ADR 0x056); empty is not set.
+	ContextDepth string
+	Voice        *PersonalityVoice
+}
+
+// PersonalityVoice is how a personality sounds. The speech model travels by name, since its id means
+// nothing in another deployment.
+type PersonalityVoice struct {
+	Model    string `json:"model"`
+	Voice    string `json:"voice"`
+	Style    string `json:"style,omitempty"`
+	Autoplay bool   `json:"autoplay,omitempty"`
 }
 
 // PersonalityFile is the per-personality JSON written to the archive (and read back on import). The
@@ -47,6 +65,16 @@ type PersonalityFile struct {
 	OmittedCardFields []string       `json:"omitted_card_fields,omitempty"`
 	ReasoningEffort   string         `json:"reasoning_effort,omitempty"`
 	AgentLoop         string         `json:"agent_loop,omitempty"`
+
+	ScratchpadUpdatePrompt string                             `json:"scratchpad_update_prompt,omitempty"`
+	AccentColor            *string                            `json:"accent_color,omitempty"`
+	ThumbnailCircle        *models.PersonalityThumbnailCircle `json:"thumbnail_circle,omitempty"`
+	// ExpressionsEnabled is always written; nil is an export from before it was, which reads as on
+	// (the default).
+	ExpressionsEnabled *bool             `json:"expressions_enabled,omitempty"`
+	ImageStyle         string            `json:"image_style,omitempty"`
+	ContextDepth       string            `json:"context_depth,omitempty"`
+	Voice              *PersonalityVoice `json:"voice,omitempty"`
 }
 
 // PersonalityDir returns the archive directory for a personality; exported so the importer can find
@@ -77,6 +105,14 @@ func WritePersonalities(tree Tree, ps []PersonalityInput) error {
 			OmittedCardFields: p.OmittedCardFields,
 			ReasoningEffort:   p.ReasoningEffort,
 			AgentLoop:         p.AgentLoop,
+
+			ScratchpadUpdatePrompt: p.ScratchpadUpdatePrompt,
+			AccentColor:            p.AccentColor,
+			ThumbnailCircle:        p.ThumbnailCircle,
+			ExpressionsEnabled:     &p.ExpressionsEnabled,
+			ImageStyle:             p.ImageStyle,
+			ContextDepth:           p.ContextDepth,
+			Voice:                  p.Voice,
 		})
 		if err != nil {
 			return err
