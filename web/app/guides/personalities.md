@@ -56,7 +56,7 @@ The portrait is the picture on the personality's card. To change it, open the qu
 
 ### Scratchpad
 
-The scratchpad is the personality's notebook about you, shared by all of its threads. You can read and edit it here, then select **Save changes**. [Memory & Context](memory-and-context.md#scratchpad) explains how it gets updated.
+The scratchpad is the personality's notebook about you, shared by all of its threads except [sandboxed ones](sandboxed-threads.md), which keep their own. You can read and edit it here, then select **Save changes**. [Memory & Context](memory-and-context.md#scratchpad) explains how it gets updated.
 
 ### <a id="auto-pin"></a>Auto-pin new User memories
 

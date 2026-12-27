@@ -26,7 +26,7 @@ Each time your personality answers, WhatIff builds its briefing from these layer
 | --- | --- | --- | --- |
 | Personality prompt | Who your personality *is*: voice, values, habits. | You | Every thread with that personality |
 | Thread summary | The story of this thread so far, in brief. | WhatIff, at checkpoints | This thread |
-| Scratchpad | Your personality's own notes about you and what you're working on. | Your personality (and you) | Every thread with that personality |
+| Scratchpad | Your personality's own notes about you and what you're working on. | Your personality (and you) | Every thread with that personality, except [sandboxed ones](sandboxed-threads.md) |
 | Recent messages | The conversation since the last checkpoint, word for word. | You both | This thread |
 | Memories | Specific facts, pulled in when they're relevant to what you just said. | Your personality, automatically or when asked (and you) | Depends on the memory: one thread, one personality, or everywhere |
 | Files, mode and expression | Files you've attached, the thread's active [mode](advanced-features.md), and the last [expression](expressions.md), when you're using them. | You | This thread |
@@ -50,7 +50,7 @@ To edit it, open **Personalities** in the sidebar, pick your personality, and se
 
 The scratchpad is your personality's own notebook: who you are, what you're working on, what you like, and anything it has learned about working with you. Think of it as the sticky notes on its desk.
 
-The important part: **there's one scratchpad per personality, shared by all of its threads.** Mention your new job in one thread, and once it's in the scratchpad, your personality knows about it in every other thread too. That's the main way context crosses between conversations.
+The important part: **there's one scratchpad per personality, shared by all of its threads.** Mention your new job in one thread, and once it's in the scratchpad, your personality knows about it in every other thread too. That's the main way context crosses between conversations. [Sandboxed threads](sandboxed-threads.md) are the exception: each keeps a scratchpad of its own, or one between them in a [shared sandbox](sandboxed-threads.md#shared).
 
 ![The Scratchpad tab beside a thread, titled Vix's Scratchpad, with notes about Sam, a note that it autosaves and is shared by every thread with this personality, and Copy to composer and Save now buttons](images/memory-and-context/scratchpad-tab@2x.png)
 *The Scratchpad tab, open beside a thread.*
@@ -221,7 +221,7 @@ Type `/` at the start of the message box to see these. Each one opens a picker o
 - **Long threads are fine, too.** Thanks to checkpoints, the 500th reply in a thread costs about the same as the 50th. No need to start over just because a thread got long.
 - **Tidy the scratchpad now and then.** It's the most powerful piece you can edit. A minute of pruning keeps your personality focused on what matters now.
 - **Bring your history with you.** Chats imported from ChatGPT or Claude land in your **Archived** threads. Your personality can search them right away, and opening one prepares it with a summary and a starter set of memories.
-- **Want a clean room?** A [sandboxed thread](sandboxed-threads.md) keeps the personality prompt but reads only its own conversation: it keeps a scratchpad of its own instead of your personality's, and sees no memories from anywhere else. Handy for role-play, experiments or conversations with other people.
+- **Want a clean room?** A [sandboxed thread](sandboxed-threads.md) keeps the personality prompt but reads only its own conversation: it keeps a scratchpad of its own instead of your personality's, and sees no memories from anywhere else. Handy for role-play, experiments or conversations with other people. If one conversation won't be enough, start them in a [shared sandbox](sandboxed-threads.md#shared), where they keep one scratchpad between them.
 
 ## <a id="troubleshooting"></a>When It "Forgets" Something
 
@@ -230,7 +230,7 @@ It happens. Before re-explaining, a quick look usually finds the reason:
 - **Is it saved anywhere?** Search the Memory Manager. If it isn't there or in the scratchpad, it may have only been in an older part of the conversation. Ask your personality to look it up, or just tell it again and say "remember that."
 - **Is it in the right place?** A Thread memory won't show up in other threads, and a Personality memory won't show up with other personalities. Use **Move** in the Memory Manager to widen it.
 - **Is it archived?** Archived memories are never used. Check the **Archived** tab.
-- **Is the thread sandboxed?** A shield at the top means it can't see your memories or your personality's main scratchpad, on purpose.
+- **Is the thread sandboxed?** A shield at the top means it can't see your memories or your personality's main scratchpad, on purpose. Threads in a [shared sandbox](sandboxed-threads.md#shared-what) do share their notes, but not their memories or conversations.
 - **Is it the wrong version of the fact?** Edit the memory or the scratchpad line. Correcting it at the source beats arguing with it in chat.
 
 ## Next Steps

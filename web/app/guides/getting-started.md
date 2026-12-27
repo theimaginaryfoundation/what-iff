@@ -6,7 +6,7 @@ intro: Create your account, bring or build your first personality, and learn the
 section: getting-started
 order: 10
 editions: [oss, hosted]
-covers: [web/app/src/app/features/personality/personality-welcome, web/app/src/app/features/personality/personality-generate, web/app/src/app/features/provider-keys]
+covers: [web/app/src/app/features/personality/personality-welcome, web/app/src/app/features/personality/personality-generate, web/app/src/app/features/provider-keys, web/app/src/app/features/chat/components/thread-list-panel, web/app/src/app/layout/sidebar/app-sidebar-folders.component.ts, web/app/src/app/layout/sidebar/app-sidebar-folders.component.html, web/app/src/app/features/personality/picker/new-thread-folder-field.component.ts, web/app/src/app/features/chat/components/thread-folder-dialogs, web/app/src/app/features/chat/services/thread-folders.service.ts, web/app/src/app/core/services/chat-group.service.ts]
 ---
 
 This guide walks you from a fresh account to a working conversation in one sitting. You will create a personality, send your first messages, learn how threads are organized, and see where WhatIff exposes the context behind each reply.
@@ -79,13 +79,36 @@ After you save a personality, WhatIff opens a thread and you are live. No specia
 
 WhatIff separates quick navigation from full thread operations so your sidebar stays useful as history grows.
 
-- **Sidebar:** starred and recent threads for fast switching during active work.
-- **Thread Manager:** search, tags, archive state, and bulk organization when you need the full picture.
+- **Sidebar:** starred and recent threads, and your folders, for fast switching during active work.
+- **Thread Manager:** search, tags, folders, archive state, and bulk organization when you need the full picture. Select **All** above the sidebar's thread list to open it.
 
 Building this habit early prevents the common "everything pinned in the left rail" problem once you have dozens of active conversations.
 
-![Thread Manager with search, tags, and archive controls](images/getting-started/getting-started-8.png)
+![The Thread Manager: Active, Jobs and Archived tabs and a search field, a row of buttons for All threads, two folders and New folder, and a table of five threads with their personality, folder, dates and tags](images/getting-started/thread-manager@2x.png)
 *Use the Thread Manager when you need search and organization beyond recent threads.*
+
+### <a id="folders"></a>Keep related threads in folders
+
+A folder keeps the threads of one project, trip or story together. It only organizes: what your personality remembers and can read is the same inside a folder as outside it. A thread is in one folder at a time, or in none, and folders don't go inside other folders.
+
+To make one, open the **Thread Manager** and select **New folder**. Give it a name, leave **Kind** on **Folder**, and select **Create**. (Starting a new thread anyway? Choose **New folder…** under **Folder** there.) Your folders are the buttons above the Thread Manager's table: select one to see only its threads, and **All threads** to see everything again. Once you have a folder, the sidebar gets a **Folders** section too, between **Starred Threads** and **Recent Threads**, with a **New folder** button of its own. Threads in a folder still show up under those two as well.
+
+<!-- table: What you can do with folders, and how. -->
+| You want to… | Do this |
+| --- | --- |
+| Start a thread in a folder | Select **+** beside the folder in the sidebar, or select the folder in the Thread Manager and then **New thread here**. You can also pick one under **Folder** whenever you start a new thread. |
+| Move a thread in, out or to another folder | Open the thread's **⋮** menu in the sidebar and select **Move to folder…**. Choose a folder, **No folder** or **New folder…**, then select **Move**. |
+| Move several at once | Tick them in the Thread Manager and choose **Move to folder…** from the actions above the table. |
+| See what's in a folder | Select it in the sidebar to open it. It lists its ten latest threads; for the rest, select **Show all**, or **Open in Thread Manager** in its **⋮** menu. |
+| See which folder a thread is in | The Thread Manager shows the folder's name under the thread's title. Select it to move the thread. |
+| Rename or delete a folder | Use the **⋮** menu beside it in the sidebar, or select it in the Thread Manager and then **Rename** or **Delete**. Deleting a folder never deletes a thread: they stay in your list, outside any folder. |
+
+![The Folders section of the sidebar: the Garden folder is open and lists two threads, with a plus button and a menu beside its name, and the Lisbon trip folder is closed](images/getting-started/sidebar-folders@2x.png)
+*An open folder in the sidebar. The number beside a folder is how many threads it has.*
+
+An account can have up to 200 folders, and a folder's name can be up to 80 characters long.
+
+> **Want the threads to keep notes together, away from everything else?** The other **Kind** in that dialog is a **Shared sandbox**: a folder with a shield, for several private threads around one thing. See [Sharing One Sandbox Between Threads](sandboxed-threads.md#shared).
 
 ## 4) See what the model is working with
 
