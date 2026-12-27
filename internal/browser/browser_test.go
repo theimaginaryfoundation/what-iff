@@ -71,7 +71,7 @@ func startBrowser() (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--disable-gpu", "about:blank"}
+	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--disable-gpu", "--enable-features=WebMCPTesting", "about:blank"}
 	if os.Getenv("CI") != "" {
 		args = append([]string{"--no-sandbox"}, args...)
 	}

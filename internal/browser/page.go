@@ -273,7 +273,7 @@ func (p *Page) evalIn(ctx context.Context, f *frame, expression string, out any)
 		return err
 	}
 	var got evaluation
-	if err := p.callIn(ctx, f.session, "Runtime.evaluate", map[string]any{"expression": expression, "contextId": world, "returnByValue": true}, &got); err != nil {
+	if err := p.callIn(ctx, f.session, "Runtime.evaluate", map[string]any{"expression": expression, "contextId": world, "returnByValue": true, "awaitPromise": true}, &got); err != nil {
 		return err
 	}
 	return got.decode(out)

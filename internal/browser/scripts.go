@@ -241,3 +241,29 @@ const selectionJS = `(() => {
   if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'password' && a.selectionStart !== a.selectionEnd) return a.value.slice(a.selectionStart, a.selectionEnd);
   return String(getSelection());
 })()`
+
+// formJS describes a form's button, or its first field: what the form holds, and a digest of it.
+const formJS = `function () {
+  const describe = ` + describeJS + `;
+  const fields = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(this);
+  const el = [...fields].find(e => /^(submit|image)$/.test(e.type)) || fields[0];
+  return el ? describe.call(el) : {};
+}`
+
+// formSecretJS is whether one of a form's fields with these names takes a secret.
+const formSecretJS = `function (names) {
+  const describe = ` + describeJS + `;
+  const fields = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(this);
+  return [...fields].some(e => (names.includes(e.name) || names.includes(e.id)) && describe.call(e).secret);
+}`
+
+// namesSecretJS is whether a field with one of these names would take a secret.
+const namesSecretJS = `(() => {
+  const describe = ` + describeJS + `;
+  return %s.some(name => {
+    const field = document.createElement('input');
+    field.name = name;
+    field.setAttribute('aria-label', name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '));
+    return describe.call(field).secret;
+  });
+})()`

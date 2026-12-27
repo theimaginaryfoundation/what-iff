@@ -68,8 +68,11 @@ Looking at pages and following addresses needs no OK. Clicking and typing do:
 | Open, read and scroll pages | It just does it. |
 | Click or type on a site for the first time | It asks. Your OK covers that site from then on, in every thread. |
 | Take a big step: submit a form, buy, book, send, post, delete, accept | It asks **every time**, and the card shows the button and what the form will send. |
+| Use a tool the site offers to AI assistants | It asks **every time**, and the card shows what the site says the tool does and what it will be given. |
 | Press something unclear, like a button with no name or one that isn't in English | It asks. |
 | Fill in a password, a card or ID number, or a code you were sent | It can't. You do that yourself. |
+
+**Tools from the site.** A few sites offer AI assistants their own tools, such as "search flights", which can save a lot of clicking. Your personality finds them by itself. WhatIff can't check what such a tool really does, only what the site says, so it always asks you first.
 
 Changed your mind about a site? Open it in the browser and select **Ask again here** at the bottom of the pane.
 
@@ -117,6 +120,8 @@ COMPOSE_PROFILES=browser BROWSER_HOST=chromium docker compose up
 ```
 
 That Chromium has no way out except through WhatIff, which refuses addresses on your private network. Everyone on your server shares it, each with separate cookies and sign-ins. That suits a household or a team, not strangers.
+
+If you run a Chromium of your own instead, start it with `--enable-features=WebMCPTesting` so your personality can use the [tools some sites offer](#asks). Browsers at Cloudflare don't have them yet.
 
 <!-- table: Environment variables for the shared browser on a self-hosted install. -->
 | Variable | What it does |

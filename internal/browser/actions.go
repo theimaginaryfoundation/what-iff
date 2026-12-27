@@ -38,6 +38,9 @@ type Action struct {
 	Up   bool
 	Tab  int
 	Wait time.Duration
+	// Tool is a site's own tool, by the name read gives it, and Input its arguments.
+	Tool  string
+	Input map[string]any
 }
 
 // Result is what the model gets back: text, and for a screenshot the picture.
@@ -115,6 +118,8 @@ func (s *Service) Prepare(ctx context.Context, userID, chatID uuid.UUID, a Actio
 		return &Step{Run: func(ctx context.Context) (Result, error) {
 			return Result{Text: "The browser is closed."}, s.Close(ctx, session, ClosedByAgent)
 		}}, nil
+	case "site_tool":
+		return s.prepareSiteTool(ctx, session, a)
 	case "click", "type", "select", "press":
 		return s.prepareInput(ctx, session, a)
 	}
@@ -687,6 +692,7 @@ func (s *Service) read(ctx context.Context, session *models.BrowserSession, p *P
 	if err != nil {
 		return Result{}, err
 	}
+	lines = append(p.toolLines(ctx), lines...)
 	s.saw(ctx, session, loc)
 	s.seen.put(session.ID, seenPage{documentID: loc.DocumentID, lines: lines})
 	if did == "" {
