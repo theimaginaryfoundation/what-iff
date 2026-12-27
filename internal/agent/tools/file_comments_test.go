@@ -101,6 +101,14 @@ func TestFileCommentsTool(t *testing.T) {
 	res = runComments(t, tool, chat, map[string]any{"action": "add", "file": plan.ID.String(), "quote": "not there", "text": "?"})
 	require.Contains(t, res.Error, "not in the file")
 
+	// The length limit counts characters, not bytes.
+	res = runComments(t, tool, chat, map[string]any{"action": "reply", "file": plan.ID.String(), "thread_id": "t1", "text": strings.Repeat("界", fileCommentMaxText)})
+	require.Empty(t, res.Error)
+	res = runComments(t, tool, chat, map[string]any{"action": "reply", "file": plan.ID.String(), "thread_id": "t1", "text": strings.Repeat("界", fileCommentMaxText+1)})
+	require.Contains(t, res.Error, "at most 8000 characters")
+	res = runComments(t, tool, chat, map[string]any{"action": "reply", "file": plan.ID.String(), "thread_id": "t1", "text": " "})
+	require.Contains(t, res.Error, "text is required")
+
 	// resolve, and an unknown thread.
 	res = runComments(t, tool, chat, map[string]any{"action": "resolve", "file": plan.ID.String(), "thread_id": "t1", "resolved": true})
 	require.Empty(t, res.Error)
@@ -299,6 +307,10 @@ func TestFileCommentsTool_OfficeFiles(t *testing.T) {
 	require.Equal(t, "w9", res.CommentRef.CommentID)
 	require.Equal(t, "ship it", res.CommentRef.Quote)
 	require.Equal(t, chat.ID, office.chatIDs[0], "saved from this chat")
+	res = runComments(t, tool, chat, map[string]any{"action": "reply", "file": "brief.docx", "thread_id": "w1", "text": strings.Repeat("界", fileCommentMaxText)})
+	require.Empty(t, res.Error)
+	res = runComments(t, tool, chat, map[string]any{"action": "reply", "file": "brief.docx", "thread_id": "w1", "text": strings.Repeat("界", fileCommentMaxText+1)})
+	require.Contains(t, res.Error, "at most 8000 characters")
 
 	res = runComments(t, tool, chat, map[string]any{"action": "add", "file": "brief.docx", "quote": "the plan", "text": "Which plan?"})
 	require.Empty(t, res.Error)

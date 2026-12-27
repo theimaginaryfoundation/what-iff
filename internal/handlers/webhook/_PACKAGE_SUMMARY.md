@@ -9,6 +9,8 @@ HTTP handlers for the **webhook surface**: static-token management for the signe
 - **Token management** (`tokens.go`): create, list and revoke webhook tokens under `/api/webhook-tokens`, authenticated as the account (session JWT).
   Creation takes the token's scopes and stores exactly those; omitting them gives `messages:write` only.
 - **Send** (`messages.go`): `POST /api/webhooks/chat/{chatId}/messages` in `user`, `assistant` or `background` mode.
+  Background mode passes on the ids of the message's skills, and ignores its attachments.
+  The message has the app's length limit in the two modes that send it to a model; the request is bounded at 1 MiB in all three.
 - **Read** (`reads.go`, `read_params.go`): `GET /api/webhooks/chat`, `/personality`, `/chat/{chatId}/messages`, `/chat/{chatId}/summary`, `/chat/chat-message/{id}` and `/job/{id}`.
   `/summary` serves a thread's running summary and `window_start`, derived from the messages the scope already serves; remote sync copies it (ADR 0x033).
   Each mirrors a session-API read and calls the same datastore method, but returns an allow-listed shape.
@@ -46,6 +48,8 @@ HTTP handlers for the **webhook surface**: static-token management for the signe
 ## Testing
 
 - `messages_test.go` — the send routes across the three modes, including a chat owned by another user.
+- `account_refused_test.go` — a user or background send answering 403 or 503 (`handlerutils.RespondIfAccountRefused`) for an account the build refuses or could not check.
+- `moderation_test.go` — a user-mode message content moderation refuses, answered 451 or 503.
 - `reads_test.go` — every read route through a real router with the scope middleware: token and scope enforcement, the allow-listed response shapes, cursor and page paths, malformed input, not-found behaviour, persona filtering, and the audit log.
   `reads_mock_test.go` holds the mock provider's read methods.
 - `tokens_test.go` — scope handling at token creation.

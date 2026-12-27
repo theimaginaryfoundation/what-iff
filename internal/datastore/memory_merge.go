@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -269,6 +270,10 @@ type LinkGroupNewMember struct {
 // overwrites any prior link_group_id on existing members, and revert clears to null rather than
 // restoring a prior group. New members are auto-pinned to activePersonalityID under the same rule
 // as any other new memory (autoPinPersonalityIDTx); existing members are never repinned.
+//
+// An existing member that is no longer active is left out. When that leaves fewer than two members
+// there is nothing to link: a new one is still saved, as an ordinary memory, and no event is
+// recorded (the returned event is nil).
 func (d *Datastore) PersistMemoryLinkGroup(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -286,8 +291,8 @@ func (d *Datastore) PersistMemoryLinkGroup(
 	for _, opt := range opts {
 		opt(&linkOpts)
 	}
-	if len(existingMemberIDs)+len(newMembers) < 2 {
-		// A link needs at least two surfaces to relate.
+	if len(newMembers) == 0 && len(existingMemberIDs) < 2 {
+		// A link needs at least two surfaces to relate, and there is no new one to save.
 		return nil, nil
 	}
 
@@ -315,6 +320,18 @@ func (d *Datastore) PersistMemoryLinkGroup(
 		}
 	}
 
+	existingMemberIDs, gone, err := lockLinkableMemoriesTx(ctx, tx, userID, existingMemberIDs)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	sourceMembers = withoutSourceMembers(sourceMembers, gone)
+	linked := len(existingMemberIDs)+len(newMembers) >= 2
+	if !linked && len(newMembers) == 0 {
+		_ = tx.Rollback()
+		return nil, nil
+	}
+
 	// New members follow the same auto-pin rule as any other new memory; existing members keep
 	// whatever pin they already have.
 	var pinnedPersonalityID *uuid.UUID
@@ -340,9 +357,11 @@ func (d *Datastore) PersistMemoryLinkGroup(
 			SetNillableSourceSpeaker(nm.Origin.SpeakerPtr()).
 			SetNillableSourcePlatform(nm.Origin.PlatformPtr()).
 			SetOwnerID(userID).
-			SetLinkGroupID(linkGroupID).
 			SetCreatedAt(now).
 			SetUpdatedAt(now)
+		if linked {
+			create = create.SetLinkGroupID(linkGroupID)
+		}
 		if targetScope == memory.ScopeChat {
 			create = create.SetChatID(chatID)
 		}
@@ -373,13 +392,9 @@ func (d *Datastore) PersistMemoryLinkGroup(
 		})
 	}
 
-	if len(existingMemberIDs) > 0 {
+	if linked && len(existingMemberIDs) > 0 {
 		if _, err := tx.Memory.Update().
-			Where(
-				memory.IDIn(existingMemberIDs...),
-				memory.HasOwnerWith(user.ID(userID)),
-				memory.StatusEQ(memory.StatusActive),
-			).
+			Where(memory.IDIn(existingMemberIDs...)).
 			SetLinkGroupID(linkGroupID).
 			SetUpdatedAt(now).
 			Save(ctx); err != nil {
@@ -389,27 +404,25 @@ func (d *Datastore) PersistMemoryLinkGroup(
 		allMemberIDs = append(allMemberIDs, existingMemberIDs...)
 	}
 
-	if len(allMemberIDs) < 2 {
-		_ = tx.Rollback()
-		return nil, nil
-	}
-
-	// Anchor the event on the first member; link events retire nothing, so this is only a handle.
-	event, err := tx.MemoryMergeEvent.Create().
-		SetUserID(userID).
-		SetSurvivorMemoryID(allMemberIDs[0]).
-		SetMergeType(entmerge.MergeTypeLink).
-		SetLinkGroupID(linkGroupID).
-		SetContent(linkLabel).
-		SetDuplicatesFolded(0).
-		SetSourceMembers(toEntSourceMembers(sourceMembers)).
-		SetNillableCompactionEventID(compactionEventID).
-		SetCreatedAt(now).
-		SetUpdatedAt(now).
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
+	var event *ent.MemoryMergeEvent
+	if linked {
+		// Anchor the event on the first member; link events retire nothing, so this is only a handle.
+		event, err = tx.MemoryMergeEvent.Create().
+			SetUserID(userID).
+			SetSurvivorMemoryID(allMemberIDs[0]).
+			SetMergeType(entmerge.MergeTypeLink).
+			SetLinkGroupID(linkGroupID).
+			SetContent(linkLabel).
+			SetDuplicatesFolded(0).
+			SetSourceMembers(toEntSourceMembers(sourceMembers)).
+			SetNillableCompactionEventID(compactionEventID).
+			SetCreatedAt(now).
+			SetUpdatedAt(now).
+			Save(ctx)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
 	}
 
 	if compactionEventID != nil && *compactionEventID != uuid.Nil && len(createdForAudit) > 0 {
@@ -430,6 +443,39 @@ func (d *Datastore) PersistMemoryLinkGroup(
 		return nil, err
 	}
 	return toMemoryMergeEventModel(event), nil
+}
+
+// lockLinkableMemoriesTx locks the memories a link is about to relate for the rest of the transaction
+// and returns those that are the user's and still active, once each and in the order given, with the
+// rest in gone.
+func lockLinkableMemoriesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) (active []uuid.UUID, gone map[uuid.UUID]struct{}, err error) {
+	if len(ids) == 0 {
+		return nil, nil, nil
+	}
+	query := tx.Memory.Query().
+		Where(
+			memory.IDIn(ids...),
+			memory.HasOwnerWith(user.ID(userID)),
+			memory.StatusEQ(memory.StatusActive),
+		)
+	query.Modify(lockRowsForUpdate)
+	rows, err := query.All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	found := make(map[uuid.UUID]bool, len(rows))
+	for _, row := range rows {
+		found[row.ID] = true
+	}
+	gone = make(map[uuid.UUID]struct{})
+	for _, id := range ids {
+		if !found[id] {
+			gone[id] = struct{}{}
+		} else if !slices.Contains(active, id) {
+			active = append(active, id)
+		}
+	}
+	return active, gone, nil
 }
 
 // lockRowsForUpdate is a query modifier that locks the selected rows until the transaction ends
@@ -927,7 +973,8 @@ func (d *Datastore) ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID,
 			entmerge.UserIDEQ(userID),
 			entmerge.MergeTypeNEQ(entmerge.MergeTypeCreate),
 		).
-		Order(ent.Desc(entmerge.FieldCreatedAt))
+		// The id breaks ties between events of one merge, so paging neither skips nor repeats one.
+		Order(ent.Desc(entmerge.FieldCreatedAt, entmerge.FieldID))
 
 	if filters.Query != nil && *filters.Query != "" {
 		query = query.Where(entmerge.ContentContainsFold(*filters.Query))

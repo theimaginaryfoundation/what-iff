@@ -63,6 +63,19 @@ describe('PendingDeletionPageComponent', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('can no longer be undone');
   });
 
+  it('says nothing about the schedule when the status cannot be read, and offers another try', async () => {
+    service.status.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 0 })));
+    await render();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).not.toContain('not scheduled for deletion');
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('Could not load');
+
+    (el.querySelector('[data-testid="pending-deletion-retry"] button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="pending-deletion-date"]')).not.toBeNull();
+  });
+
   it('signs out', async () => {
     await render();
     fixture.componentInstance.signOut();

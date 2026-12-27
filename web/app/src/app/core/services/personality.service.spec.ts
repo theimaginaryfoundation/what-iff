@@ -57,6 +57,18 @@ describe('PersonalityService', () => {
     req.flush({ results: personalities, total_count: 1, page: 2 });
   });
 
+  it('lists every personality of an account with more than one page of them', () => {
+    const all = Array.from({ length: 101 }, (_, i) => makeTestPersonality({ id: `p-${i}` }));
+    let listed: Personality[] = [];
+    service.listAllPersonalities().subscribe(rows => (listed = rows));
+
+    httpMock
+      .expectOne(`${environment.apiUrl}/personality?page=1&limit=100`)
+      .flush({ results: all.slice(0, 100), total_count: 101, page: 1 });
+    httpMock.expectOne(`${environment.apiUrl}/personality?page=2&limit=100`).flush({ results: all.slice(100), total_count: 101, page: 2 });
+    expect(listed.map(p => p.id)).toEqual(all.map(p => p.id));
+  });
+
   describe('changes$ (#318)', () => {
     let changes: PersonalityChange[];
     const created = makeTestPersonality({ id: 'p-new', name: 'Imported Card' });

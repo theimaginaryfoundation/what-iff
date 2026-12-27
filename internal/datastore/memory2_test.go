@@ -337,10 +337,9 @@ func TestCreateMemoryFromInput_ValidationFailures(t *testing.T) {
 			input: models.CreateMemoryInput{Content: "x", Level: models.MemoryLevelGlobal, Type: models.MemoryType("bogus")},
 		},
 		{
-			// validateLevelInput's per-level branches return a plain error (not wrapped in
-			// ErrInvalidRequestBody) — only the default/unknown-level branch wraps it.
-			name:  "thread memory without chat_id",
-			input: models.CreateMemoryInput{Content: "x", Level: models.MemoryLevelThread},
+			name:    "thread memory without chat_id",
+			input:   models.CreateMemoryInput{Content: "x", Level: models.MemoryLevelThread},
+			wantErr: ErrInvalidRequestBody,
 		},
 		{
 			name:    "chat not owned by user",
@@ -1377,10 +1376,8 @@ func TestExportMemories_RoundTrip(t *testing.T) {
 //
 // Both use PostgreSQL-only pgvector SQL (the "<->" distance operator embedded via
 // sql.ExprP/sql.Expr) to rank by vector distance. SQLite has no such operator, so these
-// tests can only exercise the tx/predicate setup and the error-propagation path — the
-// actual similarity ranking is covered indirectly by embeddingCosineRelevance's own tests
-// and is otherwise only verifiable against real Postgres. This documents that these two
-// functions are not fully unit-testable under the current sqlite harness.
+// tests can only exercise the tx/predicate setup and the error-propagation path.
+// GetRelatedMemories' ranking is tested on Postgres in postgres_test.go.
 
 func TestGetRelatedMemories_PropagatesQueryError(t *testing.T) {
 	ctx := context.Background()
@@ -1390,7 +1387,7 @@ func TestGetRelatedMemories_PropagatesQueryError(t *testing.T) {
 	userID := uuid.New()
 	createTestUser(t, ds, userID)
 
-	_, err := ds.GetRelatedMemories(ctx, userID, uuid.New(), []float32{0.1, 0.2}, uuid.Nil, false)
+	_, err := ds.GetRelatedMemories(ctx, userID, uuid.New(), []float32{0.1, 0.2}, uuid.Nil, false, models.RelatedMemoryFilter{})
 	require.Error(t, err, "sqlite does not support the pgvector '<->' operator memory.go embeds via sql.ExprP")
 }
 
@@ -1402,6 +1399,6 @@ func TestGetRelatedSummaryMemories_PropagatesQueryError(t *testing.T) {
 	userID := uuid.New()
 	createTestUser(t, ds, userID)
 
-	_, err := ds.GetRelatedSummaryMemories(ctx, userID, []float32{0.1, 0.2}, 0, uuid.Nil)
+	_, err := ds.GetRelatedSummaryMemories(ctx, userID, []float32{0.1, 0.2}, 0, models.RelatedMemoryFilter{})
 	require.Error(t, err, "sqlite does not support the pgvector '<->' operator memory.go embeds via sql.ExprP")
 }

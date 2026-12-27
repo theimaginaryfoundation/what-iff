@@ -2,10 +2,11 @@ package agent
 
 // A utility call (provider.UtilityRequest) runs in three steps:
 //
-//  1. Resolution (utility_target.go): the call's role picks its model. The account's choice
-//     comes first, where accounts bring their own keys; then the deployment's. A choice that
-//     can't be used falls back to the next, logged, counted and reported to the chat's
-//     background notices. A role switched off, or with nothing chosen, doesn't run: the call
+//  1. Resolution (utility_target.go): the call's role picks its model. The personality's
+//     background model comes first, for the roles it covers; then the account's choice; then
+//     the deployment's. Where the deployment supplies the keys, the first two count only for
+//     models internal/backgroundpolicy allows. A choice that can't be used
+//     falls back to the next, logged, counted and reported to the chat's background notices. A role switched off, or with nothing chosen, doesn't run: the call
 //     fails with ErrUtilityRoleOff or ErrUtilityRoleNotSet before anything is sent.
 //  2. Dispatch (here): the request is validated, then rendered for the API the model speaks
 //     (Anthropic Messages, Chat Completions, or OpenAI's Responses) and sent through the

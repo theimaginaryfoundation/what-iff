@@ -77,18 +77,20 @@ describe('BackgroundNoticesComponent', () => {
     expect(settings.open).toHaveBeenCalledWith('providers');
   });
 
-  it('offers no fix where the deployment supplies the keys, since it chooses the models', async () => {
+  it('where the deployment supplies the keys, offers a fix only for a choice someone made', async () => {
     accountsSupplyKeys.set(false);
     const el = await render([
       notice({ code: 'provider_not_configured', provider: 'Mistral' }),
       notice({ id: 'b', step: 'fallback_memory', code: 'model_unavailable' }),
     ]);
     expect(texts(el).length).toBe(2);
-    expect(el.querySelector('[data-testid="background-notice-fix"]')).toBeNull();
+    const fixes = el.querySelectorAll('[data-testid="background-notice-fix"]');
+    expect(fixes.length).toBe(1);
+    expect(fixes[0].textContent?.trim()).toBe('Change background models');
     expect(texts(el)[0]).toContain("Mistral isn't set up on this server.");
     expect(texts(el)[0]).not.toContain('Add one');
     expect(texts(el)[1]).toContain('It may have been turned off, or its provider removed.');
-    expect(texts(el)[1]).not.toContain('Choose another');
+    expect(texts(el)[1]).toContain("Choose another, in Settings or on the personality's page.");
   });
 
   it('offers to change background models for a provider error', async () => {
@@ -194,6 +196,14 @@ describe('BackgroundNoticesComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(texts(el)[0]).toContain("The scratchpad wasn't updated from this chat.");
+  });
+
+  it('says some memories were lost when storing them failed, with nothing to fix', async () => {
+    const el = await render([notice({ code: 'memories_not_saved', role: 'memory', provider: undefined, model: undefined })]);
+    expect(texts(el)[0]).toContain("Some memories from this chat weren't saved.");
+    expect(texts(el)[0]).toContain('Storing them failed');
+    expect(texts(el)[0]).not.toContain('returned an error');
+    expect(el.querySelector('[data-testid="background-notice-fix"]')).toBeNull();
   });
 
   it('says no model is chosen, with the way to choose one, and only informs where the server chooses', async () => {

@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -58,8 +59,7 @@ func (h *Handler) ExportChat(w http.ResponseWriter, r *http.Request) {
 	filename := fmt.Sprintf("%s.zip", safeChatName)
 
 	// Set headers for ZIP file download
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	handlerutils.SetAttachmentHeaders(w, filename, "application/zip")
 	w.Header().Set("Cache-Control", "no-cache")
 
 	// Stream the export directly to the response writer
@@ -144,11 +144,5 @@ func sanitizeFilename(name string) string {
 	}
 
 	// Limit length to avoid issues with filesystem limits
-	if len(sanitized) > 200 {
-		sanitized = sanitized[:200]
-		// Trim any trailing incomplete words or spaces
-		sanitized = strings.TrimSpace(sanitized)
-	}
-
-	return sanitized
+	return strings.TrimSpace(utils.TruncateBytes(sanitized, 200))
 }

@@ -1,0 +1,78 @@
+A small text file attached to the message is quoted in full. On the next turn it is not.
+Chat Completions (mistral-large-latest)
+
+======== request 1: turn 1 ========
+model: mistral-large-latest
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: |
+      The user attached the following file(s) to this message:
+      - list.txt (text/plain) [document]
+
+      Full contents of list.txt (text/plain):
+      wren
+      robin
+      heron
+
+      For document attachments without inlined text above, prefer find_context over guessing when the user asks about file contents.
+    role: user
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: mistral-large-latest from Mistral
+      - Reasoning effort: this model has no reasoning setting.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Which of these have I seen?
+    role: user
+
+======== request 2: turn 2 ========
+model: mistral-large-latest
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the same as request 1
+messages: the first 1 the same as request 1, then
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Which of these have I seen?
+    role: user
+  - content: Noted.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: mistral-large-latest from Mistral
+      - Reasoning effort: this model has no reasoning setting.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] And the last one?
+    role: user

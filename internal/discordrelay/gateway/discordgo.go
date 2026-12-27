@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"sync/atomic"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/gorilla/websocket"
@@ -18,8 +21,9 @@ import (
 // every DM.
 const baseIntents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages
 
-// DiscordgoDialer opens real Gateway connections with discordgo.
-func DiscordgoDialer(logger *zap.Logger) Dialer {
+// DiscordgoDialer opens real Gateway connections with discordgo. setup adjusts each session before
+// it connects (tests, whose Discord is on loopback).
+func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dialer {
 	return func(_ context.Context, bot Bot, on Handlers) (Conn, error) {
 		session, err := discordgo.New("Bot " + bot.Token)
 		if err != nil {
@@ -31,6 +35,9 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 		}
 		session.ShouldReconnectOnError = true
 		session.StateEnabled = true
+		for _, f := range setup {
+			f(session)
+		}
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
 			if m == nil || m.Message == nil || !Answerable(m.Message) {
 				return
@@ -87,11 +94,47 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 				on.ChannelsSeen(seen)
 			}
 		})
+		conn := newClosableSession(session)
 		if err := session.Open(); err != nil {
 			return nil, classifyClose(fmt.Errorf("discord gateway open: %w", err))
 		}
-		return session, nil
+		return conn, nil
 	}
+}
+
+// closableSession is a session that stays closed. discordgo reconnects on its own after a dropped
+// connection, and a Close does not stop it: a heartbeat due as the connection closes counts as a
+// drop, and a reconnect waiting between two tries goes on. Either would bring back a bot that is
+// paused or removed.
+type closableSession struct {
+	*discordgo.Session
+	closed atomic.Bool
+}
+
+func newClosableSession(s *discordgo.Session) *closableSession {
+	c := &closableSession{Session: s}
+	dialer := *s.Dialer // the default one is shared by every session
+	proxy := dialer.Proxy
+	// The dialer asks for a proxy before every connection it opens, whichever way it opens them.
+	dialer.Proxy = func(r *http.Request) (*url.URL, error) {
+		if c.closed.Load() {
+			// The one error that ends discordgo's reconnect loop.
+			return nil, discordgo.ErrWSAlreadyOpen
+		}
+		if proxy == nil {
+			return nil, nil
+		}
+		return proxy(r)
+	}
+	s.Dialer = &dialer
+	return c
+}
+
+// Close closes the connection for good. A reconnect under way holds the session's lock, so it is
+// either refused by the dialer or closed here.
+func (c *closableSession) Close() error {
+	c.closed.Store(true)
+	return c.Session.Close()
 }
 
 // Gateway close codes that retrying cannot fix: only the owner can.

@@ -15,7 +15,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AsyncPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { forkJoin, Observable, of, Subscription } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { catchError, map, switchMap, tap } from 'rxjs/operators';
 
 import { PersonalityExpression } from '../../../core/models/personality.model';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
@@ -34,7 +34,10 @@ import {
   expressionNameFromKey,
   isValidExpressionKey,
 } from '../helpers/expressions.helpers';
+import { GalleryPickerMoreComponent } from '../../gallery/components/gallery-picker-more.component';
+import { GalleryPickerStore } from '../../gallery/gallery-picker.store';
 import { ProviderKeysService } from '../../../core/services/provider-keys.service';
+import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-copy';
 
 /** One cell of the 3×3 generate grid. */
@@ -74,6 +77,7 @@ function defaultCells(): GenerateCell[] {
     AsyncPipe,
     AuthImagePipe,
     FormsModule,
+    GalleryPickerMoreComponent,
     ModalComponent,
     SpinnerComponent,
     CheckIconComponent,
@@ -155,9 +159,9 @@ function defaultCells(): GenerateCell[] {
                   {{ pickerAllImages() ? 'Only this personality' : 'Show all images' }}
                 </button>
               </div>
-              @if (pickerLoading()) {
+              @if (picker.loading()) {
                 <p class="p-2 text-xs text-(--color-text-secondary)" role="status">Loading gallery…</p>
-              } @else if (pickerImages().length === 0) {
+              } @else if (pickerImages().length === 0 && !picker.failed()) {
                 <p class="p-2 text-xs text-(--color-text-secondary)">No images yet — upload one instead.</p>
               } @else {
                 <ul
@@ -187,6 +191,7 @@ function defaultCells(): GenerateCell[] {
                     </li>
                   }
                 </ul>
+                <app-gallery-picker-more [picker]="picker" />
               }
             </div>
           }
@@ -356,6 +361,8 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
   readonly dismiss = output<void>();
   /** Emitted with the full refreshed expression list after keepers are saved. */
   readonly saved = output<readonly PersonalityExpression[]>();
+  /** Emitted when only some keepers could be saved: the list with those in place. The modal stays open for the rest. */
+  readonly partlySaved = output<readonly PersonalityExpression[]>();
   /** True while a job runs or a save is in flight (host disables conflicting actions). */
   readonly busyChange = output<boolean>();
 
@@ -376,11 +383,13 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
 
   readonly pickerOpen = signal(false);
   readonly pickerAllImages = signal(false);
-  readonly pickerLoading = signal(false);
-  readonly pickerImages = signal<FileAttachment[]>([]);
+  readonly picker = new GalleryPickerStore(60);
+  readonly pickerImages = computed(() => [...this.picker.images()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)));
 
   private referenceInitialized = false;
   private pollSub: Subscription | null = null;
+  /** Candidate images that are now a saved expression's image, so nothing here may delete them. */
+  private readonly assignedImageIds = new Set<string>();
 
   readonly busy = computed(() => this.generating() || this.saving());
   readonly keys = computed(() => this.cells().map(c => expressionKeyFromName(c.name)));
@@ -496,33 +505,17 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         next: attachment => {
           this.uploading.set(false);
           this.referenceImageId.set(attachment.id);
-          this.pickerImages.update(list => [attachment, ...list.filter(i => i.id !== attachment.id)]);
+          this.picker.images.update(list => [attachment, ...list.filter(i => i.id !== attachment.id)]);
         },
         error: err => {
           this.uploading.set(false);
-          this.error.set(err?.error?.message ?? 'Failed to upload reference image.');
+          this.error.set(apiErrorMessage(err, 'Failed to upload reference image.'));
         },
       });
   }
 
   private loadPickerImages(): void {
-    this.pickerLoading.set(true);
-    const personalityId = this.pickerAllImages() ? undefined : this.personalityId();
-    this.imageGallery
-      .listImages(1, 60, { personalityId })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: res => {
-          const sorted = [...(res.results ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-          this.pickerImages.set(sorted);
-          this.pickerLoading.set(false);
-        },
-        error: () => {
-          this.pickerImages.set([]);
-          this.pickerLoading.set(false);
-          this.error.set('Failed to load image gallery.');
-        },
-      });
+    this.picker.reset({ personalityId: this.pickerAllImages() ? undefined : this.personalityId() });
   }
 
   // --- Generate ---
@@ -538,11 +531,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         next: enqueued => this.pollJob(enqueued.job_id),
         error: err => {
           this.setGenerating(false);
-          this.error.set(
-            err?.status === 409
-              ? (err?.error?.message ?? 'Another image job is already running.')
-              : (err?.error?.message ?? err?.message ?? 'Generation failed.'),
-          );
+          this.error.set(apiErrorMessage(err, err?.status === 409 ? 'Another image job is already running.' : 'Generation failed.'));
         },
       });
   }
@@ -569,7 +558,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: job => {
-          if (job.status === 'failed') {
+          if (job.status === 'failed' || job.status === 'cancelled') {
             this.setGenerating(false);
             this.error.set(
               utilityRoleUnavailableMessage(job.error_code, 'simple', this.providerKeys.accountsSupplyKeys()) ??
@@ -590,7 +579,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
         },
         error: err => {
           this.setGenerating(false);
-          this.error.set(err?.message ?? 'Generation failed.');
+          this.error.set(apiErrorMessage(err, 'Generation failed.'));
         },
       });
   }
@@ -625,12 +614,20 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
     this.saving.set(true);
     this.busyChange.emit(true);
 
-    const upserts: Observable<unknown>[] = [];
+    // Each one reports its own outcome: a failed upsert does not undo the ones already stored.
+    const upserts: Observable<{ row: PersonalityExpression } | { error: unknown }>[] = [];
     const discards: string[] = [];
     cells.forEach((cell, i) => {
       if (!cell.imageId) return;
       if (cell.keep) {
-        upserts.push(this.personalityApi.upsertExpression(this.personalityId(), keys[i], { image_id: cell.imageId }));
+        const imageId = cell.imageId;
+        upserts.push(
+          this.personalityApi.upsertExpression(this.personalityId(), keys[i], { image_id: imageId }).pipe(
+            tap(() => this.assignedImageIds.add(imageId)),
+            map(row => ({ row })),
+            catchError(error => of({ error })),
+          ),
+        );
       } else {
         discards.push(cell.imageId);
       }
@@ -638,23 +635,35 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
 
     forkJoin(upserts)
       .pipe(
-        switchMap(() => this.personalityApi.listExpressions(this.personalityId())),
+        switchMap(outcomes => {
+          const stored = outcomes.flatMap(o => ('row' in o ? [o.row] : []));
+          const failure = outcomes.find(o => 'error' in o);
+          if (stored.length === 0) return of({ rows: null, failure });
+          return this.personalityApi.listExpressions(this.personalityId()).pipe(
+            // They are stored even when the list cannot be read again: show them over the list at hand.
+            catchError(() => of(this.withStored(stored))),
+            map(rows => ({ rows, failure })),
+          );
+        }),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe({
-        next: rows => {
-          for (const id of discards) this.deleteImageQuietly(id);
-          this.saving.set(false);
-          this.busyChange.emit(false);
-          this.reset();
-          this.saved.emit(rows);
-        },
-        error: err => {
-          this.saving.set(false);
-          this.busyChange.emit(false);
-          this.error.set(err?.error?.message ?? err?.message ?? 'Failed to save expressions.');
-        },
+      .subscribe(({ rows, failure }) => {
+        this.saving.set(false);
+        this.busyChange.emit(false);
+        if (failure) {
+          this.error.set(apiErrorMessage(failure.error, 'Failed to save expressions.'));
+          if (rows) this.partlySaved.emit(rows);
+          return;
+        }
+        for (const id of discards) this.deleteImageQuietly(id);
+        this.reset();
+        this.saved.emit(rows ?? []);
       });
+  }
+
+  private withStored(stored: readonly PersonalityExpression[]): PersonalityExpression[] {
+    const keys = new Set(stored.map(row => row.expression_key));
+    return [...this.existingExpressions().filter(row => !keys.has(row.expression_key)), ...stored];
   }
 
   discardAll(): void {
@@ -682,6 +691,7 @@ export class ExpressionGenerateModalComponent implements OnDestroy {
   }
 
   private deleteImageQuietly(imageId: string): void {
+    if (this.assignedImageIds.has(imageId)) return;
     this.imageGallery
       .deleteImage(imageId)
       .pipe(

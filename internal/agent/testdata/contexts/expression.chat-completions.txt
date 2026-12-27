@@ -1,0 +1,57 @@
+The last reply showed an expression. The model gets its label, the reason and the portrait.
+Chat Completions (mistral-large-latest)
+
+======== request 1: turn 1 ========
+model: mistral-large-latest
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] I saw a goose.
+    role: user
+  - content: How thrilling.
+    role: assistant
+  - content:
+      - text: |
+          Expression portrait for the prior assistant turn (visual reference).
+          This is primarily continuity context for you — no need to comment on it unless it's genuinely relevant.
+        type: text
+      - image_url:
+          url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<deadpan.png>.jpg}}
+        type: image_url
+    role: user
+  - content: |
+      The previous *assistant* message was classified with the expression: "deadpan" (usage hint: Dry, unimpressed). Rationale: Geese do not impress Wren.
+      (The expression portrait image appears in the immediately preceding user message.
+      Treat as background context; acknowledge only when meaningful.)
+    role: user
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: mistral-large-latest from Mistral
+      - Reasoning effort: this model has no reasoning setting.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] It was a big goose.
+    role: user

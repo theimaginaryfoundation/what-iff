@@ -54,10 +54,15 @@ type Deps struct {
 	// builds this over the deny-network client, and a plugin cannot opt out of
 	// that by constructing its own (ADR 0x018).
 	CreateEmbedding func(ctx context.Context, input string) ([]float32, error)
-	// Lifecycle is cancelled when the server begins shutting down. A plugin that
-	// runs background work (a poller, a long-lived connection) runs it on this
-	// context, so it stops with the server instead of being cut off mid-write.
+	// Lifecycle is cancelled when the server shuts down, after the OnShutdown functions have
+	// returned. A plugin that runs background work (a poller, a long-lived connection) runs it
+	// on this context, so it stops with the server instead of being cut off mid-write.
 	Lifecycle context.Context
+	// OnShutdown adds a function that ends a plugin's work in order when the server begins
+	// shutting down, while Lifecycle still runs. The functions run side by side, and beside the
+	// HTTP server's own shutdown; each must return by its context's deadline. Nil when the
+	// server gives no such notice; callers must check before use.
+	OnShutdown func(drain func(ctx context.Context))
 	// Turns starts agent turns on a user's behalf, for plugins that receive
 	// messages from outside the app (another chat service, say). It is nil when
 	// the server was built without an agent; callers must check before use.
@@ -113,7 +118,8 @@ type AccountDeleter interface {
 // Completer makes one stateless model call as a user, on a model the user may use, through
 // the same provider paths and metering a chat turn on that model gets (models.CompletionRequest).
 // The errors are the agent's: models.ErrInvalidCompletionRequest, agent.ErrTurnModelUnavailable,
-// agent.ErrCompletionModelUnreachable, agent.ErrQuotaExceeded and *agent.CompletionCallError;
+// agent.ErrCompletionModelUnreachable, agent.ErrQuotaExceeded and *agent.CompletionCallError, or
+// those of datastore.CheckAccountAccess for an account the build refuses or could not check;
 // anything else is an internal failure.
 type Completer interface {
 	Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error)
@@ -165,7 +171,8 @@ type TurnRegeneration struct {
 // but left out of the model's context and of message listings. Only the latest
 // turn in a chat can be revised, and the errors are the agent's
 // (agent.ErrTurnNotLatest and the rest; datastore.ErrChatMessageNotFound for a
-// message that is not the user's).
+// message that is not the user's), or those of datastore.CheckAccountAccess for an
+// account the build refuses or could not check.
 type TurnReviser interface {
 	// SupersedeTurn takes back the turn userMessageID starts and stops the
 	// turn's own runs that are still going (not other runs in the chat); a
@@ -211,7 +218,8 @@ var (
 // a message; set it in UserTurn.Message.Attachments to send it with a turn.
 //
 // Ownership is enforced as it is for every upload: a chat that does not belong to
-// UserID is not found.
+// UserID is not found. An account the build refuses or could not check gets
+// datastore.CheckAccountAccess's error.
 type AttachmentIngester interface {
 	IngestAttachment(ctx context.Context, upload AttachmentUpload) (*models.FileAttachment, error)
 }

@@ -61,7 +61,7 @@ func parseSafetyViolation(err error, p models.SafetyViolationProvider) (*SafetyV
 	}
 	raw := openaierr.Text(err)
 	lower := strings.ToLower(raw)
-	if !looksLikeSafetyViolation(raw, lower) {
+	if !looksLikeSafetyViolation(raw, lower) && !isQwenContentRefusal(p, raw) {
 		return nil, false
 	}
 
@@ -107,6 +107,12 @@ func WrapProviderCallError(p models.SafetyViolationProvider, context string, err
 		return sve
 	}
 	return fmt.Errorf("%s: %w", context, err)
+}
+
+// isQwenContentRefusal reports DashScope's content-inspection refusal, which it names only by
+// error code. The code is read for Qwen alone, so other vendors' errors are classified as before.
+func isQwenContentRefusal(p models.SafetyViolationProvider, raw string) bool {
+	return p == models.SafetyViolationProviderQwen && qwenContentFilterCodes[extractJSONField(raw, "code")]
 }
 
 func looksLikeSafetyViolation(raw, lower string) bool {

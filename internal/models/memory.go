@@ -127,6 +127,16 @@ type Memory struct {
 	Relevance *float64 `json:"relevance,omitempty"`
 }
 
+// RelatedMemoryFilter narrows a similarity search over memories. It applies before the search's
+// limit, so matches outside it don't use up the few places. The zero value narrows nothing.
+type RelatedMemoryFilter struct {
+	// MinDate and MaxDate bound when the memory was created, both included.
+	MinDate *time.Time
+	MaxDate *time.Time
+	// OnlyChatID, when set, keeps only memories made in that chat.
+	OnlyChatID uuid.UUID
+}
+
 // MemoryFilters defines filters for listing memories
 type MemoryFilters struct {
 	ChatID               *uuid.UUID    `json:"chat_id,omitempty"`
@@ -247,6 +257,9 @@ type MemoryRecord struct {
 	Provenance     MemoryProvenance `json:"provenance,omitempty"`
 	SourceSpeaker  *string          `json:"source_speaker,omitempty"`
 	SourcePlatform *string          `json:"source_platform,omitempty"`
+	// Starred and Confidence are absent in old exports: not starred, and the default confidence.
+	Starred    bool     `json:"starred,omitempty"`
+	Confidence *float64 `json:"confidence,omitempty"`
 }
 
 // MemoryImportResult reports import execution stats for a ZIP upload.

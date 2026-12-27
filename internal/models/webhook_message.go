@@ -17,13 +17,15 @@ const (
 
 // WebhookChatMessageRequest is the payload for webhook-triggered chat messages.
 type WebhookChatMessageRequest struct {
-	Mode           WebhookMessageMode `json:"mode"`
-	Message        string             `json:"message"`
-	ModelID        *uuid.UUID         `json:"model_id,omitempty"`
-	ResponseID     *string            `json:"response_id,omitempty"`
-	Attachments    []*FileAttachment  `json:"attachments,omitempty"`
-	Rituals        []*Ritual          `json:"rituals,omitempty"`
-	ClientTimezone string             `json:"client_timezone,omitempty"`
+	Mode       WebhookMessageMode `json:"mode"`
+	Message    string             `json:"message"`
+	ModelID    *uuid.UUID         `json:"model_id,omitempty"`
+	ResponseID *string            `json:"response_id,omitempty"`
+	// Attachments are ignored in background mode, which saves no message to attach them to.
+	Attachments []*FileAttachment `json:"attachments,omitempty"`
+	// Rituals are the skills for the reply, in user and background modes. Only their ids are read.
+	Rituals        []*Ritual `json:"rituals,omitempty"`
+	ClientTimezone string    `json:"client_timezone,omitempty"`
 }
 
 // WebhookChatMessageResponse is returned by webhook chat message endpoints.

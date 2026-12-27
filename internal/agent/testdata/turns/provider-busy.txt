@@ -1,0 +1,12 @@
+The vendor is overloaded once. The call is made again.
+
+======== turn 1: Morning! ========
+call 1
+  failed: 503 try again
+call 2
+  said "Morning."
+job: complete
+user message: "Morning!"
+assistant message: "Morning."
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)

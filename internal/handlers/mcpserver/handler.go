@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -270,6 +271,7 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 		AuthMode:  models.MCPServerAuthModeHeader,
 		Status:    models.MCPServerStatusActive,
 	}
+	var saved *models.MCPServer
 	if req.ConnectorID != nil {
 		testServer.ID = *req.ConnectorID
 		current, err := h.provider.GetMCPServer(r.Context(), userID, *req.ConnectorID)
@@ -282,6 +284,7 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to test MCP server connection", err)
 			return
 		}
+		saved = current
 		testServer.AuthToken = strings.TrimSpace(current.AuthToken)
 		testServer.AuthMode = strings.TrimSpace(current.AuthMode)
 		// The OAuth token was issued for the saved server (its RFC 8707 audience), so it goes only
@@ -333,14 +336,19 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 		})
 		return
 	}
-	if req.ConnectorID != nil {
+	if saved != nil && sameConnection(testServer, saved) {
+		status, reason := models.MCPServerStatusActive, ""
+		if saved.Status == models.MCPServerStatusNeedsMoreAccess {
+			// Listing works, but a tool asked for more access: that stands until a sign-in.
+			status, reason = saved.Status, saved.StatusReason
+		}
 		now := time.Now().UTC()
 		if err := h.provider.UpdateMCPServerRuntimeState(
 			r.Context(),
 			userID,
 			*req.ConnectorID,
-			models.MCPServerStatusActive,
-			"",
+			status,
+			reason,
 			toolCount,
 			&now,
 			&now,
@@ -918,6 +926,22 @@ func hostIPs(
 func isLocalhostName(host string) bool {
 	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}
+
+// sameConnection reports whether a connection test reached the saved connector's server the way the
+// connector does. A test of values that are only in the form says nothing about the saved ones.
+func sameConnection(tested, saved *models.MCPServer) bool {
+	savedMode := strings.TrimSpace(saved.AuthMode)
+	if savedMode == "" {
+		savedMode = models.MCPServerAuthModeHeader
+	}
+	testedMode := strings.TrimSpace(tested.AuthMode)
+	if testedMode == "" {
+		testedMode = models.MCPServerAuthModeHeader
+	}
+	sameToken := testedMode == models.MCPServerAuthModeOAuth || tested.AuthToken == strings.TrimSpace(saved.AuthToken)
+	return testedMode == savedMode && sameToken && sameMCPResource(tested.ServerURL, saved.ServerURL) &&
+		slices.Equal(tested.CustomHeaders, saved.CustomHeaders)
 }
 
 // sameMCPResource reports whether a and b are the same MCP server once canonicalised

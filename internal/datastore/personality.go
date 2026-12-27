@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -99,6 +100,7 @@ func toPersonalityModel(e *ent.Personality) *models.Personality {
 		ImageStyle:             e.ImageStyle,
 		TurnSettingValues:      turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop),
 		ContextDepth:           contextDepthFromEnt(e.ContextDepth),
+		BackgroundModelID:      e.BackgroundModelID,
 		CreatedAt:              e.CreatedAt,
 		UpdatedAt:              e.UpdatedAt,
 	}
@@ -131,6 +133,12 @@ func toPersonalityModel(e *ent.Personality) *models.Personality {
 
 // CreatePersonality persists a new personality to the datastore
 func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, personalityModel models.Personality) (*models.Personality, error) {
+	return d.createPersonality(ctx, userID, personalityModel, nil)
+}
+
+// createPersonality is CreatePersonality with a voice the caller has checked, or nil for none.
+// personalityModel.Voice is not read: a client sets a voice only through SetPersonalityVoice.
+func (d *Datastore) createPersonality(ctx context.Context, userID uuid.UUID, personalityModel models.Personality, voice *models.PersonalityVoice) (*models.Personality, error) {
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -203,6 +211,9 @@ func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, per
 			CY: personalityModel.ThumbnailCircle.CY,
 			R:  personalityModel.ThumbnailCircle.R,
 		})
+	}
+	if voice != nil {
+		create = create.SetVoiceModelID(voice.ModelID).SetVoice(voice.Voice).SetVoiceStyle(voice.Style).SetVoiceAutoplay(voice.Autoplay)
 	}
 
 	entPersonality, err := create.Save(ctx)
@@ -382,7 +393,8 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 	query = query.
 		Offset(offset).
 		Limit(pageSize).
-		Order(ent.Desc(personality.FieldCreatedAt)).
+		// The id breaks ties, so paging neither skips nor repeats a personality.
+		Order(ent.Desc(personality.FieldCreatedAt, personality.FieldID)).
 		// Load attached mood IDs for the chat mood selector.
 		WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
 		WithCoverImage().
@@ -469,6 +481,8 @@ func (d *Datastore) personalityUsageStats(ctx context.Context, chats *ent.ChatCl
 		WithPersonality(func(q *ent.PersonalityQuery) {
 			q.Select(personality.FieldID)
 		}).
+		// Only what personalityLastUsedAt reads: a chat row carries its whole summary.
+		Select(entchat.FieldID, entchat.FieldLastMessageTime, entchat.FieldUpdatedAt).
 		All(ctx)
 	if err != nil {
 		return nil, err
@@ -528,25 +542,11 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 		}
 	}()
 
-	personalityQuery := tx.Personality.Query().
-		Where(
-			personality.ID(personalityModel.ID),
-			personality.HasUserWith(
-				user.ID(userID),
-			),
-		)
-
-	currentPersonality, err := personalityQuery.Only(ctx)
+	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if errors.Is(err, ErrPersonalityNotFound) {
 			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrPersonalityNotFound
 		}
-
-		d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
@@ -665,25 +665,11 @@ func (d *Datastore) UpdatePersonalityScratchpad(ctx context.Context, userID uuid
 		}
 	}()
 
-	personalityQuery := tx.Personality.Query().
-		Where(
-			personality.ID(personalityModel.ID),
-			personality.HasUserWith(
-				user.ID(userID),
-			),
-		)
-
-	currentPersonality, err := personalityQuery.Only(ctx)
+	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if errors.Is(err, ErrPersonalityNotFound) {
 			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrPersonalityNotFound
 		}
-
-		d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
@@ -760,6 +746,14 @@ func (d *Datastore) DeletePersonality(ctx context.Context, userID, id uuid.UUID)
 	// The cascade removes the personality's files and their comment sets: hand those to copies elsewhere.
 	if err := handOverCopiesOf(ctx, tx, userID, entfileattachment.HasPersonalityWith(personality.ID(id))); err != nil {
 		d.logger.Error("failed to hand a personality's files' comments to their copies", zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
+	if err := stopRelaysOf(ctx, tx, userID, id); err != nil {
+		d.logger.Error("failed to stop a personality's chat connections", zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}

@@ -70,7 +70,6 @@ func (a *Agent) prepareCreateSkill(ctx context.Context, chatCtx *chatContext, in
 			a.auditConfiguration(ctx, chatCtx, saved.ID, approval, tools.CreateSkillToolSpec.Name, models.AgentConfigurationSkill, changeFields(changes))
 			res := map[string]any{
 				"status":      "created",
-				"approved":    true,
 				"skill_id":    saved.ID.String(),
 				"slug":        saved.Slug,
 				"instruction": "Saved. It is listed among your skills from your next reply; load it with load_skill when a task calls for it.",
@@ -83,9 +82,7 @@ func (a *Agent) prepareCreateSkill(ctx context.Context, chatCtx *chatContext, in
 					res["mode"] = mode.Name
 				}
 			}
-			if approval.note != "" {
-				res["note"] = approval.note
-			}
+			approval.addTo(res)
 			return marshalToolJSON(res)
 		},
 	}, nil
@@ -252,17 +249,16 @@ func (a *Agent) executeUpdateSkill(ctx context.Context, chatCtx *chatContext, be
 		"saved":             true,
 		"skill":             saved.Slug,
 		"fields":            fields,
-		"approval_required": gated,
+		"approval_required": approval.asked(),
 	}
-	if gated {
-		// As for update_mode: "approved" is only there when the user was asked (#666).
-		res["approved"] = true
+	switch {
+	case approval.asked():
 		res["instruction"] = "Saved. Load the skill again (load_skill) if you need its new instructions in this thread."
-	} else {
+	case gated:
+		res["instruction"] = "Saved without asking. Load the skill again (load_skill) if you need its new instructions in this thread. Mention what you changed in a few words in your reply."
+	default:
 		res["instruction"] = "Saved without asking, as it only adds. Mention what you added in a few words in your reply."
 	}
-	if approval.note != "" {
-		res["note"] = approval.note
-	}
+	approval.addTo(res)
 	return marshalToolJSON(res)
 }

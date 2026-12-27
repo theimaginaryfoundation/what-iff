@@ -1,0 +1,14 @@
+A scheduled job's turn is charged as a job.
+
+======== turn 1: a job ========
+call 1
+  called list {"kind":"files"}
+call 2
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  said "None today."
+job: complete
+assistant message: "None today."
+  tool row, step 0: Load Memory nothing gave Retrieved memories: ⏎  ⏎  The user's name is robin
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+meter: check job_run
+meter: record job_run on the model: 2 calls (5 in, 7 out; 5 in, 7 out)

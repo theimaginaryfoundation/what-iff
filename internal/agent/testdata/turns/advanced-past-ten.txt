@@ -1,0 +1,73 @@
+An Advanced run takes more tool calls than a Standard turn may.
+
+======== turn 1: Keep looking. ========
+call 1
+  called list {"kind":"files"}
+call 2
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 3
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 4
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 5
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 6
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 7
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 8
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 9
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 10
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 11
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 12
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  called list {"kind":"files"}
+call 13
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  said "Still nothing."
+job: complete
+user message: "Keep looking."
+assistant message: "Still nothing."
+  run: 2 steps, ended done
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 1: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 2: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 2: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: record chat_message on the model, step 1: 10 calls (5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out; 5 in, 7 out), advanced
+meter: check chat_message
+meter: check chat_message
+meter: check chat_message
+meter: record chat_message on the model, step 2: 3 calls (5 in, 7 out; 5 in, 7 out; 5 in, 7 out), advanced
+meter: record chat_message on the model: no calls left to charge, advanced

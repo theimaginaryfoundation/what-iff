@@ -19,8 +19,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// DeleteImage deletes an image attachment: the stored full-size and thumbnail objects, then the
-// row (filedelete.Service.DeleteImage). Other files are refused; they go through
+// DeleteImage deletes an image attachment: the row, then its thumbnail and, unless a copy still uses
+// it, the stored image (filedelete.Service.DeleteImage). Other files are refused; they go through
 // DELETE /file-attachment/{id} or the bulk POST /image-gallery/delete.
 func (h *Handler) DeleteImage(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
@@ -46,8 +46,6 @@ func (h *Handler) DeleteImage(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Not an image attachment", nil)
 	case filedelete.StageOf(err) == filedelete.StageLookup:
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to fetch image", err)
-	case filedelete.StageOf(err) == filedelete.StageStorage:
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to delete image from storage", err)
 	default:
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to delete image", err)
 	}

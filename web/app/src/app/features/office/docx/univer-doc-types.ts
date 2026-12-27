@@ -11,6 +11,8 @@ export interface DocTextStyle extends Pick<UniverStyle, 'ff' | 'fs' | 'it' | 'bl
   smallCaps?: boolean;
   /** Character spacing, in points. */
   sc?: number;
+  /** The run's own properties as the file had them, when they say more than the fields above (see keptRunProperties). */
+  docxRPr?: string;
 }
 
 export interface NumberUnit {
@@ -248,6 +250,8 @@ export interface DocTableCellBorder {
   width?: NumberUnit;
   /** DashStyleType: 1 solid, 2 dot, 3 dash. */
   dashStyle?: number;
+  /** Word's own kind of line where Univer draws a simpler one, such as `double`. */
+  docxVal?: string;
 }
 
 export interface DocTableCellMargin {
@@ -256,6 +260,8 @@ export interface DocTableCellMargin {
   top: NumberUnit;
   bottom: NumberUnit;
 }
+
+export type DocCellBorders = Pick<DocTableCell, 'borderTop' | 'borderBottom' | 'borderLeft' | 'borderRight'>;
 
 export interface DocTableCell {
   margin?: DocTableCellMargin;
@@ -271,6 +277,11 @@ export interface DocTableCell {
   vAlign?: number;
   /** Cell properties the model does not carry, as XML. */
   docxTcPr?: string;
+  /**
+   * The lines Word has on each cell of a vertical merge, which it draws row by row: the bottom line
+   * is the last cell's. Univer draws the first cell's, so that one shows the last one's bottom line.
+   */
+  docxMergedBorders?: DocCellBorders;
 }
 
 export interface DocTableRow {
@@ -304,6 +315,12 @@ export interface DocTable {
   docxTblPr?: string;
 }
 
+/** XML kept from a part, with what its relationship ids meant there (internal targets package-absolute). */
+export interface KeptDrawing {
+  xml: string;
+  rels: Record<string, { type: string; target: string; external: boolean }>;
+}
+
 export interface DocDrawing {
   unitId: string;
   subUnitId: string;
@@ -332,6 +349,8 @@ export interface DocDrawing {
   distB?: number;
   distL?: number;
   distR?: number;
+  /** The file's own w:drawing, which holds what the fields above do not: cropping, rotation, outline, a click link. */
+  docxDrawing?: KeptDrawing;
   /** Header and footer drawings: one transform per page the drawing appears on. */
   isMultiTransform?: 0 | 1;
   transforms?: { left: number; top: number; width: number; height: number; angle: number }[];

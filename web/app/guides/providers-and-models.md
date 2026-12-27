@@ -87,6 +87,8 @@ Some work happens around your conversations rather than in them. Choose the mode
 
 > **Use a smaller model here.** Background work runs often and doesn't need your best model. Most providers offer a cheaper one, often named mini, flash or lite.
 
+A personality can have a background model of its own, for everything here except personality generation and dictation. Set it on the [personality's page](personalities.md#other-settings).
+
 Some models also let you set **Thinking** (how hard it reasons) and **Speed** (**Priority** is faster and costs more; **Flex** is slower and costs less).
 
 ## Troubleshooting
@@ -95,6 +97,7 @@ Some models also let you set **Thinking** (how hard it reasons) and **Speed** (*
 | If you see | Try this |
 | --- | --- |
 | "… didn't accept that key" | Copy the key again from the provider's dashboard. Check that it hasn't been revoked. |
+| "This WhatIff server only connects to public addresses" | The address is on a private network, and whoever runs this server has turned those off. Use an address that can be reached from the internet. |
 | "Something answered at that address, but not as this kind of server" | Check the address, including the `/v1` at the end if the server uses one, and what it **Speaks**. |
 | "You already have a … connection" | Use **Edit** on the one you have. |
 | "This WhatIff server doesn't allow choosing a provider's address" | Whoever runs the server has turned off custom addresses. Ask them, or use a cloud provider. |

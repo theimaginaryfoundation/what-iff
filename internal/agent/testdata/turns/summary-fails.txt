@@ -1,0 +1,14 @@
+The model that writes the summary is down. The reply stands and the conversation is left as it was.
+
+======== turn 1: And that's the hedge. ========
+call 1
+  said "Noted."
+job: complete
+user message: "And that's the hedge."
+assistant message: "Noted."
+  tool row, step 0: Load Memory nothing failed: Failed to retrieve memories
+compaction, because assistant_messages_since_checkpoint(5) >= 5
+  summary: nothing
+  scratchpad: Ask Robin about the owl box. ⏎ They never answer.
+meter: check chat_message
+meter: record chat_message on the model: 1 calls (5 in, 7 out)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
@@ -337,7 +338,7 @@ func (a *Agent) inferMemoryMergeGroups(ctx context.Context, userID uuid.UUID, pe
 	if len(groups) == 0 {
 		return fallbackExactMergeGroups(candidates)
 	}
-	groups = filterGroupsByScopeConsistency(groups, candidates)
+	groups = normalizeMergeGroups(filterGroupsByScopeConsistency(groups, candidates))
 	// Singletons now arrive with empty canonical_content (prompt trims them to shrink output); fill
 	// it from the member before planning, since persistence requires non-empty canonical content.
 	backfillCanonicalContent(groups, candidates)
@@ -472,6 +473,44 @@ func filterGroupsByScopeConsistency(groups []models.MemoryMergeGroupProposal, ca
 			continue
 		}
 		group.Scope = groupScope
+		out = append(out, group)
+	}
+	return out
+}
+
+// normalizeMergeGroups makes the model's grouping keep the rules the prompt sets and its output can
+// still break: a candidate is in one group, once, and a group has members.
+//   - A repeated index counts once.
+//   - A group sharing a member with an earlier one is dropped, along with its text, which speaks for
+//     that member too. ensureAllCandidatesCovered picks up the members nobody else has.
+//   - A link of one is a merge of one: there is nothing to relate it to, but it must still be stored.
+//     It then takes its member's own text, as a link's text is only a label.
+func normalizeMergeGroups(groups []models.MemoryMergeGroupProposal) []models.MemoryMergeGroupProposal {
+	out := make([]models.MemoryMergeGroupProposal, 0, len(groups))
+	claimed := make(map[int]struct{})
+	for _, group := range groups {
+		members := make([]int, 0, len(group.MemberIndices))
+		overlaps := false
+		for _, idx := range group.MemberIndices {
+			if _, taken := claimed[idx]; taken {
+				overlaps = true
+				break
+			}
+			if !slices.Contains(members, idx) {
+				members = append(members, idx)
+			}
+		}
+		if overlaps || len(members) == 0 {
+			continue
+		}
+		for _, idx := range members {
+			claimed[idx] = struct{}{}
+		}
+		if len(members) == 1 && (len(group.MemberIndices) > 1 || group.Relation == models.MemoryMergeRelationLink) {
+			group.Relation = models.MemoryMergeRelationMerge
+			group.CanonicalContent = ""
+		}
+		group.MemberIndices = members
 		out = append(out, group)
 	}
 	return out
@@ -628,6 +667,9 @@ type memoryFoldPlan struct {
 	NewAbout []string
 	// NewAboutFacts is how many new members named any, which sets how many pages the fold may touch.
 	NewAboutFacts int
+	// NewMembersAlone stores the group's new members by themselves, in their own words. It is what to
+	// do when the survivor turns out to be gone; empty when there is no survivor or no new member.
+	NewMembersAlone []memoryFoldPlan
 }
 
 // memoryLinkNewMemberPlan is a freshly-extracted surface in a link cluster (embedding deferred).
@@ -681,6 +723,10 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		duplicatesFolded = 1
 	}
 
+	var newAlone []memoryFoldPlan
+	if survivorID != nil && hasNew {
+		newAlone = planNewMembersAlone(group, candidates)
+	}
 	about, aboutFacts := newMemberSubjects(group, candidates)
 	return memoryFoldPlan{
 		Group:            group,
@@ -692,7 +738,19 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		NewOrigin:        newMemberOrigin(group, candidates),
 		NewAbout:         about,
 		NewAboutFacts:    aboutFacts,
+		NewMembersAlone:  newAlone,
 	}, true
+}
+
+// planNewMembersAlone plans the folds that store a group's new members without its stored ones.
+func planNewMembersAlone(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) []memoryFoldPlan {
+	var newMembers []int
+	for _, idx := range group.MemberIndices {
+		if idx >= 0 && idx < len(candidates) && candidates[idx].IsNew {
+			newMembers = append(newMembers, idx)
+		}
+	}
+	return planMemoryCompaction(exactMergeGroupsForIndices(candidates, newMembers), candidates).Folds
 }
 
 // newMemberSubjects is every subject a group's new members named, in order, and how many members

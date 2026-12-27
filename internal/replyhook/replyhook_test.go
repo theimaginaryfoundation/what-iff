@@ -160,3 +160,18 @@ func TestRegisterAndFireAreSafeConcurrently(t *testing.T) {
 	fired.Wait()
 	assert.False(t, Enabled(), "every hook was unregistered")
 }
+
+func TestRunningCountsHooksUntilTheyReturn(t *testing.T) {
+	withCleanHooks(t)
+	idle := func() bool { return Running() == 0 }
+	require.Eventually(t, idle, 5*time.Second, time.Millisecond, "the hooks of the tests before")
+	release := make(chan struct{})
+	Register(func(context.Context, Event) { <-release })
+	Register(func(context.Context, Event) { panic("boom") })
+
+	Fire(context.Background(), zap.NewNop(), Event{})
+
+	assert.Positive(t, Running(), "counted from the moment Fire returns")
+	close(release)
+	assert.Eventually(t, idle, 5*time.Second, time.Millisecond, "a hook that panics is over too")
+}

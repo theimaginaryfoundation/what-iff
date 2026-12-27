@@ -11,6 +11,7 @@ import (
 	anthropic "github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go/v3"
 	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
+	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
@@ -23,7 +24,8 @@ import (
 // The loop lives here rather than in the SDK because it needs to know whether the attempt
 // already streamed text (a retry would duplicate it), and it is what counts
 // whatiff.gen_ai.retries. Calls without this loop (Claude non-streaming, the Chat Completions
-// providers, embeddings, files, images) keep the SDK's own retries instead.
+// providers, embeddings, files, images) keep the SDK's own retries instead, limited by
+// StopFutileRetries.
 const llmMaxAttempts = 3
 
 // Wait before retry n (0-based). Rate-limit waits span a per-minute quota window; a
@@ -35,6 +37,23 @@ var (
 
 // sdkNoRetries is passed on every request made inside retryLLMCall.
 const sdkNoRetries = 0
+
+// StopFutileRetries is a request middleware for the vendor SDK clients. The SDKs retry every
+// request that failed without a response, which is right for a dropped connection but not for a
+// call that used up its time limit (the vendor may do and bill the work again) or that has no
+// credential to send. For those two it returns a response telling the SDK not to retry, along
+// with the error; the SDK then returns the error itself. Both SDKs accept the same function type,
+// and a transport cannot do this: net/http drops a response that comes with an error.
+func StopFutileRetries(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	res, err := next(req)
+	var timeout *CallTimeoutError
+	var notConfigured *providerkeys.NotConfiguredError
+	if res == nil && (errors.As(err, &timeout) || errors.As(err, &notConfigured)) {
+		res = &http.Response{Header: http.Header{}, Body: http.NoBody}
+		res.Header.Set("x-should-retry", "false")
+	}
+	return res, err
+}
 
 // retryLLMCall runs attempt up to llmMaxAttempts times and ends call with the final outcome, so
 // the call's duration covers every attempt and wait. attempt reports whether it already

@@ -230,6 +230,12 @@ export class ProviderFormComponent {
     if (hasErrorCode(err, 'provider_unreachable')) {
       return { message: this.unreachable(preset), field: preset.address_editable ? 'address' : undefined };
     }
+    if (hasErrorCode(err, 'provider_address_not_public')) {
+      return {
+        message: 'This WhatIff server only connects to public addresses, and that one is on a private network.',
+        field: preset.address_editable ? 'address' : undefined,
+      };
+    }
     if (hasErrorCode(err, 'provider_incompatible')) {
       return preset.address_editable
         ? {

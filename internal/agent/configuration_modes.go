@@ -96,14 +96,11 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 			}
 			res := map[string]any{
 				"status":      "created",
-				"approved":    true,
 				"mode_id":     saved.ID.String(),
 				"name":        saved.Name,
 				"instruction": instruction + ".",
 			}
-			if approval.note != "" {
-				res["note"] = approval.note
-			}
+			approval.addTo(res)
 			return marshalToolJSON(res)
 		},
 	}, nil
@@ -229,18 +226,15 @@ func (a *Agent) prepareUpdateMode(ctx context.Context, chatCtx *chatContext, inp
 	if len(plan.changes) == 0 {
 		return nil, fmt.Errorf("nothing would change in the mode %q: it already has what you sent", mood.Name)
 	}
-	name, description := mood.Name, mood.Description
-	if args.Name != nil {
-		name = *args.Name
+	// Only what this call changes is checked: a mode written on the Modes page may already be over
+	// these limits, which should not stop an edit to something else.
+	changed := func(field string) string {
+		if after := changeAfter(plan.changes, field); after != nil {
+			return *after
+		}
+		return ""
 	}
-	if args.Description != nil {
-		description = *args.Description
-	}
-	contextAfter := mood.PromptSnippet
-	if c := changeAfter(plan.changes, "context"); c != nil {
-		contextAfter = *c
-	}
-	if err := checkModeFields(name, description, contextAfter); err != nil {
+	if err := checkModeFields(changed("name"), changed("description"), changed("context")); err != nil {
 		return nil, err
 	}
 	return &pendingApproval{
@@ -350,18 +344,17 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 		"saved":             true,
 		"mode":              saved.Name,
 		"fields":            fields,
-		"approval_required": gated,
+		"approval_required": approval.asked(),
 	}
-	if gated {
-		// Only when the user was asked: "approved": false on a saved change reads as a refusal (#666).
-		res["approved"] = true
+	switch {
+	case approval.asked():
 		res["instruction"] = "Saved. The change applies from your next reply."
-	} else {
+	case gated:
+		res["instruction"] = "Saved without asking. The change applies from your next reply. Mention what you changed in a few words in your reply."
+	default:
 		res["instruction"] = "Saved without asking, as it only adds. Mention what you added in a few words in your reply."
 	}
-	if approval.note != "" {
-		res["note"] = approval.note
-	}
+	approval.addTo(res)
 	return marshalToolJSON(res)
 }
 
