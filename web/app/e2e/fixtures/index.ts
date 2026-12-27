@@ -21,16 +21,19 @@ import {
   ProfileSettingsModal,
   RegisterPage,
   SkillsPage,
+  ThreadFolders,
   ThreadListPanel,
 } from '../poms';
 import {
   createApiClient,
   createChat,
+  createChatGroup,
   createMemoriesBatch,
   createPersonality,
   createRitual,
   createWebhookToken,
   deleteChat,
+  deleteChatGroup,
   deleteMemory,
   deletePersonality,
   deleteRitual,
@@ -38,6 +41,7 @@ import {
   ApiError,
   type ApiClient,
   type Chat,
+  type ChatGroup,
   type CreateChatInput,
   type Memory,
   type MemoryCreateRequest,
@@ -113,6 +117,12 @@ export interface Seed {
   thread(name?: string, input?: Omit<CreateChatInput, 'name'>): Promise<Chat & { name: string }>;
   /** Creates `count` chat threads. Names are narrowed as in `thread()`. */
   threads(count: number): Promise<(Chat & { name: string })[]>;
+  /** Hands a thread the test started through the UI to this fixture's teardown, as `adoptPersonality` does. */
+  adoptThread(id: string): void;
+  /** Creates one folder, or a shared sandbox with `'sandbox'`. */
+  folder(name?: string, contextScope?: ChatGroup['context_scope']): Promise<ChatGroup>;
+  /** Hands a folder the test made through the UI to this fixture's teardown, as `adoptPersonality` does. */
+  adoptFolder(id: string): void;
   /** Creates `count` global memories in a single batch call. */
   memories(count: number, overrides?: Partial<MemoryCreateRequest>): Promise<Memory[]>;
   /** Creates one ritual (a.k.a. skill). */
@@ -138,6 +148,7 @@ export interface Seed {
 
 interface Tracked {
   chats: string[];
+  folders: string[];
   memories: string[];
   rituals: string[];
   webhookTokens: string[];
@@ -165,6 +176,20 @@ function makeSeed(client: ApiClient, tracked: Tracked): Seed {
         chats.push(await this.thread(`${seedName('thread')}-${i}`));
       }
       return chats;
+    },
+
+    adoptThread(id: string) {
+      track(tracked.chats, id);
+    },
+
+    async folder(name = seedName('folder'), contextScope) {
+      const folder = await createChatGroup(client, name, contextScope);
+      track(tracked.folders, folder.id);
+      return folder;
+    },
+
+    adoptFolder(id: string) {
+      track(tracked.folders, id);
     },
 
     async memories(count, overrides = {}) {
@@ -238,6 +263,7 @@ function makeSeed(client: ApiClient, tracked: Tracked): Seed {
 async function teardownSeed(client: ApiClient, tracked: Tracked): Promise<number> {
   const jobs: [string, string, (id: string) => Promise<void>][] = [
     ...tracked.chats.map((id): [string, string, (id: string) => Promise<void>] => ['chat', id, i => deleteChat(client, i)]),
+    ...tracked.folders.map((id): [string, string, (id: string) => Promise<void>] => ['folder', id, i => deleteChatGroup(client, i)]),
     ...tracked.memories.map((id): [string, string, (id: string) => Promise<void>] => ['memory', id, i => deleteMemory(client, i)]),
     ...tracked.rituals.map((id): [string, string, (id: string) => Promise<void>] => ['ritual', id, i => deleteRitual(client, i)]),
     ...tracked.webhookTokens.map((id): [string, string, (id: string) => Promise<void>] => [
@@ -310,6 +336,7 @@ interface PomFixtures {
   profileSettingsModal: ProfileSettingsModal;
   registerPage: RegisterPage;
   skillsPage: SkillsPage;
+  threadFolders: ThreadFolders;
   threadListPanel: ThreadListPanel;
 }
 
@@ -354,6 +381,7 @@ export const test = base.extend<Fixtures & InternalFixtures & PomFixtures>({
   profileSettingsModal: async ({ page }, use) => use(new ProfileSettingsModal(page)),
   registerPage: async ({ page }, use) => use(new RegisterPage(page)),
   skillsPage: async ({ page }, use) => use(new SkillsPage(page)),
+  threadFolders: async ({ page }, use) => use(new ThreadFolders(page)),
   threadListPanel: async ({ page }, use) => use(new ThreadListPanel(page)),
 
   authenticatedTestUser: async ({}, use) => {
@@ -396,6 +424,7 @@ export const test = base.extend<Fixtures & InternalFixtures & PomFixtures>({
   seed: async ({ apiClient }, use) => {
     const tracked: Tracked = {
       chats: [],
+      folders: [],
       memories: [],
       rituals: [],
       webhookTokens: [],

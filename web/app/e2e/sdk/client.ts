@@ -3,6 +3,7 @@ import type { components, paths } from './schema.d.ts';
 
 export type Personality = components['schemas']['Personality'];
 export type Chat = components['schemas']['Chat'];
+export type ChatGroup = components['schemas']['ChatGroup'];
 export type ChatMessage = components['schemas']['ChatMessage'];
 export type ChatMessageResponse = components['schemas']['ChatMessageResponse'];
 export type Memory = components['schemas']['Memory'];
@@ -393,7 +394,11 @@ export interface UploadFileInput {
  * Going through the typed client anyway keeps the bearer token in one place
  * — a hand-rolled `fetch` here would have to re-plumb auth.
  */
-export async function uploadPersonalityAttachment(client: ApiClient, personalityId: string, file: UploadFileInput): Promise<FileAttachment> {
+export async function uploadPersonalityAttachment(
+  client: ApiClient,
+  personalityId: string,
+  file: UploadFileInput,
+): Promise<FileAttachment> {
   const { data, error, response } = await client.POST('/personality/{id}/file-attachment', {
     params: { path: { id: personalityId } },
     body: { attachment: file.filename },
@@ -416,10 +421,7 @@ export async function uploadPersonalityAttachment(client: ApiClient, personality
  * item it lives under was un-nested in openapi.yaml, which is why this helper
  * is newer than the endpoint.
  */
-export async function listFileAttachments(
-  client: ApiClient,
-  query: { page?: number; limit?: number } = {},
-): Promise<FileAttachment[]> {
+export async function listFileAttachments(client: ApiClient, query: { page?: number; limit?: number } = {}): Promise<FileAttachment[]> {
   const { data, error, response } = await client.GET('/file-attachment', { params: { query } });
   if (error || !data) {
     fail('list file attachments', response.status, error);
@@ -451,6 +453,10 @@ export interface CreateChatInput {
   modelId?: string;
   tags?: string[];
   isFavorite?: boolean;
+  /** `sandbox` starts the thread sandboxed on its own. A thread in a shared sandbox needs only `groupId`. */
+  contextScope?: Chat['context_scope'];
+  /** The folder or shared sandbox to start the thread in. */
+  groupId?: string;
 }
 
 /** Creates a chat thread. */
@@ -462,6 +468,8 @@ export async function createChat(client: ApiClient, input: CreateChatInput): Pro
       model_id: input.modelId,
       tags: input.tags,
       is_favorite: input.isFavorite,
+      context_scope: input.contextScope,
+      group_id: input.groupId,
     },
   });
   if (error || !data) {
@@ -643,6 +651,38 @@ export async function listChatBookmarks(client: ApiClient, chatId: string): Prom
   return data;
 }
 
+// --- Folders and shared sandboxes --------------------------------------------
+
+/** Creates a folder, or a shared sandbox with `contextScope: 'sandbox'`. */
+export async function createChatGroup(
+  client: ApiClient,
+  name: string,
+  contextScope: ChatGroup['context_scope'] = 'account',
+): Promise<ChatGroup> {
+  const { data, error, response } = await client.POST('/chat-groups', { body: { name, context_scope: contextScope } });
+  if (error || !data) {
+    fail('create chat group', response.status, error);
+  }
+  return data;
+}
+
+/** Lists the user's folders and shared sandboxes. */
+export async function listChatGroups(client: ApiClient): Promise<ChatGroup[]> {
+  const { data, error, response } = await client.GET('/chat-groups');
+  if (error || !data) {
+    fail('list chat groups', response.status, error);
+  }
+  return data.results;
+}
+
+/** Deletes a folder or shared sandbox; its threads stay. */
+export async function deleteChatGroup(client: ApiClient, id: string): Promise<void> {
+  const { error, response } = await client.DELETE('/chat-groups/{id}', { params: { path: { id } } });
+  if (error) {
+    fail('delete chat group', response.status, error);
+  }
+}
+
 // --- Chat context ----------------------------------------------------------
 
 /** Reads the scratchpad and checkpoint summary backing a chat session. */
@@ -654,11 +694,20 @@ export async function getChatContext(client: ApiClient, chatId: string): Promise
   return data;
 }
 
-/** Overwrites the active scratchpad for the chat's active personality (last write wins). */
-export async function patchChatContext(client: ApiClient, chatId: string, activeScratchpad: string): Promise<ChatContext> {
+/**
+ * Overwrites the active scratchpad for the chat's active personality (last write wins). `editedFrom` is the
+ * text the edit started from: a sandboxed thread then keeps notes added since, and refuses with 409 when
+ * they changed in any other way.
+ */
+export async function patchChatContext(
+  client: ApiClient,
+  chatId: string,
+  activeScratchpad: string,
+  editedFrom?: string,
+): Promise<ChatContext> {
   const { data, error, response } = await client.PATCH('/chat/{id}/context', {
     params: { path: { id: chatId } },
-    body: { active_scratchpad: activeScratchpad },
+    body: { active_scratchpad: activeScratchpad, edited_from: editedFrom },
   });
   if (error || !data) {
     fail('patch chat context', response.status, error);
@@ -1046,7 +1095,10 @@ export interface MemoryImportResult {
  * threw would turn each of those into a caught exception the test then has to
  * unpick.
  */
-export async function importMemories(client: ApiClient, part: UploadPart): Promise<{ status: number; body: MemoryImportResult & { message?: string; code?: string } }> {
+export async function importMemories(
+  client: ApiClient,
+  part: UploadPart,
+): Promise<{ status: number; body: MemoryImportResult & { message?: string; code?: string } }> {
   const { data, error, response } = await client.POST('/memory/import', {
     body: { file: part.name },
     bodySerializer: () => fileForm('file', part),

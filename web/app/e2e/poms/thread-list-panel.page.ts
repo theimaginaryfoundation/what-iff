@@ -248,11 +248,11 @@ export class ThreadListPanel {
    * that write (Archive, Restore), so the call doesn't return while the
    * per-thread PATCHes are still in flight; the same optimistic-update race
    * `waitForThreadPatch` documents applies here, once per selected row. Omit
-   * it for Delete (a DELETE, not a PATCH) and for "Assign to personality…",
-   * which only opens the picker.
+   * it for Delete (a DELETE, not a PATCH) and for "Move to folder…" and "Assign
+   * to personality…", which only open a dialog or the picker.
    */
   async runBulkAction(
-    action: 'Archive' | 'Restore' | 'Delete' | 'Assign to personality…',
+    action: 'Archive' | 'Restore' | 'Delete' | 'Move to folder…' | 'Assign to personality…',
     expectedPatches?: number,
   ): Promise<void> {
     const patched = expectedPatches ? this.waitForThreadPatch(expectedPatches) : undefined;
