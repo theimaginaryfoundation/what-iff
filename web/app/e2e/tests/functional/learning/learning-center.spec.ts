@@ -2,41 +2,46 @@ import { LESSONS } from '../../../../src/app/features/learning/lessons';
 import { authenticateAsNewUser, expect, signInAs, test } from '../../../fixtures';
 import { deleteUser } from '../../../fixtures/api';
 
-/** The learning center itself: into the sample space, back out, and progress on the account (ADR 0x068). */
+/** The learning center itself: into the sample space, back out, and progress on the account (ADR 0x068).
+ * What starts from "no lesson finished" is @mock-only: elsewhere all tests share one account. */
 
-test('a finished tour counts, and leaves the account as it was', async ({ page, seed, shell, userWithPersonality }) => {
-  const thread = await seed.thread();
-  await page.goto(`/chat/${thread.id}`);
-  await expect(page.getByText(thread.name).first()).toBeVisible();
-  const before = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
+test(
+  'a finished tour counts, and leaves the account as it was',
+  { tag: '@mock-only' },
+  async ({ page, seed, shell, userWithPersonality }) => {
+    const thread = await seed.thread();
+    await page.goto(`/chat/${thread.id}`);
+    await expect(page.getByText(thread.name).first()).toBeVisible();
+    const before = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
 
-  await shell.prepareSidebar();
-  await page.getByTestId('open-learning-center').click();
-  await expect(page.getByTestId('learn-progress')).toContainText('0 of');
-  await page.getByTestId('learn-start').click();
+    await shell.prepareSidebar();
+    await page.getByTestId('open-learning-center').click();
+    await expect(page.getByTestId('learn-progress')).toContainText('0 of');
+    await page.getByTestId('learn-start').click();
 
-  // The sample space: Robin's data, none of this account's.
-  const card = page.getByTestId('tour-card');
-  await expect(card).toBeVisible();
-  await expect(page.getByText(thread.name)).toHaveCount(0);
-  await card.getByRole('button', { name: 'Hide the tour and look around' }).click();
-  await page.getByRole('button', { name: 'Carry on' }).click();
-  for (const [i, stop] of LESSONS[0].stops.entries()) {
-    await expect(card).toHaveAttribute('data-stop', stop.id);
-    await expect(card).toHaveAttribute('data-phase', 'showing');
-    await card.getByRole('button', { name: i === LESSONS[0].stops.length - 1 ? 'Finish' : 'Next' }).click();
-  }
-  await page.getByRole('button', { name: 'Back to the learning center' }).click();
+    // The sample space: Robin's data, none of this account's.
+    const card = page.getByTestId('tour-card');
+    await expect(card).toBeVisible();
+    await expect(page.getByText(thread.name)).toHaveCount(0);
+    await card.getByRole('button', { name: 'Hide the tour and look around' }).click();
+    await page.getByRole('button', { name: 'Carry on' }).click();
+    for (const [i, stop] of LESSONS[0].stops.entries()) {
+      await expect(card).toHaveAttribute('data-stop', stop.id);
+      await expect(card).toHaveAttribute('data-phase', 'showing');
+      await card.getByRole('button', { name: i === LESSONS[0].stops.length - 1 ? 'Finish' : 'Next' }).click();
+    }
+    await page.getByRole('button', { name: 'Back to the learning center' }).click();
 
-  await expect(page.getByTestId('learn-news')).toContainText('First look');
-  await expect(page.getByTestId('learn-progress')).toContainText('1 of');
-  // Still signed in, with everything the browser kept as it was before the visit.
-  const after = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
-  expect(after.session).toStrictEqual(before.session);
-  expect(after.local).toStrictEqual(before.local);
-});
+    await expect(page.getByTestId('learn-news')).toContainText('First look');
+    await expect(page.getByTestId('learn-progress')).toContainText('1 of');
+    // Still signed in, with everything the browser kept as it was before the visit.
+    const after = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
+    expect(after.session).toStrictEqual(before.session);
+    expect(after.local).toStrictEqual(before.local);
+  },
+);
 
-test('leaving a tour early goes back to the learning center', async ({ page, userWithPersonality }) => {
+test('leaving a tour early goes back to the learning center', { tag: '@mock-only' }, async ({ page, userWithPersonality }) => {
   await page.goto('/learn');
   await page.getByTestId('lesson-jobs').click();
   await page.getByTestId('tour-card').getByRole('button', { name: 'Leave the tour' }).click();
@@ -57,23 +62,27 @@ test('the Back button leaves a tour, whichever stop it is at', async ({ page, us
   await expect(page.getByTestId('learn-progress')).toContainText('0 of');
 });
 
-test('a newcomer is offered the tour in a first chat, until they turn it down', async ({ page, seed, userWithPersonality }) => {
-  const thread = await seed.thread();
-  await page.goto(`/chat/${thread.id}`);
-  const invite = page.getByTestId('tour-invite');
-  await invite.getByRole('button', { name: 'Show me around' }).click();
-  const card = page.getByTestId('tour-card');
-  await expect(card).toHaveAttribute('data-phase', 'showing');
-  await card.getByRole('button', { name: 'Leave the tour' }).click();
-  await expect(page).toHaveURL(/\/learn$/);
+test(
+  'a newcomer is offered the tour in a first chat, until they turn it down',
+  { tag: '@mock-only' },
+  async ({ page, seed, userWithPersonality }) => {
+    const thread = await seed.thread();
+    await page.goto(`/chat/${thread.id}`);
+    const invite = page.getByTestId('tour-invite');
+    await invite.getByRole('button', { name: 'Show me around' }).click();
+    const card = page.getByTestId('tour-card');
+    await expect(card).toHaveAttribute('data-phase', 'showing');
+    await card.getByRole('button', { name: 'Leave the tour' }).click();
+    await expect(page).toHaveURL(/\/learn$/);
 
-  await page.goto(`/chat/${thread.id}`);
-  await invite.getByRole('button', { name: 'Not now' }).click();
-  await expect(invite).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByText(thread.name).first()).toBeVisible();
-  await expect(invite).toHaveCount(0);
-});
+    await page.goto(`/chat/${thread.id}`);
+    await invite.getByRole('button', { name: 'Not now' }).click();
+    await expect(invite).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText(thread.name).first()).toBeVisible();
+    await expect(invite).toHaveCount(0);
+  },
+);
 
 test('chat opens on the thread list when the last thread was deleted elsewhere', async ({ page, userWithPersonality }) => {
   await page.goto('/learn');
