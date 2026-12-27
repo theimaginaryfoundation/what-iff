@@ -27,6 +27,8 @@ export interface BrowserState {
   tabs: BrowserTab[];
   control: BrowserControl;
   activity?: BrowserActivity;
+  /** The agent may act on this site without asking, big steps excepted. */
+  approved?: boolean;
 }
 
 /** A message box the page opened. */
@@ -40,6 +42,12 @@ export interface BrowserDialog {
 export interface BrowserList {
   options: string[];
   rect: [number, number, number, number];
+}
+
+/** What a right click was on, for the menu the page itself can't show. */
+export interface BrowserMenu {
+  text: string;
+  url: string;
 }
 
 /** What the live view sends: see liveInput in internal/browser/live.go. */
@@ -60,7 +68,7 @@ export type BrowserMessage =
   | { type: 'key'; event: 'down' | 'up'; key: string; code: string; key_code: number; text?: string; modifiers?: number }
   | { type: 'text'; text: string }
   | { type: 'navigate'; url: string }
-  | { type: 'copy' | 'back' | 'forward' | 'reload' }
+  | { type: 'copy' | 'back' | 'forward' | 'reload' | 'forget_site' }
   | { type: 'tab' | 'close_tab'; tab: string }
   | { type: 'control'; control: BrowserControl }
   | { type: 'dialog'; accept: boolean; text?: string }
@@ -102,6 +110,7 @@ export class BrowserLive {
   readonly state = signal<BrowserState | null>(null);
   readonly dialog = signal<BrowserDialog | null>(null);
   readonly list = signal<BrowserList | null>(null);
+  readonly menu = signal<BrowserMenu | null>(null);
   /** Something that didn't work ("that address isn't allowed"), shown for a moment. */
   readonly notice = signal<string | null>(null);
 
@@ -140,6 +149,7 @@ export class BrowserLive {
 
   choose(option: number): void {
     this.list.set(null);
+    this.menu.set(null);
     this.send({ type: 'choose', option });
   }
 
@@ -199,7 +209,7 @@ export class BrowserLive {
         });
       return;
     }
-    const message = JSON.parse(data) as { type: string; reason?: string; message?: string; text?: string };
+    const message = JSON.parse(data) as { type: string; reason?: string; message?: string; text?: string; url?: string };
     switch (message.type) {
       case 'state':
         this.connected();
@@ -218,6 +228,9 @@ export class BrowserLive {
         if (list.options?.length) this.list.set({ options: list.options, rect: list.rect ?? [0, 0, 0, 0] });
         break;
       }
+      case 'menu':
+        if (message.text || message.url) this.menu.set({ text: message.text ?? '', url: message.url ?? '' });
+        break;
       case 'copied':
         if (message.text) this.opts.copied(message.text);
         break;
@@ -271,6 +284,7 @@ export class BrowserLive {
     this.liveSince = null;
     this.dialog.set(null);
     this.list.set(null);
+    this.menu.set(null);
     const socket = this.socket;
     this.socket = null;
     socket?.close();

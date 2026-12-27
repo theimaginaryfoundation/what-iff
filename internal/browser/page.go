@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,6 +61,13 @@ type Page struct {
 	boxes      messageBoxes
 	// reopened is whether the tab was stuck and replaced by one with the same address.
 	reopened bool
+
+	// embedded are the frames with a session of their own (frames.go), and looked the sessions
+	// whose frames are among them.
+	embedded []embedded
+	looked   map[string]bool
+	// onEmbedded is told of each new one.
+	onEmbedded func(session string)
 }
 
 // messageBox is a page's alert, confirm or prompt.
@@ -132,6 +140,7 @@ func attach(ctx context.Context, conn *cdp.Conn, r Remote) (*Page, error) {
 	wait, cancel := context.WithTimeout(ctx, attachWait)
 	defer cancel()
 	conn.OnEvent(func(e cdp.Event) {
+		p.frameEvent(e)
 		if e.SessionID == p.sessionID && e.Method == "Page.javascriptDialogOpening" {
 			var box messageBox
 			_ = json.Unmarshal(e.Params, &box)
@@ -168,7 +177,11 @@ func attach(ctx context.Context, conn *cdp.Conn, r Remote) (*Page, error) {
 }
 
 func (p *Page) call(ctx context.Context, method string, params, out any) error {
-	return p.conn.Call(ctx, p.sessionID, method, params, out)
+	return p.callIn(ctx, p.sessionID, method, params, out)
+}
+
+func (p *Page) callIn(ctx context.Context, session, method string, params, out any) error {
+	return p.conn.Call(ctx, session, method, params, out)
 }
 
 // post sends a command without waiting for it (cdp.Conn.Post).
@@ -210,42 +223,6 @@ func (p *Page) takeDialogs() []string {
 	return out
 }
 
-type frame struct {
-	ID       string `json:"id"`
-	LoaderID string `json:"loaderId"`
-	URL      string `json:"url"`
-}
-
-type frameTree struct {
-	Frame    frame       `json:"frame"`
-	Children []frameTree `json:"childFrames"`
-}
-
-// maxFrames bounds the frames read on one page; ad-heavy pages have dozens.
-const maxFrames = 20
-
-// frames returns the page's frames, the main one first.
-func (p *Page) frames(ctx context.Context) ([]frame, error) {
-	var got struct {
-		Tree frameTree `json:"frameTree"`
-	}
-	if err := p.call(ctx, "Page.getFrameTree", nil, &got); err != nil {
-		return nil, err
-	}
-	var out []frame
-	var walk func(frameTree)
-	walk = func(t frameTree) {
-		if len(out) < maxFrames {
-			out = append(out, t.Frame)
-		}
-		for _, c := range t.Children {
-			walk(c)
-		}
-	}
-	walk(got.Tree)
-	return out, nil
-}
-
 // Location is where the page is: its address, and the id of the document shown there.
 type Location struct {
 	URL        string
@@ -273,11 +250,11 @@ type evaluation struct {
 }
 
 // world is an isolated script world in a frame.
-func (p *Page) world(ctx context.Context, frameID string) (int64, error) {
+func (p *Page) world(ctx context.Context, f *frame) (int64, error) {
 	var got struct {
 		ID int64 `json:"executionContextId"`
 	}
-	err := p.call(ctx, "Page.createIsolatedWorld", map[string]any{"frameId": frameID, "worldName": "whatiff"}, &got)
+	err := p.callIn(ctx, f.session, "Page.createIsolatedWorld", map[string]any{"frameId": f.ID, "worldName": "whatiff"}, &got)
 	return got.ID, err
 }
 
@@ -287,12 +264,16 @@ func (p *Page) eval(ctx context.Context, expression string, out any) error {
 	if err != nil {
 		return err
 	}
-	world, err := p.world(ctx, frames[0].ID)
+	return p.evalIn(ctx, frames[0], expression, out)
+}
+
+func (p *Page) evalIn(ctx context.Context, f *frame, expression string, out any) error {
+	world, err := p.world(ctx, f)
 	if err != nil {
 		return err
 	}
 	var got evaluation
-	if err := p.call(ctx, "Runtime.evaluate", map[string]any{"expression": expression, "contextId": world, "returnByValue": true}, &got); err != nil {
+	if err := p.callIn(ctx, f.session, "Runtime.evaluate", map[string]any{"expression": expression, "contextId": world, "returnByValue": true}, &got); err != nil {
 		return err
 	}
 	return got.decode(out)
@@ -311,33 +292,44 @@ func (e evaluation) decode(out any) error {
 // node is an element held for a few calls.
 type node struct {
 	objectID string
-	frame    frame
-	// main is whether it is in the page itself rather than in a frame.
-	main bool
+	frame    *frame
 }
 
 // errStale tells the model its reference no longer names anything.
 var errStale = errors.New("that reference is from an earlier version of the page; call read again and use a reference from it")
 
-// resolve finds a node by its DOM id, in an isolated world of whichever frame it is in.
-func (p *Page) resolve(ctx context.Context, nodeID int64) (*node, error) {
-	frames, err := p.frames(ctx)
+// resolve finds what a reference names: a node by its DOM id, and by the key of its frame if that
+// has a session of its own.
+func (p *Page) resolve(ctx context.Context, nodeID int64, key string) (*node, error) {
+	if key == "" {
+		frames, err := p.frames(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return p.nodeIn(ctx, frames, nodeID)
+	}
+	frames, _, err := p.allFrames(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for i, f := range frames {
-		world, err := p.world(ctx, f.ID)
+	return p.nodeIn(ctx, slices.DeleteFunc(frames, func(f *frame) bool { return f.key() != key }), nodeID)
+}
+
+// nodeIn finds a node in an isolated world of whichever of the frames, all of one session, it is in.
+func (p *Page) nodeIn(ctx context.Context, frames []*frame, nodeID int64) (*node, error) {
+	for _, f := range frames {
+		world, err := p.world(ctx, f)
 		if err != nil {
-			continue // Another site's frame: it isn't reachable from this tab's session.
+			continue
 		}
 		var got struct {
 			Object remoteValue `json:"object"`
 		}
-		err = p.call(ctx, "DOM.resolveNode", map[string]any{"backendNodeId": nodeID, "executionContextId": world}, &got)
+		err = p.callIn(ctx, f.session, "DOM.resolveNode", map[string]any{"backendNodeId": nodeID, "executionContextId": world}, &got)
 		if err != nil || got.Object.ObjectID == "" {
 			continue
 		}
-		n := &node{objectID: got.Object.ObjectID, frame: f, main: i == 0}
+		n := &node{objectID: got.Object.ObjectID, frame: f}
 		// A frame's node also resolves in its parent's world when both are the same site. Only in
 		// its own does a position in the frame mean what it says.
 		var own bool
@@ -359,7 +351,7 @@ func (p *Page) run(ctx context.Context, n *node, function string, out any, args 
 		params["arguments"] = list
 	}
 	var got evaluation
-	if err := p.call(ctx, "Runtime.callFunctionOn", params, &got); err != nil {
+	if err := p.callIn(ctx, n.frame.session, "Runtime.callFunctionOn", params, &got); err != nil {
 		return err
 	}
 	return got.decode(out)
@@ -371,149 +363,176 @@ func (p *Page) describe(ctx context.Context, n *node) (Element, error) {
 	return e, err
 }
 
-// nodeAt finds what is at a point of the page. For another site's frame that is the frame itself:
-// its contents can't be read from here.
+// nodeAt finds what is at a point of the page. For a frame that can't be looked into it is the
+// frame itself.
 func (p *Page) nodeAt(ctx context.Context, x, y float64) (*node, error) {
-	// The lookup counts from the top of the document, everything else from the top of the window.
-	left, top, err := p.scrolled(ctx)
+	frames, err := p.frames(ctx)
 	if err != nil {
 		return nil, err
+	}
+	for session, all := p.sessionID, false; ; {
+		id, err := p.idAt(ctx, session, x, y)
+		if err != nil {
+			return nil, err
+		}
+		var got struct {
+			Node struct {
+				FrameID string `json:"frameId"`
+			} `json:"node"`
+		}
+		if err := p.callIn(ctx, session, "DOM.describeNode", map[string]any{"backendNodeId": id}, &got); err != nil {
+			return nil, err
+		}
+		if got.Node.FrameID != "" && !all {
+			// Only now do the other sites' frames matter; connecting to them takes a while.
+			if frames, _, err = p.allFrames(ctx); err != nil {
+				return nil, err
+			}
+			all = true
+		}
+		inner := slices.IndexFunc(frames, func(f *frame) bool {
+			return got.Node.FrameID != "" && f.ID == got.Node.FrameID && f.apart() && f.parent.session == session
+		})
+		if inner >= 0 {
+			b, err := p.apartAt(ctx, frames[inner])
+			if err == nil && x >= b.x && y >= b.y && x < b.x+b.w && y < b.y+b.h {
+				session, x, y = frames[inner].session, x-b.x, y-b.y
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+		}
+		return p.nodeIn(ctx, slices.DeleteFunc(slices.Clone(frames), func(f *frame) bool { return f.session != session }), id)
+	}
+}
+
+// idAt is the DOM id of what is at a point of a session's viewport.
+func (p *Page) idAt(ctx context.Context, session string, x, y float64) (int64, error) {
+	// The lookup counts from the top of the document, everything else from the top of the window.
+	left, top, err := p.scrolled(ctx, session)
+	if err != nil {
+		return 0, err
 	}
 	for range 5 {
 		var hit struct {
 			NodeID int64 `json:"backendNodeId"`
 		}
-		missed := p.call(ctx, "DOM.getNodeForLocation", map[string]any{"x": int(x) + left, "y": int(y) + top, "includeUserAgentShadowDOM": false}, &hit)
+		missed := p.callIn(ctx, session, "DOM.getNodeForLocation", map[string]any{"x": int(x) + left, "y": int(y) + top, "includeUserAgentShadowDOM": false}, &hit)
 		wasLeft, wasTop := left, top
-		if left, top, err = p.scrolled(ctx); err != nil {
-			return nil, err
+		if left, top, err = p.scrolled(ctx, session); err != nil {
+			return 0, err
 		}
 		if left != wasLeft || top != wasTop {
 			continue // It scrolled in between, so that was another point.
 		}
 		if missed != nil {
-			return nil, errors.New("there is nothing at that point")
+			return 0, errors.New("there is nothing at that point")
 		}
-		return p.resolve(ctx, hit.NodeID)
+		return hit.NodeID, nil
 	}
-	return nil, errors.New("the page keeps scrolling; wait a moment and try again")
+	return 0, errors.New("the page keeps scrolling; wait a moment and try again")
 }
 
-// scrolled is how far the page is scrolled.
-func (p *Page) scrolled(ctx context.Context) (left, top int, err error) {
+// scrolled is how far a session's document is scrolled.
+func (p *Page) scrolled(ctx context.Context, session string) (left, top int, err error) {
 	var got struct {
 		Viewport struct {
 			X int `json:"pageX"`
 			Y int `json:"pageY"`
 		} `json:"cssLayoutViewport"`
 	}
-	err = p.call(ctx, "Page.getLayoutMetrics", nil, &got)
+	err = p.callIn(ctx, session, "Page.getLayoutMetrics", nil, &got)
 	return got.Viewport.X, got.Viewport.Y, err
 }
 
-// focused describes the element that has the keyboard focus.
-func (p *Page) focused(ctx context.Context) (Element, error) {
-	frames, err := p.frames(ctx)
+// focused describes the element that has the keyboard focus, and says which frame it is in.
+func (p *Page) focused(ctx context.Context) (Element, *frame, error) {
+	frames, _, err := p.allFrames(ctx)
 	if err != nil {
-		return Element{}, err
+		return Element{}, nil, err
 	}
 	const active = `(() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; })()`
-	for _, f := range frames {
-		world, err := p.world(ctx, f.ID)
+	f := frames[0]
+	for range len(frames) {
+		world, err := p.world(ctx, f)
 		if err != nil {
-			continue
+			return Element{}, nil, err
 		}
 		var got evaluation
-		if err := p.call(ctx, "Runtime.evaluate", map[string]any{"expression": active, "contextId": world}, &got); err != nil {
-			return Element{}, err
+		if err := p.callIn(ctx, f.session, "Runtime.evaluate", map[string]any{"expression": active, "contextId": world}, &got); err != nil {
+			return Element{}, nil, err
 		}
 		if got.Result.ObjectID == "" {
-			continue
+			break
 		}
 		e, err := p.describe(ctx, &node{objectID: got.Result.ObjectID, frame: f})
-		if err != nil {
-			return Element{}, err
+		if err != nil || e.Tag != "iframe" {
+			return e, f, err
 		}
-		if e.Tag == "iframe" {
-			// The focus is inside a frame: a later one of ours describes it, and if none does it
-			// is another site's.
-			if inner, ok := p.focusedInside(ctx, frames, f.ID); ok {
-				return inner, nil
-			}
-			return Element{Tag: "iframe", Opaque: true}, nil
+		// The focus is inside that frame.
+		var owner struct {
+			Node struct {
+				FrameID string `json:"frameId"`
+			} `json:"node"`
 		}
-		return e, nil
+		if err := p.callIn(ctx, f.session, "DOM.describeNode", map[string]any{"objectId": got.Result.ObjectID}, &owner); err != nil {
+			return Element{}, nil, err
+		}
+		inner := slices.IndexFunc(frames, func(f *frame) bool { return f.ID == owner.Node.FrameID })
+		if inner < 0 {
+			return Element{Tag: "iframe", Opaque: true}, f, nil
+		}
+		f = frames[inner]
 	}
-	return Element{Tag: "body"}, nil
-}
-
-func (p *Page) focusedInside(ctx context.Context, frames []frame, outer string) (Element, bool) {
-	for _, f := range frames {
-		if f.ID == outer {
-			continue
-		}
-		world, err := p.world(ctx, f.ID)
-		if err != nil {
-			continue
-		}
-		var got evaluation
-		err = p.call(ctx, "Runtime.evaluate", map[string]any{"expression": `document.hasFocus() && document.activeElement !== document.body ? document.activeElement : null`, "contextId": world}, &got)
-		if err != nil || got.Result.ObjectID == "" {
-			continue
-		}
-		if e, err := p.describe(ctx, &node{objectID: got.Result.ObjectID, frame: f}); err == nil && e.Tag != "iframe" {
-			return e, true
-		}
-	}
-	return Element{}, false
+	return Element{Tag: "body"}, f, nil
 }
 
 // point is where to press n, in the page's viewport.
 func (p *Page) point(ctx context.Context, n *node) (x, y float64, err error) {
-	var got struct {
-		X, Y    float64
-		Gone    bool
-		Hidden  bool
-		Covered string
+	var last [2]float64
+	for try := range 20 {
+		var got struct {
+			X, Y    float64
+			Gone    bool
+			Hidden  bool
+			Covered string
+		}
+		if err := p.run(ctx, n, pointJS, &got); err != nil {
+			return 0, 0, err
+		}
+		switch {
+		case got.Gone:
+			return 0, 0, errStale
+		case got.Hidden:
+			return 0, 0, errors.New("that element isn't visible on the page right now")
+		case got.Covered != "":
+			return 0, 0, fmt.Errorf("that element is covered by something else (%q); deal with that first, such as closing a pop-up", got.Covered)
+		}
+		dx, dy, err := p.frameOffset(ctx, n.frame)
+		if err != nil {
+			return 0, 0, err
+		}
+		x, y = got.X+dx, got.Y+dy
+		if n.frame.key() == "" {
+			return x, y, nil
+		}
+		// The page around a frame with its own session scrolls to it a moment later.
+		var size [2]float64
+		if err := p.eval(ctx, "[innerWidth, innerHeight]", &size); err != nil {
+			return 0, 0, err
+		}
+		if now := [2]float64{x, y}; try > 0 && now == last && x >= 0 && y >= 0 && x < size[0] && y < size[1] {
+			return x, y, nil
+		}
+		last = [2]float64{x, y}
+		select {
+		case <-ctx.Done():
+			return 0, 0, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
-	if err := p.run(ctx, n, pointJS, &got); err != nil {
-		return 0, 0, err
-	}
-	switch {
-	case got.Gone:
-		return 0, 0, errStale
-	case got.Hidden:
-		return 0, 0, errors.New("that element isn't visible on the page right now")
-	case got.Covered != "":
-		return 0, 0, fmt.Errorf("that element is covered by something else (%q); deal with that first, such as closing a pop-up", got.Covered)
-	}
-	if n.main {
-		return got.X, got.Y, nil
-	}
-	dx, dy, err := p.frameOffset(ctx, n.frame.ID)
-	return got.X + dx, got.Y + dy, err
-}
-
-// frameOffset is where a frame's contents start in the page's viewport.
-func (p *Page) frameOffset(ctx context.Context, frameID string) (float64, float64, error) {
-	var owner struct {
-		NodeID int64 `json:"backendNodeId"`
-	}
-	if err := p.call(ctx, "DOM.getFrameOwner", map[string]any{"frameId": frameID}, &owner); err != nil {
-		return 0, 0, err
-	}
-	var box struct {
-		Model struct {
-			Content []float64 `json:"content"`
-		} `json:"model"`
-	}
-	if err := p.call(ctx, "DOM.getBoxModel", map[string]any{"backendNodeId": owner.NodeID}, &box); err != nil {
-		return 0, 0, err
-	}
-	if len(box.Model.Content) < 2 {
-		return 0, 0, errors.New("the frame isn't visible")
-	}
-	return box.Model.Content[0], box.Model.Content[1], nil
+	return 0, 0, errors.New("that element couldn't be brought into view; scroll to it first")
 }
 
 func (p *Page) mouse(ctx context.Context, kind string, x, y float64, extra map[string]any) error {

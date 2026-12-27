@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/browser/cdp"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 // The live view's protocol (ADR 0x066 §7). The server sends each picture as a binary message (a
@@ -29,18 +30,21 @@ type liveState struct {
 	Tabs       []Tab                   `json:"tabs"`
 	Control    string                  `json:"control"`
 	Activity   *models.BrowserActivity `json:"activity,omitempty"`
+	// Approved is whether the agent may act on this site without asking, big steps excepted.
+	Approved bool `json:"approved"`
 }
 
 // livePrompt is a message box or a list the page opened. The browser draws neither in the
 // picture, so the pane shows them itself.
 type livePrompt struct {
-	Type    string    `json:"type"` // "dialog", "dialog_closed", "options", "copied", "error" or "closed"
+	Type    string    `json:"type"` // "dialog", "dialog_closed", "options", "copied", "menu", "error" or "closed"
 	Kind    string    `json:"kind,omitempty"`
 	Message string    `json:"message,omitempty"`
 	Default string    `json:"default,omitempty"`
 	Options []string  `json:"options,omitempty"`
 	Rect    []float64 `json:"rect,omitempty"`
 	Text    string    `json:"text,omitempty"`
+	URL     string    `json:"url,omitempty"`
 	Reason  string    `json:"reason,omitempty"`
 }
 
@@ -106,6 +110,8 @@ type live struct {
 	// list is the drop-down the client is choosing from.
 	list    *node
 	touched time.Time
+	// acted is when the person last pressed something.
+	acted time.Time
 
 	wake chan struct{}
 	// tabs are the tabs seen so far, to tell a new one. Only run uses it.
@@ -183,10 +189,43 @@ func (l *live) follow(ctx context.Context, targetID string) error {
 			_ = l.send(livePrompt{Type: "dialog", Kind: b.Type, Message: truncate(b.Message, 1000), Default: truncate(b.Default, 1000)})
 		}()
 	})
+	if err := page.watch(ctx, func(m json.RawMessage) { l.fromPage(page, m) }); err != nil {
+		l.s.logger.Warn("copying in a shared browser won't work", zap.Error(err))
+	}
 	if err := l.applySize(ctx); err != nil {
 		return err
 	}
 	return page.call(ctx, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 70, "maxWidth": maxViewWidth, "maxHeight": maxViewHeight}, nil)
+}
+
+const (
+	// actedFor is how long after a press what the page copies counts as the person's doing, as in
+	// a browser of their own. A page may not fill their clipboard whenever it likes.
+	actedFor     = 5 * time.Second
+	maxCopyChars = 100_000
+)
+
+// fromPage takes what paneJS says, which any script in the page can say too. It runs on the
+// connection's read loop.
+func (l *live) fromPage(page *Page, raw json.RawMessage) {
+	var m struct{ Type, Text, URL string }
+	if json.Unmarshal(raw, &m) != nil || l.page.Load() != page {
+		return
+	}
+	l.mu.Lock()
+	recent := time.Since(l.acted) < actedFor
+	l.mu.Unlock()
+	if !recent {
+		return
+	}
+	switch m.Type {
+	case "copied":
+		go func() { _ = l.send(livePrompt{Type: "copied", Text: truncate(m.Text, maxCopyChars)}) }()
+	case "menu":
+		go func() {
+			_ = l.send(livePrompt{Type: "menu", Text: truncate(m.Text, maxCopyChars), URL: truncate(m.URL, maxURLBytes)})
+		}()
+	}
 }
 
 func (l *live) resize(ctx context.Context, width, height int) error {
@@ -354,6 +393,7 @@ func (l *live) state(ctx context.Context) (liveState, error) {
 		if tabs[i].ID == front {
 			tabs[i].Active = true
 			out.URL, out.Title = tabs[i].URL, tabs[i].Title
+			out.Approved = session.SiteApproved(Site(tabs[i].URL))
 		}
 		tabs[i].opener = ""
 	}

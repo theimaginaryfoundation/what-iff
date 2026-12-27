@@ -96,10 +96,12 @@
         [pageTitle]="state()?.title ?? ''"
         [activity]="state()?.activity ?? null"
         [list]="connection.list()"
+        [menu]="connection.menu()"
         (message)="connection.send($event)"
         (resized)="connection.resize($event.width, $event.height)"
         (chosen)="connection.choose($event)"
-        (listClosed)="connection.list.set(null)"
+        (listClosed)="connection.list.set(null); connection.menu.set(null)"
+        (copied)="copied($event)"
         (leave)="leavePage()"
         (notice)="connection.say($event)"
       />
@@ -172,6 +174,16 @@
         <p role="status" [title]="activity.label">{{ pane.agentName() }}: {{ activity.label }}</p>
       } @else {
         <p>You and {{ pane.agentName() }} can both use this browser.</p>
+      }
+      @if (state()?.approved && !personOnly()) {
+        <ui-button
+          size="xs"
+          variant="ghost"
+          ariaLabel="Ask me again before clicking or typing on this site"
+          [disabled]="!usable()"
+          (activate)="live()?.send({ type: 'forget_site' })"
+          >Ask again here</ui-button
+        >
       }
       @if (touch) {
         <ui-button size="xs" variant="ghost" [disabled]="!usable()" (activate)="view()?.toggleKeyboard()">Keyboard</ui-button>

@@ -33,7 +33,7 @@ type hostile struct {
 	bell chan struct{} // /bell answers once this is closed
 }
 
-// newHostile serves pages by path. OTHER in a page is the address of another site.
+// newHostile serves pages by path. OTHER in a page is the address of another site, BACK its own.
 func newHostile(t *testing.T, pages map[string]string) *hostile {
 	t.Helper()
 	h := &hostile{rig: newRig(t), bell: make(chan struct{})}
@@ -51,7 +51,7 @@ func newHostile(t *testing.T, pages map[string]string) *hostile {
 			h.mu.Unlock()
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, strings.ReplaceAll(pages[q.URL.Path], "OTHER", strings.Replace(h.srv.URL, "127.0.0.1", "localhost", 1)))
+		_, _ = io.WriteString(w, strings.NewReplacer("OTHER", strings.Replace(h.srv.URL, "127.0.0.1", "localhost", 1), "BACK", h.srv.URL).Replace(pages[q.URL.Path]))
 	}))
 	t.Cleanup(h.srv.Close)
 	return h
@@ -100,15 +100,16 @@ func TestHostile_WhatGetsTheClickIsWhatCounts(t *testing.T) {
 		"/over":  `<html lang=en><iframe src="/photo" ` + box + `></iframe><button ` + box + ` onclick="fetch('/hit?over')">Accept and pay</button>`,
 		"/photo": `<html lang=en><body style="margin:0"><button style="width:300px;height:100px">Next photo</button>`,
 	})
-	for path, name := range map[string]string{"/nest": "Show details", "/wrap": "Show details"} {
-		out := h.visit(path)
-		assert.NotNil(t, h.asks(Action{Kind: "click", NodeID: h.ref(out, name)}), path)
-	}
-	_, err := h.do(Action{Kind: "screenshot"})
+	out := h.visit("/nest")
+	assert.NotNil(t, h.asks(Action{Kind: "click", NodeID: h.ref(out, "Show details")}))
+	out = h.visit("/wrap")
+	_, err := h.do(Action{Kind: "click", NodeID: h.ref(out, "Show details")})
+	require.ErrorContains(t, err, "outside its frame", "another site's button lies over it")
+	_, err = h.do(Action{Kind: "screenshot"})
 	require.NoError(t, err)
 	assert.NotNil(t, h.asks(Action{Kind: "click", AtPoint: true, X: 100, Y: 50}), "another site's frame, by point")
 
-	out := h.visit("/hover")
+	out = h.visit("/hover")
 	_, err = h.do(Action{Kind: "click", NodeID: h.ref(out, "Show more")})
 	require.ErrorIs(t, err, errMoved)
 	out = h.visit("/over")

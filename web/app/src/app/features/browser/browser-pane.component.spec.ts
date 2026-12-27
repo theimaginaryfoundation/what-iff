@@ -25,6 +25,7 @@ function fakeLive() {
     state: signal<BrowserState | null>(page),
     dialog: signal<unknown>(null),
     list: signal<unknown>(null),
+    menu: signal<unknown>(null),
     notice: signal<string | null>(null),
     send: vi.fn(),
     resize: vi.fn(),
@@ -127,6 +128,14 @@ describe('BrowserPaneComponent', () => {
     expect(live.send).toHaveBeenCalledWith({ type: 'control', control: 'agent' });
   });
 
+  it('takes back a site’s approval', async () => {
+    expect(el.textContent).not.toContain('Ask again here');
+    live.state.set({ ...page, approved: true });
+    await render();
+    button('Ask me again before clicking or typing on this site').click();
+    expect(live.send).toHaveBeenCalledWith({ type: 'forget_site' });
+  });
+
   it('answers the page’s message boxes', async () => {
     live.dialog.set({ kind: 'prompt', message: 'Your name?', default: 'Pat' });
     await render();
@@ -176,6 +185,7 @@ describe('BrowserPaneComponent', () => {
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     options.copied('bread');
     await vi.waitFor(() => expect(write).toHaveBeenCalledWith('bread'));
+    await vi.waitFor(() => expect(live.say).toHaveBeenCalledWith('Copied.'));
     fixture.destroy();
     expect(live.stop).toHaveBeenCalled();
   });

@@ -50,6 +50,14 @@ When you want the page to yourself, select **Take over**. Until you select **Giv
 
 Sometimes it asks you to take a turn, because a site wants a sign-in, a payment or proof that you're human. A card titled **Your turn in the browser** says what it needs. Do the step in the browser, then select **Give back** in the pane, or answer **Done** on the card. If you'd rather not, choose **Not now**.
 
+**Copying works as you'd expect.** Select text and press Ctrl+C (⌘C on a Mac), right-click it and choose **Copy**, or use the page's own copy button. It goes to your computer's clipboard.
+
+## <a id="waiting"></a>Errands That Take a While
+
+Some errands involve waiting: for a search to finish, or for someone to answer in a chat on another site. Your personality can wait a few seconds at a time, but an ordinary reply only has so many steps, and it may run out before the answer comes.
+
+For those, switch the thread's **Agent loop** to [**Advanced**](advanced-reasoning.md#composer) (also known as ReAct) first. It gives your personality many more steps to work with, so it can wait, look again and carry on.
+
 ## <a id="asks"></a>What It Asks First
 
 Looking at pages and following addresses needs no OK. Clicking and typing do:
@@ -58,10 +66,12 @@ Looking at pages and following addresses needs no OK. Clicking and typing do:
 | What it wants to do | What happens |
 | --- | --- |
 | Open, read and scroll pages | It just does it. |
-| Click or type on a site for the first time | It asks. Your OK covers that site until the browser closes. |
+| Click or type on a site for the first time | It asks. Your OK covers that site from then on, in every thread. |
 | Take a big step: submit a form, buy, book, send, post, delete, accept | It asks **every time**, and the card shows the button and what the form will send. |
 | Press something unclear, like a button with no name or one that isn't in English | It asks. |
 | Fill in a password, a card or ID number, or a code you were sent | It can't. You do that yourself. |
+
+Changed your mind about a site? Open it in the browser and select **Ask again here** at the bottom of the pane.
 
 WhatIff enforces these, whatever your personality or the website says. The cards work like any other [approval](approvals-and-questions.md#approvals).
 

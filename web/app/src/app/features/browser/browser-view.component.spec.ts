@@ -96,6 +96,21 @@ describe('BrowserViewComponent', () => {
     expect(sent.slice(2).map(m => m.type)).toEqual(['copy', 'key']);
   });
 
+  it('offers to copy what was right-clicked, where it was', () => {
+    const copied: string[] = [];
+    fixture.componentInstance.copied.subscribe(text => copied.push(text));
+    pointer('pointerdown', 100, 50, { button: 2, buttons: 2 });
+    fixture.componentRef.setInput('menu', { text: 'bread', url: 'https://shop.test/x' });
+    fixture.detectChanges();
+    const menu: HTMLElement = fixture.nativeElement.querySelector('[role=menu]');
+    expect([menu.style.left, menu.style.top]).toEqual(['100px', '50px']);
+    const items = Array.from(menu.querySelectorAll('button'));
+    expect(items.map(i => i.textContent)).toEqual(['Copy', 'Copy link address']);
+    items.forEach(i => i.click());
+    expect(copied).toEqual(['bread', 'https://shop.test/x']);
+    expect(document.activeElement).toBe(keys);
+  });
+
   it('leaves the page on Escape twice', () => {
     press('Escape');
     fixture.detectChanges();

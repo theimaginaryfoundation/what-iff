@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"entgo.io/ent/dialect/sql"
@@ -24,9 +25,15 @@ var (
 	ErrBrowserSessionExists = errors.New("this thread already has an open browser")
 )
 
-// CreateBrowserSession records a browser that was just opened.
+// CreateBrowserSession records a browser that was just opened. The sites its person let agents act
+// on in earlier browsers count in it too.
 func (d *Datastore) CreateBrowserSession(ctx context.Context, s *models.BrowserSession) (*models.BrowserSession, error) {
+	sites, err := d.approvedBrowserSites(ctx, s.UserID)
+	if err != nil {
+		return nil, err
+	}
 	row, err := d.dbClient.BrowserSession.Create().
+		SetApprovedSites(sites).
 		SetUserID(s.UserID).
 		SetChatID(s.ChatID).
 		SetHost(s.Host).
@@ -41,6 +48,47 @@ func (d *Datastore) CreateBrowserSession(ctx context.Context, s *models.BrowserS
 		return nil, err
 	}
 	return browserSessionFromEnt(row), nil
+}
+
+// approvedBrowserSites are the sites approved in the person's recent browsers. Each new browser
+// starts with those of the ones before it, so the recent ones have them all.
+func (d *Datastore) approvedBrowserSites(ctx context.Context, userID uuid.UUID) ([]string, error) {
+	rows, err := d.dbClient.BrowserSession.Query().
+		Where(entbrowser.UserID(userID), entbrowser.ApprovedSitesNotNil()).
+		Order(ent.Desc(entbrowser.FieldCreatedAt)).
+		Limit(50).
+		Select(entbrowser.FieldApprovedSites).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sites := []string{}
+	for _, row := range rows {
+		sites = append(sites, row.ApprovedSites...)
+	}
+	slices.Sort(sites)
+	return slices.Compact(sites), nil
+}
+
+// ForgetBrowserSite takes back the person's approval of a site, in every browser of theirs.
+func (d *Datastore) ForgetBrowserSite(ctx context.Context, userID uuid.UUID, site string) error {
+	rows, err := d.dbClient.BrowserSession.Query().
+		Where(entbrowser.UserID(userID), entbrowser.ApprovedSitesNotNil()).
+		Select(entbrowser.FieldID, entbrowser.FieldApprovedSites).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if !slices.Contains(row.ApprovedSites, site) {
+			continue
+		}
+		left := slices.DeleteFunc(slices.Clone(row.ApprovedSites), func(s string) bool { return s == site })
+		if err := d.dbClient.BrowserSession.UpdateOneID(row.ID).SetApprovedSites(left).Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetOpenBrowserSession returns the thread's open browser.

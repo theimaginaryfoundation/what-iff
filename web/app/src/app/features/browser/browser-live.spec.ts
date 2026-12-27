@@ -202,6 +202,10 @@ describe('BrowserLive', () => {
 
     last().receive({ type: 'copied', text: 'bread' });
     expect(copied).toHaveBeenCalledWith('bread');
+    last().receive({ type: 'menu' });
+    expect(live.menu()).toBeNull();
+    last().receive({ type: 'menu', url: 'https://example.com/x' });
+    expect(live.menu()).toEqual({ text: '', url: 'https://example.com/x' });
     last().receive({ type: 'error', message: 'Not allowed' });
     expect(live.notice()).toBe('Not allowed');
     await vi.advanceTimersByTimeAsync(8000);

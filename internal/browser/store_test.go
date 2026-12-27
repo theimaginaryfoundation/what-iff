@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,10 +18,11 @@ type memStore struct {
 	tickets map[string]uuid.UUID
 	reasons map[uuid.UUID]string
 	gone    map[uuid.UUID]bool // deleted threads
+	sites   map[uuid.UUID][]string
 }
 
 func newMemStore() *memStore {
-	return &memStore{open: map[uuid.UUID]*models.BrowserSession{}, tickets: map[string]uuid.UUID{}, reasons: map[uuid.UUID]string{}, gone: map[uuid.UUID]bool{}}
+	return &memStore{open: map[uuid.UUID]*models.BrowserSession{}, tickets: map[string]uuid.UUID{}, reasons: map[uuid.UUID]string{}, gone: map[uuid.UUID]bool{}, sites: map[uuid.UUID][]string{}}
 }
 
 func (m *memStore) CreateBrowserSession(_ context.Context, s *models.BrowserSession) (*models.BrowserSession, error) {
@@ -33,6 +35,7 @@ func (m *memStore) CreateBrowserSession(_ context.Context, s *models.BrowserSess
 	}
 	row := *s
 	row.ID, row.Control, row.CreatedAt, row.LastUsedAt = uuid.New(), models.BrowserControlAgent, time.Now(), time.Now()
+	row.ApprovedSites = m.sites[row.UserID]
 	m.open[row.ID] = &row
 	out := row
 	return &out, nil
@@ -89,10 +92,23 @@ func (m *memStore) UpdateBrowserSession(_ context.Context, id uuid.UUID, u datas
 		o.Control = *u.Control
 	}
 	if u.ApprovedSites != nil {
-		o.ApprovedSites = u.ApprovedSites
+		o.ApprovedSites, m.sites[o.UserID] = u.ApprovedSites, u.ApprovedSites
 	}
 	if u.Activity != nil {
 		o.Activity = u.Activity
+	}
+	return nil
+}
+
+func (m *memStore) ForgetBrowserSite(_ context.Context, userID uuid.UUID, site string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	left := slices.DeleteFunc(slices.Clone(m.sites[userID]), func(s string) bool { return s == site })
+	m.sites[userID] = left
+	for _, o := range m.open {
+		if o.UserID == userID {
+			o.ApprovedSites = left
+		}
 	}
 	return nil
 }

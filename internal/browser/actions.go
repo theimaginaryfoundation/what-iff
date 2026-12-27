@@ -21,13 +21,17 @@ type Action struct {
 	Kind string
 	URL  string
 	// NodeID is the element's reference; without one, X and Y are a point in the last screenshot.
-	NodeID  int64
+	NodeID int64
+	// Frame is the rest of a reference to something in another site's frame.
+	Frame   string
 	X, Y    float64
 	AtPoint bool
 	Text    string
 	Append  bool
-	Option  string
-	Key     string
+	// Enter presses Enter in the field once the text is in it.
+	Enter  bool
+	Option string
+	Key    string
 	// Find limits read to lines with this text, From starts it at a line.
 	Find string
 	From int
@@ -220,7 +224,9 @@ func (s *Service) watchControl(ctx context.Context, id uuid.UUID, stop context.C
 
 // target is what an input action acts on.
 type target struct {
-	node    *node
+	node *node
+	// frame is the frame it is in.
+	frame   *frame
 	element Element
 	loc     Location
 	// x and y are where a click goes, and option what a choice comes out as.
@@ -235,7 +241,7 @@ func (s *Service) find(ctx context.Context, session *models.BrowserSession, p *P
 		return t, err
 	}
 	if a.Kind == "press" {
-		t.element, err = p.focused(ctx)
+		t.element, t.frame, err = p.focused(ctx)
 		return t, err
 	}
 	// References and points name something in the document the agent last looked at.
@@ -245,7 +251,7 @@ func (s *Service) find(ctx context.Context, session *models.BrowserSession, p *P
 	if a.AtPoint {
 		t.node, err = p.nodeAt(ctx, a.X, a.Y)
 	} else {
-		t.node, err = p.resolve(ctx, a.NodeID)
+		t.node, err = p.resolve(ctx, a.NodeID, a.Frame)
 	}
 	if err != nil {
 		return t, err
@@ -276,8 +282,18 @@ func (s *Service) find(ctx context.Context, session *models.BrowserSession, p *P
 			return t, fmt.Errorf("there is no option %q; the options are:\n%s", a.Option, pageContent(strings.Join(got.Options, "\n")))
 		}
 	}
+	t.frame = t.node.frame
 	t.element, err = p.describe(ctx, t.node)
 	return t, err
+}
+
+// sites are the sites the action needs a yes for: the page's, and that of the frame it is in.
+func (t target) sites() []string {
+	page, framed := Site(t.loc.URL), t.frame.site()
+	if framed == "" || framed == page {
+		return []string{page}
+	}
+	return []string{page, framed}
 }
 
 type selection struct {
@@ -293,7 +309,7 @@ func (t target) same(now target, sends bool) bool {
 	if sends && a.Digest != b.Digest {
 		return false
 	}
-	return t.option == now.option && slices.Equal(a.Says, b.Says) && Site(t.loc.URL) == Site(now.loc.URL) && t.loc.DocumentID == now.loc.DocumentID &&
+	return t.option == now.option && t.frame.ID == now.frame.ID && t.frame.LoaderID == now.frame.LoaderID && slices.Equal(a.Says, b.Says) && Site(t.loc.URL) == Site(now.loc.URL) && t.loc.DocumentID == now.loc.DocumentID &&
 		a.Tag == b.Tag && a.Role == b.Role && a.Name == b.Name && a.Href == b.Href &&
 		a.Submits == b.Submits && a.Secret == b.Secret && a.Editable == b.Editable && a.Opaque == b.Opaque
 }
@@ -308,8 +324,8 @@ func (s *Service) prepareInput(ctx context.Context, session *models.BrowserSessi
 	if err != nil {
 		return nil, err
 	}
-	site := Site(found.loc.URL)
-	if site == "" {
+	sites := found.sites()
+	if sites[0] == "" {
 		return nil, errors.New("there is no web page open to act on")
 	}
 	risk, err := checkInput(a, found)
@@ -325,8 +341,8 @@ func (s *Service) prepareInput(ctx context.Context, session *models.BrowserSessi
 			if !found.same(now, risk != "") {
 				return Result{}, errMoved
 			}
-			if !session.SiteApproved(site) {
-				session.ApprovedSites = append(slices.Clone(session.ApprovedSites), site)
+			if unapproved := unapproved(session, sites); len(unapproved) > 0 {
+				session.ApprovedSites = append(slices.Clone(session.ApprovedSites), unapproved...)
 				if err := s.store.UpdateBrowserSession(ctx, session.ID, datastore.BrowserSessionUpdate{ApprovedSites: session.ApprovedSites}); err != nil {
 					return Result{}, err
 				}
@@ -334,10 +350,14 @@ func (s *Service) prepareInput(ctx context.Context, session *models.BrowserSessi
 			return s.input(ctx, session, p, a, now)
 		})
 	}}
-	if risk != "" || !session.SiteApproved(site) {
-		step.Ask = askFor(a, found, site, risk, session.SiteApproved(site))
+	if unapproved := unapproved(session, sites); risk != "" || len(unapproved) > 0 {
+		step.Ask = askFor(a, found, sites, risk, unapproved)
 	}
 	return step, nil
+}
+
+func unapproved(session *models.BrowserSession, sites []string) []string {
+	return slices.DeleteFunc(slices.Clone(sites), session.SiteApproved)
 }
 
 // checkInput refuses what the agent may never do, and says whether the rest is a big step.
@@ -364,6 +384,9 @@ func checkInput(a Action, t target) (Risk, error) {
 		if !e.Editable {
 			return "", fmt.Errorf("%s doesn't take text", e.Label())
 		}
+		if a.Enter {
+			return KeyRisk("Enter", e), nil
+		}
 	case "select":
 		if e.Tag != "select" && e.Tag != "option" {
 			return "", fmt.Errorf("%s isn't a plain list; click it, read the page, and click the option", e.Label())
@@ -375,7 +398,7 @@ func checkInput(a Action, t target) (Risk, error) {
 	return "", nil
 }
 
-func askFor(a Action, t target, site string, risk Risk, siteApproved bool) *Ask {
+func askFor(a Action, t target, sites []string, risk Risk, unapproved []string) *Ask {
 	what, refused := "", ""
 	label := t.element.Label()
 	switch a.Kind {
@@ -388,44 +411,57 @@ func askFor(a Action, t target, site string, risk Risk, siteApproved bool) *Ask 
 		what, refused = "Press "+a.Key+" in "+label, a.Key+" will not be pressed"
 	case "type":
 		what, refused = "Type in "+label, "nothing will be typed"
+		if a.Enter {
+			what += " and press Enter"
+		}
 	case "select":
 		what, refused = "Choose an option in "+label, "nothing will be chosen"
 	}
-	ask := &Ask{Title: what + " on " + site + "?", Refused: refused}
+	where := sites[0]
+	if len(sites) > 1 {
+		where = sites[1] + " (inside a page of " + sites[0] + ")"
+	}
+	ask := &Ask{Title: what + " on " + where + "?", Refused: refused}
 	add := func(field, label, value string) {
 		if value != "" {
 			ask.Changes = append(ask.Changes, models.AgentPromptChange{Field: field, Label: label, After: value})
 		}
 	}
 	var message []string
-	if !siteApproved {
-		message = append(message, "This is the first time the agent acts on "+site+" in this browser. If you approve, it can also click and type there without asking, except big steps such as buying, sending, deleting or submitting.")
+	if len(unapproved) > 0 {
+		message = append(message, "This is the first time the agent acts on "+strings.Join(unapproved, " and ")+". If you approve, your personalities can click and type there from now on without asking, except big steps such as buying, sending, deleting or submitting.")
 	}
 	if risk != "" {
 		message = append(message, string(risk))
 	}
 	ask.Message = strings.Join(message, " ")
 	add("page", "Page", truncate(t.loc.URL, 300))
+	if len(sites) > 1 {
+		add("frame", "Part of the page", truncate(t.frame.URL, 300))
+	}
 	switch a.Kind {
 	case "type":
 		add("text", "Text", shorten(a.Text, 4000))
+		if a.Append {
+			add("typed", "After", t.element.Value)
+		}
 	case "select":
 		add("option", "Option", shorten(t.option, 300))
 	default:
-		if risk != "" {
-			for i, f := range t.element.Fields {
-				value := f.Value
-				if f.Secret {
-					value = "(filled in; hidden)"
-				}
-				add(fmt.Sprintf("field_%d", i), f.Label, value)
+		if risk != "" && t.element.Editable {
+			add("typed", "Typed", t.element.Value)
+		}
+	}
+	if risk != "" && a.Kind != "select" {
+		for i, f := range t.element.Fields {
+			value := f.Value
+			if f.Secret {
+				value = "(filled in; hidden)"
 			}
-			if n := t.element.MoreFields; n > 0 {
-				add("more", "Also filled in", fmt.Sprintf("%d more fields; look at the page to check them", n))
-			}
-			if t.element.Editable {
-				add("typed", "Typed", t.element.Value)
-			}
+			add(fmt.Sprintf("field_%d", i), f.Label, value)
+		}
+		if n := t.element.MoreFields; n > 0 {
+			add("more", "Also filled in", fmt.Sprintf("%d more fields; look at the page to check them", n))
 		}
 	}
 	return ask
@@ -481,6 +517,13 @@ func (s *Service) input(ctx context.Context, session *models.BrowserSession, p *
 		case got.Empty:
 			return Result{}, errors.New("the field didn't take that text and is empty; read the page to see what it wants")
 		}
+		if a.Enter {
+			if err := s.enterTyped(ctx, session, p, a, t); err != nil {
+				return Result{}, fmt.Errorf("the text is in the field, but Enter wasn't pressed: %w", err)
+			}
+			did += " and pressed Enter"
+			s.note(ctx, session, did, at)
+		}
 	case "select":
 		var got selection
 		if err := p.run(ctx, t.node, selectJS, &got, a.Option, false); err != nil {
@@ -496,6 +539,37 @@ func (s *Service) input(ctx context.Context, session *models.BrowserSession, p *
 	return s.after(ctx, session, p, t, before, did+".")
 }
 
+// enterTyped presses Enter in the field that was just typed in, if it still holds what was typed
+// and everything that may be sent with it is as it was.
+func (s *Service) enterTyped(ctx context.Context, session *models.BrowserSession, p *Page, a Action, t target) error {
+	now, err := p.describe(ctx, t.node)
+	if err != nil {
+		return err
+	}
+	focused, frame, err := p.focused(ctx)
+	if err != nil {
+		return err
+	}
+	loc, err := p.location(ctx)
+	if err != nil {
+		return err
+	}
+	text := strings.Join(strings.Fields(a.Text), " ")
+	short := len([]rune(text)) < 1900 // Of a longer one the element shows only the start.
+	switch {
+	case loc.DocumentID != t.loc.DocumentID, frame.ID != t.frame.ID,
+		focused.Digest != now.Digest, focused.Name != now.Name, focused.Tag != now.Tag,
+		now.Submits != t.element.Submits, now.Search != t.element.Search,
+		!slices.Equal(now.Fields, t.element.Fields), now.MoreFields != t.element.MoreFields,
+		short && !a.Append && now.Value != text:
+		return errMoved
+	}
+	if err := s.takenOver(ctx, session.ID); err != nil {
+		return err
+	}
+	return p.press(ctx, "Enter")
+}
+
 // checkUnderPointer makes sure that pointing at t didn't bring up something else that would get the
 // click, unless that is harmless, such as the button lighting up.
 func (s *Service) checkUnderPointer(ctx context.Context, p *Page, t target) error {
@@ -503,7 +577,7 @@ func (s *Service) checkUnderPointer(ctx context.Context, p *Page, t target) erro
 	if err != nil {
 		return err
 	}
-	now := target{node: hit, loc: t.loc}
+	now := target{node: hit, frame: hit.frame, loc: t.loc}
 	if now.element, err = p.describe(ctx, hit); err != nil {
 		return err
 	}

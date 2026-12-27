@@ -69,6 +69,8 @@ type outliner struct {
 	text  strings.Builder
 	// secret reports whether a filled-in field's value must be left out.
 	secret func(domID int64) bool
+	// mark goes behind the references, for a frame whose node ids aren't the page's (frame.key).
+	mark string
 }
 
 func (o *outliner) flush() {
@@ -163,7 +165,7 @@ func (o *outliner) control(n axNode, role, name string) string {
 	case "DateTime":
 		kind = "date and time field"
 	}
-	fmt.Fprintf(&b, "[e%d] %s", n.DOMID, kind)
+	fmt.Fprintf(&b, "[e%d%s] %s", n.DOMID, o.mark, kind)
 	if name != "" {
 		fmt.Fprintf(&b, " %q", truncate(name, 200))
 	}
@@ -185,53 +187,84 @@ func (o *outliner) control(n axNode, role, name string) string {
 	return b.String()
 }
 
-// outline reads the whole page.
+// outline reads the whole page: its own frames, and then those of other sites.
 func (p *Page) outline(ctx context.Context) ([]string, error) {
-	frames, err := p.frames(ctx)
+	frames, whole, err := p.allFrames(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var lines []string
-	for i, f := range frames {
-		var tree struct {
-			Nodes []axNode `json:"nodes"`
-		}
-		err := p.call(ctx, "Accessibility.getFullAXTree", map[string]any{"frameId": f.ID}, &tree)
-		if err != nil {
-			if i == 0 {
-				return nil, err
-			}
+	lines, err := p.outlineOf(ctx, frames[0])
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range frames[1:] {
+		if f.key() != "" {
 			continue
 		}
-		o := outliner{nodes: make(map[string]axNode, len(tree.Nodes)), secret: func(id int64) bool { return p.secret(ctx, id) }}
-		for _, n := range tree.Nodes {
-			o.nodes[n.ID] = n
+		if inside, err := p.outlineOf(ctx, f); err == nil && len(inside) > 0 {
+			lines = append(append(lines, "--- inside a frame ---"), inside...)
 		}
-		for _, n := range tree.Nodes {
-			if _, hasParent := o.nodes[n.ParentID]; !hasParent {
-				o.visit(n.ID, 0)
-			}
-		}
-		o.flush()
-		if i > 0 && len(o.lines) > 0 {
-			lines = append(lines, "--- inside a frame ---")
-		}
-		lines = append(lines, o.lines...)
 	}
-	// Another site's frame isn't in this tab's tree at all, so say it is there.
-	var others []string
-	_ = p.eval(ctx, `[...document.querySelectorAll('iframe')].filter(f => { const r = f.getBoundingClientRect(); if (r.width < 60 || r.height < 30) return false; try { return !f.contentDocument } catch { return true } }).slice(0, 8).map(f => f.src)`, &others)
-	for _, src := range others {
-		if u, err := url.Parse(src); err == nil && u.Host != "" {
+	unread := func(address string) {
+		if u, err := url.Parse(address); err == nil && u.Host != "" {
 			lines = append(lines, fmt.Sprintf("(part of the page comes from %s and can't be read as text; screenshot shows it)", u.Host))
 		}
 	}
-	return lines, nil
+	for i, f := range p.readable(ctx, frames) {
+		if i >= maxFrames {
+			lines = append(lines, "(the page has more frames, which aren't listed; screenshot shows them)")
+			break
+		}
+		wait, cancel := context.WithTimeout(ctx, frameWait)
+		inside, err := p.outlineOf(wait, f)
+		cancel()
+		switch {
+		case err != nil:
+			unread(f.URL)
+		case len(inside) > 0:
+			from := f.site()
+			if from == "" {
+				from = "elsewhere"
+			}
+			lines = append(append(lines, "--- inside a frame from "+from+" ---"), inside...)
+		}
+	}
+	if !whole {
+		var others []string
+		_ = p.eval(ctx, `[...document.querySelectorAll('iframe')].filter(f => { const r = f.getBoundingClientRect(); if (r.width < 60 || r.height < 30) return false; try { return !f.contentDocument } catch { return true } }).slice(0, 8).map(f => f.src)`, &others)
+		for _, src := range others {
+			unread(src)
+		}
+	}
+	return lines, ctx.Err()
+}
+
+func (p *Page) outlineOf(ctx context.Context, f *frame) ([]string, error) {
+	var tree struct {
+		Nodes []axNode `json:"nodes"`
+	}
+	if err := p.callIn(ctx, f.session, "Accessibility.getFullAXTree", map[string]any{"frameId": f.ID}, &tree); err != nil {
+		return nil, err
+	}
+	o := outliner{nodes: make(map[string]axNode, len(tree.Nodes)), secret: func(id int64) bool { return p.secret(ctx, f, id) }}
+	if key := f.key(); key != "" {
+		o.mark = "-" + key
+	}
+	for _, n := range tree.Nodes {
+		o.nodes[n.ID] = n
+	}
+	for _, n := range tree.Nodes {
+		if _, hasParent := o.nodes[n.ParentID]; !hasParent {
+			o.visit(n.ID, 0)
+		}
+	}
+	o.flush()
+	return o.lines, nil
 }
 
 // secret reports whether a field holds a secret. A field that can't be checked counts as one.
-func (p *Page) secret(ctx context.Context, nodeID int64) bool {
-	n, err := p.resolve(ctx, nodeID)
+func (p *Page) secret(ctx context.Context, f *frame, nodeID int64) bool {
+	n, err := p.nodeIn(ctx, []*frame{f}, nodeID)
 	if err != nil {
 		return true
 	}

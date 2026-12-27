@@ -110,16 +110,25 @@ One loadable tool with an `action`, like `diagram`, so a thread that never brows
 That works with models that see no images, and costs far less than a picture.
 Models that take images also get `screenshot`, and can click at a point in it, for pages the tree describes badly.
 
+Another site's frame (a sign-in box, a payment form) runs in a process of its own, so it is read over a session of its own and listed after the page, the largest frames first.
+References into one name the frame and the document in it as well (`e42-1f3c9a0b`), since node ids start again in each process.
+A frame that is shown scaled or turned can't be acted on by reference, because what is at a point of it can't be told; a click there asks as one that can't be checked.
+
 ### 5. What the agent must ask first (Gori's call)
 
 Looking and navigating are free. Acting is not, and **the server decides, not the model**.
 The tool goes through the enforced approval gate (ADR 0x042): the call is prepared, and the card is built from the element actually found on the page.
 
-1. **A new site.** The first click or entry on a site asks. A yes covers that site (its registrable domain) until the browser closes.
+1. **A new site.** The first click or entry on a site asks. A yes covers that site (its registrable domain) from then on, in later browsers and other threads too, until the person takes it back in the pane ("Ask again here").
+   At first it ended with the browser, which meant the same question at every visit.
+   Sign-ins still end with the browser, so what a remembered site allows is mostly what anyone could do there.
+   Inside another site's frame, both that site and the page's need a yes; one card asks for both.
 2. **A big step.** Every time, on any site: submitting a form that isn't a search, or pressing something that says buy, pay, book, send, post, delete, confirm, accept and the like.
    The card shows the button, the site, and what the form will send.
-   When we can't tell what a control does, we ask: a click inside another site's frame, a control with no name, a button on a page that isn't in English.
+   When we can't tell what a control does, we ask: a click inside a frame that can't be read, a control with no name, a button on a page that isn't in English.
    A plain link to another page only navigates, so it doesn't.
+   Typing a message and sending it with Enter is one action (`enter`), and so one card with the text on it.
+   Before Enter is pressed, the field and the rest of its form must still hold what was approved.
 3. **Never.** The agent can't type into password, card, security-code or ID fields. Those are the person's, through `hand_over`.
 
 A page can be written to mislead, so the check looks at what will happen and not at what the agent pointed to:
@@ -153,6 +162,10 @@ Opening it needs no agent: a person can open a page and then ask about it.
 
 The WebSocket carries JPEG frames one way and input the other, and the next frame is sent only when the last was drawn, so a slow connection drops frames instead of queueing them.
 A browser can't put our `Authorization` header on a WebSocket, so the app first asks for a single-use ticket that lasts a minute and sends it as the first message, never in the URL.
+
+What the page copies while the person is using it goes to their own clipboard: a page's "Copy" button would otherwise fill the clipboard of the browser on the server, which people may share.
+It counts only within five seconds of their last press, so a page can't fill it whenever it likes.
+The page's right-click menu isn't in the picture, so the pane shows a small one, to copy the selection or a link.
 
 ### 8. Lifetime
 

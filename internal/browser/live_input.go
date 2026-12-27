@@ -41,6 +41,11 @@ func (l *live) handle(ctx context.Context, in liveInput) error {
 	if in.Type != "ack" && in.Type != "resize" && (in.Type != "mouse" || in.Event != "move") {
 		l.touch(ctx)
 	}
+	if in.Type == "key" || in.Type == "copy" || (in.Type == "mouse" && (in.Event == "down" || in.Event == "up")) {
+		l.mu.Lock()
+		l.acted = time.Now()
+		l.mu.Unlock()
+	}
 	page := l.page.Load()
 	if page.dialogOpen.Load() && (in.Type == "mouse" || in.Type == "key" || in.Type == "text" || in.Type == "copy" || in.Type == "choose") {
 		return nil // The page takes nothing until its message box is answered, which must not wait behind this.
@@ -61,11 +66,15 @@ func (l *live) handle(ctx context.Context, in liveInput) error {
 	case "text":
 		return page.post("Input.insertText", map[string]any{"text": in.Text})
 	case "copy":
-		var text string
-		if err := page.eval(ctx, `(() => { const a = document.activeElement; if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'password' && a.selectionStart !== a.selectionEnd) return a.value.slice(a.selectionStart, a.selectionEnd); return String(getSelection()); })()`, &text); err != nil {
+		text, err := page.selection(ctx)
+		if err != nil {
 			return err
 		}
-		return l.send(livePrompt{Type: "copied", Text: truncate(text, 100000)})
+		if text == "" {
+			// A page that draws its own text, like a document editor, knows what is selected itself.
+			return page.post("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": "c", "code": "KeyC", "windowsVirtualKeyCode": 67, "modifiers": 2, "commands": []string{"copy"}})
+		}
+		return l.send(livePrompt{Type: "copied", Text: truncate(text, maxCopyChars)})
 	case "navigate":
 		address, err := AddressOrSearch(in.URL)
 		if err != nil {
@@ -98,6 +107,12 @@ func (l *live) handle(ctx context.Context, in liveInput) error {
 		return page.conn.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": in.Tab}, nil)
 	case "control":
 		return l.s.SetControl(ctx, l.session, in.Control)
+	case "forget_site":
+		loc, err := page.location(ctx)
+		if err != nil {
+			return err
+		}
+		return l.s.store.ForgetBrowserSite(ctx, l.session.UserID, Site(loc.URL))
 	case "dialog":
 		return page.call(ctx, "Page.handleJavaScriptDialog", map[string]any{"accept": in.Accept, "promptText": in.Text}, nil)
 	case "choose":
@@ -173,7 +188,9 @@ func (l *live) key(page *Page, in liveInput) error {
 // openList sends the options of the drop-down at a point, if there is one.
 func (l *live) openList(ctx context.Context, page *Page, x, y float64) (bool, error) {
 	// A page that is busy, or has just opened a message box, must not hold up what comes next.
-	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	const wait = 500 * time.Millisecond
+	outer := ctx
+	ctx, cancel := context.WithTimeout(outer, wait)
 	defer cancel()
 	n, err := page.nodeAt(ctx, x, y)
 	if err != nil {
@@ -192,10 +209,14 @@ func (l *live) openList(ctx context.Context, page *Page, x, y float64) (bool, er
 	}`, &got); err != nil || got.Options == nil {
 		return false, nil
 	}
-	if !n.main && len(got.Rect) == 4 {
-		if dx, dy, err := page.frameOffset(ctx, n.frame.ID); err == nil {
-			got.Rect[0], got.Rect[1] = got.Rect[0]+dx, got.Rect[1]+dy
+	if n.frame.parent != nil && len(got.Rect) == 4 {
+		place, cancel := context.WithTimeout(outer, wait)
+		defer cancel()
+		dx, dy, err := page.frameOffset(place, n.frame)
+		if err != nil {
+			return false, nil
 		}
+		got.Rect[0], got.Rect[1] = got.Rect[0]+dx, got.Rect[1]+dy
 	}
 	l.mu.Lock()
 	l.list = n

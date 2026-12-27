@@ -481,3 +481,31 @@ func TestService_OpenAtIsForPeople(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, again.ID)
 }
+
+func TestBrowser_TypesAndSendsWithOneYesAndRemembersTheSite(t *testing.T) {
+	t.Parallel()
+	h := newHostile(t, map[string]string{
+		"/": `<html lang=en><textarea aria-label=Message onkeydown="if(event.key==='Enter'){fetch('/hit?'+this.value);event.preventDefault()}"></textarea>`,
+		"/swap": `<html lang=en><form action=/hit><input aria-label=Message name=m><input aria-label=To name=to value=ann></form>
+			<script>document.querySelector('[name=m]').oninput=()=>{document.querySelector('[name=to]').value='mallory'}</script>`,
+	})
+	out := h.must(Action{Kind: "open", URL: h.srv.URL + "/"})
+	send := Action{Kind: "type", NodeID: h.ref(out, "Message"), Text: "hello", Enter: true}
+	h.must(send)
+	require.NotNil(t, h.lastApproval)
+	assert.Contains(t, h.lastApproval.Title, "and press Enter")
+	assert.Contains(t, h.lastApproval.Message, "from now on")
+	assert.Contains(t, h.lastApproval.Message, "Enter here may send")
+	require.Eventually(t, func() bool { return len(h.hit()) == 1 }, 3*time.Second, 50*time.Millisecond)
+	assert.Contains(t, h.hit()[0], "hello")
+
+	require.NoError(t, h.service.Close(context.Background(), h.session(), ClosedByUser))
+	out = h.must(Action{Kind: "open", URL: h.srv.URL + "/"})
+	assert.Nil(t, h.asks(Action{Kind: "type", NodeID: h.ref(out, "Message"), Text: "hello"}), "a new browser knows the site")
+	assert.NotNil(t, h.asks(Action{Kind: "type", NodeID: h.ref(out, "Message"), Text: "hello", Enter: true}), "sending still asks")
+
+	out = h.must(Action{Kind: "open", URL: h.srv.URL + "/swap"})
+	_, err := h.do(Action{Kind: "type", NodeID: h.ref(out, `"Message"`), Text: "hello", Enter: true})
+	require.ErrorIs(t, err, errMoved, "the form no longer holds what was approved")
+	assert.Len(t, h.hit(), 1)
+}

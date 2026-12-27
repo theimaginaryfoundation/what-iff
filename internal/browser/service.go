@@ -25,6 +25,7 @@ type Store interface {
 	GetBrowserSession(ctx context.Context, id uuid.UUID) (*models.BrowserSession, error)
 	CountOpenBrowserSessions(ctx context.Context, userID uuid.UUID) (own, all int, err error)
 	UpdateBrowserSession(ctx context.Context, id uuid.UUID, u datastore.BrowserSessionUpdate) error
+	ForgetBrowserSite(ctx context.Context, userID uuid.UUID, site string) error
 	SetBrowserTicket(ctx context.Context, id uuid.UUID, hash string, expires time.Time) error
 	RedeemBrowserTicket(ctx context.Context, hash string) (*models.BrowserSession, error)
 	CloseBrowserSession(ctx context.Context, id uuid.UUID, reason string) (bool, error)

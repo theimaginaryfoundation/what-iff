@@ -191,8 +191,8 @@ export class BrowserPaneComponent {
     if (confirmed) await this.pane.end();
   }
 
-  private async copied(text: string): Promise<void> {
+  async copied(text: string): Promise<void> {
     const ok = await writeTextToClipboard(this.document, text);
-    if (!ok) this.live()?.say('Copying was blocked by your own browser.');
+    this.live()?.say(ok ? 'Copied.' : 'Copying was blocked by your own browser.');
   }
 }

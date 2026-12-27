@@ -16,6 +16,8 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 - **The agent's actions (`actions.go`):** `Prepare` checks an action and works out what the person must approve, without doing it; the returned `Step` does it, and refuses if the page changed in between.
 - **Rules (`rules.go`):** `ClickRisk` and `KeyRisk` say which steps are big, `Site` what counts as one site, `CheckURL` and `AddressOrSearch` what may be opened.
 - **Reading a page (`page.go`, `outline.go`, `picture.go`, `scripts.go`):** one tab for one call, the outline from the accessibility tree, and screenshots with secret fields painted over.
+- **Frames (`frames.go`):** finds the page's frames, connects to those of other sites, which have a session, node ids and coordinates of their own, and translates between them.
+  `watch` runs `paneJS` in all of them while a person watches, for copying and right clicks.
 - **Live view (`live.go`, `live_input.go`):** the WebSocket's protocol: pictures, state, message boxes and lists to the client; pointer, keys, navigation and control from it.
 - **Site check (`check.go`):** how a site treats the browser, for `cmd/browser-check`.
 - **`cdp/`:** the protocol client: calls, posts that don't wait, events.
@@ -36,6 +38,10 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
   `openFor` counts neither the time a late sweep added nor the time after a lost browser's last use.
 - `attack_test.go` holds pages written to get past the approvals; a change to the rules or scripts should add to them.
 - An element reference (`e42`) is a DOM node id and is good only for the document the agent last read.
+  One in another site's frame carries `frame.key` too, which changes with the frame's document.
+- `apartAt` refuses a frame shown scaled or turned: a lookup would find something other than what a click there hits.
+- Anything a page says through `paneBinding` could come from any script in it, so it counts only just after the person pressed something.
+- Site approvals live on the session rows and each new browser starts with those of the person's earlier ones, so there is no table of them; `ForgetBrowserSite` clears one from all rows.
 - Everything a page shows is labelled as page content for the model; secret fields' values are left out.
 - `live.moveMu` is held across calls to the browser and `live.mu` never is: the connection's read loop takes only `mu`, so holding it across a call would deadlock.
 - Input from the person is posted without waiting: a click that opens a message box isn't answered until the box is.

@@ -190,3 +190,54 @@ const secretRectsJS = `(() => {
   visit(document, 0, 0);
   return out;
 })()`
+
+// paneBinding is what paneJS tells the live view through.
+const paneBinding = "__whatiffPane"
+
+// paneJS runs in the page's own world while a person watches, and passes on what would otherwise
+// stay in the browser: text the page copies (its "Copy" buttons use the browser's clipboard, which
+// isn't the person's), and a right click the page doesn't handle, whose menu isn't in the picture.
+const paneJS = `(() => {
+  if (globalThis.__whatiffPaneOn) return;
+  Object.defineProperty(globalThis, '__whatiffPaneOn', { value: true });
+  const tell = m => {
+    try { globalThis.` + paneBinding + `(JSON.stringify(m)); return true; } catch { return false; }
+  };
+  const selected = () => {
+    let a = document.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'password' && a.selectionStart !== a.selectionEnd) return a.value.slice(a.selectionStart, a.selectionEnd);
+    return String(getSelection());
+  };
+  const board = globalThis.Clipboard && Clipboard.prototype;
+  if (board) {
+    const { writeText, write } = board;
+    board.writeText = function (text) {
+      return tell({ type: 'copied', text: String(text) }) ? Promise.resolve() : writeText.call(this, text);
+    };
+    board.write = async function (items) {
+      for (const item of items) {
+        if (!item.types.includes('text/plain')) continue;
+        if (tell({ type: 'copied', text: await (await item.getType('text/plain')).text() })) return;
+      }
+      return write.call(this, items);
+    };
+  }
+  addEventListener('copy', e => {
+    const text = e.defaultPrevented && e.clipboardData ? e.clipboardData.getData('text/plain') : selected();
+    if (text) tell({ type: 'copied', text });
+  });
+  addEventListener('contextmenu', e => {
+    if (e.defaultPrevented) return;
+    const link = e.composedPath().find(n => n.tagName === 'A' && /^(https?|mailto):/.test(n.href));
+    if (tell({ type: 'menu', text: selected(), url: link ? link.href : '' })) e.preventDefault();
+  });
+})()`
+
+// selectionJS is the text selected in a frame.
+const selectionJS = `(() => {
+  let a = document.activeElement;
+  while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+  if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'password' && a.selectionStart !== a.selectionEnd) return a.value.slice(a.selectionStart, a.selectionEnd);
+  return String(getSelection());
+})()`

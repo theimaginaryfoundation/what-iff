@@ -52,7 +52,7 @@ func (BrowserSession) Fields() []ent.Field {
 			Default("agent"),
 		field.JSON("approved_sites", []string{}).
 			Optional().
-			Comment("Sites the person let the agent act on in this browser"),
+			Comment("Sites the person let agents act on, in this browser or one before it"),
 		field.JSON("activity", &modeltypes.BrowserActivity{}).
 			Optional(),
 		field.String("ticket_hash").

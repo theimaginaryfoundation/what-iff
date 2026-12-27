@@ -27,7 +27,7 @@ import {
   toPagePoint,
   wheelPixels,
 } from './browser-input';
-import type { BrowserActivity, BrowserList, BrowserMessage } from './browser-live';
+import type { BrowserActivity, BrowserList, BrowserMenu, BrowserMessage } from './browser-live';
 
 const BUTTONS = ['left', 'middle', 'right'] as const;
 /** How long the agent's pointer stays after it did something. */
@@ -121,6 +121,25 @@ const SENTINEL = '\u00a0';
                 {{ option || 'Not available' }}
               </button>
             </li>
+          }
+        </ul>
+      }
+      @if (menu(); as clicked) {
+        <ul
+          #choices
+          class="browser-view__list"
+          role="menu"
+          aria-label="Copy from the page"
+          [style.left.px]="menuPlace().left"
+          [style.top.px]="menuPlace().top"
+          (pointerdown)="$event.stopPropagation()"
+          (keydown)="onListKey($event)"
+        >
+          @if (clicked.text) {
+            <li role="none"><button type="button" role="menuitem" (click)="copy(clicked.text)">Copy</button></li>
+          }
+          @if (clicked.url) {
+            <li role="none"><button type="button" role="menuitem" (click)="copy(clicked.url)">Copy link address</button></li>
           }
         </ul>
       }
@@ -272,6 +291,7 @@ export class BrowserViewComponent {
   readonly pageTitle = input('');
   readonly activity = input<BrowserActivity | null>(null);
   readonly list = input<BrowserList | null>(null);
+  readonly menu = input<BrowserMenu | null>(null);
 
   /** Input for the page. */
   readonly message = output<BrowserMessage>();
@@ -279,6 +299,8 @@ export class BrowserViewComponent {
   readonly resized = output<{ width: number; height: number }>();
   readonly chosen = output<number>();
   readonly listClosed = output<void>();
+  /** Text for the person's own clipboard. */
+  readonly copied = output<string>();
   /** The person asked to get out of the page with the keyboard. */
   readonly leave = output<void>();
   readonly notice = output<string>();
@@ -306,6 +328,13 @@ export class BrowserViewComponent {
   readonly listPlace = computed(() => {
     const list = this.list();
     return list ? placeList(list.rect, this.fit(), this.box()) : null;
+  });
+
+  /** At the last press, which is what opened the menu, and inside the view. */
+  readonly menuPlace = computed(() => {
+    const at = this.keysAt();
+    const box = this.box();
+    return { left: Math.max(0, Math.min(at.x, box.width - 170)), top: Math.max(0, Math.min(at.y, box.height - 80)) };
   });
 
   private readonly clicks = new ClickCounter();
@@ -391,7 +420,7 @@ export class BrowserViewComponent {
   // Pointer.
 
   onPointerDown(event: PointerEvent): void {
-    if (this.list()) this.listClosed.emit();
+    if (this.list() || this.menu()) this.listClosed.emit();
     const at = this.pointOf(event);
     if (!at) return;
     this.keysAt.set(this.inBox(event));
@@ -639,6 +668,12 @@ export class BrowserViewComponent {
   pick(index: number): void {
     this.chosen.emit(index);
     if (!this.touchScreen()) this.focusPage(); // On a phone it would bring up the keyboard.
+  }
+
+  copy(text: string): void {
+    this.copied.emit(text);
+    this.listClosed.emit();
+    this.focusPage();
   }
 
   onListKey(event: KeyboardEvent): void {

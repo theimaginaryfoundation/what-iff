@@ -146,3 +146,25 @@ func TestBrowserSession_ListExpired(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
+
+func TestBrowserSession_ApprovedSitesAreRememberedUntilForgotten(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createBrowserSessionTestSchema)
+	defer cleanup()
+	ctx, user := context.Background(), uuid.New()
+	first := openTestBrowser(t, ds, user, uuid.New())
+	require.Empty(t, first.ApprovedSites)
+	require.NoError(t, ds.UpdateBrowserSession(ctx, first.ID, BrowserSessionUpdate{ApprovedSites: []string{"a.test", "b.test"}}))
+	_, err := ds.CloseBrowserSession(ctx, first.ID, "closed")
+	require.NoError(t, err)
+
+	second := openTestBrowser(t, ds, user, uuid.New())
+	require.Equal(t, []string{"a.test", "b.test"}, second.ApprovedSites)
+	require.Empty(t, openTestBrowser(t, ds, uuid.New(), uuid.New()).ApprovedSites, "they are one person's")
+
+	require.NoError(t, ds.ForgetBrowserSite(ctx, uuid.New(), "a.test"))
+	require.NoError(t, ds.ForgetBrowserSite(ctx, user, "a.test"))
+	now, err := ds.GetBrowserSession(ctx, second.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"b.test"}, now.ApprovedSites, "in the open one as well")
+	require.Equal(t, []string{"b.test"}, openTestBrowser(t, ds, user, uuid.New()).ApprovedSites)
+}

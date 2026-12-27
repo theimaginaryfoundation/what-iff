@@ -34,7 +34,7 @@ type BrowserSession struct {
 	// DocumentID is the document the agent last read; element references belong to it.
 	DocumentID string
 	Control    string
-	// ApprovedSites are the sites the person has let the agent act on in this browser.
+	// ApprovedSites are the sites the person has let agents act on, in this browser or one before it.
 	ApprovedSites []string
 	Activity      *BrowserActivity
 	CreatedAt     time.Time

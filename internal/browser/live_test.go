@@ -242,3 +242,60 @@ func TestLive_AMessageBoxEndsWithTheView(t *testing.T) {
 	r.view().state("the page, answered no", func(m map[string]any) bool { return m["title"] == "no" })
 	assert.Contains(t, r.must(Action{Kind: "read"}), "Title: no")
 }
+
+func TestLive_WhatThePageCopiesReachesThePerson(t *testing.T) {
+	t.Parallel()
+	const at = `position:absolute;left:0;width:200px;height:40px;margin:0;border:0;top:`
+	h := newHostile(t, map[string]string{
+		"/": `<html lang=en><title>Copying</title><body style="margin:0"><button style="` + at + `0" onclick="navigator.clipboard.writeText('from the button')">Copy</button>
+			<button style="` + at + `50px" onclick="const r=document.createRange();r.selectNodeContents(words);getSelection().removeAllRanges();getSelection().addRange(r);document.execCommand('copy')">Old way</button>
+			<p id=words style="` + at + `100px">some words</p><a href="https://example.com/x" style="` + at + `150px;display:block">A link</a>
+			<iframe src="OTHER/in" style="` + at + `200px;height:100px"></iframe>
+			<button style="` + at + `310px" onclick="setTimeout(()=>navigator.clipboard.writeText('much later'),6000)">Later</button>`,
+		"/in": `<html lang=en><body style="margin:0"><button style="` + at + `0" onclick="navigator.clipboard.writeText('from the frame')">Copy</button><p style="` + at + `50px">framed</p>`,
+	})
+	h.visit("/")
+	v := h.view()
+	v.send(map[string]any{"type": "resize", "width": 900, "height": 700})
+	v.state("the page", func(m map[string]any) bool { return m["title"] == "Copying" && m["approved"] == true })
+	copied := func(want string) {
+		t.Helper()
+		got := v.until("copy of "+want, func(m map[string]any) bool { return m["type"] == "copied" })
+		assert.Equal(t, want, got["text"])
+	}
+	v.click(100, 20)
+	copied("from the button")
+	v.click(100, 70)
+	copied("some words")
+	v.click(100, 220)
+	copied("from the frame")
+	for range 2 { // Twice in one place selects the word.
+		v.send(map[string]any{"type": "mouse", "event": "down", "button": "left", "buttons": 1, "click_count": 2, "x": 20, "y": 256})
+		v.send(map[string]any{"type": "mouse", "event": "up", "button": "left", "click_count": 2, "x": 20, "y": 256})
+	}
+	v.send(map[string]any{"type": "copy"})
+	copied("framed")
+
+	v.send(map[string]any{"type": "mouse", "event": "down", "button": "right", "buttons": 2, "x": 20, "y": 158})
+	v.send(map[string]any{"type": "mouse", "event": "up", "button": "right", "x": 20, "y": 158})
+	menu := v.until("the menu", func(m map[string]any) bool { return m["type"] == "menu" })
+	assert.Equal(t, "https://example.com/x", menu["url"])
+
+	v.send(map[string]any{"type": "forget_site"})
+	v.state("the approval gone", func(m map[string]any) bool { return m["approved"] == false })
+
+	v.click(100, 330)
+	select {
+	case <-time.After(7 * time.Second):
+	case <-t.Context().Done():
+	}
+	for {
+		select {
+		case m := <-v.messages:
+			assert.NotEqual(t, "copied", m["type"], "long after the press it is the page's idea, not the person's")
+			continue
+		default:
+		}
+		break
+	}
+}
