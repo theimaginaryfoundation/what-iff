@@ -18,6 +18,7 @@ socat TCP-LISTEN:9222,fork,reuseaddr TCP:127.0.0.1:9221 &
 
 # WebRTC could otherwise open direct connections around the proxy that keeps pages out of
 # private networks. The profile is in memory and gone with the container.
+# WebMCP, the tools a site offers to agents, is still behind a flag (WebMCPTesting).
 exec chromium \
   --headless=new \
   --remote-debugging-port=9221 \
@@ -29,6 +30,7 @@ exec chromium \
   --disable-dev-shm-usage \
   --disable-gpu \
   --disable-sync \
+  --enable-features=WebMCPTesting \
   --no-default-browser-check \
   --no-first-run \
   about:blank

@@ -19,6 +19,7 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 - **Frames (`frames.go`):** finds the page's frames, connects to those of other sites, which have a session, node ids and coordinates of their own, and translates between them.
   `watch` runs `paneJS` in all of them while a person watches, for copying and right clicks.
 - **Live view (`live.go`, `live_input.go`):** the WebSocket's protocol: pictures, state, message boxes and lists to the client; pointer, keys, navigation and control from it.
+- **Site tools (`sitetools.go`):** lists and calls the tools a page offers to agents (WebMCP); every call asks, because what one does can't be checked.
 - **Site check (`check.go`):** how a site treats the browser, for `cmd/browser-check`.
 - **`cdp/`:** the protocol client: calls, posts that don't wait, events.
 

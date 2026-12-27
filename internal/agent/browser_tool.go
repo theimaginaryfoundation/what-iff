@@ -25,7 +25,7 @@ const browserToolName = "browser"
 
 var browserActions = []string{
 	"open", "back", "read", "screenshot", "scroll", "wait", "tabs", "close",
-	"click", "type", "select", "press", "hand_over",
+	"click", "type", "select", "press", "site_tool", "hand_over",
 }
 
 var browserToolSpec = tools.FunctionToolSpec{
@@ -45,6 +45,7 @@ var browserToolSpec = tools.FunctionToolSpec{
 				"screenshot: a picture of the page, if you can see images. scroll: one screen down, or up. wait: until the page has stopped changing, or shows the text in find; it returns what is new and says whether the page seems finished. Use it after sending a message or a search, before you report what came back. " +
 				"tabs: list the tabs, or switch to one. close: close the browser and forget its sign-ins. " +
 				"click, type (into a field, replacing what is there unless append), select (an option of a list), press (a key). " +
+				"site_tool: call a tool the site itself offers, when read lists some; often one call instead of many clicks. The user is asked each time. " +
 				"hand_over: ask the user to do something in the browser themselves, and wait until they are done.",
 		},
 		"url":    map[string]interface{}{"type": "string", "description": "open: the web address."},
@@ -60,6 +61,8 @@ var browserToolSpec = tools.FunctionToolSpec{
 		"from":   map[string]interface{}{"type": "integer", "description": "read: start at this line, to go on with a long page."},
 		"up":     map[string]interface{}{"type": "boolean", "description": "scroll: up instead of down."},
 		"tab":    map[string]interface{}{"type": "integer", "description": "tabs: the number of the tab to switch to."},
+		"tool":   map[string]interface{}{"type": "string", "description": "site_tool: the tool's name as read lists it."},
+		"input":  map[string]interface{}{"type": "string", "description": "site_tool: its arguments, as a JSON object that fits the listed input schema."},
 		"seconds": map[string]interface{}{
 			"type": "integer", "description": "wait: at most how long, 1 to 45; 15 if you leave it out. It returns sooner when the page is done.",
 		},
@@ -170,6 +173,9 @@ type browserArgs struct {
 	Tab     int      `json:"tab"`
 	Seconds int      `json:"seconds"`
 	Request string   `json:"request"`
+	Tool    string   `json:"tool"`
+	// Input is a JSON object, which models send as such or as text.
+	Input json.RawMessage `json:"input"`
 }
 
 const maxBrowserText = 10_000
@@ -196,6 +202,24 @@ func (args browserArgs) parse() (browser.Action, error) {
 			return act, fmt.Errorf("%s needs ref, a reference like \"e42\" from read", args.Action)
 		}
 		act.NodeID, act.Frame = id, frame
+	}
+	if args.Action == "site_tool" {
+		if act.Tool = strings.TrimSpace(args.Tool); act.Tool == "" {
+			return act, errors.New("site_tool needs tool, the name of one that read lists")
+		}
+		raw := []byte(args.Input)
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			raw = []byte(text)
+		}
+		if len(raw) > maxBrowserText {
+			return act, fmt.Errorf("input is too long; the limit is %d characters", maxBrowserText)
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if err := json.Unmarshal(raw, &act.Input); err != nil {
+				return act, errors.New("site_tool needs input to be a JSON object")
+			}
+		}
 	}
 	switch {
 	case args.Action == "type" && args.Text == "" && args.Append:

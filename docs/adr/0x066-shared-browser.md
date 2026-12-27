@@ -104,6 +104,7 @@ One loadable tool with an `action`, like `diagram`, so a thread that never brows
 
 - `open`, `back`, `read`, `screenshot`, `scroll`, `wait`, `tabs`, `close`: look around;
 - `click`, `type`, `select`, `press`: act;
+- `site_tool`: call a tool the site itself offers (§10);
 - `hand_over`: ask the person to do a step (sign in, solve a challenge, pay) and wait for them.
 
 `read` returns the page as an outline built from the accessibility tree: text, and controls with a reference (`e42`).
@@ -190,6 +191,26 @@ A browser that was lost counts only until its last use.
 
 A browser that is open when the account runs out stays open until it closes by itself, which the two limits above bound.
 This repository sets no price: without a linked meter, every browser is allowed and none is recorded.
+
+### 10. Tools a site offers (WebMCP)
+
+[WebMCP](https://webmachinelearning.github.io/webmcp/) lets a page register functions for agents, in script or as attributes on a form: "search flights" with typed arguments, instead of a dozen clicks.
+`read` lists a page's tools above its text, and `site_tool` calls one.
+A page without any, which today is nearly every page, is read and used as before.
+
+A click is judged by the element it hits. A tool can't be: its code does whatever it does, and its name, description and hints are the site's own words. So:
+
+- **Every call asks**, even on an approved site and even if the tool says it only reads. The card shows the site, the tool, what the site says it does, and every argument. Trusting a site's "read-only" can come later, once we have seen how sites use it.
+- Descriptions, results and errors are labelled as page content.
+- After the yes, the tool is looked up again, and a changed description, schema, document or form refuses the call.
+- An argument that a field of the same name would keep from the agent (a password, a card number) is refused, and so is a form tool that would fill such a field.
+- A form tool that only fills in its form leaves sending to an ordinary click, which asks as a big step. One that sends by itself shows what else the form holds.
+- Another site's frame can offer tools only if the page allows it (`allow="tools"`), and the card names both sites. Tools in frames too small to see are left out.
+- Taking over cancels a running call. It is also cancelled after 30 seconds, but may have done part of its work, and the agent is told so.
+
+We use Chromium's own `WebMCP` protocol domain, which is experimental; `docker/browser/start.sh` turns the feature on (`WebMCPTesting`).
+With another Chromium, or without the flag, no tools are listed and nothing else changes.
+Cloudflare offers it only in "lab" sessions, which it says are not for production, so we don't ask for those.
 
 ## Not in this version
 

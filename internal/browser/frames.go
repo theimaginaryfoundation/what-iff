@@ -47,6 +47,11 @@ func (f *frame) key() string {
 	if f.outermost().parent == nil {
 		return ""
 	}
+	return f.docKey()
+}
+
+// docKey stands for the document a frame shows.
+func (f *frame) docKey() string {
 	sum := sha256.Sum256([]byte(f.ID + "/" + f.LoaderID))
 	return hex.EncodeToString(sum[:4])
 }
