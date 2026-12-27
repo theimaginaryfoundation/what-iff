@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 
-import { ChatGroup } from '../../../../core/models/chat-group.model';
+import { ChatGroup, isSharedSandbox } from '../../../../core/models/chat-group.model';
 import { Chat } from '../../../../core/models/chat.model';
 import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ChatService } from '../../../../core/services/chat.service';
@@ -33,7 +33,6 @@ describe('ThreadSandboxComponent', () => {
   let confirmation: { confirm: ReturnType<typeof vi.fn> };
   let threadList: { applyChatUpdate: ReturnType<typeof vi.fn> };
   const groups = signal<ChatGroup[]>([]);
-  const groupsLoaded = signal(true);
 
   const host = () => fixture.nativeElement as HTMLElement;
   const button = (id: string) => host().querySelector(`[data-testid=${id}] button`) as HTMLButtonElement | null;
@@ -51,7 +50,6 @@ describe('ThreadSandboxComponent', () => {
     confirmation = { confirm: vi.fn().mockResolvedValue(true) };
     threadList = { applyChatUpdate: vi.fn() };
     groups.set([]);
-    groupsLoaded.set(true);
     await TestBed.configureTestingModule({
       imports: [ThreadSandboxComponent],
       providers: [
@@ -64,7 +62,13 @@ describe('ThreadSandboxComponent', () => {
         { provide: ThreadListService, useValue: threadList },
         {
           provide: ChatGroupService,
-          useValue: { get: (id: string | null) => groups().find(group => group.id === id) ?? null, loaded: groupsLoaded },
+          useValue: {
+            get: (id: string | null) => groups().find(group => group.id === id) ?? null,
+            sharedSandboxOf: ({ group_id }: Chat) => {
+              const group = groups().find(item => item.id === group_id);
+              return group_id && !group ? undefined : isSharedSandbox(group) ? group : null;
+            },
+          },
         },
       ],
     }).compileComponents();
@@ -111,14 +115,12 @@ describe('ThreadSandboxComponent', () => {
     expect(rows()).toContain('Other conversationsHidden');
   });
 
-  it('does not say whose the scratchpad is until the folders are loaded', () => {
-    groupsLoaded.set(false);
+  it('does not say whose the scratchpad is until the folder it is in is known', () => {
     context.setActiveChat(makeChat({ context_scope: 'sandbox', group_id: 'g1' }));
     fixture.detectChanges();
     expect(rows().some(row => row?.startsWith('Scratchpad'))).toBe(false);
 
     groups.set([{ id: 'g1', name: 'Work', context_scope: 'account' } as ChatGroup]);
-    groupsLoaded.set(true);
     fixture.detectChanges();
     expect(host().querySelector('.sandbox__label')?.textContent?.trim()).toBe('Sandboxed thread');
     expect(rows()).toContain('ScratchpadThis thread only');

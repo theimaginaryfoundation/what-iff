@@ -354,7 +354,9 @@ describe('PersonaPickerDialogComponent', () => {
         expect(box().checked).toBe(true);
         expect(box().disabled).toBe(true);
         expect(privacyText()).toContain('Always on in a shared sandbox');
-        expect(privacyText()).toContain('share its scratchpad with the other threads in “Play test”, nothing else');
+        expect(privacyText()).toContain(
+          'share its scratchpad with the other threads in “Play test” that have the same personality, nothing else',
+        );
 
         choose('g-garden');
         expect(box().checked).toBe(false);

@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
-import { ChatGroup, isSharedSandbox } from '../../../core/models/chat-group.model';
+import { ChatGroup } from '../../../core/models/chat-group.model';
 import { Chat, isSandboxed } from '../../../core/models/chat.model';
 import { AnnouncerService } from '../../../core/services/announcer.service';
 import { ChatGroupService } from '../../../core/services/chat-group.service';
@@ -12,20 +12,6 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { ContextPanelService } from './context-panel.service';
 
 export type LeaveSandboxResult = { status: 'left' } | { status: 'cancelled' } | { status: 'failed'; message: string };
-
-/**
- * The shared sandbox a thread is in: null for a thread that is sandboxed on its own or not at all, and
- * undefined while the folders are not loaded, when the two kinds can't be told apart.
- */
-export function sharedSandboxOf(
-  groups: Pick<ChatGroupService, 'get' | 'loaded'>,
-  chat: Pick<Chat, 'context_scope' | 'group_id'> | null | undefined,
-): ChatGroup | null | undefined {
-  if (!isSandboxed(chat) || !chat?.group_id) return null;
-  const group = groups.get(chat.group_id);
-  if (!group) return groups.loaded() ? null : undefined;
-  return isSharedSandbox(group) ? group : null;
-}
 
 /**
  * Takes a thread out of its sandbox, after the owner confirms. One place for the header chip and the
@@ -49,7 +35,8 @@ export class ThreadSandboxService {
       await this.groups.load();
       if (this.groups.error()) return { status: 'failed', message: 'Could not check which sandbox this thread is in. Please try again.' };
     }
-    const shared = sharedSandboxOf(this.groups, chat) ?? null;
+    // Still not on the list: it was deleted, and the thread is on its own.
+    const shared = this.groups.sharedSandboxOf(chat) ?? null;
     const confirmed = await this.confirmation.confirm({
       title: 'Remove from sandbox?',
       message: leaveMessage(shared),

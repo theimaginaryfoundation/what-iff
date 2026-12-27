@@ -43,7 +43,8 @@ import { ThreadFoldersService } from '../../services/thread-folders.service';
       </div>
       @if (shared()) {
         <p class="bar__note">
-          Threads here are sandboxed and share one scratchpad. Start new ones here; threads you already have can't be moved in.
+          Threads here are sandboxed, and those with the same personality share one scratchpad. Start new ones here; threads you already
+          have can't be moved in.
         </p>
       }
     </div>

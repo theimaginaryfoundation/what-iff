@@ -104,7 +104,10 @@ describe('AppSidebarFoldersComponent', () => {
       ],
     }).compileComponents();
   });
-  afterEach(() => (fixture.nativeElement as HTMLElement).remove());
+  afterEach(() => {
+    (fixture.nativeElement as HTMLElement).remove();
+    localStorage.removeItem(OPEN_FOLDERS_KEY);
+  });
 
   it('is closed at first, opens in place, and is open again after a reload', () => {
     render({ groups: [group({ thread_count: 1 })], threads: [chat('Seeds')] });
@@ -156,6 +159,12 @@ describe('AppSidebarFoldersComponent', () => {
       click(toggle());
       expect(text()).toEqual(['No threads here yet.']);
       expect(byId('sidebar-folder-show-all')).toBeNull();
+    });
+
+    it('says so when all of its threads are archived', () => {
+      render({ groups: [group({ archived_count: 8 })] });
+      click(toggle());
+      expect(text()).toEqual(['No active threads (8 archived).']);
     });
 
     it('says that none match the filter', () => {

@@ -19,6 +19,7 @@ import { Subscription } from 'rxjs';
 import { take } from 'rxjs/operators';
 
 import { ChatGroupService } from '../../core/services/chat-group.service';
+import { SharedSandboxLookupService } from '../../core/services/shared-sandbox-lookup.service';
 import { ChatService } from '../../core/services/chat.service';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
@@ -190,6 +191,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly threadSandbox = inject(ThreadSandboxService);
   private readonly scratchpad = inject(ScratchpadService);
   private readonly chatGroups = inject(ChatGroupService);
+  private readonly sandboxLookup = inject(SharedSandboxLookupService);
   readonly sharedSandboxName = computed(() => this.chatGroups.sharedSandboxOf(this.session.thread())?.name ?? null);
   private readonly mcpApps = inject(McpAppService);
 
@@ -464,6 +466,13 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
   private readonly syncContextPanelChat = effect(() => {
     this.contextPanel.setActiveChat(this.session.thread());
+  });
+
+  // The open thread can be in a folder or shared sandbox made on another device since they were loaded.
+  private readonly openGroupId = computed(() => this.session.thread()?.group_id);
+  private readonly loadUnknownGroup = effect(() => {
+    const group_id = this.openGroupId();
+    untracked(() => void this.sandboxLookup.loadGroupsOf([{ group_id }]));
   });
 
   // A change saved from the context panel (sandbox) is the newest copy of the chat; fold it

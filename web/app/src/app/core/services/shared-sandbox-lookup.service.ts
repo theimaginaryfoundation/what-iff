@@ -33,8 +33,7 @@ export class SharedSandboxLookupService {
   /** A followed thread's shared sandbox: null for none, undefined while that is not known (not read yet, or the read failed). */
   of(threadId: string): ChatGroup | null | undefined {
     const groupId = this.groupIds().get(threadId);
-    if (groupId === undefined || (groupId && !this.groups.get(groupId) && !this.groups.loaded())) return undefined;
-    return this.groups.sharedSandboxOf({ group_id: groupId });
+    return groupId === undefined ? undefined : this.groups.sharedSandboxOf({ group_id: groupId });
   }
 
   /** Loads the folders and shared sandboxes when one of these threads is in one that is not known yet. */

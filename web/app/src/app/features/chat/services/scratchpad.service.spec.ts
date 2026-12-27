@@ -372,6 +372,58 @@ describe('ScratchpadService', () => {
       expect(service.error()).toBeNull();
     });
 
+    describe('after a save that got no answer', () => {
+      beforeEach(async () => {
+        chatService.patchChatContext.mockReturnValueOnce(throwError(() => new Error('timed out')));
+        service.updateDraft('one');
+        await service.saveNow();
+        service.updateDraft('one two');
+        chatService.patchChatContext.mockReturnValue(of(context('one two')));
+      });
+
+      it.each([
+        ['was stored', 'one', 'one'],
+        ['was not stored', 'facts', 'facts'],
+        ['was not stored, and notes were added', 'facts\n\nadded elsewhere', 'facts'],
+      ])('says what the next one was edited from when it %s', async (_, stored, from) => {
+        chatService.getChatContext.mockReturnValue(of(context(stored)));
+        await service.saveNow();
+        expect(lastSave()).toEqual({ text: 'one two', from });
+        expect(service.status()).toBe('saved');
+
+        chatService.getChatContext.mockClear();
+        service.updateDraft('one two three');
+        await service.saveNow();
+        expect(chatService.getChatContext).not.toHaveBeenCalled();
+        expect(lastSave().from).toBe('one two');
+      });
+
+      it('sends nothing while that can not be read, and finds out again on the next try', async () => {
+        chatService.getChatContext.mockReturnValueOnce(throwError(() => new Error('offline')));
+        await service.saveNow();
+        expect(chatService.patchChatContext).toHaveBeenCalledTimes(1);
+        expect(service.status()).toBe('error');
+        expect(service.value()).toBe('one two');
+
+        chatService.getChatContext.mockReturnValue(of(context('one')));
+        await service.saveNow();
+        expect(lastSave()).toEqual({ text: 'one two', from: 'one' });
+      });
+    });
+
+    it('does not read the notes again after a save the server refused', async () => {
+      const tooLong = new Error('Too long', { cause: new HttpErrorResponse({ status: 400 }) });
+      chatService.patchChatContext.mockReturnValueOnce(throwError(() => tooLong));
+      service.updateDraft('far too long');
+      await service.saveNow();
+      chatService.getChatContext.mockClear();
+
+      service.updateDraft('shorter');
+      await service.saveNow();
+      expect(chatService.getChatContext).not.toHaveBeenCalled();
+      expect(lastSave()).toEqual({ text: 'shorter', from: 'facts' });
+    });
+
     describe('when the notes were changed elsewhere', () => {
       beforeEach(async () => {
         chatService.patchChatContext.mockReturnValue(refused('These notes were changed somewhere else'));

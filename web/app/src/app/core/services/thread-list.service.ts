@@ -271,7 +271,7 @@ export class ThreadListService implements OnDestroy {
   /**
    * Shows one folder's or shared sandbox's threads in the Thread Manager, or all with null. The loaded
    * list is narrowed on screen, because the sidebar's folders read the same list; only when the list
-   * does not hold every thread is the server asked for the folder's.
+   * does not hold every thread is the server asked for the folder's too.
    */
   setGroupFilter(groupId: string | null): void {
     if (this.selectedGroupId() === groupId) return;
@@ -324,9 +324,9 @@ export class ThreadListService implements OnDestroy {
       if (this.selectedTag()) filters.tag = this.selectedTag()!;
       if (this.selectedPersonalityId()) filters.personality_id = this.selectedPersonalityId()!;
       if (this.pinnedOnly()) filters.is_favorite = true;
-      const groupId = this.listIsPartial ? this.selectedGroupId() : null;
-      if (groupId) filters.group_id = groupId;
+      const groupId = this.selectedGroupId();
       if (this.scope() === 'jobs') {
+        if (groupId && this.listIsPartial) filters.group_id = groupId;
         const result = await loadThreadsWithJobs(
           {
             listAgentJobs: (page, limit) => this.agentJobService.listAgentJobs(page, limit),
@@ -347,15 +347,20 @@ export class ThreadListService implements OnDestroy {
         this.chatService.listAllChats(LIST_PAGE_SIZE, Object.keys(filters).length ? filters : undefined),
       );
       if (generation !== this.refreshGeneration) return;
-      if (!groupId) {
-        this.listIsPartial = response.truncated;
-        // The folder on screen may have threads beyond what the list holds: ask for its own.
-        if (response.truncated && this.selectedGroupId()) return await this.refresh();
+      let { chats, truncated } = response;
+      this.listIsPartial = truncated;
+      if (truncated && groupId) {
+        // The folder on screen may have threads beyond what the list holds, so its own are added. The rest
+        // stays, because the sidebar's folders read the same list.
+        const folder = await firstValueFrom(this.chatService.listAllChats(LIST_PAGE_SIZE, { ...filters, group_id: groupId }));
+        if (generation !== this.refreshGeneration) return;
+        chats = [...new Map([...chats, ...folder.chats].map(chat => [chat.id, chat] as const)).values()];
+        truncated = folder.truncated;
       }
       this.jobsByChatId.set(new Map());
       this.automationsByChatId.set(new Map());
-      this.allThreads.set(response.chats);
-      this.listTruncated.set(response.truncated);
+      this.allThreads.set(chats);
+      this.listTruncated.set(truncated);
       if (this.scope() === 'active' && Object.keys(filters).length === 0) {
         void this.restoreOpenedThreads();
       }
@@ -519,8 +524,9 @@ export class ThreadListService implements OnDestroy {
     if (!this.countsHeld && threads.some(thread => thread.group_id)) void this.chatGroups.load();
   }
 
+  /** The threads as they are now, opened ones the loaded list lacks included. */
   private threadsById(ids: readonly string[]): Chat[] {
-    const byId = new Map(this.allThreads().map(thread => [thread.id, thread] as const));
+    const byId = new Map([...this.openedOutsideList().values(), ...this.allThreads()].map(thread => [thread.id, thread] as const));
     return ids.map(id => byId.get(id)).filter((thread): thread is Chat => !!thread);
   }
 

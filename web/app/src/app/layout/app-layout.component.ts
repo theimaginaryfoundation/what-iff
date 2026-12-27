@@ -246,8 +246,9 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    // The service outlives the shell: signing out with the dialog open must not show it to the next account.
+    // These services outlive the shell: signing out with a dialog open must not show it to the next account.
     this.newThreadDialog.hide();
+    this.threadFolders.reset();
     this.releaseMobileNavTrap();
     this.subscriptions.unsubscribe();
     this.shortcutHandle?.();

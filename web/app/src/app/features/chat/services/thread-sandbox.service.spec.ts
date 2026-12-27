@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { of, throwError } from 'rxjs';
 
-import { ChatGroup } from '../../../core/models/chat-group.model';
+import { ChatGroup, isSharedSandbox } from '../../../core/models/chat-group.model';
 import { Chat } from '../../../core/models/chat.model';
 import { AnnouncerService } from '../../../core/services/announcer.service';
 import { ChatGroupService } from '../../../core/services/chat-group.service';
@@ -10,7 +10,7 @@ import { ChatService } from '../../../core/services/chat.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { ThreadListService } from '../../../core/services/thread-list.service';
 import { ContextPanelService } from './context-panel.service';
-import { ThreadSandboxService, sharedSandboxOf } from './thread-sandbox.service';
+import { ThreadSandboxService } from './thread-sandbox.service';
 
 function chat(partial: Partial<Chat> = {}): Chat {
   return { id: 'c1', user_id: 'u', name: 'Trip', created_at: '', updated_at: '', context_scope: 'sandbox', ...partial };
@@ -28,29 +28,6 @@ function group(partial: Partial<ChatGroup> = {}): ChatGroup {
     ...partial,
   };
 }
-
-describe('sharedSandboxOf', () => {
-  const groups = (known: ChatGroup[], loaded = true) => ({
-    get: (id: string | null | undefined) => known.find(item => item.id === id) ?? null,
-    loaded: signal(loaded),
-  });
-
-  it('is the shared sandbox of a thread in one', () => {
-    const garden = group();
-    expect(sharedSandboxOf(groups([garden]), chat({ group_id: 'g1' }))).toBe(garden);
-  });
-
-  it('is null for a thread in no group, in a folder, or in a group that is gone', () => {
-    expect(sharedSandboxOf(groups([], false), chat())).toBeNull();
-    expect(sharedSandboxOf(groups([group({ context_scope: 'account' })]), chat({ group_id: 'g1' }))).toBeNull();
-    expect(sharedSandboxOf(groups([]), chat({ group_id: 'g1' }))).toBeNull();
-  });
-
-  it('is not known for a sandboxed thread before the groups are loaded', () => {
-    expect(sharedSandboxOf(groups([], false), chat({ group_id: 'g1' }))).toBeUndefined();
-    expect(sharedSandboxOf(groups([], false), chat({ group_id: 'g1', context_scope: 'account' }))).toBeNull();
-  });
-});
 
 describe('ThreadSandboxService', () => {
   let service: ThreadSandboxService;
@@ -80,7 +57,7 @@ describe('ThreadSandboxService', () => {
           provide: ChatGroupService,
           useValue: {
             get: (id: string | null | undefined) => known.find(item => item.id === id) ?? null,
-            loaded: () => true,
+            sharedSandboxOf: ({ group_id }: Chat) => (group_id ? known.find(item => item.id === group_id && isSharedSandbox(item)) : null),
             error: groupsError,
             load: loadGroups,
           },

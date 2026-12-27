@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Subject, of } from 'rxjs';
 
+import { Chat } from '../../core/models/chat.model';
 import { ContextPanelService } from '../chat/services/context-panel.service';
 import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { RelayComposerBinding, RelayComposerToggleComponent } from './relay-composer-toggle.component';
@@ -24,6 +25,7 @@ async function settle(): Promise<void> {
 
 describe('RelayComposerToggleComponent when the chat changes', () => {
   const activeChatId = signal<string | null>('chat-1');
+  const activeChat = signal<Pick<Chat, 'id' | 'context_scope'>>({ id: 'chat-1', context_scope: 'sandbox' });
   let states: Record<string, Subject<ChatState>>;
   let save: Subject<void>;
   let fixture: ComponentFixture<RelayComposerToggleComponent<RelayComposerBinding>>;
@@ -46,6 +48,7 @@ describe('RelayComposerToggleComponent when the chat changes', () => {
 
   beforeEach(async () => {
     activeChatId.set('chat-1');
+    activeChat.set({ id: 'chat-1', context_scope: 'sandbox' });
     states = { 'chat-1': new Subject(), 'chat-2': new Subject() };
     save = new Subject<void>();
     TestBed.configureTestingModule({
@@ -55,7 +58,7 @@ describe('RelayComposerToggleComponent when the chat changes', () => {
         provideTestChatGroups(),
         {
           provide: ContextPanelService,
-          useValue: { activeChatId, latestBreakdown: signal(null), activeChat: signal({ id: 'chat-1', context_scope: 'sandbox' }) },
+          useValue: { activeChatId, latestBreakdown: signal(null), activeChat },
         },
       ],
     });
@@ -81,6 +84,21 @@ describe('RelayComposerToggleComponent when the chat changes', () => {
     expect(component.bindings()).toEqual([]);
     expect(component.pending().size).toBe(0);
     expect(fixture.nativeElement.querySelector('input')).toBeNull();
+  });
+
+  it('says that the channel is paused once the thread left a sandbox it was acknowledged for', async () => {
+    const acknowledged = stateOf('b1');
+    acknowledged.bindings[0].allow_unrestricted = true;
+    await answer('chat-1', acknowledged);
+    const note = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="relay-paused-note"]');
+    expect(note()).toBeNull();
+
+    states['chat-1'] = new Subject();
+    activeChat.set({ id: 'chat-1', context_scope: 'account' });
+    fixture.detectChanges();
+    await settle();
+    await answer('chat-1', stateOf('b1'));
+    expect(note()?.textContent).toContain('This thread is no longer sandboxed');
   });
 
   it('ignores an answer for a chat that is no longer open', async () => {

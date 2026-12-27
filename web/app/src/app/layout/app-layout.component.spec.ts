@@ -504,10 +504,12 @@ describe('AppLayoutComponent', () => {
     });
   });
 
-  it('disposes shortcut + handler + commands on destroy', () => {
+  it('disposes shortcut + handler + commands on destroy, and closes a folder dialog', () => {
     const fixture = TestBed.createComponent(AppLayoutComponent);
     fixture.detectChanges();
+    TestBed.inject(ThreadFoldersService).openCreate();
     fixture.destroy();
+    expect(TestBed.inject(ThreadFoldersService).nameDialog()).toBeNull();
     expect(unregisterShortcut).toHaveBeenCalled();
     expect(unregister).toHaveBeenCalled();
     expect(unregisterCommand).toHaveBeenCalled();

@@ -46,8 +46,10 @@ describe('ChatGroupService', () => {
     expect(service.groupOf({ group_id: 'g1' })?.name).toBe('Garden');
     expect(service.sharedSandboxOf({ group_id: 'g1' })).toBeNull();
     expect(service.sharedSandboxOf({ group_id: 'g2' })?.name).toBe('Play test');
-    expect(service.groupOf({ group_id: 'gone' })).toBeNull();
-    expect(service.groupOf({ group_id: null })).toBeNull();
+    expect(service.sharedSandboxOf({ group_id: null })).toBeNull();
+    expect(service.groupOf({ group_id: 'elsewhere' })).toBeNull();
+    // Made on another device since: which kind it is can't be told.
+    expect(service.sharedSandboxOf({ group_id: 'elsewhere' })).toBeUndefined();
   });
 
   it('keeps the list by name through creating, renaming and deleting', async () => {

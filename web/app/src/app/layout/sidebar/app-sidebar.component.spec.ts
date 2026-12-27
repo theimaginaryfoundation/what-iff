@@ -133,6 +133,7 @@ describe('AppSidebarComponent', () => {
       setActiveThreadId: vi.fn().mockName('setActiveThreadId'),
       activeThreadId: signal<string | null>('thread-1'),
       setGroupFilter: vi.fn().mockName('setGroupFilter'),
+      setScope: vi.fn().mockName('setScope'),
       loading: signal(false),
       query: signal(''),
       pinnedOnly: signal(false),
@@ -745,6 +746,8 @@ describe('AppSidebarComponent', () => {
       ]);
     });
 
+    afterEach(() => localStorage.removeItem('sidebarOpenFolderIds'));
+
     function openFolder() {
       const fixture = create();
       q(fixture, '[data-testid="sidebar-folder"] [aria-expanded]')!.click();
@@ -812,6 +815,8 @@ describe('AppSidebarComponent', () => {
       chatGroups.groups.set([group({ thread_count: 12 })]);
       const { fixture } = openFolder();
       q(fixture, '[aria-label="Show all 12 threads in Garden"]')!.click();
+      // On the active threads, which the folder counts, whatever tab was open before.
+      expect(threadsStub.setScope).toHaveBeenCalledWith('active');
       expect(threadsStub.setGroupFilter).toHaveBeenCalledWith('g1');
       expect(router.navigate).toHaveBeenCalledWith(['/chat']);
       expect(navSpy.setCollapsed).not.toHaveBeenCalled();

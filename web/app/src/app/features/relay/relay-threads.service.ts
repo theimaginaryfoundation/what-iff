@@ -32,8 +32,9 @@ export class RelayThreadsService {
     return threads;
   }
 
+  /** The shared sandbox a listed thread is in; null for none, or when that could not be read. */
   sharedSandboxOf(thread: Pick<Chat, 'group_id'>): ChatGroup | null {
-    return this.groups.sharedSandboxOf(thread);
+    return this.groups.sharedSandboxOf(thread) ?? null;
   }
 
   needsAcknowledgement(thread: Pick<Chat, 'context_scope' | 'group_id'>): boolean {

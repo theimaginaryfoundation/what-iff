@@ -49,6 +49,8 @@ describe('sidebarFolders', () => {
 });
 
 describe('open folders in storage', () => {
+  // Before as well: spec files share the storage.
+  beforeEach(() => localStorage.removeItem(OPEN_FOLDERS_KEY));
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.removeItem(OPEN_FOLDERS_KEY);

@@ -629,8 +629,9 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     this.navigateToThreadManager();
   }
 
-  /** Shows one folder's or shared sandbox's threads in the Thread Manager. */
+  /** Shows one folder's or shared sandbox's active threads, the ones the sidebar counts, in the Thread Manager. */
   openFolderInThreadManager(group: ChatGroup): void {
+    this.threads.setScope('active');
     this.threads.setGroupFilter(group.id);
     this.navigateToThreadManager();
     // The layout closes the drawer when the page changes; with the Thread Manager already open it doesn't.

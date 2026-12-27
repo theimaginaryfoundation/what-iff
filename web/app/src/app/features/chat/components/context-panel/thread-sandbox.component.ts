@@ -5,7 +5,7 @@ import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ButtonComponent } from '../../../../shared/ui/button/button.component';
 import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
 import { ContextPanelService } from '../../services/context-panel.service';
-import { ThreadSandboxService, sharedSandboxOf } from '../../services/thread-sandbox.service';
+import { ThreadSandboxService } from '../../services/thread-sandbox.service';
 
 /**
  * What a sandboxed thread can and cannot do. Also shown by the new-thread dialog before it is chosen
@@ -142,7 +142,7 @@ export class ThreadSandboxComponent {
   readonly chat = this.context.activeChat;
   readonly sandboxed = computed(() => isSandboxed(this.chat()));
   /** The shared sandbox the thread is in; undefined while that is not known. */
-  private readonly shared = computed(() => sharedSandboxOf(this.groups, this.chat()));
+  private readonly shared = computed(() => this.groups.sharedSandboxOf(this.chat()));
   readonly label = computed(() => {
     const shared = this.shared();
     return shared ? `In the shared sandbox “${shared.name}”` : 'Sandboxed thread';

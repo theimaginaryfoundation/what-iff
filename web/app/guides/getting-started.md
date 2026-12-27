@@ -104,7 +104,7 @@ To make one, open the **Thread Manager** and select **New folder**. Give it a na
 | Rename or delete a folder | Use the **⋮** menu beside it in the sidebar, or select it in the Thread Manager and then **Rename** or **Delete**. Deleting a folder never deletes a thread: they stay in your list, outside any folder. |
 
 ![The Folders section of the sidebar: the Garden folder is open and lists two threads, with a plus button and a menu beside its name, and the Lisbon trip folder is closed](images/getting-started/sidebar-folders@2x.png)
-*An open folder in the sidebar. The number beside a folder is how many threads it has.*
+*An open folder in the sidebar. The number beside a folder is how many threads it has, not counting archived ones.*
 
 An account can have up to 200 folders, and a folder's name can be up to 80 characters long.
 

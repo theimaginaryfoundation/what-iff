@@ -43,6 +43,8 @@ export class ScratchpadService {
   private source: ChatContext | null = null;
   /** The text the server last gave or took, which the edit on screen was made from (`edited_from`). */
   private storedText = '';
+  /** What a save of sandbox notes sent when no answer came: it may be stored by now or not. Null when every save was answered. */
+  private unansweredText: string | null = null;
   private canSave = false;
   private dirty = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -175,6 +177,7 @@ export class ScratchpadService {
     const text = context.active_scratchpad ?? '';
     this.source = context;
     this.storedText = text;
+    this.unansweredText = null;
     this.summary.set(context.summary ?? '');
     if (this.value() === text) return;
     this.value.set(text);
@@ -196,14 +199,7 @@ export class ScratchpadService {
     this.rereadToken++;
     this.status.set('saving');
     try {
-      const answer = await firstValueFrom(
-        this.chatService.patchChatContext(source.chat_id, {
-          active_scratchpad: text,
-          personality_id: source.personality_id,
-          context_scope: source.context_scope,
-          ...(isSandboxScratchpad(source) && { edited_from: this.storedText }),
-        }),
-      );
+      const answer = await (isSandboxScratchpad(source) ? this.sendToSandbox(source, text) : this.send(source, text));
       if (this.value() === text) {
         this.dirty = false;
         // With the notes other threads added while this was typed.
@@ -223,6 +219,37 @@ export class ScratchpadService {
         this.conflict.set(true);
         this.cancelPending();
       }
+    }
+  }
+
+  private send(source: ChatContext, text: string, editedFrom?: string): Promise<ChatContext> {
+    return firstValueFrom(
+      this.chatService.patchChatContext(source.chat_id, {
+        active_scratchpad: text,
+        personality_id: source.personality_id,
+        context_scope: source.context_scope,
+        ...(editedFrom !== undefined && { edited_from: editedFrom }),
+      }),
+    );
+  }
+
+  /**
+   * In a sandbox the server refuses an edit of anything but the notes it has. After a save without an
+   * answer those may be the text it sent, so they are read before the next one says what it was made from.
+   */
+  private async sendToSandbox(source: ChatContext, text: string): Promise<ChatContext> {
+    if (this.unansweredText !== null) {
+      const { active_scratchpad: stored } = await firstValueFrom(this.chatService.getChatContext(source.chat_id));
+      if ((stored ?? '') === this.unansweredText) this.storedText = this.unansweredText;
+    }
+    this.unansweredText = text;
+    try {
+      const answer = await this.send(source, text, this.storedText);
+      this.unansweredText = null;
+      return answer;
+    } catch (error) {
+      if (isRefusal(error)) this.unansweredText = null;
+      throw error;
     }
   }
 
@@ -258,7 +285,18 @@ function isSandboxScratchpad(context: ChatContext): boolean {
   return context.context_scope === 'sandbox';
 }
 
-/** Whether the server refused a save because of what is stored now. ChatService keeps its response as the cause. */
+/** The HTTP status of a failed request, 0 when no answer came. ChatService keeps the response as the cause. */
+function statusOf(error: unknown): number {
+  return error instanceof Error && error.cause instanceof HttpErrorResponse ? error.cause.status : 0;
+}
+
+/** Whether the server answered that it did not save. */
+function isRefusal(error: unknown): boolean {
+  const status = statusOf(error);
+  return status >= 400 && status < 500;
+}
+
+/** Whether the server refused a save because of what is stored now. */
 function isConflict(error: unknown): boolean {
-  return error instanceof Error && error.cause instanceof HttpErrorResponse && error.cause.status === 409;
+  return statusOf(error) === 409;
 }

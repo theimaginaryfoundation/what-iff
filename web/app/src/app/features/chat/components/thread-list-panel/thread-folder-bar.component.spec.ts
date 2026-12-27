@@ -57,7 +57,7 @@ describe('ThreadFolderBarComponent', () => {
 
     fixture.componentRef.setInput('folder', { ...GARDEN, context_scope: 'sandbox' });
     fixture.detectChanges();
-    expect(text()).toContain('Threads here are sandboxed and share one scratchpad.');
+    expect(text()).toContain('Threads here are sandboxed, and those with the same personality share one scratchpad.');
     expect(fixture.nativeElement.querySelector('[role="group"]').getAttribute('aria-label')).toBe('Shared sandbox Garden');
     expect(button('Delete shared sandbox Garden')).toBeTruthy();
   });

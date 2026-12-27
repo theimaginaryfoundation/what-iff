@@ -176,7 +176,7 @@ export class PersonaPickerDialogComponent {
     }
     const folder = this.folder();
     const others = folder.kind === 'existing' ? `the other threads in “${folder.group.name}”` : 'the other threads you start in it';
-    return `Always on in a shared sandbox. This thread will share its scratchpad with ${others}, nothing else.`;
+    return `Always on in a shared sandbox. This thread will share its scratchpad with ${others} that have the same personality, nothing else.`;
   });
   readonly pickerAppearance = input<'rich' | 'filter-list'>('rich');
 

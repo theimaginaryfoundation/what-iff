@@ -346,14 +346,15 @@ describe('ChatPageComponent', () => {
       expect(chip?.getAttribute('aria-label')).toContain('Sandboxed thread');
     });
 
-    it('names the shared sandbox the thread is in', async () => {
+    it('names the shared sandbox the thread is in, made on another device since the folders were loaded', async () => {
+      const folders = () => TestBed.inject(HttpTestingController).expectOne(request => request.url.endsWith('/chat-groups'));
       chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox', group_id: 'g1' }));
       const loading = TestBed.inject(ChatGroupService).load();
-      TestBed.inject(HttpTestingController)
-        .expectOne(request => request.url.endsWith('/chat-groups'))
-        .flush({ results: [{ id: 'g1', name: 'Garden', context_scope: 'sandbox' }] });
+      folders().flush({ results: [] });
       await loading;
       fixture.detectChanges();
+      await fixture.whenStable();
+      folders().flush({ results: [{ id: 'g1', name: 'Garden', context_scope: 'sandbox' }] });
       await fixture.whenStable();
       fixture.detectChanges();
 

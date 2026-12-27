@@ -948,7 +948,8 @@ export class ThreadListPanelComponent implements OnInit {
   readonly personalities = input<readonly Personality[]>([]);
   readonly selectThread = output<string>();
   readonly newThread = output<void>();
-  readonly threadListTab = signal<ThreadListTab>('active');
+  /** The tab on screen: which threads the shared list holds, which the sidebar can change too. */
+  readonly threadListTab = computed<ThreadListTab>(() => this.threads.scope());
   readonly selectedTagFilters = signal<string[]>([]);
   readonly tagDropdownFocused = signal(false);
   readonly tagEditThread = signal<Chat | null>(null);
@@ -1108,11 +1109,10 @@ export class ThreadListPanelComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.threads.setScope(this.threadListTab());
+    this.threads.setScope('active');
   }
 
   onThreadListTab(tab: ThreadListTab): void {
-    this.threadListTab.set(tab);
     this.threads.setScope(tab);
   }
 

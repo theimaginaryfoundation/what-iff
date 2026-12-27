@@ -55,9 +55,14 @@ export class ChatGroupService {
     return this.get(chat?.group_id);
   }
 
-  /** The shared sandbox a thread is in; null for a thread in none, one sandboxed on its own included. */
-  sharedSandboxOf(chat: Pick<Chat, 'group_id'> | null | undefined): ChatGroup | null {
-    const group = this.groupOf(chat);
+  /**
+   * The shared sandbox a thread is in: null for a thread in none, one sandboxed on its own included, and
+   * undefined while the group it is in is not on the list, when the two can't be told apart.
+   */
+  sharedSandboxOf(chat: Pick<Chat, 'group_id'> | null | undefined): ChatGroup | null | undefined {
+    if (!chat?.group_id) return null;
+    const group = this.get(chat.group_id);
+    if (!group) return undefined;
     return isSharedSandbox(group) ? group : null;
   }
 

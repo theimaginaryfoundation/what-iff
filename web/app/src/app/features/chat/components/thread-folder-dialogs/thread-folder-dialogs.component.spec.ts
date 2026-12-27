@@ -138,6 +138,59 @@ describe('Thread folder dialogs', () => {
     expect(folders.moving()).toBeNull();
   });
 
+  it('goes to the folder it already made when the move is tried again', async () => {
+    threads.bulkMove.mockImplementationOnce(async () => threads.actionError.set('No connection'));
+    folders.openMove([chat('a')]);
+    await fixture.whenStable();
+    field('folder-move-new')!.click();
+    await fixture.whenStable();
+    type('folder-move-new-name', 'Orchard');
+    await fixture.whenStable();
+    button('folder-move-save').click();
+    await fixture.whenStable();
+    expect(root().querySelector('[role="alert"]')?.textContent).toContain('No connection');
+    expect(field('folder-move-made')!.checked).toBe(true);
+
+    button('folder-move-save').click();
+    await fixture.whenStable();
+    expect(groups.create).toHaveBeenCalledTimes(1);
+    expect(threads.bulkMove).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'a' })], 'made');
+    expect(folders.moving()).toBeNull();
+  });
+
+  it('starts on nothing for threads from several places, so none leaves its folder by accident', async () => {
+    folders.openMove([chat('a', 'garden'), chat('b')]);
+    await fixture.whenStable();
+    expect(root().querySelectorAll('input[type="radio"]:checked').length).toBe(0);
+    expect(button('folder-move-save').disabled).toBe(true);
+    root()
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(threads.bulkMove).not.toHaveBeenCalled();
+
+    field('folder-move-none')!.click();
+    await fixture.whenStable();
+    button('folder-move-save').click();
+    await fixture.whenStable();
+    expect(threads.bulkMove).toHaveBeenCalledWith([expect.objectContaining({ id: 'a' }), expect.objectContaining({ id: 'b' })], null);
+  });
+
+  it('closes on logout even while it is saving', async () => {
+    let fail = (_: Error): void => undefined;
+    groups.create.mockReturnValueOnce(new Promise<ChatGroup>((_, reject) => (fail = reject)));
+    folders.openCreate();
+    const saving = folders.submitName('Orchard', 'account');
+    folders.close();
+    expect(folders.nameDialog()).not.toBeNull();
+
+    folders.reset();
+    expect(folders.nameDialog()).toBeNull();
+    fail(new Error('Signed out'));
+    await saving;
+    folders.openMove([chat('a')]);
+    expect(folders.error()).toBeNull();
+  });
+
   it('leaves threads of a shared sandbox where they are and says so', async () => {
     folders.openMove([chat('a'), chat('b', 'table')]);
     await fixture.whenStable();

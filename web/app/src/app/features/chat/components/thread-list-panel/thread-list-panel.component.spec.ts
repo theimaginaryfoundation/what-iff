@@ -674,6 +674,25 @@ describe('ThreadListPanelComponent', () => {
       expect(service.selectedGroupId()).toBeNull();
     });
 
+    it('goes back to the active threads when the sidebar opens a folder', async () => {
+      component.onThreadListTab('archived');
+      await vi.waitFor(() => expect(service.loading()).toBe(false));
+      expect(component.threadListTab()).toBe('archived');
+
+      service.setScope('active');
+      service.setGroupFilter('garden');
+      await vi.waitFor(() => expect(service.loading()).toBe(false));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.panel__tabs [aria-selected="true"]').textContent.trim()).toBe('Active');
+      expect(visibleIds()).toEqual(['seeds']);
+    });
+
+    it('says how many threads of an otherwise empty folder are archived', async () => {
+      await answerFolders(GARDEN, { ...GAME, archived_count: 8 });
+      choose('Play test');
+      expect(message()).toBe('No active threads in “Play test” (8 archived).');
+    });
+
     it('says which folder is empty, and leaves it open when another filter may be why', async () => {
       choose('Play test');
       expect(message()).toBe('No threads in “Play test” yet.');

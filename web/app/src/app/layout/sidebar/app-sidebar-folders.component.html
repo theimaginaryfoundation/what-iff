@@ -100,7 +100,9 @@
             }
             @if (folder.threads.length === 0) {
               @if (group.thread_count === 0) {
-                <p class="folder__note">No threads here yet.</p>
+                <p class="folder__note">
+                  {{ group.archived_count > 0 ? "No active threads (" + group.archived_count + " archived)." : "No threads here yet." }}
+                </p>
               } @else if (loading()) {
                 <p class="folder__note">Loading…</p>
               } @else if (filtered()) {

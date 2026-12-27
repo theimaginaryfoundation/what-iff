@@ -68,6 +68,13 @@ export class ThreadFoldersService {
     this.moving.set(null);
   }
 
+  /** Closes everything whatever it is doing, on logout: the next account must not see it. */
+  reset(): void {
+    this.nameDialog.set(null);
+    this.moving.set(null);
+    this.error.set(null);
+  }
+
   /** Saves the name dialog and closes it; a failure stays in the dialog. */
   async submitName(name: string, scope: ContextScope): Promise<void> {
     const dialog = this.nameDialog();
@@ -85,14 +92,18 @@ export class ThreadFoldersService {
     });
   }
 
-  /** Moves the dialog's threads and closes it; a failure stays in the dialog, and trying again is safe. */
-  async submitMove(target: FolderMoveTarget): Promise<void> {
+  /**
+   * Moves the dialog's threads and closes it; a failure stays in the dialog, and trying again is safe.
+   * `onCreated` gets the folder made on the way before anything moves, so another try can go to that one.
+   */
+  async submitMove(target: FolderMoveTarget, onCreated?: (folder: ChatGroup) => void): Promise<void> {
     const threads = this.moving()?.filter(thread => this.canMove(thread)) ?? [];
     if (threads.length === 0) return;
     await this.run('Could not move', async () => {
       let folder: ChatGroup | null;
       if ('newFolder' in target) {
         folder = await this.groups.create(target.newFolder, 'account');
+        onCreated?.(folder);
       } else {
         folder = this.groups.get(target.groupId);
         if (target.groupId && !folder) throw new Error('That folder no longer exists.');

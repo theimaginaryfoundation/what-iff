@@ -3,7 +3,6 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { isSandboxed } from '../../../../core/models/chat.model';
 import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ContextPanelService } from '../../services/context-panel.service';
-import { sharedSandboxOf } from '../../services/thread-sandbox.service';
 import { ContextBreakdownTabComponent } from './tabs/context-breakdown-tab.component';
 import { ContextMemoriesTabComponent } from './tabs/context-memories-tab.component';
 import { ContextScratchpadTabComponent } from './tabs/context-scratchpad-tab.component';
@@ -286,7 +285,7 @@ export class ContextPanelComponent {
   readonly context = inject(ContextPanelService);
   readonly isSandboxed = isSandboxed;
   private readonly groups = inject(ChatGroupService);
-  readonly sharedSandbox = computed(() => sharedSandboxOf(this.groups, this.context.activeChat()));
+  readonly sharedSandbox = computed(() => this.groups.sharedSandboxOf(this.context.activeChat()));
 
   /** True for a sandboxed thread: the Memories tab, where its sandbox is set, carries a shield. */
   sandboxed(): boolean {

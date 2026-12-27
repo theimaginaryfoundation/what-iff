@@ -9,8 +9,8 @@ import { ModalComponent } from '../../../../shared/ui/modal/modal.component';
 import { RadioComponent } from '../../../../shared/ui/radio/radio.component';
 import { ThreadFoldersService } from '../../services/thread-folders.service';
 
-/** A choice in the move dialog: a folder's id, no folder, or one made on the way. */
-type MoveChoice = string | null | 'new';
+/** A choice in the move dialog: a folder's id, no folder, or one made on the way; undefined before one is made. */
+type MoveChoice = string | null | 'new' | undefined;
 
 /**
  * The dialogs for folders and shared sandboxes: name one (new or existing), and move threads to a
@@ -54,6 +54,7 @@ export class ThreadFolderDialogsComponent {
   });
   readonly canMove = computed(() => {
     const choice = this.choice();
+    if (choice === undefined) return false;
     if (choice === 'new') return !!this.newFolder().trim();
     return this.movable().some(thread => (thread.group_id ?? null) !== choice);
   });
@@ -70,9 +71,9 @@ export class ThreadFolderDialogsComponent {
     effect(() => {
       if (!this.service.moving()) return;
       untracked(() => {
-        // Starts on the folder they are all in; threads from several start on none.
+        // Starts on where they all are; for threads from several places nothing is chosen yet.
         const current = new Set(this.movable().map(thread => this.groups.groupOf(thread)?.id ?? null));
-        this.choice.set(current.size === 1 ? [...current][0] : null);
+        this.choice.set(current.size === 1 ? [...current][0] : undefined);
         this.newFolder.set('');
         void this.groups.load();
       });
@@ -86,8 +87,10 @@ export class ThreadFolderDialogsComponent {
 
   move(event?: Event): void {
     event?.preventDefault();
-    if (!this.canMove()) return;
     const choice = this.choice();
-    void this.service.submitMove(choice === 'new' ? { newFolder: this.newFolder() } : { groupId: choice });
+    if (choice === undefined || !this.canMove()) return;
+    void this.service.submitMove(choice === 'new' ? { newFolder: this.newFolder() } : { groupId: choice }, folder =>
+      this.choice.set(folder.id),
+    );
   }
 }

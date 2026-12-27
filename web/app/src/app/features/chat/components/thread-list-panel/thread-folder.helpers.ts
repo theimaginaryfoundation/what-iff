@@ -32,6 +32,6 @@ export function folderEmptyMessage(folder: ChatGroup, tab: ThreadListScope, narr
     case 'jobs':
       return `No threads with a scheduled job in ${name}.`;
     default:
-      return `No threads in ${name} yet.`;
+      return folder.archived_count > 0 ? `No active threads in ${name} (${folder.archived_count} archived).` : `No threads in ${name} yet.`;
   }
 }

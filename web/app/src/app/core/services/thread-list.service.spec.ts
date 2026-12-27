@@ -148,6 +148,19 @@ describe('ThreadListService', () => {
       expect(service.actionError()).toBeNull();
     });
 
+    it('counts the folder that an opened archived thread moves to', async () => {
+      await service.refresh();
+      const archived = makeChat({ id: 'old', archived: true });
+      service.rememberOpenedThread(archived);
+      await service.bulkMove([archived], 'garden');
+      expect(service.openedThreadsOutsideList()[0].group_id).toBe('garden');
+      expect(chatGroups.load).toHaveBeenCalledTimes(1);
+
+      chatService.patchChat.mockClear();
+      await service.bulkMove([archived], 'garden');
+      expect(chatService.patchChat).not.toHaveBeenCalled();
+    });
+
     it('keeps the threads of a deleted folder, outside any', async () => {
       await service.refresh();
       await service.moveThread(service.loadedThreads()[0], 'garden');
@@ -168,9 +181,18 @@ describe('ThreadListService', () => {
       service.setGroupFilter('garden');
       expect(chatService.listAllChats).not.toHaveBeenCalled();
 
-      chatService.listAllChats.mockReturnValue(of({ chats: [makeChat({ id: 'a' })], truncated: true }));
+      // The sidebar reads the same list, so the folder's own threads come on top of the others.
+      chatService.listAllChats.mockImplementation((_, filters) =>
+        of(
+          filters?.group_id
+            ? { chats: [makeChat({ id: 'a', group_id: 'garden' }), makeChat({ id: 'old', group_id: 'garden' })], truncated: false }
+            : { chats: [makeChat({ id: 'a', group_id: 'garden' }), makeChat({ id: 'b' })], truncated: true },
+        ),
+      );
       await service.refresh();
       expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, { group_id: 'garden' });
+      expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'b', 'old']);
+      expect(service.listTruncated()).toBe(false);
       expect(service.loading()).toBe(false);
 
       service.setGroupFilter(null);

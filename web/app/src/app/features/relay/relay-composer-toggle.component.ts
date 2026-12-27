@@ -253,11 +253,14 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
   readonly error = signal<string | null>(null);
 
   constructor() {
-    // Reload when the thread changes, and when a new reply lands (the server consumes the
-    // pending post with that reply, so the toggle resets).
+    // Reload when the thread changes, when it leaves its sandbox (the server then withdraws its
+    // bindings' acknowledgements), and when a new reply lands (the server consumes the pending post
+    // with that reply, so the toggle resets).
     let shownChatId: string | null = null;
+    const scope = computed(() => this.contextPanel.activeChat()?.context_scope);
     effect(() => {
       const chatId = this.contextPanel.activeChatId();
+      scope();
       this.contextPanel.latestBreakdown();
       untracked(() => {
         if (chatId !== shownChatId) {
