@@ -468,6 +468,14 @@ func TestOfferedModels(t *testing.T) {
 	require.Equal(t, []uuid.UUID{cheap}, got.OfferedModelIDs)
 	require.Equal(t, &cheap, roleModel(got, models.UtilityRoleMemory).Account.ModelID)
 
+	// The deployment pays, so a role it switched off stays off: the account's model no longer counts
+	// and can't be chosen again.
+	f.store.settings = append(f.store.settings, fakeSetting{models.UtilityModelSetting{Scope: models.UtilityScopeDeployment, Role: models.UtilityRoleMemory}, uuid.Nil})
+	_, got = f.do(t, http.MethodGet, "/utility-models", "", true)
+	require.Nil(t, roleModel(got, models.UtilityRoleMemory).Account)
+	require.Equal(t, http.StatusConflict, put("/utility-models/memory", choose(cheap, "")))
+	require.Equal(t, http.StatusOK, put("/utility-models/simple", choose(cheap, "")), "other roles are unaffected")
+
 	backgroundpolicy.Allows = nil
 	_, got = f.do(t, http.MethodGet, "/utility-models", "", true)
 	require.Nil(t, got.OfferedModelIDs)

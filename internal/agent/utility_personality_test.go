@@ -96,6 +96,17 @@ func TestUtilityTargetFor_DeploymentPaysForAllowedModels(t *testing.T) {
 
 	f.choose(t, models.UtilityScopeAccount, f.alice, models.UtilityRoleMemory, f.aliceModel.ID)
 	require.Equal(t, "gpt-5.1", f.target(t, alice, provider.UtilityRoleMemory).name, "nor run it on a connection")
+
+	// Nor turn on work the deployment switched off, with its own model or a personality's.
+	_, err = f.ent.Model.UpdateOneID(cheap.ID).SetBaseCreditsPerSlab(5).Save(ctx)
+	require.NoError(t, err)
+	f.choose(t, models.UtilityScopeAccount, f.alice, models.UtilityRoleMemory, cheap.ID)
+	require.Equal(t, "gpt-cheap", f.target(t, alice, provider.UtilityRoleMemory).name)
+	f.switchOff(t, models.UtilityScopeDeployment, uuid.Nil, models.UtilityRoleMemory)
+	_, err = f.a.utilityTargetFor(alice, provider.UtilityRoleMemory)
+	require.ErrorIs(t, err, ErrUtilityRoleOff)
+	_, err = f.a.utilityTargetFor(withPersonalityModel(alice, &cheap.ID), provider.UtilityRoleMemory)
+	require.ErrorIs(t, err, ErrUtilityRoleOff)
 }
 
 // A plugin's background call (CallSimple) picks by the same rules: an account's choice counts only

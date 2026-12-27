@@ -121,6 +121,18 @@ func (h *Handler) Set(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "A dictation model takes no reasoning effort or service tier", nil)
 		return
 	}
+	if h.offersSome() {
+		settings, err := h.store.ListUtilityModelSettings(r.Context(), userID)
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error fetching utility models", err)
+			return
+		}
+		// The deployment pays, so a role it switched off stays off (models.DeploymentSwitchedOff).
+		if models.DeploymentSwitchedOff(settings, role) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "This server switched that role off", nil)
+			return
+		}
+	}
 	if req.ModelID != nil && !h.checkModel(w, r, *req.ModelID, role, setting.ServiceTier) {
 		return
 	}
@@ -293,6 +305,7 @@ func (h *Handler) utilityModels(ctx context.Context, userID uuid.UUID) (models.U
 	}
 	for _, role := range append(append([]models.UtilityRole(nil), models.UtilityRoles...), models.SpeechUtilityRoles...) {
 		entry := models.UtilityRoleModel{Role: role}
+		deploymentOff := h.offersSome() && models.DeploymentSwitchedOff(settings, role)
 		for _, s := range settings {
 			if s.Role != role {
 				continue
@@ -308,7 +321,7 @@ func (h *Handler) utilityModels(ctx context.Context, userID uuid.UUID) (models.U
 			}
 			switch s.Scope {
 			case models.UtilityScopeAccount:
-				if !h.accountsChoose && !(h.offersSome() && role.ModelKind() == models.ModelKindChat && !s.Off()) {
+				if !h.accountsChoose && !(h.offersSome() && role.ModelKind() == models.ModelKindChat && !s.Off() && !deploymentOff) {
 					continue // stored before, but not this deployment's to honour
 				}
 				entry.Account = choice

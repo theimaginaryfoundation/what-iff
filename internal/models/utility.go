@@ -119,6 +119,15 @@ type UtilityModelSetting struct {
 // Off reports whether the setting switches its role off.
 func (s UtilityModelSetting) Off() bool { return s.ModelID == nil }
 
+// DeploymentSwitchedOff reports whether the deployment switched role off among settings. Where the
+// deployment supplies the keys, that holds over any account's or personality's choice: they choose
+// which model does the work the deployment pays for, not whether it is done.
+func DeploymentSwitchedOff(settings []UtilityModelSetting, role UtilityRole) bool {
+	return slices.ContainsFunc(settings, func(s UtilityModelSetting) bool {
+		return s.Role == role && s.Scope == UtilityScopeDeployment && s.Off()
+	})
+}
+
 // UtilityChoice is one scope's choice for a role, as an account sees it.
 type UtilityChoice struct {
 	// Off is whether the role is switched off; the rest is then nil.

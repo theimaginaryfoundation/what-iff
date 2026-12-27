@@ -127,11 +127,14 @@ func (a *Agent) accountsSupplyKeys() bool {
 //
 // Where the deployment supplies the keys, it pays, so the first two count only for background work
 // a linked policy lets accounts choose for (internal/backgroundpolicy), and only as a model: an
-// account's Off, whatever it stored before, doesn't. A personality says which model does the work,
-// not whether it is done, so a role that is switched off stays off.
+// account's Off, whatever it stored before, doesn't. Nor does an account's model for a role the
+// deployment switched off (models.DeploymentSwitchedOff): that would run work the deployment chose
+// not to pay for. A personality says which model does the work, not whether it is done, so a role
+// that is switched off stays off.
 func (a *Agent) utilityChoices(ctx context.Context, role provider.UtilityRole, settings []models.UtilityModelSetting) []models.UtilityModelSetting {
 	accountPays := a.accountsSupplyKeys()
-	accountsChoose := accountPays || (backgroundpolicy.AccountsChoose(accountPays) && role.ModelKind() == models.ModelKindChat)
+	accountsChoose := accountPays || (backgroundpolicy.AccountsChoose(accountPays) && role.ModelKind() == models.ModelKindChat &&
+		!models.DeploymentSwitchedOff(settings, role))
 	var choices []models.UtilityModelSetting
 	for _, scope := range []models.UtilityScope{models.UtilityScopeAccount, models.UtilityScopeDeployment} {
 		for _, s := range settings {
