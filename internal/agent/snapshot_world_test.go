@@ -302,7 +302,7 @@ type snapRecall struct {
 
 // GetRelatedMemories finds the account's memories, which a sandboxed conversation may not read (the
 // real search leaves them out in SQL).
-func (r *snapRecall) GetRelatedMemories(_ context.Context, _, _ uuid.UUID, _ []float32, _ uuid.UUID, sandboxed bool) ([]*models.Memory, error) {
+func (r *snapRecall) GetRelatedMemories(_ context.Context, _, _ uuid.UUID, _ []float32, _ uuid.UUID, sandboxed bool, _ models.RelatedMemoryFilter) ([]*models.Memory, error) {
 	if sandboxed {
 		return nil, nil
 	}

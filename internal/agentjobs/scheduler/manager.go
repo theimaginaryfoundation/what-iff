@@ -50,6 +50,8 @@ const (
 	schedulerRecurrenceSampleRuns = 64
 	// schedulerSkipInfraMessage is sent when congestion guard infrastructure fails while over-limit.
 	schedulerSkipInfraMessage = "I skipped this scheduled run because the scheduler has encountered an error. Please try again in a few minutes."
+	// skippedInfraReason is the last error of a one-off job skipped with schedulerSkipInfraMessage.
+	skippedInfraReason = "Skipped because the scheduler encountered an error."
 	// schedulerSystemGenerationPersonality tags hardcoded scheduler messages as system personality.
 	schedulerSystemGenerationPersonality = "system"
 	// schedulerSystemGenerationModel tags hardcoded scheduler messages as non-LLM generated.
@@ -59,6 +61,9 @@ const (
 var (
 	// schedulerSkipMessage is sent when a run is skipped due to congestion/rate limiting.
 	schedulerSkipMessage = fmt.Sprintf("I skipped this scheduled run because you reached the limit of %d job runs in %d minutes. Runs you start yourself and background webhook messages count too. Please revise your schedules to run less frequently.",
+		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
+	// skippedLimitReason is the last error of a one-off job skipped with schedulerSkipMessage.
+	skippedLimitReason = fmt.Sprintf("Skipped because you reached the limit of %d job runs in %d minutes.",
 		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
 	// schedulerManualSkipMessage is sent when a manual run loses the last slot in the window to
 	// another run after RunAgentJobNow accepted it.
@@ -85,8 +90,8 @@ type executionStore interface {
 	DiscardAgentJobRun(ctx context.Context, userID, id uuid.UUID) error
 	AgentJobRunsSince(ctx context.Context, userID uuid.UUID, since time.Time) (models.AgentJobRunWindow, error)
 	CountActiveAgentJobs(ctx context.Context, userID uuid.UUID, now time.Time) (int, error)
-	RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error)
-	RecordAgentJobSkip(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time, reason string) error
+	RecordAgentJobRun(ctx context.Context, userID uuid.UUID, run models.AgentJobRunRecord) (*models.AgentJob, error)
+	RecordAgentJobSkip(ctx context.Context, userID uuid.UUID, job models.AgentJob, nextRunAt *time.Time, reason string) error
 	SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error)
 	ClaimAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID, now, until time.Time) (bool, error)
 	ReleaseAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID) error
@@ -115,6 +120,9 @@ type Config struct {
 	LockRetryJitter   time.Duration
 	InstanceID        string
 }
+
+// runRecordRetryDelays is how long to wait before each new try at storing how a run ended.
+var runRecordRetryDelays = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second}
 
 var ErrSchedulerNotActive = errors.New("scheduler is not active")
 
@@ -151,6 +159,11 @@ type Manager struct {
 
 	schedulerFactory   func() (quartz.Scheduler, error)
 	lockHealthInterval time.Duration
+	// misfires gets the missed jobs of every scheduler this manager makes (one each time it becomes
+	// leader), read by one goroutine. Quartz never closes it, so a channel and a reader per
+	// scheduler would be left behind on every change of leader.
+	misfires     chan quartz.ScheduledJob
+	readMisfires sync.Once
 	// now is the clock reconcile reads (time.Now; tests fix it).
 	now func() time.Time
 
@@ -163,6 +176,8 @@ type Manager struct {
 	// tests; zero means the defaults.
 	runClaimLease         time.Duration
 	runClaimRenewInterval time.Duration
+	// runRecordRetryDelays overrides the package default in tests; nil means the default.
+	runRecordRetryDelays []time.Duration
 }
 
 func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Config) (*Manager, error) {
@@ -185,6 +200,7 @@ func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Confi
 		inFlight:           map[uuid.UUID]bool{},
 		rng:                rand.New(rand.NewSource(time.Now().UnixNano())),
 		lockHealthInterval: schedulerLockHealthInterval,
+		misfires:           make(chan quartz.ScheduledJob, schedulerMisfireBufferSize),
 		now:                time.Now,
 	}
 	m.schedulerFactory = m.newQuartzScheduler
@@ -192,17 +208,16 @@ func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Confi
 }
 
 func (m *Manager) newQuartzScheduler() (quartz.Scheduler, error) {
-	misfires := make(chan quartz.ScheduledJob, schedulerMisfireBufferSize)
 	s, err := quartz.NewStdScheduler(
 		quartz.WithWorkerLimit(schedulerWorkerLimit),
 		quartz.WithOutdatedThreshold(schedulerOutdatedThreshold),
-		quartz.WithMisfiredChan(misfires),
+		quartz.WithMisfiredChan(m.misfires),
 		quartz.WithJobMetadata(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create scheduler: %w", err)
 	}
-	go m.logMisfires(misfires)
+	m.readMisfires.Do(func() { go m.logMisfires(m.misfires) })
 	return s, nil
 }
 

@@ -46,12 +46,13 @@ func contentHandler(row *models.FileAttachment, swapOK bool) (*Handler, *stubFil
 			cp.UserID = userID
 			return &cp, nil
 		},
-		swapFn: func(_ context.Context, _, _ uuid.UUID, _, newKey string, opts datastore.SwapFileObjectOptions) (bool, error) {
+		swapFn: func(_ context.Context, _, _ uuid.UUID, _, newKey string, opts datastore.SwapFileObjectOptions) ([]*models.FileAttachment, error) {
 			if !swapOK || (opts.ExpectVersion != nil && *opts.ExpectVersion != row.ContentVersion) {
-				return false, nil
+				return nil, nil
 			}
 			row.S3Key, row.ContentVersion, row.ContentSHA256 = newKey, row.ContentVersion+1, opts.SHA256
-			return true, nil
+			cp := *row
+			return []*models.FileAttachment{&cp}, nil
 		},
 	}
 	return &Handler{ds: store, logger: zap.NewNop(), agent: &stubAgent{store: files}}, files

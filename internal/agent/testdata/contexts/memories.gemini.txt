@@ -43,6 +43,12 @@ messages:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Where should the nest box go?
     role: user
@@ -74,6 +80,12 @@ messages: the first 3 the same as request 1, then
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:04:00 +00:00] How high?
     role: user

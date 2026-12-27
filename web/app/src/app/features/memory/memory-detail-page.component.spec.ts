@@ -52,7 +52,7 @@ describe('MemoryDetailPageComponent', () => {
         {
           provide: PersonalityService,
           useValue: {
-            listPersonalities: () => of({ results: [], total_count: 0, page: 1 }),
+            listAllPersonalities: () => of([]),
           },
         },
         {

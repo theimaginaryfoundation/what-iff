@@ -39,6 +39,8 @@ const (
 	MaxCodeAttempts = 5
 	// ResendInterval is the shortest gap between two codes.
 	ResendInterval = time.Minute
+	// afterCommitTimeout bounds the hooks, notice and status read that follow a committed change.
+	afterCommitTimeout = time.Minute
 )
 
 var (
@@ -77,6 +79,7 @@ type Store interface {
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	GetAccountDeletion(ctx context.Context, userID uuid.UUID) (*models.AccountDeletionRecord, error)
 	StoreAccountDeletionCode(ctx context.Context, userID uuid.UUID, emailHash, codeHash string, sentAt, expiresAt time.Time) error
+	DiscardAccountDeletionCode(ctx context.Context, userID uuid.UUID, codeHash string) error
 	TakeAccountDeletionCodeAttempt(ctx context.Context, userID uuid.UUID, maxAttempts int, now time.Time) error
 	ScheduleAccountDeletion(ctx context.Context, userID uuid.UUID, codeHash string, maxAttempts int, requestedAt, scheduledFor time.Time) (*models.AccountDeletionRecord, error)
 	MergeAccountDeletionRefs(ctx context.Context, userID uuid.UUID, refs map[string]string) error
@@ -203,7 +206,8 @@ func (s *Service) SendCode(ctx context.Context, userID uuid.UUID) (*models.Accou
 		return nil, err
 	}
 	expires := now.Add(CodeTTL)
-	if err := s.store.StoreAccountDeletionCode(ctx, userID, EmailHash(s.emailKey, u.Email), codeHash(userID, code), now, expires); err != nil {
+	hash := codeHash(userID, code)
+	if err := s.store.StoreAccountDeletionCode(ctx, userID, EmailHash(s.emailKey, u.Email), hash, now, expires); err != nil {
 		if errors.Is(err, datastore.ErrAccountPendingDeletion) {
 			return nil, ErrAlreadyScheduled
 		}
@@ -215,6 +219,12 @@ func (s *Service) SendCode(ctx context.Context, userID uuid.UUID) (*models.Accou
 		ExpiresAt: expires,
 		GraceDays: int(s.grace / (24 * time.Hour)),
 	}); err != nil {
+		// The owner never got this code, so it must not make them wait for the next one.
+		discardCtx, cancel := afterCommit(ctx)
+		defer cancel()
+		if derr := s.store.DiscardAccountDeletionCode(discardCtx, userID, hash); derr != nil {
+			s.logger.Warn("account deletion: unsent code not discarded", zap.String("user_id", userID.String()), zap.Error(derr))
+		}
 		return nil, fmt.Errorf("send account-deletion code: %w", err)
 	}
 	return s.Status(ctx, userID)
@@ -257,6 +267,11 @@ func (s *Service) Confirm(ctx context.Context, userID uuid.UUID, code string) (*
 		return nil, ErrCodeInvalid
 	}
 
+	// Read before the commit: nothing after it may stop the hooks from running.
+	u, err := s.store.GetUserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	scheduledFor := now.Add(s.grace).UTC()
 	scheduled, err := s.store.ScheduleAccountDeletion(ctx, userID, want, MaxCodeAttempts, now.UTC(), scheduledFor)
 	if err != nil {
@@ -268,10 +283,8 @@ func (s *Service) Confirm(ctx context.Context, userID uuid.UUID, code string) (*
 	s.logger.Info("account deletion scheduled",
 		zap.String("user_id", userID.String()), zap.Time("scheduled_for", scheduledFor))
 
-	u, err := s.store.GetUserByID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
+	ctx, cancel := afterCommit(ctx)
+	defer cancel()
 	ev := Event{UserID: userID, Email: u.Email, RequestedAt: now.UTC(), ScheduledFor: scheduledFor, Refs: scheduled.Refs}
 	s.runScheduleHooks(ctx, ev)
 	if err := s.sender.SendAccountDeletionScheduled(ctx, u.Email, email.AccountDeletionScheduledData{
@@ -286,6 +299,15 @@ func (s *Service) Confirm(ctx context.Context, userID uuid.UUID, code string) (*
 
 // Restore cancels a scheduled deletion and unlocks the account.
 func (s *Service) Restore(ctx context.Context, userID uuid.UUID) error {
+	// Read before the commit: the request row and its refs are gone after it, so the hooks get no
+	// second chance.
+	u, err := s.store.GetUserByID(ctx, userID)
+	if errors.Is(err, datastore.ErrUserNotFound) {
+		return ErrNothingToRestore
+	}
+	if err != nil {
+		return err
+	}
 	rec, err := s.store.RestoreAccountDeletion(ctx, userID, s.now())
 	switch {
 	case errors.Is(err, datastore.ErrAccountDeletionNotFound):
@@ -297,11 +319,8 @@ func (s *Service) Restore(ctx context.Context, userID uuid.UUID) error {
 	}
 	s.logger.Info("account deletion cancelled", zap.String("user_id", userID.String()))
 
-	u, err := s.store.GetUserByID(ctx, userID)
-	if err != nil {
-		s.logger.Warn("account deletion: restored account could not be read", zap.String("user_id", userID.String()), zap.Error(err))
-		return nil
-	}
+	ctx, cancel := afterCommit(ctx)
+	defer cancel()
 	ev := Event{UserID: userID, Email: u.Email, Refs: rec.Refs}
 	if rec.RequestedAt != nil {
 		ev.RequestedAt = *rec.RequestedAt
@@ -327,6 +346,12 @@ func (s *Service) Restore(ctx context.Context, userID uuid.UUID) error {
 		s.logger.Warn("account deletion: cancellation notice not sent", zap.String("user_id", userID.String()), zap.Error(err))
 	}
 	return nil
+}
+
+// afterCommit is the context for what follows a committed change. The change stands whether or not
+// the request that made it is still there, so its hooks must not be cancelled with the request.
+func afterCommit(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), afterCommitTimeout)
 }
 
 func (s *Service) runScheduleHooks(ctx context.Context, ev Event) {

@@ -229,20 +229,20 @@ func TestFixedArguments_EndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("the model sees no fixed key, and required is pruned", func(t *testing.T) {
-		out, err := c.DiscoverTools(ctx, uuid.New(), []*models.MCPServer{connector})
+		out, err := c.DiscoverTools(ctx, []*models.MCPServer{connector})
 		require.NoError(t, err)
 		require.Len(t, out.Tools, 1)
 		assert.NotContains(t, out.Tools[0].Properties, "meta")
 		assert.Contains(t, out.Tools[0].Properties, "catalog")
 		assert.Equal(t, []string{"catalog"}, out.Tools[0].Required)
 		// The second discovery comes from the cache and is stripped the same way.
-		out, err = c.DiscoverTools(ctx, uuid.New(), []*models.MCPServer{connector})
+		out, err = c.DiscoverTools(ctx, []*models.MCPServer{connector})
 		require.NoError(t, err)
 		assert.NotContains(t, out.Tools[0].Properties, "meta")
 	})
 
 	t.Run("a call carries the fixed arguments the model never sent", func(t *testing.T) {
-		out, err := c.DiscoverTools(ctx, uuid.New(), []*models.MCPServer{connector})
+		out, err := c.DiscoverTools(ctx, []*models.MCPServer{connector})
 		require.NoError(t, err)
 		_, err = c.CallToolByFullName(ctx, []*models.MCPServer{connector}, out.Tools[0].FullName, json.RawMessage(`{"catalog":{"query":"shoes"}}`))
 		require.NoError(t, err)
@@ -261,7 +261,7 @@ func TestFixedArguments_EndToEnd(t *testing.T) {
 	t.Run("editing the fixed arguments applies at once, through the discovery cache", func(t *testing.T) {
 		edited := *connector
 		edited.FixedArguments = nil
-		out, err := c.DiscoverTools(ctx, uuid.New(), []*models.MCPServer{&edited})
+		out, err := c.DiscoverTools(ctx, []*models.MCPServer{&edited})
 		require.NoError(t, err)
 		assert.Contains(t, out.Tools[0].Properties, "meta", "cleared: the schema is whole again")
 		assert.Equal(t, []string{"meta", "catalog"}, out.Tools[0].Required)
@@ -271,7 +271,7 @@ func TestFixedArguments_EndToEnd(t *testing.T) {
 	})
 
 	t.Run("arguments that are not an object are refused before the call", func(t *testing.T) {
-		out, err := c.DiscoverTools(ctx, uuid.New(), []*models.MCPServer{connector})
+		out, err := c.DiscoverTools(ctx, []*models.MCPServer{connector})
 		require.NoError(t, err)
 		before := mcp.callCount()
 		_, err = c.CallToolByFullName(ctx, []*models.MCPServer{connector}, out.Tools[0].FullName, json.RawMessage(`[1]`))

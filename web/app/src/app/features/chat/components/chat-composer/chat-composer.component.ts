@@ -29,6 +29,8 @@ import {
   isImageAttachment,
 } from '../../../../core/models/file-attachment.model';
 import { fileBadge } from '../../../gallery/helpers/file-preview.helpers';
+import { GalleryPickerMoreComponent } from '../../../gallery/components/gallery-picker-more.component';
+import { GalleryPickerStore } from '../../../gallery/gallery-picker.store';
 import { Chat } from '../../../../core/models/chat.model';
 import { Model } from '../../../../core/models/model.model';
 import { Personality } from '../../../../core/models/personality.model';
@@ -37,12 +39,13 @@ import { Ritual } from '../../../../core/models/ritual.model';
 import { RitualService } from '../../../../core/services/ritual.service';
 import { MoodService } from '../../../../core/services/mood.service';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
+import { apiErrorMessage } from '../../../../core/utils/api-error.helpers';
 import { Mood } from '../../../../core/models/mood.model';
 import { AgentLoop, InheritedTurnSettings, ReasoningEffort } from '../../../../core/models/turn-settings.model';
 import { ContextDepth } from '../../../../core/models/context-depth.model';
 import { MODE_PLURAL, MODE_SINGULAR } from '../../../mood/mode-ui.labels';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
-import { MAX_FILE_SIZE_BYTES, isMimeOrExtensionAllowedForChatUpload } from '../../chat.constants';
+import { chatUploadRejection } from '../../chat.constants';
 import { matchCommands, parseSlash, resolveSlashCommand, SlashCommand } from '../../helpers/slash-command.helpers';
 import {
   ActiveEmojiShortcode,
@@ -51,6 +54,7 @@ import {
   emojiCharFromData,
   searchEmojiShortcodes,
 } from '../../helpers/emoji-shortcode.helpers';
+import { isInputMethodKey } from '../../helpers/keyboard.helpers';
 import { AttachmentPreviewComponent } from './attachment-preview.component';
 import { ModelPickerComponent } from '../model-picker/model-picker.component';
 import { TurnSettingsPickerComponent } from '../turn-settings-picker/turn-settings-picker.component';
@@ -92,11 +96,19 @@ const SLASH_COMMANDS: readonly SlashCommand[] = [
 ];
 /** How long the "Thread already added." notice stays visible. */
 const THREAD_NOTICE_MS = 2000;
+/** Longer than the thread notice: a file that was not attached needs reading, and maybe acting on. */
+const FILE_NOTICE_MS = 8000;
 const COMPOSER_DESKTOP_MAX_ROWS = 10;
 const COMPOSER_MOBILE_MAX_ROWS = 8;
 const COMPOSER_MOBILE_BREAKPOINT = 767;
 const COMPOSER_EXPANDED_VIEWPORT_RATIO = 0.75;
 const CHAT_LENGTH_HINT_THRESHOLD = 10_000;
+
+/** A file picked from the gallery, and the thread that was open when it was picked. */
+export interface GalleryPick {
+  readonly chatId: string | null;
+  readonly attachment: FileAttachment;
+}
 
 let nextPreviewId = 0;
 
@@ -126,6 +138,7 @@ let nextPreviewId = 0;
     EyeOffIconComponent,
     PlusIconComponent,
     ModalComponent,
+    GalleryPickerMoreComponent,
     TooltipDirective,
   ],
   template: `
@@ -525,13 +538,13 @@ let nextPreviewId = 0;
               }
               @if (galleryOpen()) {
                 <div class="composer__gallery-popover" role="dialog" aria-label="Pick from gallery">
-                  @if (galleryLoading()) {
+                  @if (picker.loading()) {
                     <p class="composer__gallery-status">Loading gallery…</p>
-                  } @else if (galleryImages().length === 0) {
+                  } @else if (picker.images().length === 0 && !picker.failed()) {
                     <p class="composer__gallery-status">Nothing in your gallery yet.</p>
                   } @else {
                     <div class="composer__gallery-grid">
-                      @for (image of galleryImages(); track image.id) {
+                      @for (image of picker.images(); track image.id) {
                         @if (isImageAttachment(image)) {
                           <button
                             type="button"
@@ -560,6 +573,10 @@ let nextPreviewId = 0;
                         }
                       }
                     </div>
+                    <app-gallery-picker-more [picker]="picker" />
+                  }
+                  @if (galleryError(); as message) {
+                    <p class="composer__gallery-status composer__gallery-status--inline" role="alert">{{ message }}</p>
                   }
                   @if (galleryBusy()) {
                     <p class="composer__gallery-status composer__gallery-status--inline">Adding…</p>
@@ -1548,6 +1565,8 @@ export class ChatComposerComponent {
   readonly draft = input('');
   readonly attachments = input<readonly PendingFileAttachment[]>([]);
   readonly chatId = input<string | null>(null);
+  /** The thread in the address. {@link chatId} follows it once that thread has loaded. */
+  readonly routeChatId = input<string | null>(null);
   readonly pendingRituals = input<readonly Ritual[]>([]);
   /** Threads attached to the message being composed (chips above the input). */
   readonly threadReferences = input<readonly Chat[]>([]);
@@ -1606,7 +1625,7 @@ export class ChatComposerComponent {
   readonly personaButtonClicked = output<void>();
   readonly retryGeneration = output<void>();
   readonly stop = output<void>();
-  readonly galleryAttachment = output<FileAttachment>();
+  readonly galleryAttachment = output<GalleryPick>();
   /** The + menu's Sketch: the host opens a blank page to draw on (ADR 0x047 §7). */
   readonly sketchRequested = output<void>();
   readonly attachmentRemoved = output<string>();
@@ -1644,7 +1663,7 @@ export class ChatComposerComponent {
   private readonly emojiMenu = viewChild<EmojiAutocompleteMenuComponent>('emojiMenu');
   readonly isDragOver = signal(false);
   readonly isThreadDragOver = signal(false);
-  /** Transient message about a thread action (e.g. dropping a thread that is already attached). */
+  /** Transient message about an attempt to add something (a thread already attached, a file refused). */
   readonly threadNotice = signal<string | null>(null);
   private threadNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   readonly plusOpen = signal(false);
@@ -1655,9 +1674,10 @@ export class ChatComposerComponent {
   readonly skillOptions = signal<Ritual[]>([]);
   readonly skillFilter = signal('');
   readonly galleryOpen = signal(false);
-  readonly galleryLoading = signal(false);
+  readonly picker = new GalleryPickerStore(30);
   readonly galleryBusy = signal(false);
-  readonly galleryImages = signal<FileAttachment[]>([]);
+  /** Why the file picked could not be added. */
+  readonly galleryError = signal<string | null>(null);
   readonly modePickerOpen = signal(false);
   readonly modeLoading = signal(false);
   readonly modeLoadError = signal<string | null>(null);
@@ -1880,6 +1900,7 @@ export class ChatComposerComponent {
   }
 
   onKeydown(event: KeyboardEvent): void {
+    if (isInputMethodKey(event)) return;
     // The emoji autocomplete popup owns navigation/accept keys while open, ahead
     // of both the slash menu and Enter-to-send.
     if (this.emojiAutocompleteOpen()) {
@@ -2048,24 +2069,17 @@ export class ChatComposerComponent {
     this.threadPickerOpen.set(false);
     this.modePickerOpen.set(false);
     this.galleryOpen.set(true);
-    this.galleryLoading.set(true);
     this.galleryBusy.set(false);
-    this.galleryImages.set([]);
-    this.imageGallery
-      .listImages(1, 30, { kind: 'all' })
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        finalize(() => this.galleryLoading.set(false)),
-      )
-      .subscribe({
-        next: res => this.galleryImages.set(res.results ?? []),
-        error: () => this.galleryImages.set([]),
-      });
+    this.galleryError.set(null);
+    this.picker.reset({ kind: 'all' });
   }
 
   selectGalleryImage(image: FileAttachment): void {
     if (this.galleryBusy()) return;
     this.galleryBusy.set(true);
+    this.galleryError.set(null);
+    // Another thread may be open by the time the server answers.
+    const chatId = this.routeChatId();
     this.imageGallery
       .referenceImage(image.id)
       .pipe(
@@ -2075,9 +2089,9 @@ export class ChatComposerComponent {
       .subscribe({
         next: attachment => {
           this.galleryOpen.set(false);
-          this.galleryAttachment.emit(attachment);
+          this.galleryAttachment.emit({ chatId, attachment });
         },
-        error: () => {},
+        error: err => this.galleryError.set(apiErrorMessage(err, `Could not add ${image.name || 'this image'}.`)),
       });
   }
 
@@ -2295,9 +2309,9 @@ export class ChatComposerComponent {
 
   onFileInput(event: Event): void {
     const input = event.target as HTMLInputElement;
-    const files = Array.from(input.files ?? []).filter(isAllowedFile);
+    const files = Array.from(input.files ?? []);
     input.value = '';
-    this.filesSelected.emit(files);
+    this.attachFiles(files);
   }
 
   onDragOver(event: DragEvent): void {
@@ -2310,7 +2324,18 @@ export class ChatComposerComponent {
     this.isDragOver.set(true);
   }
 
-  private showThreadNotice(message: string): void {
+  /** Hands on the files that can be attached and says why any other was not. */
+  private attachFiles(files: File[]): void {
+    const rejections = files.map(chatUploadRejection).filter(rejection => rejection !== null);
+    if (rejections.length > 0) {
+      const more = rejections.length > 1 ? ` ${rejections.length - 1} more could not be attached either.` : '';
+      this.showThreadNotice(`${rejections[0]}${more}`, FILE_NOTICE_MS);
+    }
+    const allowed = files.filter(file => chatUploadRejection(file) === null);
+    if (allowed.length > 0) this.filesSelected.emit(allowed);
+  }
+
+  private showThreadNotice(message: string, durationMs = THREAD_NOTICE_MS): void {
     if (this.threadNoticeTimer) {
       clearTimeout(this.threadNoticeTimer);
     }
@@ -2318,7 +2343,7 @@ export class ChatComposerComponent {
     this.threadNoticeTimer = setTimeout(() => {
       this.threadNotice.set(null);
       this.threadNoticeTimer = null;
-    }, THREAD_NOTICE_MS);
+    }, durationMs);
   }
 
   onDragLeave(event: DragEvent): void {
@@ -2350,8 +2375,7 @@ export class ChatComposerComponent {
       }
       return;
     }
-    const files = Array.from(event.dataTransfer?.files ?? []).filter(isAllowedFile);
-    this.filesSelected.emit(files);
+    this.attachFiles(Array.from(event.dataTransfer?.files ?? []));
   }
 
   onPaste(event: ClipboardEvent): void {
@@ -2369,10 +2393,7 @@ export class ChatComposerComponent {
     }
     if (files.length > 0) {
       event.preventDefault();
-      const allowed = files.filter(isAllowedFile);
-      if (allowed.length > 0) {
-        this.filesSelected.emit(allowed);
-      }
+      this.attachFiles(files);
     }
   }
 
@@ -2543,6 +2564,11 @@ export class ChatComposerComponent {
     const text = this.draft().trim();
     const held = (this.busy() || this.isGenerating()) && !this.steering();
     if (!text || held || this.composerDisabled() || this.hasUploadingAttachments()) return;
+    const failed = this.attachments().find(attachment => attachment.uploadError);
+    if (failed) {
+      this.showThreadNotice(`"${failed.file?.name ?? 'A file'}" did not upload. Remove it or add it again, then send.`, FILE_NOTICE_MS);
+      return;
+    }
     // Slash commands need the composer's controls, which stay locked mid-turn: a follow-up is text.
     if (this.isGenerating() && text.startsWith('/')) return;
     if (this.isOverLimit()) {
@@ -2722,10 +2748,6 @@ export class ChatComposerComponent {
 
 function sortRitualOptions(rituals: Ritual[]): Ritual[] {
   return [...rituals].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function isAllowedFile(file: File): boolean {
-  return file.size <= MAX_FILE_SIZE_BYTES && isMimeOrExtensionAllowedForChatUpload(file);
 }
 
 function detectSoftKeyboard(): boolean {

@@ -35,7 +35,7 @@ type JobBacklogGroup struct {
 
 // JobBacklog groups unfinished jobs by type and status. One grouped count (filtered on the
 // indexed status column) plus one oldest-row lookup per group; there are only a handful of
-// groups, and orphaned jobs are failed at startup, so the scanned set stays small.
+// groups, and orphaned jobs are soon failed, so the scanned set stays small.
 func (d *Datastore) JobBacklog(ctx context.Context) ([]JobBacklogGroup, error) {
 	var rows []struct {
 		JobType string `json:"job_type"`

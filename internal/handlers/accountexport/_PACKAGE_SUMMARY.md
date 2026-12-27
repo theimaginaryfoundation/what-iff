@@ -5,11 +5,11 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 
 ## Responsibilities
 - Enqueue and track asynchronous, email-only account exports and staged account imports.
-- Build an id-stripped ZIP containing conversations, personalities, memories, and a file inventory.
+- Build an id-stripped ZIP containing conversations, personalities, memories, entity pages, skills, modes, jobs, and a file inventory.
 - Build the files export: the bytes of every stored file, streamed into one or more ZIP parts with a manifest per part, delivered like the account export.
 - Validate bounded account-import ZIPs and restore the supported sections.
 - Restore all of an export, or a caller-selected subset (an optional `selection` field on
-  `/account/import` lists which personalities/conversations to restore, plus a memories on/off toggle).
+  `/account/import` lists which personalities/conversations to restore, plus on/off toggles for memories with entity pages, and for skills, modes and jobs).
 
 ## Key types and entry points
 - `Handler` — registers `/api/account/export`, `/api/account/files-export`, `/api/account/import`, and `/api/account/activity`, and (public, `RegisterPublicRoutes`) `/api/export-download/{token}` and `/api/export-download/{token}/file`.
@@ -17,6 +17,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - `DownloadExport` (`download.go`) — the file behind that page (`…/file`): verifies the `exportlink` token, then redirects to a 15-minute presigned URL, or serves the ZIP from a local store.
 - `EnqueueExport`, `GetExport`, `EnqueueFilesExport`, `GetFilesExport`, `ImportAccount`, `GetImport`, `GetActivity` — HTTP entry points.
 - `filesArchiver` (`files_archive.go`) streams file rows' objects into ZIP parts; `runFilesExport` (`files_export.go`) runs the job around it.
+- `sections.go` — writes and restores `entities.json`, `skills.json`, `modes.json` and `jobs.json`, and turns the names of models into this deployment's ids.
 - `pipedUpload` (`upload.go`) is the pipe from an archive writer into `storage.UploadStream`, shared by both exports.
 - `GetActivity` returns the user's recent import/export audit rows (`ListAccountActivity`) for the
   screen's activity log — account exports (`account_export`), account restores (`account_import`),
@@ -48,6 +49,15 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   duplicates). Memories are all-or-nothing (an account can carry thousands).
 - Local development uses the filesystem store plus `email.NoopSender`, preserving the production flow without AWS.
 - The OpenAI client used to regenerate memory embeddings on import is built on the server's shared provider HTTP client (passed to `NewHandler`), without a key: the transport supplies one per request.
+- One API task builds two account exports at a time (`maxConcurrentAccountExports`); the rest wait in the `queued` phase, refreshing their job, and their timeout starts when they get a slot.
+  A user gets one at a time per task (409), because an export can outlast its cooldown and a second would take a slot from someone else.
+  That check is in process, like the slots, so a job left behind by a task that died never refuses the next export.
+- **Cooldowns** (10 minutes for account exports and imports, an hour for files exports) are held in process and checked against recent jobs, so they hold across API tasks.
+  A request that created no job gives its cooldown back, and so does a failed export.
+  A failed import does so only if it never began restoring (an unusable archive, or no slot in time), because a later failure may have spent most of an import's embeddings.
+- An account export runs under the server's lifetime too, so a shutdown stops it and marks its job failed.
+  `Server.Shutdown` calls `Handler.Wait`, which gives interrupted exports and imports a few seconds to write that; a job whose process died first is reconciled at a later startup.
+  An archive whose link could not be made or emailed is deleted, on a context of its own because the export's may have ended.
 - An import runs under the server's lifetime (`importContext`), not the request's, and as the importing account, so its embeddings use that account's provider key.
   That keeps import embeddings on the instrumented transport, and on the deny-network transport under a non-vendor `LLM_BACKEND`, like every other provider call.
 - Files are an inventory only in the account export; their bytes are in the separate files export (chats and files export separately).
@@ -60,9 +70,9 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   A new part starts before a file that would take the current part past 2 GiB (`filesExportPartMaxBytes`); a single larger file gets a part of its own.
   More than 25 parts (`filesExportMaxParts`, about 50 GiB) fails the job with a message rather than running for hours on a small task.
   One files export per user at a time (409, checked in-process and against non-terminal jobs), one per hour (429), and one build per API task (`maxConcurrentFilesExports`); the rest wait in the `queued` phase.
-  A run is bounded by `filesExportJobTimeout` (3 h, including the wait) and the server's lifecycle context.
+  A run is bounded by `filesExportJobTimeout` (3 h, including the wait) and the server's background context, which ends as soon as a shutdown begins.
   Any failure, panic, timeout or shutdown marks the job failed, audits `files_failed` and deletes the parts already uploaded.
-  The job refreshes its row at least every 5 minutes while waiting or building, so the startup reaper's one-hour staleness bound never fails a live export on another instance.
+  The job refreshes its row at least every 5 minutes while waiting or building, so the reaper's one-hour staleness bound never fails a live export on another instance.
 - **Files export coverage.**
   Every file row is exported once per stored object (reference copies and context-only rows share their original's object), categorised by `exporter.FileExportCategoryOf`; a row whose object is gone is listed as `missing`.
   The last part's summary compares the objects stored under each area of `users/{id}/` with those exported, and lists what is deliberately not included (`exporter.FilesNotIncluded`).
@@ -77,31 +87,50 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   A failed build or upload aborts the partial upload, and the failure is attributed to whichever side failed first.
 - `conversations.json` remains Anthropic-compatible but carries `whatiff_*` state for account round-trips.
   Personality IDs are source references only; import maps them to fresh destination IDs before restoring chats.
-- Import order is personalities → chats → memories.
+- **Every schema column has a decision (`inventory_test.go`).**
+  It says whether an export followed by an import gives a column back, or why not, and fails for a new column or table until someone decides.
+  A build that adds tables lists its own in `inventory_ext_test.go`.
+- **What an import never brings.**
+  Credentials, connectors, relays, share links, approvals and billing are not in the archive.
+  Jobs that could run come in paused and their schedules are checked like new ones; a sandboxed chat stays sandboxed, and a context scope this server doesn't know fails that conversation instead of becoming an ordinary one.
+- **References are resolved, not trusted.**
+  Every id in the archive is looked up in the maps built while importing, so a crafted file can only link rows the import made or matched.
+  A skill, entity page or job whose personality was not imported is skipped, never widened to the whole account.
+  A skill whose slug is taken links to the account's own skill only when that one is offered to the same personality, and a mode with the name and prompt of one the account has is that one only when it also has the links; otherwise it is created beside it.
+- **A personality is created whole.**
+  A retry matches personalities by name and leaves them alone, so one is written with all its settings in one transaction: an interrupted import leaves nothing half-made that a retry would skip.
+- **Additive format.**
+  New `whatiff_*` fields and section files are ignored by an older server, and a field missing from an older export leaves the default, so the manifest's schema version is unchanged.
+  Skills, modes and jobs need `include_setup` in a `selection`, so a client that doesn't know the field imports what it always did.
+- Import order is personalities → skills → modes → chats → entity pages → jobs → memories.
+  Memories are last because their embeddings can use up the import's time.
   The nested memory ZIP is rewritten to destination chat/personality IDs before the normal memory importer regenerates embeddings in bounded OpenAI batches.
 - **Round-trip is idempotent against native data.**
   Importing an export back into the account it came from does not duplicate threads or memories: each conversation carries its source chat id (`ImportConversation.SourceID`), and the chat dedup skips when a chat with that id already exists for the user even though the native chat has no `import_hash`.
   Memories the target user already owns keep their original id (via `MemoryIDsOwnedByUser`) so the importer's id-dedup skips them; memories owned elsewhere are still namespaced to `uuid.NewSHA1(targetUser, sourceID)` to keep cross-account restores free of primary-key collisions.
-- Duplicate names in the nested memory ZIP (including names that collide after personality-ID remapping) are rejected instead of being merged.
+- Duplicate names in the nested memory ZIP are rejected.
+  Entries of different personalities that were restored as one (personalities match by name, ignoring case) are joined, so an account with two same-named personalities keeps its memories.
 - Memory-import progress includes content-free invalid-record reasons; detailed logs identify ZIP entry, line, reason, and a parsed ID when available.
-- Exported checkpoint summaries make threads immediately resumable (`ready` and unarchived) and are best-effort indexed as internal Summary-scope memories for `find_context`; summary-less threads stay archived for lazy rehydration.
+- Exported checkpoint summaries make threads immediately resumable (`ready`, and unarchived unless the export says otherwise) and are best-effort indexed as internal Summary-scope memories for `find_context`; summary-less threads from an export without `whatiff_archived` stay archived for lazy rehydration.
   Summary embeddings are generated in **bounded batches** (not one OpenAI request per conversation) and **capped** at `maxSummariesIndexed`, and the pass stops cleanly on cancellation — so a large restore cannot spend the import window on summary indexing.
   `indexSummaryMemories` takes the embed/upsert as injected dependencies so this is unit-testable.
 - The optional `selection` is **size- and cardinality-bounded** (`maxSelectionBytes`, `maxSelectionIDs`) via `parseImportSelection` before the archive is even validated, so a caller can't force large allocations/UUID parsing up front.
-- Interrupted (server-restart-orphaned) import/export jobs are reconciled to `failed` at startup via `datastore.FailInterruptedJobs` (staleness-bounded so a live job on another instance is never clobbered) — they run in detached in-process workers and would otherwise stay `processing` forever.
+- Interrupted (server-restart-orphaned) import/export jobs are reconciled to `failed` by the server, at startup and every minute after, via `datastore.FailInterruptedJobs` (staleness-bounded so a live job on another instance is never clobbered) — they run in detached in-process workers and would otherwise stay `processing` forever.
 - **Metrics** (through `telemetry.Global()`): exports and imports are tracked as `account_export` / `account_import` jobs (`TrackJob`, with panic and timeout outcomes).
-  The wait for an import slot (`acquireImportSlot`, capacity `maxConcurrentAccountImports`) is recorded on `whatiff.job.queue.wait`; it is the only real queue in the API.
+  The wait for an import slot (`acquireImportSlot`, capacity `maxConcurrentAccountImports`) and for an export slot (`waitExportSlot`, for both kinds of export) is recorded on `whatiff.job.queue.wait`.
   The import timeout (`importJobTimeout`, 30 minutes) starts before that wait and covers it, so an import stuck ahead of a queued one can't hold it forever: a queued import that times out without a slot is failed with a retry message and tracked with a `timeout` outcome.
-  Imports run under the server's lifecycle context (passed to `NewHandler`), not the request that started them, so a shutdown interrupts a queued or running import: it is failed with a retry message and tracked with a `cancelled` outcome.
+  Imports run under the server's background context (passed to `NewHandler`), not the request that started them, so a shutdown interrupts a queued or running import: it is failed with a retry message and tracked with a `cancelled` outcome.
   Phases are timed on `whatiff.file.operation.duration` (export: `build_zip`, which includes the interleaved streaming upload, and `email`; import: `validate`, `personalities`, `conversations`, `summaries`, `memories`), and archive sizes and section counts go on `whatiff.file.size` and `whatiff.file.operation.items`.
   Memory counts are recorded by the datastore memory importer (operation `memory_import`), not repeated here.
 - Account-import uploads are staged to temporary files, restored by a bounded detached worker, and deleted regardless of terminal outcome; `AccountImportProgress` carries phases and the terminal result for polling.
 
 ## Testing
+- `roundtrip_test.go` exports an account in which every carried column has a value of its own, imports it on another server and compares column by column; it also covers a repeated import, a crafted archive naming another account's rows, older exports, and an archive scan for secrets.
 - `import_test.go` covers bounded ZIP reads, archive-entry limits, duplicate nested-memory entries, reference remapping, and best-effort Summary-scope indexing candidates.
 - `files_archive_test.go` covers the files export's bounded memory, every category and manifest field, part splitting, the part limit, read and upload failures (no parts left behind), and open retries.
 - `files_export_test.go` covers the files-export job: the email lists every part, one per user, the cooldown, the per-instance slot, shutdown, failures and panics.
 - `export_test.go` covers the streamed export against a store that only accepts readers: bytes reach the upload before the build finishes, the archive matches the buffered build entry for entry, and build failures, upload failures and build panics abort the upload without deadlocking.
+- `jobs_test.go` runs account export jobs through the handler over a real schema: the wait for a slot, one export per user, shutdown, undelivered archives, and the export and import cooldowns.
 - `metrics_test.go` covers the import-slot queue wait and the bounded item kinds recorded for imports and exports.
 
 ## Related

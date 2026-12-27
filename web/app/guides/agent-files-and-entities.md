@@ -193,6 +193,12 @@ There's no separate charge. Reading and writing files and entities is part of th
 | It doesn't use files or entities in a thread | Check the thread's **Tools** tab: the tools may be unticked there. If the thread is sandboxed, they can't be used at all. |
 | A personality can't find a page you know exists | It may belong to a different personality. In **Memories** > **Entities**, check its badge; a page only one personality sees won't show up for the others. |
 
+## Taking Entities to Another Account
+
+Your [account export](advanced-features.md#account-export) includes every entity page, archived ones too, with the personality each page belongs to. On import, a page is added unless that personality (or your account, for a page everyone sees) already has one with the same name; then yours is kept as it is. A page that belongs to a personality you left out of the import is skipped, so it's never shown to the others by accident.
+
+Agent files aren't in the account export. Get them with the separate files export.
+
 ## Coming Later
 
-A few things aren't here yet: creating entities yourself from the Entities tab, seeing which pages link to a page, matching close names ("Alex R" finding "Alex Rivera"), letting a personality suggest changes to your own files for you to approve, version history for agent files, and including entities in your account export. Today, your personality only writes files and entities when it decides to or when you ask; they aren't filled in automatically at checkpoints.
+A few things aren't here yet: creating entities yourself from the Entities tab, seeing which pages link to a page, matching close names ("Alex R" finding "Alex Rivera"), letting a personality suggest changes to your own files for you to approve, and version history for agent files. Today, your personality only writes files and entities when it decides to or when you ask; they aren't filled in automatically at checkpoints.

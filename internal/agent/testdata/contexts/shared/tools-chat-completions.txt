@@ -243,7 +243,7 @@ function:
     - Prompt an appropriate follow-up question or action.
     - 1–3 sentences, clear and direct.
 
-    skill_ids (optional) – Array of skill UUIDs to attach. When the job fires, each skill's content is prepended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
+    skill_ids (optional) – Array of skill UUIDs, or slugs from the skills index, to attach. When the job fires, each skill's content is prepended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
 
     model_override (optional) – UUID or name of the model to use when the job runs, overriding the chat default. Use list (kind="models") to discover options.
 
@@ -333,7 +333,7 @@ function:
         description: The schedule in natural language exactly as the user requested (e.g., 'in an hour', 'every weekday at 8 AM', 'every 30 minutes, 5 times'). For recurring and repeated schedules, do not provide patterns more frequent than every 5 minutes.
         type: string
       skill_ids:
-        description: Optional array of skill UUIDs to attach to the job. When the job fires, each skill's content is appended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
+        description: Optional array of skill UUIDs or slugs to attach to the job. When the job fires, each skill's content is appended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
         items:
           type: string
         type: array
@@ -847,14 +847,14 @@ function:
     - lifecycle_events (alias: merge_history): paginated audit list of memory lifecycle events (fold/link, archive_memory archives with their reason, and related merge-audit rows — not semantic search). Filter with query (content substring), target (a survivor memory ID), and time_scope. Responses include page, total_count, has_more, and next_page_token when more pages exist.
     - digest: what happened in the other conversations since you last talked here (or in time_scope) -> each active one, newest first, with its message count and the last message from each side, cut short. Read one in full with conversation.
 
-    Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B"), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, lifecycle_events, and digest), max_chunks (depth; origin defaults to 5 turns; digest defaults to 10 conversations; lifecycle_events defaults to 20 events per page).
+    Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B", B included), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, lifecycle_events, and digest), max_chunks (depth; origin defaults to 5 turns; digest defaults to 10 conversations; lifecycle_events defaults to 20 events per page).
 
     Don't use find_context for information already in your context window, or for general world knowledge.
   parameters:
     additionalProperties: false
     properties:
       current_conversation:
-        description: search/investigate only: if true, scope retrieval (memories, files, and the conversation keyword scan) to the current conversation. Ignored by conversation mode, which targets a conversation ID or defaults to the current conversation.
+        description: search/investigate only: if true, scope retrieval (memories, files, summaries, and the conversation keyword scan) to the current conversation. Ignored by conversation mode, which targets a conversation ID or defaults to the current conversation.
         type: boolean
       max_chunks:
         description: Max chunks/messages/events to return. search/fetch default 5; conversation default 20; origin default 5 turns ending at the memory timestamp; lifecycle_events default 20 events per page; digest default 10 conversations.
@@ -1163,7 +1163,7 @@ function:
     - message (required): The exact prompt for the subagent.
     - personality_id (optional): UUID of the personality to use; defaults to the current chat personality.
     - model (optional): UUID or name (case-insensitive) of the model to use; defaults to the current chat model. Use list (kind="models") to see available options.
-    - skill_ids (optional): Array of skill UUIDs whose content should be appended to the subagent message. Use list (kind="skills") to discover available skills.
+    - skill_ids (optional): Array of skill UUIDs, or slugs from the skills index, whose content should be appended to the subagent message. Use list (kind="skills") to discover available skills.
 
     Context rules:
     - The subagent receives only system prompt + scratchpad from the selected personality and the provided message.
@@ -1183,7 +1183,7 @@ function:
         description: Optional UUID of the personality to use for this subagent run.
         type: string
       skill_ids:
-        description: Optional array of skill UUIDs whose content will be appended to the subagent message. Use list (kind="skills") to discover available skills.
+        description: Optional array of skill UUIDs or slugs whose content will be appended to the subagent message. Use list (kind="skills") to discover available skills.
         items:
           type: string
         type: array
@@ -1229,6 +1229,7 @@ function:
 
     Behavior:
     - tool names + no mcp_server_id: unload those built-in or MCP tools wherever they are loaded.
+    - MCP tools can be named by their full or connector-local names, as in load_tools.
     - tools includes "all" or "*" + mcp_server_id set: unload all tools for that connector.
     - tools includes "all" or "*" + no mcp_server_id: unload every loaded tool in this chat, built-in and MCP.
   parameters:
@@ -1263,7 +1264,7 @@ function:
     - thread_id: "current" for this conversation, the id of another conversation (from list kind="conversations"; not a sandboxed one), or "new" for a dedicated thread made on the next run.
     - schedule_input is re-read in natural language, like when creating. A new schedule reactivates a finished one-off job.
     - model_override: a model name or id; "" goes back to the default model.
-    - skill_ids replaces the job's skills with exactly this list; [] removes them all.
+    - skill_ids replaces the job's skills with exactly this list of skill ids, or slugs from the skills index; [] removes them all.
     - status: "paused" stops the job from running until it is set back to "active".
     - follow_user_timezone: set only when the user asks for a job to follow them (or stop following them) when they travel.
     - parameters replaces the job's parameter definitions. parameter_values sets the named values and keeps the others; an empty value clears one.
@@ -1343,7 +1344,7 @@ function:
         description: New schedule in natural language (e.g. 'every weekday at 9 AM', 'tomorrow at noon', 'every hour, 4 times'). Not more often than every 5 minutes. A repeated job keeps the runs it has already made, so a new count must be higher than repeat_runs_done.
         type: string
       skill_ids:
-        description: The job's skills, replacing the current ones (from list kind="skills"); [] removes them all.
+        description: The job's skills, replacing the current ones: skill UUIDs, or slugs from the skills index (from list kind="skills"); [] removes them all.
         items:
           type: string
         type: array

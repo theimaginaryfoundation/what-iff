@@ -49,8 +49,11 @@ type Chat struct {
 	// PersonalityContextDepth is the personality's context depth, populated from the personality
 	// edge on GetChat (not stored on the chat row). See EffectiveContextDepth.
 	PersonalityContextDepth *ContextDepth `json:"-"`
-	SystemPrompt            string        `json:"-"`
-	Scratchpad              string        `json:"-"`
+	// PersonalityBackgroundModelID is the model the personality's background work runs on,
+	// populated like PersonalityContextDepth; nil follows the account's and deployment's choices.
+	PersonalityBackgroundModelID *uuid.UUID `json:"-"`
+	SystemPrompt                 string     `json:"-"`
+	Scratchpad                   string     `json:"-"`
 	// ActiveMoodID is the effective mood currently used for response generation.
 	ActiveMoodID *uuid.UUID `json:"active_mood_id,omitempty"`
 	// IsAutoMood controls mood selection policy (true = auto, false = manually pinned mood).
@@ -141,8 +144,13 @@ type ChatExport struct {
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
+// ChatContext is what the context panel shows for a chat. PersonalityID and ContextScope say which
+// scratchpad ActiveScratchpad is: that personality's own, or the one it keeps in a sandboxed chat.
+// A save sends them back, so text read from one scratchpad is never written over another.
 type ChatContext struct {
-	ChatID           uuid.UUID `json:"chat_id"`
-	ActiveScratchpad string    `json:"active_scratchpad"`
-	Summary          string    `json:"summary"`
+	ChatID           uuid.UUID    `json:"chat_id"`
+	PersonalityID    uuid.UUID    `json:"personality_id,omitzero"`
+	ContextScope     ContextScope `json:"context_scope"`
+	ActiveScratchpad string       `json:"active_scratchpad"`
+	Summary          string       `json:"summary"`
 }

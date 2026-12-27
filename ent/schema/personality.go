@@ -84,6 +84,12 @@ func (Personality) Fields() []ent.Field {
 		// chat can override it (ADR 0x052 §9).
 		field.Bool("voice_autoplay").
 			Default(false),
+		// The model this personality's background work runs on (ADR 0x027 section 6), over the
+		// account's and the deployment's choices. A plain id, like the voice's: a model that went
+		// away is passed over for the next choice.
+		field.UUID("background_model_id", uuid.UUID{}).
+			Optional().
+			Nillable(),
 		field.Enum("context_depth").
 			Values("standard", "extended").
 			Optional().

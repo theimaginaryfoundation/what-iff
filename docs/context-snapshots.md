@@ -50,6 +50,9 @@ A conversation with a good reason to start over says so with `w.startsOver[reque
 
 ## Adding a conversation
 
+Add one whenever you add something a model can be sent, or a situation that changes it: a new setting, a new source of context, or a change between turns (another model, effort or loop, as `model-changes` and `settings-change` do).
+If no conversation shows it, the diff can't either.
+
 Add a case to `contextCases` in `internal/agent/snapshot_cases_test.go` and run `make contexts`.
 Set `everyAPI` when the vendors' formats express it differently, such as images and tool calls.
 Store everything through the `snapWorld` helpers, which give it fixed ids and times.
@@ -59,7 +62,7 @@ Store everything through the `snapWorld` helpers, which give it fixed ids and ti
 `TestTurnSnapshots` keeps the other half: what a turn does.
 Each case in `turnCases` (`internal/agent/snapshot_turns_test.go`) scripts the model's answers, such as "call a tool ten times" or "refuse with a 400", and runs a whole turn.
 Its file in [`internal/agent/testdata/turns`](../internal/agent/testdata/turns) says what came of it: every call, what the job, the messages, the tool rows and the memories hold afterwards, and everything the usage meter was asked and told.
-The cases cover the round limit, Advanced runs, Stop, vendor errors, scheduled jobs, sub-agents, images and compaction.
+The cases cover the round limit, Advanced runs, Stop, follow-ups sent mid-turn, vendor errors, scheduled jobs, sub-agents, images and compaction.
 
 The `meter:` lines are what billing works from.
 A paid action with no `meter: record` line is not charged for.

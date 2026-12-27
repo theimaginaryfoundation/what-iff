@@ -19,7 +19,7 @@ HTTP API for **user roles** (authorization labels) at `/api/roles/...` — listi
 
 ## Testing
 
-- *(Add tests when role mutations gain validation.)*
+- `role_routes_test.go` — the routes over an in-memory database: create, read, list, update and delete, the refused requests with their statuses, and callers who are not staff.
 
 ## Related documentation
 

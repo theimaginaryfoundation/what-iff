@@ -67,7 +67,7 @@ func TestApps_DiscoveryHidesAppOnlyToolsAndCarriesTheView(t *testing.T) {
 	srv := appServer(t, &calls)
 	c := New(loopbackHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "charts", ServerURL: srv.URL}
-	res, err := c.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	res, err := c.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.NoError(t, err)
 
 	byName := map[string]ConnectorTool{}
@@ -358,7 +358,7 @@ func TestApps_UnattendedTurnKeepsAReadOnlyToolsView(t *testing.T) {
 	srv := widgetServer(t)
 	c := New(loopbackHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "weather", ServerURL: srv.URL}
-	disc, err := c.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	disc, err := c.DiscoverTools(context.Background(), []*models.MCPServer{server})
 	require.NoError(t, err)
 	require.Len(t, disc.Tools, 1)
 	full := disc.Tools[0].FullName

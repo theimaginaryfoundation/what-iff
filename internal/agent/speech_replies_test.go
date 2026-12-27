@@ -331,6 +331,9 @@ func TestPreviewVoice(t *testing.T) {
 
 	_, err = f.a.PreviewVoice(ctx, f.alice, pv, strings.Repeat("a", models.MaxPreviewChars+1))
 	require.ErrorIs(t, err, ErrPreviewTooLong)
+	_, err = f.a.PreviewVoice(ctx, f.alice, pv, "**  **")
+	require.ErrorIs(t, err, ErrPreviewEmpty)
+	require.NotContains(t, err.Error(), "at most", "text that is only markup is not too long")
 	meter.mu.Lock()
 	meter.allow = false
 	meter.mu.Unlock()
@@ -356,6 +359,26 @@ func TestSweepSpeech_DeletesUnplayedAndOrphanedTracks(t *testing.T) {
 	require.Zero(t, f.files.count(), "the message is gone, and its audio with it")
 	_, err = f.a.SpeechTrack(ctx, f.alice, track.ID)
 	require.Error(t, err)
+}
+
+// One sweep works through a backlog larger than a batch, rather than leaving the rest to the next
+// hour.
+func TestSweepSpeech_WorksThroughABacklog(t *testing.T) {
+	t.Parallel()
+	f := newSpeechFixture(t, "Hi.", 0)
+	ctx := context.Background()
+	const backlog = speechSweepBatch + 5
+	rows := make([]*ent.SpeechTrackCreate, backlog)
+	for i := range rows {
+		rows[i] = f.ent.SpeechTrack.Create().SetUserID(f.alice).SetChatID(f.chat).SetModelID(f.voiceModel.ID).
+			SetVoice("af_bella").SetVoiceKey("k").SetLastPlayedAt(time.Now().Add(-2 * speechRetention))
+	}
+	require.NoError(t, f.ent.SpeechTrack.CreateBulk(rows...).Exec(ctx))
+
+	f.a.sweepSpeechOnce(ctx)
+	left, err := f.ent.SpeechTrack.Query().Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, left)
 }
 
 func TestTrimWithOffset(t *testing.T) {

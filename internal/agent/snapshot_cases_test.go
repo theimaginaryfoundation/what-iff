@@ -15,6 +15,8 @@ import (
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
+	entmodel "github.com/theimaginaryfoundation/what-iff/ent/model"
+	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider/modeltest"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -22,7 +24,8 @@ import (
 )
 
 // The conversations. Each is one thing a context can hold, or two that meet. To add one, describe
-// it here and run `make contexts`; the new files show what the model gets.
+// it here and run `make contexts`; the new files show what the model gets. Add one with every new
+// thing a model can be sent, or situation that changes it (docs/context-snapshots.md).
 //
 // everyAPI is for what the vendors' formats express differently (images, tool calls, system text);
 // the rest is the same words in all four, so OpenAI's is enough.
@@ -345,6 +348,16 @@ var contextCases = []snapCase{
 		},
 	},
 	{
+		name: "tool-calls-together", everyAPI: true,
+		about: "Two calls in one answer, one of them refused.",
+		run: func(w *snapWorld) {
+			w.send(models.ChatMessage{Message: "What do I have?"},
+				modeltest.UsesEach(modeltest.NewCall("list", map[string]any{"kind": "files"}), modeltest.NewCall("list", map[string]any{"kind": "nests"})),
+				modeltest.Says("Nothing."))
+			w.says("Not even one?")
+		},
+	},
+	{
 		name:  "tool-calls-earlier",
 		about: "What earlier turns' calls leave behind: results still worth having, a note of every call, and nothing for a failed one but its error.",
 		run: func(w *snapWorld) {
@@ -604,20 +617,81 @@ var contextCases = []snapCase{
 			w.chatter()
 			w.startsOver[2] = "nobody is there to answer a job, so it is not offered the tools that ask"
 			w.turn("a job", []modeltest.Step{modeltest.Says("Dawn: a blackbird.")}, func(ctx context.Context) (*models.ChatMessageResponse, error) {
-				return w.agent.HandleAgentJobPromptAsync(ctx, w.chatID, "Say which bird sings first today.", nil, nil)
+				return w.agent.HandleAgentJobPromptAsync(ctx, w.chatID, "Say which bird sings first today.", nil, nil, nil)
 			})
 			w.says("Not a robin?")
 		},
 	},
 	{
 		name:  "other-model",
-		about: "One turn on a different model than the conversation's.",
+		about: "One turn on a different model than the conversation's, whose setup note names the model of the reply before.",
 		run: func(w *snapWorld) {
 			w.chatter()
-			mini := w.id("other model")
-			w.db.Model.Create().SetID(mini).SetName("gpt-5.1-mini").SetDisplayName("Mini").SetDescription("").
-				SetProvider("openai").SetToolSupport(true).SetVisionSupport(true).SaveX(w.ctx)
-			w.send(models.ChatMessage{Message: "Quickly.", TurnOptions: &models.TurnOptions{ModelID: &mini}})
+			w.send(models.ChatMessage{Message: "Hello."})
+			w.send(models.ChatMessage{Message: "Quickly.", TurnOptions: w.onOtherModel()})
+		},
+	},
+
+	// Settings that change during a conversation. Each turn's setup note shows that turn's settings;
+	// only a change of model is called out as one, because only the model is saved on each reply.
+	{
+		name:  "model-changes",
+		about: "The model changes, stays, then changes back. Only the turns that change it say so.",
+		run: func(w *snapWorld) {
+			w.says("Hello.")
+			w.send(models.ChatMessage{Message: "Quickly.", TurnOptions: w.onOtherModel()})
+			w.send(models.ChatMessage{Message: "Quickly again.", TurnOptions: w.onOtherModel()})
+			w.says("Take your time now.")
+		},
+	},
+	{
+		name:  "reasoning-changes",
+		about: "Reasoning effort is set high on the thread, then turned off, then unset again, a turn each.",
+		run: func(w *snapWorld) {
+			w.says("Hello.")
+			w.db.Chat.UpdateOneID(w.chatID).SetReasoningEffort(entchat.ReasoningEffortHigh).ExecX(w.ctx)
+			w.says("Think hard about this one.")
+			w.db.Chat.UpdateOneID(w.chatID).SetReasoningEffort(entchat.ReasoningEffortOff).ExecX(w.ctx)
+			w.says("Don't think about this one.")
+			w.db.Chat.UpdateOneID(w.chatID).ClearReasoningEffort().ExecX(w.ctx)
+			w.says("Back to normal.")
+		},
+	},
+	{
+		name:  "loop-changes",
+		about: "The thread goes from the default loop to Advanced, then is set to Standard.",
+		run: func(w *snapWorld) {
+			w.startsOver[2] = "Advanced adds update_plan to the tools, which come first"
+			w.startsOver[3] = "and Standard takes it away again"
+			w.says("Hello.")
+			w.advanced()
+			w.says("Dig into it.")
+			w.db.Chat.UpdateOneID(w.chatID).SetAgentLoop(entchat.AgentLoopStandard).ExecX(w.ctx)
+			w.says("Just answer.")
+		},
+	},
+	{
+		name: "settings-change", everyAPI: true,
+		about: "Model, reasoning effort and loop all change between two turns.",
+		run: func(w *snapWorld) {
+			w.startsOver[2] = "Advanced adds update_plan to the tools, which come first"
+			w.chatter()
+			w.says("Hello.")
+			w.db.Chat.UpdateOneID(w.chatID).SetReasoningEffort(entchat.ReasoningEffortHigh).SetAgentLoop(entchat.AgentLoopAdvanced).ExecX(w.ctx)
+			w.send(models.ChatMessage{Message: "Take your time.", TurnOptions: w.onOtherModel()})
+		},
+	},
+	{
+		name:  "mode-changes-settings",
+		about: "A mode with its own reasoning effort and loop is picked mid-conversation; the note says the mode set them.",
+		run: func(w *snapWorld) {
+			w.startsOver[2] = "the mode's prompt joins the system text, and its Advanced loop the tools"
+			w.says("Hello.")
+			mood := w.db.Mood.Create().SetID(w.id("mode")).SetOwnerID(w.userID).SetName("Survey").SetDescription("A careful count.").
+				SetPromptSnippet("Count slowly.").SetReasoningEffort(entmood.ReasoningEffortHigh).SetAgentLoop(entmood.AgentLoopAdvanced).
+				AddPersonalityIDs(w.personalityID).SaveX(w.ctx)
+			w.db.Chat.UpdateOneID(w.chatID).SetActiveMood(mood).SetIsAutoMood(false).ExecX(w.ctx)
+			w.says("Start the survey.")
 		},
 	},
 	{
@@ -644,6 +718,18 @@ var (
 	grey = color.RGBA{90, 110, 140, 255}
 	rust = color.RGBA{170, 90, 40, 255}
 )
+
+// onOtherModel is turn options that run the turn on another model from the conversation model's
+// vendor (gpt-5.1-mini for gpt-5.1), so the vendor's format and tools stay the same.
+func (w *snapWorld) onOtherModel() *models.TurnOptions {
+	mini := w.id("other model")
+	if !w.db.Model.Query().Where(entmodel.ID(mini)).ExistX(w.ctx) {
+		own := w.db.Model.GetX(w.ctx, w.modelID)
+		w.db.Model.Create().SetID(mini).SetName(own.Name + "-mini").SetDisplayName("Mini").SetDescription("").
+			SetProvider(own.Provider).SetToolSupport(true).SetVisionSupport(true).SaveX(w.ctx)
+	}
+	return &models.TurnOptions{ModelID: &mini}
+}
 
 // chatter is one ordinary turn.
 func (w *snapWorld) chatter() {

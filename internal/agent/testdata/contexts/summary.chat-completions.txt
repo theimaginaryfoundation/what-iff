@@ -44,6 +44,12 @@ messages:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: mistral-large-latest from Mistral
+      - Reasoning effort: this model has no reasoning setting.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:09:00 +00:00] Which way did it fly?
     role: user
@@ -66,6 +72,12 @@ messages: the first 8 the same as request 1, then
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: mistral-large-latest from Mistral
+      - Reasoning effort: this model has no reasoning setting.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:11:00 +00:00] Are you certain?
     role: user

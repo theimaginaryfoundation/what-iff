@@ -1,0 +1,12 @@
+The person stops the turn while the model is on its second call.
+
+======== turn 1: What files do I have? ========
+call 1
+  called list {"kind":"files"}
+call 2
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  said "Too late."
+job: cancelled
+user message: "What files do I have?"
+meter: check chat_message
+meter: record chat_message on the model: 2 calls (5 in, 7 out; 5 in, 0 out), not tied to a reply

@@ -28,7 +28,7 @@ type QwenAdapter struct {
 }
 
 func NewQwenProvider(apiKey, baseURL string, tel *telemetry.Telemetry, httpClient *http.Client) *QwenProvider {
-	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2)}
+	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2), option.WithMiddleware(StopFutileRetries)}
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultQwenBaseURL
 	}

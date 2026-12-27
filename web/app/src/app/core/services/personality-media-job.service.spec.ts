@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { of, throwError } from 'rxjs';
 
 import { PersonalityMediaJobService } from './personality-media-job.service';
 import { JobService } from './job.service';
@@ -108,5 +109,36 @@ describe('PersonalityMediaJobService.startExpressionCandidates', () => {
       .flush({ message: 'reference not found' }, { status: 404, statusText: 'Not Found' });
     expect(status).toBe(404);
     expect(latestActive()).toBeNull();
+  });
+});
+
+describe('PersonalityMediaJobService.pollUntilTerminal', () => {
+  it('outlives a failed check, and refreshes the active job when the run ends', () => {
+    vi.useFakeTimers();
+    try {
+      const getJob = vi
+        .fn()
+        .mockReturnValueOnce(throwError(() => new Error('offline')))
+        .mockReturnValueOnce(of({ id: 'job-1', status: 'processing' }))
+        .mockReturnValue(of({ id: 'job-1', status: 'cancelled' }));
+      TestBed.configureTestingModule({
+        providers: [
+          provideZonelessChangeDetection(),
+          provideHttpClient(withXhr()),
+          provideHttpClientTesting(),
+          { provide: JobService, useValue: { getJob } },
+        ],
+      });
+      const seen: string[] = [];
+      TestBed.inject(PersonalityMediaJobService)
+        .pollUntilTerminal('job-1', 100)
+        .subscribe({ next: job => seen.push(job.status), error: () => seen.push('error'), complete: () => seen.push('done') });
+
+      vi.advanceTimersByTime(1000);
+      TestBed.inject(HttpTestingController).expectOne(`${API}/active-media-job`).flush(null, { status: 204, statusText: 'No Content' });
+      expect(seen).toEqual(['processing', 'cancelled', 'done']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

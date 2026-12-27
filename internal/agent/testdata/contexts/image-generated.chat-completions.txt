@@ -26,6 +26,13 @@ messages:
     role: user
   - content: There you go.
     role: assistant
+  - content:
+      - text: Images from the assistant message above:
+        type: text
+      - image_url:
+          url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<wren.png>.jpg}}
+        type: image_url
+    role: user
   - content: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): generate_image → ok "wren.png" (d12b8908)
     role: user
   - content: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
@@ -40,6 +47,12 @@ messages:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: mistral-large-latest from Mistral
+      - Reasoning effort: this model has no reasoning setting.
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: user
   - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Smaller, please.
     role: user

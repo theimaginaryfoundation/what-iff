@@ -13,6 +13,7 @@ import { StarIconComponent, TrashIconComponent } from '../../../../shared/ui/ico
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { ContextPanelService } from '../../services/context-panel.service';
 import { RouterLink } from '@angular/router';
+import { isInputMethodKey } from '../../helpers/keyboard.helpers';
 import { ThreadJobSummary, jobDisplayName } from '../../helpers/thread-jobs.helpers';
 import { ThreadAutomation } from '../../../../core/services/thread-automation-source';
 import {
@@ -89,7 +90,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
               class="thread-row__name-input"
               [value]="thread().name"
               (blur)="commitRename($any($event.target).value)"
-              (keydown.enter)="commitRename($any($event.target).value)"
+              (keydown.enter)="commitRenameOnEnter($any($event))"
               (keydown.escape)="editing.set(false)"
               aria-label="Rename thread"
             />
@@ -659,6 +660,10 @@ export class ThreadRowComponent {
   toggleContext(event: Event): void {
     event.stopPropagation();
     this.contextPanel.toggleComposerThreadReference(this.thread());
+  }
+
+  commitRenameOnEnter(event: KeyboardEvent): void {
+    if (!isInputMethodKey(event)) this.commitRename((event.target as HTMLInputElement).value);
   }
 
   commitRename(nextName: string): void {

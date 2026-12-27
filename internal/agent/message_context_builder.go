@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -105,6 +106,9 @@ type messageContextBuildRequest struct {
 	ExpressionsEnabled         bool
 	IncludeAttachmentContext   bool
 	AdditionalDeveloperContext string
+	// SetupNote, when set, builds the turn's setup note (turnSetupNote) from the model of the
+	// thread's last reply; it goes after AdditionalDeveloperContext, the last per-turn note.
+	SetupNote func(previousModel string) string
 	// LoadHistoryImageBytes controls whether prior-turn image attachments are inlined for
 	// vision (set for every vision-capable model): the thumbnails of the most recent
 	// maxHistoryImages of them.
@@ -136,7 +140,12 @@ type builtTurn struct {
 	// replaysExcludedTurn: the replayed conversation (carry-over and history) includes a message
 	// flagged ExcludeFromMemory (turn_memory.go).
 	replaysExcludedTurn bool
+	// historyUnread: reading the carry-over or the history failed, so the context is missing messages.
+	historyUnread bool
 }
+
+// errHistoryUnread is a failed read of the chat's messages. The turn goes on without them.
+var errHistoryUnread = errors.New("could not read the chat's messages")
 
 func (b *messageContextBuilder) build(ctx context.Context, req messageContextBuildRequest) (*provider.ModelContext, error) {
 	modelCtx, _, err := b.buildTurn(ctx, req)
@@ -153,11 +162,11 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	if req.Budget != nil {
 		budget = *req.Budget
 	}
-	modelCtx, carryOver, history, err := b.buildHistoryContext(ctx, req.UserID, req.Chat, budget, excludeID, req.LoadHistoryImageBytes, !req.WithoutElapsedNotes, req.BaseSystemPrompt, req.PreContext)
+	modelCtx, carryOver, history, historyUnread, err := b.buildHistoryContext(ctx, req.UserID, req.Chat, budget, excludeID, req.LoadHistoryImageBytes, !req.WithoutElapsedNotes, req.BaseSystemPrompt, req.PreContext)
 	if err != nil {
 		return nil, builtTurn{}, err
 	}
-	built := builtTurn{replaysExcludedTurn: replaysExcludedTurn(carryOver, history)}
+	built := builtTurn{replaysExcludedTurn: replaysExcludedTurn(carryOver, history), historyUnread: historyUnread}
 	// How long after the conversation's last message this one came, rendered as the history will
 	// render it on the next turn (withElapsedNote).
 	if req.CurrentMessage != nil && !req.WithoutElapsedNotes {
@@ -182,7 +191,13 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	if req.ExpressionsEnabled {
 		b.appendPriorTurnExpressionContinuity(ctx, req.UserID, modelCtx, carryOver, history)
 	}
-	if extra := strings.TrimSpace(req.AdditionalDeveloperContext); extra != "" {
+	extra := strings.TrimSpace(req.AdditionalDeveloperContext)
+	if req.SetupNote != nil {
+		if note := req.SetupNote(priorGenerationModel(history, carryOver)); note != "" {
+			extra = strings.TrimSpace(extra + "\n\n" + note)
+		}
+	}
+	if extra != "" {
 		modelCtx.Append(provider.SegmentKindDeveloperContext, provider.RoleDeveloper, extra, false)
 	}
 	if strings.TrimSpace(req.PostContext) != "" {
@@ -277,50 +292,44 @@ func buildAttachmentContextHint(attachments []*models.FileAttachment) string {
 // loadHistoryMessages returns messages in chronological (oldest-first) order for use
 // as inline conversation history. It scopes the fetch to messages on or after minDate
 // (pass nil to load all messages). The current message (excludeMessageID) is excluded
-// since it is appended separately as the final turn.
-func (b *messageContextBuilder) loadHistoryMessages(ctx context.Context, userID, chatID uuid.UUID, excludeMessageID *uuid.UUID, pageSize int, minDate *time.Time, logContext string) []*models.ChatMessage {
+// since it is appended separately as the final turn. A failed read is errHistoryUnread, with no
+// messages.
+func (b *messageContextBuilder) loadHistoryMessages(ctx context.Context, userID, chatID uuid.UUID, excludeMessageID *uuid.UUID, pageSize int, minDate *time.Time, logContext string) ([]*models.ChatMessage, error) {
 	if b.loadHistoryOverride != nil {
 		id := uuid.Nil
 		if excludeMessageID != nil {
 			id = *excludeMessageID
 		}
-		return b.loadHistoryOverride(ctx, userID, chatID, id, pageSize, minDate, logContext)
+		return b.loadHistoryOverride(ctx, userID, chatID, id, pageSize, minDate, logContext), nil
 	}
-	msgs := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, pageSize, models.ChatMessageFilters{MinDate: minDate}, logContext)
+	msgs, err := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, pageSize, models.ChatMessageFilters{MinDate: minDate}, logContext)
 
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
-	return msgs
+	return msgs, err
 }
 
 // fetchRecentMessages fetches up to pageSize messages from the DB (newest-first),
 // filtering out the rows a replay can't use (dropUnusableMessages).
 // filters is applied directly to the DB query (e.g. MinDate, MaxDate). The page's total is never
 // read here, so the count is skipped.
-// logContext is included in the debug log on error.
-func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID, chatID uuid.UUID, excludeMessageID *uuid.UUID, pageSize int, filters models.ChatMessageFilters, logContext string) []*models.ChatMessage {
+// logContext is included in the log on error. A failed read is errHistoryUnread with an empty slice:
+// the caller can go on composing context without it, but must not take the chat for an empty one.
+func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID, chatID uuid.UUID, excludeMessageID *uuid.UUID, pageSize int, filters models.ChatMessageFilters, logContext string) ([]*models.ChatMessage, error) {
 	filters.SkipTotal = true
 	if b.recentMessagesOverride != nil {
-		return dropUnusableMessages(b.recentMessagesOverride(ctx, userID, chatID, pageSize, filters), excludeMessageID)
+		return dropUnusableMessages(b.recentMessagesOverride(ctx, userID, chatID, pageSize, filters), excludeMessageID), nil
 	}
 	resp, err := b.ds.ListChatMessages(ctx, userID, chatID, 1, pageSize, filters)
 	if err != nil {
-		b.telemetry.Logger.Info(logContext+": failed to fetch messages", zap.Error(err),
+		b.telemetry.Logger.Error(logContext+": failed to fetch messages", zap.Error(err),
 			zap.String("user_id", userID.String()),
 			zap.String("chat_id", chatID.String()),
 		)
-		// Best-effort semantics: surface an empty slice to callers so they can
-		// continue composing context without hard-failing the turn.
-		return []*models.ChatMessage{}
+		return []*models.ChatMessage{}, fmt.Errorf("%w: %w", errHistoryUnread, err)
 	}
-	msgs := make([]*models.ChatMessage, 0, len(resp.Results))
-	for _, item := range resp.Results {
-		if msg, ok := item.(*models.ChatMessage); ok {
-			msgs = append(msgs, msg)
-		}
-	}
-	return dropUnusableMessages(msgs, excludeMessageID)
+	return dropUnusableMessages(resp.ChatMessages(), excludeMessageID), nil
 }
 
 // dropUnusableMessages keeps the messages a replay can use: not nil, not the excluded (current)
@@ -359,19 +368,20 @@ func (b *messageContextBuilder) selectCarryOverTurns(
 	if maxTurns <= 0 || maxTokens <= 0 {
 		return nil, fmt.Errorf("max turns or max tokens is less than 0")
 	}
-	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, carryOverFetchLimit(maxTurns), models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
+	recent, err := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, carryOverFetchLimit(maxTurns), models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
 
-	return b.tokenCounter.SelectCarryOverTurnsCapped(recent, maxTurns, maxTokens, maxTurnTokens), nil
+	return b.tokenCounter.SelectCarryOverTurnsCapped(recent, maxTurns, maxTokens, maxTurnTokens), err
 }
 
 // buildHistoryContext starts the turn's context: the system material (base and personality
 // prompt, checkpoint summary, scratchpad, then the turn's preContext, all cacheable) and the
 // history after it. basePrompt "" is What Iff's own base prompt; preContext is "" on every
-// ordinary turn.
+// ordinary turn. historyUnread reports that some of the messages could not be read and are missing.
 func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID uuid.UUID, chat *models.Chat, budget contextBudget, excludeMessageID *uuid.UUID, loadHistoryImageBytes, elapsedNotes bool, basePrompt, preContext string) (
 	modelCtx *provider.ModelContext,
 	carryOver [][2]*models.ChatMessage,
 	history []*models.ChatMessage,
+	historyUnread bool,
 	err error,
 ) {
 	modelCtx = &provider.ModelContext{}
@@ -394,11 +404,13 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 
 	if chat.LastCheckpointAt != nil {
 		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, budget.CarryOverMaxTurnTokens, chat.LastCheckpointAt, "checkpoint carry-over")
-		if err != nil {
-			return nil, nil, nil, err
+		historyUnread = errors.Is(err, errHistoryUnread)
+		if err != nil && !historyUnread {
+			return nil, nil, nil, false, err
 		}
 	}
-	history = b.loadHistoryMessages(ctx, userID, chat.ID, excludeMessageID, budget.HistoryPageSize, chat.LastCheckpointAt, "history")
+	history, err = b.loadHistoryMessages(ctx, userID, chat.ID, excludeMessageID, budget.HistoryPageSize, chat.LastCheckpointAt, "history")
+	historyUnread = historyUnread || err != nil
 
 	tz, _ := middleware.GetClientTimezoneFromContext(ctx)
 	normalizedTZ := normalizeTimezoneName(tz)
@@ -441,7 +453,7 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	// compaction log (#623); not rendered.
 	modelCtx.LoadedContext = append(modelCtx.LoadedContext, toolLoadedContext(toolCallsOf(history))...)
 
-	return modelCtx, carryOver, history, nil
+	return modelCtx, carryOver, history, historyUnread, nil
 }
 
 func (b *messageContextBuilder) appendHistoryMessage(
@@ -552,6 +564,31 @@ func (b *messageContextBuilder) appendPriorTurnExpressionContinuity(ctx context.
 		return
 	}
 	modelCtx.Append(provider.SegmentKindDeveloperContext, provider.RoleDeveloper, text, false)
+}
+
+// priorGenerationModel is the model that wrote the latest reply in the replayed conversation, or ""
+// when no model wrote one (a scheduler's own messages record "none").
+func priorGenerationModel(history []*models.ChatMessage, carryOver [][2]*models.ChatMessage) string {
+	generated := func(m *models.ChatMessage) string {
+		if m == nil || m.Origin != models.MessageOriginAssistant {
+			return ""
+		}
+		if name := strings.TrimSpace(m.GenerationModel); name != "none" {
+			return name
+		}
+		return ""
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if name := generated(history[i]); name != "" {
+			return name
+		}
+	}
+	for i := len(carryOver) - 1; i >= 0; i-- {
+		if name := generated(carryOver[i][1]); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 func priorAssistantMessageWithExpression(history []*models.ChatMessage, carryOver [][2]*models.ChatMessage) *models.ChatMessage {

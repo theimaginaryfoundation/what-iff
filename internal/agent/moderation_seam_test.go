@@ -22,6 +22,8 @@ import (
 type fakeModeration struct {
 	userID uuid.UUID
 	err    error
+	// suspended holds the account back: every turn is blocked, whatever its text.
+	suspended bool
 
 	mu     sync.Mutex
 	checks []ModerationCheck
@@ -36,6 +38,9 @@ func (f *fakeModeration) check(_ context.Context, _ *Agent, c ModerationCheck) (
 	f.mu.Unlock()
 	if f.err != nil {
 		return ModerationVerdict{}, f.err
+	}
+	if f.suspended {
+		return ModerationVerdict{Blocked: true, Suspended: true}, nil
 	}
 	if strings.Contains(c.Text, "bad") {
 		return ModerationVerdict{Blocked: true, Categories: []string{"sexual/minors"}, Strikes: 2, StrikeLimit: 3}, nil
