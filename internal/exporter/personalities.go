@@ -37,6 +37,8 @@ type PersonalityInput struct {
 	// ContextDepth is the personality's context depth (ADR 0x056); empty is not set.
 	ContextDepth string
 	Voice        *PersonalityVoice
+	// BackgroundModel names the model its background work runs on; empty follows the account.
+	BackgroundModel string
 }
 
 // PersonalityVoice is how a personality sounds. The speech model travels by name, since its id means
@@ -75,6 +77,7 @@ type PersonalityFile struct {
 	ImageStyle         string            `json:"image_style,omitempty"`
 	ContextDepth       string            `json:"context_depth,omitempty"`
 	Voice              *PersonalityVoice `json:"voice,omitempty"`
+	BackgroundModel    string            `json:"background_model,omitempty"`
 }
 
 // PersonalityDir returns the archive directory for a personality; exported so the importer can find
@@ -113,6 +116,7 @@ func WritePersonalities(tree Tree, ps []PersonalityInput) error {
 			ImageStyle:             p.ImageStyle,
 			ContextDepth:           p.ContextDepth,
 			Voice:                  p.Voice,
+			BackgroundModel:        p.BackgroundModel,
 		})
 		if err != nil {
 			return err

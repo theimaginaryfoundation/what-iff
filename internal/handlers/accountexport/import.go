@@ -718,7 +718,7 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 			continue
 		}
 
-		created, err := h.ds.CreateImportedPersonality(ctx, userID, restoredPersonality(name, pf), pf.Voice)
+		created, err := h.ds.CreateImportedPersonality(ctx, userID, restoredPersonality(name, pf), pf.Voice, pf.BackgroundModel)
 		if err != nil {
 			h.logger.Warn("account import: create personality failed", zap.String("name", name), zap.Error(err))
 			counts.Skipped++

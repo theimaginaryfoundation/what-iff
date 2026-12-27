@@ -170,7 +170,7 @@ export class MemoryService {
   listCompactionEvents(
     page: number = 1,
     limit: number = 20,
-    filters?: { chat_id?: string; personality_id?: string },
+    filters?: { chat_id?: string; personality_id?: string; assistant_message_id?: string },
   ): Observable<PaginatedCompactionEventResponse> {
     let params = new HttpParams().set('page', page.toString()).set('limit', limit.toString());
     if (filters?.chat_id) {
@@ -178,6 +178,9 @@ export class MemoryService {
     }
     if (filters?.personality_id) {
       params = params.set('personality_id', filters.personality_id);
+    }
+    if (filters?.assistant_message_id) {
+      params = params.set('assistant_message_id', filters.assistant_message_id);
     }
     return this.http
       .get<PaginatedCompactionEventResponse>(`${this.apiUrl}/compaction-events`, { params })

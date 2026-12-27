@@ -98,6 +98,15 @@ type CompactionEvent struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// CompactionEventFilters narrows ListCompactionEvents. All fields are optional and combine (AND); a
+// nil field applies no filtering beyond the caller's userID.
+type CompactionEventFilters struct {
+	ChatID        *uuid.UUID
+	PersonalityID *uuid.UUID
+	// AssistantMessageID keeps the checkpoint that ran after one reply, for the chat's own marker.
+	AssistantMessageID *uuid.UUID
+}
+
 // CompactionEventInput carries everything known when a compaction begins (before the new summary is
 // produced). NewSummary is filled in via SetCompactionEventNewSummary once summarization completes.
 type CompactionEventInput struct {
