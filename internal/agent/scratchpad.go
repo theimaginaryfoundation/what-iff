@@ -23,11 +23,13 @@ var (
 const scratchpadMaxTokens = provider.ScratchpadMaxContentLength * 3 / 2
 
 type ScratchpadUpdate struct {
-	// Content is the scratchpad as saved: the rewrite, plus any notes update_scratchpad appended
-	// while it was being generated.
+	// Content is the scratchpad as it is stored now: the rewrite, plus any notes update_scratchpad
+	// appended while it was being generated. In a shared sandbox it is another chat's version when
+	// that one was saved meanwhile, and this rewrite was dropped (Datastore.RewriteChatScratchpad).
 	Content string
-	// Previous is the stored scratchpad the rewrite started from (read fresh, so it includes
-	// notes appended this turn); the compaction event snapshots it as the old scratchpad.
+	// Previous is what undoing the checkpoint goes back to; the compaction event snapshots it as the
+	// old scratchpad. It is read fresh, so it includes notes appended this turn, and it equals
+	// Content when the rewrite was dropped.
 	Previous   string
 	ResponseID *string
 }

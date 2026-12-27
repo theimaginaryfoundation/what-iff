@@ -72,7 +72,7 @@ export class ThreadFolderDialogsComponent {
       if (!this.service.moving()) return;
       untracked(() => {
         // Starts on where they all are; for threads from several places nothing is chosen yet.
-        const current = new Set(this.movable().map(thread => this.groups.groupOf(thread)?.id ?? null));
+        const current = new Set(this.movable().map(thread => thread.group_id ?? null));
         this.choice.set(current.size === 1 ? [...current][0] : undefined);
         this.newFolder.set('');
         void this.groups.load();

@@ -159,6 +159,12 @@ describe('Thread folder dialogs', () => {
   });
 
   it('starts on nothing for threads from several places, so none leaves its folder by accident', async () => {
+    // Nor for one in a folder that is not on the list yet.
+    folders.openMove([chat('a', 'elsewhere'), chat('b')]);
+    await fixture.whenStable();
+    expect(root().querySelectorAll('input[type="radio"]:checked').length).toBe(0);
+    folders.close();
+
     folders.openMove([chat('a', 'garden'), chat('b')]);
     await fixture.whenStable();
     expect(root().querySelectorAll('input[type="radio"]:checked').length).toBe(0);

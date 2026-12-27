@@ -285,7 +285,11 @@ export class ContextPanelComponent {
   readonly context = inject(ContextPanelService);
   readonly isSandboxed = isSandboxed;
   private readonly groups = inject(ChatGroupService);
-  readonly sharedSandbox = computed(() => this.groups.sharedSandboxOf(this.context.activeChat()));
+  /** Undefined while the group of a sandboxed thread is not known; a thread that is not sandboxed is never in one. */
+  readonly sharedSandbox = computed(() => {
+    const chat = this.context.activeChat();
+    return isSandboxed(chat) ? this.groups.sharedSandboxOf(chat) : null;
+  });
 
   /** True for a sandboxed thread: the Memories tab, where its sandbox is set, carries a shield. */
   sandboxed(): boolean {

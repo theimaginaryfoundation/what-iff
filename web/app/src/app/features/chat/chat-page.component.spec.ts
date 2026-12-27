@@ -361,6 +361,14 @@ describe('ChatPageComponent', () => {
       expect(fixture.nativeElement.querySelector('app-thread-sandboxed-chip button')?.getAttribute('aria-label')).toContain('“Garden”');
     });
 
+    it('leaves the folders to the load that is under way', async () => {
+      chatService.getChat.mockReturnValue(of({ ...chat, group_id: 'g1' }));
+      void TestBed.inject(ChatGroupService).load();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(TestBed.inject(HttpTestingController).match(request => request.url.endsWith('/chat-groups')).length).toBe(1);
+    });
+
     it('asks for confirmation to remove the thread from the sandbox when the chip is clicked', async () => {
       chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox' }));
       const leave = vi.spyOn(TestBed.inject(ThreadSandboxService), 'leave').mockResolvedValue({ status: 'cancelled' });

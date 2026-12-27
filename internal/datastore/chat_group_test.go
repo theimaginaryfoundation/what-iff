@@ -266,9 +266,24 @@ func TestSharedSandbox_CheckpointKeepsAnotherThreadsRewrite(t *testing.T) {
 
 	// A note added meanwhile is kept, as anywhere.
 	w.note(first, "late note")
-	saved, _, err = w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(second.ID), "first's version", "third version")
+	saved, replaced, err = w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(second.ID), "first's version", "third version")
 	require.NoError(t, err)
 	require.Equal(t, "third version\n\nlate note", saved)
+	require.Equal(t, "first's version\n\nlate note", replaced, "undoing this checkpoint keeps the late note")
+}
+
+// Two threads write the first notes of a new shared sandbox at once: both stay, and undoing the later
+// checkpoint takes away only its own.
+func TestSharedSandbox_FirstCheckpointsAtOnce(t *testing.T) {
+	w := newGroupWorld(t)
+	first, second := w.mustChat(w.ada, w.sandbox, ""), w.mustChat(w.ada, w.sandbox, "")
+	_, replaced, err := w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(first.ID), "", "first's notes")
+	require.NoError(t, err)
+	require.Empty(t, replaced)
+	saved, replaced, err := w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(second.ID), "", "second's notes")
+	require.NoError(t, err)
+	require.Equal(t, "second's notes\n\nfirst's notes", saved)
+	require.Equal(t, "first's notes", replaced)
 }
 
 // Tying a channel to a shared sandbox's notes is not agreeing to hand it the account: once its chat

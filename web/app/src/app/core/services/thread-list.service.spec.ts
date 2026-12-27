@@ -200,6 +200,27 @@ describe('ThreadListService', () => {
       expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, undefined);
     });
 
+    it('asks for the threads of a folder that was chosen while a cut-off list was on its way', async () => {
+      const list = new Subject<{ chats: Chat[]; truncated: boolean }>();
+      chatService.listAllChats.mockReturnValueOnce(list);
+      const refreshing = service.refresh();
+      service.setGroupFilter('garden');
+      chatService.listAllChats.mockReturnValue(of({ chats: [makeChat({ id: 'old', group_id: 'garden' })], truncated: false }));
+      list.next({ chats: [makeChat({ id: 'a' })], truncated: true });
+      list.complete();
+      await refreshing;
+      expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, { group_id: 'garden' });
+      expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'old']);
+
+      // The threads with jobs are all there, so choosing among them asks for nothing.
+      service.setScope('jobs');
+      await vi.waitFor(() => expect(service.loading()).toBe(false));
+      chatService.listAllChats.mockClear();
+      service.setGroupFilter(null);
+      expect(chatService.listAllChats).not.toHaveBeenCalled();
+      expect(service.loading()).toBe(false);
+    });
+
     it('loads the folders again for one made on another device', async () => {
       chatService.listAllChats.mockReturnValue(of({ chats: [makeChat({ id: 'a', group_id: 'elsewhere' })], truncated: false }));
       await service.refresh();

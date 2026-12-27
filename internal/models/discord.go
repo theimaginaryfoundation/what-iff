@@ -156,7 +156,7 @@ type DiscordBindingCreate struct {
 	Listen         bool
 	// ListenDailyChecks of zero takes the default (DefaultDiscordListenDailyChecks).
 	ListenDailyChecks int
-	// AllowUnrestricted records the acknowledgement for a thread that is not sandboxed.
+	// AllowUnrestricted records the acknowledgement for a thread that needs one.
 	AllowUnrestricted bool
 	PostWithoutAsking bool
 }

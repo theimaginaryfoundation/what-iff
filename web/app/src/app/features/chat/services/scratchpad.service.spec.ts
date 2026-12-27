@@ -384,7 +384,9 @@ describe('ScratchpadService', () => {
       it.each([
         ['was stored', 'one', 'one'],
         ['was not stored', 'facts', 'facts'],
+        ['was stored, and notes were added', 'one\n\nadded elsewhere', 'one'],
         ['was not stored, and notes were added', 'facts\n\nadded elsewhere', 'facts'],
+        ['was not stored, and the notes were changed', 'one more fact', 'facts'],
       ])('says what the next one was edited from when it %s', async (_, stored, from) => {
         chatService.getChatContext.mockReturnValue(of(context(stored)));
         await service.saveNow();
@@ -396,6 +398,35 @@ describe('ScratchpadService', () => {
         await service.saveNow();
         expect(chatService.getChatContext).not.toHaveBeenCalled();
         expect(lastSave().from).toBe('one two');
+      });
+
+      it.each([
+        ['typed at the end', 'facts\nmore', 'facts\nmore\n\nadded elsewhere', 'facts\nmore'],
+        ['typed at the end, not stored', 'facts\nmore', 'facts\n\nadded elsewhere', 'facts'],
+        ['deleted at the end', 'fa', 'fa\n\nadded elsewhere', 'fa'],
+      ])('does not take text for a note that someone else added: %s', async (_, sent, stored, from) => {
+        await service.load(null, true);
+        chatService.getChatContext.mockReturnValue(of(context('facts')));
+        await service.load(SHARED, true);
+        chatService.patchChatContext.mockReturnValueOnce(throwError(() => new Error('timed out')));
+        service.updateDraft(sent);
+        await service.saveNow();
+        chatService.getChatContext.mockReturnValue(of(context(stored)));
+        service.updateDraft('rewritten');
+        await service.saveNow();
+        expect(lastSave()).toEqual({ text: 'rewritten', from });
+      });
+
+      it('keeps a deletion that did not arrive from coming back as an added note', async () => {
+        await service.load(null, true);
+        chatService.getChatContext.mockReturnValue(of(context('facts\n\nold note')));
+        await service.load(SHARED, true);
+        chatService.patchChatContext.mockReturnValueOnce(throwError(() => new Error('timed out')));
+        service.updateDraft('facts');
+        await service.saveNow();
+        service.updateDraft('facts!');
+        await service.saveNow();
+        expect(lastSave()).toEqual({ text: 'facts!', from: 'facts\n\nold note' });
       });
 
       it('sends nothing while that can not be read, and finds out again on the next try', async () => {

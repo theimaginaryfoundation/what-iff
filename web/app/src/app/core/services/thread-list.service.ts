@@ -324,9 +324,7 @@ export class ThreadListService implements OnDestroy {
       if (this.selectedTag()) filters.tag = this.selectedTag()!;
       if (this.selectedPersonalityId()) filters.personality_id = this.selectedPersonalityId()!;
       if (this.pinnedOnly()) filters.is_favorite = true;
-      const groupId = this.selectedGroupId();
       if (this.scope() === 'jobs') {
-        if (groupId && this.listIsPartial) filters.group_id = groupId;
         const result = await loadThreadsWithJobs(
           {
             listAgentJobs: (page, limit) => this.agentJobService.listAgentJobs(page, limit),
@@ -340,6 +338,8 @@ export class ThreadListService implements OnDestroy {
         this.automationsByChatId.set(result.automationsByChatId);
         this.allThreads.set(result.chats);
         this.listTruncated.set(result.truncated);
+        // These are asked for by id, so none of a folder's is missing.
+        this.listIsPartial = false;
         return;
       }
       if (this.showArchivedOnly()) filters.archived = true;
@@ -349,6 +349,8 @@ export class ThreadListService implements OnDestroy {
       if (generation !== this.refreshGeneration) return;
       let { chats, truncated } = response;
       this.listIsPartial = truncated;
+      // Read only now: a folder chosen while the list was on its way did not ask for its own.
+      const groupId = this.selectedGroupId();
       if (truncated && groupId) {
         // The folder on screen may have threads beyond what the list holds, so its own are added. The rest
         // stays, because the sidebar's folders read the same list.

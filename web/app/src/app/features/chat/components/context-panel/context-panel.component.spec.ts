@@ -113,6 +113,22 @@ describe('ContextPanelComponent', () => {
     expect(fixture.nativeElement.querySelector('#scratchpad-help')?.textContent).toContain('Shared by the threads in “Garden”');
   });
 
+  it('loads the notes of an ordinary thread in a folder once, before and after the folders are there', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const loading = TestBed.inject(ChatGroupService).load();
+    context.setActiveChat({ ...chat, group_id: 'g1', personality_id: 'p1' });
+    context.setActiveTab('scratchpad');
+    fixture.detectChanges();
+    http.expectOne(request => request.url.endsWith('/chat/chat-1/context')).flush({ chat_id: 'chat-1', active_scratchpad: 'facts' });
+    http
+      .expectOne(request => request.url.endsWith('/chat-groups'))
+      .flush({ results: [{ id: 'g1', name: 'Work', context_scope: 'account' }] });
+    await loading;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    http.expectNone(request => request.url.endsWith('/chat/chat-1/context'));
+  });
+
   it('shows no Sandbox box for a thread that is not sandboxed (it cannot be re-sandboxed)', () => {
     context.setActiveTab('memories');
     fixture.detectChanges();

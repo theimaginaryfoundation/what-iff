@@ -252,15 +252,18 @@ func (d *Datastore) AppendSandboxScratchpad(ctx context.Context, userID, chatID,
 }
 
 // RewriteChatScratchpad saves a checkpoint rewrite of the scratchpad chat reads, generated from
-// base (that scratchpad as read before the rewrite began), and returns what is stored now and the
-// text that replaced. Notes
-// appended while the rewrite was being generated are kept, as RewritePersonalityScratchpad keeps
-// them: for a sandboxed chat in its sandbox's scratchpad, otherwise in the personality's.
+// base (that scratchpad as read before the rewrite began), and returns what is stored now and what
+// undoing the checkpoint goes back to. Notes appended while the rewrite was being generated are kept,
+// as RewritePersonalityScratchpad keeps them: for a sandboxed chat in its sandbox's scratchpad,
+// otherwise in the personality's.
+//
+// For a sandboxed chat replaced is the text this write found, so an undo keeps what other chats of a
+// shared sandbox wrote since base was read. For a personality's own scratchpad it is base.
 //
 // Another chat of a shared sandbox may have rewritten the scratchpad meanwhile. That rewrite then
 // stays and this one is dropped: what this chat would have added is also in the summary and memories
 // its checkpoint goes on to write, while this chat can't read the other's to put back what it wrote.
-// replaced then equals saved, so the checkpoint is not logged as (and can't undo) the other's change.
+// replaced then equals saved: this checkpoint changed nothing, so it has nothing to undo.
 func (d *Datastore) RewriteChatScratchpad(ctx context.Context, userID uuid.UUID, chat *models.Chat, base, rewritten string) (saved, replaced string, err error) {
 	if chat.PersonalityID == uuid.Nil {
 		return "", "", ErrPersonalityNotFound
@@ -272,10 +275,9 @@ func (d *Datastore) RewriteChatScratchpad(ctx context.Context, userID uuid.UUID,
 		}
 		return p.Scratchpad, base, nil
 	}
-	replaced = base
 	saved, err = d.inSandboxScratchpadTx(ctx, userID, chat.ID, chat.PersonalityID, func(pad sandboxPad, stored string) (string, error) {
+		replaced = stored
 		if _, ok := notesAddedSince(stored, base); !ok && pad.sharedID != uuid.Nil {
-			replaced = stored
 			return stored, nil
 		}
 		return rewrittenKeepingLateNotes(stored, base, rewritten), nil

@@ -881,7 +881,8 @@ type createBindingRequest struct {
 	AllowPubKeys   []string   `json:"allow_pubkeys"`
 	DenyPubKeys    []string   `json:"deny_pubkeys"`
 	AnswerAgents   bool       `json:"answer_agents"`
-	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
+	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed, or that is in
+	// a shared sandbox.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking.
 	PostWithoutAsking bool `json:"post_without_asking"`

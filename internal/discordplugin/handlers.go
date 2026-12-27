@@ -496,8 +496,8 @@ type createBindingRequest struct {
 	// ListenDailyChecks caps its decisions a day (the default when absent).
 	Listen            bool `json:"listen"`
 	ListenDailyChecks *int `json:"listen_daily_checks"`
-	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
-	// Without it such a thread is refused with a 400.
+	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed, or
+	// that is in a shared sandbox. Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking.
 	PostWithoutAsking bool `json:"post_without_asking"`
@@ -622,7 +622,7 @@ type updateBindingRequest struct {
 	Listen            *bool      `json:"listen"`
 	ListenDailyChecks *int       `json:"listen_daily_checks"`
 	// AllowUnrestricted acknowledges (true) or withdraws (false) the owner's
-	// acknowledgement that the thread is not sandboxed. Repointing to
+	// acknowledgement that the thread is not sandboxed, or in a shared sandbox. Repointing to
 	// such a thread requires it; sending it alone acknowledges the current thread.
 	AllowUnrestricted *bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking. It is
@@ -696,7 +696,7 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 		}
 		record := false
 		if *req.AllowUnrestricted {
-			// Only recorded while the thread really is not sandboxed.
+			// Only recorded while the thread really needs it.
 			chat, err := h.Store.GetChat(r.Context(), userID, current.ChatID)
 			if err != nil {
 				h.fail(w, err, "Failed to load the thread")

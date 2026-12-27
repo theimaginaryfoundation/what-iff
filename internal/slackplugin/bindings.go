@@ -96,8 +96,8 @@ type createBindingRequest struct {
 	DenyUserIDs    []string   `json:"deny_user_ids"`
 	// AnswerAgents lets other apps' bots start turns (within the relay's loop guard).
 	AnswerAgents bool `json:"answer_agents"`
-	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed. Without
-	// it such a thread is refused with a 400.
+	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed, or that is
+	// in a shared sandbox. Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking.
 	PostWithoutAsking bool `json:"post_without_asking"`
@@ -191,8 +191,8 @@ type updateBindingRequest struct {
 	ChannelName    *string    `json:"channel_name"`
 	AnswerAgents   *bool      `json:"answer_agents"`
 	// AllowUnrestricted acknowledges (true) or withdraws (false) the owner's acknowledgement
-	// that the thread is not sandboxed. Repointing to such a thread requires it; sending it
-	// alone acknowledges the current thread.
+	// that the thread is not sandboxed, or in a shared sandbox. Repointing to such a thread
+	// requires it; sending it alone acknowledges the current thread.
 	AllowUnrestricted *bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking. It is
 	// about the channel, so a move to another thread keeps it.

@@ -234,13 +234,17 @@ export class ScratchpadService {
   }
 
   /**
-   * In a sandbox the server refuses an edit of anything but the notes it has. After a save without an
-   * answer those may be the text it sent, so they are read before the next one says what it was made from.
+   * In a sandbox the server refuses an edit of anything but the notes it has, give or take what was added
+   * to them. After a save without an answer they may be the text it sent, so they are read before the next
+   * one says what it was made from. When they could come from either text it is the longer one: the other
+   * is only its beginning, and the rest would count as added by someone else.
    */
   private async sendToSandbox(source: ChatContext, text: string): Promise<ChatContext> {
     if (this.unansweredText !== null) {
       const { active_scratchpad: stored } = await firstValueFrom(this.chatService.getChatContext(source.chat_id));
-      if ((stored ?? '') === this.unansweredText) this.storedText = this.unansweredText;
+      const sent = this.unansweredText;
+      const wasStored = isSameOrAddedTo(stored ?? '', sent);
+      if (wasStored && (sent.length > this.storedText.length || !isSameOrAddedTo(stored ?? '', this.storedText))) this.storedText = sent;
     }
     this.unansweredText = text;
     try {
@@ -283,6 +287,16 @@ function isSameTarget(a: ScratchpadTarget | null, b: ScratchpadTarget | null): b
 
 function isSandboxScratchpad(context: ChatContext): boolean {
   return context.context_scope === 'sandbox';
+}
+
+/**
+ * Whether `stored` is `text`, or `text` with notes added after it: the server's own rule for keeping them
+ * (`notesAddedSince` in internal/datastore/personality_scratchpad.go).
+ */
+function isSameOrAddedTo(stored: string, text: string): boolean {
+  const start = text.trimEnd();
+  const added = stored.slice(start.length);
+  return stored.startsWith(start) && (start === '' || added === '' || /^\r?\n/.test(added));
 }
 
 /** The HTTP status of a failed request, 0 when no answer came. ChatService keeps the response as the cause. */
