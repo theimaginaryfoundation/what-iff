@@ -211,6 +211,7 @@ describe('ThreadListService', () => {
       await refreshing;
       expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, { group_id: 'garden' });
       expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'old']);
+      expect(service.holdsAllActive()).toBe(false);
 
       // The threads with jobs are all there, so choosing among them asks for nothing.
       service.setScope('jobs');

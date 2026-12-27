@@ -138,14 +138,19 @@ func rewrittenKeepingLateNotes(stored, base, rewritten string) string {
 // An append stores base without its trailing whitespace (JoinScratchpadNote), so base is compared
 // trimmed: a note appended to "facts" followed by blank lines, spaces or CRLF is stored as
 // "facts", a blank line, then the note. What follows the trimmed base must start a new line or be
-// nothing: "facts" edited to "factsheet" is a replacement, not a note.
+// blank: "facts" edited to "factsheet" is a replacement, not a note, and "facts " is still "facts".
+// isSameOrAddedTo in web/app's scratchpad.service.ts is the same rule.
 func notesAddedSince(stored, base string) (string, bool) {
 	base = strings.TrimRight(base, " \t\r\n")
 	rest, ok := strings.CutPrefix(stored, base)
-	if !ok || base != "" && rest != "" && !strings.HasPrefix(rest, "\n") && !strings.HasPrefix(rest, "\r\n") {
+	if !ok {
 		return "", false
 	}
-	return strings.TrimSpace(rest), true
+	late := strings.TrimSpace(rest)
+	if base != "" && late != "" && !strings.HasPrefix(rest, "\n") && !strings.HasPrefix(rest, "\r\n") {
+		return "", false
+	}
+	return late, true
 }
 
 // lockOwnedPersonalityTx loads userID's personality inside tx, locking the row on dialects that

@@ -202,8 +202,8 @@ export class ContextScratchpadTabComponent {
 
   /**
    * Its own signal, so that counting a sandbox's threads again or renaming it doesn't load the notes
-   * again. Until the folders are loaded it is the thread's `groupId`: right for a shared sandbox, and
-   * a thread that turns out to be in a folder loads once more.
+   * again. Until the folders are loaded it is a sandboxed thread's `groupId`: right for a shared sandbox,
+   * and one that turns out to be in a folder loads once more.
    */
   private readonly sharedId = computed(() => {
     const shared = this.sharedSandbox();

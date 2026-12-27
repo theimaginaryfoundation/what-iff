@@ -472,11 +472,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly openGroupId = computed(() => this.session.thread()?.group_id);
   private readonly loadUnknownGroup = effect(() => {
     const group_id = this.openGroupId();
-    const loaded = this.chatGroups.loaded();
-    untracked(() => {
-      // The first load is still under way: this runs again once it is there.
-      if (loaded || this.chatGroups.error()) void this.sandboxLookup.loadGroupsOf([{ group_id }]);
-    });
+    // While the first load is under way there is nothing to add to it. One that failed is tried again.
+    if (this.chatGroups.settled()) untracked(() => void this.sandboxLookup.loadGroupsOf([{ group_id }]));
   });
 
   // A change saved from the context panel (sandbox) is the newest copy of the chat; fold it

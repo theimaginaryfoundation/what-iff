@@ -286,6 +286,24 @@ func TestSharedSandbox_FirstCheckpointsAtOnce(t *testing.T) {
 	require.Equal(t, "first's notes", replaced)
 }
 
+// Saving while someone pauses after a space leaves the space at the end of the notes. That is no
+// change by anyone else, for the next save or for a checkpoint.
+func TestSharedSandbox_NotesEndingInASpace(t *testing.T) {
+	w := newGroupWorld(t)
+	chat := w.mustChat(w.ada, w.sandbox, "")
+	for _, end := range []string{" ", "  \n", "\t"} {
+		base := "The captain is" + end
+		require.NoError(t, w.ds.UpdateSandboxScratchpad(w.ctx, w.user, chat.ID, w.ada, base))
+		require.NoError(t, w.ds.EditSandboxScratchpad(w.ctx, w.user, chat.ID, w.ada, base, "The captain is a cat"+end))
+		require.Equal(t, "The captain is a cat"+end, w.read(chat.ID).Scratchpad)
+
+		saved, replaced, err := w.ds.RewriteChatScratchpad(w.ctx, w.user, w.read(chat.ID), "The captain is a cat"+end, "Captain: cat")
+		require.NoError(t, err)
+		require.Equal(t, "Captain: cat", saved)
+		require.Equal(t, "The captain is a cat"+end, replaced)
+	}
+}
+
 // Tying a channel to a shared sandbox's notes is not agreeing to hand it the account: once its chat
 // has left the sandbox, the owner is asked again.
 func TestLeavingASandboxWithdrawsChannelAcknowledgements(t *testing.T) {

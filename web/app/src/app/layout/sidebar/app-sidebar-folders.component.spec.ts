@@ -18,6 +18,7 @@ import { OPEN_FOLDERS_KEY } from './sidebar-folders.helpers';
     <app-sidebar-folders
       [threads]="threads()"
       [filtered]="filtered()"
+      [complete]="complete()"
       [loading]="loading()"
       [selecting]="selecting()"
       [threadRow]="row"
@@ -28,6 +29,7 @@ import { OPEN_FOLDERS_KEY } from './sidebar-folders.helpers';
 class HostComponent {
   readonly threads = signal<Chat[]>([]);
   readonly filtered = signal(false);
+  readonly complete = signal(true);
   readonly loading = signal(false);
   readonly selecting = signal(false);
   shown: ChatGroup | null = null;
@@ -173,6 +175,16 @@ describe('AppSidebarFoldersComponent', () => {
       click(toggle());
       expect(text()).toEqual(['No threads here match the filter.']);
       expect(byId('sidebar-folder-show-all')).toBeNull();
+    });
+
+    it('does not say so while older threads may match, and leads to them', () => {
+      render({ groups: [group({ thread_count: 4 })] });
+      fixture.componentInstance.filtered.set(true);
+      fixture.componentInstance.complete.set(false);
+      click(toggle());
+      expect(text()).toEqual(['None of the latest threads match the filter.']);
+      expect(byId('sidebar-folder-show-all')!.textContent?.trim()).toBe('Show all');
+      expect(byId('sidebar-folder-show-all')!.getAttribute('aria-label')).toBe('Show all threads in Garden');
     });
 
     it('waits for the threads while they load, then leads to those the list does not hold', () => {

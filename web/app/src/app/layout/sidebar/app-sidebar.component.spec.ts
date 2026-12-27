@@ -127,6 +127,7 @@ describe('AppSidebarComponent', () => {
       get: vi.fn().mockName('ChatGroupService.get').mockReturnValue(null),
     };
     threadsStub = {
+      holdsAllActive: signal(true),
       refresh: vi.fn().mockName('refresh').mockResolvedValue(undefined),
       unpinAll: vi.fn().mockName('unpinAll').mockResolvedValue(undefined),
       setSidebarPersonalityFilter: vi.fn().mockName('setSidebarPersonalityFilter'),

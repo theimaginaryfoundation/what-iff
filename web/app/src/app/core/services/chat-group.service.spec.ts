@@ -87,6 +87,22 @@ describe('ChatGroupService', () => {
     expect(service.groups()).toEqual([]);
   });
 
+  it('loads the other folders when one is made while the first load is under way', async () => {
+    const first = service.load();
+    const dropped = list();
+    const creating = service.create('Allotment', 'account');
+    http.expectOne(req => req.method === 'POST').flush(makeGroup({ id: 'g3', name: 'Allotment' }));
+    await creating;
+    expect(service.groups().map(g => g.id)).toEqual(['g3']);
+    dropped.flush({ results: [makeGroup()] });
+    await first;
+    expect(service.settled()).toBe(false);
+
+    list().flush({ results: [makeGroup(), makeGroup({ id: 'g3', name: 'Allotment' })] });
+    await vi.waitFor(() => expect(service.settled()).toBe(true));
+    expect(service.groups().map(g => g.id)).toEqual(['g3', 'g1']);
+  });
+
   it('keeps the last list when a reload fails, and forgets it on logout', async () => {
     await loadWith(makeGroup());
     vi.spyOn(console, 'error').mockReturnValue(undefined);

@@ -94,7 +94,9 @@ export class ThreadListService implements OnDestroy {
   /** Monotonically increases so a slow prior list request cannot overwrite a newer filter result. */
   private refreshGeneration = 0;
   /** The account has more threads than the list holds, so a folder's may be missing from it. */
-  private listIsPartial = false;
+  private readonly listIsPartial = signal(false);
+  /** Whether the list holds every active thread the filters let through, so that one it lacks doesn't match them. */
+  readonly holdsAllActive = computed(() => this.scope() === 'active' && !this.listIsPartial());
   /** A bulk change is running: its threads' folders are counted once, at its end. */
   private countsHeld = false;
 
@@ -277,7 +279,7 @@ export class ThreadListService implements OnDestroy {
     if (this.selectedGroupId() === groupId) return;
     this.clearSelection();
     this.selectedGroupId.set(groupId);
-    if (this.listIsPartial) void this.refresh();
+    if (this.listIsPartial()) void this.refresh();
   }
 
   clearFilters(): void {
@@ -339,7 +341,7 @@ export class ThreadListService implements OnDestroy {
         this.allThreads.set(result.chats);
         this.listTruncated.set(result.truncated);
         // These are asked for by id, so none of a folder's is missing.
-        this.listIsPartial = false;
+        this.listIsPartial.set(false);
         return;
       }
       if (this.showArchivedOnly()) filters.archived = true;
@@ -348,7 +350,7 @@ export class ThreadListService implements OnDestroy {
       );
       if (generation !== this.refreshGeneration) return;
       let { chats, truncated } = response;
-      this.listIsPartial = truncated;
+      this.listIsPartial.set(truncated);
       // Read only now: a folder chosen while the list was on its way did not ask for its own.
       const groupId = this.selectedGroupId();
       if (truncated && groupId) {

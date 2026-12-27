@@ -26,6 +26,8 @@ export class ChatGroupService {
   readonly loaded = signal(false);
   /** Why the last load failed. A list loaded earlier stays. */
   readonly error = signal<string | null>(null);
+  /** Whether the first load is over, however it went. */
+  readonly settled = computed(() => this.loaded() || this.error() !== null);
   private readonly byId = computed(() => new Map(this.list().map(group => [group.id, group] as const)));
 
   /** Only the newest load's answer counts, so a slow older one cannot bring back a deleted folder. */
@@ -68,19 +70,19 @@ export class ChatGroupService {
 
   async create(name: string, scope: ContextScope): Promise<ChatGroup> {
     const created = await firstValueFrom(this.http.post<ChatGroup>(this.apiUrl, { name: name.trim(), context_scope: scope }));
-    this.show([...this.list(), created]);
+    this.change([...this.list(), created]);
     return created;
   }
 
   async rename(id: string, name: string): Promise<ChatGroup> {
     const renamed = await firstValueFrom(this.http.patch<ChatGroup>(`${this.apiUrl}/${id}`, { name: name.trim() }));
-    this.show(this.list().map(group => (group.id === id ? renamed : group)));
+    this.change(this.list().map(group => (group.id === id ? renamed : group)));
     return renamed;
   }
 
   async delete(id: string): Promise<void> {
     await firstValueFrom(this.http.delete<void>(`${this.apiUrl}/${id}`));
-    this.show(this.list().filter(group => group.id !== id));
+    this.change(this.list().filter(group => group.id !== id));
   }
 
   /** On logout, so the next account never sees these. */
@@ -91,9 +93,15 @@ export class ChatGroupService {
     this.error.set(null);
   }
 
-  private show(groups: readonly ChatGroup[]): void {
-    // A change made here is newer than any load still under way.
+  /** Shows a change made here, which is newer than any load still under way: that one's answer is dropped. */
+  private change(groups: readonly ChatGroup[]): void {
     this.loadToken++;
+    this.show(groups);
+    // The dropped one was the first, so all the other folders are still missing.
+    if (!this.loaded()) void this.load();
+  }
+
+  private show(groups: readonly ChatGroup[]): void {
     this.list.set([...groups].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })));
   }
 }

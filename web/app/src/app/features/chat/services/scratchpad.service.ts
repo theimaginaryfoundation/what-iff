@@ -242,9 +242,9 @@ export class ScratchpadService {
   private async sendToSandbox(source: ChatContext, text: string): Promise<ChatContext> {
     if (this.unansweredText !== null) {
       const { active_scratchpad: stored } = await firstValueFrom(this.chatService.getChatContext(source.chat_id));
-      const sent = this.unansweredText;
-      const wasStored = isSameOrAddedTo(stored ?? '', sent);
-      if (wasStored && (sent.length > this.storedText.length || !isSameOrAddedTo(stored ?? '', this.storedText))) this.storedText = sent;
+      const candidates = [this.storedText, this.unansweredText].filter(made => isSameOrAddedTo(stored ?? '', made));
+      candidates.sort((a, b) => withoutBlankEnd(b).length - withoutBlankEnd(a).length);
+      if (candidates.length > 0) this.storedText = candidates[0];
     }
     this.unansweredText = text;
     try {
@@ -290,13 +290,17 @@ function isSandboxScratchpad(context: ChatContext): boolean {
 }
 
 /**
- * Whether `stored` is `text`, or `text` with notes added after it: the server's own rule for keeping them
- * (`notesAddedSince` in internal/datastore/personality_scratchpad.go).
+ * Whether `stored` is `text`, or `text` with notes added after it, blank ends aside: the server's own rule
+ * for keeping them (`notesAddedSince` in internal/datastore/personality_scratchpad.go).
  */
 function isSameOrAddedTo(stored: string, text: string): boolean {
-  const start = text.trimEnd();
+  const start = withoutBlankEnd(text);
   const added = stored.slice(start.length);
-  return stored.startsWith(start) && (start === '' || added === '' || /^\r?\n/.test(added));
+  return stored.startsWith(start) && (start === '' || added.trim() === '' || /^\r?\n/.test(added));
+}
+
+function withoutBlankEnd(text: string): string {
+  return text.replace(/[ \t\r\n]+$/, '');
 }
 
 /** The HTTP status of a failed request, 0 when no answer came. ChatService keeps the response as the cause. */

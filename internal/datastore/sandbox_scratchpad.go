@@ -258,7 +258,8 @@ func (d *Datastore) AppendSandboxScratchpad(ctx context.Context, userID, chatID,
 // otherwise in the personality's.
 //
 // For a sandboxed chat replaced is the text this write found, so an undo keeps what other chats of a
-// shared sandbox wrote since base was read. For a personality's own scratchpad it is base.
+// shared sandbox wrote between the reading of base and this write. For a personality's own scratchpad
+// it is base.
 //
 // Another chat of a shared sandbox may have rewritten the scratchpad meanwhile. That rewrite then
 // stays and this one is dropped: what this chat would have added is also in the summary and memories

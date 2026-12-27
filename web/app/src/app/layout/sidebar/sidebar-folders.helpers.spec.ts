@@ -29,22 +29,28 @@ describe('sidebarFolders', () => {
       chat('elsewhere', { group_id: 'g2' }),
       chat('loose', { group_id: null }),
     ];
-    const [first, second] = sidebarFolders([group('g1', 3), group('g2', 1)], threads, false);
+    const [first, second] = sidebarFolders([group('g1', 3), group('g2', 1)], threads, false, true);
     expect(first.threads.map(thread => thread.id)).toEqual(['new', 'renamed', 'old']);
     expect(second.threads.map(thread => thread.id)).toEqual(['elsewhere']);
   });
 
   it('lists ten and counts the rest, unread ones included', () => {
     const threads = Array.from({ length: 12 }, (_, i) => chat(`t${i}`, { unread_count: 1 }));
-    const [folder] = sidebarFolders([group('g1', 12)], threads, false);
+    const [folder] = sidebarFolders([group('g1', 12)], threads, false, true);
     expect(folder.threads).toHaveLength(10);
     expect(folder.total).toBe(12);
     expect(folder.unread).toBe(12);
   });
 
   it('takes the total from the folder, or with a filter on from what matches', () => {
-    expect(sidebarFolders([group('g1', 40)], [chat('a')], false)[0].total).toBe(40);
-    expect(sidebarFolders([group('g1', 40)], [chat('a')], true)[0].total).toBe(1);
+    expect(sidebarFolders([group('g1', 40)], [chat('a')], false, true)[0].total).toBe(40);
+    expect(sidebarFolders([group('g1', 40)], [chat('a')], true, true)[0].total).toBe(1);
+  });
+
+  it('does not know the total with a filter on while threads of the folder are missing from the list', () => {
+    expect(sidebarFolders([group('g1', 40)], [chat('a')], true, false)[0].total).toBeNull();
+    expect(sidebarFolders([group('g1', 1)], [chat('a')], true, false)[0].total).toBe(1);
+    expect(sidebarFolders([group('g1', 0)], [], true, false)[0].total).toBe(0);
   });
 });
 

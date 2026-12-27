@@ -106,18 +106,20 @@
               } @else if (loading()) {
                 <p class="folder__note">Loading…</p>
               } @else if (filtered()) {
-                <p class="folder__note">No threads here match the filter.</p>
+                <p class="folder__note">
+                  {{ folder.total === null ? "None of the latest threads match the filter." : "No threads here match the filter." }}
+                </p>
               }
             }
-            @if (folder.total > folder.threads.length && !(loading() && folder.threads.length === 0)) {
+            @if ((folder.total === null || folder.total > folder.threads.length) && !(loading() && folder.threads.length === 0)) {
               <button
                 type="button"
                 class="folder__show-all"
-                [attr.aria-label]="'Show all ' + folder.total + ' threads in ' + group.name"
+                [attr.aria-label]="'Show all ' + (folder.total === null ? '' : folder.total + ' ') + 'threads in ' + group.name"
                 data-testid="sidebar-folder-show-all"
                 (click)="showAll.emit(group)"
               >
-                Show all {{ folder.total }}
+                Show all {{ folder.total ?? "" }}
               </button>
             }
           }

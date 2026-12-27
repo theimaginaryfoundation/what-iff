@@ -46,6 +46,7 @@ describe('NewThreadStarterService', () => {
       ],
     });
     http = TestBed.inject(HttpTestingController);
+    TestBed.inject(ChatGroupService).loaded.set(true);
     service = TestBed.inject(NewThreadStarterService);
     addThread = vi.spyOn(TestBed.inject(ThreadListService), 'addThread').mockReturnValue(undefined) as unknown as Mock;
     announce = vi.spyOn(TestBed.inject(AnnouncerService), 'announce').mockReturnValue(undefined) as unknown as Mock;

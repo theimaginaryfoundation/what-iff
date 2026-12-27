@@ -2,7 +2,7 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, TestRequest, provideHttpClientTesting } from '@angular/common/http/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
@@ -361,12 +361,25 @@ describe('ChatPageComponent', () => {
       expect(fixture.nativeElement.querySelector('app-thread-sandboxed-chip button')?.getAttribute('aria-label')).toContain('“Garden”');
     });
 
-    it('leaves the folders to the load that is under way', async () => {
+    it('leaves the folders to the load that is under way, and tries once more when it fails', async () => {
+      vi.spyOn(console, 'error').mockReturnValue(undefined);
+      const requests = () => TestBed.inject(HttpTestingController).match(request => request.url.endsWith('/chat-groups'));
+      const fail = async (request: TestRequest) => {
+        request.flush(null, { status: 502, statusText: 'Bad Gateway' });
+        await fixture.whenStable();
+      };
       chatService.getChat.mockReturnValue(of({ ...chat, group_id: 'g1' }));
       void TestBed.inject(ChatGroupService).load();
       fixture.detectChanges();
       await fixture.whenStable();
-      expect(TestBed.inject(HttpTestingController).match(request => request.url.endsWith('/chat-groups')).length).toBe(1);
+      const first = requests();
+      expect(first.length).toBe(1);
+
+      await fail(first[0]);
+      const second = requests();
+      expect(second.length).toBe(1);
+      await fail(second[0]);
+      expect(requests()).toEqual([]);
     });
 
     it('asks for confirmation to remove the thread from the sandbox when the chip is clicked', async () => {

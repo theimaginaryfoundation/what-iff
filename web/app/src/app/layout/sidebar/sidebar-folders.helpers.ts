@@ -10,8 +10,11 @@ export interface SidebarFolder {
   group: ChatGroup;
   /** Its latest active threads, at most {@link SIDEBAR_FOLDER_THREAD_LIMIT}. */
   threads: Chat[];
-  /** How many threads there are to show in all: with a filter on, those that match it. */
-  total: number;
+  /**
+   * How many threads there are to show in all: with a filter on, those that match it. Null when more may
+   * match than the sidebar was given.
+   */
+  total: number | null;
   unread: number;
 }
 
@@ -19,8 +22,14 @@ export interface SidebarFolder {
  * Sorts the sidebar's threads into their folders.
  * @param filtered whether `threads` leaves some out because of a filter; a folder's own count then
  * says nothing about how many there are to show
+ * @param complete whether every thread that matches the filter is in `threads`
  */
-export function sidebarFolders(groups: readonly ChatGroup[], threads: readonly Chat[], filtered: boolean): SidebarFolder[] {
+export function sidebarFolders(
+  groups: readonly ChatGroup[],
+  threads: readonly Chat[],
+  filtered: boolean,
+  complete: boolean,
+): SidebarFolder[] {
   const byGroup = new Map<string, Chat[]>();
   for (const thread of threads) {
     // The Thread Manager's other tabs load archived threads too, which a folder doesn't count.
@@ -31,10 +40,11 @@ export function sidebarFolders(groups: readonly ChatGroup[], threads: readonly C
   }
   return groups.map(group => {
     const inFolder = (byGroup.get(group.id) ?? []).sort((a, b) => lastActivity(b) - lastActivity(a));
+    const matching = complete || inFolder.length >= group.thread_count ? inFolder.length : null;
     return {
       group,
       threads: inFolder.slice(0, SIDEBAR_FOLDER_THREAD_LIMIT),
-      total: filtered ? inFolder.length : Math.max(group.thread_count, inFolder.length),
+      total: filtered ? matching : Math.max(group.thread_count, inFolder.length),
       unread: inFolder.reduce((sum, thread) => sum + (thread.unread_count ?? 0), 0),
     };
   });

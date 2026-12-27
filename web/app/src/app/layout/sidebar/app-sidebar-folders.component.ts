@@ -48,6 +48,8 @@ export class AppSidebarFoldersComponent {
   readonly threads = input.required<readonly Chat[]>();
   /** Whether a filter leaves threads out of {@link threads}. */
   readonly filtered = input(false);
+  /** Whether every thread that matches the filter is in {@link threads}. */
+  readonly complete = input(true);
   readonly loading = input(false);
   /** Whether threads are being picked to attach (selection mode); folders then only open and close. */
   readonly selecting = input(false);
@@ -55,7 +57,7 @@ export class AppSidebarFoldersComponent {
   /** Show this folder's threads in the Thread Manager. */
   readonly showAll = output<ChatGroup>();
 
-  protected readonly folders = computed(() => sidebarFolders(this.chatGroups.groups(), this.threads(), this.filtered()));
+  protected readonly folders = computed(() => sidebarFolders(this.chatGroups.groups(), this.threads(), this.filtered(), this.complete()));
   protected readonly openIds = signal(loadOpenFolderIds());
   /** The folder whose "⋮" menu is open, so its row keeps the buttons visible. */
   protected readonly menuFolderId = signal<string | null>(null);

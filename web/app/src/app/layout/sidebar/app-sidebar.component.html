@@ -836,6 +836,7 @@
         <app-sidebar-folders
           [threads]="sidebarFilteredThreads()"
           [filtered]="threadsFiltered()"
+          [complete]="threads.holdsAllActive()"
           [loading]="threads.loading()"
           [selecting]="refSelectionMode()"
           [threadRow]="threadRow"
