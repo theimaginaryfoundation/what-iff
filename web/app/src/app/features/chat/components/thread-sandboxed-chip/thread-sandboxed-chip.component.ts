@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 
 import { ShieldIconComponent } from '../../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
@@ -13,14 +13,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
   imports: [ShieldIconComponent, TooltipDirective],
   template: `
     @if (sandboxed() === true) {
-      <button
-        type="button"
-        class="chip"
-        aria-label="Sandboxed thread. Remove from sandbox."
-        uiTooltip="Sandboxed: this thread can't read memories, conversations or files from outside itself. Click to remove it from the sandbox."
-        placement="bottom"
-        (click)="remove.emit()"
-      >
+      <button type="button" class="chip" [attr.aria-label]="label()" [uiTooltip]="tooltip()" placement="bottom" (click)="remove.emit()">
         <ui-shield-icon [size]="14" />
       </button>
     }
@@ -55,6 +48,21 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 })
 export class ThreadSandboxedChipComponent {
   readonly sandboxed = input<boolean | null | undefined>(null);
+  /** The name of the shared sandbox the thread is in; null for a thread sandboxed on its own. */
+  readonly sharedSandbox = input<string | null>(null);
   /** Asks to take the thread out of its sandbox; the parent confirms. */
   readonly remove = output<void>();
+
+  readonly label = computed(() => {
+    const name = this.sharedSandbox();
+    return name === null
+      ? 'Sandboxed thread. Remove from sandbox.'
+      : `Sandboxed thread in “${name}”, sharing its scratchpad. Remove from sandbox.`;
+  });
+  readonly tooltip = computed(() => {
+    const name = this.sharedSandbox();
+    return name === null
+      ? "Sandboxed: this thread can't read memories, conversations or files from outside itself. Click to remove it from the sandbox."
+      : `In the shared sandbox “${name}”: this thread can't read memories, conversations or files from outside itself. It shares one scratchpad with the other threads there that have the same personality. Click to remove it from the sandbox.`;
+  });
 }

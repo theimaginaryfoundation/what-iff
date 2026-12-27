@@ -38,6 +38,15 @@ describe('ThreadSandboxedChipComponent', () => {
     expect(chip.getAttribute('aria-label')).toContain('Sandboxed thread');
   });
 
+  it('names the shared sandbox and what the thread shares in it', () => {
+    fixture.componentRef.setInput('sharedSandbox', 'Garden');
+    render(true);
+    const chip = host().querySelector('button') as HTMLButtonElement;
+    expect(chip.getAttribute('aria-label')).toBe('Sandboxed thread in “Garden”, sharing its scratchpad. Remove from sandbox.');
+    expect(fixture.componentInstance.tooltip()).toContain('In the shared sandbox “Garden”');
+    expect(fixture.componentInstance.tooltip()).toContain('shares one scratchpad');
+  });
+
   it('asks to remove the thread from the sandbox when clicked', () => {
     render(true);
     const spy = vi.spyOn(fixture.componentInstance.remove, 'emit');

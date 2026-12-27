@@ -10,6 +10,7 @@ import { MemoryService } from '../../core/services/memory.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { CompactionEvent } from '../../core/models/memory.model';
 import { Personality, PersonalityPromptChange } from '../../core/models/personality.model';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { CompactionLogPageComponent } from './compaction-log-page.component';
 
 describe('CompactionLogPageComponent', () => {
@@ -21,6 +22,7 @@ describe('CompactionLogPageComponent', () => {
     revertPromptChange: ReturnType<typeof vi.fn>;
   };
   let confirmation: { confirm: ReturnType<typeof vi.fn> };
+  let listChatsPage: ReturnType<typeof vi.fn>;
 
   const event: CompactionEvent = {
     id: 'checkpoint-1',
@@ -63,8 +65,11 @@ describe('CompactionLogPageComponent', () => {
     };
     memoryService.listCompactionEvents.mockReturnValue(of({ results: [event], total_count: 1, page: 1 }));
 
+    listChatsPage = vi.fn().mockName('ChatService.listChatsPage');
+    listChatsPage.mockReturnValue(of({ results: [{ id: 'chat-1', group_id: null }], total_count: 1, page: 1 }));
     const chatService = {
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
+      listChatsPage,
     };
     chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
 
@@ -85,6 +90,7 @@ describe('CompactionLogPageComponent', () => {
       providers: [
         provideZonelessChangeDetection(),
         provideRouter([]),
+        provideTestChatGroups(),
         { provide: MemoryService, useValue: memoryService },
         { provide: ChatService, useValue: chatService },
         { provide: PersonalityService, useValue: personalityService },
@@ -271,15 +277,54 @@ describe('CompactionLogPageComponent', () => {
     expect(text).toContain('User is allergic to shellfish.');
   });
 
-  it("labels a sandboxed thread's own scratchpad as this thread only", () => {
-    const snapshot = (id: string, content: string, chatId: string | null) => ({
-      id,
-      kind: 'scratchpad' as const,
-      chat_id: chatId,
-      personality_id: 'personality-9',
-      content,
-      created_at: '2026-08-11T12:00:00Z',
-    });
+  const snapshot = (id: string, content: string, chatId: string | null) => ({
+    id,
+    kind: 'scratchpad' as const,
+    chat_id: chatId,
+    personality_id: 'personality-9',
+    content,
+    created_at: '2026-08-11T12:00:00Z',
+  });
+
+  async function show(checkpoint: CompactionEvent): Promise<void> {
+    component.events.set([checkpoint]);
+    fixture.detectChanges();
+    for (let i = 0; i < 3; i++) await new Promise(r => setTimeout(r, 0));
+    component.toggleExpanded(checkpoint);
+    fixture.detectChanges();
+  }
+
+  it.each([
+    ['a shared sandbox', 'g-shared', '(shared sandbox “Harbor”)', 'every thread with this personality in the shared sandbox “Harbor”'],
+    ['a folder', 'g-folder', '(this thread only)', "this sandboxed thread's own scratchpad"],
+    ['no folder', null, '(this thread only)', "this sandboxed thread's own scratchpad"],
+  ])('says whose notes restoring a scratchpad changes, for a sandboxed thread in %s', async (_where, groupId, label, message) => {
+    listChatsPage.mockReturnValue(of({ results: [{ id: 'chat-2', group_id: groupId }], total_count: 1, page: 1 }));
+    const revertSnapshot = (TestBed.inject(MemoryService) as MockedObject<MemoryService>).revertSnapshot;
+    revertSnapshot.mockReturnValue(of(snapshot('s1', 'old', 'chat-2')));
+    const old = snapshot('s1', 'old', 'chat-2');
+    await show({ ...event, id: 'checkpoint-9', chat_id: 'chat-2', old_scratchpad: old, new_scratchpad: snapshot('s2', 'new', 'chat-2') });
+    expect(fixture.nativeElement.textContent).toContain(label);
+
+    await component.revert(old);
+    expect(confirmation.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining(message) }));
+    expect(revertSnapshot).toHaveBeenCalledWith('s1');
+  });
+
+  it('does not say a restore touches one thread while it is not known whether others share the sandbox', async () => {
+    listChatsPage.mockReturnValue(throwError(() => new Error('offline')));
+    const old = snapshot('s1', 'old', 'chat-3');
+    await show({ ...event, id: 'checkpoint-9', old_scratchpad: old, new_scratchpad: snapshot('s2', 'new', 'chat-3') });
+    expect(fixture.nativeElement.textContent).not.toContain('(this thread only)');
+
+    confirmation.confirm.mockResolvedValue(false);
+    await component.revert(old);
+    expect(confirmation.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('If other threads share that sandbox, it changes for them too.') }),
+    );
+  });
+
+  it("labels a sandboxed thread's own scratchpad as this thread only", async () => {
     const shared: CompactionEvent = {
       ...event,
       id: 'checkpoint-3',
@@ -296,10 +341,7 @@ describe('CompactionLogPageComponent', () => {
       [shared, '(personality-wide)'],
       [sandboxed, '(this thread only)'],
     ] as const) {
-      component.events.set([ev]);
-      fixture.detectChanges();
-      component.toggleExpanded(ev);
-      fixture.detectChanges();
+      await show(ev);
       expect(fixture.nativeElement.textContent).toContain(label);
     }
   });

@@ -1,9 +1,10 @@
 import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
-import { Chat, PatchChatRequest } from '../models/chat.model';
+import { Chat, ChatFilters, PatchChatRequest } from '../models/chat.model';
 import { apiErrorMessage } from '../utils/api-error.helpers';
 import { AgentJobService } from './agent-job.service';
+import { ChatGroupService } from './chat-group.service';
 import { ChatService } from './chat.service';
 import { ThreadAutomation, ThreadAutomationSource } from './thread-automation-source';
 import {
@@ -36,6 +37,7 @@ export class ThreadListService implements OnDestroy {
   private readonly chatService = inject(ChatService);
   private readonly agentJobService = inject(AgentJobService);
   private readonly automationSource = inject(ThreadAutomationSource);
+  private readonly chatGroups = inject(ChatGroupService);
 
   private readonly allThreads = signal<Chat[]>([]);
   /** Every loaded thread, ignoring the Thread Manager's search/tag filters (used by pickers). */
@@ -56,6 +58,8 @@ export class ThreadListService implements OnDestroy {
   readonly pinnedOnly = signal(false);
   readonly selectedTag = signal<string | null>(null);
   readonly selectedPersonalityId = signal<string | null>(null);
+  /** The folder or shared sandbox the Thread Manager shows, null for all threads; see {@link setGroupFilter}. */
+  readonly selectedGroupId = signal<string | null>(null);
   /** Mirrors app-sidebar personality filter chips (thread manager + list API). */
   readonly sidebarPersonalityFilterIds = signal<readonly string[]>([]);
   readonly sort = signal<ThreadSort>('recent');
@@ -89,6 +93,10 @@ export class ThreadListService implements OnDestroy {
   private queryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Monotonically increases so a slow prior list request cannot overwrite a newer filter result. */
   private refreshGeneration = 0;
+  /** The account has more threads than the list holds, so a folder's may be missing from it. */
+  private listIsPartial = false;
+  /** A bulk change is running: its threads' folders are counted once, at its end. */
+  private countsHeld = false;
 
   readonly tags = computed(() => uniqueTags(this.allThreads()));
   readonly personalities = computed<PersonalityOption[]>(() => uniquePersonalityOptions(this.allThreads()));
@@ -115,11 +123,31 @@ export class ThreadListService implements OnDestroy {
    */
   applyChatUpdate(chat: Chat): void {
     if (!chat.id) return;
-    if (this.allThreads().some(item => item.id === chat.id)) {
+    const known = this.allThreads().find(item => item.id === chat.id);
+    if (known) {
       this.allThreads.set(this.allThreads().map(item => (item.id === chat.id ? { ...item, ...chat } : item)));
     }
     const outside = this.openedOutsideList();
     if (outside.has(chat.id)) this.openedOutsideList.set(new Map(outside).set(chat.id, chat));
+    if (!known || (known.group_id ?? null) !== (chat.group_id ?? null)) this.countGroups(chat, known ?? {});
+  }
+
+  /** Puts a thread that was just created on the list, so its folder and the sidebar show it at once. */
+  addThread(chat: Chat): void {
+    if (!chat.id || this.allThreads().some(item => item.id === chat.id)) return;
+    this.countGroups(chat);
+    if (this.scope() === 'active') this.allThreads.set([chat, ...this.allThreads()]);
+  }
+
+  /**
+   * After a folder or shared sandbox was deleted: its threads are still there, in no group. Those of a
+   * shared sandbox stay sandboxed.
+   */
+  forgetGroup(groupId: string): void {
+    const ungroup = (chat: Chat): Chat => (chat.group_id === groupId ? { ...chat, group_id: null } : chat);
+    this.allThreads.set(this.allThreads().map(ungroup));
+    this.openedOutsideList.set(new Map([...this.openedOutsideList()].map(([id, chat]) => [id, ungroup(chat)])));
+    if (this.selectedGroupId() === groupId) this.setGroupFilter(null);
   }
 
   /**
@@ -240,8 +268,21 @@ export class ThreadListService implements OnDestroy {
     void this.refresh();
   }
 
+  /**
+   * Shows one folder's or shared sandbox's threads in the Thread Manager, or all with null. The loaded
+   * list is narrowed on screen, because the sidebar's folders read the same list; only when the list
+   * does not hold every thread is the server asked for the folder's.
+   */
+  setGroupFilter(groupId: string | null): void {
+    if (this.selectedGroupId() === groupId) return;
+    this.clearSelection();
+    this.selectedGroupId.set(groupId);
+    if (this.listIsPartial) void this.refresh();
+  }
+
   clearFilters(): void {
     this.query.set('');
+    this.selectedGroupId.set(null);
     this.pinnedOnly.set(false);
     this.selectedTag.set(null);
     this.selectedPersonalityId.set(null);
@@ -278,11 +319,13 @@ export class ThreadListService implements OnDestroy {
     this.actionError.set(null);
     try {
       const query = this.query().trim();
-      const filters: { search?: string; tag?: string; personality_id?: string; is_favorite?: boolean; archived?: boolean } = {};
+      const filters: ChatFilters = {};
       if (query) filters.search = query;
       if (this.selectedTag()) filters.tag = this.selectedTag()!;
       if (this.selectedPersonalityId()) filters.personality_id = this.selectedPersonalityId()!;
       if (this.pinnedOnly()) filters.is_favorite = true;
+      const groupId = this.listIsPartial ? this.selectedGroupId() : null;
+      if (groupId) filters.group_id = groupId;
       if (this.scope() === 'jobs') {
         const result = await loadThreadsWithJobs(
           {
@@ -304,6 +347,11 @@ export class ThreadListService implements OnDestroy {
         this.chatService.listAllChats(LIST_PAGE_SIZE, Object.keys(filters).length ? filters : undefined),
       );
       if (generation !== this.refreshGeneration) return;
+      if (!groupId) {
+        this.listIsPartial = response.truncated;
+        // The folder on screen may have threads beyond what the list holds: ask for its own.
+        if (response.truncated && this.selectedGroupId()) return await this.refresh();
+      }
       this.jobsByChatId.set(new Map());
       this.automationsByChatId.set(new Map());
       this.allThreads.set(response.chats);
@@ -315,7 +363,10 @@ export class ThreadListService implements OnDestroy {
       if (generation !== this.refreshGeneration) return;
       this.error.set(apiErrorMessage(error, 'Failed to load threads'));
     } finally {
-      if (generation === this.refreshGeneration) this.loading.set(false);
+      if (generation === this.refreshGeneration) {
+        this.loading.set(false);
+        this.loadUnknownGroups();
+      }
     }
   }
 
@@ -332,6 +383,19 @@ export class ThreadListService implements OnDestroy {
   /** @returns whether the server accepted the patch */
   async setTags(thread: Chat, tags: string[]): Promise<boolean> {
     return this.optimisticPatch(thread, { tags });
+  }
+
+  /**
+   * Moves a thread to a folder, or out of its folder with null. The server refuses a shared sandbox,
+   * which a thread can be neither moved into nor out of.
+   * @returns whether the server accepted the move
+   */
+  async moveThread(thread: Chat, groupId: string | null): Promise<boolean> {
+    const current = this.threadsById([thread.id])[0] ?? thread;
+    if ((current.group_id ?? null) === groupId) return true;
+    if (!(await this.optimisticPatch(thread, { group_id: groupId ?? '' }))) return false;
+    this.countGroups(thread, { group_id: groupId });
+    return true;
   }
 
   /** @returns whether the server accepted the archive change */
@@ -355,6 +419,7 @@ export class ThreadListService implements OnDestroy {
       }
       // A recently opened thread stays in the sidebar's recent list when it moves in or out of the archive.
       if (this.recentOpenedIds().includes(updated.id)) this.rememberOpenedThread(updated);
+      this.countGroups(thread);
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
@@ -376,6 +441,7 @@ export class ThreadListService implements OnDestroy {
         next.delete(thread.id);
         this.openedOutsideList.set(next);
       }
+      this.countGroups(thread);
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
@@ -412,18 +478,45 @@ export class ThreadListService implements OnDestroy {
     await this.changeEach(ids, 'update personality on', thread => this.optimisticPatch(thread, { personality_id: personalityId }));
   }
 
+  /**
+   * Best-effort move of threads to a folder (null: out of their folders), like {@link bulkAssignPersonality}.
+   * Takes the threads themselves, because the sidebar also moves opened threads the loaded list lacks.
+   */
+  async bulkMove(threads: readonly Chat[], groupId: string | null): Promise<void> {
+    await this.changeThreads(threads, 'move', thread => this.moveThread(thread, groupId));
+  }
+
   /** Runs one change per thread. Each change clears {@link actionError}, so the outcome is set once all have run. */
   private async changeEach(ids: readonly string[], action: string, change: (thread: Chat) => Promise<boolean>): Promise<void> {
-    const threads = this.threadsById(ids);
+    await this.changeThreads(this.threadsById(ids), action, change);
+  }
+
+  private async changeThreads(threads: readonly Chat[], action: string, change: (thread: Chat) => Promise<boolean>): Promise<void> {
     let failed = 0;
     let cause: string | null = null;
+    this.actionError.set(null);
+    this.countsHeld = true;
     for (const thread of threads) {
       if (await change(thread)) continue;
       failed++;
       cause = this.actionError();
     }
+    this.countsHeld = false;
+    const ids = threads.map(thread => thread.id);
+    this.countGroups(...threads, ...this.threadsById(ids));
     this.actionError.set(failed > 1 ? `Failed to ${action} ${failed} of ${threads.length} threads` : cause);
     this.setAllSelected(ids, false);
+  }
+
+  /** Loads the folders again when a listed thread is in one made elsewhere since, on another device for example. */
+  private loadUnknownGroups(): void {
+    if (!this.chatGroups.loaded()) return;
+    if (this.allThreads().some(thread => thread.group_id && !this.chatGroups.get(thread.group_id))) void this.chatGroups.load();
+  }
+
+  /** Counts the folders again after a change to these threads, when any of them is in one. */
+  private countGroups(...threads: Pick<Chat, 'group_id'>[]): void {
+    if (!this.countsHeld && threads.some(thread => thread.group_id)) void this.chatGroups.load();
   }
 
   private threadsById(ids: readonly string[]): Chat[] {
@@ -464,6 +557,7 @@ export class ThreadListService implements OnDestroy {
     try {
       const updated = await firstValueFrom(this.chatService.patchChat(thread.id, patch));
       this.allThreads.set(this.allThreads().map(item => (item.id === updated.id ? updated : item)));
+      if (this.openedOutsideList().has(updated.id)) this.rememberOpenedThread(updated);
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
@@ -481,6 +575,7 @@ function mergePatch(thread: Chat, patch: PatchChatRequest): Chat {
     ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
     ...(patch.is_favorite !== undefined ? { is_favorite: patch.is_favorite } : {}),
     ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
+    ...(patch.group_id !== undefined ? { group_id: patch.group_id || null } : {}),
     updated_at: new Date().toISOString(),
   };
 }

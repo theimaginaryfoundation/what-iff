@@ -3,9 +3,11 @@ import { Provider } from '@angular/core';
 import { of } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
+import { Chat } from '../../core/models/chat.model';
 import { ChatMessage } from '../../core/models/message.model';
 import { THREAD_ACTIONS, ThreadActions } from '../chat/thread-actions';
 import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads, previewCheckpoints } from './preview-data';
+import { clearPreviewGroups, isPreviewSharedSandbox, respondToChatGroups } from './preview-groups';
 
 /**
  * Dev-only stand-in for the API, so the real app screens can be shown with sample threads and no
@@ -24,6 +26,7 @@ export function isUiPreview(): boolean {
 export function startUiPreview(): void {
   sessionStorage.setItem(FLAG, '1');
   sessionStorage.removeItem(STORE);
+  clearPreviewGroups();
   // Only marks the tab as signed in; no server issued it or would accept it.
   sessionStorage.setItem('access_token', 'ui-preview');
   location.replace(`/chat/${FIRST_THREAD_ID}`);
@@ -53,6 +56,43 @@ function save(threads: PreviewThread[]): void {
   sessionStorage.setItem(STORE, JSON.stringify(threads));
 }
 
+/** The threads a `GET /chat` asks for. Naming ids finds archived ones too, as the API does. */
+function filterChats(chats: Chat[], params: URLSearchParams): Chat[] {
+  const ids = params.get('ids')?.split(',');
+  const archived = params.get('archived') === 'true';
+  const starred = params.get('is_favorite') === 'true';
+  const group = params.get('group_id');
+  return chats
+    .filter(c => (ids ? ids.includes(c.id) : !!c.archived === archived))
+    .filter(c => !starred || c.is_favorite)
+    .filter(c => !group || (c.group_id ?? 'none') === group);
+}
+
+/** `POST /chat`. A thread started in a shared sandbox is sandboxed, whatever the request says. */
+function createChat(body: Record<string, unknown>): Chat {
+  const at = new Date().toISOString();
+  return {
+    id: crypto.randomUUID(),
+    user_id: 'preview-user',
+    name: 'New thread',
+    personality_id: personality.id,
+    personality_name: personality.name,
+    model_id: PREVIEW_MODELS[0].id,
+    created_at: at,
+    updated_at: at,
+    ...body,
+    group_id: (body['group_id'] as string) || null,
+    ...(isPreviewSharedSandbox(body['group_id']) ? { context_scope: 'sandbox' as const } : {}),
+  };
+}
+
+/** `PATCH /chat/{id}`. An empty group_id takes the thread out of its folder, and leaving the sandbox takes it out of a shared one. */
+function patchChat(chat: Chat, body: Record<string, unknown>): void {
+  const leavesShared = body['context_scope'] === 'account' && isPreviewSharedSandbox(chat.group_id);
+  Object.assign(chat, body);
+  if (leavesShared || !chat.group_id) chat.group_id = null;
+}
+
 function page<T>(results: T[]) {
   return { results, total_count: results.length, page: 1 };
 }
@@ -65,6 +105,7 @@ function respond(req: HttpRequest<unknown>): unknown {
   const read = req.method === 'GET';
   const threads = load();
   const thread = threads.find(t => t.chat.id === id);
+  const chats = threads.map(t => t.chat);
 
   if (root === 'user' && id === 'profile') {
     return { id: 'preview-user', username: 'preview', email: 'preview@localhost', first_name: 'Preview', created_at: NOW, updated_at: NOW };
@@ -94,17 +135,24 @@ function respond(req: HttpRequest<unknown>): unknown {
     return page(previewCheckpoints().filter(e => (!message || e.assistant_message_id === message) && (!chat || e.chat_id === chat)));
   }
 
+  if (root === 'chat-groups') {
+    const answer = respondToChatGroups(req.method, id, body, chats);
+    save(threads);
+    return answer;
+  }
+
   if (root === 'chat') {
     if (!id) {
-      const archived = url.searchParams.get('archived') === 'true';
-      const starred = url.searchParams.get('is_favorite') === 'true';
-      return page(threads.map(t => t.chat).filter(c => !!c.archived === archived && (!starred || c.is_favorite)));
+      if (read) return page(filterChats(chats, url.searchParams));
+      const created = createChat(body);
+      save([{ chat: created, messages: [] }, ...threads]);
+      return created;
     }
     if (!thread) return {};
     if (!child) {
       if (req.method === 'DELETE') save(threads.filter(t => t !== thread));
       else if (!read) {
-        Object.assign(thread.chat, body);
+        patchChat(thread.chat, body);
         save(threads);
       }
       return thread.chat;

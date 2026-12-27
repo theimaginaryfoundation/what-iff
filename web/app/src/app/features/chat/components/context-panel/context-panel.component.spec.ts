@@ -1,11 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router } from '@angular/router';
 import { of } from 'rxjs';
 
 import { Chat } from '../../../../core/models/chat.model';
+import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { MemoryService } from '../../../../core/services/memory.service';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
 import { RightPanelService } from '../../../../core/services/right-panel.service';
@@ -92,6 +93,24 @@ describe('ContextPanelComponent', () => {
     context.setActiveTab('tools');
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-thread-sandbox .sandbox')).toBeNull();
+  });
+
+  it('tells the scratchpad which shared sandbox the thread is in', async () => {
+    const loading = TestBed.inject(ChatGroupService).load();
+    TestBed.inject(HttpTestingController)
+      .expectOne(request => request.url.endsWith('/chat-groups'))
+      .flush({ results: [{ id: 'g1', name: 'Garden', context_scope: 'sandbox' }] });
+    await loading;
+    context.setActiveChat({ ...chat, context_scope: 'sandbox', group_id: 'g1', personality_id: 'p1' });
+    context.setActiveTab('scratchpad');
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne(request => request.url.endsWith('/chat/chat-1/context'))
+      .flush({ chat_id: 'chat-1', context_scope: 'sandbox', active_scratchpad: 'facts', summary: '' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('#scratchpad-help')?.textContent).toContain('Shared by the threads in “Garden”');
   });
 
   it('shows no Sandbox box for a thread that is not sandboxed (it cannot be re-sandboxed)', () => {

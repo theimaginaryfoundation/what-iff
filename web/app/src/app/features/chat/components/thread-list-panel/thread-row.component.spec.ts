@@ -3,6 +3,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
 
+import { ChatGroup } from '../../../../core/models/chat-group.model';
 import { Chat } from '../../../../core/models/chat.model';
 import { Personality } from '../../../../core/models/personality.model';
 import { ContextPanelService } from '../../services/context-panel.service';
@@ -87,6 +88,60 @@ describe('ThreadRowComponent', () => {
     expect(deleteButton.getAttribute('aria-label')).toBe('Delete thread Alpha');
     deleteButton.click();
     expect(ids).toEqual(['a']);
+  });
+
+  describe('folder and sandbox', () => {
+    const folder = (overrides: Partial<ChatGroup> = {}): ChatGroup => ({
+      id: 'g1',
+      name: 'Garden',
+      context_scope: 'account',
+      thread_count: 1,
+      archived_count: 0,
+      created_at: '2026-04-01T00:00:00Z',
+      updated_at: '2026-04-01T00:00:00Z',
+      ...overrides,
+    });
+    const shield = () => fixture.nativeElement.querySelector('.thread-row__title [role="img"]') as HTMLElement | null;
+    const folderButton = () => fixture.nativeElement.querySelector('[data-testid="thread-row-folder"]') as HTMLButtonElement | null;
+    const show = (thread: Partial<Chat>, group: ChatGroup | null, showFolder = true) => {
+      fixture.componentRef.setInput('thread', makeChat({ id: 'a', name: 'Alpha', ...thread }));
+      fixture.componentRef.setInput('folder', group);
+      fixture.componentRef.setInput('showFolder', showFolder);
+      fixture.detectChanges();
+    };
+
+    it('shows neither on an ordinary thread', () => {
+      show({}, null);
+      expect(shield()).toBeNull();
+      expect(folderButton()).toBeNull();
+    });
+
+    it('names the folder in a button that asks to move the thread, without opening it', () => {
+      const moved: string[] = [];
+      const opened: string[] = [];
+      component.moveToFolder.subscribe(thread => moved.push(thread.id));
+      component.selectThread.subscribe(id => opened.push(id));
+      show({ group_id: 'g1' }, folder());
+
+      expect(folderButton()?.textContent?.trim()).toBe('Garden');
+      expect(folderButton()?.getAttribute('aria-label')).toBe('In folder Garden. Move…');
+      folderButton()!.click();
+      expect(moved).toEqual(['a']);
+      expect(opened).toEqual([]);
+    });
+
+    it('leaves the folder out while the table shows only that folder', () => {
+      show({ group_id: 'g1', context_scope: 'sandbox' }, folder(), false);
+      expect(folderButton()).toBeNull();
+      expect(shield()?.getAttribute('aria-label')).toBe('Sandboxed thread');
+    });
+
+    it('names a shared sandbox with nothing to press', () => {
+      show({ group_id: 'g1', context_scope: 'sandbox' }, folder({ name: 'Play test', context_scope: 'sandbox' }));
+      expect(shield()?.getAttribute('aria-label')).toBe('In the shared sandbox “Play test”');
+      expect(folderButton()).toBeNull();
+      expect(fixture.nativeElement.querySelector('[data-testid="thread-row-shared-sandbox"]').textContent.trim()).toBe('Play test');
+    });
   });
 
   it('does not emit deleteThread on Shift+F10 (the context-menu key)', () => {

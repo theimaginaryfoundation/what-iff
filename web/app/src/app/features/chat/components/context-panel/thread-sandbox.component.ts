@@ -1,14 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 
 import { isSandboxed } from '../../../../core/models/chat.model';
+import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ButtonComponent } from '../../../../shared/ui/button/button.component';
 import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
 import { ContextPanelService } from '../../services/context-panel.service';
-import { ThreadSandboxService } from '../../services/thread-sandbox.service';
+import { ThreadSandboxService, sharedSandboxOf } from '../../services/thread-sandbox.service';
 
-/** What a sandboxed thread can and cannot do. Shown in the help hint. */
+/**
+ * What a sandboxed thread can and cannot do. Also shown by the new-thread dialog before it is chosen
+ * whether the thread goes in a shared sandbox, so it is true of both kinds.
+ */
 export const SANDBOX_COPY =
-  'A sandboxed thread reads only itself: no memories made elsewhere, no other conversations, no shared personality scratchpad (it keeps its own for this thread), no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.';
+  "A sandboxed thread reads only itself: no memories made elsewhere, no other conversations, no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. Its scratchpad is not the personality's: it keeps its own, or in a shared sandbox one together with that personality's other threads there. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.";
 
 /**
  * The sandbox box for the active thread, shown only while the thread is sandboxed. A thread can leave
@@ -23,7 +27,7 @@ export const SANDBOX_COPY =
     @if (chat() && sandboxed()) {
       <div class="sandbox">
         <div class="sandbox__row">
-          <span class="sandbox__label">Sandboxed thread</span>
+          <span class="sandbox__label" data-testid="sandbox-label">{{ label() }}</span>
           <ui-help-hint label="What is a sandbox?" heading="Sandbox" align="end">
             {{ copy }}
           </ui-help-hint>
@@ -76,6 +80,8 @@ export const SANDBOX_COPY =
         color: var(--color-text-primary);
         font-size: 0.8125rem;
         font-weight: 600;
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
 
       .sandbox__sees {
@@ -100,6 +106,9 @@ export const SANDBOX_COPY =
         color: var(--color-text-primary);
         font-weight: 600;
         margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        text-align: end;
       }
 
       .sandbox__sees-value--closed {
@@ -126,17 +135,27 @@ export const SANDBOX_COPY =
 export class ThreadSandboxComponent {
   private readonly context = inject(ContextPanelService);
   private readonly sandbox = inject(ThreadSandboxService);
+  private readonly groups = inject(ChatGroupService);
 
   readonly copy = SANDBOX_COPY;
 
   readonly chat = this.context.activeChat;
   readonly sandboxed = computed(() => isSandboxed(this.chat()));
+  /** The shared sandbox the thread is in; undefined while that is not known. */
+  private readonly shared = computed(() => sharedSandboxOf(this.groups, this.chat()));
+  readonly label = computed(() => {
+    const shared = this.shared();
+    return shared ? `In the shared sandbox “${shared.name}”` : 'Sandboxed thread';
+  });
   /** What the thread can see, in a few words. `closed` rows are the ones the sandbox shuts. */
   readonly sees = computed<readonly { label: string; value: string; closed: boolean }[]>(() => {
     const sandboxed = this.sandboxed();
+    const shared = this.shared();
+    const scratchpad = shared ? `Shared in “${shared.name}”` : 'This thread only';
     return [
       { label: 'Your memories', value: sandboxed ? 'This thread only' : 'All', closed: sandboxed },
       { label: 'Other conversations', value: sandboxed ? 'Hidden' : 'Visible', closed: sandboxed },
+      ...(sandboxed && shared !== undefined ? [{ label: 'Scratchpad', value: scratchpad, closed: true }] : []),
       { label: 'Account files', value: sandboxed ? 'Hidden' : 'Visible', closed: sandboxed },
       { label: 'Tools', value: sandboxed ? 'Limited' : 'All', closed: sandboxed },
       { label: 'Connectors', value: sandboxed ? 'None to start' : 'Your defaults', closed: sandboxed },

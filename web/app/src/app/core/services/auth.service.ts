@@ -643,6 +643,9 @@ export class AuthService {
             const chatService = this.injector.get(ChatService);
             chatService.clearCache();
           }),
+          import('./chat-group.service').then(({ ChatGroupService }) => {
+            this.injector.get(ChatGroupService).clearCache();
+          }),
           import('./message.service').then(({ MessageService }) => {
             const messageService = this.injector.get(MessageService);
             messageService.clearCache();

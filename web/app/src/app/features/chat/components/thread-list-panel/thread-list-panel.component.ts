@@ -5,6 +5,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 
 import { Chat } from '../../../../core/models/chat.model';
 import { Personality } from '../../../../core/models/personality.model';
+import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ThreadListScope, ThreadListService } from '../../../../core/services/thread-list.service';
 import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { apiErrorMessage } from '../../../../core/utils/api-error.helpers';
@@ -14,6 +15,10 @@ import { BulkAction, BulkActionBarComponent } from '../../../../shared/ui/bulk-a
 import { DataTableComponent } from '../../../../shared/ui/data-table/data-table.component';
 import { StarIconComponent } from '../../../../shared/ui/icons/icons';
 import { PersonalityOption, ThreadSort, ThreadSortDirection, defaultThreadSortDirection } from '../../helpers/thread-list.helpers';
+import { ThreadFoldersService } from '../../services/thread-folders.service';
+import { ThreadFolderBarComponent } from './thread-folder-bar.component';
+import { ThreadFolderStripComponent } from './thread-folder-strip.component';
+import { folderEmptyMessage } from './thread-folder.helpers';
 import { ThreadRowComponent } from './thread-row.component';
 
 const MAX_THREAD_TAGS = 10;
@@ -37,6 +42,8 @@ type ThreadListTab = ThreadListScope;
     HelpHintComponent,
     ModalComponent,
     StarIconComponent,
+    ThreadFolderBarComponent,
+    ThreadFolderStripComponent,
     ThreadRowComponent,
     TooltipDirective,
   ],
@@ -191,6 +198,11 @@ type ThreadListTab = ThreadListScope;
         </div>
       </header>
 
+      <app-thread-folder-strip #folderStrip [tab]="threadListTab()" />
+      @if (chosenFolder(); as folder) {
+        <app-thread-folder-bar [folder]="folder" (remove)="folderStrip.remove($event)" />
+      }
+
       @if (markAllReadError(); as error) {
         <div class="panel__notice panel__notice--error" role="alert">
           <span>{{ error }}</span>
@@ -305,6 +317,8 @@ type ThreadListTab = ThreadListScope;
               [thread]="thread"
               [active]="activeThreadId() === thread.id"
               [personality]="personalityForThread(thread)"
+              [folder]="groups.groupOf(thread)"
+              [showFolder]="!chosenFolder()"
               [isArchivedView]="threadListTab() === 'archived' || (threadListTab() === 'jobs' && !!thread.archived)"
               [showJobColumn]="threadListTab() === 'jobs'"
               [jobs]="threads.jobsByChatId().get(thread.id) ?? null"
@@ -315,6 +329,7 @@ type ThreadListTab = ThreadListScope;
               (rename)="rename($event.thread, $event.name)"
               (togglePin)="togglePin($event)"
               (editTags)="editTags($event)"
+              (moveToFolder)="folders.openMove([$event])"
               (deleteThread)="deleteThread($event)"
               (archiveThread)="archiveThread($event)"
               (restoreThread)="restoreThread($event)"
@@ -793,6 +808,17 @@ type ThreadListTab = ThreadListScope;
         }
       }
 
+      /* A phone on its side: with the table in its own scroller there would be no height left for it. */
+      @media (max-height: 500px) {
+        .panel {
+          overflow-y: auto;
+        }
+
+        .panel__body {
+          flex: none;
+        }
+      }
+
       :host ::ng-deep .ui-modal__header {
         align-items: flex-start;
       }
@@ -939,7 +965,11 @@ export class ThreadListPanelComponent implements OnInit {
       ? 'No unread threads'
       : 'Mark every thread as read, including archived ones. Nothing is deleted.',
   );
+  /** The folder or shared sandbox the table is narrowed to; null for all threads, also when it no longer exists. */
+  readonly chosenFolder = computed(() => this.groups.get(this.threads.selectedGroupId()));
   readonly emptyMessage = computed(() => {
+    const folder = this.chosenFolder();
+    if (folder) return folderEmptyMessage(folder, this.threadListTab(), this.otherFiltersOn());
     switch (this.threadListTab()) {
       case 'archived':
         return 'No archived threads';
@@ -959,12 +989,13 @@ export class ThreadListPanelComponent implements OnInit {
         return 'ARCHIVE?';
     }
   });
-  /** The bulk bar's menu: archive or restore as the tab allows, then personality and delete. */
+  /** The bulk bar's menu: archive or restore as the tab allows, then folder, personality and delete. */
   readonly bulkActions = computed<BulkAction[]>(() => {
     const tab = this.threadListTab();
     return [
       ...(tab !== 'archived' ? [{ id: 'archive', label: 'Archive' }] : []),
       ...(tab !== 'active' ? [{ id: 'restore', label: 'Restore' }] : []),
+      { id: 'move', label: 'Move to folder…' },
       { id: 'personality', label: 'Assign to personality…' },
       { id: 'delete', label: 'Delete', danger: true },
     ];
@@ -978,6 +1009,14 @@ export class ThreadListPanelComponent implements OnInit {
   });
   /** A filter in the table header is on, so the header stays even with no rows: that is where it is turned off. */
   readonly headerFilterOn = computed(() => this.threads.pinnedOnly() || !!this.threads.selectedPersonalityId());
+  /** Any filter besides the folder is on, so an empty table does not mean an empty folder. */
+  private readonly otherFiltersOn = computed(
+    () =>
+      this.headerFilterOn() ||
+      !!this.threads.query().trim() ||
+      this.selectedTagFilters().length > 0 ||
+      this.threads.sidebarPersonalityFilterIds().length > 0,
+  );
   /**
    * The personality filter's choices. The loaded threads alone are not enough: with a filter on they
    * are one personality's, and the others have to stay on offer.
@@ -1025,9 +1064,11 @@ export class ThreadListPanelComponent implements OnInit {
   }
 
   readonly visibleThreads = computed(() => {
+    const folder = this.chosenFolder();
+    const threads = this.threads.filteredThreads().filter(thread => !folder || thread.group_id === folder.id);
     const selected = this.selectedTagFilters();
-    if (selected.length === 0) return this.threads.filteredThreads();
-    return this.threads.filteredThreads().filter(thread => {
+    if (selected.length === 0) return threads;
+    return threads.filter(thread => {
       const tags = new Set((thread.tags ?? []).map(tag => tag.toLowerCase()));
       return selected.every(tag => tags.has(tag.toLowerCase()));
     });
@@ -1053,6 +1094,8 @@ export class ThreadListPanelComponent implements OnInit {
   private readonly location = inject(Location);
   private readonly router = inject(Router);
   private readonly confirmation = inject(ConfirmationService);
+  protected readonly groups = inject(ChatGroupService);
+  protected readonly folders = inject(ThreadFoldersService);
 
   constructor(readonly threads: ThreadListService) {}
 
@@ -1146,6 +1189,9 @@ export class ThreadListPanelComponent implements OnInit {
         return;
       case 'restore':
         void this.runBulkRestore();
+        return;
+      case 'move':
+        this.folders.openMove(this.threads.loadedThreads().filter(thread => this.threads.selectedIds().has(thread.id)));
         return;
       case 'personality':
         this.openBulkPersonalityPicker();

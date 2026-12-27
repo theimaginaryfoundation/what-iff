@@ -96,6 +96,7 @@ export class ChatService {
       if (filters.max_date) params['max_date'] = filters.max_date;
       if (filters.source) params['source'] = filters.source;
       if (filters.ids) params['ids'] = filters.ids;
+      if (filters.group_id) params['group_id'] = filters.group_id;
     }
     return params;
   }
@@ -289,7 +290,7 @@ export class ChatService {
     const errorMessage = apiErrorMessage(error, 'An error occurred');
 
     console.error('Chat Service Error:', errorMessage);
-    return throwError(() => new Error(errorMessage));
+    return throwError(() => new Error(errorMessage, { cause: error }));
   }
 
   private cacheCreatedChat(chat: Chat): void {

@@ -1,7 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 
 import { isSandboxed } from '../../../../core/models/chat.model';
+import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ContextPanelService } from '../../services/context-panel.service';
+import { sharedSandboxOf } from '../../services/thread-sandbox.service';
 import { ContextBreakdownTabComponent } from './tabs/context-breakdown-tab.component';
 import { ContextMemoriesTabComponent } from './tabs/context-memories-tab.component';
 import { ContextScratchpadTabComponent } from './tabs/context-scratchpad-tab.component';
@@ -122,6 +124,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
             <app-context-scratchpad-tab
               [chatId]="context.activeChatId()"
               [sandboxed]="isSandboxed(context.activeChat())"
+              [groupId]="context.activeChat()?.group_id ?? null"
+              [sharedSandbox]="sharedSandbox()"
               [canSave]="!!context.activeChat()?.personality_id"
               [personalityId]="context.activeChat()?.personality_id ?? null"
               [personalityName]="context.activeChat()?.personality_name ?? null"
@@ -281,6 +285,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 export class ContextPanelComponent {
   readonly context = inject(ContextPanelService);
   readonly isSandboxed = isSandboxed;
+  private readonly groups = inject(ChatGroupService);
+  readonly sharedSandbox = computed(() => sharedSandboxOf(this.groups, this.context.activeChat()));
 
   /** True for a sandboxed thread: the Memories tab, where its sandbox is set, carries a shield. */
   sandboxed(): boolean {

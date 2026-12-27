@@ -250,15 +250,8 @@
                     <div class="diff-block__title-row">
                       <h3 class="diff-block__title">
                         Scratchpad
-                        @if ((event.old_scratchpad ?? event.new_scratchpad)?.chat_id) {
-                          <span class="diff-block__hint" uiTooltip="Notes this personality keeps in this sandboxed thread only"
-                            >(this thread only)</span
-                          >
-                        } @else {
-                          <span class="diff-block__hint" uiTooltip="Notes shared across all of this personality's threads"
-                            >(personality-wide)</span
-                          >
-                        }
+                        @let reach = scratchpadReach(event.old_scratchpad ?? event.new_scratchpad);
+                        <span class="diff-block__hint" [uiTooltip]="reach.hint">({{ reach.label }})</span>
                       </h3>
                       @if (!scratchpadChanged(event)) {
                         <span class="diff-block__unchanged">unchanged</span>
@@ -273,7 +266,7 @@
                               type="button"
                               class="diff-pane__revert"
                               [disabled]="revertingId() === event.old_scratchpad?.id || isSnapshotReverted(event.old_scratchpad)"
-                              uiTooltip="Restore this scratchpad for all of this personality's threads"
+                              [uiTooltip]="scratchpadReach(event.old_scratchpad).restore"
                               (click)="revert(event.old_scratchpad)"
                             >
                               {{
@@ -296,7 +289,7 @@
                               type="button"
                               class="diff-pane__revert"
                               [disabled]="revertingId() === event.new_scratchpad?.id || isSnapshotReverted(event.new_scratchpad)"
-                              uiTooltip="Restore this scratchpad for all of this personality's threads"
+                              [uiTooltip]="scratchpadReach(event.new_scratchpad).restore"
                               (click)="revert(event.new_scratchpad)"
                             >
                               {{

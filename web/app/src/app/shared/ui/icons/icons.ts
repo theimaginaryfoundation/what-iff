@@ -649,6 +649,36 @@ export class ShieldIconComponent {
 }
 
 @Component({
+  selector: 'ui-folder-icon',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <svg
+      [attr.width]="size()"
+      [attr.height]="size()"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+      @if (shielded()) {
+        <path d="M12 18.5s3.5-1.4 3.5-4.2v-2.6L12 10.5l-3.5 1.2v2.6c0 2.8 3.5 4.2 3.5 4.2z" stroke-width="1.75" />
+      }
+    </svg>
+  `,
+})
+export class FolderIconComponent {
+  readonly size = input(16);
+  /** A small shield on the folder, for one whose threads are sandboxed. */
+  readonly shielded = input(false);
+}
+
+@Component({
   selector: 'ui-sun-icon',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,

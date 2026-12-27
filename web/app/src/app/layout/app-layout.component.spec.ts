@@ -17,7 +17,10 @@ import { RightPanelService } from '../core/services/right-panel.service';
 import { GeneratePersonalityModalService } from '../core/services/generate-personality-modal.service';
 import type { PersonalityGenFlow } from '../core/models/personality-gen-flow.model';
 import { ConfirmationService } from '../core/services/confirmation.service';
+import { NewThreadDialogService } from '../core/services/new-thread-dialog.service';
 import { PersonalityService } from '../core/services/personality.service';
+import { ThreadListService } from '../core/services/thread-list.service';
+import { ThreadFoldersService } from '../features/chat/services/thread-folders.service';
 
 @Component({ selector: 'noop', standalone: true, changeDetection: ChangeDetectionStrategy.Eager, template: '' })
 class NoopComponent {}
@@ -197,17 +200,72 @@ describe('AppLayoutComponent', () => {
     expect(vi.mocked(palette.registerCommand).mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 
-  it('opens the personality picker from the New chat command', () => {
-    const fixture = TestBed.createComponent(AppLayoutComponent);
-    fixture.detectChanges();
-    const newChatCommand = vi
+  function runCommand(id: string): void {
+    const command = vi
       .mocked(paletteSpy.registerCommand)
       .mock.calls.map(args => args[0])
-      .find(command => command.id === 'new-chat');
+      .find(item => item.id === id);
+    expect(command, `command ${id}`).toBeDefined();
+    command?.run();
+  }
 
-    newChatCommand?.run();
+  it('opens the new-thread dialog from the New chat command', () => {
+    const fixture = TestBed.createComponent(AppLayoutComponent);
+    fixture.detectChanges();
 
-    expect(fixture.componentInstance.personaPickerOpen()).toBe(true);
+    runCommand('new-chat');
+
+    expect(TestBed.inject(NewThreadDialogService).open()).toBe(true);
+  });
+
+  it('opens the folder dialog from the New folder command', () => {
+    const fixture = TestBed.createComponent(AppLayoutComponent);
+    fixture.detectChanges();
+
+    runCommand('new-folder');
+
+    expect(TestBed.inject(ThreadFoldersService).nameDialog()).toEqual(expect.objectContaining({ group: null, scope: 'account' }));
+  });
+
+  describe('new-thread dialog opened by another screen', () => {
+    const garden = {
+      id: 'g-garden',
+      name: 'Garden',
+      context_scope: 'account' as const,
+      thread_count: 0,
+      archived_count: 0,
+      created_at: '',
+      updated_at: '',
+    };
+
+    it('starts with the folder it was opened with, and creates the thread there', async () => {
+      const fixture = TestBed.createComponent(AppLayoutComponent);
+      fixture.detectChanges();
+      const create = vi
+        .spyOn(TestBed.inject(ChatService), 'createChat')
+        .mockReturnValue(of({ id: 'c1', name: 'x', personality_id: 'p', group_id: 'g-garden' } as any));
+      const addThread = vi.spyOn(TestBed.inject(ThreadListService), 'addThread');
+
+      TestBed.inject(NewThreadDialogService).show(garden);
+      fixture.detectChanges();
+      const select = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="new-thread-folder"]') as HTMLSelectElement;
+      expect(select.selectedOptions[0].text.trim()).toBe('Garden');
+
+      await fixture.componentInstance.onPersonaPicked({ id: 'personality-1' } as any);
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ group_id: 'g-garden' }));
+      expect(addThread).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
+      expect(TestBed.inject(NewThreadDialogService).open()).toBe(false);
+    });
+
+    it('is closed with the shell, so that the next account does not find it open', () => {
+      const fixture = TestBed.createComponent(AppLayoutComponent);
+      fixture.detectChanges();
+      TestBed.inject(NewThreadDialogService).show(garden);
+
+      fixture.destroy();
+
+      expect(TestBed.inject(NewThreadDialogService).open()).toBe(false);
+    });
   });
 
   it('collapses the mobile sidebar after a successful New chat creation', async () => {

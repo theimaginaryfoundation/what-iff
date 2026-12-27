@@ -30,6 +30,7 @@ import { RightPanelService } from '../../core/services/right-panel.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { ContextPanelService, DESKTOP_OPEN_STORAGE_KEY } from './services/context-panel.service';
+import { ChatGroupService } from '../../core/services/chat-group.service';
 import { ScratchpadService } from './services/scratchpad.service';
 import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { ChatSendGate, NoopChatSendGate } from './services/chat-send-gate';
@@ -343,6 +344,20 @@ describe('ChatPageComponent', () => {
 
       const chip = fixture.nativeElement.querySelector('app-thread-sandboxed-chip button') as HTMLButtonElement;
       expect(chip?.getAttribute('aria-label')).toContain('Sandboxed thread');
+    });
+
+    it('names the shared sandbox the thread is in', async () => {
+      chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox', group_id: 'g1' }));
+      const loading = TestBed.inject(ChatGroupService).load();
+      TestBed.inject(HttpTestingController)
+        .expectOne(request => request.url.endsWith('/chat-groups'))
+        .flush({ results: [{ id: 'g1', name: 'Garden', context_scope: 'sandbox' }] });
+      await loading;
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('app-thread-sandboxed-chip button')?.getAttribute('aria-label')).toContain('“Garden”');
     });
 
     it('asks for confirmation to remove the thread from the sandbox when the chip is clicked', async () => {
@@ -939,7 +954,7 @@ describe('ChatPageComponent', () => {
   it('does not reload the scratchpad after each of its own saves once a checkpoint has run', async () => {
     fixture.detectChanges();
     const scratchpad = TestBed.inject(ScratchpadService);
-    await scratchpad.load({ chatId: 'chat-1', personalityId: null, sandboxed: false }, true);
+    await scratchpad.load({ chatId: 'chat-1', personalityId: null, sandboxed: false, groupId: null }, true);
     messages$.next([{ id: 'reply-1', origin: 'Assistant', message: 'hi', checkpoint_completed_at: '2026-01-01T00:00:00Z' } as ChatMessage]);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -951,6 +966,48 @@ describe('ChatPageComponent', () => {
     fixture.detectChanges();
 
     expect(chatService.getChatContext).not.toHaveBeenCalled();
+  });
+
+  describe('keeping the scratchpad on screen current', () => {
+    let refresh: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      Object.assign(personalityService, { listExpressions: () => of([]), getPersonality: () => of(makeTestPersonality({ id: 'riven' })) });
+      refresh = vi.spyOn(TestBed.inject(ScratchpadService), 'refresh').mockResolvedValue();
+    });
+
+    async function open(partial: Partial<Chat>): Promise<void> {
+      chatService.getChat.mockReturnValue(of({ ...chat, ...partial }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+    const settleTurn = () => {
+      fixture.componentInstance.session.settledTurns.update(n => n + 1);
+      fixture.detectChanges();
+    };
+
+    it('reads it again after a turn and when the person returns to the app', async () => {
+      await open({ personality_id: 'riven' });
+      expect(refresh).not.toHaveBeenCalled();
+
+      settleTurn();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('focus'));
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not while another tab is shown', async () => {
+      await open({ personality_id: 'riven' });
+      TestBed.inject(ContextPanelService).setActiveTab('tools');
+      settleTurn();
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('does not for a thread without a personality', async () => {
+      await open({});
+      settleTurn();
+      expect(refresh).not.toHaveBeenCalled();
+    });
   });
 
   describe('what the page loads for a thread', () => {

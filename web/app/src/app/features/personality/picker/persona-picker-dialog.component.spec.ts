@@ -5,12 +5,19 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Router } from '@angular/router';
 import { environment } from '@environments/environment';
 
+import { ChatGroup } from '../../../core/models/chat-group.model';
+import { ContextScope } from '../../../core/models/chat.model';
 import { Personality } from '../../../core/models/personality.model';
 import { makeTestPersonality } from '../../../core/models/personality.test-fixtures';
 import { PersonalityService } from '../../../core/services/personality.service';
 import { PersonaPickerDialogComponent } from './persona-picker-dialog.component';
 
 const LIST_URL = `${environment.apiUrl}/personality?page=1&limit=100`;
+const GROUPS_URL = `${environment.apiUrl}/chat-groups`;
+
+function group(id: string, name: string, scope: ContextScope = 'account'): ChatGroup {
+  return { id, name, context_scope: scope, thread_count: 0, archived_count: 0, created_at: '', updated_at: '' };
+}
 
 /**
  * #318: the app layout keeps one picker dialog mounted for the whole session, so these specs
@@ -144,11 +151,25 @@ describe('PersonaPickerDialogComponent', () => {
   });
 
   describe('new-thread form', () => {
-    function openForm(): void {
+    const garden = group('g-garden', 'Garden');
+    const playTest = group('g-play', 'Play test', 'sandbox');
+
+    function openForm(startFolder: ChatGroup | null = null): void {
       fixture.componentRef.setInput('threadForm', true);
+      fixture.componentRef.setInput('startFolder', startFolder);
       setOpen(true);
       flushList([vera, card]);
     }
+
+    async function flushGroups(results: ChatGroup[] = [garden, playTest]): Promise<void> {
+      httpMock.expectOne(GROUPS_URL).flush({ results });
+      // The list is shown once the load's own promise has settled.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      fixture.detectChanges();
+    }
+
+    // Every open asks for the folders; a spec that is not about them leaves the request unanswered.
+    afterEach(() => httpMock.match(GROUPS_URL));
 
     function el(selector: string): HTMLElement | null {
       return fixture.nativeElement.querySelector(selector);
@@ -158,14 +179,18 @@ describe('PersonaPickerDialogComponent', () => {
       return el('[data-testid="new-thread-start"] button') as HTMLButtonElement;
     }
 
-    it('orders Thread Title, Choose a Personality, then Private, with only the buttons in the footer', () => {
+    it('orders Thread Title, Choose a Personality, Folder, then Private, with only the buttons in the footer', () => {
       openForm();
 
-      const title = el('app-thread-title-field') as HTMLElement;
-      const personality = el('#new-thread-personality-heading') as HTMLElement;
-      const privateRow = el('[data-testid="new-thread-sandbox"]') as HTMLElement;
-      expect(title.compareDocumentPosition(personality) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(personality.compareDocumentPosition(privateRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const parts = [
+        'app-thread-title-field',
+        '#new-thread-personality-heading',
+        '[data-testid="new-thread-folder"]',
+        '[data-testid="new-thread-sandbox"]',
+      ].map(selector => el(selector) as HTMLElement);
+      for (const [i, part] of parts.slice(1).entries()) {
+        expect(parts[i].compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
       expect(fixture.nativeElement.textContent).not.toContain('Privacy');
       // The footer's full-width top border is the line above the buttons, so Private sits above it.
       expect(el('footer [data-testid="new-thread-sandbox"]')).toBeNull();
@@ -290,6 +315,101 @@ describe('PersonaPickerDialogComponent', () => {
       expect(component.sandboxed()).toBe(false);
     });
 
+    describe('Folder', () => {
+      const select = () => el('[data-testid="new-thread-folder"]') as HTMLSelectElement;
+      const box = () => el('[data-testid="new-thread-sandbox"] input') as HTMLInputElement;
+      const privacyText = () => el('[data-testid="new-thread-sandbox"]')?.textContent ?? '';
+
+      function choose(value: string): void {
+        select().value = value;
+        select().dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+      }
+
+      it('starts with no folder, or with the one it was opened from', async () => {
+        openForm();
+        await flushGroups();
+        expect(component.folder()).toEqual({ kind: 'none' });
+        setOpen(false);
+
+        openForm(garden);
+        await flushGroups();
+        expect(component.folder()).toEqual({ kind: 'existing', group: garden });
+        expect(select().value).toBe('g-garden');
+        setOpen(false);
+
+        // Opened from nowhere again: the last folder is not kept.
+        openForm();
+        await flushGroups();
+        expect(component.folder()).toEqual({ kind: 'none' });
+        expect(select().value).toBe('');
+      });
+
+      it('ticks and locks Private in a shared sandbox, says why, and gives back the choice made before', async () => {
+        openForm();
+        await flushGroups();
+        expect(box().checked).toBe(false);
+
+        choose('g-play');
+        expect(box().checked).toBe(true);
+        expect(box().disabled).toBe(true);
+        expect(privacyText()).toContain('Always on in a shared sandbox');
+        expect(privacyText()).toContain('share its scratchpad with the other threads in “Play test”, nothing else');
+
+        choose('g-garden');
+        expect(box().checked).toBe(false);
+        expect(box().disabled).toBe(false);
+        expect(privacyText()).toContain("Can't see your other memories");
+
+        box().click();
+        fixture.detectChanges();
+        choose('g-play');
+        choose('');
+        expect(box().checked).toBe(true);
+        expect(box().disabled).toBe(false);
+        expect(component.sandboxed()).toBe(true);
+      });
+
+      it('locks Private for a shared sandbox that is still to be made', async () => {
+        openForm();
+        await flushGroups();
+
+        choose('new:sandbox');
+
+        expect(box().checked).toBe(true);
+        expect(box().disabled).toBe(true);
+        expect(privacyText()).toContain('Always on in a shared sandbox');
+      });
+
+      it('holds Start thread back until a new folder has a name', async () => {
+        const picked: Personality[] = [];
+        component.personalityPicked.subscribe(p => picked.push(p));
+        openForm();
+        await flushGroups();
+        component.chosen.set(vera);
+        choose('new:account');
+        expect(startButton().disabled).toBe(true);
+
+        const name = el('[data-testid="new-thread-folder-name"]') as HTMLInputElement;
+        name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(picked).toEqual([]);
+
+        name.value = '   ';
+        name.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(startButton().disabled).toBe(true);
+
+        name.value = 'Orchard';
+        name.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(startButton().disabled).toBe(false);
+        expect(component.folder()).toEqual({ kind: 'new', scope: 'account', name: 'Orchard' });
+
+        name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(picked.map(p => p.id)).toEqual(['p-vera']);
+      });
+    });
+
     it('keeps the one-click pick for every other caller', () => {
       const picked: Personality[] = [];
       component.personalityPicked.subscribe(p => picked.push(p));
@@ -299,6 +419,9 @@ describe('PersonaPickerDialogComponent', () => {
       (fixture.nativeElement.querySelectorAll('[role="option"]')[0] as HTMLElement).click();
 
       expect(picked.map(p => p.id)).toEqual(['p-vera']);
+      // Folders are the new-thread form's: nobody else asks for them.
+      httpMock.expectNone(GROUPS_URL);
+      expect(el('[data-testid="new-thread-folder"]')).toBeNull();
     });
   });
 });

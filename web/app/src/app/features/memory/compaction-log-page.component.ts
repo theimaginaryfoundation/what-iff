@@ -3,6 +3,7 @@ import {
   afterNextRender,
   ChangeDetectionStrategy,
   Component,
+  computed,
   DestroyRef,
   ElementRef,
   inject,
@@ -16,6 +17,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { catchError, from, map, mergeMap, of, Subscription, toArray } from 'rxjs';
 
 import { CheckpointSnapshot, CompactionContextType, CompactionEvent, CompactionLoadedContext } from '../../core/models/memory.model';
+import { ChatGroup } from '../../core/models/chat-group.model';
 import { Chat } from '../../core/models/chat.model';
 import { Personality, PersonalityPromptChange } from '../../core/models/personality.model';
 import { ChatService } from '../../core/services/chat.service';
@@ -24,6 +26,7 @@ import { MemoryService } from '../../core/services/memory.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { SharedSandboxLookupService } from '../../core/services/shared-sandbox-lookup.service';
 import { CompactionMemoryListComponent } from './components/compaction-memory-list.component';
 import { ExtractionLogComponent } from './components/extraction-log.component';
 import {
@@ -42,6 +45,58 @@ export interface LoadedContextGroup {
   type: CompactionContextType;
   label: string;
   items: CompactionLoadedContext[];
+}
+
+/** Whose notes a checkpoint's scratchpad is, in the page's words: restoring one changes it for all of those threads. */
+interface ScratchpadReach {
+  /** Beside the "Scratchpad" heading, with `hint` as its tooltip. */
+  label: string;
+  hint: string;
+  /** The restore button's tooltip. */
+  restore: string;
+  confirmTitle: string;
+  confirmMessage: string;
+  restored: string;
+}
+
+const PERSONALITY_SCRATCHPAD: ScratchpadReach = {
+  label: 'personality-wide',
+  hint: "Notes shared across all of this personality's threads",
+  restore: "Restore this scratchpad for all of this personality's threads",
+  confirmTitle: 'Restore personality scratchpad?',
+  confirmMessage: 'This restores the scratchpad for every thread using this personality. Continue?',
+  restored: 'Scratchpad restored for this personality (shared across its threads).',
+};
+
+const THREAD_SCRATCHPAD: ScratchpadReach = {
+  label: 'this thread only',
+  hint: 'Notes this personality keeps in this sandboxed thread only',
+  restore: "Restore this sandboxed thread's own scratchpad",
+  confirmTitle: 'Restore thread scratchpad?',
+  confirmMessage: "This restores this sandboxed thread's own scratchpad. Continue?",
+  restored: 'Scratchpad restored for this thread.',
+};
+
+/** While it is not known whether other threads share the sandbox: the person must not be told that none do. */
+const SANDBOX_SCRATCHPAD: ScratchpadReach = {
+  label: 'sandbox',
+  hint: "Notes this personality keeps in this thread's sandbox",
+  restore: "Restore the scratchpad of this thread's sandbox",
+  confirmTitle: 'Restore sandbox scratchpad?',
+  confirmMessage:
+    "This restores the scratchpad of this thread's sandbox. If other threads share that sandbox, it changes for them too. Continue?",
+  restored: "Scratchpad restored for this thread's sandbox.",
+};
+
+function sharedSandboxScratchpad({ name }: ChatGroup): ScratchpadReach {
+  return {
+    label: `shared sandbox “${name}”`,
+    hint: `Notes this personality keeps for all of its threads in the shared sandbox “${name}”`,
+    restore: `Restore this scratchpad for all of this personality's threads in the shared sandbox “${name}”`,
+    confirmTitle: 'Restore shared scratchpad?',
+    confirmMessage: `This restores the scratchpad for every thread with this personality in the shared sandbox “${name}”, not only this one. Continue?`,
+    restored: `Scratchpad restored for this personality's threads in the shared sandbox “${name}”.`,
+  };
 }
 
 const LOADED_CONTEXT_GROUPS: readonly { type: CompactionContextType; label: string }[] = [
@@ -75,6 +130,7 @@ export class CompactionLogPageComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly chatService = inject(ChatService);
   private readonly personalityService = inject(PersonalityService);
+  private readonly sandboxLookup = inject(SharedSandboxLookupService);
 
   /** When true, hide the standalone page chrome (used as a Memories tab). */
   readonly embedded = input(false);
@@ -114,6 +170,13 @@ export class CompactionLogPageComponent implements OnInit {
   private linkedEventID = '';
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
+
+  constructor() {
+    // The threads whose checkpoints kept a sandbox's scratchpad; the checkpoint doesn't say whose sandbox.
+    this.sandboxLookup.follow(
+      computed(() => this.events().flatMap(event => (event.old_scratchpad ?? event.new_scratchpad)?.chat_id ?? [])),
+    );
+  }
 
   ngOnInit(): void {
     const chatID = this.route.snapshot.queryParamMap.get('chat')?.trim();
@@ -336,6 +399,13 @@ export class CompactionLogPageComponent implements OnInit {
   readonly updatedMemoryRows = updatedMemoryRows;
   readonly scopeLabel = memoryScopeLabel;
 
+  scratchpadReach(snapshot: CheckpointSnapshot | null | undefined): ScratchpadReach {
+    if (!snapshot?.chat_id) return PERSONALITY_SCRATCHPAD;
+    const sharedSandbox = this.sandboxLookup.of(snapshot.chat_id);
+    if (sharedSandbox === undefined) return SANDBOX_SCRATCHPAD;
+    return sharedSandbox ? sharedSandboxScratchpad(sharedSandbox) : THREAD_SCRATCHPAD;
+  }
+
   isSnapshotReverted(snapshot: CheckpointSnapshot | null | undefined): boolean {
     return !!snapshot && this.revertedIds().has(snapshot.id);
   }
@@ -343,19 +413,17 @@ export class CompactionLogPageComponent implements OnInit {
   async revert(snapshot: CheckpointSnapshot | null | undefined): Promise<void> {
     if (!snapshot || this.revertingId()) return;
 
-    const isScratchpad = snapshot.kind === 'scratchpad';
+    const scratchpad = snapshot.kind === 'scratchpad' ? this.scratchpadReach(snapshot) : null;
     const confirmed = await this.confirmation.confirm({
-      title: isScratchpad ? 'Restore personality scratchpad?' : 'Restore thread summary?',
-      message: isScratchpad
-        ? 'This restores the scratchpad for every thread using this personality. Continue?'
-        : 'This restores this thread to the selected checkpoint summary. Continue?',
+      title: scratchpad?.confirmTitle ?? 'Restore thread summary?',
+      message: scratchpad?.confirmMessage ?? 'This restores this thread to the selected checkpoint summary. Continue?',
       type: 'warning',
       confirmText: 'Restore',
       cancelText: 'Cancel',
     });
     if (!confirmed) return;
 
-    const label = snapshot.kind === 'scratchpad' ? 'scratchpad' : 'summary';
+    const label = scratchpad ? 'scratchpad' : 'summary';
     this.revertingId.set(snapshot.id);
     this.notice.set(null);
     this.memoryService.revertSnapshot(snapshot.id).subscribe({
@@ -364,11 +432,7 @@ export class CompactionLogPageComponent implements OnInit {
         const next = new Set(this.revertedIds());
         next.add(snapshot.id);
         this.revertedIds.set(next);
-        this.notice.set(
-          snapshot.kind === 'scratchpad'
-            ? 'Scratchpad restored for this personality (shared across its threads).'
-            : 'Thread summary restored.',
-        );
+        this.notice.set(scratchpad?.restored ?? 'Thread summary restored.');
       },
       error: err => {
         this.revertingId.set(null);
