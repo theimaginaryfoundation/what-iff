@@ -79,9 +79,29 @@ test('chat opens on the thread list when the last thread was deleted elsewhere',
   await page.goto('/learn');
   await page.evaluate(() => localStorage.setItem('lastChatId', '00000000-0000-4000-8000-000000000000'));
   await page.goto('/chat');
+  // First, or the address is right for the moment before /chat goes to the last thread.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('lastChatId'))).toBeNull();
   await expect(page.locator('app-thread-list-panel aside.panel')).toBeVisible();
   await expect(page).toHaveURL(/\/chat$/);
-  await expect(page.getByText(/404|Failed to load/)).toHaveCount(0);
+  await expect(page.getByText(/not found|Failed to load/i)).toHaveCount(0);
+});
+
+test('"Tidy your own threads" shows the list, not the thread open last', async ({ page, seed, userWithPersonality }) => {
+  const thread = await seed.thread();
+  await page.goto(`/chat/${thread.id}`);
+  await expect(page.getByText(thread.name).first()).toBeVisible();
+  const lesson = LESSONS.find(({ tryIt }) => tryIt?.threadList)!;
+  await page.goto('/learn');
+  await page.getByTestId(`lesson-${lesson.id}`).click();
+  const card = page.getByTestId('tour-card');
+  for (const [i, stop] of lesson.stops.entries()) {
+    await expect(card).toHaveAttribute('data-stop', stop.id);
+    await expect(card).toHaveAttribute('data-phase', 'showing');
+    await card.getByRole('button', { name: i === lesson.stops.length - 1 ? 'Finish' : 'Next' }).click();
+  }
+  await page.getByRole('button', { name: lesson.tryIt!.label }).click();
+  await expect(page.locator('app-thread-list-panel aside.panel').getByText(thread.name)).toBeVisible();
+  await expect(page).toHaveURL(/\/chat$/);
 });
 
 // Deployed builds supply the keys and never ask for one.

@@ -497,6 +497,11 @@ h1 {
 
 .chat-page__tour-invite {
   padding: 0 1rem 0.75rem;
+
+  // On a short screen, or with a phone's keyboard open, the room belongs to the message box.
+  @media (max-height: 30rem) {
+    display: none;
+  }
 }
 
 // Floating status while jumping to a bookmark — sits over the top of the message list so it's

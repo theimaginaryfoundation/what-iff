@@ -522,13 +522,13 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly introChat = inject(IntroChatService);
   /** The thread id in the current route, or null on bare /chat. */
   readonly routeThreadId = signal<string | null>(null);
-  /** The thread /chat went back to because this browser had it open last. */
-  private resumedThreadId: string | null = null;
-  /** That thread may have been deleted since, on another device: start from the thread list then, not from an error. */
+  /**
+   * /chat goes back to the thread this browser had open last. When that was deleted since, on
+   * another device, forget it and start from the thread list, not from an error on every visit.
+   */
   private readonly leaveGoneThread = effect(() => {
     const gone = this.session.goneThreadId();
-    if (!gone || gone !== this.resumedThreadId || gone !== this.routeThreadId()) return;
-    this.resumedThreadId = null;
+    if (!gone || gone !== this.routeThreadId() || gone !== this.chatService.getLastChatId()) return;
     this.chatService.clearLastChatId();
     void this.router.navigate(['/chat'], { replaceUrl: true });
   });
@@ -766,7 +766,6 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
         const lastChatId = this.chatService.getLastChatId();
         if (lastChatId) {
-          this.resumedThreadId = lastChatId;
           void this.router.navigate(['/chat', lastChatId], { replaceUrl: true });
           return;
         }

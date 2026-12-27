@@ -1062,11 +1062,9 @@ describe('ChatPageComponent', () => {
   it('starts from the thread list when the last active chat is gone', async () => {
     chatService.getLastChatId.mockReturnValue('deleted');
     chatService.getChat.mockReturnValue(throwError(() => new Error('Not found', { cause: { status: 404 } })));
-    params$.next(convertToParamMap({}));
-    fixture.detectChanges();
-    router.navigate.mockClear();
-
+    // A page of its own: going from /chat to the thread makes a new one.
     params$.next(convertToParamMap({ id: 'deleted' }));
+    fixture.detectChanges();
     await fixture.whenStable();
 
     expect(chatService.clearLastChatId).toHaveBeenCalled();
