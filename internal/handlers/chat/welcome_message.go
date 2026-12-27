@@ -71,6 +71,9 @@ func (h *Handler) CreateWelcomeMessage(w http.ResponseWriter, r *http.Request) {
 		nil,
 	)
 	if err != nil {
+		if handlerutils.RespondIfAccountRefused(w, h.logger, err) {
+			return
+		}
 		h.logger.Warn("failed to enqueue welcome message job",
 			zap.String("context", firstChatGreetingPromptLogContext),
 			zap.String("user_id", userID.String()),
