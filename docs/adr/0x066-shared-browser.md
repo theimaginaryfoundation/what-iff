@@ -108,6 +108,9 @@ One loadable tool with an `action`, like `diagram`, so a thread that never brows
 
 `read` returns the page as an outline built from the accessibility tree: text, and controls with a reference (`e42`).
 That works with models that see no images, and costs far less than a picture.
+`wait` holds until the page has stopped changing for three seconds, or shows a given text, for up to 45 seconds.
+It returns only what is new since the agent last looked, and says whether the page seems finished: in a long chat the answer is below what one read shows.
+A page that marks itself busy, or shows a "Stop response" button, isn't finished; after three waits with nothing new, the agent is told to stop and say so.
 Models that take images also get `screenshot`, and can click at a point in it, for pages the tree describes badly.
 
 Another site's frame (a sign-in box, a payment form) runs in a process of its own, so it is read over a session of its own and listed after the page, the largest frames first.

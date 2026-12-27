@@ -108,15 +108,7 @@ func (s *Service) Prepare(ctx context.Context, userID, chatID uuid.UUID, a Actio
 	case "scroll":
 		return free(func(ctx context.Context, p *Page) (Result, error) { return s.scroll(ctx, session, p, a) })
 	case "wait":
-		return free(func(ctx context.Context, p *Page) (Result, error) {
-			select {
-			case <-ctx.Done():
-				return Result{}, ctx.Err()
-			case <-time.After(min(max(a.Wait, time.Second), 15*time.Second)):
-			}
-			p.settle(ctx)
-			return s.read(ctx, session, p, "", 0, "Waited.")
-		})
+		return free(func(ctx context.Context, p *Page) (Result, error) { return s.wait(ctx, session, p, a) })
 	case "tabs":
 		return free(func(ctx context.Context, p *Page) (Result, error) { return s.tabs(ctx, session, p, a.Tab) })
 	case "close":
@@ -611,7 +603,7 @@ func (s *Service) after(ctx context.Context, session *models.BrowserSession, p *
 	if loc.DocumentID != t.loc.DocumentID {
 		return s.read(ctx, session, p, "", 0, did)
 	}
-	return Result{Text: did + " Still on the same page. Call read or screenshot to see what changed."}, nil
+	return Result{Text: did + " Still on the same page. Call read or screenshot to see what changed, or wait if it needs time to answer or load."}, nil
 }
 
 // show puts a tab in front and connects to it.
@@ -696,6 +688,7 @@ func (s *Service) read(ctx context.Context, session *models.BrowserSession, p *P
 		return Result{}, err
 	}
 	s.saw(ctx, session, loc)
+	s.seen.put(session.ID, seenPage{documentID: loc.DocumentID, lines: lines})
 	if did == "" {
 		s.note(ctx, session, "Read the page", nil)
 	}

@@ -78,6 +78,7 @@ type Service struct {
 	logger *zap.Logger
 	// opening holds one lock for each account that is opening a browser on this instance.
 	opening keyedLocks
+	seen    seenPages
 }
 
 // keyedLocks is a lock for each key in use.
@@ -225,6 +226,7 @@ func (s *Service) Close(ctx context.Context, session *models.BrowserSession, rea
 	if err != nil {
 		return err
 	}
+	s.seen.forget(session.ID)
 	first, err := s.store.CloseBrowserSession(ctx, session.ID, reason)
 	if err != nil || !first {
 		return err

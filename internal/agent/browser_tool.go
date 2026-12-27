@@ -42,7 +42,7 @@ var browserToolSpec = tools.FunctionToolSpec{
 			"type": "string",
 			"enum": browserActions,
 			"description": "open: go to url (opens the browser if needed). back: the previous page. read: the page as text with refs. " +
-				"screenshot: a picture of the page, if you can see images. scroll: one screen down, or up. wait: let the page work, then read it. " +
+				"screenshot: a picture of the page, if you can see images. scroll: one screen down, or up. wait: until the page has stopped changing, or shows the text in find; it returns what is new and says whether the page seems finished. Use it after sending a message or a search, before you report what came back. " +
 				"tabs: list the tabs, or switch to one. close: close the browser and forget its sign-ins. " +
 				"click, type (into a field, replacing what is there unless append), select (an option of a list), press (a key). " +
 				"hand_over: ask the user to do something in the browser themselves, and wait until they are done.",
@@ -56,12 +56,12 @@ var browserToolSpec = tools.FunctionToolSpec{
 		"append": map[string]interface{}{"type": "boolean", "description": "type: add to what the field holds instead of replacing it."},
 		"option": map[string]interface{}{"type": "string", "description": "select: the option's text."},
 		"key":    map[string]interface{}{"type": "string", "description": "press: Enter, Tab, Escape, Space, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home or End."},
-		"find":   map[string]interface{}{"type": "string", "description": "read: only the lines with this text."},
+		"find":   map[string]interface{}{"type": "string", "description": "read: only the lines with this text. wait: until this text appears."},
 		"from":   map[string]interface{}{"type": "integer", "description": "read: start at this line, to go on with a long page."},
 		"up":     map[string]interface{}{"type": "boolean", "description": "scroll: up instead of down."},
 		"tab":    map[string]interface{}{"type": "integer", "description": "tabs: the number of the tab to switch to."},
 		"seconds": map[string]interface{}{
-			"type": "integer", "description": "wait: how long, 1 to 15.",
+			"type": "integer", "description": "wait: at most how long, 1 to 45; 15 if you leave it out. It returns sooner when the page is done.",
 		},
 		"request": map[string]interface{}{"type": "string", "description": "hand_over: what you need them to do, in a sentence (\"Sign in to your library account\")."},
 	},
@@ -178,7 +178,7 @@ const maxBrowserText = 10_000
 func (args browserArgs) parse() (browser.Action, error) {
 	act := browser.Action{
 		Kind: args.Action, URL: args.URL, Text: args.Text, Append: args.Append, Enter: args.Enter, Option: args.Option, Key: args.Key,
-		Find: args.Find, From: args.From, Up: args.Up, Tab: args.Tab, Wait: time.Duration(min(max(args.Seconds, 0), 15)) * time.Second,
+		Find: args.Find, From: args.From, Up: args.Up, Tab: args.Tab, Wait: time.Duration(min(max(args.Seconds, 0), 45)) * time.Second,
 	}
 	switch args.Action {
 	case "click", "type", "select":

@@ -44,5 +44,6 @@ The shared browser beside a chat (ADR 0x066): a remote Chromium that the agent d
 - Site approvals live on the session rows and each new browser starts with those of the person's earlier ones, so there is no table of them; `ForgetBrowserSite` clears one from all rows.
 - Everything a page shows is labelled as page content for the model; secret fields' values are left out.
 - `live.moveMu` is held across calls to the browser and `live.mu` never is: the connection's read loop takes only `mu`, so holding it across a call would deadlock.
+- `wait` compares the page with what the agent last saw (`wait.go`, kept in memory per instance) and returns only what is new.
 - Input from the person is posted without waiting: a click that opens a message box isn't answered until the box is.
 - Tests drive a real Chromium (`BROWSER_TEST_PATH`, or an installed Chrome, Chromium or Edge) and are skipped where there is none.

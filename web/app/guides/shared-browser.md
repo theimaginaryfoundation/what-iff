@@ -54,7 +54,7 @@ Sometimes it asks you to take a turn, because a site wants a sign-in, a payment 
 
 ## <a id="waiting"></a>Errands That Take a While
 
-Some errands involve waiting: for a search to finish, or for someone to answer in a chat on another site. Your personality can wait a few seconds at a time, but an ordinary reply only has so many steps, and it may run out before the answer comes.
+Some errands involve waiting: for a search to finish, or for someone to answer in a chat on another site. Your personality can wait up to 45 seconds at a time and carries on as soon as the page is done, but an ordinary reply only has so many steps, and it may run out before the answer comes.
 
 For those, switch the thread's **Agent loop** to [**Advanced**](advanced-reasoning.md#composer) (also known as ReAct) first. It gives your personality many more steps to work with, so it can wait, look again and carry on.
 
