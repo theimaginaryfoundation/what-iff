@@ -538,3 +538,33 @@ ci-local: ## Run the PR CI checks locally (ARGS="--e2e --only go,frontend ...");
 .PHONY: ci-local-post
 ci-local-post: ## Run the PR CI checks locally and post/update the report as a sticky PR comment (ARGS="--pr N")
 	@./scripts/ci-local.sh --post $(ARGS)
+
+# =============================================================================
+# Complexity report (scripts/complexity/README.md)
+#
+# Deliberately not wired into pre-commit or any CI gate. This measures where
+# the code is hard to work in; it does not decide whether a change is allowed.
+# A complexity threshold that can fail a build gets routed around within a
+# week, and the route around it is worse code than the thing it rejected.
+#
+# No node_modules dependency: the tooling is stdlib-only ESM, so it runs in a
+# fresh clone in about two seconds. The two Go analysers it shells out to are
+# AST-only (they parse, they do not build), which is what lets the backfill
+# measure historical revisions without resolving their dependencies.
+# =============================================================================
+
+.PHONY: complexity
+complexity: ## Rank the hardest-to-read Go functions (ARGS="--record" to update the committed report)
+	@node scripts/complexity/cli.mjs $(ARGS)
+
+.PHONY: complexity-backfill
+complexity-backfill: ## Rebuild docs/complexity/history.json from git history (never checks anything out)
+	@node scripts/complexity/cli.mjs --backfill
+
+.PHONY: complexity-tools
+complexity-tools: ## Install the pinned AST analysers the complexity report needs
+	@node scripts/complexity/cli.mjs --install-tools
+
+.PHONY: complexity-test
+complexity-test: ## Test the complexity tooling (node --test, no deps, no Go toolchain)
+	@node --test "scripts/complexity/tests/*.test.mjs"

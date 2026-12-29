@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "points": [
+    {
+      "date": "2026-08-31",
+      "commit": "11df751d7b6a6a909f520ef83e12f0fc9d21fffc",
+      "commitDate": "2026-08-31",
+      "cyclomatic": {
+        "count": 1528,
+        "mean": 5.9948,
+        "p90": 13,
+        "p99": 31,
+        "max": 46,
+        "over15": 97,
+        "over30": 17
+      },
+      "cognitive": {
+        "count": 1287,
+        "mean": 7.9736,
+        "p90": 18,
+        "p99": 49,
+        "max": 85,
+        "over15": 178,
+        "over30": 48
+      },
+      "sourceLines": 24870,
+      "duplicated": 0.3762
+    },
+    {
+      "date": "2026-09-30",
+      "commit": "1dca1f84c1f379e800d64ca32bb628867a1e8224",
+      "commitDate": "2026-09-30",
+      "cyclomatic": {
+        "count": 2034,
+        "mean": 5.6382,
+        "p90": 12,
+        "p99": 32,
+        "max": 46,
+        "over15": 119,
+        "over30": 23
+      },
+      "cognitive": {
+        "count": 1698,
+        "mean": 7.3834,
+        "p90": 17,
+        "p99": 51,
+        "max": 103,
+        "over15": 201,
+        "over30": 61
+      },
+      "sourceLines": 31031,
+      "duplicated": 0.3517
+    },
+    {
+      "date": "2026-10-31",
+      "commit": "cc16a94534262df684ba37dcca897cebe1883fec",
+      "commitDate": "2026-10-31",
+      "cyclomatic": {
+        "count": 3425,
+        "mean": 5.1793,
+        "p90": 11,
+        "p99": 28,
+        "max": 56,
+        "over15": 166,
+        "over30": 28
+      },
+      "cognitive": {
+        "count": 2770,
+        "mean": 6.6736,
+        "p90": 16,
+        "p99": 45,
+        "max": 102,
+        "over15": 284,
+        "over30": 75
+      },
+      "sourceLines": 45333,
+      "duplicated": 0.3361
+    },
+    {
+      "date": "2026-11-30",
+      "commit": "9d99b71c01c4d9ff09ba333ec1b89eba76a99a99",
+      "commitDate": "2026-11-30",
+      "cyclomatic": {
+        "count": 4825,
+        "mean": 5.2197,
+        "p90": 11,
+        "p99": 27,
+        "max": 68,
+        "over15": 231,
+        "over30": 36
+      },
+      "cognitive": {
+        "count": 3934,
+        "mean": 6.6734,
+        "p90": 16,
+        "p99": 45,
+        "max": 102,
+        "over15": 418,
+        "over30": 98
+      },
+      "sourceLines": 60497,
+      "duplicated": 0.3137
+    },
+    {
+      "date": "2026-12-29",
+      "commit": "456cc46b7ccc4708166ed7e0f6c93c14b96691e0",
+      "commitDate": "2026-12-27",
+      "cyclomatic": {
+        "count": 6670,
+        "mean": 5.1429,
+        "p90": 11,
+        "p99": 27,
+        "max": 74,
+        "over15": 324,
+        "over30": 48
+      },
+      "cognitive": {
+        "count": 5361,
+        "mean": 6.5592,
+        "p90": 15,
+        "p99": 44,
+        "max": 113,
+        "over15": 535,
+        "over30": 135
+      },
+      "sourceLines": 80656,
+      "duplicated": 0.2956
+    }
+  ]
+}
