@@ -224,7 +224,15 @@ export function dupFraction(dir) {
   let sourceLines = 0;
   let comparedLines = 0;
   for (const file of walkGo(dir)) {
-    for (const raw of readFileSync(file, 'utf8').split('\n')) {
+    const lines = readFileSync(file, 'utf8').split('\n');
+    // A newline-terminated file splits into a trailing empty element that is
+    // not a line. Nearly every Go file ends in a newline, so counting it
+    // added one phantom line per file — 896 of them here, which rode into
+    // the committed series as a source-line total nobody could reproduce
+    // with `wc -l`. Popping only an empty last element leaves a file without
+    // a final newline correctly counted.
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    for (const raw of lines) {
       sourceLines++;
       const line = raw.trim();
       // Short lines and comments are skipped for the comparison: a tree is
@@ -294,6 +302,8 @@ export function measure(dir, { worstN = 15 } = {}) {
     );
   }
 
+  const cognitBy = new Map(cognit.map((r) => [r.pos, r.score]));
+
   const decorate = (r) => {
     const cc = cycloBy.get(r.pos) ?? null;
     const cg = r.kind === 'cognitive' ? r.score : cognitBy.get(r.pos) ?? null;
@@ -312,7 +322,6 @@ export function measure(dir, { worstN = 15 } = {}) {
       ratio: cc && cg ? Number((cg / cc).toFixed(2)) : null,
     };
   };
-  const cognitBy = new Map(cognit.map((r) => [r.pos, r.score]));
   const top = (rows, kind) =>
     [...rows]
       .sort((a, b) => b.score - a.score || a.pos.localeCompare(b.pos))

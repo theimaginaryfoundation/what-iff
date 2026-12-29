@@ -1,5 +1,5 @@
 {
-  "schema": 3,
+  "schema": 4,
   "points": [
     {
       "date": "2025-09-30",
@@ -24,7 +24,7 @@
         "over15": 24,
         "over30": 2
       },
-      "sourceLines": 8935,
+      "sourceLines": 8857,
       "comparedLines": 3483,
       "duplicated": 0.5159
     },
@@ -51,7 +51,7 @@
         "over15": 28,
         "over30": 5
       },
-      "sourceLines": 11285,
+      "sourceLines": 11201,
       "comparedLines": 4476,
       "duplicated": 0.4643
     },
@@ -78,7 +78,7 @@
         "over15": 28,
         "over30": 5
       },
-      "sourceLines": 13555,
+      "sourceLines": 13453,
       "comparedLines": 5513,
       "duplicated": 0.4221
     },
@@ -105,7 +105,7 @@
         "over15": 34,
         "over30": 5
       },
-      "sourceLines": 15680,
+      "sourceLines": 15562,
       "comparedLines": 6496,
       "duplicated": 0.4301
     },
@@ -132,7 +132,7 @@
         "over15": 42,
         "over30": 6
       },
-      "sourceLines": 19071,
+      "sourceLines": 18931,
       "comparedLines": 7952,
       "duplicated": 0.4013
     },
@@ -159,7 +159,7 @@
         "over15": 42,
         "over30": 6
       },
-      "sourceLines": 19110,
+      "sourceLines": 18970,
       "comparedLines": 7976,
       "duplicated": 0.4015
     },
@@ -186,7 +186,7 @@
         "over15": 78,
         "over30": 19
       },
-      "sourceLines": 33302,
+      "sourceLines": 33075,
       "comparedLines": 13813,
       "duplicated": 0.3885
     },
@@ -213,7 +213,7 @@
         "over15": 98,
         "over30": 27
       },
-      "sourceLines": 40996,
+      "sourceLines": 40721,
       "comparedLines": 17274,
       "duplicated": 0.3839
     },
@@ -240,7 +240,7 @@
         "over15": 156,
         "over30": 48
       },
-      "sourceLines": 54742,
+      "sourceLines": 54417,
       "comparedLines": 23548,
       "duplicated": 0.3742
     },
@@ -267,7 +267,7 @@
         "over15": 176,
         "over30": 53
       },
-      "sourceLines": 60875,
+      "sourceLines": 60531,
       "comparedLines": 26364,
       "duplicated": 0.3731
     },
@@ -294,7 +294,7 @@
         "over15": 194,
         "over30": 53
       },
-      "sourceLines": 65169,
+      "sourceLines": 64805,
       "comparedLines": 28199,
       "duplicated": 0.3758
     },
@@ -321,7 +321,7 @@
         "over15": 196,
         "over30": 52
       },
-      "sourceLines": 68367,
+      "sourceLines": 67995,
       "comparedLines": 29547,
       "duplicated": 0.3698
     },
@@ -348,7 +348,7 @@
         "over15": 178,
         "over30": 48
       },
-      "sourceLines": 58547,
+      "sourceLines": 58214,
       "comparedLines": 24870,
       "duplicated": 0.3762
     },
@@ -375,7 +375,7 @@
         "over15": 201,
         "over30": 61
       },
-      "sourceLines": 73214,
+      "sourceLines": 72824,
       "comparedLines": 31031,
       "duplicated": 0.3517
     },
@@ -402,7 +402,7 @@
         "over15": 284,
         "over30": 75
       },
-      "sourceLines": 109068,
+      "sourceLines": 108535,
       "comparedLines": 45333,
       "duplicated": 0.3361
     },
@@ -429,14 +429,14 @@
         "over15": 418,
         "over30": 98
       },
-      "sourceLines": 146998,
+      "sourceLines": 146311,
       "comparedLines": 60497,
       "duplicated": 0.3137
     },
     {
       "date": "2026-12-29",
       "source": "this-repository",
-      "commit": "30d9cc9985f77394a1cf0521fb04435f9f3714a6",
+      "commit": "9d4eedffbc3514f4c6e5e965615e95c9bf4297a8",
       "commitDate": "2026-12-29",
       "cyclomatic": {
         "count": 6670,
@@ -456,7 +456,7 @@
         "over15": 535,
         "over30": 135
       },
-      "sourceLines": 197535,
+      "sourceLines": 196639,
       "comparedLines": 80656,
       "duplicated": 0.2956
     }

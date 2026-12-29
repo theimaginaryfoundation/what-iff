@@ -9,7 +9,7 @@
 
 import { monthsListed } from './watchlist.mjs';
 
-export const SCHEMA = 3;
+export const SCHEMA = 4;
 
 /** Rows measured from a predecessor repository carry this marker. */
 export const PRIOR_SOURCE = 'predecessor';

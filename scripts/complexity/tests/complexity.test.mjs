@@ -79,6 +79,31 @@ test('stats: percentiles are nearest-rank, not off-by-one', () => {
   assert.equal(s.p99, 99);
 });
 
+test('dupFraction: a newline-terminated file has no phantom last line', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { dupFraction } = await import('../measure.mjs');
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'cx-test-'));
+  try {
+    // Two lines plus a trailing newline. `split('\n')` yields three elements,
+    // the last of them empty — which is a terminator, not a line.
+    writeFileSync(path.join(dir, 'a.go'), 'package a\nvar x = 1\n');
+    assert.equal(dupFraction(dir).sourceLines, 2);
+
+    // A file with no final newline keeps all of its lines.
+    writeFileSync(path.join(dir, 'b.go'), 'package b\nvar y = 2');
+    assert.equal(dupFraction(dir).sourceLines, 4);
+
+    // A genuinely blank last line before the terminator still counts.
+    writeFileSync(path.join(dir, 'c.go'), 'package c\n\n');
+    assert.equal(dupFraction(dir).sourceLines, 6);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('stats: percentiles stay in range for a tiny sample', () => {
   const s = stats([7]);
   assert.equal(s.p90, 7);

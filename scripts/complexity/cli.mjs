@@ -92,7 +92,17 @@ function parseArgs(argv) {
   return options;
 }
 
-function readHistory() {
+/**
+ * `tolerateSchema` is for backfill, and only backfill.
+ *
+ * A schema mismatch tells every other mode to stop, because mixing two
+ * measurement methods in one table is the failure this guards against. But
+ * the remedy it points at is backfill — so if backfill also refuses, the
+ * tool has bricked itself and the instruction in its own error message is
+ * a dead end. Backfill rebuilds every row it can anyway; all it needs from
+ * the old file is the rows it cannot.
+ */
+function readHistory({ tolerateSchema = false } = {}) {
   if (!existsSync(HISTORY)) return { schema: SCHEMA, points: [], watchlist: {} };
   let parsed;
   try {
@@ -109,12 +119,20 @@ function readHistory() {
   }
   if (parsed.schema !== SCHEMA) {
     // Refusing beats silently mixing two methods in one table. The exclusion
-    // expression defines every number in the file; a schema bump means it
-    // moved, and the only correct response is a full rebuild.
-    throw new Error(
-      `history.json is schema ${parsed.schema}, this tool writes ${SCHEMA}. ` +
-        `The measurement method changed — rebuild with 'make complexity-backfill'.`,
+    // table defines every number in the file; a schema bump means it moved,
+    // and the only correct response is a full rebuild.
+    if (!tolerateSchema) {
+      throw new Error(
+        `history.json is schema ${parsed.schema}, this tool writes ${SCHEMA}. ` +
+          `The measurement method changed — rebuild with 'make complexity-backfill'.`,
+      );
+    }
+    console.warn(
+      `complexity: history.json is schema ${parsed.schema}, this tool writes ${SCHEMA}. ` +
+        `Rebuilding. Rows that cannot be re-measured here are dropped rather than carried ` +
+        `forward on the old method — pass --prior <path to a clone> to rebuild those too.`,
     );
+    return { schema: SCHEMA, points: [], watchlist: parsed.watchlist ?? {} };
   }
   return parsed;
 }
@@ -144,7 +162,7 @@ function main() {
   }
 
   if (options.backfill) {
-    const existing = existsSync(HISTORY) ? readHistory() : { points: [], watchlist: {} };
+    const existing = readHistory({ tolerateSchema: true });
     for (const dir of options.priors) {
       if (!existsSync(dir)) throw new Error(`--prior ${dir}: no such directory`);
     }
@@ -263,7 +281,14 @@ function main() {
         `cyclomatic mean ${result.cyclomatic.mean.toFixed(2)} · ` +
         `cognitive mean ${result.cognitive.mean.toFixed(2)} · ` +
         `${result.cyclomatic.over30} over cyclomatic 30 · ` +
-        `${(result.duplicated * 100).toFixed(1)}% duplicated\n` +
+        `${result.sourceLines.toLocaleString('en-US')} Go source lines\n\n` +
+        // Spelled out because this digest becomes the pull request body, and
+        // a bare "29.6% duplicated" next to a source-line total reads as a
+        // percentage of that total. It is not: the denominator excludes
+        // short lines and comments, and is well under half the size.
+        `${(result.duplicated * 100).toFixed(1)}% duplicated, measured over the ` +
+        `${result.comparedLines.toLocaleString('en-US')} lines longer than 20 characters that are not \`//\` comments ` +
+        `(not over all ${result.sourceLines.toLocaleString('en-US')} source lines).\n` +
         (prev
           ? `\nPrevious point ${prev.date}: cyclomatic mean ${prev.cyclomatic.mean.toFixed(2)}, ${prev.cyclomatic.over30} over 30.\n`
           : '') +
