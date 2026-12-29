@@ -51,6 +51,7 @@ func TestAddLessonCompletionConcurrently(t *testing.T) {
 	errs := make([]error, 8)
 	var wg sync.WaitGroup
 	for i := range errs {
+		// WaitGroup.Go (Go 1.25) does its own Add and Done.
 		wg.Go(func() { errs[i] = ds.AddLessonCompletion(ctx, owner, "first-look") })
 	}
 	wg.Wait()
