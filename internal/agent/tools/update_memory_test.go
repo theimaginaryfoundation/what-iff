@@ -75,6 +75,23 @@ func TestUpdateMemory_CorrectsInPlaceAndReembeds(t *testing.T) {
 	assert.Equal(t, MemoryUpdate{MemoryID: mem.ID, Before: "Works at Acme as a junior dev", After: "Works at Acme as a senior dev", Reason: "promoted"}, *update)
 }
 
+func TestUpdateMemory_ChangesTheConfidenceOnlyWhenGivenOne(t *testing.T) {
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
+	high := models.MemoryConfidenceHigh
+	for arg, want := range map[string]*models.MemoryConfidence{
+		``:                        nil,
+		`,"confidence":"high"`:    &high,
+		`,"confidence":"certain"`: nil,
+		`,"confidence":1`:         nil,
+	} {
+		mem := &models.Memory{ID: uuid.New(), Content: "Might like tea", Scope: MemoryScopeUser, Status: models.MemoryStatusActive}
+		store := &fakeUpdateMemoryStore{mem: mem}
+		res, _ := runUpdateMemory(t, store, chat, false, fmt.Sprintf(`{"memory_id":"%s","content":"Likes tea","reason":"said so"%s}`, mem.ID, arg))
+		require.True(t, res.Success, arg+res.Error)
+		assert.Equal(t, want, store.patch.Confidence, arg)
+	}
+}
+
 func TestUpdateMemory_Refusals(t *testing.T) {
 	personalityID, otherPersonality := uuid.New(), uuid.New()
 	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), PersonalityID: personalityID}

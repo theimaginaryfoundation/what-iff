@@ -371,6 +371,13 @@ function:
         items:
           type: string
         type: array
+      confidence:
+        description: Optional: how sure you are that this is true and will stay true. high: the person it is about said it plainly or confirmed it, and it is unlikely to change. medium: probably true, but may change. low: your own guess or inference, or likely short-lived. Leave it out if you can't tell; that counts as medium.
+        enum:
+          - low
+          - medium
+          - high
+        type: string
       content:
         description: The memory: one specific, durable fact, preference or piece of context, written so it makes sense on its own later. Not a log of the session. Refer to a person, place or project that has (or deserves) an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.
         type: string

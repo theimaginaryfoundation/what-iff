@@ -104,6 +104,11 @@ To keep it from becoming noise:
 
 The tool wording also asks the model to write the other people and projects a fact turns on as `[[Name]]`, which is how a name with no page yet gets one (it counts toward the three subjects).
 
+The save also takes an optional `confidence`: `low`, `medium` or `high`, the same three levels checkpoint extraction uses.
+Three is enough: a model can tell what someone said plainly from its own guess, but not 70% from 80%.
+`high` is described as something the person said or confirmed, so it is not the answer for everything.
+A missing or unknown value is saved as `medium`, and never fails the save.
+
 ### 3. The result shows what happened
 
 The `create_memory` result keeps its fields (`success`, `memory_id`, `content`, `scope`) and adds `entities`: for each subject, the page name and what happened (`created`, `appended`, `unchanged`, `skipped`) with the reason.

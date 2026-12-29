@@ -24,7 +24,7 @@ func TestCollapseExtractedMemories_DedupesByContentAndScope(t *testing.T) {
 
 	userTea := byContent["Likes tea|User"]
 	require.Equal(t, 2, userTea.BatchDuplicateCount)
-	require.Equal(t, models.MemoryConfidenceLow, userTea.Confidence)
+	require.Equal(t, models.MemoryConfidenceHigh, userTea.Confidence, "a repeat never lowers confidence")
 
 	chatTea := byContent["likes tea|Chat"]
 	require.Equal(t, 1, chatTea.BatchDuplicateCount)

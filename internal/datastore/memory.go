@@ -206,6 +206,13 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 		pinnedPersonalityID = d.autoPinPersonalityIDTx(ctx, tx, memory.Scope(mem.Scope), activePersonalityID)
 	}
 
+	// Zero is a caller that did not set a confidence: no request can ask for it (the lowest bucket
+	// is stored as 0.3), and stored as 0 the memory would read as certainly wrong.
+	confidence := models.ClampConfidence(mem.Confidence)
+	if confidence == 0 {
+		confidence = models.DefaultMemoryConfidence
+	}
+
 	// Create memory
 	memCreate := tx.Memory.Create().
 		SetContent(mem.Content).
@@ -213,7 +220,7 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 		SetOwnerID(userID).
 		SetType(memory.TypeContext).
 		SetStatus(normalizeMemoryStatus(mem.Status)).
-		SetConfidence(models.ClampConfidence(mem.Confidence)).
+		SetConfidence(confidence).
 		SetStarred(mem.Starred).
 		SetProvenance(memory.Provenance(mem.Provenance.OrDefault())).
 		SetNillableSourceSpeaker(models.OriginFrom(mem.Provenance, mem.SourceSpeaker, mem.SourcePlatform).SpeakerPtr()).
@@ -603,9 +610,10 @@ func (d *Datastore) updateMemoryTx(ctx context.Context, tx *ent.Tx, userID, memo
 		nextStatus = *patch.Status
 	}
 
-	nextConfidence := models.MemoryConfidenceFromFloat(existing.Confidence)
+	// Without a new bucket the stored value stays exactly as it is.
+	nextConfidence := existing.Confidence
 	if patch.Confidence != nil {
-		nextConfidence = *patch.Confidence
+		nextConfidence = patch.Confidence.Float()
 	}
 
 	nextProvenance := models.MemoryProvenance(existing.Provenance).OrDefault()
@@ -647,7 +655,6 @@ func (d *Datastore) updateMemoryTx(ctx context.Context, tx *ent.Tx, userID, memo
 		PinnedPersonalityID: nextPinnedID,
 		Type:                nextType,
 		Starred:             nextStarred,
-		Confidence:          nextConfidence,
 	}
 	if err := validateLevelInput(input); err != nil {
 		return nil, err
@@ -691,7 +698,7 @@ func (d *Datastore) updateMemoryTx(ctx context.Context, tx *ent.Tx, userID, memo
 		SetScope(scope).
 		SetType(memory.Type(nextType)).
 		SetStatus(normalizeMemoryStatus(nextStatus)).
-		SetConfidence(nextConfidence.Float()).
+		SetConfidence(nextConfidence).
 		SetStarred(nextStarred).
 		SetProvenance(memory.Provenance(nextProvenance)).
 		SetUpdatedAt(time.Now())
