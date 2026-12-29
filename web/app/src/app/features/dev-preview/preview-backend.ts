@@ -4,7 +4,7 @@ import { of } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { ChatMessage } from '../../core/models/message.model';
-import { THREAD_ACTIONS, ThreadActions } from '../chat/thread-actions';
+import { THREAD_ACTIONS, ThreadActions, ThreadLineage } from '../chat/thread-actions';
 import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads, previewCheckpoints } from './preview-data';
 
 /**
@@ -15,6 +15,7 @@ import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads, p
 const FLAG = 'whatiff-ui-preview';
 const STORE = 'whatiff-ui-preview-threads';
 const NOW = '2026-12-16T09:00:00.000Z';
+const JOB_PREFIX = 'preview-job-';
 
 export function isUiPreview(): boolean {
   return sessionStorage.getItem(FLAG) === '1';
@@ -94,7 +95,13 @@ function respond(req: HttpRequest<unknown>): unknown {
     return page(previewCheckpoints().filter(e => (!message || e.assistant_message_id === message) && (!chat || e.chat_id === chat)));
   }
 
+  // Every job in the preview finished the moment it was asked for.
+  if (root === 'job' && id?.startsWith(JOB_PREFIX)) {
+    return { id, job_type: 'chat_message', status: 'complete', result_id: id.slice(JOB_PREFIX.length), created_at: NOW, updated_at: NOW };
+  }
+
   if (root === 'chat') {
+    if (id === 'chat-message') return threads.flatMap(t => t.messages).find(m => m.id === child) ?? {};
     if (!id) {
       const archived = url.searchParams.get('archived') === 'true';
       const starred = url.searchParams.get('is_favorite') === 'true';
@@ -118,6 +125,11 @@ function respond(req: HttpRequest<unknown>): unknown {
       }
       // Newest first, as the API returns them.
       if (read && !childId) return page([...thread.messages].reverse());
+      if (req.method === 'POST' && !childId) {
+        const sent = sampleTurn(thread, String(body['message'] ?? ''));
+        save(threads);
+        return sent;
+      }
       return {};
     }
     if (child === 'bookmarks') {
@@ -137,7 +149,40 @@ export const previewInterceptor: HttpInterceptorFn = (req, next) => {
   return of(new HttpResponse({ status: 200, body: respond(req), url: req.url }));
 };
 
-/** Fork and Re-run over the sample data. Both reload, so every part of the screen reads the change. */
+/** "Branch - Name", then "Branch 2 - Name": a branch of a branch keeps the original's name. */
+function forkName(source: string, threads: PreviewThread[]): string {
+  const original = source.replace(/^Branch( \d+)? - /, '');
+  const taken = new Set(threads.map(t => t.chat.name));
+  let name = `Branch - ${original}`;
+  for (let n = 2; taken.has(name); n++) name = `Branch ${n} - ${original}`;
+  return name;
+}
+
+/** Adds the person's message and a sample reply to a thread, answering as the send endpoint does. */
+function sampleTurn(thread: PreviewThread, text: string) {
+  const at = new Date().toISOString();
+  const base = { chat_id: thread.chat.id, read_status: 'read', sent_at: at } as const;
+  const userId = crypto.randomUUID();
+  const replyId = crypto.randomUUID();
+  thread.messages.push(
+    { ...base, id: userId, origin: 'User', message: text },
+    {
+      ...base,
+      id: replyId,
+      origin: 'Assistant',
+      message: `Sample reply in “${thread.chat.name}”. Nothing was sent to a model.`,
+      generation_model: PREVIEW_MODELS[0].name,
+    },
+  );
+  thread.chat.last_message_time = at;
+  return { id: userId, job_id: `${JOB_PREFIX}${replyId}`, type: 'chat_message' };
+}
+
+/**
+ * Fork and Re-run over the sample data. Both reload, so every part of the screen reads the change.
+ * A branch copies through the chosen reply into a new thread and leaves bookmarks behind, as the API
+ * does (ADR 0x063). The name is ours, sent as the API's `name`: branches are numbered, never stacked.
+ */
 const previewThreadActions: ThreadActions = {
   fork(message: ChatMessage): void {
     const threads = load();
@@ -145,12 +190,27 @@ const previewThreadActions: ThreadActions = {
     if (!source) return;
     const id = crypto.randomUUID();
     const end = source.messages.findIndex(m => m.id === message.id) + 1;
-    threads.push({
-      chat: { ...source.chat, id, name: `${source.chat.name} (fork)`, is_favorite: false },
-      messages: source.messages.slice(0, end).map((m, i) => ({ ...m, id: `${id}-${i + 1}`, chat_id: id })),
+    threads.unshift({
+      forkedFrom: source.chat.id,
+      chat: {
+        ...source.chat,
+        id,
+        name: forkName(source.chat.name, threads),
+        is_favorite: false,
+        last_message_time: new Date().toISOString(),
+      },
+      messages: source.messages.slice(0, end).map(m => ({ ...m, id: crypto.randomUUID(), chat_id: id, bookmarked: false })),
     });
     save(threads);
     location.assign(`/chat/${id}`);
+  },
+  lineage(chatId: string): ThreadLineage {
+    const threads = load();
+    const from = threads.find(t => t.chat.id === chatId)?.forkedFrom;
+    const parent = threads.find(t => t.chat.id === from);
+    return {
+      parent: from ? { id: from, name: parent?.chat.name ?? '', deleted: !parent } : null,
+    };
   },
   rerun(message: ChatMessage): void {
     const threads = load();

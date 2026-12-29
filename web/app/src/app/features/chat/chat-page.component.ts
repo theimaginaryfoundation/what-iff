@@ -41,6 +41,7 @@ import { ChatComposerComponent, GalleryPick } from './components/chat-composer/c
 import { MessageListComponent } from './components/message-list/message-list.component';
 import { AgentPromptCardComponent } from './components/agent-prompt-card/agent-prompt-card.component';
 import { THREAD_ACTIONS } from './thread-actions';
+import { ThreadLineageComponent } from './components/thread-lineage/thread-lineage.component';
 import { ThreadBookmarksComponent } from './components/thread-bookmarks/thread-bookmarks.component';
 import { MessageService } from '../../core/services/message.service';
 import { McpAppService } from '../../core/services/mcp-app.service';
@@ -138,6 +139,7 @@ const EXPORT_FEEDBACK_MS = 6000;
     ChatComposerComponent,
     MessageListComponent,
     ThreadBookmarksComponent,
+    ThreadLineageComponent,
     PersonaPickerDialogComponent,
     ToolCallDetailModalComponent,
     SketchOverlayComponent,
@@ -254,6 +256,10 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly bookmarks = signal<MessageBookmark[]>([]);
   /** Fork and Re-run, where something can carry them out; see `THREAD_ACTIONS`. */
   readonly threadActions = inject(THREAD_ACTIONS, { optional: true });
+  readonly threadLineage = computed(() => {
+    const id = this.session.thread()?.id;
+    return id ? (this.threadActions?.lineage?.(id) ?? null) : null;
+  });
   private readonly messageList = viewChild(MessageListComponent);
   /** Most recent assistant message that captured a Context X-ray, or null. */
   readonly latestContextMessage = computed(() => {

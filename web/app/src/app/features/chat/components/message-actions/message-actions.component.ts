@@ -52,7 +52,7 @@ export function formatFullStamp(iso: string): string {
 
 /**
  * The row under a message. Every message gets its date, copy and bookmark; a reply also gets read
- * aloud, context and a "…" menu with the full date, model, mode, fork and re-run. Read-aloud is handled here
+ * aloud, context and a "…" menu with the full date, model, mode, branch and re-run. Read-aloud is handled here
  * (the personality's voice when it has one, else the browser's speech synthesis); every other action
  * is emitted to the parent.
  */
@@ -173,7 +173,7 @@ export function formatFullStamp(iso: string): string {
                 @if (threadActions()) {
                   <button type="button" class="more__item bubble__fork" (click)="onFork()">
                     <ui-fork-icon [size]="14" />
-                    <span>Fork thread from here</span>
+                    <span>Branch from here</span>
                   </button>
                   <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
                     <ui-refresh-icon [size]="14" />

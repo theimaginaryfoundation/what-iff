@@ -157,6 +157,10 @@
         </div>
       }
 
+      @if (threadLineage(); as lineage) {
+        <app-thread-lineage [lineage]="lineage" />
+      }
+
       <section class="chat-page__body-row" aria-label="Conversation workspace">
         <div class="chat-page__conversation-column">
           <nav class="chat-page__context-rail" aria-label="Conversation context shortcuts">

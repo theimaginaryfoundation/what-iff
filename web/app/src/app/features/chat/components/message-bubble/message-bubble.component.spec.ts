@@ -371,7 +371,7 @@ describe('MessageBubbleComponent', () => {
     expect(spy).toHaveBeenCalled();
   });
 
-  it('shows an agent reply date in the row and keeps model, fork and re-run in the More options menu', () => {
+  it('shows an agent reply date in the row and keeps model, branch and re-run in the More options menu', () => {
     fixture.componentRef.setInput('message', { ...message('Assistant'), generation_model: 'claude-sonnet' });
     fixture.componentRef.setInput('threadActions', true);
     fixture.detectChanges();
