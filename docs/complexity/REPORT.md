@@ -1,6 +1,6 @@
 # Complexity report
 
-Generated 2026-12-29 from `f79144bba425`.
+Generated 2026-12-29 from `30d9cc9985f7`.
 Regenerate with `make complexity`; record a new point with
 `make complexity ARGS="--record"`.
 
@@ -12,8 +12,14 @@ Regenerate with `make complexity`; record a new point with
 | Cyclomatic complexity, mean | 5.14 | −0.08 |
 | Cognitive complexity, mean | 6.56 | −0.11 |
 | Functions over cyclomatic 30 | 48 | +12 |
-| Duplicated source lines | 29.6% | −1.8 pt |
-| Go source lines | 80,656 | +20,159 |
+| Duplicated lines | 29.6% | −1.8 pt |
+| Go source lines | 197,535 | +50,537 |
+
+*Go source lines* counts every line of the measured files. The duplication
+percentage is over a smaller set — the 80,656 lines longer than 20 characters
+that are not `//` comments — because a Go tree is full of `}` and
+`if err != nil {`, and counting those as duplicates would put the fraction
+near 1.0 in any repository and measure nothing.
 
 The two means are over different populations, so compare each to its own
 history and never to the other. `gocyclo` scores every function with a floor
@@ -79,25 +85,25 @@ which is a different question from how bad it is.
 
 ## The series
 
-| Date | Source | Functions | Cyclomatic mean | Cognitive mean | CC > 30 | Duplicated lines | Source lines |
+| Date | Source | Functions | Cyclomatic mean | Cognitive mean | CC > 30 | Duplicated | Go source lines |
 |---|---|---|---|---|---|---|---|
-| 2025-09-30 | predecessor † | 178 | 6.65 | 8.56 | 0 | 51.6% | 3,483 |
-| 2025-10-31 | predecessor † | 225 | 6.50 | 8.70 | 1 | 46.4% | 4,476 |
-| 2025-11-30 | predecessor † | 286 | 5.84 | 7.88 | 1 | 42.2% | 5,513 |
-| 2025-12-31 | predecessor † | 339 | 5.77 | 7.52 | 1 | 43.0% | 6,496 |
-| 2026-01-31 | predecessor † | 420 | 5.74 | 7.48 | 1 | 40.1% | 7,952 |
-| 2026-02-28 | predecessor † | 420 | 5.75 | 7.51 | 1 | 40.2% | 7,976 |
-| 2026-03-31 | predecessor † | 775 | 5.91 | 7.87 | 8 | 38.9% | 13,813 |
-| 2026-04-30 | predecessor † | 987 | 5.88 | 7.89 | 9 | 38.4% | 17,274 |
-| 2026-05-31 | predecessor † | 1,311 | 6.22 | 8.47 | 18 | 37.4% | 23,548 |
-| 2026-06-30 | predecessor † | 1,462 | 6.22 | 8.48 | 19 | 37.3% | 26,364 |
-| 2026-07-31 | predecessor † | 1,661 | 6.01 | 8.15 | 18 | 37.6% | 28,199 |
-| 2026-08-27 | predecessor † | 1,768 | 5.99 | 7.96 | 19 | 37.0% | 29,547 |
-| 2026-08-31 | this repo | 1,528 | 5.99 | 7.97 | 17 | 37.6% | 24,870 |
-| 2026-09-30 | this repo | 2,034 | 5.64 | 7.38 | 23 | 35.2% | 31,031 |
-| 2026-10-31 | this repo | 3,425 | 5.18 | 6.67 | 28 | 33.6% | 45,333 |
-| 2026-11-30 | this repo | 4,825 | 5.22 | 6.67 | 36 | 31.4% | 60,497 |
-| 2026-12-29 | this repo | 6,670 | 5.14 | 6.56 | 48 | 29.6% | 80,656 |
+| 2025-09-30 | predecessor † | 178 | 6.65 | 8.56 | 0 | 51.6% | 8,935 |
+| 2025-10-31 | predecessor † | 225 | 6.50 | 8.70 | 1 | 46.4% | 11,285 |
+| 2025-11-30 | predecessor † | 286 | 5.84 | 7.88 | 1 | 42.2% | 13,555 |
+| 2025-12-31 | predecessor † | 339 | 5.77 | 7.52 | 1 | 43.0% | 15,680 |
+| 2026-01-31 | predecessor † | 420 | 5.74 | 7.48 | 1 | 40.1% | 19,071 |
+| 2026-02-28 | predecessor † | 420 | 5.75 | 7.51 | 1 | 40.2% | 19,110 |
+| 2026-03-31 | predecessor † | 775 | 5.91 | 7.87 | 8 | 38.9% | 33,302 |
+| 2026-04-30 | predecessor † | 987 | 5.88 | 7.89 | 9 | 38.4% | 40,996 |
+| 2026-05-31 | predecessor † | 1,311 | 6.22 | 8.47 | 18 | 37.4% | 54,742 |
+| 2026-06-30 | predecessor † | 1,462 | 6.22 | 8.48 | 19 | 37.3% | 60,875 |
+| 2026-07-31 | predecessor † | 1,661 | 6.01 | 8.15 | 18 | 37.6% | 65,169 |
+| 2026-08-27 | predecessor † | 1,768 | 5.99 | 7.96 | 19 | 37.0% | 68,367 |
+| 2026-08-31 | this repo | 1,528 | 5.99 | 7.97 | 17 | 37.6% | 58,547 |
+| 2026-09-30 | this repo | 2,034 | 5.64 | 7.38 | 23 | 35.2% | 73,214 |
+| 2026-10-31 | this repo | 3,425 | 5.18 | 6.67 | 28 | 33.6% | 109,068 |
+| 2026-11-30 | this repo | 4,825 | 5.22 | 6.67 | 36 | 31.4% | 146,998 |
+| 2026-12-29 | this repo | 6,670 | 5.14 | 6.56 | 48 | 29.6% | 197,535 |
 
 **† Not verifiable from this repository.** 12 early rows were measured from the
 private predecessor codebase this project was extracted from, before the

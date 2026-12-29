@@ -201,7 +201,7 @@ function main() {
         `cyclomatic mean ${result.cyclomatic.mean.toFixed(2)} · ` +
         `cognitive mean ${result.cognitive.mean.toFixed(2)} (over ${result.cognitive.count.toLocaleString('en-US')} branching functions) · ` +
         `${result.cyclomatic.over30} functions over cyclomatic 30 · ` +
-        `${(result.duplicated * 100).toFixed(1)}% duplicated lines`,
+        `${(result.duplicated * 100).toFixed(1)}% duplicated (of ${result.comparedLines.toLocaleString("en-US")} compared lines)`,
     );
     console.log(`\nNothing written. Run 'make complexity ARGS="--record"' to append a point.`);
     return;
@@ -217,6 +217,7 @@ function main() {
     cyclomatic: result.cyclomatic,
     cognitive: result.cognitive,
     sourceLines: result.sourceLines,
+    comparedLines: result.comparedLines,
     duplicated: result.duplicated,
   };
   // Re-running on the same day replaces that day's point rather than adding a

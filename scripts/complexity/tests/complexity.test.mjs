@@ -152,13 +152,24 @@ const POINT = {
   cyclomatic: { count: 6670, mean: 5.1429, over30: 48 },
   cognitive: { count: 5361, mean: 6.5592 },
   duplicated: 0.2956,
-  sourceLines: 80656,
+  sourceLines: 197535,
+  comparedLines: 80656,
 };
 
 test('renderSeries: one row per point, numbers formatted for reading', () => {
   const lines = renderSeries([POINT]).split('\n');
   assert.equal(lines.length, 3, 'header, rule, one row');
-  assert.match(lines[2], /\| 2026-12-29 \| 6,670 \| 5\.14 \| 6\.56 \| 48 \| 29\.6% \| 80,656 \|/);
+  assert.match(lines[2], /\| 2026-12-29 \| 6,670 \| 5\.14 \| 6\.56 \| 48 \| 29\.6% \| 197,535 \|/);
+});
+
+test('renderSeries: the line column is source lines, not the duplication denominator', () => {
+  // These differ by more than 2x: `comparedLines` skips short lines and
+  // comments because `}` and `if err != nil {` would otherwise dominate the
+  // duplication fraction. Reporting it as "source lines" understated the
+  // codebase by 117,000 lines.
+  const row = renderSeries([POINT]).split('\n')[2];
+  assert.ok(row.includes('197,535'), 'shows real source lines');
+  assert.ok(!row.includes('80,656'), 'does not show the duplication denominator');
 });
 
 test('renderSeries: a provenance column appears only when a row needs one', () => {

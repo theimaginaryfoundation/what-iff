@@ -221,18 +221,31 @@ export function stats(scores) {
  */
 export function dupFraction(dir) {
   const seen = new Map();
-  let total = 0;
+  let sourceLines = 0;
+  let comparedLines = 0;
   for (const file of walkGo(dir)) {
     for (const raw of readFileSync(file, 'utf8').split('\n')) {
+      sourceLines++;
       const line = raw.trim();
+      // Short lines and comments are skipped for the comparison: a tree is
+      // full of `}` and `if err != nil {`, and counting those as duplicates
+      // would put the fraction near 1.0 in any Go codebase and measure
+      // nothing. They are still source lines, which is why the two counts
+      // are reported separately — `comparedLines` is the denominator of
+      // `duplicated` and nothing else, and labelling it "source lines"
+      // understates the codebase by well over half.
       if (line.length <= 20 || line.startsWith('//')) continue;
-      total++;
+      comparedLines++;
       seen.set(line, (seen.get(line) || 0) + 1);
     }
   }
   let dup = 0;
   for (const c of seen.values()) if (c > 1) dup += c;
-  return { sourceLines: total, duplicated: total ? Number((dup / total).toFixed(4)) : 0 };
+  return {
+    sourceLines,
+    comparedLines,
+    duplicated: comparedLines ? Number((dup / comparedLines).toFixed(4)) : 0,
+  };
 }
 
 /** The same exclusions as EXCLUDE_RE, applied to our own file walk. */

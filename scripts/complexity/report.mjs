@@ -9,7 +9,7 @@
 
 import { monthsListed } from './watchlist.mjs';
 
-export const SCHEMA = 2;
+export const SCHEMA = 3;
 
 /** Rows measured from a predecessor repository carry this marker. */
 export const PRIOR_SOURCE = 'predecessor';
@@ -43,8 +43,8 @@ export function renderSeries(history) {
       'Cyclomatic mean',
       'Cognitive mean',
       'CC > 30',
-      'Duplicated lines',
-      'Source lines',
+      'Duplicated',
+      'Go source lines',
     ],
     history.map((r) => [
       r.date,
@@ -131,8 +131,14 @@ Regenerate with \`make complexity\`; record a new point with
 | Cyclomatic complexity, mean | ${now.cyclomatic.mean.toFixed(2)} | ${delta(now.cyclomatic.mean, prev?.cyclomatic.mean)} |
 | Cognitive complexity, mean | ${now.cognitive.mean.toFixed(2)} | ${delta(now.cognitive.mean, prev?.cognitive.mean)} |
 | Functions over cyclomatic 30 | ${now.cyclomatic.over30} | ${delta(now.cyclomatic.over30, prev?.cyclomatic.over30, 0)} |
-| Duplicated source lines | ${PCT(now.duplicated)} | ${delta(now.duplicated * 100, prev == null ? null : prev.duplicated * 100, 1)} pt |
+| Duplicated lines | ${PCT(now.duplicated)} | ${delta(now.duplicated * 100, prev == null ? null : prev.duplicated * 100, 1)} pt |
 | Go source lines | ${now.sourceLines.toLocaleString('en-US')} | ${delta(now.sourceLines, prev?.sourceLines, 0)} |
+
+*Go source lines* counts every line of the measured files. The duplication
+percentage is over a smaller set — the ${now.comparedLines.toLocaleString('en-US')} lines longer than 20 characters
+that are not \`//\` comments — because a Go tree is full of \`}\` and
+\`if err != nil {\`, and counting those as duplicates would put the fraction
+near 1.0 in any repository and measure nothing.
 
 The two means are over different populations, so compare each to its own
 history and never to the other. \`gocyclo\` scores every function with a floor
