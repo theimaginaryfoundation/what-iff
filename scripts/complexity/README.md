@@ -21,9 +21,16 @@ useful part:
 | `UpdateMCPServer` | 66 | 77 | 1.17 | wide, flat dispatch — fine |
 | `UpdateChat` | 57 | 113 | 1.98 | the same branches, stacked |
 
-Ranking on cyclomatic alone puts a long `switch` at the top of the list and
-sends someone off to "fix" code that was never hard to read. The ratio sorts
-that out: near 1.0 is fan-out, above about 1.8 is nesting.
+So the report prints **two rankings**, each ordered by its own score, and
+marks the functions that appear in both — currently 7 of the top 10, which is
+the short answer to whether the worst offenders rise to the top either way.
+The three that appear in only one list are the ones worth knowing about: a
+long `switch` that cyclomatic hates and cognitive forgives, or a deeply
+nested function that is short enough to stay off the branch-count list.
+
+The ratio is an **annotation, not a sort key**. It says what kind of work a
+function is, not how urgent it is: near 1.0 is fan-out and usually fine to
+leave, above about 1.8 is nesting.
 
 ## What is measured
 
@@ -39,21 +46,55 @@ each to its own history, never to the other.
 
 ## The series
 
-`make complexity -- --record` appends a point to
-[`docs/complexity/history.json`](../../docs/complexity/history.json) and
-rewrites `docs/complexity/REPORT.md`. The monthly workflow
+```bash
+make complexity ARGS="--record"    # append a point, rewrite the report
+```
+
+Flags reach the tool through make's `ARGS`. `make complexity --record` asks
+make to build a target named `--record` and fails.
+
+That appends to [`docs/complexity/history.json`](../../docs/complexity/history.json)
+and rewrites `docs/complexity/REPORT.md`. The monthly workflow
 (`.github/workflows/complexity.yml`) runs exactly that and opens a pull
 request with the result, so the series accumulates in git where it can be
 diffed, blamed and bisected.
 
-`make complexity-backfill` rebuilds the whole series from scratch. Every
-revision is extracted with `git archive` into a scratch directory and measured
-there — nothing is checked out, no branch is switched, and it is safe to run
-from a worktree with uncommitted work in it. Both analysers are AST-only, so a
-year-old revision measures fine without resolving a single dependency.
+`make complexity-backfill` rebuilds the series from scratch. Every revision is
+extracted with `git archive` into a scratch directory and measured there —
+nothing is checked out, no branch is switched, and it is safe to run from a
+worktree with uncommitted work in it. Both analysers are AST-only, so a
+year-old revision measures fine without resolving a single dependency. That is
+what makes the committed numbers verifiable rather than asserted: anyone with
+a clone can regenerate every row.
 
-That is what makes the committed numbers verifiable rather than asserted:
-anyone with a clone can regenerate every row.
+Every row except the ones marked `predecessor`. Those were measured from the
+private codebase this project was extracted from, before the open-source
+release — same method, same pinned tools, commit recorded, but not
+reproducible by anyone without access to it, and the report says so rather
+than blending them in. Backfill **carries them forward** rather than deleting
+rows it cannot rebuild; `--prior <path to a clone>` re-measures them if you
+have one.
+
+## Not duplicating work
+
+Each recorded point also updates a watchlist in `history.json`, keyed by
+`package.function` — never `file:line`, which moves whenever anyone edits
+above it and would make the same function look new every month. Each entry
+carries `firstSeen` and `lastSeen`, so:
+
+- the report can say how long something has been listed, which is a different
+  question from how bad it is;
+- anything built on top of this can tell a new arrival from a standing
+  problem, and file one item per function instead of one per month.
+
+`slug()` in `watchlist.mjs` serialises the same identity into a deterministic
+string (`complexity-datastore-datastore-updatechat`) for a tracker that would
+rather search its own issues than diff this file. Both routes work; neither
+needs the tool to change.
+
+A function leaving the ranking is not proof it was fixed — deleting it or
+splitting it in two moves the number exactly as a genuine simplification does.
+The watchlist records when something left, not why.
 
 ## What this is not
 
@@ -80,6 +121,7 @@ the measurement.
 |---|---|
 | `measure.mjs` | The method: exclusions, tool invocation, statistics, duplication. |
 | `revisions.mjs` | Historical measurement via `git archive`; the monthly walk. |
+| `watchlist.mjs` | Stable function identity, first-seen tracking, slugs. |
 | `report.mjs` | Markdown rendering. |
-| `cli.mjs` | Argument handling and the three modes. |
+| `cli.mjs` | Argument handling and the modes. |
 | `tests/` | `make complexity-test` — pure logic, no Go toolchain needed. |

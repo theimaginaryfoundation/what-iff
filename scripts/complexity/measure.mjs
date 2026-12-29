@@ -26,19 +26,12 @@ export const TOOLS = {
 };
 
 /**
- * Paths excluded from every measurement, as a Go regexp passed to both tools'
- * `-ignore` flag.
+ * What is excluded from every measurement.
  *
- * This expression IS the method. Changing it changes every number the tool
- * reports and silently breaks comparability with every row already committed
- * to history.json — so if it must change, bump SCHEMA and re-run `backfill`
+ * This table IS the method. Change it and every number the tool reports
+ * moves, silently breaking comparability with every row already committed to
+ * history.json — so if it must change, bump SCHEMA and re-run `backfill`
  * rather than letting old and new rows sit in one table.
- *
- * The separator class is `[\\/]`, both slashes, because the tools report
- * host-native paths and a Windows run yields `internal\foo\bar.go`. Go's
- * regexp reads `[\/]` as a class containing only the forward slash, so the
- * obvious-looking version matches nothing on Windows and quietly lets
- * generated code into the sample.
  *
  * Excluded, and why:
  *   ent/           Ent ORM output. Not checked in (see .gitignore), generated
@@ -58,12 +51,42 @@ export const TOOLS = {
  *
  * Note what is NOT excluded: a *file* whose name merely contains "generated",
  * such as internal/agent/generated_file_save.go, which is hand-written code
- * about saving generated files. An earlier substring match dropped it.
+ * about saving generated files. An earlier substring match dropped it, and
+ * moved three functions.
  */
-export const EXCLUDE_RE =
-  '(^|[\\\\/])(ent|openapi|mocks|generated|node_modules)[\\\\/]' +
-  '|(^|[\\\\/])zz_generated[^\\\\/]*\\.go$' +
-  '|_test\\.go$|\\.pb\\.go$|_gen\\.go$';
+export const EXCLUDED_DIRS = ['ent', 'openapi', 'mocks', 'generated', 'node_modules'];
+export const EXCLUDED_SUFFIXES = ['_test.go', '.pb.go', '_gen.go'];
+export const EXCLUDED_PREFIXES = ['zz_generated'];
+
+const SEP = '[\\\\/]';
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The same table as a Go regexp, for the two analysers' `-ignore` flag.
+ *
+ * Derived rather than written out so the walk below and the tools cannot
+ * drift apart — a divergence would mean the duplication fraction and the
+ * complexity scores were computed over different sets of files, which is
+ * exactly the sort of difference that produces a plausible wrong number
+ * instead of an error.
+ *
+ * The separator class is `[\\/]`, both slashes, because the tools report
+ * host-native paths and a Windows run yields `internal\foo\bar.go`. Go's
+ * regexp reads `[\/]` as a class containing only the forward slash, so the
+ * obvious-looking version matches nothing on Windows and quietly lets
+ * generated code into the sample.
+ */
+export const EXCLUDE_RE = [
+  `(^|${SEP})(${EXCLUDED_DIRS.join('|')})${SEP}`,
+  ...EXCLUDED_PREFIXES.map((p) => `(^|${SEP})${escape(p)}[^\\\\/]*\\.go$`),
+  ...EXCLUDED_SUFFIXES.map((s) => `${escape(s)}$`),
+].join('|');
+
+/** The same table, as predicates for our own file walk. */
+export const isExcludedDir = (name) => EXCLUDED_DIRS.includes(name);
+export const isExcludedFile = (basename) =>
+  EXCLUDED_SUFFIXES.some((s) => basename.endsWith(s)) ||
+  EXCLUDED_PREFIXES.some((p) => basename.startsWith(p) && basename.endsWith('.go'));
 
 /**
  * Resolve a tool binary: PATH first, then GOPATH/bin, which is where
@@ -212,15 +235,12 @@ export function dupFraction(dir) {
   return { sourceLines: total, duplicated: total ? Number((dup / total).toFixed(4)) : 0 };
 }
 
-const DROP_DIRS = new Set(['ent', 'openapi', 'mocks', 'generated', 'node_modules']);
-const DROP_FILE = /(_test\.go|\.pb\.go|_gen\.go)$|^zz_generated.*\.go$/;
-
 /** The same exclusions as EXCLUDE_RE, applied to our own file walk. */
 export function walkGo(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.isDirectory()) {
-      if (!e.name.startsWith('.') && !DROP_DIRS.has(e.name)) walkGo(path.join(dir, e.name), out);
-    } else if (e.name.endsWith('.go') && !DROP_FILE.test(e.name)) {
+      if (!e.name.startsWith('.') && !isExcludedDir(e.name)) walkGo(path.join(dir, e.name), out);
+    } else if (e.name.endsWith('.go') && !isExcludedFile(e.name)) {
       out.push(path.join(dir, e.name));
     }
   }
@@ -247,23 +267,60 @@ export function measure(dir, { worstN = 15 } = {}) {
   const cognit = runTool(resolveTool('gocognit'), roots, dir);
   if (!cyclo.length) throw new Error(`no functions measured under ${dir}`);
 
-  const cycloBy = new Map(cyclo.map((r) => [`${r.pos}`, r.score]));
-  const worst = [...cognit]
-    .sort((a, b) => b.score - a.score || a.pos.localeCompare(b.pos))
-    .slice(0, worstN)
-    .map((r) => ({
+  // The two tools are joined on source position. If a future release of
+  // either changes how it prints one, the join silently yields nothing and
+  // the ratio column becomes a column of dashes rather than an error. Check
+  // the join rate and say so, because a quietly useless column is worse than
+  // a loud failure.
+  const cycloBy = new Map(cyclo.map((r) => [r.pos, r.score]));
+  const joined = cognit.filter((r) => cycloBy.has(r.pos)).length;
+  if (cognit.length && joined / cognit.length < 0.9) {
+    console.warn(
+      `complexity: only ${joined} of ${cognit.length} functions matched between gocyclo and gocognit ` +
+        `(expected nearly all). The ratio column is unreliable — the tools' position formats may have diverged.`,
+    );
+  }
+
+  const decorate = (r) => {
+    const cc = cycloBy.get(r.pos) ?? null;
+    const cg = r.kind === 'cognitive' ? r.score : cognitBy.get(r.pos) ?? null;
+    return {
+      // Identity for anything that tracks a function across months. Package
+      // and name, never file:line — a line number moves every time someone
+      // edits above it, so keying on position makes the same function look
+      // new every month. Go forbids two package-scope functions of one name,
+      // and a method prints with its receiver, so this is unique.
+      id: `${r.pkg}.${r.func}`,
       func: r.func,
       pkg: r.pkg,
       pos: r.pos,
-      cognitive: r.score,
-      cyclomatic: cycloBy.get(r.pos) ?? null,
-      ratio: cycloBy.get(r.pos) ? Number((r.score / cycloBy.get(r.pos)).toFixed(2)) : null,
-    }));
+      cognitive: cg,
+      cyclomatic: r.kind === 'cyclomatic' ? r.score : cc,
+      ratio: cc && cg ? Number((cg / cc).toFixed(2)) : null,
+    };
+  };
+  const cognitBy = new Map(cognit.map((r) => [r.pos, r.score]));
+  const top = (rows, kind) =>
+    [...rows]
+      .sort((a, b) => b.score - a.score || a.pos.localeCompare(b.pos))
+      .slice(0, worstN)
+      .map((r) => decorate({ ...r, kind }));
+
+  const byCognitive = top(cognit, 'cognitive');
+  const byCyclomatic = top(cyclo, 'cyclomatic');
+
+  // A function in both lists is one neither measure forgives. That
+  // intersection is the answer to "do the worst offenders rise to the top",
+  // and it is cheaper to mark than to ask a reader to diff two tables.
+  const inBoth = new Set(
+    byCognitive.map((r) => r.pos).filter((pos) => byCyclomatic.some((r) => r.pos === pos)),
+  );
+  for (const r of [...byCognitive, ...byCyclomatic]) r.inBoth = inBoth.has(r.pos);
 
   return {
     cyclomatic: stats(cyclo.map((r) => r.score)),
     cognitive: stats(cognit.map((r) => r.score)),
     ...dupFraction(dir),
-    worst,
+    worst: { byCognitive, byCyclomatic, inBoth: inBoth.size },
   };
 }

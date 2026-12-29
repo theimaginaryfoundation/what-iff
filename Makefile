@@ -557,9 +557,13 @@ ci-local-post: ## Run the PR CI checks locally and post/update the report as a s
 complexity: ## Rank the hardest-to-read Go functions (ARGS="--record" to update the committed report)
 	@node scripts/complexity/cli.mjs $(ARGS)
 
+# Flags must go through ARGS: `make complexity --record` asks make to build a
+# target called `--record`. ARGS="--prior <path>" re-measures the predecessor
+# rows; without it they are carried forward from the committed series rather
+# than dropped.
 .PHONY: complexity-backfill
 complexity-backfill: ## Rebuild docs/complexity/history.json from git history (never checks anything out)
-	@node scripts/complexity/cli.mjs --backfill
+	@node scripts/complexity/cli.mjs --backfill $(ARGS)
 
 .PHONY: complexity-tools
 complexity-tools: ## Install the pinned AST analysers the complexity report needs

@@ -10,9 +10,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { EXCLUDE_RE, stats } from '../measure.mjs';
+import { EXCLUDE_RE, isExcludedDir, isExcludedFile, stats } from '../measure.mjs';
 import { monthEnds } from '../revisions.mjs';
-import { delta, renderSeries, renderWorst } from '../report.mjs';
+import { delta, renderRanking, renderSeries, PRIOR_SOURCE } from '../report.mjs';
+import { mergeWatchlist, monthsListed, slug } from '../watchlist.mjs';
 
 const excluded = (p) => new RegExp(EXCLUDE_RE).test(p);
 
@@ -123,8 +124,31 @@ test('monthEnds: a repository younger than one month still yields a point', () =
   assert.deepEqual(monthEnds('2026-12-20', '2026-12-29'), ['2026-12-29']);
 });
 
+test('the regexp and the file walk exclude exactly the same paths', () => {
+  // These are two spellings of one table, used by two different consumers
+  // (the Go analysers and our own duplication walk). If they ever disagree,
+  // the two halves of a single report are computed over different files and
+  // nothing errors.
+  for (const p of [
+    'ent/schema/user.go',
+    'internal/mocks/provider.go',
+    'internal/foo/zz_generated_deepcopy.go',
+    'internal/foo/bar_gen.go',
+    'internal/foo/bar.pb.go',
+    'internal/foo/bar_test.go',
+    'internal/datastore/chat.go',
+    'internal/agent/generated_file_save.go',
+  ]) {
+    const segments = p.split('/');
+    const base = segments.pop();
+    const byWalk = segments.some(isExcludedDir) || isExcludedFile(base);
+    assert.equal(excluded(p), byWalk, `regexp and walk disagree about ${p}`);
+  }
+});
+
 const POINT = {
   date: '2026-12-29',
+  source: 'this-repository',
   cyclomatic: { count: 6670, mean: 5.1429, over30: 48 },
   cognitive: { count: 5361, mean: 6.5592 },
   duplicated: 0.2956,
@@ -137,11 +161,87 @@ test('renderSeries: one row per point, numbers formatted for reading', () => {
   assert.match(lines[2], /\| 2026-12-29 \| 6,670 \| 5\.14 \| 6\.56 \| 48 \| 29\.6% \| 80,656 \|/);
 });
 
-test('renderWorst: an unmeasurable cyclomatic score renders as a dash', () => {
-  const rows = renderWorst([
-    { cognitive: 113, cyclomatic: 57, ratio: 1.98, func: 'UpdateChat', pos: 'internal/datastore/chat.go:887:1' },
-    { cognitive: 40, cyclomatic: null, ratio: null, func: 'Orphan', pos: 'internal/x/y.go:1:1' },
-  ]).split('\n');
-  assert.match(rows[2], /\| 113 \| 57 \| 1\.98 \| `UpdateChat` \| `internal\/datastore\/chat\.go:887:1` \|/);
-  assert.match(rows[3], /\| 40 \| — \| — \| `Orphan` \|/);
+test('renderSeries: a provenance column appears only when a row needs one', () => {
+  // Matched on the header row, not the whole table: "Source lines" is a
+  // column in every version of it.
+  assert.match(renderSeries([POINT]).split('\n')[0], /^\| Date \| Functions \|/);
+  const mixed = renderSeries([{ ...POINT, date: '2026-01-31', source: PRIOR_SOURCE }, POINT]);
+  assert.match(mixed, /\| Date \| Source \|/);
+  assert.match(mixed, /\| 2026-01-31 \| predecessor † \|/);
+  assert.match(mixed, /\| 2026-12-29 \| this repo \|/);
+});
+
+const ROW = {
+  id: 'datastore.(*Datastore).UpdateChat',
+  cognitive: 113,
+  cyclomatic: 57,
+  ratio: 1.98,
+  func: '(*Datastore).UpdateChat',
+  pkg: 'datastore',
+  pos: 'internal/datastore/chat.go:887:1',
+};
+
+test('renderRanking: the sorted-on column is the emphasised one', () => {
+  assert.match(renderRanking([ROW], { scoredBy: 'cognitive' }).split('\n')[2], /\| \*\*113\*\* \| 57 \|/);
+  assert.match(renderRanking([ROW], { scoredBy: 'cyclomatic' }).split('\n')[2], /\| 113 \| \*\*57\*\* \|/);
+});
+
+test('renderRanking: an unmeasurable cyclomatic score renders as a dash', () => {
+  const rows = renderRanking(
+    [ROW, { id: 'x.Orphan', cognitive: 40, cyclomatic: null, ratio: null, func: 'Orphan', pkg: 'x', pos: 'internal/x/y.go:1:1' }],
+    { scoredBy: 'cognitive' },
+  ).split('\n');
+  assert.match(rows[3], /\| \*\*40\*\* \| — \| — \| `Orphan` \|/);
+});
+
+test('renderRanking: the both-rankings marker rides on the function name', () => {
+  assert.match(renderRanking([{ ...ROW, inBoth: true }], { scoredBy: 'cognitive' }), /`\(\*Datastore\)\.UpdateChat` ●/);
+  assert.ok(!renderRanking([ROW], { scoredBy: 'cognitive' }).includes('●'));
+});
+
+test('watchlist: a function already listed keeps its first-seen date', () => {
+  const first = mergeWatchlist({}, [ROW], '2026-10-01');
+  assert.equal(first.arrived.length, 1);
+  assert.equal(first.watchlist[ROW.id].firstSeen, '2026-10-01');
+
+  // Same function, a month later, moved down the file and scoring worse.
+  const moved = { ...ROW, pos: 'internal/datastore/chat.go:941:1', cognitive: 120 };
+  const second = mergeWatchlist(first.watchlist, [moved], '2026-11-01');
+  assert.equal(second.arrived.length, 0, 'not a new arrival — this is the dedupe key');
+  assert.equal(second.watchlist[ROW.id].firstSeen, '2026-10-01');
+  assert.equal(second.watchlist[ROW.id].lastSeen, '2026-11-01');
+  assert.equal(second.watchlist[ROW.id].cognitive, 120, 'scores and position still update');
+});
+
+test('watchlist: a function that drops off is kept, not deleted', () => {
+  const first = mergeWatchlist({}, [ROW], '2026-10-01');
+  const second = mergeWatchlist(first.watchlist, [], '2026-11-01');
+  assert.deepEqual(second.left.map((e) => e.id), [ROW.id]);
+  assert.equal(second.watchlist[ROW.id].lastSeen, '2026-10-01', 'keeps when it was last seen');
+
+  // And coming back is recognised as a return rather than a new arrival.
+  const third = mergeWatchlist(second.watchlist, [ROW], '2026-12-01');
+  assert.equal(third.arrived.length, 0);
+  assert.equal(third.watchlist[ROW.id].firstSeen, '2026-10-01');
+});
+
+test('watchlist: one entry per function when both rankings list it', () => {
+  const merged = mergeWatchlist({}, [ROW, { ...ROW }], '2026-12-01');
+  assert.equal(Object.keys(merged.watchlist).length, 1);
+  assert.equal(merged.arrived.length, 1);
+});
+
+test('watchlist: slugs are deterministic and tracker-safe', () => {
+  // Repetitive but exact: the package and the receiver type are both in the
+  // identity, and collapsing that is how two functions come to share a key.
+  assert.equal(slug(ROW.id), 'complexity-datastore-datastore-updatechat');
+  assert.equal(slug(ROW.id), slug(ROW.id));
+  assert.match(slug('agent.(*agentJobUpdater).update'), /^[a-z0-9-]+$/);
+  assert.notEqual(slug('datastore.(*Datastore).UpdateChat'), slug('chat.(*Datastore).UpdateChat'));
+});
+
+test('monthsListed: whole months, inclusive of a year boundary', () => {
+  assert.equal(monthsListed('2026-12-01', '2026-12-29'), 0);
+  assert.equal(monthsListed('2026-10-31', '2026-12-01'), 2);
+  assert.equal(monthsListed('2025-11-30', '2026-01-01'), 2);
 });

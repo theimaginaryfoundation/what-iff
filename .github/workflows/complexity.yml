@@ -73,6 +73,11 @@ jobs:
           make complexity ARGS="--record --summary $RUNNER_TEMP/summary.md"
           cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
+      # Requires Settings → Actions → General → Workflow permissions →
+      # "Allow GitHub Actions to create and approve pull requests". The
+      # default GITHUB_TOKEN cannot open a pull request without it, and the
+      # failure reads as a generic gh error — hence the explicit annotation
+      # at the bottom of this step.
       - name: Open a pull request with the new point
         if: github.event_name != 'pull_request'
         env:
