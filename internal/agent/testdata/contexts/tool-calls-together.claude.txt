@@ -112,12 +112,6 @@ messages:
     role: user
   - content:
       - text: |
-          [Earlier tool result — list (1 turn ago)]
-          {"kind":"nests","count":0,"items":null,"error":"unknown kind \"nests\"; expected one of: models, personalities, skills, files, conversations, jobs, mcp_servers"}
-        type: text
-    role: user
-  - content:
-      - text: |
           {{tool lifecycle note}}
 
           {{skills and modes note}}

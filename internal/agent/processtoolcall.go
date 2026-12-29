@@ -109,6 +109,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			// Files made earlier in the turn are not stored yet: move_files renames and files them by
 			// name before the reply saves them (what-iff#547).
 			ctx = tools.WithPendingTurnFileEditor(ctx, chatCtx.editPendingTurnFile)
+			// Their names, for the error a name that matches none of them gets (what-iff#763).
+			ctx = tools.WithPendingTurnFiles(ctx, chatCtx.pendingTurnFiles)
 			out, err := a.moveFilesTool.Move(ctx, chatCtx.chat, input)
 			return out, nil, err
 		},
