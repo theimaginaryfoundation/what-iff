@@ -30,6 +30,7 @@ func (LessonCompletion) Fields() []ent.Field {
 
 func (LessonCompletion) Edges() []ent.Edge {
 	return []ent.Edge{
+		// Unique: a completion has one owner. An owner can have many completions.
 		edge.To("owner", User.Type).
 			Field("user_id").
 			Unique().
