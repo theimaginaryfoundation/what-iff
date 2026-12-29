@@ -16,7 +16,7 @@ import (
 
 func ptrOf[T any](v T) *T { return &v }
 
-// The turn's settings follow job → mode → thread, and the effort is mapped onto the model.
+// The turn's settings follow job → thread → mode, and the effort is mapped onto the model.
 func TestResolveTurnSettings_PrecedenceAndModelMapping(t *testing.T) {
 	a := &Agent{logger: zap.NewNop()}
 	chatCtx := &chatContext{
@@ -24,7 +24,6 @@ func TestResolveTurnSettings_PrecedenceAndModelMapping(t *testing.T) {
 		modelProvider: "zai",
 		chat: &models.Chat{TurnSettingValues: models.TurnSettingValues{
 			ReasoningEffort: ptrOf(models.ReasoningEffortOff),
-			AgentLoop:       ptrOf(models.AgentLoopStandard),
 		}},
 	}
 	mode := &models.Mood{TurnSettingValues: models.TurnSettingValues{AgentLoop: ptrOf(models.AgentLoopAdvanced)}}
@@ -32,8 +31,14 @@ func TestResolveTurnSettings_PrecedenceAndModelMapping(t *testing.T) {
 	a.resolveTurnSettings(context.Background(), chatCtx, mode)
 	assert.Equal(t, models.SettingSourceThread, chatCtx.turnSettings.ReasoningEffortSource)
 	assert.Equal(t, models.ReasoningEffortLow, chatCtx.reasoningEffort, "GLM cannot turn reasoning off, so off runs as low")
-	assert.Equal(t, models.SettingSourceMode, chatCtx.turnSettings.AgentLoopSource)
+	assert.Equal(t, models.SettingSourceMode, chatCtx.turnSettings.AgentLoopSource, "the thread sets no loop, so the mode's applies")
 	assert.True(t, chatCtx.turnSettings.Advanced())
+
+	// The person picks Standard on the thread: it wins over the mode's Advanced (what-iff#764).
+	chatCtx.chat.AgentLoop = ptrOf(models.AgentLoopStandard)
+	a.resolveTurnSettings(context.Background(), chatCtx, mode)
+	assert.Equal(t, models.SettingSourceThread, chatCtx.turnSettings.AgentLoopSource)
+	assert.False(t, chatCtx.turnSettings.Advanced())
 
 	jobCtx := models.WithJobTurnSettings(context.Background(), models.TurnSettingValues{
 		ReasoningEffort: ptrOf(models.ReasoningEffortHigh),

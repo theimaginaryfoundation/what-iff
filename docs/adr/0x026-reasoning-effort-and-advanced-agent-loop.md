@@ -37,17 +37,20 @@ Each level stores only its own explicit value; nothing is copied between levels.
 | Level | Stored on | When it applies |
 |---|---|---|
 | Agent job | `AgentJob.reasoning_effort` / `.agent_loop` | That job's runs only; overrides everything, never written to the thread |
-| Mode | `Mood.reasoning_effort` / `.agent_loop` | Every turn while that mode is active; overrides the thread, **not persisted** onto it, so leaving the mode restores the thread's value |
-| Thread | `Chat.reasoning_effort` / `.agent_loop` | Every turn in the thread; set per thread from the composer |
+| Thread | `Chat.reasoning_effort` / `.agent_loop` | Every turn in the thread; set per thread from the composer, and wins over the mode (amended, what-iff#764) |
+| Mode | `Mood.reasoning_effort` / `.agent_loop` | Every turn while that mode is active in a thread that sets none of its own; **not persisted** onto the thread |
 | Personality | `Personality.reasoning_effort` / `.agent_loop` | Turns in its threads that set none of their own |
 | Account default | `UserPreference.reasoning_effort` / `.agent_loop` | Turns whose personality and thread set none |
 
-So the effective value of a turn is the first set of: job → mode → thread → personality → account, per setting.
+So the effective value of a turn is the first set of: job → thread → mode → personality → account, per setting.
+
+**Amended (what-iff#764).** The order was job → mode → thread: a thread set to Standard still ran Advanced while an Advanced mode was active, and the only way back to Standard turns was to leave the mode.
+The thread's own value now wins over the mode. A thread's value is only ever one the person picked in the composer (new threads are not seeded with one), so a mode still applies to every thread that has not chosen for itself, and **Inherit** in the composer hands the setting back to the mode.
 Every column is nullable; `NULL` means "not set at this level", and an unset thread inherits the current personality and account values (a change to them reaches existing threads).
 
 A **sandboxed** thread (`context_scope: sandbox`, which is what the Discord relay creates) takes only its own and a job's values: other people start turns there on the owner's account, so the owner's modes, personality and account default must not start Advanced or a high effort for them. It runs Standard at the model's default effort unless the thread itself is given a setting.
 
-When a mode overrides the thread's own setting, the composer shows the effective value and says the mode set it (with a tooltip explaining that the mode's setting wins while it is active).
+When the mode supplies the value, the composer shows it and says the mode set it; when the thread's own value overrides a value the mode sets, the composer says so ("Overrides the Research mode's Advanced in this thread").
 
 ### 3. Reasoning effort: one capability check, one mapping per provider
 

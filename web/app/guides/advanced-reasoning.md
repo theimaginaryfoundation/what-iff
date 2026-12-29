@@ -68,7 +68,7 @@ Next to the message box is a small brain-icon button showing what the next reply
 
 - Under **Reasoning**, pick **Off**, **Low**, **Medium** or **High** (or whichever the model offers).
 - Under **Agent loop**, pick **Standard** or **Advanced**.
-- **Inherit** clears the thread's own choice, so it follows its personality or your account default again. The hint beside it tells you what that is, like *(High, from personality)*. In a sandboxed thread it reads **Model default** or **Default** instead.
+- **Inherit** clears the thread's own choice, so it follows the active mode, its personality or your account default again. The hint beside it tells you what that is, like *(High, from personality)* or *(Advanced, from the Research mode)*. In a sandboxed thread it reads **Model default** or **Default** instead.
 - **Context depth**, in the same place, is about what your personality looks up before it replies. See [How Context Works](how-context-works.md#context-depth).
 
 Your choice is saved on the thread and applies to every reply in it until you change it.
@@ -93,9 +93,9 @@ Want your research buddy to always think hard, but your casual companion to stay
 
 ### <a id="modes"></a>4. With a mode
 
-A [mode](advanced-features.md#modes) can switch these on for as long as it's active. In the mode editor, set **Reasoning effort** and **Agent loop**, or leave them on **Don't change**. While the mode is on, its values override the thread's. Turn the mode off and the thread's own setting comes straight back; the mode never overwrites it.
+A [mode](advanced-features.md#modes) can switch these on for as long as it's active. In the mode editor, set **Reasoning effort** and **Agent loop**, or leave them on **Don't change**. While the mode is on, its values apply to any thread that hasn't chosen its own. The mode never overwrites the thread's setting.
 
-When a mode is in charge, **Thread settings** says so, for example "Deep Work mode sets High while it's active." Changing the setting there changes the thread's own value, which takes over once the mode is off.
+When a mode is in charge, **Thread settings** says so, for example "Deep Work mode sets High while it's active." Pick a value there to override the mode in this thread, for example **Standard** for quick replies while the mode stays on. **Thread settings** then says "Overrides the Deep Work mode's Advanced in this thread." Pick **Inherit** to hand it back to the mode.
 
 ### <a id="jobs"></a>5. For a scheduled job
 
@@ -106,8 +106,8 @@ In a job's editor, **Reasoning effort** and **Agent loop** start on **Use thread
 For each reply, WhatIff checks these in order and uses the first one that's set. Reasoning and the loop are checked separately.
 
 1. The scheduled job (for job runs)
-2. The active mode
-3. The thread
+2. The thread, if you picked a value in **Thread settings**
+3. The active mode
 4. The personality
 5. Your account default
 
@@ -152,7 +152,7 @@ For each reply, the **Turn context** view shows an estimate of what its input co
 | --- | --- |
 | No **Reasoning** choices in Thread settings | The thread's model has no thinking control. Switch to a model that does, or just use **Agent loop**. |
 | Only **Off** and **On**, or no **Off** | That model can only switch thinking on or off, or always thinks. If you'd set a level elsewhere, it uses the closest level the model allows. |
-| The button says **· set by mode** | An active mode is overriding the thread. Turn the mode off, or edit the mode's **Reasoning effort** and **Agent loop**. |
+| The button says **· set by mode** | The thread has no setting of its own, so the active mode's applies. Pick a value in **Thread settings** to override it here, turn the mode off, or edit the mode's **Reasoning effort** and **Agent loop**. |
 | A Discord or sandboxed thread ignores your default | That's on purpose. Set Reasoning or Agent loop on the thread itself if you want them there. |
 | **Stopped: step limit reached** or **Stopped: time limit reached** | <!-- slot: limit-owner -->The run hit the server's limit.<!-- /slot --> Its reply says what's done and what's left; say "continue" to carry on in a new run. |<!-- slot: credit-limit-row --><!-- /slot -->
 | **Stopped: no further progress** | The run stopped making progress on its plan. Give it a nudge with more detail, or break the task down. |
