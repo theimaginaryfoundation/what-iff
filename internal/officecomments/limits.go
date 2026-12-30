@@ -122,8 +122,10 @@ func NewDecoder(data []byte) *Decoder {
 
 // Token is the next token, as xml.Decoder's.
 func (d *Decoder) Token() (xml.Token, error) {
-	// The decoder reads the "<" after a text together with the text.
-	d.in.tag, d.in.equals = d.in.last == '<', 0
+	// The decoder reads a comment, a CDATA section or the like as a token of its own.
+	if d.in.at == inOther {
+		d.in.at = inText
+	}
 	tok, err := d.Decoder.Token()
 	switch tok.(type) {
 	case xml.StartElement:
@@ -140,23 +142,53 @@ func (d *Decoder) Token() (xml.Token, error) {
 // decoder gathers all of a tag's attributes before it returns the tag.
 type partReader struct {
 	*bytes.Reader
-	last   byte // the last byte read
-	tag    bool // the token being read starts with "<"
-	equals int
+	at     partPlace
+	quote  byte // the quote that ends the attribute value being read, 0 outside one
+	equals int  // the attributes of the tag being read so far
 }
+
+// partPlace is where in a part a partReader is.
+type partPlace int
+
+const (
+	inText  partPlace = iota
+	atOpen            // just past a "<"
+	inTag             // in an element's tag
+	inOther           // in a comment, a CDATA section, a processing instruction or a directive
+)
 
 func (r *partReader) ReadByte() (byte, error) {
 	b, err := r.Reader.ReadByte()
-	r.last = b
-	switch {
-	case b == '<':
-		r.tag = true
-	case b == '=' && r.tag:
-		if r.equals++; r.equals > MaxTagAttrs {
-			return 0, ErrTooLarge
+	if err != nil {
+		return b, err
+	}
+	switch r.at {
+	case inText:
+		if b == '<' {
+			r.at, r.quote, r.equals = atOpen, 0, 0
+		}
+	case atOpen:
+		r.at = inTag
+		if b == '!' || b == '?' {
+			r.at = inOther
+		}
+	case inTag:
+		switch {
+		case r.quote != 0:
+			if b == r.quote {
+				r.quote = 0
+			}
+		case b == '"' || b == '\'':
+			r.quote = b
+		case b == '>':
+			r.at = inText
+		case b == '=':
+			if r.equals++; r.equals > MaxTagAttrs {
+				return 0, ErrTooLarge
+			}
 		}
 	}
-	return b, err
+	return b, nil
 }
 
 // XMLText is s without the characters XML 1.0 cannot hold, escaped or not: C0 controls other

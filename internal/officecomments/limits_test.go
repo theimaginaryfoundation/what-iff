@@ -62,6 +62,15 @@ func TestDecoderLimitsTheAttributesOfEachTag(t *testing.T) {
 		{"one more, after CDATA", `<r><![CDATA[<]]><a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
 		{"one more, after an element", `<r><b/><a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
 		{"many tags with text between them", `<r>` + strings.Repeat(` <a`+attrs(MaxTagAttrs/2)+`/>=`, 4) + `</r>`, io.EOF},
+		{"one more, after a comment", `<r><!-- <b a="' --><a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"one more, after an instruction", `<?xml version="1.0"?><a` + attrs(MaxTagAttrs+1) + `/>`, ErrTooLarge},
+		{"one more, after a directive", `<!DOCTYPE a [<!ENTITY b "'">]><a` + attrs(MaxTagAttrs+1) + `/>`, ErrTooLarge},
+		{"one more, after quotes in text", `<r>it's 5" <a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"one more, after quotes in values", `<r><a b="it's" c='5"' d="1>0"` + attrs(MaxTagAttrs-2) + `/></r>`, ErrTooLarge},
+		{"one more, after an end tag", `<r><b></b><a` + attrs(MaxTagAttrs+1) + `/></r>`, ErrTooLarge},
+		{"equals signs in a value", `<a b="'` + strings.Repeat("=", MaxTagAttrs+1) + `" c='"` + strings.Repeat("=", MaxTagAttrs+1) + `'/>`, io.EOF},
+		{"equals signs in a comment", `<r><!--` + strings.Repeat("=", MaxTagAttrs+1) + `--></r>`, io.EOF},
+		{"equals signs in CDATA", `<r><![CDATA[<a ` + strings.Repeat("=", MaxTagAttrs+1) + `]]></r>`, io.EOF},
 		{"equals signs in text", `<r> <b/>` + strings.Repeat("=", MaxTagAttrs+1) + `</r>`, io.EOF},
 	} {
 		t.Run(c.name, func(t *testing.T) {
