@@ -98,6 +98,7 @@ And a passcode can be guessed, so guessing has to be slow and costly.
 
   `'wasm-unsafe-eval'` is the in-browser compile of a TSX web app (ADR 0x050 §4), whose esbuild is WebAssembly; `'unsafe-inline'` styles are the app's components'; `connect-src 'self'` holds because the API is routed under the site's own origin (`/api/shared`).
   The page carries the part of it a `<meta>` can (no plugins, `<base>` and forms to the site only, scripts from the site and its WebAssembly) as a backstop where a deployment's headers are missing; framing can only be refused by the header.
+  The share image (`docker build --target share`) sends these headers itself (`web/app/nginx-headers.share.conf`), with the web apps origin taken from its `PREVIEW_URL` build argument.
 - Unlike the app (ADR 0x050 §3), the share site takes a web apps site on its own registrable domain: it only needs another origin, as the site holds nothing a page could take.
 - Locally, `npm run start:share` serves it on `localhost:4204`, with `/api/shared` passed to the API; the web apps site of local development (`127.0.0.1:4200/preview/`) accepts it as a parent.
 
