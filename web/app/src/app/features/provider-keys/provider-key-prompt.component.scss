@@ -82,9 +82,16 @@
 }
 
 .key-prompt__actions {
+  align-items: center;
   display: flex;
   justify-content: flex-end;
   width: 100%;
+}
+
+/* Last in the markup, so the prompt opens with its main button focused. */
+.key-prompt__tour {
+  margin-right: auto;
+  order: -1;
 }
 
 .key-prompt__primary {

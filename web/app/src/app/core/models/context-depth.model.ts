@@ -20,7 +20,7 @@ export const CONTEXT_DEPTH_LABELS: Record<ContextDepth, string> = {
 export const CONTEXT_DEPTH_DESCRIPTIONS: Record<ContextDepth, string> = {
   standard: 'Recent messages, memories, and short notes on people and things you mention.',
   extended:
-    'Also looks up related earlier conversations and files before each turn, and keeps a longer window. Slower to start and uses more credits.',
+    'Also looks up related earlier conversations with the same personality before each turn, and keeps a longer window. Slower to start and uses more credits.',
 };
 
 export const CONTEXT_DEPTH_OPTIONS: readonly { value: ContextDepth; label: string }[] = CONTEXT_DEPTHS.map(value => ({

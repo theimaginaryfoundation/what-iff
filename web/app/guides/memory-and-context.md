@@ -155,6 +155,8 @@ Memories come in automatically, but your personality can also go digging on purp
 
 It can read your other threads, too. Type `/thread` in the message box to attach one, then say something like "read our Lighthouse Keeper thread and pick up where we left off." Bookmarked a message? Ask it to check your bookmarks.
 
+It can look at pictures as well. Ask for one from your [Gallery](images-and-gallery.md#gallery), like "find the photo of our garden and tell me what's in bloom", and it opens the picture itself. It finds pictures by their names, so a clear name helps. A model marked **Can't see images** can't do this.
+
 Been busy in other threads? Ask "what have I been up to since we last talked?" and it lists the threads that were active in the meantime, with any of your personalities, and the last thing each side said. You can name a time instead, like "what happened in my other threads in the last 3 days?" It works in scheduled jobs too, which makes for a handy daily recap. Threads that other people can write in, like a connected [Discord channel](discord.md), can't use this, and neither can [sandboxed threads](sandboxed-threads.md).
 
 ## <a id="switching-models"></a>Switching Models Without Losing the Thread

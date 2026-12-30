@@ -6,7 +6,7 @@ intro: Create your account, bring or build your first personality, and learn the
 section: getting-started
 order: 10
 editions: [oss, hosted]
-covers: [web/app/src/app/features/personality/personality-welcome, web/app/src/app/features/personality/personality-generate, web/app/src/app/features/provider-keys, web/app/src/app/features/chat/components/thread-list-panel, web/app/src/app/layout/sidebar/app-sidebar-folders.component.ts, web/app/src/app/layout/sidebar/app-sidebar-folders.component.html, web/app/src/app/features/personality/picker/new-thread-folder-field.component.ts, web/app/src/app/features/chat/components/thread-folder-dialogs, web/app/src/app/features/chat/services/thread-folders.service.ts, web/app/src/app/core/services/chat-group.service.ts]
+covers: [web/app/src/app/features/personality/personality-welcome, web/app/src/app/features/personality/personality-generate, web/app/src/app/features/provider-keys, web/app/src/app/features/chat/components/thread-list-panel, web/app/src/app/layout/sidebar/app-sidebar-folders.component.ts, web/app/src/app/layout/sidebar/app-sidebar-folders.component.html, web/app/src/app/features/personality/picker/new-thread-folder-field.component.ts, web/app/src/app/features/chat/components/thread-folder-dialogs, web/app/src/app/features/chat/services/thread-folders.service.ts, web/app/src/app/core/services/chat-group.service.ts, web/app/src/app/features/learning]
 ---
 
 This guide walks you from a fresh account to a working conversation in one sitting. You will create a personality, send your first messages, learn how threads are organized, and see where WhatIff exposes the context behind each reply.
@@ -14,6 +14,14 @@ This guide walks you from a fresh account to a working conversation in one sitti
 <!-- slot: provider-key -->
 > **First, a provider key.** WhatIff runs on your own AI provider account. The first time you sign in it asks for an OpenAI key and which models you want to use. [Providers & Models](providers-and-models.md) walks you through it.
 <!-- /slot -->
+
+## Look around first
+
+Want to see what WhatIff can do before you set anything up? Choose **See what it does first** in the key setup or **Show me around** on the card a new account sees when it adds a first personality and in its first chats, or open the **Learning center** with the graduation cap beside the help button.
+
+A lesson is a tour of two or three minutes through a sample space: the real app, filled with the made-up data of someone called Robin. Click anything you like. Nothing there is saved, and nothing touches your own account. **Hide the tour and look around** gives you the whole screen, and **Leave the tour** takes you to the learning center.
+
+Lessons can be done in any order, and the learning center remembers which ones you finished.
 
 ## 1) Create your first personality
 
