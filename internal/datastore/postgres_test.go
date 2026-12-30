@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -263,5 +264,42 @@ func TestPostgres_ParallelAcceptsKeepOnePersonality(t *testing.T) {
 		} else {
 			require.ErrorIs(t, err, ErrFlowAlreadyAccepted)
 		}
+	}
+}
+
+// A view's call of its own tool and its model context are saved by separate requests into the same
+// column, so they can arrive together; neither may write back an App read before the other was
+// saved (issue #761).
+func TestPostgres_AViewsCallAndModelContextBothStay(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	chat, err := ds.dbClient.Chat.Create().SetName("view").SetOwnerID(userID).Save(ctx)
+	require.NoError(t, err)
+	msg, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "", Origin: models.MessageOriginAssistant})
+	require.NoError(t, err)
+
+	for round := range 10 {
+		app := &models.ToolCallApp{ServerID: uuid.New(), ResourceURI: "ui://github/issue-write", ToolName: "issue_write", Result: json.RawMessage(`{"isError":true}`)}
+		tc, err := ds.dbClient.ToolCall.Create().SetChatMessageID(msg.ID).SetToolName("mcp__gh__issue_write").SetApp(app).Save(ctx)
+		require.NoError(t, err)
+
+		const n = 8
+		errs := make([]error, n)
+		runTogether(n, func(i int) {
+			if i%2 == 0 {
+				errs[i] = ds.SetToolCallAppCall(ctx, userID, chat.ID, tc.ID, json.RawMessage(fmt.Sprintf(`{"call":%d}`, i)), json.RawMessage(`{"content":[]}`))
+			} else {
+				errs[i] = ds.SetToolCallAppModelContext(ctx, userID, chat.ID, tc.ID, json.RawMessage(fmt.Sprintf(`{"structuredContent":{"update":%d}}`, i)))
+			}
+		})
+		for _, err := range errs {
+			require.NoError(t, err)
+		}
+		saved, err := ds.GetChatToolCall(ctx, userID, chat.ID, tc.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, saved.App.Input, "round %d: a model context undid the call", round)
+		require.JSONEq(t, `{"content":[]}`, string(saved.App.Result), "round %d", round)
+		require.NotEmpty(t, saved.App.ModelContext, "round %d: the call undid a model context", round)
 	}
 }

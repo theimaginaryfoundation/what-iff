@@ -41,14 +41,49 @@ func (d *Datastore) GetChatToolCall(ctx context.Context, userID, chatID, id uuid
 // SetToolCallAppModelContext replaces what a tool call's MCP App view told the model
 // (ui/update-model-context, ADR 0x042). The tool call must belong to the account's chat and have an App.
 func (d *Datastore) SetToolCallAppModelContext(ctx context.Context, userID, chatID, id uuid.UUID, modelContext json.RawMessage) error {
-	tc, err := d.GetChatToolCall(ctx, userID, chatID, id)
+	return d.updateToolCallApp(ctx, userID, chatID, id, func(app *models.ToolCallApp) {
+		app.ModelContext = utils.StorableJSON(modelContext)
+	})
+}
+
+// SetToolCallAppCall saves the input and result of a successful call an MCP App view made to its
+// own tool, which the view is sent from then on in place of the ones it first opened with (ADR
+// 0x042, issue #761). The tool call must belong to the account's chat and have an App.
+func (d *Datastore) SetToolCallAppCall(ctx context.Context, userID, chatID, id uuid.UUID, input, result json.RawMessage) error {
+	return d.updateToolCallApp(ctx, userID, chatID, id, func(app *models.ToolCallApp) {
+		app.Input = utils.StorableJSON(input)
+		app.Result = utils.StorableJSON(result)
+	})
+}
+
+// updateToolCallApp changes the App of a tool call in the account's chat. It holds the row until
+// the change is saved: a view's call and its model context arrive in separate requests and are
+// kept in the same column, so neither may write back an App read before the other was saved.
+func (d *Datastore) updateToolCallApp(ctx context.Context, userID, chatID, id uuid.UUID, change func(*models.ToolCallApp)) error {
+	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		return err
 	}
-	if tc.App == nil {
-		return ErrToolCallNotFound
+	row, err := tx.ToolCall.Query().
+		Where(
+			toolcall.ID(id),
+			toolcall.HasChatMessageWith(chatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID)))),
+		).
+		Modify(lockRowForUpdate).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return rollbackWith(tx, d.logger, ErrToolCallNotFound)
 	}
-	app := *tc.App
-	app.ModelContext = utils.StorableJSON(modelContext)
-	return d.dbClient.ToolCall.UpdateOneID(id).SetApp(&app).Exec(ctx)
+	if err != nil {
+		return rollbackWith(tx, d.logger, err)
+	}
+	if row.App == nil {
+		return rollbackWith(tx, d.logger, ErrToolCallNotFound)
+	}
+	app := *row.App
+	change(&app)
+	if err := tx.ToolCall.UpdateOneID(id).SetApp(&app).Exec(ctx); err != nil {
+		return rollbackWith(tx, d.logger, err)
+	}
+	return tx.Commit()
 }

@@ -173,6 +173,11 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   The policy is built server-side from the view's declared domains, keeping only `https`/`wss` origins (with an optional `*.` wildcard).
   When nothing is declared, the view gets no network at all.
 - **`POST …/app/tools/call`** proxies the view's `tools/call` to its own connector, only for tools visible to apps.
+  A successful call of the view's own tool (the one that opened it) is saved on `ToolCall.App` as `input` and `result` (the result under the same 256 KB cap), and the view is sent those when it opens again, in place of the model's input and the first result (issue #761).
+  A server that hands a write to a form (GitHub's) first returns "waiting for the form", and the form submits through that same tool; reopened with the first result, the form came back ready to submit, and submitting again wrote twice.
+  A call marked `isError` keeps what the view had, so a refused form can be corrected and sent again.
+  The tool has already run, so a failed save is logged rather than returned, and the save does not stop when the person leaves the chat.
+  The tool call's own `tool_input` stays the model's.
 - **Rendering (Gori's call): `srcdoc` iframe with `sandbox="allow-scripts allow-forms"` and no `allow-same-origin`.**
   The view gets an opaque origin, with no access to the app's DOM, storage or cookies, and talks to the chat only through `postMessage`.
   The spec's sandbox-proxy page on a separate origin is the hardened follow-up.

@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
+
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -52,14 +55,18 @@ func hasMCPApp(calls []*models.ToolCall) bool {
 	return slices.ContainsFunc(calls, func(tc *models.ToolCall) bool { return tc != nil && tc.App != nil })
 }
 
-// mcpAppForResult is the saved App of a tool result with a view. A raw result over
-// mcpclient.MaxAppResultBytes is left out: the view still opens, with the input only.
+// mcpAppForResult is the saved App of a tool result with a view.
 func mcpAppForResult(out mcpclient.CallToolResult) *models.ToolCallApp {
-	app := &models.ToolCallApp{ServerID: out.ServerID, ResourceURI: out.UIResourceURI, ToolName: out.ToolName}
-	if len(out.Raw) > 0 && len(out.Raw) <= mcpclient.MaxAppResultBytes && json.Valid(out.Raw) {
-		app.Result = append(json.RawMessage(nil), out.Raw...)
+	return &models.ToolCallApp{ServerID: out.ServerID, ResourceURI: out.UIResourceURI, ToolName: out.ToolName, Result: keptAppResult(out.Raw)}
+}
+
+// keptAppResult is the copy of a raw tool result a view is sent. One over
+// mcpclient.MaxAppResultBytes, or not JSON, is left out: the view still opens, with the input only.
+func keptAppResult(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || len(raw) > mcpclient.MaxAppResultBytes || !json.Valid(raw) {
+		return nil
 	}
-	return app
+	return append(json.RawMessage(nil), raw...)
 }
 
 // MCPAppView is what the chat needs to render a tool call's MCP App.
@@ -136,7 +143,11 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 		return nil, fmt.Errorf("%w: %w", ErrMCPAppUnavailable, err)
 	}
 	policy := mcpclient.AppContentSecurityPolicy(res.CSP)
+	// The view's own last call when it made one (CallMCPAppTool), so its input matches its result.
 	input := json.RawMessage(tc.ToolInput)
+	if len(tc.App.Input) > 0 {
+		input = tc.App.Input
+	}
 	if !json.Valid(input) {
 		input = json.RawMessage(`{}`)
 	}
@@ -161,13 +172,51 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 
 // CallMCPAppTool runs a tool for a tool call's view, on that view's own connector, and returns the
 // raw CallToolResult. The connector decides which tools a view may call (visibility); one saved on a
-// turn nobody was watching may only read.
+// turn nobody was watching may only read. A successful call of the view's own tool is what the view
+// opens with from then on (saveMCPAppCall).
 func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
 	tc, server, err := a.mcpAppCall(ctx, userID, chatID, toolCallID)
 	if err != nil {
 		return nil, err
 	}
-	return a.callToolForApp(ctx, server, tc.App, name, args)
+	result, err := a.callToolForApp(ctx, server, tc.App, name, args)
+	if err != nil {
+		return nil, err
+	}
+	if name == tc.App.ToolName {
+		a.saveMCPAppCall(ctx, userID, chatID, toolCallID, args, result)
+	}
+	return result, nil
+}
+
+// mcpAppCallSaveTimeout bounds saving a view's call, which carries on when the person leaves.
+const mcpAppCallSaveTimeout = 10 * time.Second
+
+// saveMCPAppCall keeps a view's successful call of its own tool as the input and result it is sent
+// when it opens again (issue #761). A server that hands a write to a form (GitHub's MCP server does)
+// first returns "waiting for the form", and the form submits through this same tool. Reopened with
+// that first result, the form came back ready to submit, and a second submit wrote twice; with its
+// own call's result it shows what was done. A failed call keeps what the view had, so a form that
+// failed can be corrected and sent again.
+//
+// The tool has run by then, so a failed save is logged and not returned: an error would only ask
+// the person to run the write again.
+func (a *Agent) saveMCPAppCall(ctx context.Context, userID, chatID, toolCallID uuid.UUID, args, result json.RawMessage) {
+	var outcome struct {
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(result, &outcome); err != nil || outcome.IsError {
+		return
+	}
+	if len(args) == 0 || !json.Valid(args) {
+		args = json.RawMessage(`{}`)
+	}
+	// The person may leave as soon as the call returns, which cancels the request.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpAppCallSaveTimeout)
+	defer cancel()
+	if err := a.ds.SetToolCallAppCall(saveCtx, userID, chatID, toolCallID, args, keptAppResult(result)); err != nil {
+		a.logger.Warn("could not save an MCP App view's call of its own tool", zap.String("tool_call_id", toolCallID.String()), zap.Error(err))
+	}
 }
 
 func (a *Agent) callToolForApp(ctx context.Context, server *models.MCPServer, app *models.ToolCallApp, name string, args json.RawMessage) (json.RawMessage, error) {

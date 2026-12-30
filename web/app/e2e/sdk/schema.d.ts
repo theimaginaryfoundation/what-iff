@@ -14666,7 +14666,7 @@ export interface paths {
         };
         /**
          * MCP App view of a tool call
-         * @description Returns the MCP App (SEP-1865) view of a saved tool call whose MCP tool has one (ADR 0x042): the view's HTML, read from its connector with its Content-Security-Policy already inserted at the top, plus the tool's input and raw result. Render it in a sandboxed frame without allow-same-origin.
+         * @description Returns the MCP App (SEP-1865) view of a saved tool call whose MCP tool has one (ADR 0x042): the view's HTML, read from its connector with its Content-Security-Policy already inserted at the top, plus the tool's input and raw result. Once the view has called its own tool successfully, the input and result are that call's (issue #761). Render it in a sandboxed frame without allow-same-origin.
          */
         get: {
             parameters: {
@@ -14737,7 +14737,7 @@ export interface paths {
         put?: never;
         /**
          * Run a tool for an MCP App view
-         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones.
+         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones. A successful call of the view's own tool (the one that opened it) is saved as the input and result the view is sent when it opens again (issue #761).
          */
         post: {
             parameters: {
@@ -21826,7 +21826,9 @@ export interface components {
             html: string;
             csp: string;
             prefers_border?: boolean;
+            /** @description The arguments of the view's last successful call of its own tool, or the model's when it has made none. */
             tool_input: unknown;
+            /** @description That call's raw CallToolResult, or the tool's first result; absent when too large to keep. */
             tool_result?: unknown;
             /** @description The tool's MCP definition on its connector (absent when it no longer lists it), sent to the view as hostContext.toolInfo.tool. */
             tool?: {
