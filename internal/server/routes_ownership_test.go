@@ -27,9 +27,9 @@ var recordAt = map[string]string{
 	"/agent-job/{id}":                    "scheduled job",
 	"/agent-job/{id}/rituals/{ritualId}": "ritual",
 
-	"/chat/{id}":                                   "chat",
-	"/chat/{chatId}":                               "chat",
-	"/chat/chat-message/{id}":                      "message",
+	"/chat/{id}":              "chat",
+	"/chat/{chatId}":          "chat",
+	"/chat/chat-message/{id}": "message",
 	"/chat/{chatId}/chat-message/{messageId}":      "message",
 	"/chat/{chatId}/background-notices/{noticeId}": "background notice",
 	"/chat/{chatId}/tool-calls/{toolCallId}":       "tool call",
