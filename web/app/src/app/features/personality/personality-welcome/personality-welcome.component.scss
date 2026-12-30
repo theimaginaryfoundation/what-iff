@@ -191,5 +191,10 @@
 
 .welcome__guide {
   font-size: 0.8125rem;
-  justify-self: start;
+}
+
+.welcome__more {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
 }

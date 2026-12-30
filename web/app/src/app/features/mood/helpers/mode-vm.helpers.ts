@@ -32,7 +32,7 @@ export function moodSkillsChipText(mood: Mood): string {
 }
 
 export function mcpServerCountLabel(count: number): string {
-  return `${count} MCP ${count === 1 ? 'server' : 'servers'}`;
+  return `${count} ${count === 1 ? 'connector' : 'connectors'}`;
 }
 
 export function moodJobsChipText(): string {

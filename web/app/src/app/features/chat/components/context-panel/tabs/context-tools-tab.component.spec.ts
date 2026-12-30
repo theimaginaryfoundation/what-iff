@@ -396,7 +396,7 @@ describe('ContextToolsTabComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('No skills loaded in this thread.');
   });
 
-  it('reads every page of MCP servers, so any of them can be found', async () => {
+  it('reads every page of connectors, so any of them can be found', async () => {
     const mcpService = TestBed.inject(MCPServerService) as unknown as { listAvailableForChat: ReturnType<typeof vi.fn> };
     const server = (n: number) => ({ id: `srv-${n}`, name: `Server ${n}`, server_url: '', status: 'active' });
     mcpService.listAvailableForChat.mockImplementation((_chat: string, page: number, limit: number) =>
@@ -533,13 +533,13 @@ describe('ContextToolsTabComponent', () => {
       const input = fixture.nativeElement.querySelector('#context-panel-search') as HTMLInputElement;
       expect(fixture.nativeElement.querySelector('[role="search"]')).not.toBeNull();
       expect(fixture.nativeElement.querySelector('label[for="context-panel-search"]')?.textContent).toContain(
-        'Search tools, skills and MCP servers',
+        'Search tools, skills and connectors',
       );
       expect(input.type).toBe('search');
       expect(fixture.nativeElement.querySelector('[role="status"]')).not.toBeNull();
     });
 
-    it('filters tools, skills and MCP servers together, ignoring case', () => {
+    it('filters tools, skills and connectors together, ignoring case', () => {
       seedServers();
 
       search('PDF');
@@ -606,7 +606,7 @@ describe('ContextToolsTabComponent', () => {
 
       search('git');
       expect(mcp.open).toBe(true);
-      expect(fixture.nativeElement.querySelector('[role="status"]').textContent).toBe('1 result: 0 tools, 0 skills, 1 MCP server');
+      expect(fixture.nativeElement.querySelector('[role="status"]').textContent).toBe('1 result: 0 tools, 0 skills, 1 connector');
     });
 
     it('announces and shows an empty state, and hides the empty sections', () => {
