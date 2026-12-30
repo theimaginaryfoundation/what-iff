@@ -1,5 +1,7 @@
 package tools
 
+import "github.com/theimaginaryfoundation/what-iff/internal/models"
+
 // Tool name constants used for disabled-tool matching.
 const (
 	ToolNameWebSearch = "web_search"
@@ -126,7 +128,7 @@ prompt – A clear instruction that will be injected as the user message when th
 - Prompt an appropriate follow-up question or action.
 - 1–3 sentences, clear and direct.
 
-skill_ids (optional) – Array of skill UUIDs to attach. When the job fires, each skill's content is prepended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
+skill_ids (optional) – Array of skill UUIDs, or slugs from the skills index, to attach. When the job fires, each skill's content is prepended to the prompt and its MCP servers are available. Use list (kind="skills") to discover available skills.
 
 model_override (optional) – UUID or name of the model to use when the job runs, overriding the chat default. Use list (kind="models") to discover options.
 
@@ -170,6 +172,15 @@ var CreateMemoryAboutProperty = map[string]interface{}{
 	"maxItems":    3,
 }
 
+// MemoryConfidenceProperty is the optional confidence argument of the tools that write a memory. It
+// steers "high" to what a person said, or a model marks nearly everything high. Read-only: specs
+// share it.
+var MemoryConfidenceProperty = map[string]interface{}{
+	"type":        "string",
+	"enum":        []string{string(models.MemoryConfidenceLow), string(models.MemoryConfidenceMedium), string(models.MemoryConfidenceHigh)},
+	"description": "Optional: how sure you are that this is true and will stay true. high: the person it is about said it plainly or confirmed it, and it is unlikely to change. medium: probably true, but may change. low: your own guess or inference, or likely short-lived. Leave it out if you can't tell; that counts as medium.",
+}
+
 var CreateMemoryToolSpec = FunctionToolSpec{
 	Name:        "create_memory",
 	Description: CreateMemoryDescription,
@@ -183,7 +194,8 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 			"description": "The scope of the memory. Use 'User' for information that applies globally across all conversations (e.g., preferences, personal facts). Use 'Chat' for information specific to this conversation (e.g., project-specific context, conversation goals).",
 			"enum":        []string{MemoryScopeUser, MemoryScopeChat},
 		},
-		"about": CreateMemoryAboutProperty,
+		"about":      CreateMemoryAboutProperty,
+		"confidence": MemoryConfidenceProperty,
 		"speaker": map[string]interface{}{
 			"type":        "string",
 			"description": "Optional, and only in a conversation relayed from Discord, Buzz or Slack: the display name of the person this memory came from, as labelled before the parenthesis in their message (alice in \"alice (Slack, #general): ...\"). Defaults to the author of the message you are answering. Omit it everywhere else.",
@@ -304,7 +316,7 @@ var CreateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"skill_ids": map[string]interface{}{
 			"type":        "array",
-			"description": "Optional array of skill UUIDs to attach to the job. When the job fires, each skill's content is appended to the prompt and its MCP servers are available. Use list (kind=\"skills\") to discover available skills.",
+			"description": "Optional array of skill UUIDs or slugs to attach to the job. When the job fires, each skill's content is appended to the prompt and its MCP servers are available. Use list (kind=\"skills\") to discover available skills.",
 			"items": map[string]interface{}{
 				"type": "string",
 			},
@@ -342,7 +354,7 @@ Notes:
 - thread_id: "current" for this conversation, the id of another conversation (from list kind="conversations"; not a sandboxed one), or "new" for a dedicated thread made on the next run.
 - schedule_input is re-read in natural language, like when creating. A new schedule reactivates a finished one-off job.
 - model_override: a model name or id; "" goes back to the default model.
-- skill_ids replaces the job's skills with exactly this list; [] removes them all.
+- skill_ids replaces the job's skills with exactly this list of skill ids, or slugs from the skills index; [] removes them all.
 - status: "paused" stops the job from running until it is set back to "active".
 - follow_user_timezone: set only when the user asks for a job to follow them (or stop following them) when they travel.
 - parameters replaces the job's parameter definitions. parameter_values sets the named values and keeps the others; an empty value clears one.
@@ -379,7 +391,7 @@ var UpdateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"skill_ids": map[string]interface{}{
 			"type":        "array",
-			"description": "The job's skills, replacing the current ones (from list kind=\"skills\"); [] removes them all.",
+			"description": "The job's skills, replacing the current ones: skill UUIDs, or slugs from the skills index (from list kind=\"skills\"); [] removes them all.",
 			"items":       map[string]interface{}{"type": "string"},
 		},
 		"status": map[string]interface{}{
@@ -403,7 +415,7 @@ Inputs:
 - message (required): The exact prompt for the subagent.
 - personality_id (optional): UUID of the personality to use; defaults to the current chat personality.
 - model (optional): UUID or name (case-insensitive) of the model to use; defaults to the current chat model. Use list (kind="models") to see available options.
-- skill_ids (optional): Array of skill UUIDs whose content should be appended to the subagent message. Use list (kind="skills") to discover available skills.
+- skill_ids (optional): Array of skill UUIDs, or slugs from the skills index, whose content should be appended to the subagent message. Use list (kind="skills") to discover available skills.
 
 Context rules:
 - The subagent receives only system prompt + scratchpad from the selected personality and the provided message.
@@ -429,7 +441,7 @@ var RunSubagentToolSpec = FunctionToolSpec{
 		},
 		"skill_ids": map[string]interface{}{
 			"type":        "array",
-			"description": "Optional array of skill UUIDs whose content will be appended to the subagent message. Use list (kind=\"skills\") to discover available skills.",
+			"description": "Optional array of skill UUIDs or slugs whose content will be appended to the subagent message. Use list (kind=\"skills\") to discover available skills.",
 			"items": map[string]interface{}{
 				"type": "string",
 			},

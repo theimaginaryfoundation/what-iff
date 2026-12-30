@@ -7,6 +7,7 @@ import { NEVER, Subject, of, throwError } from 'rxjs';
 
 import { PersonalityExpressionsManagerComponent } from './personality-expressions-manager.component';
 import { PersonalityExpression } from '../../../core/models/personality.model';
+import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { ExpressionAssignmentService } from '../../../core/services/expression-assignment.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
@@ -554,6 +555,38 @@ describe('PersonalityExpressionsManagerComponent', () => {
         poll$.error({});
         expect(component.errorMessage()).toBe('Generation failed.');
       });
+    });
+  });
+
+  describe('the image picker', () => {
+    const own = (id: string, name: string) =>
+      ({ id, name, personality_id: component.personalityId(), created_at: '2026-01-01T00:00:00Z' }) as FileAttachment;
+    const button = (label: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === label);
+
+    it('loads older images, and says a search covers only the loaded ones', () => {
+      const all = [...Array.from({ length: 60 }, (_, i) => own(`i-${i}`, `new ${i}`)), own('old', 'castle')];
+      imageGallery.listImages.mockImplementation((page = 1, limit = 60) =>
+        of({ results: all.slice((page - 1) * limit, page * limit), total_count: all.length, page }),
+      );
+      component.onAssign(component.slots()[0]);
+      component.galleryQuery.set('castle');
+      fixture.detectChanges();
+      expect(component.filteredGalleryImages()).toEqual([]);
+      expect(document.body.textContent).toContain('Only the images loaded so far are searched.');
+
+      button('Load more')!.click();
+      fixture.detectChanges();
+      expect(component.filteredGalleryImages().map(i => i.id)).toEqual(['old']);
+      expect(document.body.textContent).not.toContain('Only the images loaded so far are searched.');
+    });
+
+    it('says when the gallery cannot be loaded, and offers another try', () => {
+      imageGallery.listImages.mockReturnValueOnce(throwError(() => new Error('down')));
+      component.onAssign(component.slots()[0]);
+      fixture.detectChanges();
+      expect(document.body.textContent).toContain('Could not load your gallery images.');
+      expect(document.body.textContent).not.toContain('No matching images');
+      expect(button('Try again')).toBeTruthy();
     });
   });
 

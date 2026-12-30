@@ -13,6 +13,7 @@ import (
 // reasoningChatAdapter is the AgentAdapter core shared by the OpenAI-compatible Chat Completions
 // providers that return reasoning as a reasoning_content field next to content (DeepSeek, Qwen,
 // Moonshot).
+// Meta has the field too but always sends it empty, so a Muse turn has nothing to capture or echo.
 // It captures that reasoning (streamed and non-streamed), streams it live, and echoes each call's
 // reasoning back on the assistant turn it belongs to: DeepSeek rejects a tool-call follow-up
 // without it (400), Moonshot asks for the whole assistant message back, and Qwen reads it when
@@ -105,6 +106,7 @@ func (a *reasoningChatAdapter) AppendToolResults(results []ToolResult) {
 	for _, r := range results {
 		a.params.Messages = append(a.params.Messages, openai.ToolMessage(toolResultOutput(r), r.ID))
 	}
+	appendChatCompletionToolImages(&a.params.Messages, results)
 }
 
 func (a *reasoningChatAdapter) ForceFinalResponse(ctx context.Context) (*GenerateResponse, error) {
@@ -113,6 +115,9 @@ func (a *reasoningChatAdapter) ForceFinalResponse(ctx context.Context) (*Generat
 	resp, err := a.call(ctx)
 	if err != nil {
 		return nil, WrapSafetyViolationError(a.safety, fmt.Errorf("%s final-response call failed: %w", a.name, err))
+	}
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("%s API returned no choices", a.name)
 	}
 	a.final.last = resp
 	return a.toGenerateResponse(resp), nil

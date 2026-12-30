@@ -21,13 +21,14 @@ var (
 	_ UserNoteAppender = (*DeepSeekAdapter)(nil)
 	_ UserNoteAppender = (*MistralAdapter)(nil)
 	_ UserNoteAppender = (*QwenAdapter)(nil)
+	_ UserNoteAppender = (*MetaAdapter)(nil)
 	_ UserNoteAppender = (*MoonshotAdapter)(nil)
 	_ UserNoteAppender = (*ConnectionChatAdapter)(nil)
 	_ UserNoteAppender = (*MockAdapter)(nil)
 )
 
 func TestClaudeAdapter_UserNoteFollowsTheToolResults(t *testing.T) {
-	a := NewClaudeAdapter(nil, anthropic.MessageNewParams{Model: "claude-opus-5"}, nil, false, nil, nil)
+	a := NewClaudeAdapter(nil, anthropic.MessageNewParams{Model: "claude-opus-5"}, nil, false, nil)
 	a.AppendToolResults([]ToolResult{{ID: "toolu_1", Output: "42"}})
 	a.AppendUserNote("[Sent mid-run] use metric")
 	msgs := a.params.Messages

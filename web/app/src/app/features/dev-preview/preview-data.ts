@@ -1,5 +1,6 @@
 import { Chat } from '../../core/models/chat.model';
 import { ChatMessage } from '../../core/models/message.model';
+import { CompactionEvent } from '../../core/models/memory.model';
 import { Model } from '../../core/models/model.model';
 import { PREVIEW_TOOL_TURNS } from './preview-tool-calls';
 
@@ -56,6 +57,8 @@ function buildThread(
       };
     }),
   );
+  addExpressionReasons(messages);
+  markCheckpoints(messages);
   return {
     chat: {
       id,
@@ -163,5 +166,146 @@ export function createPreviewThreads(): PreviewThread[] {
       ['The second one.', '**The Lamp in Daylight** it is. Want me to outline the middle section next?'],
     ]),
     buildToolThread(threadId(4), 'Tool calls: trip research', 13),
+  ];
+}
+
+/** A drawn face, so one sample reply shows a real portrait; the others show the initial. */
+const PORTRAIT =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 146"><rect width="110" height="146" fill="#7c9cc4"/><circle cx="55" cy="62" r="34" fill="#f4d9c0"/><circle cx="43" cy="58" r="4"/><circle cx="67" cy="58" r="4"/><path d="M44 78q11 6 22 0" fill="none" stroke="#000" stroke-width="3"/><path d="M10 146q45-70 90 0z" fill="#38506e"/></svg>',
+  );
+
+/**
+ * Why each sample reply got its expression, by reply number: with a label, long and in the third
+ * person as older reasons are, without a reason, and short.
+ * Kept apart from the thread text above.
+ */
+const EXPRESSION_REASONS: readonly { label?: string; reason?: string }[] = [
+  {
+    label: 'interested, asking or exploring',
+    reason: 'You have a whole week and no plan yet, and I want to know which part of the city pulls you first.',
+  },
+  {
+    label: 'weighing options carefully',
+    reason:
+      'The user says they hate crowds, and the reply takes that seriously: it looks for the quietest hours, weighs an early start against a late one, and settles on a specific time. The tone is calm and considered instead of excited, and there is no joke or worry in it, so neither playful nor concerned fits as well. It also carries on from the curious expression before it, moving from open questions to a considered answer that the user can act on tomorrow.',
+  },
+  {},
+  { reason: 'You asked for a plan, so I got straight down to it.' },
+];
+
+function addExpressionReasons(messages: ChatMessage[]): void {
+  messages
+    .filter(m => m.origin === 'Assistant')
+    .forEach((m, i) => {
+      const sample = EXPRESSION_REASONS[i % EXPRESSION_REASONS.length];
+      m.generation_personality = 'Atlas';
+      if (i === 1) m.generation_expression_image_url = PORTRAIT;
+      m.generation_expression_label = sample.label ?? null;
+      m.generation_expression_reasoning = sample.reason ?? null;
+    });
+}
+
+/**
+ * Sample checkpoints, one per state of the chat's checkpoint marker: a full one, one that stopped part
+ * way, and (in CHECKPOINT_MESSAGES only) one with no record.
+ */
+const CHECKPOINT_MESSAGES = [`${threadId(1)}-6`, `${threadId(2)}-4`, `${threadId(3)}-4`];
+
+function markCheckpoints(messages: ChatMessage[]): void {
+  for (const m of messages) if (CHECKPOINT_MESSAGES.includes(m.id)) m.checkpoint_completed_at = m.sent_at;
+}
+
+export function previewCheckpoints(): CompactionEvent[] {
+  const at = '2026-12-14T14:08:00.000Z';
+  const snapshot = (id: string, kind: 'summary' | 'scratchpad', content: string) => ({ id, kind, content, created_at: at });
+  const memory = (n: number, content: string) => ({ memory_id: `preview-memory-${n}`, content, scope: 'User' });
+  return [
+    {
+      id: 'preview-checkpoint-1',
+      chat_id: threadId(1),
+      chat_name: 'Planning a week in Kyoto',
+      personality_id: 'atlas',
+      assistant_message_id: CHECKPOINT_MESSAGES[0],
+      reason: 'assistant_messages_since_checkpoint (5) >= 5',
+      old_summary: snapshot('s1', 'summary', ''),
+      new_summary: snapshot(
+        's2',
+        'summary',
+        'The user is planning seven days in Kyoto in early April and wants to avoid crowds.\n\nAgreed so far: group days by area, visit Fushimi Inari at 6am, and take one day trip to Nara. Next: a plan for day one.',
+      ),
+      old_scratchpad: snapshot(
+        'p1',
+        'scratchpad',
+        'Likes short answers.\nTravels with a film camera.\nVegetarian.\nWorks in UTC-5.\nTrip idea: somewhere in Japan, dates open.',
+      ),
+      new_scratchpad: snapshot(
+        'p2',
+        'scratchpad',
+        'Likes short answers.\nTravels with a film camera.\nVegetarian.\nWorks in UTC-5.\nTrip idea: Kyoto in Japan, seven days in early April.\nDislikes crowds; happy to start at 6am.',
+      ),
+      created_memories: [
+        memory(1, 'The user is spending seven days in Kyoto in early April.'),
+        memory(2, 'The user dislikes crowds and will get up early to avoid them.'),
+        memory(3, 'The user wants a day trip to Nara.'),
+        memory(4, 'The user prefers temples and old streets to museums.'),
+        memory(5, 'The user would like each day grouped by area.'),
+      ],
+      merge_events: [
+        {
+          id: 'preview-merge-1',
+          survivor_memory_id: 'preview-memory-9',
+          merge_type: 'fold_live',
+          content: 'The user is vegetarian and eats eggs and dairy.',
+          duplicates_folded: 1,
+          created_at: at,
+          updated_at: at,
+        },
+      ],
+      extraction_log: {
+        mode: 'loop',
+        status: 'done',
+        model: 'gpt-4.0-mini',
+        rounds: 2,
+        max_rounds: 10,
+        outcome: 'Saved the trip facts and joined two notes about food.',
+        entries: [
+          { round: 1, kind: 'tool', tool: 'find_context', summary: 'food, diet, vegetarian' },
+          {
+            round: 2,
+            kind: 'tool',
+            tool: 'create_memory',
+            summary: 'Seven days in Kyoto in early April',
+            memory_ids: ['preview-memory-1'],
+          },
+          { round: 2, kind: 'skip', summary: 'The 6am start: a plan for one day, not a lasting fact.' },
+        ],
+        started_at: at,
+        finished_at: at,
+      },
+      created_at: at,
+      updated_at: at,
+    },
+    {
+      id: 'preview-checkpoint-2',
+      chat_id: threadId(2),
+      personality_id: 'atlas',
+      assistant_message_id: CHECKPOINT_MESSAGES[1],
+      old_summary: snapshot('s3', 'summary', 'The user is speeding up a slow query.'),
+      old_scratchpad: snapshot('p2', 'scratchpad', 'Works with SQL.'),
+      new_scratchpad: snapshot('p2', 'scratchpad', 'Works with SQL.'),
+      extraction_log: {
+        mode: 'loop',
+        status: 'failed',
+        rounds: 1,
+        max_rounds: 10,
+        error: 'The model stopped responding.',
+        entries: [],
+        started_at: at,
+      },
+      created_at: at,
+      updated_at: at,
+    },
   ];
 }

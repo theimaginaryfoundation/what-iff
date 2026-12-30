@@ -14,6 +14,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 )
 
 // seen records the auth headers of each request a test server received.
@@ -165,6 +166,20 @@ func TestList_FailuresHaveStableCodes(t *testing.T) {
 			var ce *ConnectError
 			require.True(t, errors.As(err, &ce), "got %v", err)
 			require.Equal(t, tc.want, ce.Code)
+		})
+	}
+}
+
+// A deployment that connects to public addresses only says so, rather than that nothing answered.
+// The refused address stays out of the code and message.
+func TestList_ARefusedPrivateAddressHasItsOwnCode(t *testing.T) {
+	for _, flavor := range []Flavor{FlavorOpenAI, FlavorAnthropic} {
+		t.Run(string(flavor), func(t *testing.T) {
+			lister := NewLister(netguard.NewHTTPClient(netguard.PublicOnlyControl, 0), false)
+			_, err := lister.List(context.Background(), Target{Flavor: flavor, BaseURL: "http://192.168.1.5/v1"})
+			var ce *ConnectError
+			require.True(t, errors.As(err, &ce), "got %v", err)
+			require.Equal(t, models.ErrCodeProviderAddressNotPublic, ce.Code)
 		})
 	}
 }
@@ -469,6 +484,16 @@ func TestOpenAICannotChat(t *testing.T) {
 		"o3", "o4-mini", "o3-deep-research", "gpt-5-pro", "gpt-5.1-codex-max", "gpt-5-search-api", "chat-latest",
 	} {
 		require.False(t, openAICannotChat(id), id)
+	}
+}
+
+// Meta's listing includes its media models; they are not offered. The ids are from Meta's docs.
+func TestMetaCannotChat(t *testing.T) {
+	for _, id := range []string{"muse-image-2.0", "muse-video-2.0", "muse-voice-transcribe-1.0", "muse-realtime-voice-1.0", "sam-3.1"} {
+		require.True(t, metaCannotChat(id), id)
+	}
+	for _, id := range []string{"muse-ember-1.1", "muse-spark-1.3", "muse-wonder-1.0"} {
+		require.False(t, metaCannotChat(id), id)
 	}
 }
 

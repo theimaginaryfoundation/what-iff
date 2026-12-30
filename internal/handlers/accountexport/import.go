@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -79,7 +80,15 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, handlerutils.CodeNotSet, "An import was requested recently; please wait before requesting another.", nil)
 		return
 	}
+	// The cooldown is for imports, so give it back when this request never starts one.
+	started := false
+	defer func() {
+		if !started {
+			h.importLimiter.forget(userID)
+		}
+	}()
 
+	handlerutils.AllowSlowUpload(w, h.logger, maxImportBytes)
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes)
 	if err := r.ParseMultipartForm(importMultipartMemory); err != nil {
 		var maxErr *http.MaxBytesError
@@ -158,8 +167,8 @@ func (h *Handler) ImportAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handedOff = true
-	go h.runAccountImport(userID, job.ID, tmpPath, selection)
+	handedOff, started = true, true
+	h.jobs.Go(func() { h.runAccountImport(userID, job.ID, tmpPath, selection) })
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, job)
 }
 
@@ -192,6 +201,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	metrics := telemetry.Global()
 	var finishJob func(outcome string)
 	outcome := telemetry.JobOutcomeFailed
+	// restored is set once the import begins restoring; failAccountImport reads nil as "never began".
+	var restored *models.AccountImportResult
 	defer func() {
 		if finishJob != nil {
 			finishJob(outcome)
@@ -202,7 +213,7 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 			outcome = telemetry.JobOutcomePanic
 			h.logger.Error("account import: panic in background job",
 				zap.String("job_id", jobID.String()), zap.Any("panic", v), zap.ByteString("stack", debug.Stack()))
-			h.failAccountImport(context.Background(), userID, jobID, "Import failed unexpectedly", nil)
+			h.failAccountImport(context.Background(), userID, jobID, "Import failed unexpectedly", restored)
 		}
 	}()
 
@@ -278,6 +289,7 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	doneValidate(nil)
 
 	result := models.AccountImportResult{}
+	restored = &result
 	h.writeAccountImportProgress(ctx, userID, jobID, models.AccountImportProgress{Phase: "importing", Message: "Importing personalities."})
 
 	// Personalities must precede conversations and memories: account exports carry source
@@ -286,6 +298,10 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 	personalityCounts, personalityIDs := h.importPersonalities(ctx, userID, zr, selection)
 	donePersonalities(nil) // a personality that fails is logged and left out; the phase goes on
 	result.Personalities = personalityCounts
+	refs := datastore.AccountImportRefs{Personalities: personalityIDs}
+	if selection == nil || selection.IncludeSetup {
+		h.importSetup(ctx, userID, zr, &refs, &result)
+	}
 	h.writeAccountImportProgress(ctx, userID, jobID, progressForAccountImport("importing", "Importing conversations.", result))
 
 	// Conversations — reuse the same importer as /chat/import, with Whatiff's additional state.
@@ -301,7 +317,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 			if selection != nil {
 				parsed = filterSelectedConversations(parsed, selection.ConversationIDs)
 			}
-			convs := toImportConversations(parsed, personalityIDs)
+			refs.Models = h.importModels(ctx, userID, parsed)
+			convs := toImportConversations(parsed, refs)
 			doneConversations := metrics.TimeFileStage(ctx, telemetry.FileOpAccountImport, telemetry.FileStageConversations)
 			res, ierr := h.ds.ImportChats(ctx, userID, convs, nil)
 			doneConversations(ierr)
@@ -340,6 +357,17 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 		}
 	} else {
 		result.Warnings = append(result.Warnings, "The export did not contain conversations.")
+	}
+
+	// Entity pages and jobs only link to rows this import mapped. They need no embeddings, so they
+	// come before the memories: they are restored where memories can't be, and aren't lost when
+	// embedding a large account runs out of time.
+	refs.Conversations = chatIDs
+	if selection == nil || selection.IncludeMemories {
+		h.importEntities(ctx, userID, zr, refs, &result)
+	}
+	if selection == nil || selection.IncludeSetup {
+		h.importJobs(ctx, userID, zr, refs, &result)
 	}
 
 	// Memories — nested memories.zip through the existing memory importer (needs embeddings).
@@ -417,6 +445,10 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 		"conversations_imported": result.Conversations.Imported,
 		"memories_imported":      result.Memories.ImportedCount,
 		"personalities_created":  result.Personalities.Created,
+		"entities_created":       result.Entities.Created,
+		"skills_created":         result.Skills.Created,
+		"modes_created":          result.Modes.Created,
+		"jobs_created":           result.Jobs.Created,
 		"warnings":               len(result.Warnings),
 	})
 }
@@ -426,9 +458,8 @@ func (h *Handler) runAccountImport(userID, jobID uuid.UUID, tmpPath string, sele
 var errAccountImportInvalid = errors.New("account import archive rejected")
 
 // acquireImportSlot waits for one of the per-process import slots, recording the wait on
-// JobQueueWait (the only place in the API where background work queues), and returns the
-// function that frees the slot. It gives up with ctx's error when ctx ends first; the wait is
-// recorded either way.
+// JobQueueWait, and returns the function that frees the slot. It gives up with ctx's error when ctx
+// ends first; the wait is recorded either way.
 func (h *Handler) acquireImportSlot(ctx context.Context) (release func(), err error) {
 	start := time.Now()
 	defer func() {
@@ -469,6 +500,14 @@ func accountImportCounts(result models.AccountImportResult) map[string]int {
 		"personalities_skipped":  result.Personalities.Skipped,
 		"memories_imported":      result.Memories.ImportedCount,
 		"memories_skipped":       result.Memories.DuplicateCount,
+		"entities_created":       result.Entities.Created,
+		"entities_skipped":       result.Entities.Skipped,
+		"skills_created":         result.Skills.Created,
+		"skills_skipped":         result.Skills.Skipped,
+		"modes_created":          result.Modes.Created,
+		"modes_skipped":          result.Modes.Skipped,
+		"jobs_created":           result.Jobs.Created,
+		"jobs_skipped":           result.Jobs.Skipped,
 	}
 }
 
@@ -579,14 +618,19 @@ func (h *Handler) writeAccountImportProgress(ctx context.Context, userID, jobID 
 	}
 }
 
+// failAccountImport marks the import failed. result is what it restored, or nil when it never began
+// to: that import did none of the work the cooldown spaces out, so the user may try again at once
+// (HasRecentAccountImport reads the job the same way on other API tasks).
 func (h *Handler) failAccountImport(ctx context.Context, userID, jobID uuid.UUID, message string, result *models.AccountImportResult) {
 	if ctx.Err() != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 	}
-	progress := models.AccountImportProgress{Phase: "failed", Message: message, Result: result}
-	if result != nil {
+	progress := models.AccountImportProgress{Phase: models.AccountImportPhaseFailed, Message: message, Result: result}
+	if result == nil {
+		h.importLimiter.forget(userID)
+	} else {
 		progress.Counts = accountImportCounts(*result)
 		progress.Conversations = result.Conversations
 		progress.Memories = result.Memories
@@ -674,7 +718,7 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 			continue
 		}
 
-		created, err := h.ds.CreatePersonality(ctx, userID, restoredPersonality(name, pf))
+		created, err := h.ds.CreateImportedPersonality(ctx, userID, restoredPersonality(name, pf), pf.Voice, pf.BackgroundModel)
 		if err != nil {
 			h.logger.Warn("account import: create personality failed", zap.String("name", name), zap.Error(err))
 			counts.Skipped++
@@ -689,18 +733,15 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 	return counts, ids
 }
 
-// restoredPersonality is the personality to create from an exported personality.json. The archive
-// doesn't carry expressions_enabled, so a restored personality gets the default, on.
+// restoredPersonality is the personality to create from an exported personality.json.
 func restoredPersonality(name string, pf exporter.PersonalityFile) models.Personality {
-	return models.Personality{
-		Name:               name,
-		SystemPrompt:       pf.SystemPrompt,
-		Scratchpad:         pf.Scratchpad,
-		AutoPinMemories:    pf.AutoPinMemories,
-		ExpressionsEnabled: true,
-		CharacterCard:      restoredCard(pf),
-		TurnSettingValues:  models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop),
-	}
+	p := restoredSettings(pf)
+	p.Name = name
+	p.SystemPrompt = pf.SystemPrompt
+	p.Scratchpad = pf.Scratchpad
+	p.CharacterCard = restoredCard(pf)
+	p.TurnSettingValues = models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop)
+	return p
 }
 
 // restoredCard rebuilds the character-card passthrough from an exported personality.json, or nil
@@ -733,8 +774,9 @@ func filterSelectedConversations(parsed []exporter.ParsedConversation, ids []uui
 }
 
 // toImportConversations maps decoded conversations.json entries to the datastore import model,
-// computing the dedup hash from the exported uuid (matches the /chat/import convention).
-func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs map[uuid.UUID]uuid.UUID) []models.ImportConversation {
+// computing the dedup hash from the exported uuid (matches the /chat/import convention). refs maps
+// the personalities, modes and models it names; one that isn't there is left off the thread.
+func toImportConversations(parsed []exporter.ParsedConversation, refs datastore.AccountImportRefs) []models.ImportConversation {
 	now := time.Now().UTC()
 	out := make([]models.ImportConversation, 0, len(parsed))
 	for _, c := range parsed {
@@ -756,6 +798,14 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 				Origin:     origin,
 				ReadStatus: models.MessageReadStatusRead,
 				SentAt:     sentAt.UTC(),
+
+				ExcludeFromMemory:     m.ExcludeFromMemory,
+				Bookmarked:            m.Bookmarked,
+				GenerationModel:       m.Model,
+				GenerationPersonality: m.Personality,
+				GenerationMoodID:      mappedID(m.ModeID, refs.Modes),
+				FinalRoundOffset:      validRoundOffset(m.FinalRoundOffset, m.Text),
+				PreambleCommentary:    m.PreambleCommentary,
 			})
 		}
 		if len(msgs) == 0 {
@@ -769,17 +819,15 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 		if strings.TrimSpace(title) == "" {
 			title = "Imported chat " + createdAt.Format("2006-01-02 15:04")
 		}
-		var personalityID *uuid.UUID
-		if c.WhatiffPersonalityID != nil {
-			if destinationID, found := personalityIDs[*c.WhatiffPersonalityID]; found {
-				personalityID = &destinationID
-			}
+		var modelID *uuid.UUID
+		if id, found := refs.Models[c.WhatiffModel]; found {
+			modelID = &id
 		}
 		// A sandboxed thread's own scratchpads follow their personalities to the destination;
 		// one whose personality was not imported has nobody to belong to and is dropped.
 		var sandboxScratchpads map[uuid.UUID]string
 		for _, sp := range c.WhatiffSandboxScratchpads {
-			if destinationID, found := personalityIDs[sp.PersonalityID]; found && sp.Content != "" {
+			if destinationID, found := refs.Personalities[sp.PersonalityID]; found && sp.Content != "" {
 				if sandboxScratchpads == nil {
 					sandboxScratchpads = make(map[uuid.UUID]string)
 				}
@@ -800,7 +848,7 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 			ImportHash:                 models.ConversationImportHash(c.UUID),
 			SourceID:                   sourceID,
 			Messages:                   msgs,
-			PersonalityID:              personalityID,
+			PersonalityID:              mappedID(c.WhatiffPersonalityID, refs.Personalities),
 			CheckpointSummary:          c.WhatiffCheckpointSummary,
 			CheckpointUserMessageCount: c.WhatiffCheckpointUserMessageCnt,
 			LastCheckpointAt:           c.WhatiffLastCheckpointAt,
@@ -811,8 +859,17 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 			ContextScope:               models.ContextScope(c.WhatiffContextScope),
 			SandboxScratchpads:         sandboxScratchpads,
 			TurnSettings:               models.TurnSettingValuesFromStrings(c.WhatiffReasoningEffort, c.WhatiffAgentLoop),
+			Archived:                   c.WhatiffArchived,
+			VoiceAutoplay:              c.WhatiffVoiceAutoplay,
+			ContextDepth:               parsedContextDepth(c.WhatiffContextDepth),
+			ModelID:                    modelID,
+			ActiveMoodID:               mappedID(c.WhatiffActiveModeID, refs.Modes),
 			AccountExport:              true,
-			RestoreReady:               strings.TrimSpace(c.WhatiffCheckpointSummary) != "",
+			// A thread that never reached a summary is short enough to be read whole, unless it was
+			// itself imported and still waits for one. Exports from before that was recorded
+			// (WhatiffArchived is nil) can't tell, so theirs get one made on first use.
+			RestoreReady: strings.TrimSpace(c.WhatiffCheckpointSummary) != "" ||
+				(c.WhatiffArchived != nil && !c.WhatiffNeedsSummary),
 		})
 	}
 	return out
@@ -870,7 +927,8 @@ func memoryRecordIDs(data []byte) []uuid.UUID {
 // remapMemoryArchive rewrites account-export relationships to target-account IDs before the
 // generic memory importer validates ownership. Source memory IDs are rekeyed per target account
 // because Memory.ID is globally unique; chat references and personality section filenames change.
-// It rejects duplicate names, including names that collide after personality-ID remapping.
+// It rejects an archive that repeats an entry name. Personalities that were restored as one (the
+// importer matches them by name) have their entries joined under the destination's name.
 //
 // resolveNative reports which source memory ids already belong to the target user; those keep their
 // original id so the importer's id-dedup skips them (an idempotent round-trip into the origin
@@ -882,8 +940,13 @@ func remapMemoryArchive(zr *zip.Reader, targetUserID uuid.UUID, chatIDs, persona
 		data []byte
 	}
 	raw := make([]archiveEntry, 0, len(zr.File))
+	seenNames := make(map[string]struct{}, len(zr.File))
 	var allIDs []uuid.UUID
 	for _, zf := range zr.File {
+		if _, duplicate := seenNames[zf.Name]; duplicate {
+			return nil, fmt.Errorf("%w %q", errDuplicateMemoryArchiveEntry, zf.Name)
+		}
+		seenNames[zf.Name] = struct{}{}
 		data, err := readZipFile(zf, maxImportExpandedBytes)
 		if err != nil {
 			return nil, err
@@ -925,8 +988,12 @@ func remapMemoryArchive(zr *zip.Reader, targetUserID uuid.UUID, chatIDs, persona
 				}
 			}
 		}
-		if _, duplicate := entries[name]; duplicate {
-			return nil, fmt.Errorf("%w %q", errDuplicateMemoryArchiveEntry, name)
+		// Entries are one record a line, so two for the same destination join end to end.
+		if joined := entries[name]; len(joined) > 0 {
+			if joined[len(joined)-1] != '\n' {
+				joined = append(joined, '\n')
+			}
+			data = append(joined, data...)
 		}
 		entries[name] = data
 	}

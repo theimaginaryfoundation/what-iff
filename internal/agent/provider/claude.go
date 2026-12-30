@@ -51,6 +51,7 @@ func NewClaudeProviderWithBaseURL(apiKey, baseURL string, tel *telemetry.Telemet
 		// for 429/500/529 responses. Streaming calls turn this off per request
 		// and retry in retryLLMCall instead, so there is only one layer.
 		option.WithMaxRetries(2),
+		option.WithMiddleware(StopFutileRetries),
 	}
 	if strings.TrimSpace(baseURL) != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))
@@ -82,11 +83,6 @@ func claudeTotalInputTokens(u anthropic.Usage) int64 {
 	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
 }
 
-// claudeBetaTotalInputTokens is the beta-Messages equivalent of claudeTotalInputTokens.
-func claudeBetaTotalInputTokens(u anthropic.BetaUsage) int64 {
-	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
-}
-
 // anthropicUsageInputTokens returns the prompt-side token count from an Anthropic
 // Usage block. z.ai's Anthropic-compatible GLM endpoint sometimes reports OpenAI-style
 // field names (prompt_tokens) that the SDK does not map into InputTokens.
@@ -109,36 +105,6 @@ func anthropicUsageInputTokens(u anthropic.Usage) int64 {
 // anthropicUsageOutputTokens returns completion tokens, with a RawJSON fallback for
 // OpenAI-style completion_tokens on compatible shims such as z.ai GLM.
 func anthropicUsageOutputTokens(u anthropic.Usage) int64 {
-	if u.OutputTokens > 0 {
-		return u.OutputTokens
-	}
-	raw := u.RawJSON()
-	if raw == "" {
-		return 0
-	}
-	if v := gjson.Get(raw, "output_tokens").Int(); v > 0 {
-		return v
-	}
-	return gjson.Get(raw, "completion_tokens").Int()
-}
-
-func anthropicBetaUsageInputTokens(u anthropic.BetaUsage) int64 {
-	if total := claudeBetaTotalInputTokens(u); total > 0 {
-		return total
-	}
-	raw := u.RawJSON()
-	if raw == "" {
-		return 0
-	}
-	if v := gjson.Get(raw, "prompt_tokens").Int(); v > 0 {
-		return v
-	}
-	return gjson.Get(raw, "input_tokens").Int() +
-		gjson.Get(raw, "cache_read_input_tokens").Int() +
-		gjson.Get(raw, "cache_creation_input_tokens").Int()
-}
-
-func anthropicBetaUsageOutputTokens(u anthropic.BetaUsage) int64 {
 	if u.OutputTokens > 0 {
 		return u.OutputTokens
 	}
@@ -206,18 +172,6 @@ func (u anthropicStreamUsage) apply(usage *anthropic.Usage) {
 	}
 }
 
-func (u anthropicStreamUsage) applyBeta(usage *anthropic.BetaUsage) {
-	if usage == nil {
-		return
-	}
-	if claudeBetaTotalInputTokens(*usage) == 0 && u.inputTokens > 0 {
-		usage.InputTokens = u.inputTokens
-	}
-	if usage.OutputTokens == 0 && u.outputTokens > 0 {
-		usage.OutputTokens = u.outputTokens
-	}
-}
-
 // startCall starts the metrics for one logical Messages API call.
 func (c *ClaudeProvider) startCall(ctx context.Context, model string) *genAICall {
 	name := telemetry.DependencyAnthropic
@@ -257,19 +211,6 @@ func (c *ClaudeProvider) messagesNew(ctx context.Context, params anthropic.Messa
 	return msg, nil
 }
 
-// betaMessagesNew is the single entry point for non-streaming Beta Messages API HTTP calls;
-// records the call's duration and token usage metrics.
-func (c *ClaudeProvider) betaMessagesNew(ctx context.Context, params anthropic.BetaMessageNewParams) (msg *anthropic.BetaMessage, err error) {
-	call := c.startCall(ctx, string(params.Model))
-	defer func() { call.end(err) }()
-	msg, err = c.client.Beta.Messages.New(ctx, params)
-	if err != nil {
-		return nil, err
-	}
-	recordClaudeOutcome(call, anthropicBetaUsage(msg.Usage), string(msg.StopReason))
-	return msg, nil
-}
-
 // recordClaudeOutcome records a successful response's token usage, and a safety block when
 // the model stopped with a refusal.
 func recordClaudeOutcome(call *genAICall, usage genAIUsage, stopReason string) {
@@ -296,12 +237,17 @@ func (c *ClaudeProvider) messagesNewStreaming(
 		finalMsg     anthropic.Message
 		deltaEmitted bool
 		streamUsage  anthropicStreamUsage
+		cutInputErr  error
 	)
 	for stream.Next() {
 		ev := stream.Current()
 		streamUsage.observe(ev.RawJSON())
 		if err := finalMsg.Accumulate(ev); err != nil {
-			return nil, deltaEmitted, err
+			if !emptyCutToolInput(&finalMsg, ev) {
+				return nil, deltaEmitted, err
+			}
+			// Whether this is a truncation is only known once message_delta brings the stop reason.
+			cutInputErr = err
 		}
 		if handleClaudeTextDeltaEvent(ev, onTextDelta) {
 			deltaEmitted = true
@@ -327,70 +273,55 @@ func (c *ClaudeProvider) messagesNewStreaming(
 	if finalMsg.ID == "" {
 		return nil, deltaEmitted, fmt.Errorf("stream finished without message_start event")
 	}
+	if cutInputErr != nil && finalMsg.StopReason != anthropic.StopReasonMaxTokens {
+		return nil, deltaEmitted, cutInputErr
+	}
 	streamUsage.apply(&finalMsg.Usage)
 	recordClaudeOutcome(call, anthropicUsage(finalMsg.Usage), string(finalMsg.StopReason))
 	return &finalMsg, deltaEmitted, nil
 }
 
-// betaMessagesNewStreaming is messagesNewStreaming for the Beta Messages API.
-func (c *ClaudeProvider) betaMessagesNewStreaming(
-	ctx context.Context,
-	params anthropic.BetaMessageNewParams,
-	onTextDelta func(delta string),
-	call *genAICall,
-) (*anthropic.BetaMessage, bool, error) {
-	call.beginAttempt()
-	stream := c.client.Beta.Messages.NewStreaming(ctx, params, option.WithMaxRetries(sdkNoRetries))
-	defer stream.Close()
+// emptyCutToolInput replaces the input of the block that ev closes with an empty object when that
+// block is a tool call whose input is not complete JSON, and reports whether it did. A reply that
+// reaches max_tokens inside a tool call ends that way, and the SDK cannot accumulate such a block.
+// The rest of the message is still good: its text, its finished tool calls, and the usage and stop
+// reason yet to come. ClaudeAdapter.Call then takes the call out (dropCutToolCall).
+func emptyCutToolInput(msg *anthropic.Message, ev anthropic.MessageStreamEventUnion) bool {
+	if ev.Type != "content_block_stop" || len(msg.Content) == 0 {
+		return false
+	}
+	block := &msg.Content[len(msg.Content)-1]
+	if !isClaudeToolCall(*block) || json.Valid(block.Input) {
+		return false
+	}
+	block.Input = json.RawMessage(`{}`)
+	return true
+}
 
-	var (
-		finalMsg     anthropic.BetaMessage
-		deltaEmitted bool
-		streamUsage  anthropicStreamUsage
-	)
-	for stream.Next() {
-		ev := stream.Current()
-		streamUsage.observe(ev.RawJSON())
-		if err := finalMsg.Accumulate(ev); err != nil {
-			return nil, deltaEmitted, err
-		}
-		if handleClaudeBetaTextDeltaEvent(ev, onTextDelta) {
-			deltaEmitted = true
-		}
-		if claudeBetaEventHasOutput(ev) {
-			call.firstToken()
-		}
+// dropCutToolCall removes a tool call the output limit cut off from the end of msg and returns its
+// name, or "" when there is none. Such a call has an empty input: emptyCutToolInput left it so, or
+// the limit came before any input. It must not run, as the model never finished asking for it.
+func dropCutToolCall(msg *anthropic.Message) string {
+	if msg == nil || msg.StopReason != anthropic.StopReasonMaxTokens || len(msg.Content) == 0 {
+		return ""
 	}
+	last := len(msg.Content) - 1
+	block := msg.Content[last]
+	if !isClaudeToolCall(block) || strings.TrimSpace(string(block.Input)) != "{}" {
+		return ""
+	}
+	msg.Content = msg.Content[:last]
+	return block.Name
+}
 
-	if err := stream.Err(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			streamUsage.applyBeta(&finalMsg.Usage)
-			return nil, deltaEmitted, WrapCanceledWithUsage(err, CancelUsage{
-				InputTokens:  anthropicBetaUsageInputTokens(finalMsg.Usage),
-				OutputTokens: anthropicBetaUsageOutputTokens(finalMsg.Usage),
-				Available:    true,
-				Source:       "claude_beta_stream_usage",
-			})
-		}
-		return nil, deltaEmitted, classifyAnthropicStreamError(err)
-	}
-	if finalMsg.ID == "" {
-		return nil, deltaEmitted, fmt.Errorf("beta stream finished without message_start event")
-	}
-	streamUsage.applyBeta(&finalMsg.Usage)
-	recordClaudeOutcome(call, anthropicBetaUsage(finalMsg.Usage), string(finalMsg.StopReason))
-	return &finalMsg, deltaEmitted, nil
+func isClaudeToolCall(block anthropic.ContentBlockUnion) bool {
+	return block.Type == "tool_use" || block.Type == "server_tool_use"
 }
 
 // Call sends a single Messages API request. Retry handling (429/500/529) is
 // delegated to the Anthropic SDK via WithMaxRetries in NewClaudeProvider.
 func (c *ClaudeProvider) Call(ctx context.Context, params anthropic.MessageNewParams) (*anthropic.Message, error) {
 	return c.messagesNew(ctx, params)
-}
-
-// CallBeta sends a single Beta Messages API request.
-func (c *ClaudeProvider) CallBeta(ctx context.Context, params anthropic.BetaMessageNewParams) (*anthropic.BetaMessage, error) {
-	return c.betaMessagesNew(ctx, params)
 }
 
 // CallWithRetryStreaming calls the streaming Messages API and forwards text deltas to onTextDelta.
@@ -446,20 +377,6 @@ func retryAwareThinking(reasoning ReasoningStream) (onThinking func(string), bef
 	return onThinking, beforeAttempt
 }
 
-// CallBetaWithRetryStreaming calls the beta streaming Messages API and forwards text deltas to onTextDelta.
-// If a retryable error occurs after at least one delta was emitted, it returns immediately to avoid
-// duplicate persisted chunks.
-func (c *ClaudeProvider) CallBetaWithRetryStreaming(
-	ctx context.Context,
-	params anthropic.BetaMessageNewParams,
-	onTextDelta func(delta string),
-) (*anthropic.BetaMessage, error) {
-	call := c.startCall(ctx, string(params.Model))
-	return retryLLMCall(ctx, call, c.zapLog(), func(ctx context.Context) (*anthropic.BetaMessage, bool, error) {
-		return c.betaMessagesNewStreaming(ctx, params, onTextDelta, call)
-	})
-}
-
 // claudeEventHasOutput reports whether a stream event carries model output (text or thinking),
 // which marks the time to first token.
 func claudeEventHasOutput(ev anthropic.MessageStreamEventUnion) bool {
@@ -471,21 +388,6 @@ func claudeEventHasOutput(ev anthropic.MessageStreamEventUnion) bool {
 	case anthropic.TextDelta:
 		return d.Text != ""
 	case anthropic.ThinkingDelta:
-		return d.Thinking != ""
-	}
-	return false
-}
-
-// claudeBetaEventHasOutput is claudeEventHasOutput for Beta stream events.
-func claudeBetaEventHasOutput(ev anthropic.BetaRawMessageStreamEventUnion) bool {
-	contentDelta, ok := ev.AsAny().(anthropic.BetaRawContentBlockDeltaEvent)
-	if !ok {
-		return false
-	}
-	switch d := contentDelta.Delta.AsAny().(type) {
-	case anthropic.BetaTextDelta:
-		return d.Text != ""
-	case anthropic.BetaThinkingDelta:
 		return d.Thinking != ""
 	}
 	return false
@@ -521,22 +423,6 @@ func handleClaudeThinkingDeltaEvent(ev anthropic.MessageStreamEventUnion, onThin
 	}
 }
 
-func handleClaudeBetaTextDeltaEvent(ev anthropic.BetaRawMessageStreamEventUnion, onTextDelta func(delta string)) bool {
-	if onTextDelta == nil {
-		return false
-	}
-	contentDelta, ok := ev.AsAny().(anthropic.BetaRawContentBlockDeltaEvent)
-	if !ok {
-		return false
-	}
-	textDelta, ok := contentDelta.Delta.AsAny().(anthropic.BetaTextDelta)
-	if !ok || textDelta.Text == "" {
-		return false
-	}
-	onTextDelta(textDelta.Text)
-	return true
-}
-
 // ToGenerateResponse converts an Anthropic Message to the provider-agnostic
 // GenerateResponse, extracting text content and token counts.
 func (c *ClaudeProvider) ToGenerateResponse(msg *anthropic.Message) *GenerateResponse {
@@ -545,18 +431,6 @@ func (c *ClaudeProvider) ToGenerateResponse(msg *anthropic.Message) *GenerateRes
 		anthropicUsageInputTokens(msg.Usage),
 		anthropicUsageOutputTokens(msg.Usage),
 		ExtractClaudeText(msg),
-	)
-	resp.StopReason = string(msg.StopReason)
-	return resp
-}
-
-// BetaToGenerateResponse converts an Anthropic BetaMessage to the provider-agnostic GenerateResponse.
-func (c *ClaudeProvider) BetaToGenerateResponse(msg *anthropic.BetaMessage) *GenerateResponse {
-	resp := ClaudeGenerateResponse(
-		msg.ID,
-		anthropicBetaUsageInputTokens(msg.Usage),
-		anthropicBetaUsageOutputTokens(msg.Usage),
-		ExtractClaudeBetaText(msg),
 	)
 	resp.StopReason = string(msg.StopReason)
 	return resp
@@ -596,20 +470,6 @@ func ExtractClaudeThinking(msg *anthropic.Message) string {
 // tool call. Such a response is unusable as-is.
 func claudeTruncatedWithoutText(msg *anthropic.Message) bool {
 	return msg != nil && msg.StopReason == anthropic.StopReasonMaxTokens && strings.TrimSpace(ExtractClaudeText(msg)) == ""
-}
-
-// ExtractClaudeBetaText concatenates all text blocks in a beta response.
-func ExtractClaudeBetaText(msg *anthropic.BetaMessage) string {
-	if msg == nil {
-		return ""
-	}
-	var parts []string
-	for _, block := range msg.Content {
-		if tb, ok := block.AsAny().(anthropic.BetaTextBlock); ok && tb.Text != "" {
-			parts = append(parts, tb.Text)
-		}
-	}
-	return strings.Join(parts, "\n\n")
 }
 
 // UnmarshalClaudeTextJSON decodes JSON from the assistant text blocks of msg into dst.

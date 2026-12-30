@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,6 +43,17 @@ const (
 // DefaultMemoryConfidence is the stored float anchor for medium/unknown confidence.
 const DefaultMemoryConfidence = 0.6
 
+// ParseMemoryConfidence reads a model's confidence answer as one of the three buckets, or empty when
+// it is none of them: not every provider enforces a schema's enum.
+func ParseMemoryConfidence(s string) MemoryConfidence {
+	switch c := MemoryConfidence(strings.ToLower(strings.TrimSpace(s))); c {
+	case MemoryConfidenceLow, MemoryConfidenceMedium, MemoryConfidenceHigh:
+		return c
+	default:
+		return ""
+	}
+}
+
 // Float maps a coarse confidence bucket to its stored float anchor in [0,1].
 func (c MemoryConfidence) Float() float64 {
 	switch c {
@@ -65,6 +77,16 @@ func MemoryConfidenceFromFloat(f float64) MemoryConfidence {
 	default:
 		return MemoryConfidenceHigh
 	}
+}
+
+// HigherConfidence is the better-supported of a stored confidence and a bucketed one. They are
+// compared as buckets, so a value finer than the anchors (0.8) is not rounded up to its own
+// bucket's anchor (0.9). An empty bucket is unknown and changes nothing.
+func HigherConfidence(stored float64, bucket MemoryConfidence) float64 {
+	if bucket != "" && bucket.Float() > MemoryConfidenceFromFloat(stored).Float() {
+		return bucket.Float()
+	}
+	return stored
 }
 
 // ClampConfidence bounds a confidence float to [0,1].
@@ -125,6 +147,16 @@ type Memory struct {
 	// Relevance is a transient, retrieval-time cosine similarity in [0,1] set by the vector search
 	// (GetRelatedMemories). It is not persisted; it's nil for memories not loaded via a query.
 	Relevance *float64 `json:"relevance,omitempty"`
+}
+
+// RelatedMemoryFilter narrows a similarity search over memories. It applies before the search's
+// limit, so matches outside it don't use up the few places. The zero value narrows nothing.
+type RelatedMemoryFilter struct {
+	// MinDate and MaxDate bound when the memory was created, both included.
+	MinDate *time.Time
+	MaxDate *time.Time
+	// OnlyChatID, when set, keeps only memories made in that chat.
+	OnlyChatID uuid.UUID
 }
 
 // MemoryFilters defines filters for listing memories
@@ -247,6 +279,9 @@ type MemoryRecord struct {
 	Provenance     MemoryProvenance `json:"provenance,omitempty"`
 	SourceSpeaker  *string          `json:"source_speaker,omitempty"`
 	SourcePlatform *string          `json:"source_platform,omitempty"`
+	// Starred and Confidence are absent in old exports: not starred, and the default confidence.
+	Starred    bool     `json:"starred,omitempty"`
+	Confidence *float64 `json:"confidence,omitempty"`
 }
 
 // MemoryImportResult reports import execution stats for a ZIP upload.

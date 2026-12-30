@@ -12,6 +12,7 @@ var ModelProviders = []ModelProvider{
 	ModelProviderDeepSeek,
 	ModelProviderQwen,
 	ModelProviderXiaomi,
+	ModelProviderMeta,
 	ModelProviderMoonshot,
 }
 
@@ -35,6 +36,7 @@ var providerNames = map[ModelProvider]string{
 	ModelProviderDeepSeek:  "DeepSeek",
 	ModelProviderQwen:      "Qwen",
 	ModelProviderXiaomi:    "Xiaomi MiMo",
+	ModelProviderMeta:      "Meta",
 	ModelProviderMoonshot:  "Moonshot AI",
 }
 

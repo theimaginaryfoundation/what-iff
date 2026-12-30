@@ -75,41 +75,48 @@ export function parseConversationsExport(text: string): ParsedExport {
   throw new Error('Unrecognized export format. Upload conversations.json from a ChatGPT or Claude export.');
 }
 
-function serializeChunk(shape: ExportShape, conversations: unknown[]): string {
-  if (shape === 'array') {
-    return JSON.stringify(conversations);
-  }
-  return JSON.stringify({ conversations });
+/** The text around a chunk's conversations, which are joined by commas. */
+function chunkEnvelope(shape: ExportShape): { open: string; close: string } {
+  return shape === 'array' ? { open: '[', close: ']' } : { open: '{"conversations":[', close: ']}' };
 }
 
 function byteLength(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
+/**
+ * Fills each chunk up to the cap. Every conversation is serialized once and the chunk's size is kept
+ * as a running total: an export here is tens or hundreds of megabytes, so measuring the growing
+ * chunk again for each conversation would freeze the page.
+ */
 function packConversations(parsed: ParsedExport, maxChunkBytes: number): Blob[] {
+  const { open, close } = chunkEnvelope(parsed.shape);
+  const envelopeBytes = open.length + close.length;
   const chunks: Blob[] = [];
-  let batch: unknown[] = [];
+  let batch: string[] = [];
+  let batchBytes = envelopeBytes;
+  const flush = () => chunks.push(new Blob([open, batch.join(','), close], { type: 'application/json' }));
 
-  for (const conv of parsed.conversations) {
-    const single = serializeChunk(parsed.shape, [conv]);
-    if (byteLength(single) > maxChunkBytes) {
+  for (const conversation of parsed.conversations) {
+    const text = JSON.stringify(conversation);
+    const bytes = byteLength(text);
+    if (envelopeBytes + bytes > maxChunkBytes) {
       throw new Error(
         'One conversation in that export is larger than 60MB and cannot be imported. Try exporting fewer chats or trimming very large threads first.',
       );
     }
 
-    const candidate = serializeChunk(parsed.shape, [...batch, conv]);
-    if (byteLength(candidate) > maxChunkBytes && batch.length > 0) {
-      chunks.push(new Blob([serializeChunk(parsed.shape, batch)], { type: 'application/json' }));
-      batch = [conv];
-    } else {
-      batch.push(conv);
+    // The comma before it counts too.
+    if (batch.length > 0 && batchBytes + 1 + bytes > maxChunkBytes) {
+      flush();
+      batch = [];
+      batchBytes = envelopeBytes;
     }
+    batchBytes += (batch.length > 0 ? 1 : 0) + bytes;
+    batch.push(text);
   }
 
-  if (batch.length > 0) {
-    chunks.push(new Blob([serializeChunk(parsed.shape, batch)], { type: 'application/json' }));
-  }
+  if (batch.length > 0) flush();
   return chunks;
 }
 

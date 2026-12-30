@@ -151,7 +151,7 @@ func runConnectorScenario(ctx context.Context, client *Client, server *models.MC
 
 func prepareConnectorCalls(ctx context.Context, client *Client, server *models.MCPServer, scenario connectorScenario, sessions SessionState, vars map[string]string, report *connectorReport) (connectorCall, error) {
 	servers := []*models.MCPServer{server}
-	discovered, err := client.DiscoverToolsWithSessionState(ctx, uuid.Nil, servers, sessions)
+	discovered, err := client.DiscoverToolsWithSessionState(ctx, servers, sessions)
 	if err != nil {
 		return nil, connectorDiscoveryFailure(discovered, err)
 	}

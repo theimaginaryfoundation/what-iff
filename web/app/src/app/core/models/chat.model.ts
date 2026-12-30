@@ -50,9 +50,9 @@ export interface Chat {
    */
   context_scope?: ContextScope;
   /**
-   * The thread's own reasoning effort (ADR 0x026). Null when the thread sets none: each turn then
-   * uses its personality's, then the account default (neither in a sandboxed thread). An active
-   * mode's value overrides it for a turn (not in a sandboxed thread), and an agent job's overrides
+   * The thread's own reasoning effort (ADR 0x026), which wins over an active mode's (what-iff#764).
+   * Null when the thread sets none: each turn then uses the active mode's, then its personality's,
+   * then the account default (none of those in a sandboxed thread). An agent job's overrides
    * everything. See `resolveEffectiveTurnSettings`.
    */
   reasoning_effort?: ReasoningEffort | null;
@@ -101,24 +101,6 @@ export interface CreateChatRequest {
   context_depth?: ContextDepth | null;
 }
 
-export interface UpdateChatRequest {
-  name: string;
-  last_message_time?: string;
-  model_id?: string;
-  personality_id?: string;
-  disabled_tools?: string[];
-  tags?: string[];
-  is_favorite?: boolean;
-  /** Only `account` is accepted on an existing thread (leaving the sandbox). */
-  context_scope?: ContextScope;
-  /** Omit to keep; `''` clears. */
-  reasoning_effort?: ReasoningEffortUpdate;
-  /** Omit to keep; `''` clears. */
-  agent_loop?: AgentLoopUpdate;
-  /** Omit to keep; `''` clears. */
-  context_depth?: ContextDepthUpdate;
-}
-
 export interface PatchChatRequest {
   name?: string;
   last_message_time?: string;
@@ -146,10 +128,17 @@ export interface PatchChatRequest {
 
 export interface ChatContext {
   chat_id: string;
+  /** Whose scratchpad `active_scratchpad` is; absent when the chat has no personality. */
+  personality_id?: string;
+  /** `sandbox` when it is the sandboxed thread's own scratchpad. */
+  context_scope?: ContextScope;
   active_scratchpad: string;
   summary: string;
 }
 
 export interface PatchChatContextRequest {
+  /** The `personality_id` and `context_scope` the text was read with: the save is refused if the chat uses another scratchpad. */
+  personality_id?: string;
+  context_scope?: ContextScope;
   active_scratchpad: string;
 }

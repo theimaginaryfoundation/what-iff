@@ -23,10 +23,12 @@
 - Agent code assumes telemetry can be non-nil with a **non-nil logger** for chat context construction — see architecture doc and `internal/agent` summary.
 - When OTLP is enabled, `MeterProvider` uses a **5-minute** periodic export (`sdkmetric.WithInterval`) and **`WithCardinalityLimit(1000)`** per instrument (overflow aggregates to `otel.metric.overflow`); both are fixed in code, not env.
 - `CallPath` values are a controlled low-cardinality enum used for inference labeling; includes delegated subagent traffic (`subagent`) and per-turn side calls (`mode_select`, `expression_pick`) in addition to normal user/job/scratchpad paths.
+  A plugin's stateless call is `completion`, including the decisions it asks the simple background model for (the Discord relay's listening).
 
 ## Testing
 
 - `metrics_test.go` — metric registration or behavior.
+- `endpoint_test.go` — `OTEL_EXPORTER_OTLP_ENDPOINT` as `host:port`, a gRPC target and a URL, in plain text or over TLS as it says.
 - `telemetry_test.go` — `Init` early-exit when OTLP endpoint unset.
 - `httptransport_test.go` — status class, error type, host-to-dependency mapping and retries as separate attempts.
 

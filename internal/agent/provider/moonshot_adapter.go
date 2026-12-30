@@ -32,7 +32,7 @@ type MoonshotAdapter struct {
 }
 
 func NewMoonshotProvider(apiKey, baseURL string, tel *telemetry.Telemetry, httpClient *http.Client) *MoonshotProvider {
-	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2)}
+	opts := []option.RequestOption{option.WithAPIKey(apiKey), option.WithMaxRetries(2), option.WithMiddleware(StopFutileRetries)}
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultMoonshotBaseURL
 	}

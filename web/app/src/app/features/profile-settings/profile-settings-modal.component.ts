@@ -35,6 +35,7 @@ import { ThemeMode, ThemeService } from '../../core/services/theme.service';
 import { TextSizeService } from '../../core/services/text-size.service';
 import { isTextSize } from '../../core/services/text-size.helpers';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { hasDefaultModel } from '../../core/utils/default-model';
 import { isConnectionGroup } from '../chat/helpers/model-picker.helpers';
 import { TIMEZONE_MAX_LENGTH, detectBrowserTimezone, listTimezones, timezoneValidator } from '../../core/utils/timezone.helpers';
@@ -291,8 +292,8 @@ export class ProfileSettingsModalComponent {
     const lastName = (this.profileForm.value.last_name ?? '').trim();
     const updateData: UpdateUserRequest = {
       email: (this.profileForm.value.email ?? '').trim(),
-      first_name: firstName || undefined,
-      last_name: lastName || undefined,
+      first_name: firstName,
+      last_name: lastName,
       timezone: (this.profileForm.value.timezone ?? '').trim() || undefined,
     };
     try {
@@ -302,7 +303,7 @@ export class ProfileSettingsModalComponent {
       await this.mirrorExternalProfile(firstName, lastName);
       this.message.set({ type: 'success', text: 'Profile updated.' });
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to update profile.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to update profile.') });
     } finally {
       this.loadingAction.set(false);
     }
@@ -330,7 +331,7 @@ export class ProfileSettingsModalComponent {
       this.passwordForm.reset();
       this.message.set({ type: 'success', text: 'Password updated.' });
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to update password.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to update password.') });
     } finally {
       this.loadingAction.set(false);
     }
@@ -355,7 +356,7 @@ export class ProfileSettingsModalComponent {
         firstValueFrom(this.authService.getUserProfile()),
         firstValueFrom(this.preferencesService.getUserPreferences()),
         firstValueFrom(this.modelService.getModels()),
-        this.loadAllPersonalities(),
+        firstValueFrom(this.personalityService.listAllPersonalities()),
       ]);
       this.currentUser.set(user);
       this.preferences.set(preferences);
@@ -372,7 +373,7 @@ export class ProfileSettingsModalComponent {
       this.themeMode.set(this.themeService.mode());
       this.profileForm.markAsPristine();
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to load profile settings.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to load profile settings.') });
     } finally {
       this.loadingProfile.set(false);
     }
@@ -382,20 +383,6 @@ export class ProfileSettingsModalComponent {
   private includeTimezoneOptions(...zones: string[]): void {
     const missing = zones.filter(zone => zone && !this.timezones().includes(zone));
     if (missing.length > 0) this.timezones.update(list => [...list, ...missing].sort());
-  }
-
-  private async loadAllPersonalities(): Promise<readonly Personality[]> {
-    const limit = 100;
-    const firstPage = await firstValueFrom(this.personalityService.listPersonalities(1, limit));
-    const personalities = [...firstPage.results];
-
-    for (let page = 2; personalities.length < firstPage.total_count; page++) {
-      const nextPage = await firstValueFrom(this.personalityService.listPersonalities(page, limit));
-      personalities.push(...nextPage.results);
-      if (nextPage.results.length === 0) break;
-    }
-
-    return personalities;
   }
 
   private async savePreferences(
@@ -428,7 +415,7 @@ export class ProfileSettingsModalComponent {
       this.preferences.set(updated);
       this.message.set({ type: 'success', text: successMessage });
     } catch (error) {
-      this.message.set({ type: 'error', text: this.getErrorMessage(error, 'Failed to update defaults.') });
+      this.message.set({ type: 'error', text: apiErrorMessage(error, 'Failed to update defaults.') });
     } finally {
       this.loadingAction.set(false);
     }
@@ -476,10 +463,5 @@ export class ProfileSettingsModalComponent {
     } catch (error) {
       this.logger.error('Profile saved, but the identity provider name could not be updated', error);
     }
-  }
-
-  private getErrorMessage(error: unknown, fallback: string): string {
-    const err = error as { error?: { error?: string; message?: string }; message?: string };
-    return err?.error?.error || err?.error?.message || err?.message || fallback;
   }
 }

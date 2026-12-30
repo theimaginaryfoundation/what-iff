@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -144,6 +145,10 @@ func (d *Datastore) PersistMemoryMergeGroup(
 	}
 
 	if survivorMemoryID != nil && *survivorMemoryID != uuid.Nil {
+		if err := lockFoldGroupTx(ctx, tx, userID, *survivorMemoryID, absorbMemoryIDs); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
 		// Lock the survivor for the rest of the transaction so a concurrent user edit or star
 		// cannot land between this read and the fold's write (and be overwritten by it).
 		survivorQuery := tx.Memory.Query().
@@ -191,10 +196,10 @@ func (d *Datastore) PersistMemoryMergeGroup(
 		extract := memoryutil.CollapsedExtractedMemory{
 			Content:             group.CanonicalContent,
 			Scope:               group.Scope,
-			Confidence:          confidence,
+			Confidence:          group.Confidence, // empty is unknown: the stored values decide
 			BatchDuplicateCount: foldedIn,
 		}
-		otherOrigins, err := absorbedMemoryOriginsTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
+		otherOrigins, absorbedConfidence, err := absorbedMemoryTraitsTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
 		if err != nil {
 			_ = tx.Rollback()
 			return nil, err
@@ -214,6 +219,8 @@ func (d *Datastore) PersistMemoryMergeGroup(
 			canonicalEmbedding: embeddingVector,
 			absorbed:           absorbed,
 			otherOrigins:       otherOrigins,
+			absorbedConfidence: absorbedConfidence,
+			confidenceLowered:  group.ConfidenceLowered,
 		})
 		if foldErr != nil {
 			_ = tx.Rollback()
@@ -269,6 +276,10 @@ type LinkGroupNewMember struct {
 // overwrites any prior link_group_id on existing members, and revert clears to null rather than
 // restoring a prior group. New members are auto-pinned to activePersonalityID under the same rule
 // as any other new memory (autoPinPersonalityIDTx); existing members are never repinned.
+//
+// An existing member that is no longer active is left out. When that leaves fewer than two members
+// there is nothing to link: a new one is still saved, as an ordinary memory, and no event is
+// recorded (the returned event is nil).
 func (d *Datastore) PersistMemoryLinkGroup(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -286,8 +297,8 @@ func (d *Datastore) PersistMemoryLinkGroup(
 	for _, opt := range opts {
 		opt(&linkOpts)
 	}
-	if len(existingMemberIDs)+len(newMembers) < 2 {
-		// A link needs at least two surfaces to relate.
+	if len(newMembers) == 0 && len(existingMemberIDs) < 2 {
+		// A link needs at least two surfaces to relate, and there is no new one to save.
 		return nil, nil
 	}
 
@@ -315,6 +326,18 @@ func (d *Datastore) PersistMemoryLinkGroup(
 		}
 	}
 
+	existingMemberIDs, gone, err := lockLinkableMemoriesTx(ctx, tx, userID, existingMemberIDs)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	sourceMembers = withoutSourceMembers(sourceMembers, gone)
+	linked := len(existingMemberIDs)+len(newMembers) >= 2
+	if !linked && len(newMembers) == 0 {
+		_ = tx.Rollback()
+		return nil, nil
+	}
+
 	// New members follow the same auto-pin rule as any other new memory; existing members keep
 	// whatever pin they already have.
 	var pinnedPersonalityID *uuid.UUID
@@ -340,9 +363,11 @@ func (d *Datastore) PersistMemoryLinkGroup(
 			SetNillableSourceSpeaker(nm.Origin.SpeakerPtr()).
 			SetNillableSourcePlatform(nm.Origin.PlatformPtr()).
 			SetOwnerID(userID).
-			SetLinkGroupID(linkGroupID).
 			SetCreatedAt(now).
 			SetUpdatedAt(now)
+		if linked {
+			create = create.SetLinkGroupID(linkGroupID)
+		}
 		if targetScope == memory.ScopeChat {
 			create = create.SetChatID(chatID)
 		}
@@ -373,13 +398,9 @@ func (d *Datastore) PersistMemoryLinkGroup(
 		})
 	}
 
-	if len(existingMemberIDs) > 0 {
+	if linked && len(existingMemberIDs) > 0 {
 		if _, err := tx.Memory.Update().
-			Where(
-				memory.IDIn(existingMemberIDs...),
-				memory.HasOwnerWith(user.ID(userID)),
-				memory.StatusEQ(memory.StatusActive),
-			).
+			Where(memory.IDIn(existingMemberIDs...)).
 			SetLinkGroupID(linkGroupID).
 			SetUpdatedAt(now).
 			Save(ctx); err != nil {
@@ -389,27 +410,25 @@ func (d *Datastore) PersistMemoryLinkGroup(
 		allMemberIDs = append(allMemberIDs, existingMemberIDs...)
 	}
 
-	if len(allMemberIDs) < 2 {
-		_ = tx.Rollback()
-		return nil, nil
-	}
-
-	// Anchor the event on the first member; link events retire nothing, so this is only a handle.
-	event, err := tx.MemoryMergeEvent.Create().
-		SetUserID(userID).
-		SetSurvivorMemoryID(allMemberIDs[0]).
-		SetMergeType(entmerge.MergeTypeLink).
-		SetLinkGroupID(linkGroupID).
-		SetContent(linkLabel).
-		SetDuplicatesFolded(0).
-		SetSourceMembers(toEntSourceMembers(sourceMembers)).
-		SetNillableCompactionEventID(compactionEventID).
-		SetCreatedAt(now).
-		SetUpdatedAt(now).
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
+	var event *ent.MemoryMergeEvent
+	if linked {
+		// Anchor the event on the first member; link events retire nothing, so this is only a handle.
+		event, err = tx.MemoryMergeEvent.Create().
+			SetUserID(userID).
+			SetSurvivorMemoryID(allMemberIDs[0]).
+			SetMergeType(entmerge.MergeTypeLink).
+			SetLinkGroupID(linkGroupID).
+			SetContent(linkLabel).
+			SetDuplicatesFolded(0).
+			SetSourceMembers(toEntSourceMembers(sourceMembers)).
+			SetNillableCompactionEventID(compactionEventID).
+			SetCreatedAt(now).
+			SetUpdatedAt(now).
+			Save(ctx)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
 	}
 
 	if compactionEventID != nil && *compactionEventID != uuid.Nil && len(createdForAudit) > 0 {
@@ -432,6 +451,39 @@ func (d *Datastore) PersistMemoryLinkGroup(
 	return toMemoryMergeEventModel(event), nil
 }
 
+// lockLinkableMemoriesTx locks the memories a link is about to relate for the rest of the transaction
+// and returns those that are the user's and still active, once each and in the order given, with the
+// rest in gone.
+func lockLinkableMemoriesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) (active []uuid.UUID, gone map[uuid.UUID]struct{}, err error) {
+	if len(ids) == 0 {
+		return nil, nil, nil
+	}
+	query := tx.Memory.Query().
+		Where(
+			memory.IDIn(ids...),
+			memory.HasOwnerWith(user.ID(userID)),
+			memory.StatusEQ(memory.StatusActive),
+		)
+	query.Modify(lockRowsForUpdate)
+	rows, err := query.All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	found := make(map[uuid.UUID]bool, len(rows))
+	for _, row := range rows {
+		found[row.ID] = true
+	}
+	gone = make(map[uuid.UUID]struct{})
+	for _, id := range ids {
+		if !found[id] {
+			gone[id] = struct{}{}
+		} else if !slices.Contains(active, id) {
+			active = append(active, id)
+		}
+	}
+	return active, gone, nil
+}
+
 // lockRowsForUpdate is a query modifier that locks the selected rows until the transaction ends
 // (SELECT ... FOR UPDATE). Only Postgres gets the clause: SQLite, which the datastore tests run
 // on, has no row locks and rejects FOR UPDATE, and it serializes writers per database anyway.
@@ -452,6 +504,11 @@ type foldLiveOptions struct {
 	// otherOrigins are the origins of the group's other members (absorbed and new); the survivor
 	// is external when any of them is.
 	otherOrigins []models.MemoryOrigin
+	// absorbedConfidence is the highest stored confidence among the absorbed memories.
+	absorbedConfidence float64
+	// confidenceLowered says extract.Confidence is a deliberate downgrade
+	// (models.MemoryMergeGroupProposal.ConfidenceLowered).
+	confidenceLowered bool
 }
 
 // survivorRewriteDecision is the outcome of decideSurvivorRewrite; non-rewrite values double as
@@ -506,11 +563,23 @@ func (d *Datastore) foldIntoLiveMemory(
 		priorChain = &copyMeta
 	}
 
-	// Reconcile the incoming (bucketed -> float) confidence with the survivor's stored value.
-	// Behaviour-preserving: keep the lower of the two (conservative on a fold).
-	mergedConfidence := extract.Confidence.Float()
-	if priorConfidence < mergedConfidence {
-		mergedConfidence = priorConfidence
+	// Repetition is corroboration, so the survivor keeps the highest confidence in its group. Only
+	// a merge pass that found the members disagreeing lowers it.
+	highest := max(priorConfidence, models.ClampConfidence(opts.absorbedConfidence))
+	if highest == 0 {
+		// Saved while saves left confidence unset, by an instance older than
+		// database.BackfillMemoryConfidence; a downgrade must not keep it at 0.
+		highest = models.DefaultMemoryConfidence
+	}
+	mergedConfidence := models.HigherConfidence(highest, extract.Confidence)
+	if opts.confidenceLowered {
+		mergedConfidence = min(highest, extract.Confidence.Float())
+		// Logged so how often a real model lowers a group can be watched.
+		d.logger.Info("memory fold lowered the survivor's confidence because its members disagree",
+			zap.String("survivor_memory_id", existing.ID.String()),
+			zap.Float64("highest", highest),
+			zap.Float64("confidence", mergedConfidence),
+		)
 	}
 
 	// duplicate_count is the confidence signal (how many times this fact has been observed), so
@@ -696,11 +765,13 @@ func sameString(a, b *string) bool {
 	return *a == *b
 }
 
-// absorbedMemoryOriginsTx returns the origin (provenance and speaker) of each memory a fold is
-// about to absorb: the user's own rows in ids, never the survivor.
-func absorbedMemoryOriginsTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, ids []uuid.UUID) ([]models.MemoryOrigin, error) {
+// absorbedMemoryTraitsTx returns what the survivor takes from the memories a fold is about to
+// absorb: the origin (provenance and speaker) of each, and the highest confidence among them. It
+// reads the user's own rows in ids, never the survivor. The caller holds their locks
+// (lockAbsorbableMemoriesTx), so no edit can raise a confidence between this read and the retire.
+func absorbedMemoryTraitsTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, ids []uuid.UUID) (origins []models.MemoryOrigin, confidence float64, err error) {
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	rows, err := tx.Memory.Query().
 		Where(
@@ -708,16 +779,35 @@ func absorbedMemoryOriginsTx(ctx context.Context, tx *ent.Tx, userID, survivorID
 			memory.IDNEQ(survivorID),
 			memory.HasOwnerWith(user.ID(userID)),
 		).
-		Select(memory.FieldProvenance, memory.FieldSourceSpeaker, memory.FieldSourcePlatform).
+		Select(memory.FieldProvenance, memory.FieldSourceSpeaker, memory.FieldSourcePlatform, memory.FieldConfidence).
 		All(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	origins := make([]models.MemoryOrigin, 0, len(rows))
+	origins = make([]models.MemoryOrigin, 0, len(rows))
 	for _, row := range rows {
+		confidence = max(confidence, row.Confidence)
 		origins = append(origins, models.OriginFrom(models.MemoryProvenance(row.Provenance), row.SourceSpeaker, row.SourcePlatform))
 	}
-	return origins, nil
+	return origins, confidence, nil
+}
+
+// lockFoldGroupTx locks a fold's survivor and other members in ID order, before anything locks them
+// one by one. Two transactions over the same memories (merges that chose different survivors, or a
+// merge and an undo) then wait for each other instead of deadlocking.
+func lockFoldGroupTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, others []uuid.UUID) error {
+	if len(others) == 0 {
+		return nil // one row has no order
+	}
+	query := tx.Memory.Query().
+		Where(
+			memory.IDIn(append([]uuid.UUID{survivorID}, others...)...),
+			memory.HasOwnerWith(user.ID(userID)),
+		).
+		Order(memory.ByID())
+	query.Modify(lockRowsForUpdate)
+	_, err := query.IDs(ctx)
+	return err
 }
 
 // lockAbsorbableMemoriesTx locks the memories a fold is about to absorb for the rest of the
@@ -927,7 +1017,8 @@ func (d *Datastore) ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID,
 			entmerge.UserIDEQ(userID),
 			entmerge.MergeTypeNEQ(entmerge.MergeTypeCreate),
 		).
-		Order(ent.Desc(entmerge.FieldCreatedAt))
+		// The id breaks ties between events of one merge, so paging neither skips nor repeats one.
+		Order(ent.Desc(entmerge.FieldCreatedAt, entmerge.FieldID))
 
 	if filters.Query != nil && *filters.Query != "" {
 		query = query.Where(entmerge.ContentContainsFold(*filters.Query))
@@ -1164,6 +1255,19 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 		return fmt.Errorf("merge event missing undo snapshot")
 	}
 
+	var others []uuid.UUID
+	for _, member := range snap.AbsorbedMembers {
+		others = append(others, member.MemoryID)
+	}
+	for _, member := range event.SourceMembers { // where a legacy event keeps them
+		if member.MemoryID != nil {
+			others = append(others, *member.MemoryID)
+		}
+	}
+	if err := lockFoldGroupTx(ctx, tx, userID, event.SurvivorMemoryID, others); err != nil {
+		return err
+	}
+
 	survivorQuery := tx.Memory.Query().
 		Where(
 			memory.ID(event.SurvivorMemoryID),
@@ -1178,10 +1282,17 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 		return err
 	}
 
+	// A 0 was recorded while saves left confidence unset (database.BackfillMemoryConfidence); do
+	// not bring it back.
+	priorConfidence := snap.PriorConfidence
+	if priorConfidence == 0 {
+		priorConfidence = models.DefaultMemoryConfidence
+	}
+
 	now := time.Now().UTC()
 	update := tx.Memory.UpdateOneID(entMemory.ID).
 		SetUpdatedAt(now).
-		SetConfidence(snap.PriorConfidence)
+		SetConfidence(priorConfidence)
 
 	// Put the survivor's provenance, speaker and platform back, unless the user re-labelled the
 	// memory since.

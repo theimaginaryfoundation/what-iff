@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/theimaginaryfoundation/what-iff/ent"
-	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 
@@ -60,16 +58,17 @@ func (h *Handler) UpdateMemoryPin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update the memory pin
-	updatedMemory, err := h.ds.UpdateMemoryPin(r.Context(), userID, memoryID, pinnedPersonalityID)
-	if ent.IsNotFound(err) || err == datastore.ErrMemoryNotFound {
-		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Memory not found", err)
-		return
-	} else if err != nil {
-		h.logger.Error("failed to update memory pin",
-			zap.String("user_id", userID.String()),
-			zap.String("memory_id", memoryID.String()),
-			zap.Error(err))
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update memory pin", err)
+	updatedMemory, err := h.store.UpdateMemoryPin(r.Context(), userID, memoryID, pinnedPersonalityID)
+	if err != nil {
+		status, message := classifyMemoryWriteError(err)
+		if status >= http.StatusInternalServerError {
+			h.logger.Error("failed to update memory pin",
+				zap.String("user_id", userID.String()),
+				zap.String("memory_id", memoryID.String()),
+				zap.Error(err))
+			message = "Failed to update memory pin"
+		}
+		handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, message, err)
 		return
 	}
 

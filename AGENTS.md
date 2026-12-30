@@ -18,10 +18,11 @@
 - `make vet` — static analysis; `make test` — run Go tests; `make build` — verify the build (cross-compiles a throwaway `linux/amd64` binary; the `bootstrap` output name is a legacy artifact of the retired Lambda target).
 - `make tidy` — check `go.mod`/`go.sum` are tidy; `make test-short` — tests without verbose output.
 - `make generate` — regenerate Ent code after schema changes.
+- `make test-postgres` — the Go tests SQLite cannot run (`TestPostgres_*`), on an isolated Postgres; `make upgrade-e2e` — start this build on a database filled by an earlier one. Both need Docker; run the second after a change in `ent/schema`.
 - `make pre-commit` — run all pre-commit checks (`fmt vet tidy test build check-no-local-models check-compose-defaults check-public-hygiene check-package-summaries`). CI runs the same formatting/vet/tidy/build checks but regenerates Ent code first and uses `make test-ci` (mock LLM, dummy keys, race detector) as its test gate; the frontend is validated by its own `frontend-pr-validation` workflow. Passing locally is a strong signal, not a guarantee.
 - Frontend: `cd web/app && npm install && npm start`.
 - `make web-format` — format `web/app/src` with Prettier; `make web-format-check` is what CI runs.
-- Docker stack: `docker compose up --build`.
+- Docker stack: `docker compose up --build`. `make compose-smoke` builds the images and checks that stack on its own project and ports; run it after a change to a Dockerfile, `docker-compose.yml` or `nginx.conf`.
 - **CI stays on `make` wherever a target exists.** A workflow step must not
   inline a raw command that duplicates a Makefile target (e.g. `go generate
   ./ent` instead of `make generate`) — call the target instead, so the
@@ -66,6 +67,7 @@ Large files and near-duplicate code are a recurring review finding here. They bu
   (see `e2e/README.md` for prerequisites). Full guidance: the
   `playwright-e2e` Claude Code skill and `web/app/e2e/README.md`.
 - Prefer unit tests with mocks over hitting external services. Cover handlers, services, and critical utils.
+- Context snapshots: when you add something a model can be sent, or a new situation that changes it (a setting, a source of context, a change between turns), add a conversation for it to `contextCases` in `internal/agent/snapshot_cases_test.go` and run `make contexts`. A change no conversation shows is a change nobody reviews. See `docs/context-snapshots.md`.
 
 ## Commit & Pull Request Guidelines
 - Conventional Commits (seen in history): `feat:`, `fix:`, `docs:`, `ci:`, etc.

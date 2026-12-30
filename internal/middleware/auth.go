@@ -62,38 +62,10 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 					if err != nil {
 						logger.Error("Failed to resolve user from external identity",
 							zap.String("subject", id.Subject), zap.Error(err))
-						var refused *datastore.SignupRefusedError
-						switch {
-						case errors.As(err, &refused):
-							handlerutils.RespondWithError(w, logger, http.StatusForbidden, refused.Code, refused.Message, nil)
-						case errors.Is(err, datastore.ErrExternalEmailMissing):
-							handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,
-								"We could not complete sign-in because your account is missing an email address", nil)
-						case errors.Is(err, datastore.ErrSignupRestricted):
-							handlerutils.RespondWithError(w, logger, http.StatusForbidden, models.ErrCodeSignupRestricted,
-								"Sign-up is limited to approved email domains on this deployment", nil)
-						case errors.Is(err, datastore.ErrExternalUsernameInvalid):
-							handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,
-								"We could not complete sign-in because your account has an invalid username", nil)
-						case errors.Is(err, datastore.ErrEmailExists):
-							// The verified email already belongs to a different account
-							// (its stored identity id differs from this sign-in's). This is
-							// not a server fault, so return a clear 409 rather than a 500.
-							// The datastore logs both identity ids for diagnosis.
-							handlerutils.RespondWithError(w, logger, http.StatusConflict, handlerutils.CodeNotSet,
-								"This email is already linked to a different account. Please sign in using your original method, or contact support if you believe this is an error", nil)
-						case errors.Is(err, datastore.ErrUsernameExists):
-							// A distinct account already holds the username this identity
-							// would use. Also a conflict, not a server fault.
-							handlerutils.RespondWithError(w, logger, http.StatusConflict, handlerutils.CodeNotSet,
-								"We could not complete sign-in because of a username conflict. Please contact support", nil)
-						default:
-							handlerutils.RespondWithError(w, logger, http.StatusInternalServerError, handlerutils.CodeNotSet,
-								"Sign-in failed. Please try again", nil)
-						}
+						respondExternalSignInError(w, logger, err)
 						return
 					}
-					if refuseLockedAccount(w, r, u, logger) {
+					if refuseAccount(w, r, store, u.ID, logger) || refuseLockedAccount(w, r, u, logger) {
 						return
 					}
 					next.ServeHTTP(w, r.WithContext(applyUserToContext(r.Context(), u)))
@@ -134,12 +106,45 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 					"Your session is no longer valid. Please sign in again", nil)
 				return
 			}
-			if refuseLockedAccount(w, r, u, logger) {
+			if refuseAccount(w, r, store, u.ID, logger) || refuseLockedAccount(w, r, u, logger) {
 				return
 			}
 
 			next.ServeHTTP(w, r.WithContext(applyUserToContext(r.Context(), u)))
 		})
+	}
+}
+
+// respondExternalSignInError answers a sign-in whose external identity could not be matched to a user.
+func respondExternalSignInError(w http.ResponseWriter, logger *zap.Logger, err error) {
+	var refused *datastore.SignupRefusedError
+	switch {
+	case errors.As(err, &refused):
+		handlerutils.RespondWithError(w, logger, http.StatusForbidden, refused.Code, refused.Message, nil)
+	case errors.Is(err, datastore.ErrExternalEmailMissing):
+		handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,
+			"We could not complete sign-in because your account is missing an email address", nil)
+	case errors.Is(err, datastore.ErrSignupRestricted):
+		handlerutils.RespondWithError(w, logger, http.StatusForbidden, models.ErrCodeSignupRestricted,
+			"Sign-up is limited to approved email domains on this deployment", nil)
+	case errors.Is(err, datastore.ErrExternalUsernameInvalid):
+		handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,
+			"We could not complete sign-in because your account has an invalid username", nil)
+	case errors.Is(err, datastore.ErrEmailExists):
+		// The verified email already belongs to a different account
+		// (its stored identity id differs from this sign-in's). This is
+		// not a server fault, so return a clear 409 rather than a 500.
+		// The datastore logs both identity ids for diagnosis.
+		handlerutils.RespondWithError(w, logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"This email is already linked to a different account. Please sign in using your original method, or contact support if you believe this is an error", nil)
+	case errors.Is(err, datastore.ErrUsernameExists):
+		// A distinct account already holds the username this identity
+		// would use. Also a conflict, not a server fault.
+		handlerutils.RespondWithError(w, logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"We could not complete sign-in because of a username conflict. Please contact support", nil)
+	default:
+		handlerutils.RespondWithError(w, logger, http.StatusInternalServerError, handlerutils.CodeNotSet,
+			"Sign-in failed. Please try again", nil)
 	}
 }
 
@@ -154,7 +159,7 @@ const AccountExportRoutePrefix = "/account/export"
 // AccountLockExempt reports whether a request is one an account scheduled for deletion may still
 // make: the deletion status and restore routes, reading its own profile (which is how the client
 // learns it is locked when it starts), and exporting its data, so an owner can still take their
-// data out before it is deleted.
+// data out before it is deleted. It says nothing about an account the build refuses (refuseAccount).
 func AccountLockExempt(r *http.Request) bool {
 	p := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
@@ -182,6 +187,15 @@ func refuseLockedAccount(w http.ResponseWriter, r *http.Request, u *ent.User, lo
 		"This account is scheduled for deletion. Restore it to use it again",
 		map[string]string{"scheduled_for": u.DeletionScheduledFor.UTC().Format(time.RFC3339)}, nil)
 	return true
+}
+
+// refuseAccount answers for an account the build does not allow (datastore.CheckAccountAccess): 403,
+// or 503 when it could not be checked. It reports whether it answered. No route is exempt, the
+// deletion and export routes included: a hook knows the account, not the route, and one rule leaves
+// no gaps. A deletion already scheduled still runs, and a build can schedule one itself
+// (plugins.Deps.AccountDeletion).
+func refuseAccount(w http.ResponseWriter, r *http.Request, store *datastore.Datastore, userID uuid.UUID, logger *zap.Logger) bool {
+	return handlerutils.RespondIfAccountRefused(w, logger, store.CheckAccountAccess(r.Context(), userID))
 }
 
 // primaryRoleName returns the user's effective role, preferring admin/super_admin

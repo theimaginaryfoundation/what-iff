@@ -78,7 +78,7 @@ Some work happens around your conversations rather than in them. Choose the mode
 | --- | --- | --- |
 | Memory and summaries | Saves memories, keeps the scratchpad and summarizes long threads | New chats don't add to memory or the scratchpad, and long threads aren't summarized. Existing memories are still used. |
 | Memory tidying | Combines duplicate memories | Duplicates pile up. Only memories that match word for word are combined. |
-| Simple tasks | Names threads, picks expressions and modes, finds memories for replies and reads job schedules | Threads aren't named, expressions and modes don't change on their own, replies don't draw on memories, and job schedules can't be read. |
+| Simple tasks | Names threads, picks expressions and modes, finds memories for replies, reads job schedules and decides when a [Discord](discord.md#who-can-tag) bot joins a conversation | Threads aren't named, expressions and modes don't change on their own, replies don't draw on memories, job schedules can't be read, and Discord bots join in only when tagged. |
 | Personality generation | Writes a new personality from your answers | You can still write one yourself. |
 | Dictation | Turns what you say into text in the message box | The message box has no microphone. |
 
@@ -86,6 +86,8 @@ Some work happens around your conversations rather than in them. Choose the mode
 *Each kind of work has its own model, and can be turned off.*
 
 > **Use a smaller model here.** Background work runs often and doesn't need your best model. Most providers offer a cheaper one, often named mini, flash or lite.
+
+A personality can have a background model of its own, for everything here except personality generation and dictation. Set it on the [personality's page](personalities.md#other-settings).
 
 Some models also let you set **Thinking** (how hard it reasons) and **Speed** (**Priority** is faster and costs more; **Flex** is slower and costs less).
 
@@ -95,6 +97,7 @@ Some models also let you set **Thinking** (how hard it reasons) and **Speed** (*
 | If you see | Try this |
 | --- | --- |
 | "… didn't accept that key" | Copy the key again from the provider's dashboard. Check that it hasn't been revoked. |
+| "This WhatIff server only connects to public addresses" | The address is on a private network, and whoever runs this server has turned those off. Use an address that can be reached from the internet. |
 | "Something answered at that address, but not as this kind of server" | Check the address, including the `/v1` at the end if the server uses one, and what it **Speaks**. |
 | "You already have a … connection" | Use **Edit** on the one you have. |
 | "This WhatIff server doesn't allow choosing a provider's address" | Whoever runs the server has turned off custom addresses. Ask them, or use a cloud provider. |

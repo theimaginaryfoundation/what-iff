@@ -291,7 +291,7 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 			skipPostAttachments: true,
 			beforeCall:          func() error { return r.beforeCall(ctx) },
 			onToolCalls:         r.onToolCalls,
-			afterCall:           r.syncUsage,
+			afterCall:           r.afterCall,
 		})
 		r.syncUsage()
 		r.toolCalls = append(r.toolCalls, calls...)
@@ -327,8 +327,15 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 		}
 
 		if capped {
-			// The inner round cap ended the step mid-work: that is progress, not a stall.
-			r.stalls = 0
+			// The inner round cap ended the step mid-work: that is progress, not a stall, unless
+			// every call in the step failed. A model retrying a call that cannot work would
+			// otherwise fill step after step until a limit (what-iff#763).
+			if stepMadeProgress(calls) {
+				r.stalls = 0
+			} else if r.stalls++; r.stalls >= advancedMaxStalls {
+				r.end(models.AgentRunEndStalled)
+				return r.finish(ctx)
+			}
 		} else {
 			// The person sent a follow-up while the model was answering (ADR 0x042): that answer
 			// becomes a working note and the run goes on with their message, whatever the plan
@@ -350,7 +357,7 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 			if r.hooks.transcript != nil {
 				r.lastCall = r.hooks.transcript.currentCall()
 			}
-			if end := r.judgeAnswer(len(calls) > 0, planBefore); end != "" {
+			if end := r.judgeAnswer(stepMadeProgress(calls), planBefore); end != "" {
 				r.end(end)
 				return res, nil
 			}
@@ -369,13 +376,14 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 }
 
 // judgeAnswer decides, once the model has answered without asking for tools, whether the run is
-// done (no open plan item) or stalled (advancedMaxStalls nudges in a row with no tool call and no
-// plan change). madeToolCalls reports whether the step called any tool.
-func (r *advancedRun) judgeAnswer(madeToolCalls bool, planBefore int) models.AgentRunEnd {
+// done (no open plan item) or stalled (advancedMaxStalls nudges in a row with no tool call that
+// worked and no plan change). madeProgress reports whether any of the step's tool calls succeeded
+// (stepMadeProgress): calls that all failed are not work.
+func (r *advancedRun) judgeAnswer(madeProgress bool, planBefore int) models.AgentRunEnd {
 	if len(openPlanItems(r.chatCtx.plan)) == 0 {
 		return models.AgentRunEndDone
 	}
-	if !madeToolCalls && r.chatCtx.planVersion == planBefore {
+	if !madeProgress && r.chatCtx.planVersion == planBefore {
 		r.stalls++
 	} else {
 		r.stalls = 0
@@ -434,7 +442,7 @@ func (r *advancedRun) finish(ctx context.Context) (*provider.GenerateResponse, e
 			return nil, err
 		}
 		final, err := r.adapter.ForceFinalResponse(ctx)
-		r.syncUsage()
+		r.afterCall(err)
 		if err != nil {
 			return nil, fmt.Errorf("failed to force final response: %w", err)
 		}
@@ -451,7 +459,7 @@ func (r *advancedRun) finish(ctx context.Context) (*provider.GenerateResponse, e
 		return nil, err
 	}
 	res, uses, err := r.adapter.Call(ctx)
-	r.syncUsage()
+	r.afterCall(err)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
@@ -562,9 +570,15 @@ func (r *advancedRun) quotaStop(workSinceAnswer bool) *provider.GenerateResponse
 	return &provider.GenerateResponse{Text: advancedQuotaStopMessage, CreatedAt: time.Now().Unix()}
 }
 
+// afterCall runs after every model call of the run, with its error. A call that failed was cut
+// short, so it stays in flight for a Stop's usage record.
+func (r *advancedRun) afterCall(err error) {
+	r.chatCtx.callInFlight = err != nil
+	r.syncUsage()
+}
+
 // syncUsage refreshes the turn's per-call usage (metering) from every adapter so far.
 func (r *advancedRun) syncUsage() {
-	r.chatCtx.callInFlight = false
 	r.chatCtx.setCalls(r.callUsage())
 }
 
@@ -654,6 +668,7 @@ func (r *advancedRun) compact(ctx context.Context, step int) error {
 		r.hooks.configure(next)
 	}
 	r.adapter = next
+	r.chatCtx.compactedAt = len(r.retiredUsage)
 	r.compactions++
 	r.a.logger.Info("advanced loop compacted its context", zap.Int("step", step), zap.Int("tool_calls", len(r.toolCalls)))
 	return nil

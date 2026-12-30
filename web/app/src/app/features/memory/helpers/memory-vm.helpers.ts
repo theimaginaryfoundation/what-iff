@@ -7,8 +7,8 @@ import { Memory, MemoryMergeType, MemoryProvenance } from '../../../core/models/
  */
 export const GLOBAL_SCOPE_LABEL = 'User (every personality)';
 
-/** Tooltip for a memory's confidence (merging keeps the highest; it doesn't filter retrieval). */
-export const CONFIDENCE_HINT = 'How sure the personality was when saving it; merges keep the highest';
+/** Tooltip for a memory's confidence (merging keeps the highest unless they disagree; it doesn't filter retrieval). */
+export const CONFIDENCE_HINT = 'How sure the personality was when saving it; merges keep the highest, unless they disagree';
 
 /** Tooltip for the "N×" verified count (chain_metadata.duplicate_count). */
 export const VERIFIED_HINT = 'Times this fact was saved again independently and merged in';

@@ -23,6 +23,9 @@
   An invalid index left by an interrupted build is dropped and rebuilt; PostgreSQL only.
 - **`BackfillFileOrigins`** (`file_origins.go`): marks rows the legacy `file_attachments.agent_authored` flag set with `origin = 'agent'` (the enum that replaced the flag, ADR 0x035); idempotent and a no-op once the column is dropped.
 - **`BackfillRitualSlugs`** (`ritual_slugs.go`): gives rituals created before the `slug` column a slug derived from their name, unique per owner (`skills.Slugify` + `skills.UniqueSlug`), so the partial unique index can hold; also called on every migrating start and finds work once.
+- **`BackfillMemoryConfidence`** (`memory_confidence.go`): sets memories stored with a confidence of exactly 0 to the default, on every migrating start.
+  Agent saves used to leave confidence unset; no request can set a 0, so it needs no marker, and later starts repair rows an older instance wrote during a rollout.
+  It leaves `updated_at` alone, and a failure is logged rather than stopping the boot.
 
 ## Key types and entry points
 
@@ -38,7 +41,9 @@
 - **Secrets Manager:** JSON secret shape for password retrieval is documented inline in `getDBPassword`.
 - **`DB_SSL_MODE` defaults to `require`** for the `postgres` branch of `NewClient` (`db.go`) — fail closed, since an unset value must not silently mean no TLS.
   `docker-compose.yml` and `.env.example` both set `DB_SSL_MODE=disable` explicitly, because this repo's local Postgres has no TLS listener; that's a documented local opt-out, not the default.
+- **Connection string:** `postgresDSN` (`db.go`) quotes every value, so any password works, and leaves out unset ones.
 - **Admin provisioning:** `CreateOrPromoteAdmin` (`seed.go`) is the single create/promote/password-reset helper with an explicit `AdminProvisionResult`, called only by `cmd/create-superuser` (interactive, TTY-required, local-DB-only).
+  The new account's username is the part of the email before the @, or `admin` when that is too short or long, with a number added when it is taken (`freeUsername`).
   The former `SUPERADMIN_*` boot path (`ensureSuperAdmin`) was **removed** after a security review flagged it — no environment variable can mint an admin in a running deployment.
   CI test users use the public register endpoint.
 - **No seeded catalog (ADR 0x027):** three separate steps, each where it applies, so seeding and converting can't be confused.
@@ -63,6 +68,7 @@
 - `convert_seeded_test.go` — over in-memory SQLite (tables from the ent schema, without foreign keys): an account with the provider's connection gets the model there (an existing one reused and enabled again) with its uses repointed, favourites included; one without has its default and chat cleared and its job left on the removed model (mutation-checked); an account whose default went is given one of its converted models; seeded rows removed, the deployment's own kept; a second run does nothing, even for a catalog model added later under a seeded name, and an install with nothing seeded is marked too.
 - `ritual_links_test.go` — the link backfill against in-memory sqlite with foreign keys on, shaped like a non-destructive Postgres migration: moves once and clears the columns, skips links to deleted modes and jobs, keeps a removed link removed across restarts, and is a no-op without the legacy columns.
 - `file_origins_test.go` — the origin backfill: flagged rows marked once, nothing without the legacy column.
+- `memory_confidence_test.go` — the confidence repair: only rows at 0 change, `updated_at` does not, and a second start finds nothing.
 - `ritual_slugs_test.go` — the slug backfill over the generated schema on sqlite: derived slugs, suffixes within an owner, editor-set slugs untouched.
 
 ## Related documentation

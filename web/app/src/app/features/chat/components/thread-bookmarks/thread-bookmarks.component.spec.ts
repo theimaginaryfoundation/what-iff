@@ -84,6 +84,30 @@ describe('ThreadBookmarksComponent', () => {
     expect(committed).toEqual([]); // restored before close → nothing removed
   });
 
+  it('reaches the remove button from the keyboard and comes back', async () => {
+    const fixture = setup();
+    document.body.appendChild(fixture.nativeElement);
+    openMenu(fixture);
+    await fixture.whenStable();
+    const items = fixture.nativeElement.querySelectorAll('.tb__item') as NodeListOf<HTMLButtonElement>;
+    const removes = fixture.nativeElement.querySelectorAll('.tb__remove') as NodeListOf<HTMLButtonElement>;
+    const press = (key: string) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+    expect(document.activeElement).toBe(items[0]);
+    press('ArrowDown');
+    press('ArrowRight');
+    expect(document.activeElement).toBe(removes[1]);
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(items[1]);
+    press('ArrowRight');
+    press('ArrowUp');
+    expect(document.activeElement).toBe(items[0]);
+    press('ArrowRight');
+    press('Escape');
+    expect(fixture.componentInstance.open()).toBe(false);
+  });
+
   it('commits the still-pending removals once, when the menu closes', () => {
     const fixture = setup();
     const committed: string[][] = [];

@@ -159,9 +159,11 @@ func TestAdvancedLoop_StepLimitReturnsLatestReply(t *testing.T) {
 	var script []provider.MockScriptStep
 	script = append(script, provider.MockScriptStep{ToolUses: []provider.ToolUse{planUse(t, "p", models.PlanItem{Content: "a", Status: models.PlanItemPending})}})
 	for i := 0; i < 3; i++ {
+		// Each step does some work that succeeds (a call that only failed would count toward the
+		// stall guard), so the run reaches the step limit.
 		script = append(script,
 			provider.MockScriptStep{Text: fmt.Sprintf("reply %d", i)},
-			provider.MockScriptStep{ToolUses: []provider.ToolUse{unknownUse(fmt.Sprintf("u%d", i))}})
+			provider.MockScriptStep{ToolUses: []provider.ToolUse{planUse(t, fmt.Sprintf("p%d", i), models.PlanItem{Content: "a", Status: models.PlanItemPending})}})
 	}
 	script[len(script)-1] = provider.MockScriptStep{Text: "Done so far: a little. Still open: a."}
 	adapter := provider.NewMockAdapter(provider.MockAdapterConfig{Mode: provider.MockModeScripted, Script: script})
@@ -274,6 +276,7 @@ func TestAdvancedLoop_CompactsIntoFreshAdapter(t *testing.T) {
 	assert.Equal(t, provider.SegmentKindUserMessage, rebuiltWith.Segments[len(rebuiltWith.Segments)-1].Kind)
 	assert.Empty(t, first.Continuations(), "a compacted run starts fresh instead of continuing the old adapter")
 	assert.Len(t, chatCtx.calls, 4, "calls from the replaced adapter still count")
+	assert.Equal(t, 2, chatCtx.compactedAt, "the replaced adapter had made two calls")
 	assert.Equal(t, 1, chatCtx.advancedContext.compactions, "the X-ray is told the run compacted")
 	usage := second.CallUsage()
 	require.NotEmpty(t, usage)

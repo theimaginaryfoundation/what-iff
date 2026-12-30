@@ -2,7 +2,7 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -16,7 +16,7 @@ describe('CompactionLogPageComponent', () => {
   let component: CompactionLogPageComponent;
   let fixture: ComponentFixture<CompactionLogPageComponent>;
   let personalityService: {
-    listPersonalities: ReturnType<typeof vi.fn>;
+    listAllPersonalities: ReturnType<typeof vi.fn>;
     listPromptChanges: ReturnType<typeof vi.fn>;
     revertPromptChange: ReturnType<typeof vi.fn>;
   };
@@ -64,16 +64,16 @@ describe('CompactionLogPageComponent', () => {
     memoryService.listCompactionEvents.mockReturnValue(of({ results: [event], total_count: 1, page: 1 }));
 
     const chatService = {
-      listChats: vi.fn().mockName('ChatService.listChats'),
+      listAllChats: vi.fn().mockName('ChatService.listAllChats'),
     };
-    chatService.listChats.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
 
     personalityService = {
-      listPersonalities: vi.fn().mockName('PersonalityService.listPersonalities'),
+      listAllPersonalities: vi.fn().mockName('PersonalityService.listAllPersonalities'),
       listPromptChanges: vi.fn().mockName('PersonalityService.listPromptChanges'),
       revertPromptChange: vi.fn().mockName('PersonalityService.revertPromptChange'),
     };
-    personalityService.listPersonalities.mockReturnValue(of({ results: [personality], total_count: 1, page: 1 }));
+    personalityService.listAllPersonalities.mockReturnValue(of([personality]));
     personalityService.listPromptChanges.mockReturnValue(of([promptChange]));
     personalityService.revertPromptChange.mockReturnValue(of({ ...promptChange, id: 'change-2', action: 'revert' }));
 
@@ -137,6 +137,43 @@ describe('CompactionLogPageComponent', () => {
     expect(personalityService.revertPromptChange).toHaveBeenCalledWith('personality-9', 'change-1');
     expect(personalityService.listPromptChanges).toHaveBeenCalledWith('personality-9');
     expect(component.notice()).toBe('Prompt restored for Vera.');
+  });
+
+  it('keeps the other prompt changes when one personality fails to load', () => {
+    component.personalities.set([personality, { ...personality, id: 'personality-10', name: 'Milo' }]);
+    personalityService.listPromptChanges.mockImplementation((id: string) =>
+      id === 'personality-10' ? throwError(() => new Error('boom')) : of([promptChange]),
+    );
+
+    component.updateFilters('', '');
+    component.togglePromptChanges();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Old prompt text');
+    expect(text).toContain("Couldn't load prompt changes for 1 of 2 personalities");
+  });
+
+  it('loads prompt changes a few personalities at a time, and all of them', () => {
+    const pending: Subject<PersonalityPromptChange[]>[] = [];
+    component.personalities.set(Array.from({ length: 20 }, (_, i) => ({ ...personality, id: `personality-${i}` })));
+    personalityService.listPromptChanges.mockClear();
+    personalityService.listPromptChanges.mockImplementation(() => {
+      const request = new Subject<PersonalityPromptChange[]>();
+      pending.push(request);
+      return request;
+    });
+
+    component.updateFilters('', '');
+    expect(personalityService.listPromptChanges).toHaveBeenCalledTimes(6);
+
+    for (let i = 0; i < 20; i++) {
+      pending[i].next([{ ...promptChange, id: `change-${i}` }]);
+      pending[i].complete();
+    }
+    expect(personalityService.listPromptChanges).toHaveBeenCalledTimes(20);
+    expect(component.promptChanges()).toHaveLength(20);
+    expect(component.promptChangesLoading()).toBe(false);
   });
 
   it('collapses and expands the loaded memories segment', () => {
@@ -323,6 +360,35 @@ describe('CompactionLogPageComponent', () => {
     linked.componentInstance.toggleExpanded(event);
     linked.componentInstance.load(1);
     expect(linked.componentInstance.isExpanded(event)).toBe(false);
+  });
+
+  it('opened from one checkpoint (&event=), expands that one, looking through later pages for it', async () => {
+    const memoryService = TestBed.inject(MemoryService) as MockedObject<MemoryService>;
+    memoryService.listCompactionEvents.mockClear();
+    const wanted: CompactionEvent = { ...event, id: 'checkpoint-old' };
+    memoryService.listCompactionEvents.mockImplementation((page = 1) =>
+      of({ results: page === 2 ? [wanted] : [event], total_count: 21, page }),
+    );
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await TestBed.inject(Router).navigate([], { queryParams: { chat: 'chat-1', event: 'checkpoint-old' } });
+
+    const linked = TestBed.createComponent(CompactionLogPageComponent);
+    await linked.whenStable();
+    expect(linked.componentInstance.page()).toBe(2);
+    expect([...linked.componentInstance.expandedIds()]).toEqual(['checkpoint-old']);
+    expect(scroll).toHaveBeenCalled();
+  });
+
+  it('goes back to the first page when the linked checkpoint is not there', async () => {
+    const memoryService = TestBed.inject(MemoryService) as MockedObject<MemoryService>;
+    memoryService.listCompactionEvents.mockImplementation((page = 1) => of({ results: [event], total_count: 21, page }));
+    await TestBed.inject(Router).navigate([], { queryParams: { chat: 'chat-1', event: 'gone' } });
+
+    const linked = TestBed.createComponent(CompactionLogPageComponent);
+    await linked.whenStable();
+    expect(linked.componentInstance.page()).toBe(1);
+    expect(linked.componentInstance.expandedIds().size).toBe(0);
   });
 
   it('opens the originating thread at the checkpoint message', () => {

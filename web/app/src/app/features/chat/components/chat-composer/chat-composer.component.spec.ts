@@ -3,9 +3,10 @@ import type { MockedObject } from 'vitest';
 import { RITUAL_SKILL_FIELD_DEFAULTS } from '../../../../core/models/ritual.model';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
-import { of } from 'rxjs';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
+import { of, throwError } from 'rxjs';
 
+import { FileAttachment } from '../../../../core/models/file-attachment.model';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
 import { RitualService } from '../../../../core/services/ritual.service';
 import { MoodService } from '../../../../core/services/mood.service';
@@ -137,6 +138,20 @@ describe('ChatComposerComponent', () => {
     expect(spy).toHaveBeenCalledWith('hello');
   });
 
+  it.each([
+    ['while composing', { isComposing: true }],
+    ['just after composing, as Safari reports it', { keyCode: 229 }],
+  ])('leaves the Enter that accepts an input-method candidate alone (%s)', (_when, init) => {
+    const sent = vi.fn();
+    fixture.componentInstance.send.subscribe(sent);
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, ...init });
+
+    fixture.componentInstance.onKeydown(enter);
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(enter.defaultPrevented).toBe(false);
+  });
+
   it('keeps Shift+Enter as a newline action', () => {
     const spy = vi.fn().mockName('send');
     fixture.componentInstance.send.subscribe(spy);
@@ -233,6 +248,54 @@ describe('ChatComposerComponent', () => {
 
     const emitted = vi.mocked(filesSpy).mock.lastCall![0] as File[];
     expect(emitted[0].name).toMatch(/^pasted-file-\d+\.png$/);
+  });
+
+  describe('files that cannot be attached', () => {
+    const refused = new File(['x'], 'setup.exe');
+    const notes = new File(['x'], 'notes.txt', { type: 'text/plain' });
+    const notice = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement.querySelector('.composer__thread-notice')?.textContent;
+    };
+
+    it.each<[string, (files: File[]) => void]>([
+      ['picked', files => fixture.componentInstance.onFileInput({ target: { files, value: '' } } as unknown as Event)],
+      [
+        'dropped',
+        files =>
+          fixture.componentInstance.onDrop({
+            preventDefault: () => undefined,
+            dataTransfer: { files, getData: () => '' },
+          } as unknown as DragEvent),
+      ],
+      [
+        'pasted',
+        files =>
+          fixture.componentInstance.onPaste({
+            preventDefault: () => undefined,
+            clipboardData: { items: files.map(file => ({ kind: 'file', getAsFile: () => file })) },
+          } as unknown as ClipboardEvent),
+      ],
+    ])('are named when %s, and the others still attached', (_how, add) => {
+      const selected = vi.fn();
+      fixture.componentInstance.filesSelected.subscribe(selected);
+
+      add([refused, notes, new File(['x'], 'other.exe')]);
+
+      expect(selected).toHaveBeenCalledExactlyOnceWith([notes]);
+      expect(notice()).toContain('"setup.exe" is not a supported file type. 1 more could not be attached either.');
+    });
+
+    it('hold the send when an upload failed, rather than sending without the file', () => {
+      const sent = vi.fn();
+      fixture.componentInstance.send.subscribe(sent);
+      fixture.componentRef.setInput('attachments', [{ clientKey: 'k', file: notes, isUploading: false, uploadError: 'Upload failed' }]);
+
+      fixture.componentInstance.onKeydown(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+      expect(sent).not.toHaveBeenCalled();
+      expect(notice()).toContain('"notes.txt" did not upload.');
+    });
   });
 
   it('does not send when thread is archived', () => {
@@ -761,6 +824,28 @@ describe('ChatComposerComponent', () => {
     expect(fixture.componentInstance.galleryOpen()).toBe(true);
   });
 
+  it('pages through the gallery, and says why a file could not be added', () => {
+    const files = Array.from({ length: 31 }, (_, i) => ({ id: `f-${i}`, name: `file-${i}.png`, file_type: 'image/png' }) as FileAttachment);
+    imageGallery.listImages.mockImplementation((page = 1, limit = 30) =>
+      of({ results: files.slice((page - 1) * limit, page * limit), total_count: files.length, page }),
+    );
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.componentInstance.openGalleryPicker();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.composer__gallery-thumb')).toHaveLength(30);
+
+    const more = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Load more');
+    more!.click();
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.composer__gallery-thumb')).toHaveLength(31);
+
+    imageGallery.referenceImage.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+    fixture.componentInstance.selectGalleryImage(files[30]);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.galleryOpen()).toBe(true);
+    expect(host.querySelector('.composer__gallery-popover [role="alert"]')?.textContent).toContain('Could not add file-30.png.');
+  });
+
   it('toggles composer expand state when the resizer is clicked', () => {
     const resizer = fixture.nativeElement.querySelector('.composer__resizer') as HTMLButtonElement;
     expect(resizer).toBeTruthy();
@@ -817,6 +902,61 @@ describe('ChatComposerComponent', () => {
 
     expect(fixture.componentInstance.modeMenuLabel()).toBe('Mode · Auto (Writing)');
     expect(moodService.listMoods).toHaveBeenCalled();
+  });
+
+  // what-iff#764: the turn settings depend on the active mode, looked up in this list.
+  describe('keeping the active mode current', () => {
+    const research: Mood = { ...TEST_MODES[0], id: 'mode-research', name: 'Research', agent_loop: 'advanced' };
+    const listed = (modes: Mood[]) => of({ results: modes, total_count: modes.length, page: 1 });
+
+    it('reloads the modes once when the active mode is not among them', () => {
+      const emitted: (Mood | null)[] = [];
+      fixture.componentInstance.activeModeChange.subscribe(mode => emitted.push(mode));
+      const before = moodService.listMoods.mock.calls.length;
+      moodService.listMoods.mockReturnValue(listed([...TEST_MODES, research]));
+
+      fixture.componentRef.setInput('activeMoodId', 'mode-research');
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before + 1);
+      expect(fixture.componentInstance.activeMode()?.agent_loop).toBe('advanced');
+      expect(emitted.at(-1)?.id).toBe('mode-research');
+    });
+
+    it('does not keep reloading for an active mode the list never has', () => {
+      const before = moodService.listMoods.mock.calls.length;
+      fixture.componentRef.setInput('activeMoodId', 'mode-gone');
+      fixture.detectChanges();
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before + 1);
+      expect(fixture.componentInstance.activeMode()).toBeNull();
+    });
+
+    it('reloads the modes when a turn ends with a mode active, so an edited mode is current', () => {
+      fixture.componentRef.setInput('activeMoodId', 'mode-writing');
+      fixture.componentRef.setInput('isGenerating', true);
+      fixture.detectChanges();
+      const before = moodService.listMoods.mock.calls.length;
+      moodService.listMoods.mockReturnValue(listed([{ ...TEST_MODES[0], agent_loop: 'advanced' }, TEST_MODES[1]]));
+
+      fixture.componentRef.setInput('isGenerating', false);
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before + 1);
+      expect(fixture.componentInstance.activeMode()?.agent_loop).toBe('advanced');
+    });
+
+    it('does not reload when a turn ends without a mode', () => {
+      fixture.componentRef.setInput('isGenerating', true);
+      fixture.detectChanges();
+      const before = moodService.listMoods.mock.calls.length;
+
+      fixture.componentRef.setInput('isGenerating', false);
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before);
+    });
   });
 
   it('shows locked mode label in plus menu', () => {

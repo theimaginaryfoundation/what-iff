@@ -1,0 +1,64 @@
+Two pictures in one message.
+Claude (claude-sonnet-4-5)
+
+======== request 1: turn 1 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the usual ones
+system:
+  - text: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    cache_control:
+      ttl: 5m
+      type: ephemeral
+    type: text
+messages:
+  - content:
+      - text: |
+          The user attached the following file(s) to this message:
+          - left.png (image/png) [image]
+          - right.png (image/png) [image]
+
+          Image attachments are already visible to you inline in this message.
+        type: text
+    role: user
+  - content:
+      - text: |
+          {{tool lifecycle note}}
+
+          {{skills and modes note}}
+
+          {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+        type: text
+    role: user
+  - content:
+      - source:
+          data: {{bytes of users/<user>/images/<left.png>_left.png}}
+          media_type: image/png
+          type: base64
+        type: image
+      - source:
+          data: {{bytes of users/<user>/images/<right.png>_right.png}}
+          media_type: image/png
+          type: base64
+        type: image
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] Which is the heron?
+        type: text
+    role: user

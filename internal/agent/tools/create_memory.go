@@ -21,6 +21,15 @@ type createMemoryToolArgs struct {
 	// About names the people, places, projects or things the memory is about; each gets the fact
 	// on its entity page (ADR 0x059).
 	About []string `json:"about,omitempty"`
+	// Confidence is optional and read with memoryConfidenceArg: a wrong value never costs the save.
+	Confidence any `json:"confidence,omitempty"`
+}
+
+// memoryConfidenceArg reads an optional confidence argument, or empty (the default) when it is
+// missing or not one of the three buckets.
+func memoryConfidenceArg(v any) models.MemoryConfidence {
+	s, _ := v.(string)
+	return models.ParseMemoryConfidence(s)
 }
 
 // createMemoryToolResult represents the result of creating a memory
@@ -130,6 +139,7 @@ func (t *VectorStoreMemoryTool) CreateMemoryToolAs(ctx context.Context, chat *mo
 		Sandboxed:     chat.IsSandboxed(),
 		Content:       trimmedContent,
 		Scope:         memoryArgs.Scope,
+		Confidence:    memoryConfidenceArg(memoryArgs.Confidence),
 		About:         memoryArgs.About,
 		Origin:        origin,
 		Source:        memorysave.SourceAgentTool,

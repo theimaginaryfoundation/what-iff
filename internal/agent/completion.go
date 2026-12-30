@@ -96,9 +96,21 @@ func (a *Agent) Complete(ctx context.Context, req models.CompletionRequest) (*mo
 		t.provider = string(models.ProviderForModel("", t.name))
 	}
 
+	out, err := a.meteredCompleteOn(ctx, t, m.SubscriptionTier, source, req)
+	if err != nil {
+		return nil, err
+	}
+	out.Model = m.Name
+	return out, nil
+}
+
+// meteredCompleteOn makes one completion on t for req.UserID between the meter's quota check and
+// its record of the tokens used, under source: the metering every plugin completion gets
+// (Complete, CallSimple). A refused quota is ErrQuotaExceeded and sends nothing.
+func (a *Agent) meteredCompleteOn(ctx context.Context, t utilityTarget, tier, source string, req models.CompletionRequest) (*models.Completion, error) {
 	var decision metering.Decision
 	if a.meter != nil {
-		decision = a.meter.Check(ctx, req.UserID, m.SubscriptionTier, models.ActionTypeChatMessage)
+		decision = a.meter.Check(ctx, req.UserID, tier, models.ActionTypeChatMessage)
 		if !decision.Allowed {
 			if decision.Err != nil {
 				return nil, fmt.Errorf("check quota: %w", decision.Err)
@@ -106,22 +118,20 @@ func (a *Agent) Complete(ctx context.Context, req models.CompletionRequest) (*mo
 			return nil, ErrQuotaExceeded
 		}
 	}
-
 	out, err := a.completeOn(ctx, t, req)
 	if err != nil {
 		return nil, err
 	}
-	out.Model = m.Name
 	if a.meter != nil {
 		a.meter.Record(context.WithoutCancel(ctx), decision, metering.Usage{
 			UserID:     req.UserID,
 			ActionType: models.ActionTypeChatMessage,
-			Model:      m.Name,
+			Model:      t.name,
 			Tokens:     out.InputTokens,
 			Source:     source,
-			OwnKey:     a.ownKey(conn),
+			OwnKey:     a.ownKey(t.connection),
 			Calls: []metering.CallUsage{{
-				Model:             m.Name,
+				Model:             t.name,
 				InputTokens:       out.InputTokens,
 				CachedInputTokens: out.CachedInputTokens,
 				CacheWriteTokens:  out.CacheWriteTokens,
@@ -162,7 +172,16 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 		out = provider.CompletionFromClaude(msg)
 	case t.connection != nil, models.UsesOpenAIChatCompletionsAPI(t.provider, t.name):
 		params := provider.CompletionChatParams(t.name, req)
-		cutStops := t.connection == nil && models.IsMoonshotModel(t.provider, t.name) && provider.DropLongMoonshotStops(&params)
+		// Meta refuses a request that sets stop, and Moonshot one with a long stop sequence, so the
+		// reply is cut here instead.
+		cutStops := false
+		switch {
+		case t.connection != nil:
+		case models.IsMetaModel(t.provider, t.name):
+			params.Stop, cutStops = openai.ChatCompletionNewParamsStopUnion{}, true
+		case models.IsMoonshotModel(t.provider, t.name):
+			cutStops = provider.DropLongMoonshotStops(&params)
+		}
 		var adapter provider.AgentAdapter
 		if t.connection == nil && models.IsGeminiModel(t.provider, t.name) {
 			if a.GeminiProvider == nil {
@@ -184,7 +203,7 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 		if resp == nil {
 			return nil, errors.New("completion returned no response")
 		}
-		out = provider.CompletionFromGenerate(resp)
+		out = provider.CompletionFromGenerate(adapter, resp)
 		if cutStops {
 			cutCompletionAtStop(&out, req.Stop)
 		}

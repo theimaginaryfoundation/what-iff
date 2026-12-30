@@ -33,8 +33,11 @@ import (
 	"go.uber.org/zap"
 )
 
+// The process's time to stop is these two and the server's own time to record what was cut off:
+// 25 seconds at most (see server.Server.Shutdown).
 const (
-	gracefulShutdownTimeout = 15 * time.Second
+	gracefulShutdownTimeout  = 15 * time.Second
+	telemetryShutdownTimeout = 5 * time.Second
 )
 
 var (
@@ -211,6 +214,11 @@ func init() {
 		if _, err := database.BackfillFileOrigins(context.Background(), sqlDB, logger); err != nil {
 			logger.Fatal("Failed to carry agent_authored into file origins", zap.Error(err))
 		}
+		// Memories agents saved while the save left confidence unset hold 0. Nothing depends on the
+		// repair, so a failure is retried on the next start rather than stopping this one.
+		if _, err := database.BackfillMemoryConfidence(context.Background(), client, logger); err != nil {
+			logger.Error("Failed to repair memories saved without a confidence", zap.Error(err))
+		}
 
 		if destructiveMigration {
 			logger.Warn("Running destructive database migration options (drop column/index) because DESTRUCTIVE_MIGRATION=true")
@@ -287,6 +295,8 @@ func main() {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 	sig := <-c
+	// A second signal ends the process at once, for someone who does not want to wait.
+	signal.Stop(c)
 	logger.Info("Received signal, shutting down server", zap.String("signal", sig.String()))
 
 	// Create a deadline to wait for
@@ -294,16 +304,18 @@ func main() {
 	defer cancel()
 
 	// Gracefully shutdown the server
-	if err := srv.Shutdown(ctx); err != nil {
-		logger.Fatal("Server forced to shutdown", zap.Error(err))
+	serverErr := srv.Shutdown(ctx)
+
+	// Send the telemetry recorded since the last export. It has its own time budget, so it is
+	// still sent when requests used up all of the server's.
+	telCtx, cancelTel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+	defer cancelTel()
+	if err := tel.Shutdown(telCtx); err != nil {
+		logger.Error("Failed to shutdown telemetry", zap.Error(err))
 	}
 
-	// Shutdown telemetry
-	if tel != nil {
-		if err := tel.Shutdown(ctx); err != nil {
-			logger.Error("Failed to shutdown telemetry", zap.Error(err))
-		}
+	if serverErr != nil {
+		logger.Fatal("Server forced to shutdown", zap.Error(serverErr))
 	}
-
 	logger.Info("Server gracefully stopped")
 }

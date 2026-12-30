@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
+	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	entsandboxscratchpad "github.com/theimaginaryfoundation/what-iff/ent/sandboxscratchpad"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
@@ -20,29 +22,31 @@ import (
 // accountExportBatchSize bounds per-query rows when walking a user's chats and messages.
 const accountExportBatchSize = 200
 
-// HasRecentAccountExport reports whether this user has requested an export since the supplied time.
-// It backs the in-process cooldown so separate API tasks also reject recently-created export jobs.
-func (d *Datastore) HasRecentAccountExport(ctx context.Context, userID uuid.UUID, since time.Time) (bool, error) {
-	return d.dbClient.Job.Query().
-		Where(
-			entjob.JobTypeEQ(models.JobTypeAccountExport),
-			entjob.CreatedAtGTE(since),
-			entjob.HasOwnerWith(user.ID(userID)),
-		).
-		Exist(ctx)
-}
-
 // HasRecentAccountImport reports whether the user started an account import at or
 // after `since`. Used to space out imports, which stage a large upload and run
-// expensive expansion/embedding work in the background.
+// expensive expansion/embedding work in the background. An import that failed
+// before it restored anything (AccountImportProgress.Result is unset) doesn't
+// count, so a user who picked the wrong file can try again right away.
 func (d *Datastore) HasRecentAccountImport(ctx context.Context, userID uuid.UUID, since time.Time) (bool, error) {
-	return d.dbClient.Job.Query().
+	jobs, err := d.dbClient.Job.Query().
 		Where(
 			entjob.JobTypeEQ(models.JobTypeAccountImport),
 			entjob.CreatedAtGTE(since),
 			entjob.HasOwnerWith(user.ID(userID)),
 		).
-		Exist(ctx)
+		Select(entjob.FieldID, entjob.FieldStatus, entjob.FieldProgress).
+		All(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, j := range jobs {
+		var progress models.AccountImportProgress
+		if j.Status != entjob.Status(string(models.JobStatusFailed)) || json.Unmarshal([]byte(j.Progress), &progress) != nil ||
+			progress.Phase != models.AccountImportPhaseFailed || progress.Result != nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ExportConversationInputs assembles all of a user's chats as clean, id-stripped
@@ -86,6 +90,8 @@ func (d *Datastore) ForEachExportConversation(ctx context.Context, userID uuid.U
 		}
 		chats, err := query.
 			WithPersonality().
+			WithModel().
+			WithActiveMood(selectMoodID).
 			Order(ent.Asc(entchat.FieldCreatedAt), ent.Asc(entchat.FieldID)).
 			Limit(accountExportBatchSize).
 			All(ctx)
@@ -111,6 +117,9 @@ func (d *Datastore) ForEachExportConversation(ctx context.Context, userID uuid.U
 	}
 }
 
+// selectMoodID loads only a mode's id: its portrait is stored on the row.
+func selectMoodID(q *ent.MoodQuery) { q.Select(entmood.FieldID) }
+
 // exportConversationInput loads one chat's messages and projects it for export.
 func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (exporter.ConversationInput, error) {
 	var personalityID *uuid.UUID
@@ -119,31 +128,19 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		personalityID = &id
 	}
 	msgs := make([]exporter.MessageInput, 0)
-	var lastSentAt time.Time
-	var lastMessageID uuid.UUID
-	hasCursor := false
+	var last *ent.ChatMessage
 	for {
 		// Superseded messages (past versions) are left out: the archive has no field for them, so
 		// an import would bring them back as live messages.
 		query := d.dbClient.ChatMessage.Query().
 			Where(chatmessage.HasChatWith(entchat.ID(c.ID)), chatmessage.SupersededAtIsNil())
-		if hasCursor {
-			// sent_at alone is not unique, so retain the ID tie-breaker used by the
-			// chronological ordering. The schema requires sent_at to be non-null.
-			// This avoids both skipped same-timestamp rows and increasingly
-			// expensive OFFSET scans on long conversations.
-			query = query.Where(
-				chatmessage.Or(
-					chatmessage.SentAtGT(lastSentAt),
-					chatmessage.And(
-						chatmessage.SentAtEQ(lastSentAt),
-						chatmessage.IDGT(lastMessageID),
-					),
-				),
-			)
+		if last != nil {
+			// A cursor, as an OFFSET scan gets slower as a conversation grows.
+			query = query.Where(afterInTranscript(last))
 		}
 		batch, err := query.
-			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID)).
+			WithGenerationMood(selectMoodID).
+			Order(transcriptOrder()...).
 			Limit(accountExportBatchSize).
 			All(ctx)
 		if err != nil {
@@ -157,12 +154,18 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 				Origin: models.MessageOrigin(m.Origin),
 				Text:   m.Message,
 				SentAt: m.SentAt,
+				MessageExtras: exporter.MessageExtras{
+					ExcludeFromMemory:  m.ExcludeFromMemory != nil && *m.ExcludeFromMemory,
+					Bookmarked:         m.Bookmarked,
+					Model:              m.GenerationModel,
+					Personality:        m.GenerationPersonality,
+					ModeID:             moodID(m.Edges.GenerationMood),
+					FinalRoundOffset:   m.FinalRoundOffset,
+					PreambleCommentary: m.PreambleCommentary,
+				},
 			})
 		}
-		last := batch[len(batch)-1]
-		lastSentAt = last.SentAt
-		lastMessageID = last.ID
-		hasCursor = true
+		last = batch[len(batch)-1]
 		if len(batch) < accountExportBatchSize {
 			break
 		}
@@ -184,6 +187,10 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 	}
 
 	effort, loop := turnSettingsFromEnt(c.ReasoningEffort, c.AgentLoop).Strings()
+	modelName := ""
+	if c.Edges.Model != nil {
+		modelName = c.Edges.Model.Name
+	}
 	return exporter.ConversationInput{
 		ID:                         c.ID,
 		Title:                      c.Name,
@@ -201,7 +208,27 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		ReasoningEffort:            effort,
 		AgentLoop:                  loop,
 		SandboxScratchpads:         sandboxScratchpads,
+		Archived:                   c.Archived,
+		NeedsSummary:               c.Source != "" && c.CheckpointSummary == "" && c.RehydrationState != models.RehydrationStateReady,
+		VoiceAutoplay:              c.VoiceAutoplay,
+		ContextDepth:               contextDepthString(contextDepthFromEnt(c.ContextDepth)),
+		Model:                      modelName,
+		ActiveModeID:               moodID(c.Edges.ActiveMood),
 	}, nil
+}
+
+func moodID(m *ent.Mood) *uuid.UUID {
+	if m == nil {
+		return nil
+	}
+	return &m.ID
+}
+
+func contextDepthString(d *models.ContextDepth) string {
+	if d == nil {
+		return ""
+	}
+	return string(*d)
 }
 
 // ImportedChatIDsByHash returns destination chat IDs for the supplied stable import hashes. It
@@ -209,28 +236,27 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 // lets account-memory references be remapped safely in either case.
 func (d *Datastore) ImportedChatIDsByHash(ctx context.Context, userID uuid.UUID, hashes []string) (map[string]uuid.UUID, error) {
 	out := make(map[string]uuid.UUID, len(hashes))
-	if len(hashes) == 0 {
-		return out, nil
-	}
-	rows, err := d.dbClient.Chat.Query().
-		Where(
-			entchat.HasOwnerWith(user.ID(userID)),
-			entchat.ImportHashIn(hashes...),
-		).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range rows {
-		if c.ImportHash != "" {
-			out[c.ImportHash] = c.ID
+	for _, chunk := range distinctChunks(hashes) {
+		rows, err := d.dbClient.Chat.Query().
+			Where(
+				entchat.HasOwnerWith(user.ID(userID)),
+				entchat.ImportHashIn(chunk...),
+			).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range rows {
+			if c.ImportHash != "" {
+				out[c.ImportHash] = c.ID
+			}
 		}
 	}
 	return out, nil
 }
 
 // ExportPersonalityInputs returns the user's personalities as allowlisted projection inputs
-// (current scratchpad included as its current state; no per-checkpoint history in the MVP).
+// (the scratchpad with its earlier states; images are in the files export).
 func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUID) ([]exporter.PersonalityInput, error) {
 	rows, err := d.dbClient.Personality.Query().
 		Where(personality.HasUserWith(user.ID(userID))).
@@ -240,8 +266,22 @@ func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUI
 	if err != nil {
 		return nil, err
 	}
+	var modelIDs []uuid.UUID
+	for _, p := range rows {
+		if p.VoiceModelID != nil {
+			modelIDs = append(modelIDs, *p.VoiceModelID)
+		}
+		if p.BackgroundModelID != nil {
+			modelIDs = append(modelIDs, *p.BackgroundModelID)
+		}
+	}
+	modelNames, err := d.modelNames(ctx, modelIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]exporter.PersonalityInput, 0, len(rows))
 	for _, p := range rows {
+		m := toPersonalityModel(p)
 		in := exporter.PersonalityInput{
 			ID:              p.ID,
 			Name:            p.Name,
@@ -250,6 +290,20 @@ func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUI
 			AutoPinMemories: p.AutoPinMemories,
 			CreatedAt:       p.CreatedAt,
 			UpdatedAt:       p.UpdatedAt,
+
+			ScratchpadUpdatePrompt: p.ScratchpadUpdatePrompt,
+			AccentColor:            m.AccentColor,
+			ThumbnailCircle:        m.ThumbnailCircle,
+			ExpressionsEnabled:     p.ExpressionsEnabled,
+			ImageStyle:             p.ImageStyle,
+			ContextDepth:           contextDepthString(m.ContextDepth),
+		}
+		// A voice whose model row is gone has no name to travel by.
+		if v := m.Voice; v != nil && modelNames[v.ModelID] != "" {
+			in.Voice = &exporter.PersonalityVoice{Model: modelNames[v.ModelID], Voice: v.Voice, Style: v.Style, Autoplay: v.Autoplay}
+		}
+		if p.BackgroundModelID != nil {
+			in.BackgroundModel = modelNames[*p.BackgroundModelID]
 		}
 		in.ReasoningEffort, in.AgentLoop = turnSettingsFromEnt(p.ReasoningEffort, p.AgentLoop).Strings()
 		if p.Edges.Card != nil {

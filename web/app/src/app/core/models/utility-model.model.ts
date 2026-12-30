@@ -26,6 +26,12 @@ export interface UtilityRoleModel {
 export interface UtilityModels {
   /** Whether the account may choose: only where it brings its own keys, and so pays. */
   accounts_choose: boolean;
+  /**
+   * Where the server supplies the keys but lets accounts choose among some models: those models. A
+   * choice there is a model only (no Off, effort or tier), and is given back rather than switched
+   * off. Null or missing elsewhere.
+   */
+  offered_model_ids?: string[] | null;
   /** The roles background work needs, which onboarding asks for. */
   roles: UtilityRoleModel[];
   /** The roles that run on audio models (ADR 0x052): dictation. Optional, off until chosen. */
@@ -40,7 +46,8 @@ export interface UtilityModelChoice {
 }
 
 /** Why a background step on a chat didn't go as it should. */
-export type BackgroundNoticeCode = 'provider_not_configured' | 'provider_error' | 'model_unavailable' | 'model_not_set';
+export type BackgroundNoticeCode =
+  'provider_not_configured' | 'provider_error' | 'model_unavailable' | 'model_not_set' | 'memories_not_saved';
 
 /**
  * Background work on a chat that failed or fell back, until the same step succeeds. `step` is a

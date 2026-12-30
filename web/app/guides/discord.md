@@ -31,7 +31,7 @@ A personality in a channel is a different kind of fun from a personality in your
 - **Be the friendly expert.** Give a study group, a hobby server or a project community someone patient to ask, in your personality's voice.
 - **Post from the app.** Work on an announcement with your personality in the relay thread, then tick **Post the next reply** and ask for the final version. Or, from any of that personality's threads, just ask: "post that to #general."
 - **Share what it makes.** Switch on image generation in the relay thread's Tools tab and the pictures it creates arrive in Discord as attachments.
-- **Bring a friend.** Each personality can have its own bot, so two can share a channel. By default they won't answer each other (so no endless bot-to-bot loops), but everyone can tag either one.
+- **Bring a friend.** Each personality can have its own bot, so two can share a channel. Everyone can tag either one, and if you like, they can [tag each other](#bots-together) too.
 
 ## <a id="setup"></a>Setting It Up
 
@@ -41,7 +41,7 @@ Each personality gets its own bot, so it shows up in Discord with its own name a
 
 1. Open the [Discord developer portal](https://discord.com/developers/applications) and create a **New Application**. Name it after your personality.
 2. On the application's **Bot** page, choose **Reset Token** and copy the token. (Make sure it's the *bot token*, not the client secret from the OAuth2 page.)
-3. Optional: on the same page, switch on **Message Content Intent**. Tags and replies work without it; it's needed only if you want your personality to [answer to its name](#who-can-tag). (Switched it on after adding the bot? Select **Check Message Content** on the bot's card.)
+3. Optional: on the same page, switch on **Message Content Intent**. Tags and replies work without it; it's needed only if you want your personality to [answer to its name or join in without being tagged](#who-can-tag). (Switched it on after adding the bot? Select **Check Message Content** on the bot's card.)
 4. Back in WhatIff, under **Add a bot**, choose the personality, paste the token, and select **Add bot**. WhatIff checks the token with Discord and stores it encrypted.
 
 ![The Add a bot card on the Discord tab, with four numbered steps and a persona picker, a bot token field and an Add bot button](images/discord/add-bot@2x.png)
@@ -69,13 +69,14 @@ WhatIff creates a thread named after the channel (like **Discord · #book-club**
 
 In the connected channel, **@mention the bot**, or **reply to one of its messages**, and your personality answers. You'll see it typing while it works, and its answer arrives as a reply to your message.
 
-- It only answers when it's tagged or replied to, or, if you turn on **Answer to its name** for the channel, when someone says its name. It doesn't jump into every message in the channel.
+- It only answers when it's tagged or replied to, or, if you turn on **Answer to its name** for the channel, when someone says its name. With **Join in without being tagged**, it also joins a conversation when it has something to add. It never jumps into every message in the channel.
 - Discord threads inside a connected channel work too, and it answers in the same Discord thread.
-- It never pings anyone except the person it's replying to, and it ignores other bots unless you tick **Answer other bots** on the channel. Even then, bots can only tag it a few times in a row before a person has to speak again, so two personalities can't talk in circles.
+- It pings the person it's replying to. It can also tag people whose messages there it has answered or followed along with in the last week, by writing @ and their name, up to three per reply. It never pings @everyone, @here or a role.
+- It ignores other bots, and doesn't tag them, unless you tick **Answer other bots** on the channel.
 - Long answers are split into several messages, and files it creates come along as attachments.
 - Files posted with a tag reach your personality too: up to four at a time, 20 MB each.
 - If someone edits or deletes a message it already answered, it doesn't answer again. The next time it's tagged in that channel (or in another channel connected to the same relay thread), it's told what changed: the new wording, or that the message was deleted. It's told the same when one of its own replies is removed from the channel.
-- A tag still waiting for its turn is answered as edited, or skipped if it was deleted or the tag was edited out. Forgot to tag it? Edit your message within 10 minutes to add the tag, and it answers. Where **Answer to its name** is on, its name works the same way as a tag here.
+- A tag still waiting for its turn is answered as edited, or skipped if it was deleted or the tag was edited out. Forgot to tag it? Edit your message within 10 minutes to add the tag, and it answers (unless it already read that message while [joining in](#who-can-tag) or answering someone else). Where **Answer to its name** is on, its name works the same way as a tag here.
 
 ### 4. Your side: the relay thread
 
@@ -86,7 +87,7 @@ Every tag and every answer lands in the channel's relay thread in WhatIff. Messa
 
 You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel** above the message box and the next reply goes to Discord as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line: select it to choose channels, and it always names the ones your next reply will go to.
 
-You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
+You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. If the app tucks part of a reply into collapsed [**Progress notes**](advanced-reasoning.md), only the answer below them is posted. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
 
 Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you move the channel to another thread before the reply is finished, the reply isn't posted there. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-tag)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
 
@@ -101,10 +102,26 @@ Each connected channel appears on the bot's card with its status and a few handy
 
 - **Who can tag &lt;bot> here** holds the **Allow** and **Deny** lists. An empty allow list means anyone in the channel; deny always wins.
 - **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
-- **Answer to its name** is off by default, and shows up only for bots with Message Content switched on. Tick it and a message that says your personality's name, the bot's Discord username or its nickname in that server is answered like a tag. It has to be the whole word: "hey Vix" counts, "Vixen" doesn't. (In languages written without spaces, like Japanese or Chinese, the name needs a space or punctuation next to it.) A name of two or more words has to be said in full: a personality called "Ada Lovelace" answers to that, not to "Ada". To have it answer to a first name, give the bot that name as its nickname in the server. Every answer is a reply on your account, so think twice in a busy channel or with a common name.
-- **Answer other bots** is off by default. Tick it if you want another bot (another personality, say) to be able to tag yours. Bots can only tag it a few times in a row before a person has to speak again.
+- **Answer to its name** is off by default, and shows up only for bots with Message Content switched on. Tick it and a message that says your personality's name, the bot's Discord username or its nickname in that server is answered like a tag. It has to be the whole word: "hey Vix" counts, "Vixen" doesn't. (In languages written without spaces, like Japanese or Chinese, the name needs a space or punctuation next to it.) A name of two or more words has to be said in full: a personality called "Ada Lovelace" answers to that, not to "Ada". To have it answer to a first name, give the bot that name as its nickname in the server. Other bots have to tag it: saying its name isn't enough. Every answer is a reply on your account, so think twice in a busy channel or with a common name.
+- **Join in without being tagged** is off by default, and also shows up only for bots with Message Content switched on. Tick it and your personality follows the channel's conversation. After a lull (about 10 seconds if it spoke there in the last 10 minutes, otherwise about 30), it decides whether it has something useful or welcome to add, and joins in only then, answering the messages since it last spoke. It joins with an ordinary message, not a reply, so nobody gets pinged unless it tags them by name. And when someone tags it there, it reads the conversation it overheard along with the tag, so "settle this" makes sense. It can look at up to 5 files at a time: any posted with the tag first, then the most recent ones from the conversation. The conversation it overhears is kept only for a while, in memory, and saved to the relay thread, files included, only when it's answered: when your personality joins in, or when someone tags it there. If someone edits or deletes a message before then, it goes by the new wording, or never sees the message. It listens only to people the allow and deny lists let through. Since people in the channel aren't talking to it, it's a good idea to let your server know it's listening.
+- **Decisions a day** appears once listening is on, and caps how many times a day (UTC) your personality decides whether to join in that channel. It starts at 100, and you can set it up to 500. A very busy channel can use 100 in about an hour, and a quiet one may never get there. Once they're used, it waits to be tagged until the next day.
+- **Answer other bots** is off by default. Tick it to let your personality and other bots tag each other. See [Letting personalities talk to each other](#bots-together).
 - **Agents may post here without asking** is off by default. Tick it to let your personality post to this channel from its other threads, and from scheduled jobs, without asking you first. It only matters while the relay thread is sandboxed, and it stays as you set it if you move the channel to another thread.
 - **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
+
+### <a id="bots-together"></a>Letting personalities talk to each other
+
+Two personalities in the same channel can ask each other things: "Vix, find out what Magpie thinks of this plan." They can be yours, or one can be a friend's.
+
+1. Connect both bots to the same channel.
+2. Tick **Answer other bots** for that channel on **both** bots' cards. Each owner does this for their own bot.
+3. If either bot has an allow list there, add the other bot's Discord user ID to it.
+
+Then tag one of them and ask it to bring in the other. It writes the other's name with an @, and that starts the other's reply.
+
+Once they're talking, each one decides whether to keep going: an answer only reaches the other if it tags it back.
+
+They can't talk in circles either. Each one answers other bots only a few times in a row, is told to wrap up near the end, and then stays quiet until a person joins in: by tagging it, or by asking the other personality something it passes on. Each answer is still a reply on its owner's account, so leave the box unticked where you don't need it.
 
 ### 6. What your personality learns from Discord
 
@@ -171,7 +188,7 @@ Message the server's owner, or an admin, with the link and a little context. Ser
 > - It only replies when someone @mentions it or replies to one of its messages. It doesn't jump into other conversations.
 > - I'd like it in **#\[channel\]** only. You can keep it out of the other channels with its role's permissions.
 > - It asks to read and send messages (including in threads), embed links, attach files, read message history and add reactions. No admin or moderation permissions.
-> - It never pings anyone except the person it's replying to, and it ignores other bots unless I switch that on.
+> - It only pings the person it's replying to, or up to three people it has already talked with there. It never pings @everyone or roles, and it ignores other bots unless I switch that on.
 > - I can limit who's able to tag it, and I can pause it from my end at any time. You can always kick it, too.
 
 When they open the link, Discord shows them your bot's name, the server picker and the list of permissions. They pick the server and select **Authorize**, and that's it.
@@ -185,6 +202,8 @@ Once the bot has joined, the server appears in the **Server** list under **+ Con
 ## What It Costs
 
 Each time your personality answers a tag in Discord (or its name, where you've turned that on), it's a reply on your account, started by someone other than you. <!-- slot: cost -->Your model provider bills it to your key like any other reply.<!-- /slot -->
+
+Where it listens, each decision to join in or not is a small call <!-- slot: listen-cost -->on your **Simple tasks** [background model](providers-and-models.md#background-models)<!-- /slot -->, and each time it joins in is a reply, like answering a tag. Both count toward your usage. **Decisions a day** caps the decisions.
 
 If your channel is busy, an allow list is the easiest way to keep usage in check. Your personality also answers one tag at a time per channel, with a few waiting in line. If too many arrive at once, it skips some and says so in the channel: "I'm getting a lot of messages at once, so I skipped some. Tag me again if I missed yours."
 
@@ -207,7 +226,10 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "The bot cannot see that server or channel" | Check the bot is still in the server, and that the channel's permissions let it view and send messages. |
 | A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
 | It doesn't answer to its name | Check **Answer to its name** is ticked on that channel, and that the bot has **Message Content Intent** on in the developer portal (then select **Check Message Content** on its card). The name has to be a whole word. |
+| It never joins in on its own | Check **Join in without being tagged** is ticked on that channel, the bot has **Message Content Intent** on (then **Check Message Content**), and the day's **Decisions a day** aren't used up. It can take a minute to notice a channel you've just switched on. Joining is its call: in a conversation that doesn't need it, it stays quiet. |
 | It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
+| "I was restarted before I could answer. Please ask me again." | WhatIff restarted while your personality was working on that message, or before it got to it. It doesn't start over by itself, because it may already have done part of the work. Tag it again. |
+| Two personalities don't answer each other | Tick **Answer other bots** on both bots' cards for that channel, and check their allow lists. If they were talking and stopped, that's the limit on bot-to-bot turns: tag either one and ask it to bring in the other, or tag both in one message. |
 | The bot doesn't answer your link code | Send the code exactly as shown (capitals matter) within ten minutes, to the right bot. If it still says nothing, select **New code** and send that. |
 | "Your DMs are linked, but not answered right now" | The reason is shown under it: the DM thread was deleted, or the bot can no longer DM you (you no longer share a server, or you blocked it). Fix that and select **Try again**, or **Unlink DMs** and link again for a fresh thread. |
 | "Sorry, I couldn't link this conversation just now" | The code was right but the link couldn't be saved. Select **Link my DMs** again and send the new code. |

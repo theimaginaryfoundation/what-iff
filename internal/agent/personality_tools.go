@@ -143,7 +143,6 @@ func (a *Agent) prepareCreatePersonality(ctx context.Context, chatCtx *chatConte
 			})
 			res := map[string]any{
 				"status":         "created",
-				"approved":       true,
 				"personality_id": created.ID.String(),
 				"name":           created.Name,
 				"instruction":    "Tell the user it was created. They can start a thread with it from the personality picker; it has no portrait yet.",
@@ -154,9 +153,7 @@ func (a *Agent) prepareCreatePersonality(ctx context.Context, chatCtx *chatConte
 					res["about"] = about
 				}
 			}
-			if approval.note != "" {
-				res["note"] = approval.note
-			}
+			approval.addTo(res)
 			return marshalToolJSON(res)
 		},
 	}, nil
@@ -454,15 +451,13 @@ func (a *Agent) executeUpdatePersonality(ctx context.Context, store personalityT
 		if err != nil {
 			return "", fmt.Errorf("could not read your expressions again before saving: %w", err)
 		}
-		for _, e := range existing {
-			if before, ok := plan.labelsBefore[e.ExpressionKey]; ok && deref(e.Label) != before {
-				return marshalToolJSON(map[string]any{
-					"status":      "conflict",
-					"changed":     false,
-					"fields":      []string{fieldExpressionLabelPrefix + e.ExpressionKey},
-					"instruction": "An expression label was changed elsewhere while the user was deciding, so nothing was saved. Tell the user; propose the change again only if they still want it.",
-				})
-			}
+		if stale := staleExpressionLabels(plan.labelsBefore, existing); len(stale) > 0 {
+			return marshalToolJSON(map[string]any{
+				"status":      "conflict",
+				"changed":     false,
+				"fields":      stale,
+				"instruction": "An expression was relabelled or deleted elsewhere while the user was deciding, so nothing was saved. Tell the user; propose the change again only if they still want it.",
+			})
 		}
 	}
 
@@ -520,14 +515,27 @@ func (a *Agent) executeUpdatePersonality(ctx context.Context, store personalityT
 	audit(saved)
 	res := map[string]any{
 		"status":      "updated",
-		"approved":    true,
 		"fields":      fields,
 		"instruction": "Saved. Your new prompt and name apply from your next reply; this reply still runs on the old ones.",
 	}
-	if approval.note != "" {
-		res["note"] = approval.note
-	}
+	approval.addTo(res)
 	return marshalToolJSON(res)
+}
+
+// staleExpressionLabels lists the relabelled expressions whose label is no longer the one the person
+// was shown, or that are gone: saving a label creates the expression when there is none.
+func staleExpressionLabels(before map[string]string, existing []models.PersonalityExpression) []string {
+	current := make(map[string]string, len(existing))
+	for _, e := range existing {
+		current[e.ExpressionKey] = deref(e.Label)
+	}
+	var stale []string
+	for _, key := range sortedKeys(before) {
+		if label, ok := current[key]; !ok || label != before[key] {
+			stale = append(stale, fieldExpressionLabelPrefix+key)
+		}
+	}
+	return stale
 }
 
 // stalePersonalityFields lists the fields being changed whose stored value is no longer the one

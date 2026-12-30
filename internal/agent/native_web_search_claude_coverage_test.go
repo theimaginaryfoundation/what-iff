@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
@@ -46,4 +47,30 @@ func TestWebSearchToolCallsFromClaudeMessages_NoWebSearchBlockReturnsNil(t *test
 
 	got := webSearchToolCallsFromClaudeMessages(&msg)
 	require.Nil(t, got)
+}
+
+func TestClaudeWebSearchQueryForToolUseID_MatchesByID(t *testing.T) {
+	t.Parallel()
+	var msg anthropic.Message
+	require.NoError(t, json.Unmarshal([]byte(claudeWebSearchMessageJSON), &msg))
+
+	require.Equal(t, "weather NYC", claudeWebSearchQueryForToolUseID(&msg, "srv_01"))
+	require.Equal(t, "", claudeWebSearchQueryForToolUseID(&msg, "other-id"))
+}
+
+func TestFormatClaudeWebSearchCitations_DedupesRepeatedCitations(t *testing.T) {
+	t.Parallel()
+	var msg anthropic.Message
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"type":"message",
+		"role":"assistant",
+		"content":[
+			{"type":"text","text":"a","citations":[
+				{"type":"web_search_result_location","url":"https://example.com/w","title":"Weather","cited_text":"sunny","encrypted_index":"idx"},
+				{"type":"web_search_result_location","url":"https://example.com/w","title":"Weather","cited_text":"sunny again","encrypted_index":"idx2"}
+			]}
+		]
+	}`), &msg))
+
+	require.Equal(t, 1, strings.Count(formatClaudeWebSearchCitations(&msg), "https://example.com/w"))
 }

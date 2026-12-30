@@ -1,0 +1,120 @@
+The model lists the files, then answers. The next turn is told it did.
+Claude (claude-sonnet-4-5)
+
+======== request 1: turn 1 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the usual ones
+system:
+  - text: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    cache_control:
+      ttl: 5m
+      type: ephemeral
+    type: text
+messages:
+  - content:
+      - text: |
+          {{tool lifecycle note}}
+
+          {{skills and modes note}}
+
+          {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+        type: text
+    role: user
+  - content:
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] What files do I have?
+        type: text
+    role: user
+
+======== request 2: turn 1, call 2 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the same as request 1
+system: the same as request 1
+messages: the first 2 the same as request 1, then
+  - content:
+      - id: call_00000000000000000000000000000001
+        input:
+          kind: files
+        name: list
+        type: tool_use
+    role: assistant
+  - content:
+      - tool_use_id: call_00000000000000000000000000000001
+        is_error: false
+        content:
+          - text: {"kind":"files","count":0,"page":1,"items":[]}
+            type: text
+        type: tool_result
+    role: user
+
+======== request 3: turn 2 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the same as request 2
+system: the same as request 2
+messages:
+  - content:
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] What files do I have?
+        type: text
+    role: user
+  - content:
+      - text: None.
+        type: text
+    role: assistant
+  - content:
+      - text: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): list → ok
+        cache_control:
+          ttl: 5m
+          type: ephemeral
+        type: text
+    role: user
+  - content:
+      - text: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
+        type: text
+    role: user
+  - content:
+      - text: |
+          [Earlier tool result — list (1 turn ago)]
+          {"kind":"files","count":0,"page":1,"items":[]}
+        type: text
+    role: user
+  - content:
+      - text: |
+          {{tool lifecycle note}}
+
+          {{skills and modes note}}
+
+          {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Standard.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+        type: text
+    role: user
+  - content:
+      - text: [sys:Mon 2026-03-02 09:02:00 +00:00] Not even one?
+        type: text
+    role: user

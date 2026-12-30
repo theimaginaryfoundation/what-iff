@@ -29,7 +29,7 @@ const (
 	// ModelProviderZAI routes through z.ai's Anthropic-compatible Messages API
 	// (GLM models). It reuses the entire Claude rendering/adapter path with a
 	// different base URL + API key; only Anthropic-native tool features
-	// (web search, beta MCP, prompt caching) differ — see IsNativeAnthropicModel.
+	// (web search, prompt caching) differ — see IsNativeAnthropicModel.
 	ModelProviderZAI ModelProvider = "zai"
 	// ModelProviderGoogle routes through Google's OpenAI-compatible Chat
 	// Completions API (Gemini models). This is a distinct API family from the
@@ -48,6 +48,9 @@ const (
 	// ModelProviderXiaomi routes through Xiaomi MiMo's OpenAI-compatible Chat
 	// Completions API.
 	ModelProviderXiaomi ModelProvider = "xiaomi"
+	// ModelProviderMeta routes through Meta's OpenAI-compatible Chat Completions
+	// API (Muse models).
+	ModelProviderMeta ModelProvider = "meta"
 	// ModelProviderMoonshot routes through Moonshot's OpenAI-compatible Chat Completions
 	// API (Kimi models).
 	ModelProviderMoonshot ModelProvider = "moonshot"
@@ -414,6 +417,24 @@ var AvailableModels = []ModelConfig{
 		Provider:      ModelProviderXiaomi,
 	},
 
+	// Meta Muse models (routed through Meta's OpenAI-compatible Chat Completions API).
+	{
+		Name:          "muse-spark-1.3",
+		DisplayName:   "Muse Spark 1.3",
+		Description:   "Meta's reasoning model for agentic work and multi-step tool use, with image understanding.",
+		ToolSupport:   true,
+		VisionSupport: true,
+		Provider:      ModelProviderMeta,
+	},
+	{
+		Name:          "muse-ember-1.1",
+		DisplayName:   "Muse Ember 1.1",
+		Description:   "Meta's low-cost reasoning model, for frequent, large-scale work.",
+		ToolSupport:   true,
+		VisionSupport: true,
+		Provider:      ModelProviderMeta,
+	},
+
 	// Moonshot Kimi models (routed through Moonshot's OpenAI-compatible Chat Completions API).
 	{
 		Name:          "kimi-k3.1-pro",
@@ -482,7 +503,7 @@ func ProviderForModel(provider, name string) ModelProvider {
 func providerForModel(provider, name string) ModelProvider {
 	switch p := ModelProvider(strings.TrimSpace(strings.ToLower(provider))); p {
 	case ModelProviderAnthropic, ModelProviderOpenAI, ModelProviderZAI, ModelProviderGoogle,
-		ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi, ModelProviderMoonshot:
+		ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi, ModelProviderMeta, ModelProviderMoonshot:
 		return p
 	}
 	for _, m := range AvailableModels {
@@ -495,7 +516,7 @@ func providerForModel(provider, name string) ModelProvider {
 
 // IsAnthropicModel reports whether a model is served by Anthropic's own API
 // (native Anthropic). This gates Anthropic-native tool features (native web
-// search, beta MCP). z.ai GLM models share the Messages API wire format but are
+// search). z.ai GLM models share the Messages API wire format but are
 // NOT native Anthropic — use UsesAnthropicMessagesAPI for rendering/adapter routing.
 // When provider is set (from the DB row), it takes precedence over the seed catalog.
 func IsAnthropicModel(provider, name string) bool {
@@ -503,7 +524,7 @@ func IsAnthropicModel(provider, name string) bool {
 }
 
 // IsNativeAnthropicModel is an explicit alias for IsAnthropicModel used at call
-// sites that gate Anthropic-only features (web search, beta MCP, prompt caching)
+// sites that gate Anthropic-only features (web search, prompt caching)
 // so intent is clear alongside UsesAnthropicMessagesAPI.
 func IsNativeAnthropicModel(provider, name string) bool {
 	return IsAnthropicModel(provider, name)
@@ -553,17 +574,22 @@ func IsXiaomiModel(provider, name string) bool {
 	return providerForModel(provider, name) == ModelProviderXiaomi
 }
 
+// IsMetaModel reports whether a model routes through Meta's OpenAI-compatible API.
+func IsMetaModel(provider, name string) bool {
+	return providerForModel(provider, name) == ModelProviderMeta
+}
+
 // IsMoonshotModel reports whether a model routes through Moonshot's OpenAI-compatible API.
 func IsMoonshotModel(provider, name string) bool {
 	return providerForModel(provider, name) == ModelProviderMoonshot
 }
 
 // UsesOpenAIChatCompletionsAPI reports whether a model is driven through an
-// OpenAI-compatible Chat Completions endpoint (Gemini, Mistral, DeepSeek, Qwen, Xiaomi, Moonshot).
+// OpenAI-compatible Chat Completions endpoint (Gemini, Mistral, DeepSeek, Qwen, Xiaomi, Meta, Moonshot).
 // These share message rendering but may use different adapters and API keys.
 func UsesOpenAIChatCompletionsAPI(provider, name string) bool {
 	switch providerForModel(provider, name) {
-	case ModelProviderGoogle, ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi, ModelProviderMoonshot:
+	case ModelProviderGoogle, ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi, ModelProviderMeta, ModelProviderMoonshot:
 		return true
 	default:
 		return false

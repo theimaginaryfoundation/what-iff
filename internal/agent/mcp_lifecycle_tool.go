@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -59,7 +60,7 @@ func (a *Agent) loadMCPToolsTool(ctx context.Context, chatCtx *chatContext, inpu
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{ServerID: serverID.String(), Error: err.Error()})
 	}
 	sessions := sessionStateFromChatContext(chatCtx)
-	discovery, err := a.mcpClient.DiscoverToolsWithSessionState(ctx, chatCtx.userID, []*models.MCPServer{server}, sessions)
+	discovery, err := a.mcpClient.DiscoverToolsWithSessionState(ctx, []*models.MCPServer{server}, sessions)
 	if err != nil && len(discovery.Tools) == 0 {
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{
 			ServerID: serverID.String(),
@@ -204,15 +205,11 @@ func (a *Agent) unloadMCPToolsTool(ctx context.Context, chatCtx *chatContext, in
 	var unloaded []string
 	var notLoaded []string
 	for _, name := range requested.names {
-		canonical := strings.TrimSpace(name)
-		if canonical == "" {
-			continue
-		}
-		if _, ok := current[canonical]; ok {
-			delete(current, canonical)
-			unloaded = append(unloaded, canonical)
+		if full, ok := loadedToolNamed(current, name); ok {
+			delete(current, full)
+			unloaded = append(unloaded, full)
 		} else {
-			notLoaded = append(notLoaded, canonical)
+			notLoaded = append(notLoaded, name)
 		}
 	}
 	next := setToSortedSlice(current)
@@ -234,8 +231,28 @@ func (a *Agent) unloadMCPToolsTool(ctx context.Context, chatCtx *chatContext, in
 	})
 }
 
+// loadedToolNamed finds the tool a name means among a connector's loaded full names: the full name
+// itself, or the connector-local name, which load_tools takes too. No discovery is needed, since the
+// part of a full name after its connector is the local name in lower case with "_" for every other
+// character.
+func loadedToolNamed(loaded map[string]struct{}, name string) (string, bool) {
+	if _, ok := loaded[name]; ok {
+		return name, true
+	}
+	local := strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	}), "_")
+	for full := range loaded {
+		if parts := strings.SplitN(full, "__", 3); len(parts) == 3 && parts[2] == local {
+			return full, true
+		}
+	}
+	return "", false
+}
+
 // unloadToolsByName is unload_tools with names and no mcp_server_id: each name is unloaded
-// wherever it is loaded, from the built-in tools or from any connector.
+// wherever it is loaded, from the built-in tools or from any connector. A connector-local name
+// loaded from more than one connector is left alone and reported.
 func (a *Agent) unloadToolsByName(ctx context.Context, chatCtx *chatContext, names []string) (string, error) {
 	unloaded, err := a.unloadBuiltinTools(ctx, chatCtx, names)
 	if err != nil {
@@ -246,34 +263,53 @@ func (a *Agent) unloadToolsByName(ctx context.Context, chatCtx *chatContext, nam
 	if err != nil {
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{Unloaded: unloaded, Error: err.Error()})
 	}
-	for serverID, loaded := range loadedByServer {
-		current := sliceToSet(loaded)
-		changed := false
-		for _, name := range names {
-			if _, ok := current[name]; ok {
-				delete(current, name)
-				removed[name] = struct{}{}
-				changed = true
+	// What to unload from each connector, by full name.
+	unloadFrom := map[uuid.UUID]map[string]struct{}{}
+	var notLoaded, ambiguous []string
+	for _, name := range names {
+		if _, builtin := removed[name]; builtin {
+			continue
+		}
+		matches := map[string][]uuid.UUID{}
+		for serverID, loaded := range loadedByServer {
+			if full, ok := loadedToolNamed(sliceToSet(loaded), name); ok {
+				matches[full] = append(matches[full], serverID)
 			}
 		}
-		if !changed {
+		if len(matches) != 1 {
+			notLoaded = append(notLoaded, name)
+			ambiguous = append(ambiguous, slices.Collect(maps.Keys(matches))...)
 			continue
+		}
+		for full, serverIDs := range matches {
+			for _, serverID := range serverIDs {
+				if unloadFrom[serverID] == nil {
+					unloadFrom[serverID] = map[string]struct{}{}
+				}
+				unloadFrom[serverID][full] = struct{}{}
+			}
+		}
+	}
+	for serverID, targets := range unloadFrom {
+		current := sliceToSet(loadedByServer[serverID])
+		for full := range targets {
+			delete(current, full)
 		}
 		next := setToSortedSlice(current)
 		if err := a.ds.SetChatMCPLoadedTools(ctx, chatCtx.userID, chatCtx.chat.ID, serverID, next); err != nil {
 			return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{Unloaded: setToSortedSlice(removed), Error: err.Error()})
 		}
 		loadedByServer = loadedByServerWithUpdate(loadedByServer, serverID, next)
+		maps.Copy(removed, targets)
 	}
 	chatCtx.setMCPServerCache(chatCtx.mcpServers, loadedByServer)
-	var notLoaded []string
-	for _, name := range names {
-		if _, ok := removed[name]; !ok {
-			notLoaded = append(notLoaded, name)
-		}
-	}
 	sort.Strings(notLoaded)
-	return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{Unloaded: setToSortedSlice(removed), NotLoaded: notLoaded})
+	res := mcpToolLifecycleResult{Unloaded: setToSortedSlice(removed), NotLoaded: notLoaded}
+	if len(ambiguous) > 0 {
+		sort.Strings(ambiguous)
+		res.Note = "Some names are loaded from more than one connector; unload the one you mean by its full name: " + strings.Join(ambiguous, ", ")
+	}
+	return marshalMCPToolLifecycleResult(res)
 }
 
 func parseMCPServerIDArg(raw string) (uuid.UUID, error) {

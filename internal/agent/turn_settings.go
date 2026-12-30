@@ -10,8 +10,8 @@ import (
 )
 
 // resolveTurnSettings fixes the turn's reasoning effort and agent loop (ADR 0x026), per
-// setting: an agent job's values (on ctx), then the active mode's, then the thread's own, then
-// its personality's, then the account default. Nothing is copied onto the thread, so the turn
+// setting: an agent job's values (on ctx), then the thread's own, then the active mode's, then
+// its personality's, then the account default (the thread's own beats the mode: what-iff#764). Nothing is copied onto the thread, so the turn
 // sees each level's current value. A sandboxed thread takes only its job's and its own values
 // (models.TurnSettingLevels.Sandboxed). mode is the turn's active mode (nil for none). Call it
 // once the model, personality and mode are final for the turn.
@@ -43,6 +43,8 @@ func (a *Agent) resolveTurnSettings(ctx context.Context, chatCtx *chatContext, m
 		a.logger.Warn("Advanced agent loop selected but LLM_BACKEND=local has no Advanced loop; running Standard",
 			zap.String("agent_loop_source", string(settings.AgentLoopSource)))
 		settings.AgentLoop = models.AgentLoopStandard
+		// No level chose this Standard, so the setup note must not credit one (turnSetupLoop).
+		settings.AgentLoopSource = models.SettingSourceUnset
 	}
 	chatCtx.turnSettings = settings
 	chatCtx.reasoningEffort = models.EffectiveReasoningEffort(chatCtx.reasoningSupport(), settings.ReasoningEffort)

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"sync/atomic"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/gorilla/websocket"
@@ -18,8 +21,9 @@ import (
 // every DM.
 const baseIntents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages
 
-// DiscordgoDialer opens real Gateway connections with discordgo.
-func DiscordgoDialer(logger *zap.Logger) Dialer {
+// DiscordgoDialer opens real Gateway connections with discordgo. setup adjusts each session before
+// it connects (tests, whose Discord is on loopback).
+func DiscordgoDialer(logger *zap.Logger, setup ...func(*discordgo.Session)) Dialer {
 	return func(_ context.Context, bot Bot, on Handlers) (Conn, error) {
 		session, err := discordgo.New("Bot " + bot.Token)
 		if err != nil {
@@ -31,6 +35,9 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 		}
 		session.ShouldReconnectOnError = true
 		session.StateEnabled = true
+		for _, f := range setup {
+			f(session)
+		}
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
 			if m == nil || m.Message == nil || !Answerable(m.Message) {
 				return
@@ -69,6 +76,13 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 			}
 			on.ChannelRenamed(c.ID, c.Name)
 		})
+		// The bot was renamed (from the Discord tab, or in the developer portal): its old name must
+		// stop starting turns now, not at the next reconnect.
+		session.AddHandler(func(s *discordgo.Session, u *discordgo.UserUpdate) {
+			if u != nil {
+				recordBotUser(s.State, u.User)
+			}
+		})
 		// Every server's channels as they are now, sent when the connection opens: renames made
 		// while it was closed (a deploy, an outage) are recorded here rather than waiting for the
 		// next tag in that channel.
@@ -80,11 +94,47 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 				on.ChannelsSeen(seen)
 			}
 		})
+		conn := newClosableSession(session)
 		if err := session.Open(); err != nil {
 			return nil, classifyClose(fmt.Errorf("discord gateway open: %w", err))
 		}
-		return session, nil
+		return conn, nil
 	}
+}
+
+// closableSession is a session that stays closed. discordgo reconnects on its own after a dropped
+// connection, and a Close does not stop it: a heartbeat due as the connection closes counts as a
+// drop, and a reconnect waiting between two tries goes on. Either would bring back a bot that is
+// paused or removed.
+type closableSession struct {
+	*discordgo.Session
+	closed atomic.Bool
+}
+
+func newClosableSession(s *discordgo.Session) *closableSession {
+	c := &closableSession{Session: s}
+	dialer := *s.Dialer // the default one is shared by every session
+	proxy := dialer.Proxy
+	// The dialer asks for a proxy before every connection it opens, whichever way it opens them.
+	dialer.Proxy = func(r *http.Request) (*url.URL, error) {
+		if c.closed.Load() {
+			// The one error that ends discordgo's reconnect loop.
+			return nil, discordgo.ErrWSAlreadyOpen
+		}
+		if proxy == nil {
+			return nil, nil
+		}
+		return proxy(r)
+	}
+	s.Dialer = &dialer
+	return c
+}
+
+// Close closes the connection for good. A reconnect under way holds the session's lock, so it is
+// either refused by the dialer or closed here.
+func (c *closableSession) Close() error {
+	c.closed.Store(true)
+	return c.Session.Close()
 }
 
 // Gateway close codes that retrying cannot fix: only the owner can.
@@ -107,6 +157,19 @@ func classifyClose(err error) error {
 		return fmt.Errorf("%w: %w", discordrelay.ErrDisallowedIntents, err)
 	}
 	return err
+}
+
+// recordBotUser puts the bot's own user as it is now in the state cache, where ToInbound reads its
+// username. discordgo sets it when a connection opens and does not follow changes after that.
+func recordBotUser(state *discordgo.State, user *discordgo.User) {
+	if state == nil || user == nil {
+		return
+	}
+	state.Lock()
+	defer state.Unlock()
+	if state.User != nil && state.User.ID == user.ID {
+		state.User = user
+	}
 }
 
 // GuildChannelNames maps a server's channels that can be bound (not threads, which follow their
@@ -172,8 +235,7 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 	}
 	// The names the bot goes by here, for the name trigger: its username, and its nickname in
 	// this server when it has one, both from the state cache (no call to Discord).
-	// The state is read under its lock: a reconnect replaces it. Its username does not follow a
-	// rename until the bot reconnects, so the relay adds the username stored at the last sync.
+	// The state is read under its lock: a reconnect or a rename (recordBotUser) replaces the user.
 	if s != nil && s.State != nil {
 		s.State.RLock()
 		var botID, username string
@@ -213,6 +275,7 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 		if ref.Author != nil {
 			in.ReferencedAuthorID = ref.Author.ID
 			in.ReferencedAuthorName = ref.Author.DisplayName()
+			in.ReferencedAuthorIsBot = ref.Author.Bot || ref.WebhookID != ""
 		}
 	} else if m.MessageReference != nil {
 		in.ReferencedMessageID = m.MessageReference.MessageID

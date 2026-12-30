@@ -336,6 +336,7 @@ func TestNormalizeModelProvider(t *testing.T) {
 		{name: "deepseek", raw: "deepseek", want: entmodel.ProviderDeepseek},
 		{name: "qwen", raw: "qwen", want: entmodel.ProviderQwen},
 		{name: "xiaomi", raw: "xiaomi", want: entmodel.ProviderXiaomi},
+		{name: "meta", raw: "meta", want: entmodel.ProviderMeta},
 		{name: "moonshot", raw: "moonshot", want: entmodel.ProviderMoonshot},
 		{name: "unknown", raw: "bogus", wantErr: ErrInvalidProvider},
 	}

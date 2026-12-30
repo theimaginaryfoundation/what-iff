@@ -18,11 +18,22 @@ func TestResolveTurnSettings_Precedence(t *testing.T) {
 	job := TurnSettingLevel{AgentLoop: loopPtr(AgentLoopAdvanced)}
 
 	got := ResolveTurnSettings(TurnSettingLevels{Job: job, Mode: mode, Thread: thread})
-	assert.Equal(t, ReasoningEffortHigh, got.ReasoningEffort, "mode overrides thread")
-	assert.Equal(t, SettingSourceMode, got.ReasoningEffortSource)
+	assert.Equal(t, ReasoningEffortLow, got.ReasoningEffort, "the thread's own value overrides the mode (what-iff#764)")
+	assert.Equal(t, SettingSourceThread, got.ReasoningEffortSource)
 	assert.Equal(t, AgentLoopAdvanced, got.AgentLoop, "job overrides everything")
 	assert.Equal(t, SettingSourceJob, got.AgentLoopSource)
 	assert.True(t, got.Advanced())
+
+	// A thread that sets nothing of its own takes the mode's value.
+	got = ResolveTurnSettings(TurnSettingLevels{Mode: mode, Thread: TurnSettingLevel{AgentLoop: loopPtr(AgentLoopStandard)}})
+	assert.Equal(t, ReasoningEffortHigh, got.ReasoningEffort, "the mode applies where the thread sets nothing")
+	assert.Equal(t, SettingSourceMode, got.ReasoningEffortSource)
+	assert.Equal(t, AgentLoopStandard, got.AgentLoop)
+	assert.Equal(t, SettingSourceThread, got.AgentLoopSource)
+
+	// A thread set to Standard runs Standard in an Advanced mode.
+	got = ResolveTurnSettings(TurnSettingLevels{Mode: TurnSettingLevel{AgentLoop: loopPtr(AgentLoopAdvanced)}, Thread: TurnSettingLevel{AgentLoop: loopPtr(AgentLoopStandard)}})
+	assert.False(t, got.Advanced(), "the person's Standard beats the mode's Advanced")
 
 	got = ResolveTurnSettings(TurnSettingLevels{Thread: thread})
 	assert.Equal(t, ReasoningEffortLow, got.ReasoningEffort)
@@ -122,6 +133,9 @@ func TestReasoningSupportFor(t *testing.T) {
 		{"openai", "o3-deep-research", ReasoningSupportNone},
 		{"anthropic", "claude-haiku-5-5", ReasoningSupportAlways},
 		{"mistral", "mistral-large-latest", ReasoningSupportNone},
+		{"meta", "muse-ember-1.1", ReasoningSupportAlways},
+		{"meta", "muse-spark-1.3", ReasoningSupportAlways},
+		{"meta", "muse-image-2.0", ReasoningSupportNone},
 		{"moonshot", "kimi-k3", ReasoningSupportAlways},
 		{"moonshot", "kimi-k3.1-pro", ReasoningSupportAlways},
 		{"moonshot", "kimi-k3.2-flash", ReasoningSupportAlways},
@@ -183,6 +197,9 @@ func TestNativeReasoningEffort(t *testing.T) {
 		{"mistral", "mistral-large-4", ReasoningEffortOff},
 		{"zai", "glm-5", ReasoningEffortHigh},
 		{"xiaomi", "mimo-v2-pro", ReasoningEffortMedium},
+		{"meta", "muse-ember-1.1", ReasoningEffortLow}, // what is sent unasked, not Meta's own default
+		{"meta", "muse-spark-1.3", ReasoningEffortLow},
+		{"meta", "muse-image-2.0", ReasoningEffortOff},
 		{"moonshot", "kimi-k3.1-pro", ReasoningEffortLow}, // what is sent unasked, not Moonshot's own default
 		{"moonshot", "kimi-k2.6", ReasoningEffortOff},
 		{"openai", "unknown-model", ReasoningEffortOff},
@@ -213,6 +230,9 @@ func TestReasoningEffortAboveNative(t *testing.T) {
 	assert.Equal(t, ReasoningEffortHigh, ReasoningEffortAboveNative("anthropic", "claude-opus-5-5", ReasoningEffortHigh))
 	assert.Empty(t, ReasoningEffortAboveNative("zai", "glm-5", ReasoningEffortHigh), "GLM reasons at its deepest unasked")
 	assert.Empty(t, ReasoningEffortAboveNative("xiaomi", "mimo-v2-pro", ReasoningEffortMedium), "on is MiMo's default")
+	assert.Empty(t, ReasoningEffortAboveNative("meta", "muse-ember-1.1", ReasoningEffortLow), "low is what Muse is sent unasked")
+	assert.Equal(t, ReasoningEffortMedium, ReasoningEffortAboveNative("meta", "muse-ember-1.1", ReasoningEffortMedium))
+	assert.Equal(t, ReasoningEffortHigh, ReasoningEffortAboveNative("meta", "muse-spark-1.3", ReasoningEffortHigh))
 	assert.Empty(t, ReasoningEffortAboveNative("moonshot", "kimi-k3", ReasoningEffortLow), "low is what Kimi is sent unasked")
 	assert.Equal(t, ReasoningEffortMedium, ReasoningEffortAboveNative("moonshot", "kimi-k3", ReasoningEffortMedium))
 	assert.Equal(t, ReasoningEffortHigh, ReasoningEffortAboveNative("moonshot", "kimi-k3.1-pro", ReasoningEffortHigh))

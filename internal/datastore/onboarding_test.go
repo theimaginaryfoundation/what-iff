@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -136,6 +137,21 @@ func TestRestartOnboarding(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, claimed)
 	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable)
+	st, err = ds.GetOnboardingState(ctx, userID)
+	require.NoError(t, err)
+	require.False(t, st.Abandoned)
+
+	// Unless it is too old to be running still: its server stopped before it could record or
+	// release the choice.
+	_, err = ds.dbClient.UserPreference.Update().SetOnboardingUpdatedAt(time.Now().Add(-onboardingClaimTimeout - time.Second)).Save(ctx)
+	require.NoError(t, err)
+	st, err = ds.GetOnboardingState(ctx, userID)
+	require.NoError(t, err)
+	require.True(t, st.Abandoned)
+	require.NoError(t, ds.RestartOnboarding(ctx, userID))
+	claimed, err = ds.ClaimOnboardingChoice(ctx, userID, "saffron")
+	require.NoError(t, err)
+	require.True(t, claimed)
 
 	// Once the starter is recorded and the person has deleted it, they can start over.
 	starter, err := ds.CreatePersonality(ctx, userID, models.Personality{Name: "Saffron", SystemPrompt: "sp", ImageStyle: "auto"})

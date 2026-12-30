@@ -139,7 +139,7 @@ func TestExportCharacterCard_PNGEmbedsTheCardInTheCoverImage(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, "image/png", w.Header().Get("Content-Type"))
-	require.Contains(t, w.Header().Get("Content-Disposition"), `filename=Ada.png`)
+	require.Contains(t, w.Header().Get("Content-Disposition"), `filename="Ada.png"`)
 	_, err := png.Decode(bytes.NewReader(w.Body.Bytes()))
 	require.NoError(t, err, "the export must still be a viewable image")
 

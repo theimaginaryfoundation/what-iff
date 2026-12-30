@@ -13,7 +13,7 @@ Set `OTEL_METRICS_EXPORTER`:
 
 | Value | What happens |
 |---|---|
-| `otlp` | Pushes to `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC) every `OTEL_METRIC_EXPORT_INTERVAL` ms. The default when an endpoint is set. Deployed environments use this, through the ADOT collector, into Managed Prometheus. |
+| `otlp` | Pushes to `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC; `host:port`, or a URL, with `https://` for TLS) every `OTEL_METRIC_EXPORT_INTERVAL` ms. The default when an endpoint is set. Deployed environments use this, through the ADOT collector, into Managed Prometheus. |
 | `prometheus` | Serves `http://localhost:9464/metrics` (`OTEL_EXPORTER_PROMETHEUS_HOST`/`_PORT`). Handy for local work: `curl localhost:9464/metrics \| grep whatiff_`. |
 | `console` | Writes each export to stderr as JSON. |
 | `none` | The default with no endpoint. Instrumentation records to a no-op provider. |
@@ -77,7 +77,7 @@ Notes on these metrics:
   For streamed responses this measures time to the response headers; full LLM call time is in
   `gen_ai.client.operation.duration`.
 - **`dependency` values:** `postgres`, `s3`, `local_fs`, `ses`, `parallel`, `openai`, `anthropic`,
-  `zai`, `gemini`, `deepseek`, `mistral`, `qwen`, `xiaomi`, `moonshot`, `local_llm`, `other`.
+  `zai`, `gemini`, `deepseek`, `mistral`, `qwen`, `xiaomi`, `meta`, `moonshot`, `local_llm`, `other`.
   Plugins linked into the server can add their own vendor names.
 - **DB:**
   - `db.operation.name` is `query`, `create`, `update` or `delete`.
@@ -134,7 +134,7 @@ labelling gap worth fixing.
 |---|---|---|---|
 | `whatiff.chat.turn.stage.duration` | histogram, s | slow | `stage`, `call_path` (user_chat, agent_job) |
 | `whatiff.chat.checkpoints` | counter | — | `reason` (turn_count, last_input_tokens, estimated_context_tokens) |
-| `whatiff.chat.checkpoints.skipped` | counter | — | `reason` (as above); due but not started because one was already running for the chat |
+| `whatiff.chat.checkpoints.skipped` | counter | — | `reason` (as above); due but not started because another was running for the chat or had finished since the turn loaded it |
 | `whatiff.chat.checkpoint.context_tokens` | histogram, {token} | tokens | |
 | `whatiff.chat.checkpoint.messages` | histogram | counts | |
 | `whatiff.chat.context_items.persist_failures` | counter | — | `operation` (create, update) |
@@ -176,7 +176,7 @@ Notes on these metrics:
 
 | Metric | Type | Buckets | Attributes |
 |---|---|---|---|
-| `whatiff.scheduler.runs` | counter | — | `outcome` (ran, failed, stopped, skipped_overlap, skipped_inactive, skipped_congestion, deferred, load_failed, chat_resolve_failed, misfire) |
+| `whatiff.scheduler.runs` | counter | — | `outcome` (ran, failed, stopped, skipped_overlap, skipped_inactive, skipped_congestion, skipped_moderation, deferred, load_failed, chat_resolve_failed, misfire) |
 | `whatiff.scheduler.run.duration` | histogram, s | job | `outcome` (ran, failed) |
 | `whatiff.scheduler.lateness` | histogram, s | job | |
 
@@ -194,6 +194,7 @@ and deferred retries are excluded.
 | `whatiff.file.size` | histogram, By | bytes (1 KiB–256 MiB) | `operation`, `kind` |
 | `whatiff.file.operation.duration` | histogram, s | job | `operation`, `stage`, `error.type` |
 | `whatiff.file.operation.items` | histogram | counts | `operation`, `kind`, `outcome` (imported, skipped, failed, exported) |
+| `whatiff.file.generated_unsaved` | counter | — | — |
 | `whatiff.file.image_resolve` | counter | — | `variant` (thumbnail, full), `source` (thumbnail, canonical, s3_key, chat, none) |
 | `whatiff.file.thumbnail_backfill` | counter | — | `outcome` (written, failed, dropped, skipped) |
 
@@ -203,6 +204,9 @@ The operation and stage sets are defined in
   `account_export`.
 - **Upload counting:** uploads are counted once per upload across the chat, personality and gallery
   paths.
+- **Lost files:** `generated_unsaved` counts images and other files made for a reply that could not be
+  stored. The reply ends with a note instead. It should stay at zero; the error log says why each
+  one failed.
 - **Image reads:** `image_resolve` counts each attachment image read
   (`storage.ResolveAttachmentImage`) by the object key that answered.
   Keys are tried in order (thumbnail, s3_key, canonical, chat for a thumbnail; canonical, s3_key,

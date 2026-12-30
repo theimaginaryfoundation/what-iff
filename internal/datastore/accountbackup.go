@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/agententity"
 	"github.com/theimaginaryfoundation/what-iff/ent/agentjob"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
@@ -45,6 +46,7 @@ const (
 	accountBackupEntityToolCall               accountBackupEntity = "tool_call"
 	accountBackupEntityAgentJob               accountBackupEntity = "agent_job"
 	accountBackupEntityRitual                 accountBackupEntity = "ritual"
+	accountBackupEntityAgentEntity            accountBackupEntity = "agent_entity"
 )
 
 // AdminImportAccountBackup imports an account backup into an existing target user.
@@ -793,6 +795,8 @@ func (d *Datastore) entityExists(ctx context.Context, entity accountBackupEntity
 		return d.dbClient.AgentJob.Query().Where(agentjob.ID(id)).Exist(ctx)
 	case accountBackupEntityRitual:
 		return d.dbClient.Ritual.Query().Where(entritual.ID(id)).Exist(ctx)
+	case accountBackupEntityAgentEntity:
+		return d.dbClient.AgentEntity.Query().Where(agententity.ID(id)).Exist(ctx)
 	default:
 		return false, fmt.Errorf("unknown account backup entity %q", entity)
 	}
@@ -816,6 +820,8 @@ func (d *Datastore) entityBelongsToUser(ctx context.Context, entity accountBacku
 		return d.agentJobBelongsToUser(ctx, userID, id)
 	case accountBackupEntityRitual:
 		return d.ritualBelongsToUser(ctx, userID, id)
+	case accountBackupEntityAgentEntity:
+		return d.dbClient.AgentEntity.Query().Where(agententity.ID(id), agententity.HasOwnerWith(user.ID(userID))).Exist(ctx)
 	default:
 		return false, fmt.Errorf("unknown account backup entity %q", entity)
 	}

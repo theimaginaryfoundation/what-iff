@@ -22,7 +22,13 @@ func (a *Agent) handleAgentLoop(
 	chatCtx *chatContext,
 	adapter provider.AgentAdapter,
 ) (*provider.GenerateResponse, []*models.ToolCall, []*models.FileAttachment, error) {
-	result, toolCalls, attachments, _, err := a.runToolRounds(ctx, chatCtx, adapter, toolRoundsOptions{})
+	opts := toolRoundsOptions{}
+	if chatCtx != nil {
+		// A call that failed was cut short, so it stays in flight for a Stop's usage record.
+		opts.beforeCall = func() error { chatCtx.callInFlight = true; return nil }
+		opts.afterCall = func(err error) { chatCtx.callInFlight = err != nil }
+	}
+	result, toolCalls, attachments, _, err := a.runToolRounds(ctx, chatCtx, adapter, opts)
 	return result, toolCalls, attachments, err
 }
 
@@ -37,10 +43,11 @@ type toolRoundsOptions struct {
 	// skipPostAttachments leaves appendPostToolLoopGeneratedAttachments to the caller, which
 	// runs the rounds many times but finishes the turn once.
 	skipPostAttachments bool
-	// beforeCall and afterCall run around every model call. An error from beforeCall stops the
-	// rounds before that call: runToolRounds returns it with the tool calls already made.
+	// beforeCall and afterCall run around every model call, afterCall with the call's error. An
+	// error from beforeCall stops the rounds before that call: runToolRounds returns it with the
+	// tool calls already made.
 	beforeCall func() error
-	afterCall  func()
+	afterCall  func(err error)
 	// onToolCalls runs after each round's tools have run, with that round's tool calls (step
 	// already set), in the order the model asked for them.
 	onToolCalls func(calls []*models.ToolCall)
@@ -70,9 +77,10 @@ func (a *Agent) runToolRounds(
 	}
 	for round := 0; round < maxToolCallRounds; round++ {
 		// Send only the tools loaded so far: a load_tools call in the previous round shows its
-		// tools in this one (see provider.ToolScoper).
+		// tools in this one (see provider.ToolScoper). A tool that kept failing this turn is left
+		// out too (toolFailureGuard).
 		if scoper, ok := adapter.(provider.ToolScoper); ok {
-			if hidden := chatCtx.loadedToolFilter(); hidden != nil {
+			if hidden := chatCtx.toolRoundFilter(); hidden != nil {
 				scoper.ScopeTools(hidden)
 			}
 		}
@@ -84,11 +92,12 @@ func (a *Agent) runToolRounds(
 		}
 		result, toolUses, err := adapter.Call(ctx)
 		if opts.afterCall != nil {
-			opts.afterCall()
+			opts.afterCall(err)
 		}
 		if err != nil {
-			// Return what the earlier rounds did with the error: an Advanced run saves those
-			// tool calls with its partial (Stop mid-step is the common case).
+			// Return what the earlier rounds did with the error: an Advanced run saves those tool
+			// calls with its partial (Stop mid-step is the common case), and their web searches
+			// are metered.
 			return nil, allToolCalls, allGeneratedAttachments, false, err
 		}
 		if result != nil && len(toolUses) > 0 {
@@ -128,10 +137,10 @@ func (a *Agent) runToolRounds(
 			}
 			final, err := adapter.ForceFinalResponse(ctx)
 			if opts.afterCall != nil {
-				opts.afterCall()
+				opts.afterCall(err)
 			}
 			if err != nil {
-				return nil, nil, nil, false, fmt.Errorf("failed to force final response: %w", err)
+				return nil, allToolCalls, allGeneratedAttachments, false, fmt.Errorf("failed to force final response: %w", err)
 			}
 			return final, allToolCalls, finishAttachments(), false, nil
 		}
@@ -167,15 +176,28 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 	results := make([]provider.ToolResult, len(uses))
 	toolErrs := make([]error, len(uses))
 	generatedAttachments := make([][]*models.FileAttachment, len(uses))
+	// guardNotes are added to the model-facing results only after the saved calls are built, so
+	// the saved output stays what the tool returned.
+	guardNotes := make([]string, len(uses))
 	for i, use := range uses {
 		progress.Started(round, use)
-		results[i], generatedAttachments[i], toolErrs[i] = a.executeToolUseWithRecovery(ctx, chatCtx, use)
+		if chatCtx.toolWithdrawn(use.Name) {
+			// Switched off after failing again and again this turn (what-iff#763): the model was
+			// told, and the tool is no longer offered, but a model can still name it.
+			results[i] = withdrawnToolRefusal(use)
+		} else {
+			results[i], generatedAttachments[i], toolErrs[i] = a.executeToolUseWithRecovery(ctx, chatCtx, use)
+		}
+		guardNotes[i] = a.recordToolOutcome(chatCtx, use, results[i])
 		progress.Finished(results[i])
+		chatCtx.rememberToolRead(use.Name, results[i].Output)
 		// What the tool made is not stored until the reply is; later calls this turn still reach it
 		// (reference_images, find_context fetch: what-iff#547).
 		chatCtx.rememberTurnFiles(generatedAttachments[i])
 		a.notifyToolUseGeneratedAttachments(chatCtx, use, generatedAttachments[i])
-		results[i].Images = append(results[i].Images, toolResultImagesFromAttachments(generatedAttachments[i])...)
+		if chatCtx != nil && chatCtx.modelVisionSupport {
+			results[i].Images = append(results[i].Images, toolResultImagesFromAttachments(generatedAttachments[i])...)
+		}
 	}
 
 	modelToolCalls := make([]*models.ToolCall, len(results))
@@ -189,12 +211,20 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 			// Kept on an errored call too: it may be a form waiting for the person (dispatchMCPToolUse).
 			App: chatCtx.takeMCPApp(uses[i].ID),
 		}
-		if r.IsErr {
+		if toolResultFailed(r.IsErr, r.Output) {
+			// A tool that answers a bad argument with {"error": ...} (most built-in tools) failed
+			// too: saved as a failed call, the person sees it as one, and later turns' replay and
+			// metering treat it as one (what-iff#763).
 			tc.ToolError = r.Output
 		} else {
 			tc.ToolOutput = r.Output
 		}
 		modelToolCalls[i] = tc
+	}
+	for i, note := range guardNotes {
+		if note != "" {
+			results[i].Output += "\n\n" + note
+		}
 	}
 
 	// Files a tool only fetched for the model to look at (ContextOnly) ride along too, so the

@@ -86,6 +86,22 @@ func TestJobToolProgress_StartedThenFinished(t *testing.T) {
 	assert.True(t, done[0].FinishedAt.After(done[0].StartedAt))
 }
 
+// Most built-in tools answer a bad argument with {"error": ...} and no error flag. The saved call
+// counts as failed, so the live one does too (what-iff#763).
+func TestJobToolProgress_AnOutputThatReportsAnErrorIsAFailure(t *testing.T) {
+	w := &fakeProgressWriter{}
+	p := newJobToolProgress(context.Background(), w, zap.NewNop(), testChatJob(), nil)
+
+	p.Started(0, provider.ToolUse{ID: "a", Name: "move_files"})
+	p.Finished(provider.ToolResult{ID: "a", Output: `{"error":"not a file id"}`})
+	p.Close()
+
+	calls := w.latest(t).ToolCalls
+	require.Len(t, calls, 1)
+	assert.Equal(t, models.ChatTurnToolError, calls[0].Status)
+	assert.Equal(t, `{"error":"not a file id"}`, calls[0].Output)
+}
+
 func TestJobToolProgress_ErrorResultAndOrdering(t *testing.T) {
 	w := &fakeProgressWriter{}
 	p := newJobToolProgress(context.Background(), w, zap.NewNop(), testChatJob(), nil)

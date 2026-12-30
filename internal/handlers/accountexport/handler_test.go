@@ -61,8 +61,8 @@ func TestNewHandlerWithoutKeyDisablesMemoryImport(t *testing.T) {
 // account, so its embeddings use that account's provider key. It outlives the
 // request, not the server.
 func TestImportContextRunsAsTheImporterUntilShutdown(t *testing.T) {
-	lifecycle, shutdown := context.WithCancel(context.Background())
-	h := &Handler{lifecycleCtx: lifecycle, importTimeout: time.Hour}
+	background, shutdown := context.WithCancel(context.Background())
+	h := &Handler{backgroundCtx: background, importTimeout: time.Hour}
 	owner := uuid.New()
 
 	ctx, cancel := h.importContext(owner)

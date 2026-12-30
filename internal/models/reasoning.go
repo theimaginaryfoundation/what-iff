@@ -60,7 +60,7 @@ const (
 	// ReasoningSupportToggle: thinking can only be switched on or off (Xiaomi MiMo).
 	ReasoningSupportToggle ReasoningSupport = "toggle"
 	// ReasoningSupportAlways: the model always reasons; levels but no off (z.ai GLM,
-	// Claude Opus 5.5 and Fable, Moonshot Kimi K3).
+	// Claude Opus 5.5 and Fable, Meta Muse, Moonshot Kimi K3).
 	ReasoningSupportAlways ReasoningSupport = "always"
 )
 
@@ -86,6 +86,8 @@ func ReasoningSupportFor(provider, name string) ReasoningSupport {
 		return deepSeekReasoningSupport(n)
 	case ModelProviderMistral:
 		return mistralReasoningSupport(n)
+	case ModelProviderMeta:
+		return metaReasoningSupport(n)
 	case ModelProviderMoonshot:
 		return moonshotReasoningSupport(n)
 	}
@@ -96,9 +98,10 @@ func ReasoningSupportFor(provider, name string) ReasoningSupport {
 // control: its provider's documented default on this package's scale (xhigh and max count as
 // high, and a toggle model that thinks by default is medium, the level EffectiveReasoningEffort
 // reports for "on"). Off for a model that does not reason unless asked, and for one whose default
-// is not documented. Mistral's hybrid models are off: their docs state no default. Moonshot's Kimi K3
-// models are low, not their documented default (max): the request layer always sends them an effort,
-// and low is what it sends when none is selected (provider.ApplyMoonshotReasoning).
+// is not documented. Mistral's hybrid models are off: their docs state no default. Meta's Muse and
+// Moonshot's Kimi K3 models are low, not their documented default: the request layer always sends
+// them an effort, and low is what it sends when none is selected (provider.ApplyMetaReasoning,
+// provider.ApplyMoonshotReasoning).
 func NativeReasoningEffort(provider, name string) ReasoningEffort {
 	n := normalizeModelName(name)
 	switch providerForModel(provider, name) {
@@ -116,6 +119,8 @@ func NativeReasoningEffort(provider, name string) ReasoningEffort {
 		return qwenNativeEffort(n)
 	case ModelProviderDeepSeek:
 		return deepSeekNativeEffort(n)
+	case ModelProviderMeta:
+		return metaNativeEffort(n)
 	case ModelProviderMoonshot:
 		return moonshotNativeEffort(n)
 	}
@@ -218,7 +223,9 @@ type TurnSettingLevels struct {
 }
 
 // ResolveTurnSettings applies ADR 0x026's precedence for a turn, per setting: job, then the
-// active mode, then the thread's own value, then its personality, then the account default.
+// thread's own value, then the active mode, then its personality, then the account default. A value
+// the person picked on the thread wins over the mode (what-iff#764): otherwise the only way back to
+// Standard turns in an Advanced mode was to leave the mode.
 // Nothing is copied between levels, so each turn sees the current value at every level.
 // Invalid stored values are skipped.
 func ResolveTurnSettings(levels TurnSettingLevels) TurnSettings {
@@ -228,8 +235,8 @@ func ResolveTurnSettings(levels TurnSettingLevels) TurnSettings {
 	}
 	order := []level{
 		{levels.Job, SettingSourceJob},
-		{levels.Mode, SettingSourceMode},
 		{levels.Thread, SettingSourceThread},
+		{levels.Mode, SettingSourceMode},
 		{levels.Personality, SettingSourcePersonality},
 		{levels.Account, SettingSourceAccount},
 	}

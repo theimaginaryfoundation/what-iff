@@ -96,6 +96,7 @@ func TestWrapSafetyViolationErrorAttributesTheCallersProvider(t *testing.T) {
 		{"deepseek", models.SafetyViolationProviderDeepSeek, "DeepSeek API call failed: " + blocked},
 		{"qwen", models.SafetyViolationProviderQwen, "Qwen API call failed: " + blocked},
 		{"xiaomi", models.SafetyViolationProviderXiaomi, "Xiaomi API call failed: " + blocked},
+		{"meta", models.SafetyViolationProviderMeta, "Meta API call failed: " + blocked},
 		{"moonshot", models.SafetyViolationProviderMoonshot, "Moonshot API call failed: " + blocked},
 		{"local", models.SafetyViolationProviderLocal, "local model API call failed: " + blocked},
 	}
@@ -109,6 +110,24 @@ func TestWrapSafetyViolationErrorAttributesTheCallersProvider(t *testing.T) {
 			require.Equal(t, tc.provider, v.Provider)
 		})
 	}
+}
+
+// DashScope refuses content with an error code alone. The same code from another provider is an
+// ordinary failure.
+func TestWrapSafetyViolationErrorReadsQwensRefusalCode(t *testing.T) {
+	t.Parallel()
+	refused := errors.New(`400 Bad Request: {"error":{"code":"data_inspection_failed","message":"Input data may contain inappropriate content.","type":"data_inspection_failed"}}`)
+
+	v, ok := IsSafetyViolationError(WrapSafetyViolationError(models.SafetyViolationProviderQwen, refused))
+	require.True(t, ok)
+	require.Equal(t, models.SafetyViolationProviderQwen, v.Provider)
+	require.Equal(t, "data_inspection_failed", v.ProviderCode)
+	require.Equal(t, "Input data may contain inappropriate content.", v.ProviderMessage)
+
+	_, ok = IsSafetyViolationError(WrapSafetyViolationError(models.SafetyViolationProviderMistral, refused))
+	require.False(t, ok)
+	_, ok = IsSafetyViolationError(WrapSafetyViolationError(models.SafetyViolationProviderQwen, errors.New(`400 {"error":{"code":"invalid_parameter_error"}}`)))
+	require.False(t, ok)
 }
 
 // The text-only path still exists for callers that genuinely cannot say which
@@ -126,6 +145,7 @@ func TestParseSafetyViolationErrorFallsBackToTheMessage(t *testing.T) {
 		{"Mistral API call failed: " + blocked, models.SafetyViolationProviderMistral},
 		{"Qwen API call failed: " + blocked, models.SafetyViolationProviderQwen},
 		{"local model API call failed: " + blocked, models.SafetyViolationProviderLocal},
+		{"Meta API call failed: " + blocked, models.SafetyViolationProviderMeta},
 		{"Moonshot API call failed: " + blocked, models.SafetyViolationProviderMoonshot},
 		{"bad metadata: " + blocked, models.SafetyViolationProviderOpenAI},
 		{"something unattributable: " + blocked, models.SafetyViolationProviderOpenAI},

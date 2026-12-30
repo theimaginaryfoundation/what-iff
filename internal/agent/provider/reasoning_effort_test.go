@@ -162,6 +162,10 @@ func TestApplyChatCompletionsReasoning(t *testing.T) {
 		{"moonshot flash medium", ApplyMoonshotReasoning, "kimi-k3.2-flash", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "medium"}, true},
 		{"moonshot flash high", ApplyMoonshotReasoning, "kimi-k3.2-flash", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "max"}, true},
 		{"mistral off", ApplyMistralReasoning, "mistral-large-4", models.ReasoningEffortOff, map[string]any{"reasoning_effort": "none"}, false},
+		{"meta unset", ApplyMetaReasoning, "muse-ember-1.1", "", map[string]any{"reasoning_effort": "low"}, true},
+		{"meta off", ApplyMetaReasoning, "muse-ember-1.1", models.ReasoningEffortOff, map[string]any{"reasoning_effort": "minimal"}, true},
+		{"meta medium", ApplyMetaReasoning, "muse-spark-1.3", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "medium"}, true},
+		{"meta high", ApplyMetaReasoning, "muse-spark-1.3", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "high"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -179,7 +183,8 @@ func TestApplyChatCompletionsReasoning(t *testing.T) {
 		})
 	}
 
-	// No selection leaves every request untouched, except a Kimi K3 one ("moonshot unset" above).
+	// No selection leaves every request untouched, except Meta's and a Kimi K3 one ("meta unset" and
+	// "moonshot unset" above).
 	for _, apply := range []func(*openai.ChatCompletionNewParams, models.ReasoningEffort){ApplyGeminiReasoning, ApplyQwenReasoning, ApplyDeepSeekReasoning, ApplyMistralReasoning, ApplyMoonshotReasoning} {
 		p := chatParams("m")
 		apply(&p, "")

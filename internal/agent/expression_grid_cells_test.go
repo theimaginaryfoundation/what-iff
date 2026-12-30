@@ -238,6 +238,7 @@ func TestTruncateExpressionGridPrompt(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "short", truncateExpressionGridPrompt("short"))
 	require.Len(t, truncateExpressionGridPrompt(strings.Repeat("a", 20000)), 16000)
+	require.Equal(t, strings.Repeat("界", 16000/3), truncateExpressionGridPrompt(strings.Repeat("界", 16000)), "no half character")
 }
 
 func TestHumanizeExpressionKey(t *testing.T) {
@@ -299,7 +300,7 @@ func TestGenerateExpressionCandidates_ImageStyleNone(t *testing.T) {
 }
 
 // expectCreatePersonalityAttachment mocks CreateFileAttachment for a personality-pinned image
-// (user check, insert, relationship reload, expression-usage lookup) returning attID.
+// (user check, personality check, insert, relationship reload, expression-usage lookup) returning attID.
 func expectCreatePersonalityAttachment(mock sqlmock.Sqlmock, uid, pid, attID uuid.UUID) {
 	expectCreatePersonalityAttachmentWithInsert(mock, uid, pid, attID, nil)
 }
@@ -310,6 +311,7 @@ func expectCreatePersonalityAttachment(mock sqlmock.Sqlmock, uid, pid, attID uui
 func expectCreatePersonalityAttachmentWithInsert(mock sqlmock.Sqlmock, uid, pid, attID uuid.UUID, insertArgs []driver.Value) {
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM `users`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uid.String()))
+	mock.ExpectQuery("SELECT .* FROM `personalities`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(pid.String()))
 	insert := mock.ExpectExec("INSERT INTO `file_attachments`")
 	if insertArgs != nil {
 		insert = insert.WithArgs(insertArgs...)
@@ -422,6 +424,9 @@ func TestGenerateExpressionCandidates_MidRunFailureDeletesEarlierCandidates(t *t
 	mock.ExpectQuery("SELECT .* FROM `personality_expressions`").WillReturnRows(sqlmock.NewRows([]string{"personality_expression_image"}))
 	mock.ExpectCommit()
 	expectDeleteFileAttachment(mock, first)
+	// Its object goes once the row is confirmed gone and no other row uses the key.
+	mock.ExpectQuery("SELECT .* FROM `file_attachments`").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery("SELECT .* FROM `file_attachments`").WillReturnRows(sqlmock.NewRows([]string{"s3_key"}))
 
 	got, err := a.GenerateExpressionCandidates(withTestUtilityModels(context.Background()), uid, pid, ExpressionGridKeys, nil)
 	require.Nil(t, got)

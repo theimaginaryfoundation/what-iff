@@ -1021,6 +1021,7 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			reasoning_effort text,
 			agent_loop text,
 			voice_model_id uuid NULL, voice text NOT NULL DEFAULT '', voice_style text NOT NULL DEFAULT '',
+			background_model_id uuid NULL,
 			voice_autoplay bool NOT NULL DEFAULT false,
 			context_depth text NULL
 		)`,

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 
 	"github.com/gorilla/mux"
@@ -55,7 +56,7 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, openAIConfigured bo
 		return h
 	}
 
-	var opts []option.RequestOption
+	opts := []option.RequestOption{option.WithMiddleware(provider.StopFutileRetries)}
 	if httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(httpClient))
 	}

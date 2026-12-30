@@ -112,7 +112,7 @@ func (p Preset) target(flavor Flavor, address, key string) Target {
 }
 
 // builtinFlavors is the API each built-in provider's model list is read from.
-// Google, Mistral, DeepSeek, Qwen, Xiaomi and Moonshot are reached through their
+// Google, Mistral, DeepSeek, Qwen, Xiaomi, Meta and Moonshot are reached through their
 // OpenAI-compatible endpoints; z.ai through its Anthropic-compatible one.
 var builtinFlavors = map[models.ModelProvider]Flavor{
 	models.ModelProviderOpenAI:    FlavorOpenAI,
@@ -123,6 +123,7 @@ var builtinFlavors = map[models.ModelProvider]Flavor{
 	models.ModelProviderDeepSeek:  FlavorOpenAI,
 	models.ModelProviderQwen:      FlavorOpenAI,
 	models.ModelProviderXiaomi:    FlavorOpenAI,
+	models.ModelProviderMeta:      FlavorOpenAI,
 	models.ModelProviderMoonshot:  FlavorOpenAI,
 }
 
@@ -154,6 +155,8 @@ func Presets(builtinURLs map[models.ModelProvider]string, localHost string) []Pr
 		case models.ModelProviderGoogle:
 			// Google answers a key it does not know with 400, "API key not valid".
 			preset.badKeyStatus = 400
+		case models.ModelProviderMeta:
+			preset.cannotChat = metaCannotChat
 		}
 		out = append(out, preset)
 	}
@@ -230,6 +233,20 @@ var (
 	// provider calls the Responses API.
 	openAINonChatParts = []string{"-transcribe", "-tts", "-realtime", "-instruct", "-search-preview"}
 )
+
+// Meta lists its image, video, voice and segmentation models beside the Muse chat
+// models (dev.meta.ai/docs/models).
+var metaNonChatPrefixes = []string{"muse-image-", "muse-video-", "muse-voice-", "muse-realtime-", "sam-"}
+
+func metaCannotChat(id string) bool {
+	id = strings.ToLower(id)
+	for _, p := range metaNonChatPrefixes {
+		if strings.HasPrefix(id, p) {
+			return true
+		}
+	}
+	return false
+}
 
 func openAICannotChat(id string) bool {
 	id = strings.ToLower(id)

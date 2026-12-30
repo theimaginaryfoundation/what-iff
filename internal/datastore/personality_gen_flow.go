@@ -190,6 +190,15 @@ func (d *Datastore) UpdateFlow(ctx context.Context, userID uuid.UUID, flowID uui
 		return nil, err
 	}
 
+	if req.ReferenceImageID != nil {
+		if err := ensureUserOwnsImage(ctx, tx, userID, *req.ReferenceImageID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
+	}
+
 	mutation := tx.PersonalityGenFlow.UpdateOneID(flowID).
 		SetCurrentStep(req.CurrentStep).
 		SetAnswers(req.Answers).
@@ -283,7 +292,7 @@ func (d *Datastore) ResetFlow(ctx context.Context, userID, flowID uuid.UUID) (*m
 			job.HasOwnerWith(user.ID(userID)),
 			job.JobTypeEQ("personality_generation"),
 			job.ReferenceEQ(flowID.String()),
-			job.StatusNotIn(job.StatusComplete, job.StatusCancelled, job.StatusFailed),
+			livePersonalityJob(),
 		).
 		Exist(ctx)
 	if err != nil {
@@ -338,7 +347,8 @@ func (d *Datastore) ResetFlow(ctx context.Context, userID, flowID uuid.UUID) (*m
 	return toFlowModel(created), nil
 }
 
-// SetFlowGenerated stores the OpenAI output and transitions the flow to "generated".
+// SetFlowGenerated stores the generated personality and marks the flow "generated". It replaces the
+// draft of a flow that already has one (a regenerate) and refuses an accepted flow.
 func (d *Datastore) SetFlowGenerated(ctx context.Context, userID, flowID uuid.UUID, prompt, aboutMe string, names []string) (*models.PersonalityGenFlow, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -352,11 +362,12 @@ func (d *Datastore) SetFlowGenerated(ctx context.Context, userID, flowID uuid.UU
 		}
 	}()
 
+	open := personalitygenflow.StatusIn(personalitygenflow.StatusInProgress, personalitygenflow.StatusGenerated)
 	exists, err := tx.PersonalityGenFlow.Query().
 		Where(
 			personalitygenflow.ID(flowID),
 			personalitygenflow.HasUserWith(user.ID(userID)),
-			personalitygenflow.StatusEQ(personalitygenflow.StatusInProgress),
+			open,
 		).
 		Exist(ctx)
 	if err != nil {
@@ -373,12 +384,18 @@ func (d *Datastore) SetFlowGenerated(ctx context.Context, userID, flowID uuid.UU
 		return nil, ErrFlowNotFound
 	}
 
+	// The status is checked again by the update itself: the draft can be accepted meanwhile.
 	updated, err := tx.PersonalityGenFlow.UpdateOneID(flowID).
+		Where(open).
 		SetStatus(personalitygenflow.StatusGenerated).
 		SetGeneratedPrompt(prompt).
 		SetGeneratedAboutMe(aboutMe).
 		SetGeneratedNames(names).
 		Save(ctx)
+	if ent.IsNotFound(err) {
+		d.rollbackTx(tx)
+		return nil, ErrFlowNotFound
+	}
 	if err != nil {
 		d.logger.Error(i18n.T("personality.flow.set_generated_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -394,7 +411,8 @@ func (d *Datastore) SetFlowGenerated(ctx context.Context, userID, flowID uuid.UU
 	return toFlowModel(updated), nil
 }
 
-// AcceptFlow links the flow to a created personality and marks it as accepted.
+// AcceptFlow links the flow to a created personality and marks it as accepted. A flow is accepted
+// once: ErrFlowAlreadyAccepted when another request did so first, whose personality it keeps.
 func (d *Datastore) AcceptFlow(ctx context.Context, userID, flowID, personalityID uuid.UUID) (*models.PersonalityGenFlow, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -429,9 +447,14 @@ func (d *Datastore) AcceptFlow(ctx context.Context, userID, flowID, personalityI
 	}
 
 	updated, err := tx.PersonalityGenFlow.UpdateOneID(flowID).
+		Where(personalitygenflow.StatusNEQ(personalitygenflow.StatusAccepted)).
 		SetStatus(personalitygenflow.StatusAccepted).
 		SetPersonalityID(personalityID).
 		Save(ctx)
+	if ent.IsNotFound(err) {
+		d.rollbackTx(tx)
+		return nil, ErrFlowAlreadyAccepted
+	}
 	if err != nil {
 		d.logger.Error(i18n.T("personality.flow.accept_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {

@@ -27,11 +27,11 @@ func (AgentEntity) Fields() []ent.Field {
 			Immutable(),
 		field.String("key").
 			NotEmpty().
-			MaxLen(200).
+			MaxRuneLen(200).
 			Comment("Normalized lookup key: lowercased, trimmed, inner whitespace collapsed. See models.NormalizeEntityKey."),
 		field.String("title").
 			NotEmpty().
-			MaxLen(200).
+			MaxRuneLen(200).
 			Comment("The key as first written, for display."),
 		field.Text("body").
 			Default("").

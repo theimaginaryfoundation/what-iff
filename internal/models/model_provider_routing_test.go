@@ -93,6 +93,7 @@ func TestUsesOpenAIChatCompletionsAPI(t *testing.T) {
 		{provider: "deepseek", model: "deepseek-chat", want: true},
 		{provider: "qwen", model: "qwen-plus", want: true},
 		{provider: "xiaomi", model: "mimo-v2.5-pro", want: true},
+		{provider: "meta", model: "muse-ember-1.1", want: true},
 		{provider: "moonshot", model: "kimi-k3", want: true},
 		{provider: "openai", model: "gpt-5.1", want: false},
 		{provider: "anthropic", model: "claude-sonnet-4-6", want: false},
@@ -110,7 +111,7 @@ func TestUsesOpenAIChatCompletionsAPI(t *testing.T) {
 }
 
 // IsAnthropicModel must remain native-only (not GLM) so Anthropic-only features
-// (web search, beta MCP, prompt caching) are not enabled for z.ai.
+// (web search, prompt caching) are not enabled for z.ai.
 func TestIsAnthropicModel_ExcludesZAI(t *testing.T) {
 	t.Parallel()
 	if IsAnthropicModel("zai", "glm-5.2") {

@@ -1,0 +1,20 @@
+Three calls in one answer, one of which fails.
+
+======== turn 1: What do I have? ========
+call 1
+  called list {"kind":"files"}
+  called list {"kind":"nests"}
+  called list {"kind":"jobs"}
+call 2
+  shown {"kind":"files","count":0,"page":1,"items":[]}
+  shown {"kind":"nests","count":0,"items":null,"error":"unknown kind \"nests\"; expected one of: models, personalities, skills, files, conversations, jobs, mcp_servers"}
+  shown {"kind":"jobs","count":0,"page":1,"items":[],"note":"Active jobs only; pass include_completed=true to also see paused jobs, jobs waiting for parameter values an … ob's prompt; pass a job's id as filter to read it in full."}
+  said "Nothing."
+job: complete
+user message: "What do I have?"
+assistant message: "Nothing."
+  tool row, step 0: list {"kind":"files"} gave {"kind":"files","count":0,"page":1,"items":[]}
+  tool row, step 0: list {"kind":"nests"} failed: {"kind":"nests","count":0,"items":null,"error":"unknown kind \"nests\"; expected one of: models, personalities, skills, files, conversations, jobs, mcp_servers"}
+  tool row, step 0: list {"kind":"jobs"} gave {"kind":"jobs","count":0,"page":1,"items":[],"note":"Active jobs only; pass include_completed=true to also see paused jobs, jobs waiting for parameter values an … ob's prompt; pass a job's id as filter to read it in full."}
+meter: check chat_message
+meter: record chat_message on the model: 2 calls (5 in, 7 out; 5 in, 7 out)

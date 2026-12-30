@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, OnChanges, output, signal, SimpleChanges } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import {
@@ -45,7 +45,7 @@ export interface RitualFormSave {
   styleUrl: './ritual-form.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class RitualFormComponent {
+export class RitualFormComponent implements OnChanges {
   readonly ritual = input<Ritual | null>(null);
   readonly personalities = input<RitualSelectOption[]>([]);
   /** Connectors (MCP servers) the skill can turn on when called. */
@@ -137,7 +137,9 @@ export class RitualFormComponent {
   /** True when the picked MCP servers differ from the ones on the ritual (order-insensitive). */
   private readonly mcpIdsChanged = computed(() => !sameSet(this.mcpServerIds(), this.ritual()?.mcp_server_ids ?? []));
 
-  ngOnChanges(): void {
+  /** Only a new `ritual` refills the form: saving, errors and late option lists leave typed text alone. */
+  ngOnChanges(changes: SimpleChanges): void {
+    if (!changes['ritual']) return;
     const ritual = this.ritual();
     if (!ritual) {
       this.name.set('');

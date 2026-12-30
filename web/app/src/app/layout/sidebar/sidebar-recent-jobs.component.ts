@@ -211,10 +211,10 @@ export class SidebarRecentJobsComponent implements OnInit {
         error: () => this.jobs.set([]),
       });
     this.personalityApi
-      .listPersonalities(1, 100)
+      .listAllPersonalities()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: response => this.personas.set(new Map((response.results ?? []).map(p => [p.id, p] as const))),
+        next: personas => this.personas.set(new Map(personas.map(p => [p.id, p] as const))),
         error: () => this.personas.set(new Map()),
       });
   }

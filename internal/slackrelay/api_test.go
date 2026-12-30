@@ -122,7 +122,7 @@ func TestAPIAuthAndErrors(t *testing.T) {
 	assert.False(t, IsTransient(err))
 
 	f.methods["chat.postMessage"] = func(url.Values) (int, any) { return http.StatusTooManyRequests, map[string]any{"ok": false} }
-	_, err = f.api().PostMessage(context.Background(), "xoxb-1", "C1", "", "hi")
+	_, err = f.api().PostMessage(context.Background(), "xoxb-1", "C1", "", "hi", "")
 	var slackErr *Error
 	require.ErrorAs(t, err, &slackErr)
 	assert.Equal(t, 7*time.Second, slackErr.RetryAfter)
@@ -131,7 +131,7 @@ func TestAPIAuthAndErrors(t *testing.T) {
 	f.methods["chat.postMessage"] = func(url.Values) (int, any) {
 		return http.StatusOK, map[string]any{"ok": false, "error": "not_in_channel"}
 	}
-	_, err = f.api().PostMessage(context.Background(), "xoxb-1", "C1", "", "hi")
+	_, err = f.api().PostMessage(context.Background(), "xoxb-1", "C1", "", "hi", "")
 	assert.True(t, IsChannelError(err))
 }
 
@@ -159,7 +159,7 @@ func TestAPIMissingScopeNamesTheScope(t *testing.T) {
 func TestAPIPostMessage(t *testing.T) {
 	f := newFakeWebAPI(t)
 	f.methods["chat.postMessage"] = func(url.Values) (int, any) { return ok(map[string]any{"ts": "123.456"}) }
-	ts, err := f.api().PostMessage(context.Background(), "xoxb-1", "C1", "100.1", "hello &lt;b&gt;")
+	ts, err := f.api().PostMessage(context.Background(), "xoxb-1", "C1", "100.1", "hello &lt;b&gt;", "")
 	require.NoError(t, err)
 	assert.Equal(t, "123.456", ts)
 	form := f.calls[0].Form
@@ -217,8 +217,11 @@ func TestAPIUploadFileInThreeSteps(t *testing.T) {
 		return ok(map[string]any{"upload_url": f.srv.URL + "/upload", "file_id": "F1"})
 	}
 	f.methods["files.completeUploadExternal"] = func(form url.Values) (int, any) { return ok(nil) }
-	require.NoError(t, f.api().UploadFile(context.Background(), "xoxb-1", "C1", "100.1", "chart.png", []byte("png")))
+	id, err := f.api().UploadFile(context.Background(), "xoxb-1", "chart.png", []byte("png"))
+	require.NoError(t, err)
+	assert.Equal(t, "F1", id)
 	assert.Equal(t, "png", string(f.uploaded))
+	require.NoError(t, f.api().ShareFile(context.Background(), "xoxb-1", "C1", "100.1", id, "chart.png"))
 	last := f.calls[len(f.calls)-1]
 	assert.Equal(t, "files.completeUploadExternal", last.Method)
 	assert.JSONEq(t, `[{"id":"F1","title":"chart.png"}]`, last.Form.Get("files"))
@@ -228,7 +231,8 @@ func TestAPIUploadFileInThreeSteps(t *testing.T) {
 	f.methods["files.getUploadURLExternal"] = func(url.Values) (int, any) {
 		return ok(map[string]any{"upload_url": "https://evil.example/upload", "file_id": "F2"})
 	}
-	assert.ErrorIs(t, f.api().UploadFile(context.Background(), "xoxb-1", "C1", "", "x.png", []byte("x")), errFileHost)
+	_, err = f.api().UploadFile(context.Background(), "xoxb-1", "x.png", []byte("x"))
+	assert.ErrorIs(t, err, errFileHost)
 }
 
 func mustURL(t *testing.T, s string) *url.URL {
@@ -236,4 +240,52 @@ func mustURL(t *testing.T, s string) *url.URL {
 	u, err := url.Parse(s)
 	require.NoError(t, err)
 	return u
+}
+
+func TestAPIFindPosted(t *testing.T) {
+	f := newFakeWebAPI(t)
+	var posted url.Values
+	f.methods["chat.postMessage"] = func(form url.Values) (int, any) {
+		posted = form
+		return ok(map[string]any{"ts": "200.1"})
+	}
+	list := func(url.Values) (int, any) {
+		var meta any
+		require.NoError(t, json.Unmarshal([]byte(posted.Get("metadata")), &meta))
+		return ok(map[string]any{"messages": []any{
+			map[string]any{"ts": "100.1"},
+			map[string]any{"ts": "150.1", "metadata": map[string]any{"event_type": "other_app", "event_payload": map[string]any{"key": 7}}},
+			map[string]any{"ts": "200.1", "metadata": meta},
+		}})
+	}
+	f.methods["conversations.history"], f.methods["conversations.replies"] = list, list
+	ctx := context.Background()
+	_, err := f.api().PostMessage(ctx, "xoxb-1", "C1", "", "hi", "k/0")
+	require.NoError(t, err)
+
+	since := time.Unix(1_000_000, 0)
+	ts, err := f.api().FindPosted(ctx, "xoxb-1", "C1", "", "k/0", since)
+	require.NoError(t, err)
+	assert.Equal(t, "200.1", ts)
+	last := f.calls[len(f.calls)-1]
+	assert.Equal(t, "conversations.history", last.Method)
+	assert.Equal(t, "true", last.Form.Get("include_all_metadata"))
+	assert.Equal(t, "999880", last.Form.Get("oldest"), "a little before, for clocks that differ")
+
+	ts, err = f.api().FindPosted(ctx, "xoxb-1", "C1", "100.1", "k/1", since)
+	require.NoError(t, err)
+	assert.Empty(t, ts, "another part's key")
+	last = f.calls[len(f.calls)-1]
+	assert.Equal(t, "conversations.replies", last.Method)
+	assert.Equal(t, "100.1", last.Form.Get("ts"))
+}
+
+// What the client answers when Slack is unreachable is a post that certainly was not taken.
+func TestAPostThatNeverLeftIsNotTaken(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	api := &API{Base: down.URL + "/api/", HTTP: down.Client()}
+	_, err := api.PostMessage(context.Background(), "xoxb", "C1", "", "x", "")
+	require.Error(t, err)
+	assert.True(t, notTaken(err), err)
 }

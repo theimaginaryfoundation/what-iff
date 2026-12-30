@@ -1,17 +1,12 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, throwError } from 'rxjs';
 
 import { environment } from '@environments/environment';
 import { Job } from '../models/job.model';
+import { apiErrorMessage } from '../utils/api-error.helpers';
 
 export const ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY = 'whatiff.active-account-import-job';
-
-/**
- * Job statuses after which an export or import job never changes, so polling stops. Mirrors the
- * terminal `models.JobStatus` values on the server (complete, failed, cancelled).
- */
-export const TERMINAL_JOB_STATES: readonly string[] = ['complete', 'failed', 'cancelled'];
 
 export interface AccountImportResult {
   conversations?: { imported: number; skipped: number; errors?: string[] };
@@ -30,6 +25,10 @@ export interface AccountImportResult {
     skipped_missing_personality_count?: number;
   };
   personalities?: { created: number; skipped: number };
+  entities?: { created: number; skipped: number };
+  skills?: { created: number; skipped: number };
+  modes?: { created: number; skipped: number };
+  jobs?: { created: number; skipped: number };
   warnings?: string[];
 }
 
@@ -43,12 +42,14 @@ export interface AccountImportProgress extends AccountImportResult {
 /**
  * Narrows an account import to chosen items. Sent as a JSON `selection` form field; omitting it
  * imports everything. IDs are the source ids from the export ZIP (personality ids, conversation
- * uuids). Memories are all-or-nothing via includeMemories (an account can carry thousands).
+ * uuids). Memories are all-or-nothing via include_memories (an account can carry thousands), which
+ * covers entities too; include_setup does the same for skills, modes and jobs.
  */
 export interface AccountImportSelection {
   personality_ids: string[];
   conversation_ids: string[];
   include_memories: boolean;
+  include_setup: boolean;
 }
 
 /** One row of the user's import/export activity log. */
@@ -122,9 +123,10 @@ export class AccountExportService {
     return this.http.get<AccountActivityEntry[]>(`${environment.apiUrl}/account/activity`).pipe(catchError(this.handleError));
   }
 
-  private handleError(error: any): Observable<never> {
-    const message = error.error?.error || error.message || 'Unable to request an account export.';
-    return throwError(() => new Error(message));
+  /** Rethrows as an Error with the text to show, and the response as its cause. */
+  private handleError(error: HttpErrorResponse): Observable<never> {
+    const message = apiErrorMessage(error, 'Unable to reach the server. Please try again.');
+    return throwError(() => new Error(message, { cause: error }));
   }
 
   private readActiveImportJob(): string | null {

@@ -136,7 +136,7 @@ export async function getProviderAccess(client: ApiClient): Promise<{ keys_from:
 /** Stores the account's key for a provider; currentPassword confirms the change. */
 export async function setProviderKey(
   client: ApiClient,
-  provider: 'openai' | 'anthropic' | 'zai' | 'google' | 'mistral' | 'deepseek' | 'qwen' | 'xiaomi' | 'moonshot',
+  provider: 'openai' | 'anthropic' | 'zai' | 'google' | 'mistral' | 'deepseek' | 'qwen' | 'xiaomi' | 'meta' | 'moonshot',
   key: string,
   currentPassword: string,
 ): Promise<void> {
@@ -393,7 +393,11 @@ export interface UploadFileInput {
  * Going through the typed client anyway keeps the bearer token in one place
  * — a hand-rolled `fetch` here would have to re-plumb auth.
  */
-export async function uploadPersonalityAttachment(client: ApiClient, personalityId: string, file: UploadFileInput): Promise<FileAttachment> {
+export async function uploadPersonalityAttachment(
+  client: ApiClient,
+  personalityId: string,
+  file: UploadFileInput,
+): Promise<FileAttachment> {
   const { data, error, response } = await client.POST('/personality/{id}/file-attachment', {
     params: { path: { id: personalityId } },
     body: { attachment: file.filename },
@@ -416,10 +420,7 @@ export async function uploadPersonalityAttachment(client: ApiClient, personality
  * item it lives under was un-nested in openapi.yaml, which is why this helper
  * is newer than the endpoint.
  */
-export async function listFileAttachments(
-  client: ApiClient,
-  query: { page?: number; limit?: number } = {},
-): Promise<FileAttachment[]> {
+export async function listFileAttachments(client: ApiClient, query: { page?: number; limit?: number } = {}): Promise<FileAttachment[]> {
   const { data, error, response } = await client.GET('/file-attachment', { params: { query } });
   if (error || !data) {
     fail('list file attachments', response.status, error);
@@ -1046,7 +1047,10 @@ export interface MemoryImportResult {
  * threw would turn each of those into a caught exception the test then has to
  * unpick.
  */
-export async function importMemories(client: ApiClient, part: UploadPart): Promise<{ status: number; body: MemoryImportResult & { message?: string; code?: string } }> {
+export async function importMemories(
+  client: ApiClient,
+  part: UploadPart,
+): Promise<{ status: number; body: MemoryImportResult & { message?: string; code?: string } }> {
   const { data, error, response } = await client.POST('/memory/import', {
     body: { file: part.name },
     bodySerializer: () => fileForm('file', part),
