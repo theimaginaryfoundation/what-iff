@@ -13,7 +13,9 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/hook"
 	"github.com/theimaginaryfoundation/what-iff/internal/auth"
+	"github.com/theimaginaryfoundation/what-iff/internal/database"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 func signRefreshTestToken(t *testing.T, userID uuid.UUID, expires time.Time) string {
@@ -100,5 +102,60 @@ func TestRefreshRefusesExternallyManagedAccounts(t *testing.T) {
 	require.NoError(t, ds.dbClient.User.UpdateOneID(u.ID).SetPasswordHash(auth.ExternalAuthPasswordPlaceholder).Exec(ctx))
 
 	_, err := ds.RefreshUserToken(ctx, tokens.RefreshToken)
+	require.ErrorIs(t, err, ErrInvalidCredentials)
+}
+
+// Changing the password ends the session that existed before it; the new one works.
+func TestPasswordChangeEndsTheOldSession(t *testing.T) {
+	ctx := context.Background()
+	ds := newSignInTestDatastore(t)
+	u, old := registerSignInTestUser(t, ds, "sam", "sam@example.com", "sam-password")
+
+	// A refused change leaves the session alone.
+	err := ds.UpdateUserPassword(ctx, u.ID, models.UpdatePasswordRequest{CurrentPassword: "wrong", NewPassword: "new-password"})
+	require.ErrorIs(t, err, ErrCurrentPassword)
+	old, err = ds.RefreshUserToken(ctx, old.RefreshToken)
+	require.NoError(t, err)
+
+	require.NoError(t, ds.UpdateUserPassword(ctx, u.ID, models.UpdatePasswordRequest{CurrentPassword: "sam-password", NewPassword: "new-password"}))
+	_, err = ds.RefreshUserToken(ctx, old.RefreshToken)
+	require.ErrorIs(t, err, ErrInvalidCredentials)
+
+	fresh, err := ds.StartUserSession(ctx, u.ID)
+	require.NoError(t, err)
+	_, err = ds.RefreshUserToken(ctx, old.RefreshToken)
+	require.ErrorIs(t, err, ErrInvalidCredentials)
+	_, err = ds.RefreshUserToken(ctx, fresh.RefreshToken)
+	require.NoError(t, err)
+
+	_, err = ds.StartUserSession(ctx, uuid.New())
+	require.ErrorIs(t, err, ErrUserNotFound)
+}
+
+// A request that read the account before its password changed cannot start a session afterwards.
+func TestSessionNeedsThePasswordItWasReadWith(t *testing.T) {
+	ctx := context.Background()
+	ds := newSignInTestDatastore(t)
+	u, _ := registerSignInTestUser(t, ds, "sam", "sam@example.com", "sam-password")
+	before, err := ds.dbClient.User.Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NoError(t, ds.UpdateUserPassword(ctx, u.ID, models.UpdatePasswordRequest{CurrentPassword: "sam-password", NewPassword: "new-password"}))
+
+	_, err = ds.newSession(ctx, before, func(*ent.UserUpdate) {})
+	require.ErrorIs(t, err, ErrInvalidCredentials)
+}
+
+// Promoting an account to admin sets a new password for it, which ends its session like any other
+// password change.
+func TestAdminPromotionEndsTheOldSession(t *testing.T) {
+	ctx := context.Background()
+	ds := newSignInTestDatastore(t)
+	createUserTestRole(t, ds, "admin")
+	_, tokens := registerSignInTestUser(t, ds, "sam", "sam@example.com", "sam-password")
+
+	result, err := database.CreateOrPromoteAdmin(ctx, ds.dbClient, zap.NewNop(), "sam@example.com", "new-password")
+	require.NoError(t, err)
+	require.Equal(t, database.AdminProvisionPromoted, result)
+	_, err = ds.RefreshUserToken(ctx, tokens.RefreshToken)
 	require.ErrorIs(t, err, ErrInvalidCredentials)
 }

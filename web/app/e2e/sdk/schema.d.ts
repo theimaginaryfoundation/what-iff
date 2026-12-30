@@ -645,7 +645,10 @@ export interface paths {
         get?: never;
         /**
          * Update user password
-         * @description Updates the current user's password
+         * @description Updates the current user's password and ends the account's session, so earlier refresh tokens
+         *     stop working. The answer carries the tokens of a new session for the client that made the
+         *     change, which should replace the ones it holds. Access tokens already issued stay valid until
+         *     they expire.
          */
         put: {
             parameters: {
@@ -668,7 +671,10 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @example Password updated successfully */
-                            message?: string;
+                            message: string;
+                            /** @description Absent when a new session could not be started; sign in again */
+                            access_token?: string;
+                            refresh_token?: string;
                         };
                     };
                 };

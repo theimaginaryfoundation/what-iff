@@ -9,8 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"go.uber.org/zap"
@@ -19,7 +21,21 @@ import (
 // sessionStore answers the sign-in and account calls with what a test sets.
 type sessionStore struct {
 	mockUserStore
-	refreshErr error
+	refreshErr  error
+	startErr    error
+	newPassword string
+}
+
+func (s *sessionStore) StartUserSession(context.Context, uuid.UUID) (*models.TokenPair, error) {
+	if s.startErr != nil {
+		return nil, s.startErr
+	}
+	return &models.TokenPair{AccessToken: "access-2", RefreshToken: "refresh-2"}, nil
+}
+
+func (s *sessionStore) UpdateUserPassword(_ context.Context, _ uuid.UUID, req models.UpdatePasswordRequest) error {
+	s.newPassword = req.NewPassword
+	return s.updatePasswordErr
 }
 
 func (s *sessionStore) RefreshUserToken(context.Context, string) (*models.TokenPair, error) {
@@ -48,4 +64,30 @@ func TestRefreshTokenStatus(t *testing.T) {
 			require.Equal(t, tt.want, rr.Code)
 		})
 	}
+}
+
+// signedIn makes a request as the given user, the way the auth middleware marks one.
+func signedIn(userID uuid.UUID, method, path, body string) *http.Request {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	return r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, userID))
+}
+
+// Changing the password ends the old session, so the answer carries a new one.
+func TestUpdatePasswordReturnsANewSession(t *testing.T) {
+	const body = `{"current_password":"old-password","new_password":"new-password"}`
+	h := NewHandler(&sessionStore{}, zap.NewNop(), "test")
+	rr := httptest.NewRecorder()
+	h.UpdatePassword(rr, signedIn(uuid.New(), http.MethodPut, "/user/password", body))
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.JSONEq(t, `{"message":"Password updated successfully","access_token":"access-2","refresh_token":"refresh-2"}`, rr.Body.String())
+
+	// The password changed even when no session could be started.
+	h = NewHandler(&sessionStore{startErr: errors.New("db down")}, zap.NewNop(), "test")
+	rr = httptest.NewRecorder()
+	h.UpdatePassword(rr, signedIn(uuid.New(), http.MethodPut, "/user/password", body))
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.JSONEq(t, `{"message":"Password updated successfully"}`, rr.Body.String())
+}
+
+func TestUpdatePasswordNeedsANewPassword(t *testing.T) {
 }

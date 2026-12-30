@@ -639,7 +639,10 @@ func (d *Datastore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, pro
 	return toUserModel(u), nil
 }
 
-// UpdateUserPassword updates a user's password
+// UpdateUserPassword updates a user's password and ends the account's session: the stored refresh
+// token id is cleared in the same update, so no earlier refresh token works afterwards. Access
+// tokens already issued stay valid until they expire (auth.AccessTokenExpiration). The caller
+// starts a new session for whoever changed the password (StartUserSession).
 func (d *Datastore) UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error {
 	// Get user from database
 	u, err := d.dbClient.User.Get(ctx, userID)
@@ -671,6 +674,7 @@ func (d *Datastore) UpdateUserPassword(ctx context.Context, userID uuid.UUID, pa
 	// Update the password
 	_, err = d.dbClient.User.UpdateOne(u).
 		SetPasswordHash(passwordHash).
+		ClearRefreshTokenID().
 		SetUpdatedAt(time.Now()).
 		Save(ctx)
 
@@ -680,6 +684,19 @@ func (d *Datastore) UpdateUserPassword(ctx context.Context, userID uuid.UUID, pa
 	}
 
 	return nil
+}
+
+// StartUserSession issues a token pair for a user the caller has already authenticated.
+func (d *Datastore) StartUserSession(ctx context.Context, userID uuid.UUID) (*models.TokenPair, error) {
+	u, err := d.dbClient.User.Get(ctx, userID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrUserNotFound
+		}
+		d.logger.Error(i18n.T("user.get_failed"), zap.Error(err))
+		return nil, err
+	}
+	return d.newSession(ctx, u, func(*ent.UserUpdate) {})
 }
 
 // DeleteUser deletes a user by ID
