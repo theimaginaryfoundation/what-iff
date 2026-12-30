@@ -11,14 +11,14 @@
     "build": "tsc && jupyter labextension build ."
   },
   "dependencies": {
-    "@jupyterlab/application": "^4.6.0",
+    "@jupyterlab/application": "^4.7.0",
     "@jupyterlab/coreutils": "^6.6.0",
-    "@jupyterlab/docmanager": "^4.6.0",
+    "@jupyterlab/docmanager": "^4.7.0",
     "@jupyterlab/services": "^7.6.0"
   },
   "devDependencies": {
     "@jupyterlab/builder": "^4.5.0",
-    "typescript": "~5.5.4"
+    "typescript": "~7.1.2"
   },
   "jupyterlab": {
     "extension": true,
