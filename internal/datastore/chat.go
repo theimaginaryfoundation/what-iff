@@ -8,6 +8,7 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	entagentprompt "github.com/theimaginaryfoundation/what-iff/ent/agentprompt"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entchatmcptoolstate "github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
@@ -1194,9 +1195,9 @@ func (d *Datastore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error 
 		return ErrChatNotFound
 	}
 
-	// Skill states carry the chat ID without a foreign key, so nothing cascades to them.
-	if _, err := tx.ChatSkillState.Delete().Where(entchatskillstate.ChatID(id)).Exec(ctx); err != nil {
-		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat skill state"), zap.Error(err))
+	// These carry the chat ID without a foreign key, so nothing cascades to them.
+	if err := deleteUnlinkedChatRows(ctx, tx, id); err != nil {
+		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat state"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
@@ -1237,6 +1238,22 @@ func (d *Datastore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error 
 		return err
 	}
 
+	return nil
+}
+
+// deleteUnlinkedChatRows deletes the chat's loaded skills and tools, and the questions its agent
+// asked with their answers. The compaction log (CompactionEvent and its snapshots) is kept: it is
+// the account's own record and outlives the chat.
+func deleteUnlinkedChatRows(ctx context.Context, tx *ent.Tx, chatID uuid.UUID) error {
+	if _, err := tx.ChatSkillState.Delete().Where(entchatskillstate.ChatID(chatID)).Exec(ctx); err != nil {
+		return fmt.Errorf("skill state: %w", err)
+	}
+	if _, err := tx.ChatMCPToolState.Delete().Where(entchatmcptoolstate.ChatID(chatID)).Exec(ctx); err != nil {
+		return fmt.Errorf("tool state: %w", err)
+	}
+	if _, err := tx.AgentPrompt.Delete().Where(entagentprompt.ChatID(chatID)).Exec(ctx); err != nil {
+		return fmt.Errorf("agent prompts: %w", err)
+	}
 	return nil
 }
 
