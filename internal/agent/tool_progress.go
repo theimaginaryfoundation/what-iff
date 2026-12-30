@@ -224,7 +224,8 @@ func (p *jobToolProgress) SetPrompt(prompt *models.AgentPromptView) {
 	p.mu.Unlock()
 }
 
-// Finished marks the running entry for result.ID complete (or error) with an output preview.
+// Finished marks the running entry for result.ID complete with an output preview, or failed by the
+// same rule as the saved call (toolResultFailed), so both show it alike.
 func (p *jobToolProgress) Finished(result provider.ToolResult) {
 	if p == nil {
 		return
@@ -244,7 +245,7 @@ func (p *jobToolProgress) Finished(result provider.ToolResult) {
 	finishedAt := p.now().UTC()
 	entry := &p.entries[idx]
 	entry.Status = models.ChatTurnToolComplete
-	if result.IsErr {
+	if toolResultFailed(result.IsErr, result.Output) {
 		entry.Status = models.ChatTurnToolError
 	}
 	entry.Output = tools.TruncateRunes(result.Output, toolProgressOutputCap(entry.Name))

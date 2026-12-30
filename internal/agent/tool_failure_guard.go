@@ -22,6 +22,7 @@ const toolFailureLimit = 5
 // without running. It lives on the turn's chatContext, so the count carries across an Advanced
 // run's steps and compactions, and is owned by the agent-loop goroutine like the rest of the run.
 type toolFailureGuard struct {
+	// Both are nil until their first write. Reading or deleting from a nil map is safe in Go.
 	streak    map[string]int
 	withdrawn map[string]bool
 }
