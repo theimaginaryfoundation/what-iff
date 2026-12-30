@@ -49,6 +49,9 @@ func (l *docxLists) read(p *pkg) error {
 		val := attr(e, "val")
 		switch e.Name.Local {
 		case "abstractNum":
+			if err := p.x.room(len(l.definitions)); err != nil {
+				return err
+			}
 			def, list = &docxListDef{}, nil
 			for i := range def.levels {
 				def.levels[i].start = 1
@@ -60,6 +63,9 @@ func (l *docxLists) read(p *pkg) error {
 			}
 			level = listLevel(attr(e, "ilvl"))
 		case "num":
+			if err := p.x.room(len(l.lists)); err != nil {
+				return err
+			}
 			list = &docxList{}
 			l.lists[attr(e, "numId")] = list
 		case "abstractNumId":
