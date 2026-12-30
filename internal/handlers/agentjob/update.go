@@ -60,7 +60,7 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req updateAgentJobRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

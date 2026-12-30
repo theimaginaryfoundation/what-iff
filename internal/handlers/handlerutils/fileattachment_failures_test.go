@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/filechunker"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry/telemetrytest"
 	"go.uber.org/zap"
@@ -41,6 +44,17 @@ func TestUploadFileAttachmentRejectsAnUnparseableBody(t *testing.T) {
 	require.Empty(t, tempPath)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, int64(1), uploadCount(tm, t, "other", telemetry.FileUploadFailure))
+}
+
+func TestUploadFileAttachmentNamesTheLimitForAFileOverIt(t *testing.T) {
+	rec := httptest.NewRecorder()
+
+	_, _, err := UploadFileAttachment(rec, multipartUploadRequest(t, "big.txt", make([]byte, MaxUploadBytes)), zap.NewNop(), uuid.New())
+
+	var tooLarge *http.MaxBytesError
+	require.ErrorAs(t, err, &tooLarge)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "File too large (max 30MB)")
 }
 
 func TestUploadFileAttachmentRejectsARequestWithoutTheAttachmentPart(t *testing.T) {
@@ -96,6 +110,20 @@ func TestProcessUploadRejectsAnImageThatCannotBeDecoded(t *testing.T) {
 	require.ErrorAs(t, err, &ue)
 	require.Equal(t, http.StatusBadRequest, ue.Status)
 	require.Equal(t, "Invalid image", ue.Message)
+}
+
+func TestProcessUploadSaysWhenAnImageHasTooManyPixels(t *testing.T) {
+	var strip bytes.Buffer
+	require.NoError(t, png.Encode(&strip, image.NewGray(image.Rect(0, 0, 1, 70_000))))
+
+	_, tempPath, err := ProcessUpload(context.Background(), uuid.New(), &strip, "pic.png")
+
+	require.Empty(t, tempPath)
+	var ue *UploadError
+	require.ErrorAs(t, err, &ue)
+	require.ErrorIs(t, err, imageutil.ErrTooLarge)
+	require.Equal(t, http.StatusBadRequest, ue.Status)
+	require.Equal(t, ImageTooLargeMessage, ue.Message)
 }
 
 // Without its key a file may not be found again, so it counts as not saved.

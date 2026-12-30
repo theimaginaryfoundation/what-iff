@@ -52,6 +52,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
   Startup logs an error with the migration remedy when the `utility_model_settings` table can't be read, and keeps going: every utility call reads it, and one whose read fails skips its work.
   Provider connections list models through their own client, `listingHTTPClient`: the same network block, call timeouts and instrumentation, but **not** the credential transport, which would replace a key being tested with the account's stored one (ADR 0x027).
   With `PROVIDER_CONNECTIONS_PUBLIC_ONLY=true` (vendor backend only) that client is built on `netguard.NewHTTPClient(netguard.PublicOnlyControl, 0)` (`connectionBaseHTTPClient`), so a connection's listing and chat requests reach public addresses only (ADR 0x027 §7); the agent's connection client is the same one.
+  A value that is neither on nor off stops the server from starting (`guardSwitch`).
   Plugins get a `providerconnections.Provisioner` over the same store, lister and presets (`plugins.Deps.ProviderConnections`), allowed built-in presets only when accounts supply keys.
   Their presets take the built-in providers' addresses from `builtinProviderURLs` (the same endpoint list as the credential rules) and the address of a server on this computer from `Config.LocalServerHost` (`LOCAL_SERVER_HOST`, default `localhost`; the container image sets `host.docker.internal`).
   The provider HTTP client is always non-nil now: `telemetry.InstrumentHTTPClient` wraps the deny transport under a non-vendor backend and `http.DefaultTransport` under `vendor` (the SDKs' own default is `http.DefaultClient`, so behaviour is unchanged), recording `http.client.request.duration` per attempt with the vendor from the request host; configured provider base URL overrides are added by `dependencyHosts`.
@@ -70,7 +71,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 - **Shutdown order:** `Shutdown` first ends the background context (sweeps, account exports and imports, token refresh, backfill) and, side by side, lets running requests finish, stops the scheduler and drains the plugins.
   Each drain (`plugins.Deps.OnShutdown`) gets at most `shutdownDrainTimeout`, and the lifecycle context ends only after the last one.
   The lifecycle context is what the reply hook and the chat relays' turns and posts run on, so cancelling it first would lose the replies of turns that finish meanwhile.
-  Then, side by side for at most `shutdownRecordTimeout`, interrupted turns, exports and imports are recorded and a token refresh under way is saved.
+  Then, side by side for at most `shutdownRecordTimeout`, interrupted turns, exports and imports are recorded and a token refresh under way, the sweep's or a turn's, is saved; no other one starts.
   In-flight turns must not be marked failed before the drains are over, because a relay may still be waiting for one.
 - **Shutdown time budget:** 15 s for requests and drains, 5 s for recording and 5 s for telemetry (`cmd/api-server`), so 25 s at most.
   It stays under the 30 s that `docker-compose.yml` (`stop_grace_period`) and most platforms give a process; change them together.

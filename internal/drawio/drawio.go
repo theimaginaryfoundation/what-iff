@@ -315,39 +315,15 @@ func Outline(pages []Page) string {
 			name = fmt.Sprintf("Page %d", number)
 		}
 		fmt.Fprintf(&b, "Page %d %q:\n", number, name)
-		kids := map[string][]Element{}
-		ids := map[string]bool{}
-		for _, e := range p.Elements {
-			ids[e.ID] = true
-		}
+		writeShapes(&b, p.Elements)
+		labels := map[string]string{}
 		var edges []Element
 		for _, e := range p.Elements {
+			labels[e.ID] = e.Label
 			if e.Kind == KindEdge {
 				edges = append(edges, e)
-				continue
-			}
-			parent := e.Parent
-			if !ids[parent] {
-				parent = ""
-			}
-			kids[parent] = append(kids[parent], e)
-		}
-		labels := map[string]string{}
-		for _, e := range p.Elements {
-			labels[e.ID] = e.Label
-		}
-		var walk func(parent string, depth int)
-		walk = func(parent string, depth int) {
-			for _, e := range kids[parent] {
-				fmt.Fprintf(&b, "%s- [%s] %s", strings.Repeat("  ", depth+1), e.ID, e.Kind)
-				if e.Label != "" {
-					fmt.Fprintf(&b, " %q", e.Label)
-				}
-				b.WriteString("\n")
-				walk(e.ID, depth+1)
 			}
 		}
-		walk("", 0)
 		for _, e := range edges {
 			fmt.Fprintf(&b, "  - [%s] %s -> %s", e.ID, endName(e.Source, labels), endName(e.Target, labels))
 			if e.Label != "" {
@@ -357,6 +333,66 @@ func Outline(pages []Page) string {
 		}
 	}
 	return b.String()
+}
+
+// maxOutlineIndent is the deepest an outline line is indented. Real diagrams nest a few levels;
+// indenting a very deep one all the way would make the outline far larger than the file.
+const maxOutlineIndent = 32
+
+// writeShapes writes every element but the connectors, each under the one that holds it. It writes
+// an element once whatever its id and parent say, because a file can hold cells without an id, with
+// the same id, or whose parents loop: a cell without an id holds nothing, the first cell with an id
+// holds the children, and a loop is written from its first cell. The cells in a connector are its
+// labels, and are left out.
+func writeShapes(b *strings.Builder, elements []Element) {
+	const top = -1
+	holder := map[string]int{"": top}
+	for i, e := range elements {
+		if first, used := holder[e.ID]; !used || (first != top && elements[first].Kind == KindEdge && e.Kind != KindEdge) {
+			holder[e.ID] = i
+		}
+	}
+	kids := map[int][]int{}
+	for i, e := range elements {
+		if e.Kind == KindEdge {
+			continue
+		}
+		parent, ok := holder[e.Parent]
+		if !ok {
+			parent = top
+		}
+		kids[parent] = append(kids[parent], i)
+	}
+	seen := make([]bool, len(elements))
+	var walk func(cells []int, depth int, write bool)
+	walk = func(cells []int, depth int, write bool) {
+		for _, i := range cells {
+			if seen[i] {
+				continue
+			}
+			seen[i] = true
+			if write {
+				e := elements[i]
+				fmt.Fprintf(b, "%s- [%s] %s", strings.Repeat("  ", min(depth, maxOutlineIndent)), e.ID, e.Kind)
+				if e.Label != "" {
+					fmt.Fprintf(b, " %q", e.Label)
+				}
+				b.WriteString("\n")
+			}
+			walk(kids[i], depth+1, write)
+		}
+	}
+	walk(kids[top], 1, true)
+	for i, e := range elements {
+		if e.Kind == KindEdge {
+			walk(kids[i], 1, false)
+		}
+	}
+	for i, e := range elements {
+		if e.Kind != KindEdge {
+			walk([]int{i}, 1, true)
+		}
+	}
 }
 
 func endName(id string, labels map[string]string) string {

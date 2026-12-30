@@ -105,6 +105,7 @@ type limits struct {
 	token     int64 // one XML token (a tag with its attributes, or a run of text)
 	depth     int   // nesting of XML elements
 	retained  int   // text kept in memory to look up later (a workbook's shared strings)
+	kept      int   // other things kept to look up later, of each sort: styles, lists, relationships, sheets
 	output    int   // the extracted text
 	timeLimit time.Duration
 }
@@ -117,6 +118,7 @@ var defaultLimits = limits{
 	token:     8 << 20,
 	depth:     256,
 	retained:  32 << 20,
+	kept:      1 << 16, // Excel's own cap on cell formats, the largest count a real file comes near
 	output:    2 << 20,
 	timeLimit: 20 * time.Second,
 }
@@ -210,6 +212,24 @@ func extract(ctx context.Context, kind Kind, data []byte, lim limits) (t Text, e
 		return Text{}, err
 	}
 	return Text{Text: x.out.String(), Truncated: truncated}, nil
+}
+
+// room refuses one more of something kept to look up later when n are kept already. They are
+// counted rather than measured, since a short tag in the file can stand for much more in memory.
+func (x *extraction) room(n int) error {
+	if n >= x.lim.kept {
+		return ErrTooLarge
+	}
+	return nil
+}
+
+// gather adds text to b up to what the whole output can hold; the rest could never be shown.
+func (x *extraction) gather(b *strings.Builder, text []byte) {
+	if room := x.lim.output - b.Len(); len(text) > room {
+		x.out.truncated = true
+		text = text[:max(room, 0)]
+	}
+	b.Write(text)
 }
 
 func contextError(ctx context.Context) error {

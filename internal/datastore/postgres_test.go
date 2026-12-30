@@ -308,3 +308,23 @@ func TestPostgres_AViewsCallAndModelContextBothStay(t *testing.T) {
 		require.NotEmpty(t, saved.App.ModelContext, "round %d: the call undid a model context", round)
 	}
 }
+
+// The row lock of the update is what makes the others wait, then see a sign-in that was taken.
+func TestPostgres_ConsumeMCPOAuthSession_RequestsAtTheSameTime(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	userID, _, start := addMCPOAuthConnector(t, ds)
+	start("state", time.Now().Add(time.Minute))
+	errs := make([]error, 8)
+	runTogether(len(errs), func(i int) {
+		_, _, errs[i] = ds.ConsumeMCPOAuthSession(context.Background(), userID, "state")
+	})
+	taken := 0
+	for _, err := range errs {
+		if err == nil {
+			taken++
+			continue
+		}
+		require.ErrorIs(t, err, ErrMCPOAuthSessionConsumed)
+	}
+	require.Equal(t, 1, taken)
+}

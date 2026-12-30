@@ -123,7 +123,7 @@ func apply(d plugins.Deps) {
 	sup := &gateway.Supervisor{
 		Locker: out.locker,
 		Source: botSource{ds: d.DataStore},
-		Sink:   sink{svc: events},
+		Sink:   sink{svc: events, logger: logger},
 		Dial:   out.dial,
 		Logger: logger,
 		Status: d.DataStore,
@@ -186,7 +186,10 @@ type inbound interface {
 	ChannelsSeen(ctx context.Context, ownerID, botID uuid.UUID, channels map[string]string)
 }
 
-type sink struct{ svc inbound }
+type sink struct {
+	svc    inbound
+	logger *zap.Logger
+}
 
 func (s sink) HandleInbound(ctx context.Context, bot gateway.Bot, msg discordrelay.InboundMessage) {
 	s.svc.HandleInbound(ctx, bot.ID, bot.BotUserID, msg)
@@ -202,10 +205,10 @@ func (s sink) HandleDelete(ctx context.Context, bot gateway.Bot, deleted discord
 
 // ChannelRenamed runs off the gateway's event goroutine: it writes to the database.
 func (s sink) ChannelRenamed(ctx context.Context, bot gateway.Bot, channelID, name string) {
-	go s.svc.ChannelRenamed(ctx, bot.ID, channelID, name)
+	relaykit.Go(s.logger, "a Discord channel rename", func() { s.svc.ChannelRenamed(ctx, bot.ID, channelID, name) })
 }
 
 // ChannelsSeen runs off the gateway's event goroutine too: it reads and writes the database.
 func (s sink) ChannelsSeen(ctx context.Context, bot gateway.Bot, channels map[string]string) {
-	go s.svc.ChannelsSeen(ctx, bot.OwnerID, bot.ID, channels)
+	relaykit.Go(s.logger, "Discord channel names", func() { s.svc.ChannelsSeen(ctx, bot.OwnerID, bot.ID, channels) })
 }

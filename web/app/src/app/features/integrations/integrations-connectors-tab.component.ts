@@ -515,7 +515,10 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             custom_headers: customHeadersPayload(this.formCustomHeaders()),
             ritual_ids: [...this.selectedRitualIds()],
             ...(this.autoOAuthOnUpdate(editing)
-              ? this.autoOAuthFields()
+              ? {
+                  ...this.autoOAuthFields(),
+                  ...(this.showOwnClientFields() && this.formClearOAuthClientSecret() ? { oauth_client_secret: null } : {}),
+                }
               : {
                   oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
                   oauth_token_url: this.formOAuthTokenURL().trim() || undefined,

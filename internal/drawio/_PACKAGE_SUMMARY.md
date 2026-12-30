@@ -38,6 +38,10 @@ Everything is a pure function over the file's text, with no I/O.
   Attribute values are found by scanning the start tag (`scanAttrs`), so prefixes, unknown attributes, quoting and everything untouched pass through byte for byte.
 - **Every change is checked.**
   `change` re-parses and validates the result and refuses a change that brings a problem the diagram did not already have; a diagram that already had problems can still be edited.
+- **A file can hold any cells.**
+  Ids can be missing or repeated and parents can loop, and such a diagram is still listed, checked and edited.
+  So `Outline` writes each cell once, `ancestors` and `loopingParents` stop where a chain repeats, and `Delete` never follows an empty id.
+  The work grows with the number of cells, not with how deep they nest.
 - **Labels are plain text to callers.**
   `List` strips HTML from labels; `SetLabel` and new cells store text as escaped HTML (`<br>` for line breaks) when the style has `html=1`, and as-is otherwise (line breaks as `&#10;`).
 - **New ids** are short (`n1`, `e1`, `lane1`, `note1`) and unused anywhere in the file, not just on the page.
@@ -46,6 +50,7 @@ Everything is a pure function over the file's text, with no I/O.
 
 - `drawio_test.go` — table tests over a sample file with a prefixed attribute, a single-quoted unknown attribute, an `<object>` wrapper, a second page and a layer.
   Each change is checked to alter only its own bytes; refusals (compressed, not a diagram, too deep, unknown ids, bad styles, used ids), every validation rule, layout ranks, lanes, notes and direction, cycles, and the safety net that refuses a change leaving a new problem.
+- `malformed_test.go` — cells with no id, repeated ids, looping parents and deep nesting through every operation, and a fuzz target (`FuzzDiagram`).
 
 ## Related
 

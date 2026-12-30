@@ -89,7 +89,7 @@ func (h *Handler) Set(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req models.SetUtilityModelRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -182,7 +182,7 @@ func (h *Handler) SetPersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req models.SetPersonalityBackgroundModelRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ModelID == uuid.Nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil || req.ModelID == uuid.Nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Send a model_id", err)
 		return
 	}

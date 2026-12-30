@@ -26,8 +26,6 @@ type node struct {
 	Text string
 	// SelfClosing is an empty element written "<x/>".
 	SelfClosing bool
-	// prefixes are the namespace prefixes the element declares, by namespace.
-	prefixes map[string]string
 }
 
 // parseXML reads a part into a tree of its elements, returning the root.
@@ -36,9 +34,10 @@ func parseXML(data []byte) (*node, error) {
 	if bytes.HasPrefix(data, []byte("\xEF\xBB\xBF")) {
 		base = 3
 	}
-	dec := xml.NewDecoder(bytes.NewReader(data[base:]))
+	dec := officecomments.NewDecoder(data[base:])
+	nodes := &officecomments.Nodes{}
 	var root, cur *node
-	depth := 0
+	var texts [][]byte // the text so far of each open element
 	for {
 		start := int(dec.InputOffset()) + base
 		tok, err := dec.Token()
@@ -51,18 +50,10 @@ func parseXML(data []byte) (*node, error) {
 		end := int(dec.InputOffset()) + base
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if depth++; depth > officecomments.MaxXMLDepth {
-				return nil, officecomments.ErrTooLarge
+			if err := nodes.Keep(len(t.Attr)); err != nil {
+				return nil, err
 			}
 			n := &node{Name: t.Name, Attr: t.Attr, Parent: cur, Start: start, StartTagEnd: end}
-			for _, a := range t.Attr {
-				if a.Name.Space == "xmlns" {
-					if n.prefixes == nil {
-						n.prefixes = map[string]string{}
-					}
-					n.prefixes[a.Value] = a.Name.Local
-				}
-			}
 			n.SelfClosing = bytes.HasSuffix(bytes.TrimRight(data[start:end], " \t\r\n"), []byte("/>"))
 			if cur != nil {
 				cur.Children = append(cur.Children, n)
@@ -70,11 +61,13 @@ func parseXML(data []byte) (*node, error) {
 				root = n
 			}
 			cur = n
+			texts = append(texts, nil)
 		case xml.EndElement:
-			depth--
 			if cur == nil {
 				return nil, errors.New("unbalanced xml")
 			}
+			cur.Text = string(texts[len(texts)-1])
+			texts = texts[:len(texts)-1]
 			if cur.SelfClosing {
 				cur.EndTagStart, cur.End = cur.StartTagEnd, cur.StartTagEnd
 			} else {
@@ -83,7 +76,7 @@ func parseXML(data []byte) (*node, error) {
 			cur = cur.Parent
 		case xml.CharData:
 			if cur != nil {
-				cur.Text += string(t)
+				texts[len(texts)-1] = append(texts[len(texts)-1], t...)
 			}
 		}
 	}
@@ -171,8 +164,10 @@ func (n *node) first(space, local string) *node {
 // prefix is the prefix the element has in scope for a namespace, and whether it has one.
 func (n *node) prefix(space string) (string, bool) {
 	for e := n; e != nil; e = e.Parent {
-		if p, ok := e.prefixes[space]; ok {
-			return p, true
+		for i := len(e.Attr) - 1; i >= 0; i-- {
+			if a := e.Attr[i]; a.Name.Space == "xmlns" && a.Value == space {
+				return a.Name.Local, true
+			}
 		}
 	}
 	return "", false

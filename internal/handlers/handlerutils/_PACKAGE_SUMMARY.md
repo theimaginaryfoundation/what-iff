@@ -10,6 +10,7 @@
   It also owns the upload metrics for every upload path (chat, personality, image gallery), through `telemetry.Global()`.
   `UploadFileAttachment` is the multipart wrapper over `ProcessUpload`, which holds the steps that need no HTTP: type check, buffering to a temp file (at most `MaxUploadBytes`, 30 MB; exported so callers that already hold the bytes can check up front), and image normalization; the temp file is the bytes the caller then stores.
   Image normalization (`imageutil.NormalizeForUpload`) re-encodes every accepted image (PNG, JPEG, GIF, WebP) capped at 2048px (ADR 0x047 §9): a JPEG stays JPEG (quality 90, EXIF orientation applied), anything else becomes a compact PNG (`imageutil.CompactPNG`: exact palette up to 256 colours, near-lossless otherwise).
+  An image whose pixels would take over 200 MB to decode is refused before it is decoded (`imageutil.ErrTooLarge`, a 400 that says so), and the images being processed at one time share that same amount of memory.
   So a WebP upload is stored, thumbnailed and sent to vendors as PNG, and the file is renamed to match.
   `ProcessUpload` returns an `*UploadError` (the status and message a client sees; it wraps `ErrUnsupportedFileType` or `ErrFileTooLarge` where they apply), and `RespondWithUploadError` writes one.
   `StoreAttachment` is the storage half of every upload: the record, the object under the caller's key, a thumbnail for an image, and chunking.
@@ -25,6 +26,9 @@
 - **`httpresponse.go`:** The response helpers every handler writes through — `RespondWithJSON`, `RespondWithHTML`, `RespondWithNoContent`, and `RespondWithError` (`RespondWithErrorDetails` adds the envelope's structured `details`).
   The last takes a code as its fourth argument: either a specific code from the models taxonomy, or `CodeNotSet` where none has been assigned yet, in which case the helper fills in the generic code for the status.
   A blank or whitespace-only code is treated as `CodeNotSet`.
+  A 400 whose error is a `*http.MaxBytesError` goes out as a 413, so a handler answers a failed decode one way and an oversized body still gets the right status.
+- **`json.go`:** `JSONBody` is the request body readable up to `MaxJSONBodyBytes` (8 MiB), and `DecodeJSON` decodes through it.
+  A JSON route should read its body through one of them, or through its own smaller `http.MaxBytesReader`, rather than from `r.Body` directly.
 
 - **`deadlines.go`:** More time for a request than the server's timeouts give, for handlers that move large files or wait on another service.
   `AllowSlowUpload` and `AllowSlowDownload` size the time to the route's limit or the file, at about 1 Mbps (at most an hour); `RefreshResponseWriteDeadline` gives the response a fixed time.
@@ -76,6 +80,7 @@
 - `fileattachment_failures_test.go` — the failure paths: unparseable/partial multipart, unreadable source, undecodable image, an unsaved S3 key, and what `TriggerAsyncFileChunking` does with files it will not chunk.
 - `fileattachment_metrics_test.go` — upload size/kind, the normalize stage, that each upload is counted exactly once, and provider-file cleanup for abandoned uploads.
 - `deadlines_test.go` — the time given per size, a slow upload accepted by a server with short timeouts, and "too large" said only of a file that is.
+- `json_test.go` — the JSON body limit and the 413 it is answered with.
 - `httpresponse_test.go` — that raw errors never reach the body, and that every error response carries a code (including unmapped statuses).
 
 ## Related documentation

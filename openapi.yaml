@@ -12,6 +12,10 @@ info:
     ## Rate Limiting
     API requests may be rate-limited to ensure fair usage.
 
+    ## Request size
+    Keep a JSON request body under 8 MiB; some endpoints take less (registering, signing in and
+    refreshing a token take up to 16 KiB). A body over an endpoint's limit is normally answered with 413.
+
   contact:
     name: API Support
     email: support@example.com
@@ -170,6 +174,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/login:
     post:
@@ -202,6 +212,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/refresh:
     post:
@@ -230,6 +246,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Invalid refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
           content:
             application/json:
               schema:
@@ -378,7 +400,11 @@ paths:
   /user/password:
     put:
       summary: Update user password
-      description: Updates the current user's password
+      description: |
+        Updates the current user's password and ends the account's session, so earlier refresh tokens
+        stop working. The answer carries the tokens of a new session for the client that made the
+        change, which should replace the ones it holds. Access tokens already issued stay valid until
+        they expire.
       tags: [User Management]
       requestBody:
         required: true
@@ -393,10 +419,16 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [message]
                 properties:
                   message:
                     type: string
                     example: "Password updated successfully"
+                  access_token:
+                    type: string
+                    description: Absent when a new session could not be started; sign in again
+                  refresh_token:
+                    type: string
         '400':
           description: Invalid request data
           content:
@@ -2532,7 +2564,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or is a built-in name (user, admin, super_admin) in another case
           content:
             application/json:
               schema:
@@ -2637,7 +2669,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or the change would rename a built-in role or give another role a built-in name
           content:
             application/json:
               schema:
@@ -2680,6 +2712,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Built-in roles (user, admin, super_admin) cannot be deleted
           content:
             application/json:
               schema:
@@ -7437,6 +7475,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The import file is over 32 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: Internal server error
           content:
@@ -10938,10 +10982,12 @@ paths:
     get:
       summary: OAuth callback for connector authentication
       description: >-
-        Handles the OAuth callback and redirects the browser back to the integrations view with status query
-        params. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On
-        success the connector's tools are listed, so its tool count and status are current.
+        Public. Where the provider sends the browser back to. It connects nothing: it redirects to the web app's
+        /connector-sign-in page with the parameters in the fragment (base64url of a MCPServerSignInAnswer), and
+        that page finishes the sign-in with POST /mcp-servers/oauth/finish. A state that is unknown, used or
+        expired redirects to the integrations view with an error in its query parameters.
       tags: [MCP Integrations]
+      security: []
       parameters:
         - name: state
           in: query
@@ -10966,7 +11012,55 @@ paths:
             type: string
       responses:
         '302':
-          description: Redirect to integrations page with oauth_status query parameter.
+          description: Redirect to the web app's sign-in page, or to the integrations page with an oauth_status=error query parameter.
+
+  /mcp-servers/oauth/finish:
+    post:
+      summary: Finish connector OAuth authentication
+      description: >-
+        Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the
+        account that started the sign-in can finish it, once and within ten minutes. A connector set up
+        automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools
+        are listed, so its tool count and status are current. The sign-in is finished even if the caller's
+        connection drops; asking again with the same answer then tells how it went.
+      tags: [MCP Integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MCPServerSignInAnswer'
+      responses:
+        '200':
+          description: The answer was taken; `success` says whether the connector is signed in now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinishMCPServerOAuthResponse'
+        '400':
+          description: Invalid body, or a sign-in that is unknown, expired, or was used without success.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Another account started this sign-in. Nothing was connected, and that account can still finish it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: An earlier request is still finishing this sign-in. Ask again in a few seconds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /mcp-servers/{id}:
     get:
@@ -11062,6 +11156,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: The connector's address was changed at the same time; nothing was saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       summary: Partially update MCP server configuration
       description: |
@@ -11107,6 +11207,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: MCP server not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The connector's address was changed at the same time; nothing was saved
           content:
             application/json:
               schema:
@@ -15050,6 +15156,11 @@ components:
         - empty string: no change
         - non-empty string: update token
         - null: clear stored token
+
+        Saved secrets stay with their address. An update that changes `server_url` to another address (scheme,
+        host, port or path) is refused with 400 unless it sends `authentication` and every custom header's value
+        again, or clears them; one that changes `oauth_token_url` needs `oauth_client_secret` the same way.
+
         ritual_ids: omitted means do not change ritual links; present (including []) replaces the full set.
       properties:
         name:
@@ -15118,7 +15229,7 @@ components:
             Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent
             without a value keeps the value saved under that name, so a client can resend the list without knowing
             any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps
-            what is saved.
+            what is saved. When server_url changes to another address, saved values are not kept.
         default_enabled:
           type: boolean
         agent_can_enable:
@@ -15158,7 +15269,8 @@ components:
           nullable: true
           description: |
             Optional authentication override for connection testing.
-            - omitted: for edits, fallback to stored token when connector_id is provided
+            - omitted: the stored token of connector_id's connector, only when server_url is that connector's
+              server; for another server the test is not run and `message` asks for the token
             - null: explicitly test without authentication
             - string: use provided value
         connector_id:
@@ -15256,6 +15368,37 @@ components:
         - client_id_metadata_document_supported
         - iss_parameter_supported
         - registration
+
+    MCPServerSignInAnswer:
+      type: object
+      description: The query parameters of the provider's redirect to the callback.
+      properties:
+        state:
+          type: string
+        code:
+          type: string
+        iss:
+          type: string
+          description: The authorization response's issuer (RFC 9207), when the provider sends one.
+        error:
+          type: string
+        error_description:
+          type: string
+      required: [state]
+
+    FinishMCPServerOAuthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+          description: What happened, for the person.
+        redirect_url:
+          type: string
+          format: uri
+          description: Where the sign-in was started (redirect_after), with the result in oauth_* query parameters.
+      required: [success, message, redirect_url]
 
     MCPServerOAuthConfigResponse:
       type: object
@@ -18607,10 +18750,12 @@ components:
           type: array
           items:
             type: string
+          description: Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         answer_agents:
           type: boolean
           default: false
@@ -18645,10 +18790,12 @@ components:
           type: array
           items:
             type: string
+          description: Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         channel_name:
           type: string
         guild_name:
@@ -19290,10 +19437,12 @@ components:
           type: array
           items:
             type: string
+          description: Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         answer_agents:
           type: boolean
           default: false
@@ -19317,10 +19466,12 @@ components:
           type: array
           items:
             type: string
+          description: Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         channel_name:
           type: string
         answer_agents:

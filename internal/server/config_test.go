@@ -38,6 +38,25 @@ func TestNewConfig_SignupPolicy(t *testing.T) {
 	})
 }
 
+func TestNewConfig_ProviderConnectionsPublicOnly(t *testing.T) {
+	for value, want := range map[string]bool{
+		"": false, "false": false, "FALSE": false, "0": false, "off": false, "no": false,
+		"true": true, " TRUE ": true, "True": true, "1": true, "on": true, "yes": true,
+	} {
+		t.Setenv("PROVIDER_CONNECTIONS_PUBLIC_ONLY", value)
+		c := NewConfig()
+		if c.ProviderConnectionsPublicOnlyErr != nil || c.ProviderConnectionsPublicOnly != want {
+			t.Errorf("%q = %v, err %v; want %v", value, c.ProviderConnectionsPublicOnly, c.ProviderConnectionsPublicOnlyErr, want)
+		}
+	}
+	for _, value := range []string{"ture", "enabled", "2"} {
+		t.Setenv("PROVIDER_CONNECTIONS_PUBLIC_ONLY", value)
+		if NewConfig().ProviderConnectionsPublicOnlyErr == nil {
+			t.Errorf("%q must be an error, so the server refuses to start", value)
+		}
+	}
+}
+
 func TestNewConfig_Environment(t *testing.T) {
 	t.Run("uses ENV when set", func(t *testing.T) {
 		t.Setenv("ENV", "Prod")

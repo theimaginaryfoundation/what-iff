@@ -3,12 +3,15 @@ package datastore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/agentjob"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	entrole "github.com/theimaginaryfoundation/what-iff/ent/role"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/ent/userpreference"
@@ -125,7 +128,7 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 	}()
 
 	// Check if username already exists
-	exists, err := tx.User.Query().Where(user.Username(userReq.Username)).Exist(ctx)
+	exists, err := tx.User.Query().Where(signsInAs(userReq.Username)).Exist(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("user.username_check_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -142,7 +145,7 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 	}
 
 	// Check if email already exists
-	exists, err = tx.User.Query().Where(user.Email(userReq.Email)).Exist(ctx)
+	exists, err = tx.User.Query().Where(signsInAs(userReq.Email)).Exist(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("user.email_check_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -274,8 +277,11 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 		Save(ctx)
 
 	if err != nil {
-		d.logger.Warn(i18n.T("user.last_login_update_failed"), zap.Error(err))
-		// Continue even if this fails as the user was created successfully
+		d.logger.Error(i18n.T("user.last_login_update_failed"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, nil, err
 	}
 
 	// Commit transaction
@@ -301,57 +307,91 @@ func getDefaultModelName() string {
 	return models.DefaultModelName
 }
 
-// GetUserByCredentials gets a user by username/email and password
-func (d *Datastore) GetUserByCredentials(ctx context.Context, credentials models.UserLoginRequest) (*models.UserResponse, *models.TokenPair, error) {
-	// Try to find by username or email
-	u, err := d.dbClient.User.Query().
-		Where(
-			user.Or(
-				user.UsernameEqualFold(credentials.Username),
-				user.EmailContainsFold(credentials.Username),
-			),
-		).
+// signsInAs matches the accounts that name signs in to: those with that username or that email,
+// ignoring case. A new username or email must match no other account, in either field.
+func signsInAs(name string) predicate.User {
+	return user.Or(user.UsernameEqualFold(name), user.EmailEqualFold(name))
+}
+
+// userByPassword returns the account that identifier (a username or an email, ignoring case) and
+// password belong to, or ErrInvalidCredentials.
+//
+// signsInAs keeps new accounts apart, but the database does not: accounts from before that check, or
+// two registrations at the same moment, may still share a name. The password decides between them, so
+// no account's name can keep another from signing in. Exact spellings are tried first, for accounts
+// that share a password.
+func (d *Datastore) userByPassword(ctx context.Context, identifier, password string) (*ent.User, error) {
+	email := strings.TrimSpace(identifier)
+	matches, err := d.dbClient.User.Query().
+		Where(user.Or(user.UsernameEqualFold(identifier), user.EmailEqualFold(email))).
+		Order(ent.Asc(user.FieldCreatedAt)).
 		WithPreferences().
 		WithRoles().
-		Only(ctx)
-
-	if ent.IsNotFound(err) {
-		return nil, nil, ErrInvalidCredentials
-	}
-
+		All(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "user"), zap.Error(err))
+		return nil, err
+	}
+
+	exact := func(u *ent.User) bool { return u.Username == identifier || u.Email == email }
+	sort.SliceStable(matches, func(i, j int) bool { return exact(matches[i]) && !exact(matches[j]) })
+	checked := false
+	for _, u := range matches {
+		if u.PasswordHash == auth.ExternalAuthPasswordPlaceholder {
+			continue
+		}
+		checked = true
+		if auth.CheckPassword(password, u.PasswordHash) {
+			return u, nil
+		}
+	}
+	if !checked {
+		auth.SpendPasswordCheck(password)
+	}
+	return nil, ErrInvalidCredentials
+}
+
+// GetUserByCredentials gets a user by username/email and password
+func (d *Datastore) GetUserByCredentials(ctx context.Context, credentials models.UserLoginRequest) (*models.UserResponse, *models.TokenPair, error) {
+	u, err := d.userByPassword(ctx, credentials.Username, credentials.Password)
+	if err != nil {
 		return nil, nil, err
 	}
 
-	// Check password
-	if !auth.CheckPassword(credentials.Password, u.PasswordHash) {
-		return nil, nil, ErrInvalidCredentials
+	now := time.Now()
+	tokens, err := d.newSession(ctx, u, func(update *ent.UserUpdate) { update.SetLastLogin(now).SetUpdatedAt(now) })
+	if err != nil {
+		return nil, nil, err
 	}
+	return toUserModel(u), tokens, nil
+}
 
-	// Generate tokens
-	tokenPair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
+// newSession issues a token pair for u and stores its refresh token id, which replaces the
+// account's earlier one. touch sets what else the update records.
+//
+// The pair is returned only when it was stored, and it is stored only while u still has the
+// password it was read with, so a request that overlaps a password change cannot start a session
+// the change should have ended. still is what else has to hold for the account by then.
+func (d *Datastore) newSession(ctx context.Context, u *ent.User, touch func(*ent.UserUpdate), still ...predicate.User) (*models.TokenPair, error) {
+	pair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
 	if err != nil {
 		d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
-		return nil, nil, err
+		return nil, err
 	}
-
-	// Update last login time and refresh token ID
-	_, err = d.dbClient.User.UpdateOneID(u.ID).
-		SetLastLogin(time.Now()).
-		SetRefreshTokenID(refreshTokenID).
-		SetUpdatedAt(time.Now()).
-		Save(ctx)
-
+	update := d.dbClient.User.Update().
+		Where(user.ID(u.ID), user.PasswordHash(u.PasswordHash)).
+		Where(still...).
+		SetRefreshTokenID(refreshTokenID)
+	touch(update)
+	stored, err := update.Save(ctx)
 	if err != nil {
-		d.logger.Warn(i18n.T("user.last_login_update_failed"), zap.Error(err))
-		// Continue even if this fails
+		d.logger.Error(i18n.T("user.refresh_token_update_failed"), zap.Error(err))
+		return nil, err
 	}
-
-	return toUserModel(u), &models.TokenPair{
-		AccessToken:  tokenPair.AccessToken,
-		RefreshToken: tokenPair.RefreshToken,
-	}, nil
+	if stored == 0 {
+		return nil, ErrInvalidCredentials
+	}
+	return &models.TokenPair{AccessToken: pair.AccessToken, RefreshToken: pair.RefreshToken}, nil
 }
 
 // GetUserByID gets a user by ID
@@ -525,10 +565,22 @@ func (d *Datastore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, pro
 
 	// Add fields to update if they're provided
 	if profile.Email != "" {
+		// An address that stays as it is is not checked: settings send it with every save, and an older
+		// account may have it in another case.
+		unchanged, err := d.dbClient.User.Query().Where(user.ID(userID), user.Email(profile.Email)).Exist(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T("user.email_check_failed"), zap.Error(err))
+			return nil, err
+		}
+		if unchanged {
+			profile.Email = ""
+		}
+	}
+	if profile.Email != "" {
 		// Check if email already exists for another user
 		exists, err := d.dbClient.User.Query().
 			Where(
-				user.Email(profile.Email),
+				signsInAs(profile.Email),
 				user.IDNEQ(userID),
 			).
 			Exist(ctx)
@@ -587,7 +639,10 @@ func (d *Datastore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, pro
 	return toUserModel(u), nil
 }
 
-// UpdateUserPassword updates a user's password
+// UpdateUserPassword updates a user's password and ends the account's session: the stored refresh
+// token id is cleared in the same update, so no earlier refresh token works afterwards. Access
+// tokens already issued stay valid until they expire (auth.AccessTokenExpiration). The caller
+// starts a new session for whoever changed the password (StartUserSession).
 func (d *Datastore) UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error {
 	// Get user from database
 	u, err := d.dbClient.User.Get(ctx, userID)
@@ -619,6 +674,7 @@ func (d *Datastore) UpdateUserPassword(ctx context.Context, userID uuid.UUID, pa
 	// Update the password
 	_, err = d.dbClient.User.UpdateOne(u).
 		SetPasswordHash(passwordHash).
+		ClearRefreshTokenID().
 		SetUpdatedAt(time.Now()).
 		Save(ctx)
 
@@ -628,6 +684,19 @@ func (d *Datastore) UpdateUserPassword(ctx context.Context, userID uuid.UUID, pa
 	}
 
 	return nil
+}
+
+// StartUserSession issues a token pair for a user the caller has already authenticated.
+func (d *Datastore) StartUserSession(ctx context.Context, userID uuid.UUID) (*models.TokenPair, error) {
+	u, err := d.dbClient.User.Get(ctx, userID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrUserNotFound
+		}
+		d.logger.Error(i18n.T("user.get_failed"), zap.Error(err))
+		return nil, err
+	}
+	return d.newSession(ctx, u, func(*ent.UserUpdate) {})
 }
 
 // DeleteUser deletes a user by ID
@@ -661,13 +730,15 @@ func (d *Datastore) CheckUserPassword(ctx context.Context, userID uuid.UUID, pas
 	return auth.CheckPassword(password, u.PasswordHash), nil
 }
 
-// RefreshUserToken trades a refresh token for a new pair. A token that is malformed, expired or
-// already used returns ErrInvalidCredentials; a client signs out on that and on nothing else.
+// RefreshUserToken trades a refresh token for a new pair. A token that cannot be used (malformed,
+// expired, already used, replaced by a later sign-in, or for an account an identity provider
+// manages) is ErrInvalidCredentials; its account being gone is ErrUserNotFound. A client signs out
+// on those two and on nothing else.
 func (d *Datastore) RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error) {
 	// Validate refresh token
 	claims, err := auth.ValidateRefreshToken(refreshToken)
 	if err != nil {
-		return nil, ErrInvalidCredentials
+		return nil, fmt.Errorf("%w: %w", ErrInvalidCredentials, err)
 	}
 
 	// Get user and verify refresh token ID
@@ -684,29 +755,14 @@ func (d *Datastore) RefreshUserToken(ctx context.Context, refreshToken string) (
 	if u.RefreshTokenID == "" || u.RefreshTokenID != claims.TokenID {
 		return nil, ErrInvalidCredentials
 	}
-
-	// Generate new token pair
-	tokenPair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
-	if err != nil {
-		d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
-		return nil, err
+	// These tokens belong to local sign-in. An account that has since moved to an identity provider
+	// signs in there, so a session from before the move ends here.
+	if u.PasswordHash == auth.ExternalAuthPasswordPlaceholder {
+		return nil, ErrInvalidCredentials
 	}
 
-	// Update refresh token ID
-	_, err = d.dbClient.User.UpdateOneID(u.ID).
-		SetRefreshTokenID(refreshTokenID).
-		SetLastSeen(time.Now()).
-		Save(ctx)
-
-	if err != nil {
-		d.logger.Warn(i18n.T("user.refresh_token_update_failed"), zap.Error(err))
-		// Continue even if this fails
-	}
-
-	return &models.TokenPair{
-		AccessToken:  tokenPair.AccessToken,
-		RefreshToken: tokenPair.RefreshToken,
-	}, nil
+	// A refresh token works once: of two requests that send the same one, the second finds it replaced.
+	return d.newSession(ctx, u, func(update *ent.UserUpdate) { update.SetLastSeen(time.Now()) }, user.RefreshTokenID(claims.TokenID))
 }
 
 // getOrCreateExternalUser, when non-nil, provisions or links a user from an

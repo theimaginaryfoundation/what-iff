@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
 
 // DefaultWorkerIdle is how long a thread's worker waits for more work before it exits.
@@ -76,6 +77,8 @@ type TurnQueue[W any] struct {
 	Left func(W)
 	// Clock is the time source (RealClock when nil).
 	Clock Clock
+	// Logger records a batch whose Run panicked; the thread goes on with the next one.
+	Logger *zap.Logger
 
 	mu      sync.Mutex
 	threads map[uuid.UUID]*threadTurns[W]
@@ -284,6 +287,16 @@ func (q *TurnQueue[W]) next(t *threadTurns[W]) ([]W, time.Duration) {
 	return b.items, 0
 }
 
+func (q *TurnQueue[W]) run(ctx context.Context, t *threadTurns[W], batch []W) {
+	defer func() {
+		q.mu.Lock()
+		t.running = false
+		q.mu.Unlock()
+	}()
+	defer Recover(q.Logger, "a relay turn")
+	q.Run(ctx, batch)
+}
+
 func (q *TurnQueue[W]) work(ctx context.Context, chatID uuid.UUID, t *threadTurns[W]) {
 	idleFor := q.Idle
 	if idleFor <= 0 {
@@ -292,10 +305,7 @@ func (q *TurnQueue[W]) work(ctx context.Context, chatID uuid.UUID, t *threadTurn
 	for {
 		batch, wait := q.next(t)
 		if batch != nil {
-			q.Run(ctx, batch)
-			q.mu.Lock()
-			t.running = false
-			q.mu.Unlock()
+			q.run(ctx, t, batch)
 			continue
 		}
 		idling := wait == 0

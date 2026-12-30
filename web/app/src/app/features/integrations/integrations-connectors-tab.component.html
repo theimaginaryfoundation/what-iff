@@ -256,7 +256,8 @@
           </div>
           @if (editingServer()) {
             <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
-              Leave empty for no token change. Use the trash icon to explicitly unset the saved token.
+              Leave empty for no token change. Use the trash icon to explicitly unset the saved token. If you change the connector URL,
+              enter the token again: a saved token is only sent to the address it was saved for.
             </p>
           }
           @if (formClearAuthentication()) {
@@ -692,7 +693,9 @@
           @if (customHeadersError()) {
             <p class="mb-2 text-[11px] text-red-600 dark:text-red-400">{{ customHeadersError() }}</p>
           } @else if (hasSavedCustomHeader()) {
-            <p class="mb-2 text-[11px] text-gray-500 dark:text-gray-400">Leave a saved value empty to keep it.</p>
+            <p class="mb-2 text-[11px] text-gray-500 dark:text-gray-400">
+              Leave a saved value empty to keep it. If you change the connector URL, enter the values again.
+            </p>
           }
           @if (formCustomHeaders().length < maxCustomHeaders) {
             <ui-button variant="ghost" size="xs" (activate)="addCustomHeader()">+ Add header</ui-button>

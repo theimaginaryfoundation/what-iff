@@ -37,8 +37,8 @@ func TestImportMemoriesRejectsOversizedMultipartAtHTTPBody(t *testing.T) {
 
 	handler.ImportMemories(rec, req)
 
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Contains(t, rec.Body.String(), "Invalid multipart form")
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	require.Contains(t, rec.Body.String(), "too large")
 }
 
 func requestWithUser(t *testing.T, body any, contentType string) *http.Request {

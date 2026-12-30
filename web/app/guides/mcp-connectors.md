@@ -66,6 +66,7 @@ A couple of things worth knowing:
 
 - <a id="custom-headers"></a>**A service that wants its key somewhere else,** such as an `X-API-Key` header, needs a custom header. Open **Advanced**, select **+ Add header** under **Custom headers**, and enter the header's name and value. You can add up to 10. Values are encrypted and never shown again. A few headers WhatIff sets itself, including `Authorization`, can't be added here.
 - When you edit a connector later, the token field starts out empty so your saved token stays private. Leave it empty to keep the token you have, type a new one to replace it, or select the trash icon to remove it when you save.
+- **Moving a connector to a new URL?** Enter its token again, and any custom header values. WhatIff only sends a saved token to the address you saved it for, so it asks rather than passing your old key to a new server.
 
 ## <a id="oauth"></a>2b. Sign In with OAuth
 
@@ -126,6 +127,8 @@ Here's where each value comes from:
 2. Find it in your connector list and select **Authenticate**. WhatIff takes you to the service's sign-in page.
 3. Sign in and approve access. You'll land back on **Tools** with a confirmation message if authentication succeeds. WhatIff automatically lists the connector's available tools; the status and tool count update when that check finishes.
 
+**Who can finish a sign-in?** Only the WhatIff account that started it. After you approve, the service sends you back to WhatIff, which checks that you're signed in with that same account before it connects anything. If you're asked to sign in to WhatIff at that point (it can happen when you started from the mobile app and approved in your phone's browser), use the account you started from, within ten minutes. If WhatIff says the sign-in isn't confirmed yet, for example because your connection dropped, select **Try again**. Never approve access from a sign-in link somebody else sent you.
+
 From here, WhatIff keeps you signed in by renewing access quietly in the background, as long as the service supports it (it needs to issue a refresh token). If renewal ever stops working, the connector's button changes to **Reauthenticate**; select it to sign in again, and you're back in business.
 
 Want to cut WhatIff off from a service? Delete the connector, and revoke its access in the service's own settings as well. There isn't a separate Disconnect button yet.
@@ -137,7 +140,7 @@ For a token connector, select **Test** before or after saving. WhatIff reaches o
 - **Connection successful. Tools discovered: 12.** You're all set, and that's how many tools the server offers.
 - **Connection failed.** followed by the reason. The table below covers the usual suspects.
 
-Because Test uses whatever's in the form, it's a handy way to try a URL or token before you commit to it. When you're editing a saved connector, an empty token field tests with the saved token. A successful test of the saved settings also resets the connector's status to **active**. A test of changes you haven't saved yet leaves the status alone.
+Because Test uses whatever's in the form, it's a handy way to try a URL or token before you commit to it. When you're editing a saved connector, an empty token field tests with the saved token, as long as the URL is the saved one. A successful test of the saved settings also resets the connector's status to **active**. A test of changes you haven't saved yet leaves the status alone.
 
 For OAuth connectors, first save and select **Authenticate**. WhatIff automatically lists the available tools after sign-in. Once authenticated, you can also edit the saved connector and select **Test** to check it again. If you haven't signed in yet, the button reads **Authenticate to test**. A saved OAuth token can only be tested against the saved server address; save URL changes and authenticate as needed before testing.
 

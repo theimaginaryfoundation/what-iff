@@ -18,6 +18,9 @@ import re
 import sys
 import urllib.request
 
+# The account the workflow token posts as.
+COMMENT_AUTHOR = "github-actions[bot]"
+
 SECTION_RE = re.compile(
     r"<!-- e2e-status:([\w-]+):(\d+) -->\n(.*?)\n<!-- /e2e-status:\1 -->",
     re.DOTALL,
@@ -44,6 +47,12 @@ def api(method, path, data=None):
         sys.exit(1)
 
 
+def is_own_comment(comment, marker):
+    """Whether this action posted the comment: the marker alone is text anyone can write."""
+    author = (comment.get("user") or {}).get("login")
+    return author == COMMENT_AUTHOR and comment["body"].startswith(marker)
+
+
 def main():
     repo = os.environ["REPO"]
     pr = os.environ["PR"]
@@ -60,7 +69,7 @@ def main():
     comments = api("GET", f"/repos/{repo}/issues/{pr}/comments?per_page=100")
     existing = None
     for c in comments:
-        if c["body"].startswith(top_marker):
+        if is_own_comment(c, top_marker):
             existing = c
 
     sections = {}

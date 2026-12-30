@@ -61,6 +61,10 @@ var (
 	ErrFileTooLarge        = fmt.Errorf("file too large (max %dMB)", maxUploadMb)
 )
 
+// ImageTooLargeMessage is what a client sees when an image takes more memory than the server decodes
+// one in (imageutil.ErrTooLarge). A progressive JPEG takes five times what a standard one does.
+const ImageTooLargeMessage = "The image is too large to process: make it smaller, or save it as a standard (not progressive) JPEG, and try again"
+
 // UploadError is why an upload was rejected, in the terms the HTTP layer reports it: the status
 // and the message a client sees. Err is the underlying cause, for logs and errors.Is.
 type UploadError struct {
@@ -211,7 +215,11 @@ func ProcessUpload(ctx context.Context, userID uuid.UUID, src io.Reader, fileNam
 		if err != nil {
 			_ = os.Remove(normalizedTempFilePath)
 			_ = os.Remove(tempFilePath)
-			return models.FileAttachment{}, "", uploadErr(http.StatusBadRequest, "Invalid image", err)
+			message := "Invalid image"
+			if errors.Is(err, imageutil.ErrTooLarge) {
+				message = ImageTooLargeMessage
+			}
+			return models.FileAttachment{}, "", uploadErr(http.StatusBadRequest, message, err)
 		}
 		if err := os.Rename(normalizedTempFilePath, tempFilePath); err != nil {
 			_ = os.Remove(normalizedTempFilePath)

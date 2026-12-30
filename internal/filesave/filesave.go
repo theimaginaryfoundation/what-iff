@@ -140,7 +140,7 @@ func (s *Service) Replace(ctx context.Context, userID uuid.UUID, req Request) (*
 	var thumb []byte
 	if isImage {
 		if thumb, err = imageutil.GenerateThumbnail(req.Content, imageutil.DefaultThumbnailMaxPx); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidImage, err)
+			return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
 		}
 	}
 

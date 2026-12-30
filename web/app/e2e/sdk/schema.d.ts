@@ -261,6 +261,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The request body is over 16 KiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -322,6 +331,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The request body is over 16 KiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -376,6 +394,15 @@ export interface paths {
                 };
                 /** @description Invalid refresh token */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request body is over 16 KiB */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -645,7 +672,10 @@ export interface paths {
         get?: never;
         /**
          * Update user password
-         * @description Updates the current user's password
+         * @description Updates the current user's password and ends the account's session, so earlier refresh tokens
+         *     stop working. The answer carries the tokens of a new session for the client that made the
+         *     change, which should replace the ones it holds. Access tokens already issued stay valid until
+         *     they expire.
          */
         put: {
             parameters: {
@@ -668,7 +698,10 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @example Password updated successfully */
-                            message?: string;
+                            message: string;
+                            /** @description Absent when a new session could not be started; sign in again */
+                            access_token?: string;
+                            refresh_token?: string;
                         };
                     };
                 };
@@ -4427,7 +4460,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or is a built-in name (user, admin, super_admin) in another case */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4581,7 +4614,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or the change would rename a built-in role or give another role a built-in name */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4646,6 +4679,15 @@ export interface paths {
                 };
                 /** @description Role not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Built-in roles (user, admin, super_admin) cannot be deleted */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11730,6 +11772,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The import file is over 32 MiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Internal server error */
                 500: {
                     headers: {
@@ -16377,7 +16428,7 @@ export interface paths {
         };
         /**
          * OAuth callback for connector authentication
-         * @description Handles the OAuth callback and redirects the browser back to the integrations view with status query params. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current.
+         * @description Public. Where the provider sends the browser back to. It connects nothing: it redirects to the web app's /connector-sign-in page with the parameters in the fragment (base64url of a MCPServerSignInAnswer), and that page finishes the sign-in with POST /mcp-servers/oauth/finish. A state that is unknown, used or expired redirects to the integrations view with an error in its query parameters.
          */
         get: {
             parameters: {
@@ -16395,7 +16446,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Redirect to integrations page with oauth_status query parameter. */
+                /** @description Redirect to the web app's sign-in page, or to the integrations page with an oauth_status=error query parameter. */
                 302: {
                     headers: {
                         [name: string]: unknown;
@@ -16406,6 +16457,85 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/oauth/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish connector OAuth authentication
+         * @description Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the account that started the sign-in can finish it, once and within ten minutes. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current. The sign-in is finished even if the caller's connection drops; asking again with the same answer then tells how it went.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MCPServerSignInAnswer"];
+                };
+            };
+            responses: {
+                /** @description The answer was taken; `success` says whether the connector is signed in now. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FinishMCPServerOAuthResponse"];
+                    };
+                };
+                /** @description Invalid body, or a sign-in that is unknown, expired, or was used without success. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Another account started this sign-in. Nothing was connected, and that account can still finish it. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An earlier request is still finishing this sign-in. Ask again in a few seconds. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -16546,6 +16676,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -16668,6 +16807,15 @@ export interface paths {
                 };
                 /** @description MCP server not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -20631,6 +20779,11 @@ export interface components {
          *     - empty string: no change
          *     - non-empty string: update token
          *     - null: clear stored token
+         *
+         *     Saved secrets stay with their address. An update that changes `server_url` to another address (scheme,
+         *     host, port or path) is refused with 400 unless it sends `authentication` and every custom header's value
+         *     again, or clears them; one that changes `oauth_token_url` needs `oauth_client_secret` the same way.
+         *
          *     ritual_ids: omitted means do not change ritual links; present (including []) replaces the full set.
          */
         UpdateMCPServerRequest: {
@@ -20664,7 +20817,7 @@ export interface components {
             unattended_writes?: "allow" | "non_destructive" | "read_only";
             /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Omitting it keeps what is saved. */
             views_disabled?: boolean;
-            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. */
+            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. When server_url changes to another address, saved values are not kept. */
             custom_headers?: components["schemas"]["MCPCustomHeaderInput"][] | null;
             default_enabled?: boolean;
             /**
@@ -20687,7 +20840,8 @@ export interface components {
             auth_mode?: "header" | "oauth";
             /**
              * @description Optional authentication override for connection testing.
-             *     - omitted: for edits, fallback to stored token when connector_id is provided
+             *     - omitted: the stored token of connector_id's connector, only when server_url is that connector's
+             *       server; for another server the test is not run and `message` asks for the token
              *     - null: explicitly test without authentication
              *     - string: use provided value
              */
@@ -20740,6 +20894,25 @@ export interface components {
              * @enum {string}
              */
             registration: "manual" | "metadata_document" | "dynamic";
+        };
+        /** @description The query parameters of the provider's redirect to the callback. */
+        MCPServerSignInAnswer: {
+            state: string;
+            code?: string;
+            /** @description The authorization response's issuer (RFC 9207), when the provider sends one. */
+            iss?: string;
+            error?: string;
+            error_description?: string;
+        };
+        FinishMCPServerOAuthResponse: {
+            success: boolean;
+            /** @description What happened, for the person. */
+            message: string;
+            /**
+             * Format: uri
+             * @description Where the sign-in was started (redirect_after), with the result in oauth_* query parameters.
+             */
+            redirect_url: string;
         };
         MCPServerOAuthConfigResponse: {
             /**
@@ -22713,7 +22886,9 @@ export interface components {
             chat_id?: string;
             /** @default true */
             inbound_enabled: boolean;
+            /** @description Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
@@ -22732,7 +22907,9 @@ export interface components {
             /** Format: uuid */
             chat_id?: string;
             inbound_enabled?: boolean;
+            /** @description Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             channel_name?: string;
             guild_name?: string;
@@ -23087,7 +23264,9 @@ export interface components {
             chat_id?: string;
             /** @default true */
             inbound_enabled: boolean;
+            /** @description Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
@@ -23100,7 +23279,9 @@ export interface components {
             /** Format: uuid */
             chat_id?: string;
             inbound_enabled?: boolean;
+            /** @description Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             channel_name?: string;
             answer_agents?: boolean;
