@@ -2,9 +2,10 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
+import { environment } from '../../../environments/environment';
 import { AuthImagePipe } from './auth-image.pipe';
 
-const URL_PATH = 'https://api.example.test/images/cover';
+const URL_PATH = `${environment.apiUrl}/image-gallery/i1`;
 
 describe('AuthImagePipe', () => {
   let http: HttpTestingController;
@@ -32,6 +33,18 @@ describe('AuthImagePipe', () => {
   const show = () => pipe.transform(URL_PATH).subscribe(value => shown.push(value));
   const answer = () => http.expectOne(URL_PATH).flush(new Blob(['x']));
   const fail = (status: number) => http.expectOne(URL_PATH).flush(new Blob([]), { status, statusText: 'failed' });
+
+  it('finds a picture of the API from its path alone', () => {
+    pipe.transform('/api/image-gallery/i1').subscribe(value => shown.push(value));
+    answer();
+    expect(shown).toEqual(['blob:cover']);
+  });
+
+  it.each(['https://images.example.com/a.png', '//images.example.com/a.png'])('does not fetch from another site: %s', url => {
+    pipe.transform(url).subscribe(value => shown.push(value));
+    http.expectNone(() => true);
+    expect(shown).toEqual([null]);
+  });
 
   it('fetches a URL once and frees its blob with the view', () => {
     show();
