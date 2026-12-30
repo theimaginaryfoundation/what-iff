@@ -18,11 +18,22 @@ func TestResolveTurnSettings_Precedence(t *testing.T) {
 	job := TurnSettingLevel{AgentLoop: loopPtr(AgentLoopAdvanced)}
 
 	got := ResolveTurnSettings(TurnSettingLevels{Job: job, Mode: mode, Thread: thread})
-	assert.Equal(t, ReasoningEffortHigh, got.ReasoningEffort, "mode overrides thread")
-	assert.Equal(t, SettingSourceMode, got.ReasoningEffortSource)
+	assert.Equal(t, ReasoningEffortLow, got.ReasoningEffort, "the thread's own value overrides the mode (what-iff#764)")
+	assert.Equal(t, SettingSourceThread, got.ReasoningEffortSource)
 	assert.Equal(t, AgentLoopAdvanced, got.AgentLoop, "job overrides everything")
 	assert.Equal(t, SettingSourceJob, got.AgentLoopSource)
 	assert.True(t, got.Advanced())
+
+	// A thread that sets nothing of its own takes the mode's value.
+	got = ResolveTurnSettings(TurnSettingLevels{Mode: mode, Thread: TurnSettingLevel{AgentLoop: loopPtr(AgentLoopStandard)}})
+	assert.Equal(t, ReasoningEffortHigh, got.ReasoningEffort, "the mode applies where the thread sets nothing")
+	assert.Equal(t, SettingSourceMode, got.ReasoningEffortSource)
+	assert.Equal(t, AgentLoopStandard, got.AgentLoop)
+	assert.Equal(t, SettingSourceThread, got.AgentLoopSource)
+
+	// A thread set to Standard runs Standard in an Advanced mode.
+	got = ResolveTurnSettings(TurnSettingLevels{Mode: TurnSettingLevel{AgentLoop: loopPtr(AgentLoopAdvanced)}, Thread: TurnSettingLevel{AgentLoop: loopPtr(AgentLoopStandard)}})
+	assert.False(t, got.Advanced(), "the person's Standard beats the mode's Advanced")
 
 	got = ResolveTurnSettings(TurnSettingLevels{Thread: thread})
 	assert.Equal(t, ReasoningEffortLow, got.ReasoningEffort)

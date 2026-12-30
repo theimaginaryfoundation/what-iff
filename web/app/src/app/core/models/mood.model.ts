@@ -14,11 +14,11 @@ export interface Mood {
   personality_ids?: string[];
   thumbnail_data?: string; // base64-encoded JPEG (~128×128 for newly saved moods)
   /**
-   * Reasoning effort for turns while this mode is active; overrides the thread's (ADR 0x026), except
-   * in a sandboxed thread. Null when not set.
+   * Reasoning effort for turns while this mode is active, in a thread that sets none of its own
+   * (ADR 0x026, what-iff#764); never in a sandboxed thread. Null when not set.
    */
   reasoning_effort?: ReasoningEffort | null;
-  /** Agent loop for turns while this mode is active; overrides the thread's. Null when not set. */
+  /** Agent loop for turns while this mode is active, in a thread that sets none of its own. Null when not set. */
   agent_loop?: AgentLoop | null;
   created_at: string;
   updated_at: string;
