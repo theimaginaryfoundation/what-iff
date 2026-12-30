@@ -57,6 +57,8 @@ A write that links a row to an id from a request checks first that the id is the
       A row with no owner (the schema requires one, so the owner edge was not loaded) is counted in `Failed` and never run as an account.
       Rows that fail to embed are logged by ID and passed over, so they cannot stall the rows behind them; when a whole page fails, a probe input decides between bad input (skip) and an unavailable provider (stop).
     `memory_merge.go`'s `ListMemoryMergeEvents` takes a `models.MemoryMergeEventFilters` (query/survivor-memory/date-range/exclude-reverted) for both the merge-audit HTTP endpoint and `find_context`'s `mode=lifecycle_events`.
+  - `DeleteChat` deletes the rows that name the chat without a foreign key itself (`deleteUnlinkedChatRows`: loaded skills and tools, agent prompts).
+    The compaction log is kept.
   - Files: `fileattachment.go`, `fileattachment_folders.go`, `filechunk.go` (chunk storage + search).
     `filecomments.go` (ADR 0x045): `GetFileCommentSet` and `PutFileCommentSet` keep a text file's comment set (threads as JSON, the baseline text and the `s3_key` it was), owner-scoped, with a revision check (`ErrFileCommentsRevision`).
       A file and its chat copies share one set, kept on the original: `CommentFileID` resolves a row to its `original_id`, or, for a row made before that link existed, to the earliest non-context-only row on the same object, and stores the link it inferred.

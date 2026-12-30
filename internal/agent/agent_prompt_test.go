@@ -54,6 +54,12 @@ func (s *memPromptStore) GetAgentPrompt(_ context.Context, userID, id uuid.UUID)
 	return &cp, nil
 }
 
+func (s *memPromptStore) delete(id uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.prompts, id)
+}
+
 func (s *memPromptStore) AnswerAgentPrompt(_ context.Context, userID, chatID, id uuid.UUID, resp models.AgentPromptResponse) (*models.AgentPrompt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -152,6 +158,28 @@ func TestAskUserTool_ExpiryAsksTheModelToEndItsTurn(t *testing.T) {
 	p := <-store.created
 	got, _ := store.GetAgentPrompt(context.Background(), chatCtx.userID, p.ID)
 	assert.Equal(t, models.AgentPromptExpired, got.Status)
+}
+
+// Deleting the chat deletes the question, so the turn stops waiting for it.
+func TestAskUserTool_ADeletedPromptEndsTheWait(t *testing.T) {
+	store := newMemPromptStore()
+	a := promptTestAgent(store, time.Minute)
+	chatCtx := promptTestChatCtx()
+
+	done := make(chan string, 1)
+	go func() {
+		out, err := a.askUserTool(context.Background(), chatCtx, askInput(t, map[string]any{"approval": map[string]any{"action": "Post it"}}))
+		assert.NoError(t, err)
+		done <- out
+	}()
+	p := <-store.created
+	store.delete(p.ID)
+	select {
+	case out := <-done:
+		assert.NotContains(t, out, `"answered"`)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ask_user kept waiting for a question that no longer exists")
+	}
 }
 
 func TestAskUserTool_StopCancelsThePrompt(t *testing.T) {
