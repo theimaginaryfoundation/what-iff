@@ -27,6 +27,9 @@ func (x *extraction) pptx(data []byte) error {
 	var ids []string
 	if err := p.walk(main, visitor{start: func(e xml.StartElement) error {
 		if e.Name.Local == "sldId" {
+			if err := x.room(len(ids)); err != nil {
+				return err
+			}
 			ids = append(ids, relID(e))
 		}
 		return nil
@@ -106,6 +109,7 @@ func (x *extraction) pptxShapes(p *pkg, part string) (pptxText, error) {
 	var (
 		out         pptxText
 		size        int
+		title       strings.Builder
 		paragraph   strings.Builder
 		row         []string
 		cell        strings.Builder
@@ -147,7 +151,7 @@ func (x *extraction) pptxShapes(p *pkg, part string) (pptxText, error) {
 		},
 		text: func(t []byte) {
 			if inText {
-				paragraph.Write(t)
+				x.gather(&paragraph, t)
 			}
 		},
 		end: func(local string) error {
@@ -162,12 +166,12 @@ func (x *extraction) pptxShapes(p *pkg, part string) (pptxText, error) {
 				case "sldNum", "dt", "ftr", "hdr", "sldImg":
 					return nil // on every slide
 				case "title", "ctrTitle":
-					out.title = strings.TrimSpace(out.title + " " + text)
-					size += len(text)
+					title.WriteString(" " + text)
+					size += len(text) + 1
 					return nil
 				}
 				if inTable {
-					cell.WriteString(" " + text)
+					x.gather(&cell, []byte(" "+text))
 					return nil
 				}
 				if text != "" {
@@ -176,7 +180,11 @@ func (x *extraction) pptxShapes(p *pkg, part string) (pptxText, error) {
 			case "sp":
 				placeholder = ""
 			case "tc":
-				row = append(row, oneLine(cell.String()))
+				if text := oneLine(cell.String()); len(row) < maxColumns {
+					row = append(row, text)
+				} else if text != "" {
+					x.out.truncated = true
+				}
 				cell.Reset()
 			case "tr":
 				line = tsvRow(row)
@@ -197,5 +205,6 @@ func (x *extraction) pptxShapes(p *pkg, part string) (pptxText, error) {
 	if err == errFull {
 		err = nil
 	}
+	out.title = oneLine(title.String())
 	return out, err
 }
