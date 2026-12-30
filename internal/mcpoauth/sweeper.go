@@ -4,22 +4,16 @@ import (
 	"context"
 	"time"
 
-	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"go.uber.org/zap"
 )
 
 // RefreshLockKey is the advisory lock key of the refresh sweep. Advisory keys share one namespace;
-// .env.example lists the ones in use.
+// .env.example lists the ones in use. Each connector's refresh has a key of its own besides
+// (connectorLockKey).
 const RefreshLockKey int64 = 80920036
 
-// Locker is the datastore's advisory lock.
-type Locker interface {
-	TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey int64) (datastore.SchedulerLeaderLock, bool, error)
-}
-
 // Sweeper refreshes connectors' access tokens before they run out. Only one app instance sweeps at
-// a time: a provider that hands out single-use refresh tokens gives new tokens to only one of two
-// instances that send the same one, and may end the sign-in on seeing it twice.
+// a time, since a second one would only wait for the first at every connector.
 type Sweeper struct {
 	service      *Service
 	locker       Locker
@@ -87,14 +81,7 @@ func (s *Sweeper) Sweep(ctx context.Context) {
 	case !acquired:
 		return
 	default:
-		defer func() {
-			// Shutdown cancels ctx, and the lock has to be released even then.
-			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := lock.Release(releaseCtx); err != nil {
-				s.service.logger.Warn("release the oauth refresh lock", zap.Error(err))
-			}
-		}()
+		defer releaseLock(ctx, lock, s.service.logger)
 	}
 	s.service.RefreshDueConnectors(ctx, s.refreshAhead, s.maxFailures)
 }

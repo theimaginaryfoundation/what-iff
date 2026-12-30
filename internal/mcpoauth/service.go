@@ -49,6 +49,11 @@ type Service struct {
 	allowLocalhost    bool
 	clientMetadataURL string
 	clientName        string
+	// refreshing, locks and lockSlots keep a connector's refreshes apart; see lockConnector.
+	refreshing  *connectorGuard
+	locks       Locker
+	lockSlots   chan struct{}
+	maxFailures int
 }
 
 type Config struct {
@@ -62,6 +67,11 @@ type Config struct {
 	ClientMetadataURL string
 	// ClientName is the app's name in that document and in dynamic registrations.
 	ClientName string
+	// Locks keeps other app instances from refreshing a connector at the same time as this one. Nil
+	// is for a deployment with a single instance.
+	Locks Locker
+	// MaxRefreshFailures is how many refusals in a row end a sign-in. Zero means 3.
+	MaxRefreshFailures int
 	// AllowLocalhost lets discovery reach MCP and sign-in servers on loopback (local development),
 	// as MCP_ALLOW_LOCALHOST_CONNECTIONS does for connection tests.
 	AllowLocalhost bool
@@ -132,6 +142,10 @@ func New(store Store, client *http.Client, logger *zap.Logger, cfg Config) *Serv
 		allowLocalhost:      cfg.AllowLocalhost,
 		clientMetadataURL:   clientMetadataURLFor(cfg.ClientMetadataURL, redirectURL),
 		clientName:          clientName,
+		refreshing:          newConnectorGuard(),
+		locks:               cfg.Locks,
+		lockSlots:           make(chan struct{}, maxLocksHeld),
+		maxFailures:         refreshFailuresAllowed(cfg.MaxRefreshFailures),
 	}
 }
 
@@ -366,9 +380,7 @@ func (s *Service) takenSignIn(ctx context.Context, userID uuid.UUID, state strin
 // RefreshDueConnectors gets new access tokens for the connectors whose tokens run out within
 // horizon, or whose last refresh failed.
 func (s *Service) RefreshDueConnectors(ctx context.Context, horizon time.Duration, maxFailures int) {
-	if maxFailures <= 0 {
-		maxFailures = 3
-	}
+	maxFailures = refreshFailuresAllowed(maxFailures)
 	before := time.Now().UTC().Add(horizon)
 	started := time.Now()
 	servers, err := s.store.ListOAuthMCPServersDueForRefresh(ctx, before, 100)
@@ -384,6 +396,14 @@ func (s *Service) RefreshDueConnectors(ctx context.Context, horizon time.Duratio
 			s.refreshConnector(ctx, server, maxFailures)
 		}
 	}
+}
+
+// refreshFailuresAllowed is a configured number of refusals, or the default.
+func refreshFailuresAllowed(configured int) int {
+	if configured <= 0 {
+		return 3
+	}
+	return configured
 }
 
 // maxSweepTime is when a sweep starts no more refreshes. The next one takes the rest, so a sign-in
@@ -429,12 +449,15 @@ func refreshFailure(server *models.MCPServer, err error, maxFailures int) models
 	return failure
 }
 
-// refreshConnector gets a new access token for a connector from the sweep's list. Once started it does
-// not stop with ctx: the provider may already have ended the old refresh token, and then the answer
-// is all that is left of the sign-in. The HTTP client's timeout limits how long that takes.
+// refreshConnector gets a new access token for a connector from the sweep's list.
 func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer, maxFailures int) {
-	ctx = context.WithoutCancel(ctx)
-	log := s.logger.With(zap.String("server_id", listed.ID.String()), zap.String("user_id", listed.UserID.String()))
+	log := s.connectorLog(listed)
+	unlock, err := s.lockConnector(ctx, listed.ID)
+	if err != nil {
+		log.Info("left a connector's oauth refresh to the next sweep", zap.Error(err))
+		return
+	}
+	defer unlock()
 	// The connectors before this one may have taken minutes, enough for the person to sign in again.
 	server, err := s.store.GetMCPServer(ctx, listed.UserID, listed.ID)
 	if err != nil {
@@ -443,9 +466,30 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 		}
 		return
 	}
-	if !server.OAuthSignIn().Same(listed.OAuthSignIn()) {
+	if !server.OAuthSignIn().Same(listed.OAuthSignIn()) || refreshedSince(listed, server) {
 		return
 	}
+	s.refreshTokens(ctx, server, maxFailures)
+}
+
+// refreshedSince reports whether another refresh of listed was made, with or without success, before it
+// was read again as server. After a failure the next try has to wait for the next sweep.
+func refreshedSince(listed, server *models.MCPServer) bool {
+	return server.OAuthAccessToken != listed.OAuthAccessToken ||
+		server.OAuthRefreshFailCount != listed.OAuthRefreshFailCount || server.OAuthRefreshRetries != listed.OAuthRefreshRetries
+}
+
+func (s *Service) connectorLog(server *models.MCPServer) *zap.Logger {
+	return s.logger.With(zap.String("server_id", server.ID.String()), zap.String("user_id", server.UserID.String()))
+}
+
+// refreshTokens asks the sign-in server for new tokens for server, as it is saved now, and saves them
+// or records the failure. The caller holds the connector's lock. Once started it does not stop with
+// ctx: the provider may already have ended the old refresh token, and then the answer is all that is
+// left of the sign-in. The HTTP client's timeout limits how long that takes.
+func (s *Service) refreshTokens(ctx context.Context, server *models.MCPServer, maxFailures int) {
+	ctx = context.WithoutCancel(ctx)
+	log := s.connectorLog(server)
 	if server.OAuthAccessTokenExpiresAt != nil && time.Until(*server.OAuthAccessTokenExpiresAt) <= 10*time.Minute {
 		_ = s.store.MarkMCPServerOAuthExpiring(ctx, server.UserID, server.ID, "OAuth access token is nearing expiration.")
 	}

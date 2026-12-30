@@ -108,6 +108,8 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `load_tools` on an unattended turn holds the same tools back (`withheld` in its result) and says why, instead of reporting them loaded.
   A tool list cut at a cap leaves the connector active with a status reason saying how many tools are offered (`cutToolListReason`).
   A connector that answers is healthy even with no tools; a health write that fails is logged.
+  When a refused access token could not be renewed, the status and reason the failed refresh recorded are kept (`tokenRefreshFailed`), and nothing is recorded when the person moved the connector or signed in again meanwhile (`connectedAnew`).
+  A tool list from the cache records nothing, since the server was not asked.
 - **MCP Apps (`mcp_apps.go`):** an MCP tool with a `ui://` view saves `ToolCall.App` (connector, resource, tool name, raw result); `MCPAppView` and `CallMCPAppTool` serve the chat's view endpoints, re-checking the account's connector each time.
   The app is saved on an errored call too: a server can hand a write to a form and mark that result `isError` so the model stops (GitHub does).
   A turn that opened one may end without text (`openedMCPApp`, applied on every provider path by `assertTurnAnswered`).
@@ -147,7 +149,6 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   At a checkpoint `unloadSkillsUnusedInSegment` (called from `unloadToolsUnusedInSegment`) unloads loaded skills the segment neither named in a `load_skill` call (`ChatToolInputsSince`), read a bundle file of (`agent_file_read` under `skills/<slug>/`), nor used through one of their `allowed_tools`; the kept skills' `allowed_tools`, and `agent_file_read` when one of them has files, stay loaded in the tool sweep that follows, which is skipped when the skills can't be read.
   A skill with bundle files (ADR 0x035 §3) lists them in the `load_skill` result as `resources` (gallery paths under `skills/<slug>/`) and loads `agent_file_read` with the skill, so references can be read without another `load_tools` round trip; nothing from the files enters context until read.
 - **Completions** (`completion.go`, `provider/completion_params.go`): `Agent.Complete` is one stateless model call on an account's behalf (`models.CompletionRequest`: system, user and assistant messages, an output cap, stop sequences, JSON-object mode), handed to plugins as `plugins.Deps.Completions`.
-  `Agent.CallSimple` (`background_call.go`) is the same metered completion (`meteredCompleteOn`, shared with `Complete`) on the model chosen for the simple background role (the first usable of `utilityChoices`, as every background call picks, with the role's reasoning effort), refused for an account scheduled for deletion, handed to plugins as `plugins.Deps.Background`.
   It has no chat, memory, tools or stored reply, and sends no sampling settings.
   The model must pass `turnModel` and be a chat model; a connection model goes through its connection.
   It is gated and recorded through the meter as a `chat_message` on that model with the caller's source (`metering.WithTurnSource`), one `CallUsage` that sums the calls the adapter reports, `CallsReported` set.
