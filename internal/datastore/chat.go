@@ -1204,15 +1204,6 @@ func (d *Datastore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error 
 		return err
 	}
 
-	// Loaded-tool states carry the chat ID without a foreign key too.
-	if _, err := tx.ChatMCPToolState.Delete().Where(entchatmcptoolstate.ChatID(id)).Exec(ctx); err != nil {
-		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat tool state"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-
 	// The cascade removes the chat's files and their comment sets: hand those to copies elsewhere.
 	if err := handOverCopiesOf(ctx, tx, userID, entfileattachment.HasChatMessageWith(chatmessage.HasChatWith(entchat.ID(id)))); err != nil {
 		d.logger.Error("failed to hand a chat's files' comments to their copies", zap.Error(err))
