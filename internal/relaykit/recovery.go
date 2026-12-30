@@ -135,14 +135,17 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 		if !ok {
 			return
 		}
-		reply, over, job := r.outcome(work, t.id, t.newest)
-		switch {
-		case reply != nil && !t.told: // else someone would get the notice and the reply
-			posted[*t.id] = r.Post(work, t.from, job, *reply)
-		case over:
-			ended = append(ended, t)
-		}
-		end()
+		func() {
+			defer end()
+			defer Recover(r.Logger, "a message left without an answer") // the others still get theirs
+			reply, over, job := r.outcome(work, t.id, t.newest)
+			switch {
+			case reply != nil && !t.told: // else someone would get the notice and the reply
+				posted[*t.id] = r.Post(work, t.from, job, *reply)
+			case over:
+				ended = append(ended, t)
+			}
+		}()
 	}
 	// Newest first: someone with several gets one notice, under the newest (Told).
 	for _, t := range slices.Backward(ended) {
@@ -155,8 +158,11 @@ func (r Recovery[L]) look(ctx context.Context, began time.Time, until <-chan str
 		if !ok {
 			return
 		}
-		r.Tell(work, t.from, told)
-		end()
+		func() {
+			defer end()
+			defer Recover(r.Logger, "a notice after a restart")
+			r.Tell(work, t.from, told)
+		}()
 	}
 }
 

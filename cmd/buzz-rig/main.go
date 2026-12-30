@@ -146,7 +146,7 @@ func main() {
 		session := c.Open(ctx, buzzrelay.SessionConfig{
 			Endpoint: ep, Signer: s, Start: time.Now().Add(-*since),
 			Subs: map[string]buzzrelay.Filter{"c": {"kinds": []int{buzzrelay.KindStreamMessage}, "#h": []string{*channel}}},
-			OnEvent: func(_ string, ev nostr.Event) {
+			OnEvent: func(_ context.Context, _ string, ev nostr.Event) {
 				who, ok := names[ev.PubKey]
 				if !ok {
 					who = buzzrelay.ShortNPub(ev.PubKey)
@@ -204,7 +204,7 @@ func main() {
 		session := c.Open(ctx, buzzrelay.SessionConfig{
 			Endpoint: ep, Signer: s, Start: start,
 			Subs: map[string]buzzrelay.Filter{"c": {"kinds": []int{buzzrelay.KindStreamMessage}, "#h": []string{*channel}}},
-			OnEvent: func(_ string, ev nostr.Event) {
+			OnEvent: func(_ context.Context, _ string, ev nostr.Event) {
 				if ev.PubKey == me || ev.CreatedAt < start.Unix() {
 					return
 				}
