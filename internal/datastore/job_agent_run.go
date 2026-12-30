@@ -84,7 +84,6 @@ func setToolCallFields(create *ent.ToolCallCreate, tc *models.ToolCall) {
 	if tc.App != nil {
 		app := *tc.App
 		app.ResourceURI = utils.StorableText(app.ResourceURI)
-		app.Input = utils.StorableJSON(app.Input)
 		app.Result = utils.StorableJSON(app.Result)
 		app.ModelContext = utils.StorableJSON(app.ModelContext)
 		create.SetApp(&app)

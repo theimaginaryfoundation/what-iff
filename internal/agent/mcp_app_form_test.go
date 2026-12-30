@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -20,35 +21,64 @@ import (
 
 const awaitingForm = "An interactive form has been shown to the user. STOP. Wait silently for the user to review and click Submit."
 
-// formServer answers every call as GitHub's MCP server does when it hands a write to its form: a
-// result marked isError, so the model stops, from tools whose _meta.ui names the form. get_issue is
-// a read that fails for real.
-func formServer(t *testing.T) *httptest.Server {
+// githubForm is formServer: the test server, and how many issues its form has created.
+type githubForm struct {
+	*httptest.Server
+	created atomic.Int32
+}
+
+// formServer answers as GitHub's MCP server does when it hands a write to its form. A call from the
+// model gets a result marked isError, so the model stops, from tools whose _meta.ui names the form;
+// get_issue is a read that fails for real. The form's own call, with _ui_submitted, creates the
+// issue, unless its title is "fail", which is refused as a bad form is. list_labels is a read only
+// the form can call.
+func formServer(t *testing.T) *githubForm {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	form := &githubForm{}
+	form.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
-		var req map[string]any
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+			Params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		ui := map[string]any{"ui": map[string]any{"resourceUri": "ui://github/issue-write"}}
 		schema := map[string]any{"type": "object"}
 		var result any = map[string]any{}
-		switch req["method"] {
+		switch req.Method {
 		case "tools/list":
 			result = map[string]any{"tools": []map[string]any{
 				{"name": "issue_write", "inputSchema": schema, "_meta": ui, "annotations": map[string]any{"readOnlyHint": false}},
 				{"name": "get_issue", "inputSchema": schema, "_meta": ui, "annotations": map[string]any{"readOnlyHint": true}},
+				{"name": "list_labels", "inputSchema": schema, "_meta": map[string]any{"ui": map[string]any{"visibility": []string{"app"}}}, "annotations": map[string]any{"readOnlyHint": true}},
 			}}
+		case "resources/read":
+			result = map[string]any{"contents": []map[string]any{{"uri": "ui://github/issue-write", "mimeType": "text/html;profile=mcp-app", "text": "<!doctype html><p>form</p>"}}}
 		case "tools/call":
-			result = map[string]any{
-				"isError":           true,
-				"content":           []map[string]any{{"type": "text", "text": awaitingForm}},
-				"structuredContent": map[string]any{"status": "awaiting_user_submission"},
+			switch {
+			case req.Params.Name == "list_labels":
+				result = map[string]any{"content": []map[string]any{{"type": "text", "text": `["bug"]`}}}
+			case req.Params.Arguments["_ui_submitted"] != true:
+				result = map[string]any{
+					"isError":           true,
+					"content":           []map[string]any{{"type": "text", "text": awaitingForm}},
+					"structuredContent": map[string]any{"status": "awaiting_user_submission"},
+				}
+			case req.Params.Arguments["title"] == "fail":
+				result = map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": "validation failed"}}}
+			default:
+				form.created.Add(1)
+				result = map[string]any{"content": []map[string]any{{"type": "text", "text": `{"number":7,"url":"https://github.com/o/r/issues/7"}`}}}
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}))
-	t.Cleanup(srv.Close)
-	return srv
+	t.Cleanup(form.Close)
+	return form
 }
 
 // callMCPTool runs one MCP tool call through the agent loop's executor, in a web chat turn when

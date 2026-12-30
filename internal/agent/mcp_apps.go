@@ -172,8 +172,8 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 
 // CallMCPAppTool runs a tool for a tool call's view, on that view's own connector, and returns the
 // raw CallToolResult. The connector decides which tools a view may call (visibility); one saved on a
-// turn nobody was watching may only read. A successful call of the view's own tool is what the view
-// opens with from then on (saveMCPAppCall).
+// turn nobody was watching may only read. A call of the view's own tool that finishes what the
+// model's call left undone is what the view opens with from then on (saveMCPAppCall).
 func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
 	tc, server, err := a.mcpAppCall(ctx, userID, chatID, toolCallID)
 	if err != nil {
@@ -184,7 +184,7 @@ func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID u
 		return nil, err
 	}
 	if name == tc.App.ToolName {
-		a.saveMCPAppCall(ctx, userID, chatID, toolCallID, args, result)
+		a.saveMCPAppCall(ctx, userID, chatID, toolCallID, tc.App.Result, args, result)
 	}
 	return result, nil
 }
@@ -192,20 +192,30 @@ func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID u
 // mcpAppCallSaveTimeout bounds saving a view's call, which carries on when the person leaves.
 const mcpAppCallSaveTimeout = 10 * time.Second
 
-// saveMCPAppCall keeps a view's successful call of its own tool as the input and result it is sent
-// when it opens again (issue #761). A server that hands a write to a form (GitHub's MCP server does)
-// first returns "waiting for the form", and the form submits through this same tool. Reopened with
-// that first result, the form came back ready to submit, and a second submit wrote twice; with its
-// own call's result it shows what was done. A failed call keeps what the view had, so a form that
-// failed can be corrected and sent again.
+// saveMCPAppCall keeps a view's call of its own tool as the input and result it is sent when it
+// opens again, when that call succeeded where the saved one (stored) failed (issue #761). A server
+// that hands a write to a form (GitHub's MCP server does) answers the model with "waiting for the
+// form", marked isError so the model stops, and the form submits through this same tool. Reopened
+// with that first result, the form came back ready to submit, and a second submit wrote twice; with
+// its own call's result it shows what was done.
+//
+// Nothing else is kept. A failed call leaves the form as it was, to be corrected and sent again.
+// Once a call is kept, or when the model's own call succeeded, later calls are not: a view that
+// browses or refreshes through its own tool opens with what the model asked for, and the row is not
+// rewritten on every call. A result too large to keep (keptAppResult) keeps neither, so the view
+// never gets one call's input with another's result.
 //
 // The tool has run by then, so a failed save is logged and not returned: an error would only ask
 // the person to run the write again.
-func (a *Agent) saveMCPAppCall(ctx context.Context, userID, chatID, toolCallID uuid.UUID, args, result json.RawMessage) {
-	var outcome struct {
-		IsError bool `json:"isError"`
+func (a *Agent) saveMCPAppCall(ctx context.Context, userID, chatID, toolCallID uuid.UUID, stored, args, result json.RawMessage) {
+	if failed, ok := appCallFailed(stored); !ok || !failed {
+		return
 	}
-	if err := json.Unmarshal(result, &outcome); err != nil || outcome.IsError {
+	if failed, ok := appCallFailed(result); !ok || failed {
+		return
+	}
+	kept := keptAppResult(result)
+	if kept == nil {
 		return
 	}
 	if len(args) == 0 || !json.Valid(args) {
@@ -214,9 +224,21 @@ func (a *Agent) saveMCPAppCall(ctx context.Context, userID, chatID, toolCallID u
 	// The person may leave as soon as the call returns, which cancels the request.
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mcpAppCallSaveTimeout)
 	defer cancel()
-	if err := a.ds.SetToolCallAppCall(saveCtx, userID, chatID, toolCallID, args, keptAppResult(result)); err != nil {
+	if err := a.ds.SetToolCallAppCall(saveCtx, userID, chatID, toolCallID, args, kept); err != nil {
 		a.logger.Warn("could not save an MCP App view's call of its own tool", zap.String("tool_call_id", toolCallID.String()), zap.Error(err))
 	}
+}
+
+// appCallFailed reports whether a raw CallToolResult is marked isError. ok is false when it is not
+// a result object at all (missing, null, or not JSON), which is neither a failure nor a success.
+func appCallFailed(raw json.RawMessage) (failed, ok bool) {
+	var outcome *struct {
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(raw, &outcome); err != nil || outcome == nil {
+		return false, false
+	}
+	return outcome.IsError, true
 }
 
 func (a *Agent) callToolForApp(ctx context.Context, server *models.MCPServer, app *models.ToolCallApp, name string, args json.RawMessage) (json.RawMessage, error) {
