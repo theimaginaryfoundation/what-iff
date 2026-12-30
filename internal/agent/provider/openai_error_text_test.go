@@ -45,6 +45,20 @@ func TestProviderErrorMatchers_ReadSDKErrorFields(t *testing.T) {
 			`{"error":{"message":"This model's maximum context length is 128000 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}`)
 		require.True(t, IsContextOverflowError(err))
 	})
+	t.Run("Meta context overflow", func(t *testing.T) {
+		err := rawSDKError(t, http.StatusBadRequest,
+			`{"error":{"message":"You passed 1200064 input tokens and requested 1 output tokens. However, the model's context length is only 1048576 tokens.","type":"invalid_request_error","param":null,"code":null}}`)
+		require.True(t, IsContextOverflowError(err))
+	})
+	t.Run("Meta content policy", func(t *testing.T) {
+		err := rawSDKError(t, http.StatusBadRequest,
+			`{"error":{"message":"The image was refused.","type":"invalid_request_error","code":"content_policy_violation"}}`)
+		v, ok := ParseSafetyViolationErrorFor(models.SafetyViolationProviderMeta, err)
+		require.True(t, ok)
+		require.Equal(t, "content_policy_violation", v.ProviderCode)
+		_, ok = ParseSafetyViolationErrorFor(models.SafetyViolationProviderMistral, err)
+		require.False(t, ok, "the code is read for Meta only")
+	})
 	t.Run("content policy", func(t *testing.T) {
 		err := rawSDKError(t, http.StatusBadRequest,
 			`{"error":{"message":"Your request was rejected by the safety system.","type":"image_generation_user_error","code":"moderation_blocked"}}`)

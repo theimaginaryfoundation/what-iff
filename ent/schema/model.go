@@ -30,7 +30,7 @@ func (Model) Fields() []ent.Field {
 			Comment("The user-facing display name of the model"),
 		field.String("description"),
 		field.Enum("provider").
-			Values("openai", "anthropic", "zai", "google", "mistral", "deepseek", "qwen", "xiaomi",
+			Values("openai", "anthropic", "zai", "google", "mistral", "deepseek", "qwen", "xiaomi", "meta",
 				"openrouter", "ollama", "lmstudio", "custom").
 			Default("openai").
 			Comment("Provider backing this model: a built-in provider, or for a model from a provider connection, the preset it was made from (ADR 0x027). Stored as text, so adding a value needs no migration"),
