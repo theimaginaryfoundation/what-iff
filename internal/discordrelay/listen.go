@@ -306,37 +306,10 @@ func (s *Service) setListenTimer(ctx context.Context, key string, p *listenPlace
 // conversation when messages wait, otherwise a sweep of the expired ones. Messages heard during
 // the check stay for the next one.
 func (s *Service) checkListen(ctx context.Context, key string, p *listenPlace, seq int) {
-	s.listenMu.Lock()
-	if s.listening[key] != p || seq != p.seq || p.checking {
-		// A removed place, a replaced timer, or a check is running (it re-arms when done).
-		s.listenMu.Unlock()
+	heard, gen := s.startCheck(ctx, key, p, seq)
+	if len(heard) == 0 {
 		return
 	}
-	now := time.Now()
-	p.heard = s.unexpired(p.heard, now)
-	if p.first.IsZero() || len(p.heard) == 0 {
-		p.first = time.Time{}
-		s.settleListen(ctx, key, p, now)
-		s.listenMu.Unlock()
-		return
-	}
-	if s.turns.Busy(p.heard[len(p.heard)-1].work.target.Binding.ChatID, key) {
-		// A turn for this place is queued or running: its reply may answer the conversation, and a
-		// JOIN now would land behind it. placeDone re-arms the place when it ends; this retry
-		// covers a timer that fires in the moment between placeDone and the queue marking the
-		// turn done.
-		s.setListenTimer(ctx, key, p, s.Listening.LullRecent)
-		s.listenMu.Unlock()
-		return
-	}
-	p.checking, p.first, p.lastCheck = true, time.Time{}, now
-	gen := p.gen
-	heard := make([]inboundWork, len(p.heard))
-	for i, h := range p.heard {
-		heard[i] = h.work
-	}
-	s.listenMu.Unlock()
-
 	join := s.decideListen(ctx, heard)
 
 	s.listenMu.Lock()
@@ -360,6 +333,37 @@ func (s *Service) checkListen(ctx context.Context, key string, p *listenPlace, s
 		return
 	}
 	s.settleListen(ctx, key, p, time.Now())
+}
+
+// startCheck marks the place as being checked and returns its conversation, with the place's gen
+// as it is now. It returns none when there is nothing to check.
+func (s *Service) startCheck(ctx context.Context, key string, p *listenPlace, seq int) (heard []inboundWork, gen int) {
+	s.listenMu.Lock()
+	defer s.listenMu.Unlock()
+	if s.listening[key] != p || seq != p.seq || p.checking {
+		// A removed place, a replaced timer, or a check is running (it re-arms when done).
+		return nil, 0
+	}
+	now := time.Now()
+	p.heard = s.unexpired(p.heard, now)
+	if p.first.IsZero() || len(p.heard) == 0 {
+		p.first = time.Time{}
+		s.settleListen(ctx, key, p, now)
+		return nil, 0
+	}
+	if s.turns.Busy(p.heard[len(p.heard)-1].work.target.Binding.ChatID, key) {
+		// A turn for this place is queued or running: its reply may answer the conversation, and a
+		// JOIN now would land behind it. placeDone re-arms the place when it ends; this retry
+		// covers a timer that fires in the moment between placeDone and the queue marking the
+		// turn done.
+		s.setListenTimer(ctx, key, p, s.Listening.LullRecent)
+		return nil, 0
+	}
+	p.checking, p.first, p.lastCheck = true, time.Time{}, now
+	for _, h := range p.heard {
+		heard = append(heard, h.work)
+	}
+	return heard, p.gen
 }
 
 // decideListen checks the binding and thread as they are now, takes one of the day's checks and

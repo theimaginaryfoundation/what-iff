@@ -401,6 +401,25 @@ func TestListeningGoesOnAfterACheckThatPanics(t *testing.T) {
 	assert.Contains(t, h.turns.started()[0].Message.Message, "anyone?")
 }
 
+// A panic is recovered further up, so it must not leave the lock that every tag and check takes.
+func TestAPanicUnderTheListeningLockLetsItGo(t *testing.T) {
+	h := newHarness(t)
+	h.svc.defaults()
+	counts := h.svc.turns.Counts
+	h.svc.turns.Counts = func(inboundWork) bool { panic("cannot count this") }
+	require.Panics(t, func() { h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1")) })
+	require.True(t, h.svc.listenMu.TryLock(), "a tag")
+	h.svc.listenMu.Unlock()
+
+	require.Panics(t, func() { h.svc.checkListen(h.ctx, "no such place", nil, 0) })
+	require.True(t, h.svc.listenMu.TryLock(), "a check")
+	h.svc.listenMu.Unlock()
+
+	h.svc.turns.Counts = counts
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m2"))
+	h.reply(t, 0, "Here.")
+}
+
 func TestListeningDoesNotCheckWhenTheModelFails(t *testing.T) {
 	h := newHarness(t)
 	bg := h.listening(t, "")

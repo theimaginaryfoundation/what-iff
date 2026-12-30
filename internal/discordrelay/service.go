@@ -294,19 +294,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !s.edits.markTagged(target.Bot.ID, msg.ID) {
 		return
 	}
-	// The tag's turn answers the place: where the bot listens, the conversation heard there since
-	// it last spoke comes along, so the persona sees what the tag is about, and it is not checked
-	// again. The queue is taken under listenMu, as a listening check's is, so a check that
-	// finishes now cannot add its own turn for the same conversation.
-	key := placeKey(b.ID, msg.ChannelID)
-	s.listenMu.Lock()
-	// Without the tag itself: a tag added by an edit was overheard first, and that copy would be
-	// recorded in its place, leaving nothing in the turn that addressed the persona.
-	heard := slices.DeleteFunc(s.heardIn(key, b.ChatID), func(w inboundWork) bool { return w.msg.ID == msg.ID })
-	works := append(heard, inboundWork{target: *target, msg: msg, reason: reason})
-	queued := s.queueTogether(ctx, key, works, works)
-	s.listenMu.Unlock()
-	if queued {
+	if s.queueTag(ctx, inboundWork{target: *target, msg: msg, reason: reason}) {
 		return
 	}
 	if s.turns.Closed() {
@@ -320,6 +308,23 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
 		relaykit.Go(s.Logger, "a Discord notice", func() { s.channelNotice(ctx, b.ID, msg, NoticeBusy) })
 	}
+}
+
+// queueTag queues the turn for a message that addressed the persona, and reports whether there was
+// room. Where the bot listens, the conversation heard there since it last spoke comes along, so the
+// persona sees what the tag is about, and it is not checked again. The queue is taken under
+// listenMu, as a listening check's is, so a check that finishes now cannot add its own turn for the
+// same conversation.
+func (s *Service) queueTag(ctx context.Context, tag inboundWork) bool {
+	b := tag.target.Binding
+	key := placeKey(b.ID, tag.msg.ChannelID)
+	s.listenMu.Lock()
+	defer s.listenMu.Unlock()
+	// Without the tag itself: a tag added by an edit was overheard first, and that copy would be
+	// recorded in its place, leaving nothing in the turn that addressed the persona.
+	heard := slices.DeleteFunc(s.heardIn(key, b.ChatID), func(w inboundWork) bool { return w.msg.ID == tag.msg.ID })
+	works := append(heard, tag)
+	return s.queueTogether(ctx, key, works, works)
 }
 
 // trigger is why msg may be answered: it tags the bot (Triggered), or a person names it (TriggerName),
