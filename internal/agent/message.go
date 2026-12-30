@@ -112,6 +112,8 @@ type Agent struct {
 	QwenProvider *provider.QwenProvider
 	// XiaomiProvider is non-nil when XIAOMI_API_KEY is configured.
 	XiaomiProvider *provider.XiaomiProvider
+	// MetaProvider is non-nil when META_API_KEY is configured.
+	MetaProvider *provider.MetaProvider
 	// LocalProvider is non-nil when LLMBackend == "local"; talks to a real
 	// local OpenAI-compatible server (e.g. Ollama, LM Studio).
 	LocalProvider  *provider.LocalProvider
@@ -291,6 +293,8 @@ type AgentConfig struct {
 	QwenBaseURL string
 	// XiaomiBaseURL overrides Xiaomi MiMo's OpenAI-compatible base URL; optional.
 	XiaomiBaseURL string
+	// MetaBaseURL overrides Meta's OpenAI-compatible base URL; optional.
+	MetaBaseURL string
 }
 
 // NewAgent creates a new agent wired to every provider this deployment can
@@ -417,6 +421,12 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		a.XiaomiProvider = provider.NewXiaomiProvider("", cfg.XiaomiBaseURL, tel, cfg.HTTPClient)
 	} else {
 		logger.Info("no Xiaomi MiMo credential configured; MiMo models will be unavailable")
+	}
+
+	if cfg.KeyResolver.Configured(models.ModelProviderMeta) {
+		a.MetaProvider = provider.NewMetaProvider("", cfg.MetaBaseURL, tel, cfg.HTTPClient)
+	} else {
+		logger.Info("no Meta credential configured; Muse models will be unavailable")
 	}
 
 	a.imageGenerators = buildImageGenerators(cfg, a)
@@ -1062,7 +1072,7 @@ type chatContext struct {
 	activeMood         *models.Mood
 	activeMoodRituals  []*models.Ritual
 	// turnSettings are the turn's resolved reasoning effort and agent loop with their sources
-	// (job → mode → thread; ADR 0x026). See resolveTurnSettings.
+	// (job → thread → mode; ADR 0x026). See resolveTurnSettings.
 	turnSettings models.TurnSettings
 	// reasoningEffort is what the provider request carries for this model: turnSettings'
 	// effort mapped through the model's reasoning support. "" sends nothing (today's request).
@@ -1172,6 +1182,9 @@ type chatContext struct {
 	mcpApps map[string]*models.ToolCallApp
 	// elicitations counts the MCP elicitation requests shown this turn (maxElicitationsPerTurn).
 	elicitations int
+	// toolFailures counts each tool's failed calls in a row and switches a tool off for the rest
+	// of the turn once it keeps failing (tool_failure_guard.go, what-iff#763).
+	toolFailures toolFailureGuard
 	// steerNotes are the follow-ups the person sent while the turn ran and it took in (ADR 0x042),
 	// kept for an Advanced run's compacted work log.
 	steerNotes []string
@@ -2027,7 +2040,7 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 }
 
 // generateAssistantForMessageOpenAIChatCompletions drives a chat turn through an
-// OpenAI-compatible Chat Completions API (Mistral, DeepSeek, Qwen, Xiaomi MiMo).
+// OpenAI-compatible Chat Completions API (Mistral, DeepSeek, Qwen, Xiaomi MiMo, Meta).
 // Gemini uses a separate path for tool-call compatibility.
 func (a *Agent) generateAssistantForMessageOpenAIChatCompletions(ctx context.Context, userID uuid.UUID, chatJob *models.Job, chatMessage *models.ChatMessage, chatCtx *chatContext, modelContext *provider.ModelContext) (*models.ChatMessage, *provider.GenerateResponse, error) {
 	build := func(mc *provider.ModelContext) (provider.AgentAdapter, error) {
@@ -2106,6 +2119,13 @@ func (a *Agent) openAIChatCompletionsAdapter(chatCtx *chatContext, params openai
 			adapter.DisableThinking()
 		}
 		return adapter, nil
+	case models.ModelProviderMeta:
+		if a.MetaProvider == nil {
+			return nil, providerNotConfigured("Meta model %q requested but META_API_KEY is not configured", chatCtx.model)
+		}
+		provider.ApplyMetaReasoning(&params, chatCtx.reasoningEffort)
+		applyTurnOutputCapChat(&params, chatCtx)
+		return provider.NewMetaAdapter(a.MetaProvider, params, functionTools, disabledTools), nil
 	default:
 		return nil, fmt.Errorf("unsupported OpenAI Chat Completions provider %q for model %q", chatCtx.modelProvider, chatCtx.model)
 	}

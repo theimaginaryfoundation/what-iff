@@ -260,6 +260,44 @@ func TestMoveFilesAnUnknownNameIsNotAFile(t *testing.T) {
 	assert.False(t, store.called)
 }
 
+// A name that matches no file says which names would work, or that there are none, rather than
+// only inviting another guess: a model kept guessing names for an image it had no id for
+// (what-iff#763).
+func TestMoveFilesNotAFileIDNamesWhatWouldWork(t *testing.T) {
+	tool := &MoveFilesTool{store: &fakeMoveStore{}, logger: zap.NewNop()}
+	chat := &models.Chat{UserID: uuid.New()}
+	move := func(ctx context.Context) moveFilesResult {
+		t.Helper()
+		out, err := tool.Move(ctx, chat, []byte(`{"ids":["expression-portrait"],"folder":"portraits"}`))
+		require.NoError(t, err)
+		var res moveFilesResult
+		require.NoError(t, json.Unmarshal([]byte(out), &res))
+		return res
+	}
+
+	none := move(WithPendingTurnFileEditor(context.Background(), pendingEditor()))
+	assert.Contains(t, none.Error, `"expression-portrait" is not a file id`)
+	assert.Contains(t, none.Error, "No files were made earlier in this turn")
+	assert.Contains(t, none.Error, "Do not retry with another name")
+
+	made := []*models.FileAttachment{{Name: "chart-a.png"}, {Name: "chart-b.png"}}
+	ctx := WithPendingTurnFiles(WithPendingTurnFileEditor(context.Background(), pendingEditor(made...)),
+		func() []*models.FileAttachment { return made })
+	some := move(ctx)
+	assert.Contains(t, some.Error, `"chart-a.png", "chart-b.png"`)
+	assert.NotContains(t, some.Error, "No files were made")
+}
+
+func TestNotAFileIDMessageCapsTheNames(t *testing.T) {
+	var made []*models.FileAttachment
+	for i := 0; i < 30; i++ {
+		made = append(made, &models.FileAttachment{Name: fmt.Sprintf("f%02d.png", i)})
+	}
+	msg := notAFileIDMessage("x", made)
+	assert.Contains(t, msg, `"f19.png", …`)
+	assert.NotContains(t, msg, "f20.png")
+}
+
 func TestMoveFilesRefusesABadNameForThisTurnsFileAndChangesNothing(t *testing.T) {
 	img := &models.FileAttachment{Name: "image_1.png"}
 	res := runMoveWithPending(t, &fakeMoveStore{}, pendingEditor(img), `{"ids":["image_1.png"],"name":"a/b","folder":"x"}`)

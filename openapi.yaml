@@ -14091,7 +14091,7 @@ components:
           description: Description of the model's capabilities
         provider:
           type: string
-          enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, openrouter, ollama, lmstudio, custom]
+          enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, meta, openrouter, ollama, lmstudio, custom]
           description: >-
             Provider backend used for this model: a built-in provider, or for a model
             from a provider connection, the preset the connection was made from.
@@ -14654,7 +14654,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/ReasoningEffort'
           nullable: true
-          description: The thread's own reasoning effort. Null when the thread sets none; each turn then uses its personality's, then the account default (none of those in a sandboxed thread). An active mode's value overrides the thread's for a turn (not in a sandboxed thread), and an agent job's overrides everything.
+          description: The thread's own reasoning effort, which wins over an active mode's. Null when the thread sets none; each turn then uses the active mode's, then its personality's, then the account default (none of those in a sandboxed thread). An agent job's overrides everything.
         agent_loop:
           allOf:
             - $ref: '#/components/schemas/AgentLoop'
@@ -16072,7 +16072,7 @@ components:
     ModelProvider:
       type: string
       description: A model provider.
-      enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi]
+      enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, meta]
     ProviderAccess:
       type: object
       required: [keys_from, providers, connections, custom_addresses]
@@ -18051,12 +18051,12 @@ components:
           allOf:
             - $ref: '#/components/schemas/ReasoningEffort'
           nullable: true
-          description: Overrides the thread's reasoning effort while the mood is active. Null leaves it alone.
+          description: Reasoning effort for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone.
         agent_loop:
           allOf:
             - $ref: '#/components/schemas/AgentLoop'
           nullable: true
-          description: Overrides the thread's agent loop while the mood is active. Null leaves it alone.
+          description: Agent loop for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone.
         created_at:
           type: string
           format: date-time

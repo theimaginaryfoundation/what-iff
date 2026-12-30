@@ -37,17 +37,20 @@ Each level stores only its own explicit value; nothing is copied between levels.
 | Level | Stored on | When it applies |
 |---|---|---|
 | Agent job | `AgentJob.reasoning_effort` / `.agent_loop` | That job's runs only; overrides everything, never written to the thread |
-| Mode | `Mood.reasoning_effort` / `.agent_loop` | Every turn while that mode is active; overrides the thread, **not persisted** onto it, so leaving the mode restores the thread's value |
-| Thread | `Chat.reasoning_effort` / `.agent_loop` | Every turn in the thread; set per thread from the composer |
+| Thread | `Chat.reasoning_effort` / `.agent_loop` | Every turn in the thread; set per thread from the composer, and wins over the mode (amended, what-iff#764) |
+| Mode | `Mood.reasoning_effort` / `.agent_loop` | Every turn while that mode is active in a thread that sets none of its own; **not persisted** onto the thread |
 | Personality | `Personality.reasoning_effort` / `.agent_loop` | Turns in its threads that set none of their own |
 | Account default | `UserPreference.reasoning_effort` / `.agent_loop` | Turns whose personality and thread set none |
 
-So the effective value of a turn is the first set of: job → mode → thread → personality → account, per setting.
+So the effective value of a turn is the first set of: job → thread → mode → personality → account, per setting.
+
+**Amended (what-iff#764).** The order was job → mode → thread: a thread set to Standard still ran Advanced while an Advanced mode was active, and the only way back to Standard turns was to leave the mode.
+The thread's own value now wins over the mode. A thread's value is only ever one the person picked in the composer (new threads are not seeded with one), so a mode still applies to every thread that has not chosen for itself, and **Inherit** in the composer hands the setting back to the mode.
 Every column is nullable; `NULL` means "not set at this level", and an unset thread inherits the current personality and account values (a change to them reaches existing threads).
 
 A **sandboxed** thread (`context_scope: sandbox`, which is what the Discord relay creates) takes only its own and a job's values: other people start turns there on the owner's account, so the owner's modes, personality and account default must not start Advanced or a high effort for them. It runs Standard at the model's default effort unless the thread itself is given a setting.
 
-When a mode overrides the thread's own setting, the composer shows the effective value and says the mode set it (with a tooltip explaining that the mode's setting wins while it is active).
+When the mode supplies the value, the composer shows it and says the mode set it; when the thread's own value overrides a value the mode sets, the composer says so ("Overrides the Research mode's Advanced in this thread").
 
 ### 3. Reasoning effort: one capability check, one mapping per provider
 
@@ -71,8 +74,9 @@ Mapping (`provider` package):
 - **Qwen (DashScope):** Qwen 3.x hybrids and `qwen-plus`/`qwen-flash` are `optional`: off → `enable_thinking: false`; a level turns thinking on with a `thinking_budget` (2k/6k/12k), or on Qwen 3.8 with `reasoning_effort` (low/medium/xhigh). A few thinking-only IDs are `always`.
 - **DeepSeek:** `deepseek-flash` / `deepseek-v4-pro` are `optional` via `reasoning_effort`: off → `none` (and `thinking: disabled`), low → `low`, medium → `high`, high → `max`. Thinking is on by default, and DeepSeek requires a tool-calling turn's `reasoning_content` echoed back, so reasoning is captured and replayed on every DeepSeek turn (this fixes a 400 on the second tool round).
 - **Mistral:** hybrid models (Small 4, Medium 3.5, Large 4) take only `reasoning_effort` `none`/`high` (`toggle`). While reasoning, Mistral returns content as typed chunks, which the adapter parses (thinking → reasoning, text → reply) and replays as chunks. Aliases (`mistral-small-latest`, `mistral-large-latest`) stay `none`: their target changes without notice.
+- **Meta Muse (`always`):** `reasoning_effort` = the level. Muse Ember reasons at `max` when nothing is sent, which can use up the output cap, so an unset effort sends `low`, and that is the native level for metering. `none` is refused. The API does not return the thinking, so there is none to show.
 - **The rules fail closed.** Each provider's table (`internal/models/reasoning_models.go`) lists the model families it supports; a model the tables do not list is `none`, so nothing is sent and its request is what it was before this ADR. Sending a control a model rejects fails the turn; leaving a new model out only hides the setting until it is added.
-- DeepSeek, Qwen and Mistral share one adapter core (`reasoningChatAdapter`) that captures, streams and replays reasoning; MiMo keeps its own (truncation fallback).
+- DeepSeek, Qwen, Mistral and Meta share one adapter core (`reasoningChatAdapter`) that captures, streams and replays reasoning; MiMo keeps its own (truncation fallback).
 
 Capturing OpenAI and Anthropic reasoning follows the z.ai pattern exactly: the adapter implements `ReasoningStreamer`, streams through `reasoningRelay`, and accumulates a `reasoningLog` that becomes `GenerateResponse.Reasoning` and finally `model_reasoning`.
 It happens only when the effective effort is not `off`, so turns without an explicit effort are unchanged.
@@ -104,6 +108,7 @@ outer cap reached → the existing ForceFinalResponse
   A simple question therefore ends after one step, exactly like Standard; a multi-step task keeps going while it has open work.
   No extra "is it done?" model call is made.
 - **Stall guard:** two continuation nudges in a row that produce no tool call and no plan change end the run with the latest text.
+  Amended (what-iff#763): a tool call counts only when it succeeded. A step whose calls all failed is not progress, including a step the round cap ended, and two in a row end the run as `stalled` (with tool results pending, through the forced final answer). Separately, a tool that fails five times in a row is withdrawn for the rest of the turn in both loops.
 - **Limits:** `AGENT_ADVANCED_MAX_STEPS` (default 50, at most 500) and `AGENT_ADVANCED_MAX_DURATION` (default 60 minutes, at most 6 hours) are the deployment defaults. An invalid value falls back to the default and a value above its bound is clamped, each with a warning. A deployment's meter can set them per account or plan (`metering.AdvancedLimiter`); its values replace the defaults they set and are clamped to the same bounds.
 - **Stopping at a limit.** A run stopped by the step or time limit is asked, with tools off, for a reply that says what it completed and what is still open, instead of keeping a mid-work note ("next I'll check X") as the answer. With tool results pending, the existing forced final answer is used. A run the quota stops makes no further call (it would spend past the quota): if it stopped right after an answer, that answer is the reply; mid-step, the reply is a fixed note saying the account reached its usage limit, with the notes and plan saved alongside. Stop (a cancelled context) is never mistaken for a quota refusal, and a meter that cannot decide (`Decision.Err`, a database error; retried once) fails the run rather than ending it as out of quota.
 - **Carrying unfinished work.** When the thread's latest reply is a run that stopped before its work was done (any end other than `done`) at most a week ago, the next Advanced turn is told its open plan items, so "continue" picks them up instead of starting over. They are inserted as a user-role note quoting the earlier run, not as developer instructions: the items were written by the model, possibly steered by tool output.

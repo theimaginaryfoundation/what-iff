@@ -202,6 +202,9 @@ func TestProviderCalls_TimedOutRequestIsNotSentAgain(t *testing.T) {
 		"qwen": func(url string, c *http.Client) error {
 			return adapterCall(NewQwenAdapter(NewQwenProvider("k", url, nil, c), chatParams, nil, nil))
 		},
+		"meta": func(url string, c *http.Client) error {
+			return adapterCall(NewMetaAdapter(NewMetaProvider("k", url, nil, c), chatParams, nil, nil))
+		},
 		"xiaomi": func(url string, c *http.Client) error {
 			return adapterCall(NewXiaomiAdapter(NewXiaomiProvider("k", url, nil, c), chatParams, nil, nil))
 		},

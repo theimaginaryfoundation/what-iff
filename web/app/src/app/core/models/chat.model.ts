@@ -52,9 +52,9 @@ export interface Chat {
   /** The folder or shared sandbox the thread is in (`ChatGroup`), null for none. */
   group_id?: string | null;
   /**
-   * The thread's own reasoning effort (ADR 0x026). Null when the thread sets none: each turn then
-   * uses its personality's, then the account default (neither in a sandboxed thread). An active
-   * mode's value overrides it for a turn (not in a sandboxed thread), and an agent job's overrides
+   * The thread's own reasoning effort (ADR 0x026), which wins over an active mode's (what-iff#764).
+   * Null when the thread sets none: each turn then uses the active mode's, then its personality's,
+   * then the account default (none of those in a sandboxed thread). An agent job's overrides
    * everything. See `resolveEffectiveTurnSettings`.
    */
   reasoning_effort?: ReasoningEffort | null;

@@ -155,7 +155,7 @@ func ZAIReasoningEffortFor(effort models.ReasoningEffort) anthropic.OutputConfig
 	return ZAIReasoningEffort
 }
 
-// Chat Completions providers (Gemini, Qwen, DeepSeek, Mistral). Their requests share one
+// Chat Completions providers (Gemini, Qwen, DeepSeek, Mistral, Meta). Their requests share one
 // params type; provider-specific fields go in through mergeChatExtraFields so one setting never
 // erases another.
 
@@ -257,5 +257,25 @@ func ApplyMistralReasoning(params *openai.ChatCompletionNewParams, effort models
 		return
 	}
 	params.ReasoningEffort = shared.ReasoningEffortHigh
+	raiseChatOutputCap(params)
+}
+
+// ApplyMetaReasoning sets reasoning_effort on a Meta Muse request. Unlike the other mappings it
+// always sends one: Muse models always reason, and left alone Muse Ember does so at max, which can
+// spend the whole output cap before any reply text. No selection sends low. Muse rejects "none",
+// so off is its lowest level, minimal; a caller that maps the selection through the model's support
+// first (models.EffectiveReasoningEffort) sends low for off, as for every always-reasoning model.
+func ApplyMetaReasoning(params *openai.ChatCompletionNewParams, effort models.ReasoningEffort) {
+	if params == nil {
+		return
+	}
+	switch effort {
+	case "":
+		params.ReasoningEffort = shared.ReasoningEffortLow
+	case models.ReasoningEffortOff:
+		params.ReasoningEffort = shared.ReasoningEffortMinimal
+	default:
+		params.ReasoningEffort = shared.ReasoningEffort(effort)
+	}
 	raiseChatOutputCap(params)
 }
