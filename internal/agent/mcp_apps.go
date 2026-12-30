@@ -143,7 +143,8 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 		return nil, fmt.Errorf("%w: %w", ErrMCPAppUnavailable, err)
 	}
 	policy := mcpclient.AppContentSecurityPolicy(res.CSP)
-	// The view's own last call when it made one (CallMCPAppTool), so its input matches its result.
+	// The view's own call that finished the model's failed one, when it made one (saveMCPAppCall),
+	// so its input matches its result.
 	input := json.RawMessage(tc.ToolInput)
 	if len(tc.App.Input) > 0 {
 		input = tc.App.Input

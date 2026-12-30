@@ -20,9 +20,9 @@ type ToolCallApp struct {
 	// Unattended is set when the call ran on a turn nobody was watching (a job, a relay). Its view
 	// shows a result, and may call only read-only tools (CallMCPAppTool).
 	Unattended bool `json:"unattended,omitempty"`
-	// Input is the arguments of the view's last successful call of its own tool, sent to the view in
-	// place of the model's input; empty until it makes one. The tool call's own input is the model's
-	// and does not change.
+	// Input is the arguments of the view's first successful call of its own tool after the model's
+	// call failed, sent to the view in place of the model's input; empty until it makes one. The
+	// tool call's own input is the model's and does not change.
 	Input json.RawMessage `json:"input,omitempty"`
 	// Result is the tool's CallToolResult as the server sent it (content, structuredContent),
 	// capped; empty when it was too large to keep. After the view's own successful call, it is that
