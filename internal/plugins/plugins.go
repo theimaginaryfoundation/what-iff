@@ -117,7 +117,8 @@ type AccountDeleter interface {
 
 // Completer makes one stateless model call as a user, on a model the user may use, through
 // the same provider paths and metering a chat turn on that model gets (models.CompletionRequest).
-// The errors are the agent's: models.ErrInvalidCompletionRequest, agent.ErrTurnModelUnavailable,
+// The errors are the agent's: models.ErrInvalidCompletionRequest,
+// datastore.ErrAccountPendingDeletion, agent.ErrTurnModelUnavailable,
 // agent.ErrCompletionModelUnreachable, agent.ErrQuotaExceeded and *agent.CompletionCallError, or
 // those of datastore.CheckAccountAccess for an account the build refuses or could not check;
 // anything else is an internal failure.
