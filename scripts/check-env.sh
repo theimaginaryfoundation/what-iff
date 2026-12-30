@@ -84,6 +84,9 @@ compose_user="$(envval CHATAPP_DB_USER)"; compose_user="${compose_user:-chatapp}
 compose_pass="$(envval CHATAPP_DB_PASSWORD)"; compose_pass="${compose_pass:-chatapp}"
 compose_name="$(envval CHATAPP_DB_NAME)"; compose_name="${compose_name:-chatapp}"
 compose_port="$(envval CHATAPP_DB_EXPOSED_PORT)"; compose_port="${compose_port:-5432}"
+case "$compose_port" in
+  *:*) err "CHATAPP_DB_EXPOSED_PORT ($compose_port) must be a port only; put the address in CHATAPP_DB_BIND_ADDR" ;;
+esac
 if [ -n "$db_user" ] && [ "$db_user" != "$compose_user" ]; then
   warn "DB_USER ($db_user) != compose CHATAPP_DB_USER ($compose_user)"
 fi
