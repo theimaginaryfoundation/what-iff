@@ -147,12 +147,7 @@ func (r *mentionResolver) line(line string) string {
 		rest := line[i:]
 		// Inline code, copied as it is.
 		if rest[0] == '`' {
-			n := len(rest) - len(strings.TrimLeft(rest, "`"))
-			if end := closingTicks(rest[n:], n); end >= 0 {
-				b.WriteString(rest[:n+end+n])
-				i, prev = i+n+end+n, '`'
-				continue
-			}
+			n, _ := codeSpan(rest)
 			b.WriteString(rest[:n])
 			i, prev = i+n, '`'
 			continue
@@ -256,6 +251,17 @@ func rawMention(text string) (string, int) {
 		return "", 0
 	}
 	return id, len(text) - len(body) + len(id) + 1
+}
+
+// codeSpan reads the inline code at the start of text, which starts with a backtick: a run of
+// backticks, what follows, and the next run of exactly as many. It returns the span's length and
+// true, or, when no run closes it, the opening run's length and false (those backticks are text).
+func codeSpan(text string) (int, bool) {
+	n := len(text) - len(strings.TrimLeft(text, "`"))
+	if end := closingTicks(text[n:], n); end >= 0 {
+		return n + end + n, true
+	}
+	return n, false
 }
 
 // closingTicks is where the run of exactly n backticks that ends inline code starts, or -1.

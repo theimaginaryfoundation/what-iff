@@ -129,15 +129,16 @@ const minNameRunes = 2
 
 // NamedBy reports whether m names the bot: one of names, as a whole word in any capitals ("hey
 // vix," names Vix; "vixen" does not). Text and names are compared case-folded and in Unicode
-// NFC, so "ΟΔΥΣΣΕΥΣ" names "Οδυσσευς" and a decomposed "zoë" names "Zoë". A custom emoji
-// (<:vix:123>) is not a name. Like Triggered, the bot's own messages and webhooks never count.
+// NFC, so "ΟΔΥΣΣΕΥΣ" names "Οδυσσευς" and a decomposed "zoë" names "Zoë". Only the author's
+// own words count (ownWords): a name in a custom emoji, a link, code or a quote is not someone
+// talking to the bot. Like Triggered, the bot's own messages and webhooks never count.
 // Whether a name starts a turn is the binding's choice (answer_name), checked by the caller;
 // without the Message Content intent an untagged message has no text, so nothing matches.
 func NamedBy(m InboundMessage, botUserID string, names []string) bool {
 	if botUserID == "" || m.WebhookID != "" || m.AuthorID == botUserID || strings.TrimSpace(m.Content) == "" {
 		return false
 	}
-	content := foldForNames(customEmoji.ReplaceAllString(m.Content, " "))
+	content := foldForNames(ownWords(m.Content))
 	for _, name := range names {
 		name = foldForNames(strings.TrimSpace(name))
 		if utf8.RuneCountInString(name) < minNameRunes {
@@ -158,9 +159,64 @@ func NamedBy(m InboundMessage, botUserID string, names []string) bool {
 	return false
 }
 
+// ownWords is message text without what its author pasted or quoted, for NamedBy: code blocks,
+// inline code, quoted lines, links and custom emoji. Code is read as Discord shows a typed
+// message: a block runs from ``` anywhere in a line to the next ```, inline code is a run of
+// backticks closed by a run of the same length (codeSpan), on one line or across several, and
+// backticks never closed are plain text. Code goes first, so a > in code quotes nothing. A quoted
+// line starts with "> " after any spaces, and every line from one that starts ">>> " is quoted.
+// Each piece taken out leaves a mark (taken) that is not a space, so the words either side stay
+// apart and a > after code ("`count` > 0") does not start a quote. The text of a masked link
+// ([ask Vix](https://…)) stays: its author wrote it.
+func ownWords(content string) string {
+	lines := strings.Split(withoutInlineCode(codeBlock.ReplaceAllString(content, taken)), "\n")
+	for i, line := range lines {
+		quote := strings.TrimLeft(line, " ")
+		if strings.HasPrefix(quote, ">>> ") {
+			lines = lines[:i]
+			break
+		}
+		if strings.HasPrefix(quote, "> ") {
+			lines[i] = ""
+		}
+	}
+	return customEmoji.ReplaceAllString(webLink.ReplaceAllString(strings.Join(lines, "\n"), taken), taken)
+}
+
+// taken is what ownWords leaves where it took something out: neither a space nor part of a word.
+const taken = "\x00"
+
+// withoutInlineCode is text with each code span (codeSpan) left as taken.
+func withoutInlineCode(text string) string {
+	var b strings.Builder
+	for {
+		tick := strings.IndexByte(text, '`')
+		if tick < 0 {
+			b.WriteString(text)
+			return b.String()
+		}
+		b.WriteString(text[:tick])
+		n, closed := codeSpan(text[tick:])
+		if closed {
+			b.WriteString(taken)
+		} else {
+			b.WriteString(text[tick : tick+n])
+		}
+		text = text[tick+n:]
+	}
+}
+
+// codeBlock is a Discord code block in a typed message: from ``` to the next ```, wherever in a
+// line either one is.
+var codeBlock = regexp.MustCompile("(?s)```.+?```")
+
 // customEmoji is a Discord custom emoji in message text (<:name:id>, animated <a:name:id>),
 // whose name is not someone saying the bot's name.
 var customEmoji = regexp.MustCompile(`<a?:[^:>\s]+:\d+>`)
+
+// webLink is a web address in message text, which Discord shows as a link (also inside <…>, which
+// only hides its preview, and ends at its >). Its path or host is not someone saying the bot's name.
+var webLink = regexp.MustCompile(`(?i)\bhttps?://[^\s>]+`)
 
 // foldForNames puts s in the form NamedBy compares: Unicode NFC, case-folded. A Caser is not
 // safe to share between goroutines, so each call makes its own.
