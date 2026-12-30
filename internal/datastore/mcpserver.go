@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entchatmcptoolstate "github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
+	entoauth "github.com/theimaginaryfoundation/what-iff/ent/mcpoauthsession"
 	entmcp "github.com/theimaginaryfoundation/what-iff/ent/mcpserver"
 	"github.com/theimaginaryfoundation/what-iff/ent/ritual"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
@@ -101,6 +102,7 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 	}
 
 	m := &models.MCPServer{
+		SavedFor:                   connectorAddresses(e),
 		ID:                         e.ID,
 		UserID:                     userID,
 		Name:                       e.Name,
@@ -450,6 +452,8 @@ func (d *Datastore) validateUserOwnsMCPServerIDs(ctx context.Context, tx *ent.Tx
 // and OAuth token-specific methods for those fields.
 // Auth token update semantics are controlled via authTokenUpdate.
 // ritualIDsUpdate: nil means do not change ritual links; non-nil replaces the set (empty clears).
+// server is an edited copy of what the store returned. ErrMCPServerMoved refuses one read before the
+// connector got another address.
 func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, server models.MCPServer, authTokenUpdate models.MCPServerAuthTokenUpdate, oauthSecretUpdate models.MCPOAuthSecretUpdate, ritualIDsUpdate *[]uuid.UUID) (*models.MCPServer, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -468,6 +472,7 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 			entmcp.ID(server.ID),
 			entmcp.HasOwnerWith(user.ID(userID)),
 		).
+		Modify(lockRowForUpdate). // tokens saved meanwhile would belong to the connector as it was
 		Only(ctx)
 	if ent.IsNotFound(err) {
 		tx.Rollback()
@@ -477,6 +482,12 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		d.logger.Error("failed to query mcp server", zap.Error(err))
 		tx.Rollback()
 		return nil, err
+	}
+	if connectorAddresses(current) != server.SavedFor {
+		// Every column is written from the copy, but the secrets it leaves alone are the row's: they
+		// were saved for the address the connector has now, not for the one in the copy.
+		tx.Rollback()
+		return nil, ErrMCPServerMoved
 	}
 
 	update := tx.MCPServer.UpdateOneID(server.ID).
@@ -520,6 +531,15 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 			ClearOauthAccessTokenExpiresAt().ClearOauthRefreshTokenExpiresAt().
 			ClearOauthAuthenticatedAt().SetOauthRefreshFailCount(0).
 			SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
+		// So does a sign-in under way: its answer is not for the new client or server. Its session is
+		// deleted, as one marked consumed is one whose tokens may still arrive.
+		if _, err := tx.MCPOAuthSession.Delete().
+			Where(entoauth.HasMcpServerWith(entmcp.ID(server.ID)), entoauth.ConsumedAtIsNil()).
+			Exec(ctx); err != nil {
+			d.logger.Error("failed to end a sign-in of a changed mcp server", zap.Error(err))
+			tx.Rollback()
+			return nil, err
+		}
 	}
 	if current.Status == models.MCPServerStatusInvalid && d.connectionChanged(current, server, authTokenUpdate, oauthSecretUpdate) {
 		// The old way to connect was refused for good, which says nothing about the new one. An
@@ -1378,6 +1398,10 @@ func (d *Datastore) connectionChanged(current *ent.MCPServer, next models.MCPSer
 		strings.TrimSpace(current.AuthMode) != strings.TrimSpace(next.AuthMode) ||
 		oauthClientChanged(current, next) ||
 		!slices.Equal(headers, next.CustomHeaders)
+}
+
+func connectorAddresses(e *ent.MCPServer) models.MCPServerAddresses {
+	return models.MCPServerAddresses{ServerURL: e.ServerURL, OAuthTokenURL: e.OauthTokenURL}
 }
 
 // oauthClientChanged reports whether an update moves the connector to another OAuth client,

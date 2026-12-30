@@ -29,7 +29,10 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
 - **Connector settings (ADR 0x061, `connector_settings.go`):** `unattended_writes`, `views_disabled` and `custom_headers` on create and update; responses carry `custom_header_names` only.
   On update a header sent without a value keeps its saved value (matched case-insensitively), one left out is removed, and `null` or `[]` removes them all; validation is `models.ResolveMCPCustomHeaders`.
   A passing connection test marks the connector healthy only when what it tested is what is saved (`sameConnection`), and never clears `needs_more_access`, which waits for a sign-in.
-  A connection test sends saved header values only when `server_url` is the saved connector's server, like the OAuth token.
+- **A saved secret is only sent to the address it was saved for (`saved_secrets.go`):** the header token and custom header values belong to `server_url` (compared canonically, path included), the OAuth client secret to `oauth_token_url`.
+  A connection test of another address leaves them out and asks for the token; an update that moves the connector answers 400 unless it brings them again or removes them.
+  An update that overlapped with a move answers 409 and saves nothing (`datastore.ErrMCPServerMoved`).
+  A secret the connector's auth mode does not use is removed on a move, so switching the mode later can't send it either.
 - **OAuth set up from the URL (issue #517, `oauth_discovery.go`):** `POST /mcp-servers/oauth/discover` previews what an MCP server says about signing in; create/update with **`oauth_auto: true`** discovers it again and gets a client (`mcpoauth.AutoConfigure`), ignoring the endpoint, scope and PKCE fields.
   A discovered connector whose URL changes is discovered again; one whose endpoints or client ID are edited by hand becomes manual (`clearDiscovered`).
   Failures answer **422** with `mcp_oauth_not_required`, `mcp_oauth_client_id_required` or `mcp_oauth_discovery_failed`.
@@ -42,6 +45,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
 
 - `handler_test.go` — connection testing, OAuth start and callback, and URL validation on create and update (`TestSavingMCPServerValidatesURLs`: private, CGNAT, NAT64, resolved hostnames, loopback with and without the flag, OAuth endpoints, and renaming a legacy connector).
 - `oauth_discovery_test.go` — discovery, auto setup, the callback's tool listing and the metadata document.
+- `saved_secrets_test.go` — which updates may keep a saved token, header value or client secret.
 
 ## Related documentation
 

@@ -26,8 +26,8 @@ import (
 
 type Store interface {
 	GetMCPServer(ctx context.Context, userID, id uuid.UUID) (*models.MCPServer, error)
-	CreateMCPOAuthSession(ctx context.Context, userID, mcpServerID uuid.UUID, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
 	ConsumeMCPOAuthSessionByState(ctx context.Context, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
+	CreateMCPOAuthSession(ctx context.Context, userID uuid.UUID, connector models.MCPServer, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
 	SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpServerID uuid.UUID, set models.MCPOAuthTokenSet) error
 	MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, failure models.MCPOAuthRefreshFailure) error
 	ListOAuthMCPServersDueForRefresh(ctx context.Context, before time.Time, limit int) ([]*models.MCPServer, error)
@@ -176,7 +176,7 @@ func (s *Service) StartAuth(ctx context.Context, userID, connectorID uuid.UUID, 
 		}
 		challenge = pkceS256Challenge(codeVerifier)
 	}
-	if _, err := s.store.CreateMCPOAuthSession(ctx, userID, connectorID, state, codeVerifier, normalizedRedirectAfter, time.Now().UTC().Add(10*time.Minute)); err != nil {
+	if _, err := s.store.CreateMCPOAuthSession(ctx, userID, *server, state, codeVerifier, normalizedRedirectAfter, time.Now().UTC().Add(10*time.Minute)); err != nil {
 		return "", err
 	}
 
@@ -271,6 +271,7 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 		RefreshToken:    tokenRes.RefreshToken,
 		AuthenticatedAt: &now,
 		LastRefreshAt:   &now,
+		IssuedFor:       server,
 	}
 	if tokenRes.ExpiresIn > 0 {
 		expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
@@ -279,6 +280,9 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	err = s.store.SaveMCPServerOAuthTokens(ctx, session.UserID, session.MCPServerID, tokenSet)
 	if errors.Is(err, datastore.ErrMCPServerNotFound) {
 		return fail(redirect, server.ID, "This connector was deleted, so there is nothing to sign in to."), nil
+	}
+	if errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
+		return fail(redirect, server.ID, "This connector was changed during the sign-in. Start authentication again."), nil
 	}
 	if err != nil {
 		log.Error("failed to save mcp oauth tokens after a sign-in", zap.Error(err))

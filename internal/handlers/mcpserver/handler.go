@@ -285,14 +285,14 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 			return
 		}
 		saved = current
-		testServer.AuthToken = strings.TrimSpace(current.AuthToken)
 		testServer.AuthMode = strings.TrimSpace(current.AuthMode)
-		// The OAuth token was issued for the saved server (its RFC 8707 audience), so it goes only
-		// to that server: a URL edited in the form but not saved yet is tested as not signed in.
-		if sameMCPResource(serverURL, current.ServerURL) {
+		// Saved secrets go only to the saved server: the OAuth token was issued for it (its RFC 8707
+		// audience), and the header token and custom header values were entered for it. A URL edited
+		// in the form but not saved yet is tested without them.
+		if !addressMoved(current.ServerURL, serverURL) {
+			testServer.AuthToken = strings.TrimSpace(current.AuthToken)
 			testServer.OAuthAccessToken = strings.TrimSpace(current.OAuthAccessToken)
 			testServer.OAuthAccessTokenExpiresAt = current.OAuthAccessTokenExpiresAt
-			// Saved custom header values may be keys for that server: same rule.
 			testServer.CustomHeaders = current.CustomHeaders
 		}
 	}
@@ -319,6 +319,11 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 			ToolCount: 0,
 			Message:   "OAuth connectors require Authenticate/Reauthenticate before testing tool discovery.",
 		})
+		return
+	}
+	if saved != nil && saved.AuthToken != "" && !req.Authentication.IsSet && addressMoved(saved.ServerURL, serverURL) {
+		// Without the token the test would only say that the new address refused the request.
+		handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, testMCPServerConnectionResponse{Message: sentence(errTokenOfOldAddress.Error())})
 		return
 	}
 
@@ -526,7 +531,7 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		updated.FixedArguments = fixedArguments
 	}
 	if err := applyConnectorSettings(&updated, current, req.UnattendedWrites, req.ViewsDisabled, req.CustomHeaders); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, sentence(err.Error()), nil)
 		return
 	}
 	if req.OAuthAuthURL != nil {
@@ -638,10 +643,19 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 			oauthSecretUpdate.Value = strings.TrimSpace(*req.OAuthClientSecret.Value)
 		}
 	}
+	if err := dropSecretsOfOldAddresses(current, &updated, &authTokenUpdate, &oauthSecretUpdate); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, sentence(err.Error()), nil)
+		return
+	}
 
 	server, err := h.provider.UpdateMCPServer(r.Context(), userID, updated, authTokenUpdate, oauthSecretUpdate, req.RitualIDs)
 	if ent.IsNotFound(err) || err == datastore.ErrMCPServerNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "MCP server not found", err)
+		return
+	}
+	if errors.Is(err, datastore.ErrMCPServerMoved) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"This connector's address was changed at the same time, so nothing was saved. Load it again, then repeat your change.", nil)
 		return
 	}
 	if errors.Is(err, datastore.ErrInvalidRequestBody) {

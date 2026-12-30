@@ -65,7 +65,9 @@ Each connector gets a list of **custom headers** (name and value), sent on every
 - At most 10 headers, values at most 4 KiB each.
 - Headers are not sent to OAuth endpoints; they belong to the MCP server only.
 - The form never holds a saved value: a saved header comes back as its name, and is sent back without a value to keep it.
-  A connection test sends saved values only to the connector's saved server URL, the rule the OAuth token already follows.
+  A connection test sends saved values only to the connector's saved server URL, the rule the OAuth token and the header token follow too.
+- Moving a connector to another server URL needs the values entered again (or removed): a saved secret is only sent to the address it was saved for.
+  Of two overlapping updates, one that was read before the other moved the connector is refused (409).
 - A value that cannot be decrypted is left out (never sent as ciphertext) and the connector reports it, as for the auth token.
 
 ### 5. A cut tool list shows on the connector

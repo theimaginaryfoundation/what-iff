@@ -463,6 +463,7 @@ func TestConnectionTestOfUnsavedSettings(t *testing.T) {
 		assert.Zero(t, tracker.saved().ToolCount)
 	}
 	stillBroken(map[string]any{"authentication": "Bearer right"})
+	assert.False(t, tracker.test(map[string]any{"server_url": open.URL}), "the saved key is not for another server")
 	stillBroken(map[string]any{"server_url": open.URL, "authentication": nil})
 	srv.Set(func(o *mcptest.Options) { o.Headers = map[string]string{"X-Workspace": "web"} })
 	stillBroken(map[string]any{"custom_headers": []map[string]any{{"name": "X-Workspace", "value": "web"}}})
@@ -510,6 +511,7 @@ func TestConnectorWithAKeyMovedToAnotherServer(t *testing.T) {
 	r.say("get ready", tracker.loads("search"), says("Ready."))
 
 	next := r.server(opts, mcptest.Tool{Name: "list_boards", Run: func(*mcptest.Call) mcptest.Result { return mcptest.Text("two boards") }})
+	assert.Equal(t, http.StatusBadRequest, r.request("PATCH", tracker.path(), map[string]any{"server_url": next.URL}, nil), "the saved key stays behind")
 	r.must("PATCH", tracker.path(), map[string]any{"server_url": next.URL, "authentication": "Bearer key"}, nil)
 
 	tn := r.say("list them", tracker.loads("list_boards"), calls(tracker.tool("list_boards"), nil), says("Two."))
