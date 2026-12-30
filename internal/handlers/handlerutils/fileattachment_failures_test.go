@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/filechunker"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry/telemetrytest"
 	"go.uber.org/zap"
@@ -107,6 +110,20 @@ func TestProcessUploadRejectsAnImageThatCannotBeDecoded(t *testing.T) {
 	require.ErrorAs(t, err, &ue)
 	require.Equal(t, http.StatusBadRequest, ue.Status)
 	require.Equal(t, "Invalid image", ue.Message)
+}
+
+func TestProcessUploadSaysWhenAnImageHasTooManyPixels(t *testing.T) {
+	var strip bytes.Buffer
+	require.NoError(t, png.Encode(&strip, image.NewGray(image.Rect(0, 0, 1, 70_000))))
+
+	_, tempPath, err := ProcessUpload(context.Background(), uuid.New(), &strip, "pic.png")
+
+	require.Empty(t, tempPath)
+	var ue *UploadError
+	require.ErrorAs(t, err, &ue)
+	require.ErrorIs(t, err, imageutil.ErrTooLarge)
+	require.Equal(t, http.StatusBadRequest, ue.Status)
+	require.Equal(t, ImageTooLargeMessage, ue.Message)
 }
 
 // Without its key a file may not be found again, so it counts as not saved.

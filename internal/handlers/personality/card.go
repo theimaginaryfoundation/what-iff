@@ -5,9 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif" // decoders for cover images that are not already PNG
-	_ "image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
@@ -18,6 +15,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/stcard"
@@ -233,10 +231,11 @@ func toPNG(img []byte) ([]byte, error) {
 	if stcard.IsPNG(img) {
 		return img, nil
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(img))
+	decoded, _, done, err := imageutil.Decode(img)
 	if err != nil {
 		return nil, fmt.Errorf("decode cover image: %w", err)
 	}
+	defer done()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, decoded); err != nil {
 		return nil, err
