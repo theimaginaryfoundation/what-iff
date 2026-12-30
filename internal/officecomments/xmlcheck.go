@@ -10,9 +10,10 @@ import (
 )
 
 // CheckXML reports why Office would refuse a part: encoding/xml alone also takes a second root
-// element, text outside the root, an attribute written twice and a prefix that is not declared.
+// element, text outside the root, an attribute written twice and a prefix that is not declared. It
+// also refuses a part past the limits of a Decoder.
 func CheckXML(data []byte) error {
-	d := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))))
+	d := NewDecoder(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")))
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	inScope := map[string]int{"": 1, "xmlns": 1, "http://www.w3.org/XML/1998/namespace": 1}
 	var declared [][]string // the namespaces each open element declares
