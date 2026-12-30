@@ -132,7 +132,7 @@ func (t *MoveFilesTool) Move(ctx context.Context, chat *models.Chat, args []byte
 				continue
 			}
 		}
-		return fail(fmt.Sprintf("%q is not a file id; use the ids list shows, or the name of a file you made earlier in this turn", raw))
+		return fail(notAFileIDMessage(raw, pendingTurnFilesFrom(ctx)))
 	}
 	var folder string
 	if a.Folder != nil {
@@ -212,4 +212,28 @@ func (t *MoveFilesTool) Move(ctx context.Context, chat *models.Chat, args []byte
 		res.Note = note
 	}
 	return marshalToolResult(res, moveFilesToolName)
+}
+
+// notAFileIDMessage explains an id that is neither a file id nor the name of a file made earlier in
+// the turn. It names the files the model can refer to by name, or says there are none: told only
+// "or the name of a file you made", a model kept guessing names for an image it could see but had
+// no id for, call after call (what-iff#763).
+func notAFileIDMessage(raw string, pending []*models.FileAttachment) string {
+	msg := fmt.Sprintf("%q is not a file id. Use the ids list (kind=\"files\") shows. ", raw)
+	const maxNames = 20
+	var names []string
+	for _, f := range pending {
+		if f != nil && strings.TrimSpace(f.Name) != "" {
+			names = append(names, fmt.Sprintf("%q", f.Name))
+		}
+	}
+	if len(names) > maxNames {
+		names = append(names[:maxNames], "…")
+	}
+	if len(names) > 0 {
+		return msg + "The files made earlier in this turn, which you can name instead, are: " + strings.Join(names, ", ") + "."
+	}
+	return msg + "No files were made earlier in this turn, so there is no name to use instead. " +
+		"An image you can see but have no id for, such as an expression portrait, cannot be moved by name: " +
+		"find its id with list first, or leave it. Do not retry with another name."
 }

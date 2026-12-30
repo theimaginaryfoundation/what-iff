@@ -1172,6 +1172,9 @@ type chatContext struct {
 	mcpApps map[string]*models.ToolCallApp
 	// elicitations counts the MCP elicitation requests shown this turn (maxElicitationsPerTurn).
 	elicitations int
+	// toolFailures counts each tool's failed calls in a row and switches a tool off for the rest
+	// of the turn once it keeps failing (tool_failure_guard.go, what-iff#763).
+	toolFailures toolFailureGuard
 	// steerNotes are the follow-ups the person sent while the turn ran and it took in (ADR 0x042),
 	// kept for an Advanced run's compacted work log.
 	steerNotes []string
