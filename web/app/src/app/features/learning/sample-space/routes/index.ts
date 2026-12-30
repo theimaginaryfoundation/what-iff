@@ -2,6 +2,7 @@ import { EDITION_SAMPLE_ROUTES } from '../../../../extensions/learning-samples';
 import type { SampleRoute } from '../sample-route';
 import { ACCOUNT_ROUTES } from './account';
 import { FILE_ROUTES } from './files';
+import { FOLDER_ROUTES } from './folders';
 import { MEMORY_ROUTES } from './memory';
 import { PERSONALITY_ROUTES } from './personalities';
 import { SEARCH_ROUTES } from './search';
@@ -15,6 +16,7 @@ export const SAMPLE_ROUTES: readonly SampleRoute[] = [
   ...FILE_ROUTES,
   ...PERSONALITY_ROUTES,
   ...THREAD_ROUTES,
+  ...FOLDER_ROUTES,
   ...MEMORY_ROUTES,
   ...WORK_ROUTES,
   ...SEARCH_ROUTES,

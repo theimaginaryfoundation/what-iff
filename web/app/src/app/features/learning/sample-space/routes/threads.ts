@@ -37,7 +37,7 @@ const shown = (chat: Chat): Chat => ({
 });
 
 function list(query: URLSearchParams): Chat[] {
-  const [name, search, tag, personality, ids] = ['name', 'search', 'tag', 'personality_id', 'ids'].map(key =>
+  const [name, search, tag, personality, group, ids] = ['name', 'search', 'tag', 'personality_id', 'group_id', 'ids'].map(key =>
     query.get(key)?.toLowerCase(),
   );
   const [from, until] = ['min_date', 'max_date'].map(key => query.get(key));
@@ -47,6 +47,7 @@ function list(query: URLSearchParams): Chat[] {
       (!query.has('is_favorite') || c.is_favorite === (query.get('is_favorite') === 'true')) &&
       (query.get('has_messages') !== 'true' || messagesOf(c.id).length > 0) &&
       (!query.has('source') || c.id in IMPORT_SUMMARIES) &&
+      (!group || (c.group_id || 'none') === group) &&
       (!personality || c.personality_id === personality) &&
       (!ids || ids.split(',').includes(c.id)) &&
       (!tag || c.tags?.includes(tag)) &&
