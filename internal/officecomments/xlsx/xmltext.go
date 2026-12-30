@@ -66,12 +66,19 @@ func (n *node) kid(local string) *node {
 	return nil
 }
 
-// scan reads a part's elements down to maxDepth (the root is depth 0) with their offsets.
+// scan reads a part's elements down to maxDepth (the root is depth 0) with their offsets, and the
+// text of those with no elements inside.
 func scan(data []byte, maxDepth int) (*node, error) {
-	d := xml.NewDecoder(bytes.NewReader(data))
+	d := officecomments.NewDecoder(data)
+	nodes := &officecomments.Nodes{}
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	var root *node
-	var stack []*node
+	type open struct {
+		*node
+		text   []byte
+		parent bool
+	}
+	var stack []open
 	for {
 		off := int(d.InputOffset())
 		tok, err := d.Token()
@@ -83,12 +90,15 @@ func scan(data []byte, maxDepth int) (*node, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if len(stack) >= officecomments.MaxXMLDepth {
-				return nil, officecomments.ErrTooLarge
-			}
 			n := &node{name: t.Name, start: off, tagEnd: int(d.InputOffset())}
 			depth := len(stack)
+			if depth > 0 {
+				stack[depth-1].text, stack[depth-1].parent = nil, true
+			}
 			if depth <= maxDepth {
+				if err := nodes.Keep(len(t.Attr)); err != nil {
+					return nil, err
+				}
 				n.attr = t.Attr
 				if depth > 0 {
 					parent := stack[depth-1]
@@ -97,15 +107,16 @@ func scan(data []byte, maxDepth int) (*node, error) {
 					root = n
 				}
 			}
-			stack = append(stack, n)
+			stack = append(stack, open{node: n})
 		case xml.EndElement:
 			n := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
+			n.node.text = string(n.text)
 			n.endStart = off
 			n.end = int(d.InputOffset())
 		case xml.CharData:
-			if len(stack) > 0 && len(stack) <= maxDepth+1 {
-				stack[len(stack)-1].text += string(t)
+			if len(stack) > 0 && len(stack) <= maxDepth+1 && !stack[len(stack)-1].parent {
+				stack[len(stack)-1].text = append(stack[len(stack)-1].text, t...)
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/officecomments"
 )
@@ -53,8 +54,15 @@ type deck struct {
 	authorsPath string
 	authors     []author
 	newAuthors  []author
-	legacyNames map[string]string
+	// people are the panel's id and name by author id: in lower case for the modern authors, as
+	// written for the legacy ones.
+	people, legacyPeople map[string]personRef
+	// authorIDs are the author ids of the people a comment can be written for, by the panel's id
+	// for a WhatIff person and by name for anyone else.
+	authorIDs map[string]string
 }
+
+type personRef struct{ id, name string }
 
 type slide struct {
 	num   int
@@ -72,7 +80,7 @@ func openDeck(data []byte) (*deck, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &deck{p: p, presPath: p.relTarget("", relOfficeDoc), legacyNames: map[string]string{}}
+	d := &deck{p: p, presPath: p.relTarget("", relOfficeDoc), people: map[string]personRef{}, legacyPeople: map[string]personRef{}, authorIDs: map[string]string{}}
 	pres, _ := p.xml(d.presPath)
 	if p.err != nil {
 		return nil, p.err
@@ -84,35 +92,44 @@ func openDeck(data []byte) (*deck, error) {
 	for _, r := range p.rels(d.presPath) {
 		presRels[r.ID] = r
 	}
+	num := 0
+	listed := map[string]bool{}
 	for _, s := range pres.kid(nsP, "sldIdLst").kids(nsP, "sldId") {
 		r, ok := presRels[s.attrNS(nsR, "id")]
 		if !ok || r.External || r.Type != relSlide {
 			continue
 		}
-		d.slides = append(d.slides, &slide{num: len(d.slides) + 1, path: resolveTarget(d.presPath, r.Target), sldID: s.attr("id")})
+		num++
+		// Each slide has a part of its own; a part listed again is not another slide.
+		if path := resolveTarget(d.presPath, r.Target); !listed[path] {
+			listed[path] = true
+			d.slides = append(d.slides, &slide{num: num, path: path, sldID: s.attr("id")})
+		}
 	}
 	d.authorsPath = p.relTarget(d.presPath, relAuthors)
 	if d.authorsPath != "" {
 		root, _ := p.xml(d.authorsPath)
 		for _, a := range root.kids(nsP188, "author") {
 			in, has := a.lookupAttr("initials")
-			d.authors = append(d.authors, author{id: a.attr("id"), name: a.attr("name"), initials: in, hasInitials: has,
-				userID: a.attr("userId"), providerID: a.attr("providerId")})
+			au := author{id: a.attr("id"), name: a.attr("name"), initials: in, hasInitials: has,
+				userID: a.attr("userId"), providerID: a.attr("providerId")}
+			d.authors = append(d.authors, au)
+			d.indexAuthor(au)
 		}
 	}
 	if path := p.relTarget(d.presPath, relLegacyAuthors); path != "" {
 		root, _ := p.xml(path)
 		for _, a := range root.kids(nsP, "cmAuthor") {
-			d.legacyNames[a.attr("id")] = a.attr("name")
+			d.legacyPeople[a.attr("id")] = person(nil, a.attr("name"))
 		}
 	}
 	return d, nil
 }
 
 // person is the panel's id and name for a comment author.
-func person(a *author, fallbackName string) (string, string) {
+func person(a *author, fallbackName string) personRef {
 	if a != nil && a.providerID == officecomments.WhatIffProvider && a.userID != "" {
-		return officecomments.PersonID(a.providerID, a.userID, a.name), a.name
+		return personRef{officecomments.PersonID(a.providerID, a.userID, a.name), a.name}
 	}
 	name := fallbackName
 	if a != nil && a.name != "" {
@@ -121,37 +138,56 @@ func person(a *author, fallbackName string) (string, string) {
 	if name == "" {
 		name = "Unknown"
 	}
-	return officecomments.PersonID("", "", name), name
+	return personRef{officecomments.PersonID("", "", name), name}
 }
 
-func (d *deck) authorByID(id string) *author {
-	for i := range d.authors {
-		if strings.EqualFold(d.authors[i].id, id) {
-			return &d.authors[i]
-		}
+// indexAuthor makes an author findable by id, and by who they are; the first of two alike stands.
+func (d *deck) indexAuthor(a author) {
+	if key := strings.ToLower(a.id); d.people[key] == (personRef{}) {
+		d.people[key] = person(&a, "")
 	}
-	return nil
+	key := authorKey("", a.name)
+	if a.providerID == officecomments.WhatIffProvider {
+		key = authorKey(a.userID, "")
+	}
+	if _, ok := d.authorIDs[key]; !ok && key != "" {
+		d.authorIDs[key] = a.id
+	}
+}
+
+// authorKey is the key of authorIDs: a WhatIff user id, or else a name.
+func authorKey(userID, name string) string {
+	if userID != "" {
+		return "id:" + userID
+	}
+	if name != "" {
+		return "name:" + name
+	}
+	return ""
+}
+
+// personByID is who an author id names.
+func (d *deck) personByID(id string) personRef {
+	if p, ok := d.people[strings.ToLower(id)]; ok {
+		return p
+	}
+	return person(nil, "")
 }
 
 // authorFor is the author id for a comment's author, adding them when the file has no such author:
 // a WhatIff person by their user id, anyone else by name.
 func (d *deck) authorFor(personID, name string) string {
 	userID := officecomments.ProviderUserID(personID)
-	for _, list := range [][]author{d.authors, d.newAuthors} {
-		for _, a := range list {
-			if userID != "" && a.providerID == officecomments.WhatIffProvider && a.userID == userID {
-				return a.id
-			}
-			if userID == "" && a.name == name && a.providerID != officecomments.WhatIffProvider {
-				return a.id
-			}
-		}
+	key := authorKey(userID, name)
+	if id, ok := d.authorIDs[key]; ok {
+		return id
 	}
 	a := author{id: newGUID(), name: name, initials: initials(name), hasInitials: true, userID: name, providerID: "None"}
 	if userID != "" {
 		a.userID, a.providerID = userID, officecomments.WhatIffProvider
 	}
 	d.newAuthors = append(d.newAuthors, a)
+	d.authorIDs[key] = a.id
 	return a.id
 }
 
@@ -241,6 +277,8 @@ type shape struct {
 	el       *node
 	cNvPr    *node
 	txBody   *node
+	// units is text in UTF-16, once words has been asked for.
+	units []uint16
 }
 
 // shapes are the elements at the top of a slide's shape tree, in order.
@@ -277,6 +315,17 @@ func shapes(slideRoot *node) []shape {
 	return out
 }
 
+// shapesByID are the shapes by id; the first of two with one id stands, as in shapeByID.
+func shapesByID(list []shape) map[string]*shape {
+	out := make(map[string]*shape, len(list))
+	for i := range list {
+		if out[list[i].id] == nil {
+			out[list[i].id] = &list[i]
+		}
+	}
+	return out
+}
+
 func shapeByID(list []shape, id string) *shape {
 	for i := range list {
 		if list[i].id == id {
@@ -292,6 +341,14 @@ func (s *shape) text() string {
 		return ""
 	}
 	return plainText(s.txBody)
+}
+
+// words are length units of the shape's text from start, counted as the browser counts them.
+func (s *shape) words(start, length int) string {
+	if s.units == nil {
+		s.units = utf16.Encode([]rune(s.text()))
+	}
+	return utf16Slice(s.units, start, length)
 }
 
 // width is the shape's width in points, as the browser's deck rounds it, read from the slide or

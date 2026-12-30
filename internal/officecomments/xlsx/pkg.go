@@ -114,6 +114,9 @@ func (p *pkg) save() ([]byte, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
+	if err := officecomments.CheckChanged(p.changed); err != nil {
+		return nil, err
+	}
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	write := func(h *zip.FileHeader, data []byte) error {
@@ -235,15 +238,11 @@ func relTarget(from, to string) string {
 func (p *pkg) addRel(part, typ, target string) string {
 	rels := p.rels(part)
 	n := len(rels) + 1
-	used := func(id string) bool {
-		for _, r := range rels {
-			if r.id == id {
-				return true
-			}
-		}
-		return false
+	used := map[string]bool{}
+	for _, r := range rels {
+		used[r.id] = true
 	}
-	for used(fmt.Sprintf("rId%d", n)) {
+	for used[fmt.Sprintf("rId%d", n)] {
 		n++
 	}
 	id := fmt.Sprintf("rId%d", n)
