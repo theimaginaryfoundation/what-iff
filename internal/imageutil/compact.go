@@ -27,15 +27,18 @@ const pngSignature = "\x89PNG\r\n\x1a\n"
 // CompactPNG re-encodes a PNG as a compact one (see encodeCompactPNG), keeping its
 // dimensions. It is a no-op for anything that is not a PNG (checked by signature,
 // before any decoding), and returns data unchanged when the result would not be
-// smaller. Ancillary chunks (text, EXIF, C2PA provenance) are dropped.
+// smaller. Ancillary chunks (text, EXIF, C2PA provenance) are dropped. One too large to
+// re-encode safely is ErrTooLarge.
 func CompactPNG(data []byte) ([]byte, error) {
 	if !bytes.HasPrefix(data, []byte(pngSignature)) {
 		return data, nil
 	}
-	img, err := png.Decode(bytes.NewReader(data))
+	// Re-encoding holds two more pictures: one of four bytes a pixel and the compact one.
+	img, _, done, err := decode(bytes.NewReader(data), 2*4)
 	if err != nil {
 		return nil, fmt.Errorf("decode PNG: %w", err)
 	}
+	defer done()
 	var out bytes.Buffer
 	if err := encodeCompactPNG(&out, img); err != nil {
 		return nil, err

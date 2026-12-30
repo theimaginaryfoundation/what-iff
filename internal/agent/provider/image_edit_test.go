@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 )
 
 // solidPNG is a w×h PNG of one colour.
@@ -78,6 +79,14 @@ func TestMaskAt_TransparentPixelsAreKept(t *testing.T) {
 	require.Error(t, err, "a white but transparent mask marks nothing")
 	require.Nil(t, area)
 	require.ErrorContains(t, err, "marks no area")
+}
+
+func TestMaskAt_RefusesABaseWithTooManyPixels(t *testing.T) {
+	t.Parallel()
+	mask := leftHalfMask(t, 4, 2)
+	_, err := maskAt(mask, 4096, 4097)
+	require.ErrorIs(t, err, imageutil.ErrTooLarge)
+	require.ErrorContains(t, err, "4096×4097")
 }
 
 func TestMaskGuidePNG_TintsOnlyTheMaskedArea(t *testing.T) {

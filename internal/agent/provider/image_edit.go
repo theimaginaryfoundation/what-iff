@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // register WebP: an accepted upload type
 )
@@ -186,29 +187,39 @@ func editInstructions(images []ImageInput, guideIndex int, nativeMask bool, user
 	return strings.Join(lines, "\n") + "\n\nRequest: " + strings.TrimSpace(userPrompt)
 }
 
+// maxMaskedPixels is the most pixels a base image may have when a mask applies to it: the mask is
+// stretched to the base's size, which takes about 13 bytes a pixel.
+const maxMaskedPixels = 4096 * 4096
+
 // maskThreshold is the brightness (0–255) above which a mask pixel marks the area to change.
 const maskThreshold = 128
 
-// decodeImage decodes an input image.
-func decodeImage(data []byte) (image.Image, error) {
-	img, _, err := image.Decode(bytes.NewReader(data))
+// decodeImage decodes an input image. The caller calls done when it no longer uses the pixels, and
+// decodes no other image before that (imageutil.Decode).
+func decodeImage(data []byte) (img image.Image, done func(), err error) {
+	img, _, done, err = imageutil.Decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("decode image: %w", err)
+		return nil, nil, fmt.Errorf("decode image: %w", err)
 	}
 	if b := img.Bounds(); b.Dx() == 0 || b.Dy() == 0 {
-		return nil, fmt.Errorf("image has no pixels")
+		done()
+		return nil, nil, fmt.Errorf("image has no pixels")
 	}
-	return img, nil
+	return img, done, nil
 }
 
 // maskAt reads mask as the area to change, stretched to w×h: true where a pixel is bright and
 // opaque. A transparent pixel is kept whatever its colour, so a mask drawn on a transparent
 // canvas works as well as one drawn on black.
 func maskAt(mask []byte, w, h int) ([]bool, error) {
-	src, err := decodeImage(mask)
+	if w*h > maxMaskedPixels {
+		return nil, fmt.Errorf("base image is %d×%d: %w to use a mask with", w, h, imageutil.ErrTooLarge)
+	}
+	src, done, err := decodeImage(mask)
 	if err != nil {
 		return nil, fmt.Errorf("mask: %w", err)
 	}
+	defer done()
 	scaled := image.NewNRGBA(image.Rect(0, 0, w, h))
 	xdraw.NearestNeighbor.Scale(scaled, scaled.Bounds(), src, src.Bounds(), xdraw.Src, nil)
 	out := make([]bool, w*h)
@@ -258,18 +269,21 @@ const guideTintStrength = 0.55
 // maskGuidePNG draws the mask onto the base for vendors without a native mask: the base with the
 // area to change tinted magenta.
 func maskGuidePNG(base, mask []byte) ([]byte, error) {
-	src, err := decodeImage(base)
+	w, h, err := imageSize(base)
 	if err != nil {
 		return nil, fmt.Errorf("base image: %w", err)
 	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	area, err := maskAt(mask, w, h)
+	area, err := maskAt(mask, w, h) // before the base is decoded, as only one image may be held
 	if err != nil {
 		return nil, err
 	}
+	src, done, err := decodeImage(base)
+	if err != nil {
+		return nil, fmt.Errorf("base image: %w", err)
+	}
+	defer done()
 	out := image.NewNRGBA(image.Rect(0, 0, w, h))
-	xdraw.Copy(out, image.Point{}, src, b, xdraw.Src, nil)
+	xdraw.Copy(out, image.Point{}, src, src.Bounds(), xdraw.Src, nil)
 	mix := func(a, t uint8) uint8 {
 		return uint8(float64(a)*(1-guideTintStrength) + float64(t)*guideTintStrength)
 	}
