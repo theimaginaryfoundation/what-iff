@@ -90,4 +90,14 @@ func TestUpdatePasswordReturnsANewSession(t *testing.T) {
 }
 
 func TestUpdatePasswordNeedsANewPassword(t *testing.T) {
+	for _, body := range []string{
+		`{"current_password":"old-password"}`,
+		`{"current_password":"old-password","new_password":""}`,
+	} {
+		store := &sessionStore{newPassword: "unset"}
+		rr := httptest.NewRecorder()
+		NewHandler(store, zap.NewNop(), "test").UpdatePassword(rr, signedIn(uuid.New(), http.MethodPut, "/user/password", body))
+		require.Equal(t, http.StatusBadRequest, rr.Code, body)
+		require.Equal(t, "unset", store.newPassword, "nothing is stored")
+	}
 }

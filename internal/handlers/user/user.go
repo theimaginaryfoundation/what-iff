@@ -295,6 +295,11 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.NewPassword == "" {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "New password is required", nil)
+		return
+	}
+
 	// Update password using datastore
 	err := h.store.UpdateUserPassword(r.Context(), userID, req)
 	if err != nil {
