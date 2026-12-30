@@ -35,6 +35,7 @@ describe('authInterceptor', () => {
     getAccessToken: ReturnType<typeof vi.fn>;
     hasExternalSession: ReturnType<typeof vi.fn>;
     refreshToken: ReturnType<typeof vi.fn>;
+    logout: ReturnType<typeof vi.fn>;
   };
   let http: HttpClient;
   let backend: HttpTestingController;
@@ -48,6 +49,7 @@ describe('authInterceptor', () => {
         token = 'new';
         return of({ access_token: 'new' });
       }),
+      logout: vi.fn(),
     };
     configure([{ provide: AuthService, useValue: auth }]);
     http = TestBed.inject(HttpClient);
@@ -66,6 +68,24 @@ describe('authInterceptor', () => {
     expect(login.request.headers.has('Authorization')).toBe(false);
     chats.flush([]);
     login.flush({});
+  });
+
+  it.each([
+    'https://images.example.com/a.png',
+    '//images.example.com/a.png',
+    // The API's address as the start of another host's name.
+    `${new URL(API).protocol}//${new URL(API).hostname}.example.com/api/chats`,
+    '/assets/notes.md',
+  ])('leaves a request that is not for the API alone: %s', async url => {
+    const result = firstValueFrom(http.get(url));
+    await tick();
+    const request = backend.expectOne(url);
+    expect(request.request.headers.has('Authorization')).toBe(false);
+    request.flush({}, { status: 401, statusText: 'Unauthorized' });
+
+    await expect(result).rejects.toBeInstanceOf(HttpErrorResponse);
+    expect(auth.refreshToken).not.toHaveBeenCalled();
+    expect(auth.logout).not.toHaveBeenCalled();
   });
 
   it('refreshes on a 401 and retries the request with the new token', async () => {
