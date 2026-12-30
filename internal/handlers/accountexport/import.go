@@ -880,7 +880,7 @@ func toImportFolder(f *exporter.Folder) *models.ImportFolder {
 	if f == nil || f.ID == uuid.Nil {
 		return nil
 	}
-	return &models.ImportFolder{ID: f.ID, Name: f.Name, ContextScope: models.ContextScope(f.ContextScope).OrDefault()}
+	return &models.ImportFolder{ID: f.ID, Name: f.Name, ContextScope: models.ContextScope(f.ContextScope).OrDefault(), Hidden: f.Hidden}
 }
 
 func senderToOrigin(sender string) (models.MessageOrigin, bool) {

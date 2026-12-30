@@ -164,7 +164,7 @@ func (s *server) seed(userID uuid.UUID) {
 		SetRecommendedModel(chatModel.String()).SetReasoningEffort(mood.ReasoningEffortLow).SetAgentLoop(mood.AgentLoopAdvanced).
 		AddPersonalityIDs(ada.ID).AddRitualIDs(skill.ID).SetCreatedAt(at).SetUpdatedAt(at.Add(time.Hour)).SaveX(ctx)
 
-	work := c.ChatGroup.Create().SetUserID(userID).SetName("Work").SaveX(ctx)
+	work := c.ChatGroup.Create().SetUserID(userID).SetName("Work").SetHidden(true).SaveX(ctx)
 	chat := c.Chat.Create().SetOwnerID(userID).SetName("Planning").SetGroupID(work.ID).SetCreatedAt(at).SetLastMessageTime(at.Add(2 * time.Minute)).
 		SetCheckpointSummary("They planned.").SetCheckpointUserMessageCount(3).SetLastCheckpointAt(at.Add(time.Minute)).
 		SetDisabledTools([]string{"web_search"}).SetTags([]string{"work"}).SetVoiceAutoplay(true).SetIsFavorite(true).

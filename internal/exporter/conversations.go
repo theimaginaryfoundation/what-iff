@@ -67,6 +67,8 @@ type Folder struct {
 	Name string    `json:"name"`
 	// ContextScope is "sandbox" for a shared sandbox; empty for a folder.
 	ContextScope string `json:"context_scope,omitempty"`
+	// Hidden is whether the owner took it out of the sidebar.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // SandboxScratchpadInput is the scratchpad a personality keeps in a sandbox.

@@ -78,7 +78,7 @@ var exportDecisions = map[string]map[string]string{
 	},
 	"chat_groups": {
 		"id": ownID, "user_id": ownOwner, "created_at": importDate, "updated_at": importDate,
-		"name": copied, "context_scope": copied,
+		"name": copied, "context_scope": copied, "hidden": copied,
 		"import_hash": "set by the import: finds the folder again for the next thread in it, and on a second import",
 	},
 	"chat_group_scratchpads": {

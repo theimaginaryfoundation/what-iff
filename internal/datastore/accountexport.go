@@ -248,7 +248,7 @@ func exportFolder(group *ent.ChatGroup) *exporter.Folder {
 	if group == nil {
 		return nil
 	}
-	folder := &exporter.Folder{ID: group.ID, Name: group.Name}
+	folder := &exporter.Folder{ID: group.ID, Name: group.Name, Hidden: group.Hidden}
 	if group.ContextScope == entchatgroup.ContextScopeSandbox {
 		folder.ContextScope = string(group.ContextScope)
 	}

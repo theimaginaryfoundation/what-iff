@@ -134,6 +134,7 @@ type ImportFolder struct {
 	ID           uuid.UUID
 	Name         string
 	ContextScope ContextScope
+	Hidden       bool
 }
 
 // MaxImportTitleLen is the maximum number of runes from a conversation title included in

@@ -45,6 +45,7 @@ func importedChatGroupTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, fold
 		SetUserID(userID).
 		SetName(string(name[:min(len(name), models.MaxChatGroupNameRunes)])).
 		SetContextScope(entchatgroup.ContextScope(folder.ContextScope)).
+		SetHidden(folder.Hidden).
 		SetImportHash(hash).
 		Save(ctx)
 }
