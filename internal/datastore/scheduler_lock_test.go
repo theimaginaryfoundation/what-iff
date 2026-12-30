@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"entgo.io/ent/dialect"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 )
@@ -54,6 +55,26 @@ func TestTryAcquireSchedulerLeaderLock_NotAcquired(t *testing.T) {
 	require.Nil(t, lock)
 
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// Without the lock a caller may go on only where there is none to take. A busy Postgres is not that.
+func TestTryAcquireSchedulerLeaderLock_TellsNoLocksFromAFailedTry(t *testing.T) {
+	for dialectName, none := range map[string]bool{dialect.SQLite: true, dialect.Postgres: false} {
+		t.Run(dialectName, func(t *testing.T) {
+			ds, mock, cleanup := newMockDatastore(t)
+			defer cleanup()
+			ds.dialectName.Store(dialectName)
+			mock.ExpectQuery("SELECT pg_try_advisory_lock").WillReturnError(errors.New("pq: canceling statement due to user request"))
+
+			_, acquired, err := ds.TryAcquireSchedulerLeaderLock(context.Background(), 1)
+
+			require.Error(t, err)
+			require.False(t, acquired)
+			require.Equal(t, none, errors.Is(err, ErrNoAdvisoryLocks))
+		})
+	}
+	_, _, err := (&Datastore{}).TryAcquireSchedulerLeaderLock(context.Background(), 1)
+	require.ErrorIs(t, err, ErrNoAdvisoryLocks)
 }
 
 func TestSchedulerLeaderLockRelease_Idempotent(t *testing.T) {

@@ -258,6 +258,9 @@ type AgentConfig struct {
 	// (see mcpclient.New); the server passes one that also allows loopback when
 	// MCP_ALLOW_LOCALHOST_CONNECTIONS is set.
 	MCPHTTPClient *http.Client
+	// MCPTokenRenewer replaces a connector's access token that stops working during a turn. Nil
+	// leaves the connector out until something else renews its sign-in.
+	MCPTokenRenewer mcpclient.TokenRenewer
 	// LLMBackend selects assistant generation: "vendor" (default, real
 	// providers), "mock" (in-process MockAdapter), or "local" (a real local
 	// OpenAI-compatible server).
@@ -332,7 +335,7 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		agentFileTool:                tools.NewAgentFileTool(ds, fileStore, logger),
 		archiveMemoryTool:            tools.NewArchiveMemoryTool(ds, logger),
 		fileCommentsTool:             tools.NewFileCommentsTool(ds, fileStore, logger),
-		mcpClient:                    mcpclient.New(cfg.MCPHTTPClient, logger),
+		mcpClient:                    mcpclient.New(cfg.MCPHTTPClient, logger).WithTokenRenewer(cfg.MCPTokenRenewer),
 		chunkPipeline:                newChunkPipelineForMode(cfg.LLMBackend != "vendor", &oaiClient, ds, logger),
 		fileStore:                    fileStore,
 		meter:                        cfg.Meter,
@@ -1403,8 +1406,6 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	return agentMessage, nil
 }
 
-// runUserChatPostInferencePhases tells the reply hooks about the saved reply, then runs expression picking,
-// finalizeChat (checkpoints, memories, usage metering), and job completion advances. Call only after persistInferencePhase succeeds; do not call when the job is failed.
 func (a *Agent) runUserChatPostInferencePhases(
 	ctx context.Context,
 	chatJob *models.Job,
