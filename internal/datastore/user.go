@@ -11,6 +11,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/agentjob"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	entrole "github.com/theimaginaryfoundation/what-iff/ent/role"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/ent/userpreference"
@@ -126,8 +127,8 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 		}
 	}()
 
-	// Check if username already exists. Names and addresses are compared ignoring case, as sign-in does.
-	exists, err := tx.User.Query().Where(user.UsernameEqualFold(userReq.Username)).Exist(ctx)
+	// Check if username already exists
+	exists, err := tx.User.Query().Where(signsInAs(userReq.Username)).Exist(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("user.username_check_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -144,7 +145,7 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 	}
 
 	// Check if email already exists
-	exists, err = tx.User.Query().Where(user.EmailEqualFold(userReq.Email)).Exist(ctx)
+	exists, err = tx.User.Query().Where(signsInAs(userReq.Email)).Exist(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("user.email_check_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -306,12 +307,19 @@ func getDefaultModelName() string {
 	return models.DefaultModelName
 }
 
+// signsInAs matches the accounts that name signs in to: those with that username or that email,
+// ignoring case. A new username or email must match no other account, in either field.
+func signsInAs(name string) predicate.User {
+	return user.Or(user.UsernameEqualFold(name), user.EmailEqualFold(name))
+}
+
 // userByPassword returns the account that identifier (a username or an email, ignoring case) and
 // password belong to, or ErrInvalidCredentials.
 //
-// More than one account can match: a username may equal another account's email, and accounts may
-// differ only by case. The password decides between them, so no account's name can keep another
-// from signing in. Exact spellings are tried first, for accounts that share a password.
+// signsInAs keeps new accounts apart, but the database does not: accounts from before that check, or
+// two registrations at the same moment, may still share a name. The password decides between them, so
+// no account's name can keep another from signing in. Exact spellings are tried first, for accounts
+// that share a password.
 func (d *Datastore) userByPassword(ctx context.Context, identifier, password string) (*ent.User, error) {
 	email := strings.TrimSpace(identifier)
 	matches, err := d.dbClient.User.Query().
@@ -571,7 +579,7 @@ func (d *Datastore) UpdateUserProfile(ctx context.Context, userID uuid.UUID, pro
 		// Check if email already exists for another user
 		exists, err := d.dbClient.User.Query().
 			Where(
-				user.EmailEqualFold(profile.Email),
+				signsInAs(profile.Email),
 				user.IDNEQ(userID),
 			).
 			Exist(ctx)

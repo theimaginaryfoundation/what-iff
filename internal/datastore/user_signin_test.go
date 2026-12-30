@@ -130,7 +130,8 @@ func TestSignInPrefersTheExactSpelling(t *testing.T) {
 	}
 }
 
-// Names and addresses are unique ignoring case, as sign-in ignores it.
+// A username or email that signs in to one account can't be taken by another, in either field or in
+// another case.
 func TestAccountNamesAreUniqueIgnoringCase(t *testing.T) {
 	ctx := context.Background()
 	ds := newSignInTestDatastore(t)
@@ -142,6 +143,15 @@ func TestAccountNamesAreUniqueIgnoringCase(t *testing.T) {
 	_, _, err = ds.CreateUser(ctx, models.UserRegisterRequest{Username: "new", Email: "Sam@Example.com", Password: "new-password"})
 	require.ErrorIs(t, err, ErrEmailExists)
 	_, err = ds.UpdateUserProfile(ctx, other.ID, models.UpdateUserRequest{Email: "SAM@example.com"})
+	require.ErrorIs(t, err, ErrEmailExists)
+
+	_, _, err = ds.CreateUser(ctx, models.UserRegisterRequest{Username: "SAM@example.com", Email: "new@example.com", Password: "new-password"})
+	require.ErrorIs(t, err, ErrUsernameExists, "a username equal to another account's email")
+	registerSignInTestUser(t, ds, "pat@example.com", "pat@example.com", "pat-password") // its own email is fine
+	registerSignInTestUser(t, ds, "kim@example.com", "kim@example.org", "kim-password")
+	_, _, err = ds.CreateUser(ctx, models.UserRegisterRequest{Username: "new", Email: "Kim@example.com", Password: "new-password"})
+	require.ErrorIs(t, err, ErrEmailExists, "an email equal to another account's username")
+	_, err = ds.UpdateUserProfile(ctx, other.ID, models.UpdateUserRequest{Email: "Kim@example.com"})
 	require.ErrorIs(t, err, ErrEmailExists)
 
 	// The account's own address in another case is not a conflict.
