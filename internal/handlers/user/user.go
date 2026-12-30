@@ -102,6 +102,11 @@ func (h *Handler) WithFileStore(fs storage.FileStore) *Handler {
 	return h
 }
 
+// maxAccountBodyBytes bounds the bodies of the routes in this file. Register, login and refresh are
+// open to anyone, so theirs is far below the default (handlerutils.MaxJSONBodyBytes): a few short
+// fields, or one token.
+const maxAccountBodyBytes = 16 << 10
+
 // RegisterRoutes registers all profile-related routes
 func (h *Handler) RegisterRoutes(router *mux.Router) {
 	router.HandleFunc("/user/profile", h.GetProfile).Methods("GET")
@@ -120,7 +125,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
 	var req models.UserRegisterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -195,7 +200,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
 	var req models.UserLoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -255,7 +260,7 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req models.UpdateUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -290,7 +295,7 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req models.UpdatePasswordRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -419,7 +424,7 @@ func (h *Handler) GetUserByID(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
 	var req models.RefreshTokenRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}

@@ -12,6 +12,10 @@ info:
     ## Rate Limiting
     API requests may be rate-limited to ensure fair usage.
 
+    ## Request size
+    Keep a JSON request body under 8 MiB; some endpoints take less (registering, signing in and
+    refreshing a token take up to 16 KiB). A body over an endpoint's limit is normally answered with 413.
+
   contact:
     name: API Support
     email: support@example.com
@@ -170,6 +174,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/login:
     post:
@@ -202,6 +212,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/refresh:
     post:
@@ -230,6 +246,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Invalid refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
           content:
             application/json:
               schema:
@@ -7443,6 +7465,12 @@ paths:
             The account has no key for the provider that embeds imported
             memories. `code` is `provider_not_configured` and
             `details.provider` names the provider.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: The import file is over 32 MiB
           content:
             application/json:
               schema:

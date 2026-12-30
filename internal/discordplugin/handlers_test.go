@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -306,6 +307,13 @@ func TestCreateBindingWithoutAChatCreatesARelayThreadForThePersona(t *testing.T)
 	assert.True(t, store.bindings[0].InboundEnabled, "inbound defaults on")
 	assert.Equal(t, []string{"123"}, store.bindings[0].AllowUserIDs)
 	assert.False(t, store.bindings[0].AnswerAgents, "other bots are not answered unless asked for")
+}
+
+func TestABodyOverTheLimitIsTooLarge(t *testing.T) {
+	store := &stubStore{}
+	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bots", map[string]any{"token": strings.Repeat("a", 1<<16)})
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	assert.Empty(t, store.created)
 }
 
 func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {

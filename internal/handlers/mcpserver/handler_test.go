@@ -51,8 +51,8 @@ func (f *fakeProvider) GetMCPServer(ctx context.Context, userID, id uuid.UUID) (
 	}
 	return nil, datastore.ErrMCPServerNotFound
 }
-func (f *fakeProvider) ListMCPServers(context.Context, uuid.UUID, int, int, models.MCPServerFilters) (*models.PaginatedResponse, error) {
-	return nil, nil
+func (f *fakeProvider) ListMCPServers(_ context.Context, _ uuid.UUID, _, _ int, _ models.MCPServerFilters) (*models.PaginatedResponse, error) {
+	return &models.PaginatedResponse{Results: []any{}}, nil
 }
 func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, token models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
 	f.updated, f.tokenUpdate, f.secretUpdate = &server, token, secret
