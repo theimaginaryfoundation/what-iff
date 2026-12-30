@@ -18729,10 +18729,12 @@ components:
           type: array
           items:
             type: string
+          description: Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         answer_agents:
           type: boolean
           default: false
@@ -18767,10 +18769,12 @@ components:
           type: array
           items:
             type: string
+          description: Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         channel_name:
           type: string
         guild_name:
@@ -19412,10 +19416,12 @@ components:
           type: array
           items:
             type: string
+          description: Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         answer_agents:
           type: boolean
           default: false
@@ -19439,10 +19445,12 @@ components:
           type: array
           items:
             type: string
+          description: Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         channel_name:
           type: string
         answer_agents:

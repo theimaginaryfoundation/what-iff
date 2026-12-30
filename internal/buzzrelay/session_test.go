@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/buzzrelay/nostr"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // flakyRelay accepts each connection's AUTH and subscriptions, records each REQ's since
@@ -117,4 +119,20 @@ func TestTheFirstSubscriptionStartsFromStart(t *testing.T) {
 	require.Eventually(t, func() bool { _, s := f.counts(); return len(s) > 0 }, time.Second, 5*time.Millisecond)
 	_, sinces := f.counts()
 	assert.Equal(t, start.Add(-time.Minute).Unix(), sinces[0])
+}
+
+// Whatever goes wrong with one of a relay's messages, the read loop takes the next one.
+func TestAMessageThatPanicsDoesNotEndTheSession(t *testing.T) {
+	core, logs := observer.New(zap.ErrorLevel)
+	var got []string
+	s := &Session{cfg: SessionConfig{Logger: zap.New(core), OnClosed: func(subID, _ string) {
+		if subID == "bad" {
+			panic("oh")
+		}
+		got = append(got, subID)
+	}}}
+	s.handle(t.Context(), []byte(`["CLOSED","bad"]`))
+	s.handle(t.Context(), []byte(`["CLOSED","good"]`))
+	assert.Equal(t, []string{"good"}, got)
+	assert.Equal(t, 1, logs.Len())
 }

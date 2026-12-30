@@ -32,6 +32,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
   With `SLACK_RELAY_ENABLED` off nothing is mounted, so every `/api/slack` route is a 404 and the web app reads that as off; there is no per-user gate (ADR 0x032 §7).
 - **Two tokens, one app.**
   A bot token and an app-level token of different apps would hear one app and post as another, so connecting checks they match, and replacing either must keep the same app and workspace.
+- **An allow or deny list with an entry that is no user id is refused** with a 400 naming it: an empty allow list means anyone, so dropping entries could open the persona to the channel.
 - **The fingerprint is a hash of the tokens**: a new token reconnects, a new binding does not (Slack sends an app every channel it is in), and no token sits in the supervisor's bookkeeping.
 - **Ownership is the datastore's job**: every store call is owner-scoped, and another account's rows are a 404.
 
