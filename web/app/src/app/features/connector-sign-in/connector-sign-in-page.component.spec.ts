@@ -7,7 +7,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { of, throwError } from 'rxjs';
 
 import { ExternalAuthProvider, NoopExternalAuthProvider } from '../../core/auth/external-auth.provider';
-import { authGuard } from '../../core/guards/auth.guard';
+import { LOAD_PAGE, authGuard } from '../../core/guards/auth.guard';
 import { AuthService } from '../../core/services/auth.service';
 import { ConnectorSignInService } from '../../core/services/connector-sign-in.service';
 import { MCPServerService } from '../../core/services/mcp-server.service';
@@ -18,7 +18,7 @@ describe('ConnectorSignInPageComponent', () => {
   const answer = { state: 's', code: 'c' };
   const api = { finishOAuth: vi.fn() };
   const tabs = { handOver: vi.fn() };
-  const auth = { isLoggedIn: vi.fn(), checkAuthState: vi.fn() };
+  const auth = { isLoggedIn: vi.fn(), checkAuthState: vi.fn(), needsFreshPage: vi.fn() };
   const router = { navigate: vi.fn(), navigateByUrl: vi.fn() };
   const location = { replaceState: vi.fn() };
   let fixture: ComponentFixture<ConnectorSignInPageComponent>;
@@ -165,11 +165,13 @@ describe('ConnectorSignInPageComponent', () => {
   });
 
   // The two ways back from signing in: a screen that follows the return address, and one that opens
-  // the app where it likes.
+  // the app where it likes. The session before ended on this page, so the app loads from the start.
   it.each(['/connector-sign-in', '/chat/latest'])('finishes for someone who signed in and came back to %s', async cameBackTo => {
     @Component({ template: '' })
     class OtherPageComponent {}
+    const loadPage = vi.fn();
     auth.isLoggedIn.mockReturnValue(false);
+    auth.needsFreshPage.mockReturnValue(true);
     tabs.handOver.mockResolvedValue(null);
     TestBed.configureTestingModule({
       providers: [
@@ -183,6 +185,7 @@ describe('ConnectorSignInPageComponent', () => {
         { provide: ConnectorSignInService, useValue: tabs },
         { provide: AuthService, useValue: auth },
         { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+        { provide: LOAD_PAGE, useValue: loadPage },
       ],
     });
     const harness = await RouterTestingHarness.create();
@@ -193,9 +196,20 @@ describe('ConnectorSignInPageComponent', () => {
 
     auth.isLoggedIn.mockReturnValue(true);
     await harness.navigateByUrl(cameBackTo);
+    if (cameBackTo !== '/connector-sign-in') {
+      expect(loadPage).toHaveBeenCalledExactlyOnceWith(cameBackTo);
+      expect(api.finishOAuth).not.toHaveBeenCalled();
+      auth.needsFreshPage.mockReturnValue(false); // the page was loaded
+      await harness.navigateByUrl(cameBackTo);
+    }
+
     await vi.waitFor(() => expect(api.finishOAuth).toHaveBeenCalledExactlyOnceWith(answer));
     await vi.waitFor(() => expect(keptSignInAnswer()).toBeNull());
-    await vi.waitFor(() => expect(TestBed.inject(Router).url).toBe('/chat/1?oauth_status=success'));
+    if (cameBackTo === '/connector-sign-in') {
+      await vi.waitFor(() => expect(loadPage).toHaveBeenCalledExactlyOnceWith('/chat/1?oauth_status=success'));
+    } else {
+      await vi.waitFor(() => expect(TestBed.inject(Router).url).toBe('/chat/1?oauth_status=success'));
+    }
   });
 
   it('has nothing to do when opened by itself', async () => {
