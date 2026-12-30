@@ -73,7 +73,7 @@ func (h *Handler) Complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req CompleteRequest
-	if err := handlerutils.DecodeJSON(r, &req); err != nil {
+	if err := handlerutils.DecodeJSON(w, r, &req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "lesson_id is required", err)
 		return
 	}
