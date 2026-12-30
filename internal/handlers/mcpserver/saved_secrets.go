@@ -18,8 +18,9 @@ var (
 	errSecretOfOldAddress  = errors.New("this connector's OAuth token URL changed. Enter the client secret again, or remove it: a saved secret is only sent to the address it was saved for")
 )
 
-// addressMoved reports whether a secret saved for one address may not be sent to next. An address
-// left as it is has not moved, even one that can't be parsed.
+// addressMoved reports whether a secret saved for one address may not be sent to next. Another scheme,
+// host, port or path is a move; other letter case in the host, a trailing slash, a query or a fragment
+// is not. An address left as it is has not moved, even one that can't be parsed.
 func addressMoved(saved, next string) bool {
 	return strings.TrimSpace(saved) != strings.TrimSpace(next) && !sameMCPResource(saved, next)
 }

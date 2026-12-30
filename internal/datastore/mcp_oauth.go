@@ -140,8 +140,10 @@ func (d *Datastore) ConsumeMCPOAuthSessionByState(ctx context.Context, state str
 // With signIn set, both the check here and the update itself apply only while the connector still has
 // that sign-in; the caller's update then changes no row when it was replaced in between.
 func (d *Datastore) oauthTokensUpdate(ctx context.Context, tx *ent.Tx, userID, mcpServerID uuid.UUID, signIn *models.MCPOAuthSignIn) (*ent.MCPServer, *ent.MCPServerUpdate, error) {
+	// Locked, so an update that moves the connector waits for this one, or this one for that.
 	current, err := tx.MCPServer.Query().
 		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
+		Modify(lockRowForUpdate).
 		Only(ctx)
 	if ent.IsNotFound(err) {
 		return nil, nil, ErrMCPServerNotFound
@@ -200,6 +202,10 @@ func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpSer
 	if err != nil {
 		_ = tx.Rollback()
 		return err
+	}
+	if set.IssuedFor != nil && oauthClientChanged(current, *set.IssuedFor) {
+		_ = tx.Rollback()
+		return ErrMCPOAuthTokensReplaced
 	}
 	hasAccessToken := strings.TrimSpace(set.AccessToken) != ""
 	if hasAccessToken {

@@ -271,6 +271,7 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 		RefreshToken:    tokenRes.RefreshToken,
 		AuthenticatedAt: &now,
 		LastRefreshAt:   &now,
+		IssuedFor:       server,
 	}
 	if tokenRes.ExpiresIn > 0 {
 		expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
@@ -279,6 +280,9 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	err = s.store.SaveMCPServerOAuthTokens(ctx, session.UserID, session.MCPServerID, tokenSet)
 	if errors.Is(err, datastore.ErrMCPServerNotFound) {
 		return fail(redirect, server.ID, "This connector was deleted, so there is nothing to sign in to."), nil
+	}
+	if errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
+		return fail(redirect, server.ID, "This connector was changed during the sign-in. Start authentication again."), nil
 	}
 	if err != nil {
 		log.Error("failed to save mcp oauth tokens after a sign-in", zap.Error(err))

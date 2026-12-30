@@ -116,6 +116,7 @@ func TestHandleCallbackExchangesAndStoresTokens(t *testing.T) {
 	require.NotNil(t, store.savedTokenSet)
 	require.Equal(t, "at", store.savedTokenSet.AccessToken)
 	require.Equal(t, "rt", store.savedTokenSet.RefreshToken)
+	require.Same(t, store.server, store.savedTokenSet.IssuedFor)
 }
 
 func TestStartAuthRejectsNonOAuthConnector(t *testing.T) {

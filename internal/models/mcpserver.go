@@ -166,6 +166,10 @@ type MCPOAuthTokenSet struct {
 	// Replaces is the sign-in these tokens renew. The save is refused when the connector has another
 	// one by then, so its newer tokens stay. Nil for a sign-in, which replaces whatever is there.
 	Replaces *MCPOAuthSignIn
+	// IssuedFor is the connector as it was when a sign-in asked for these tokens. The save is refused
+	// when it has another server or OAuth client by then, which must not be sent them. Nil for a
+	// refresh, whose sign-in (Replaces) is gone once the connector moves.
+	IssuedFor *MCPServer
 }
 
 // MCPOAuthSignIn tells one sign-in of a connector from another. The refresh token alone does not: a

@@ -96,7 +96,8 @@ var (
 	// now, so saving it would bring a secret of one address together with the other.
 	ErrMCPServerMoved            = errors.New("mcp server was moved meanwhile")
 	ErrMCPOAuthConnectorNotReady = errors.New("mcp oauth connector is not configured")
-	// ErrMCPOAuthTokensReplaced means the connector holds other tokens than the caller worked with.
+	// ErrMCPOAuthTokensReplaced means the connector holds other tokens than the caller worked with, or
+	// was moved to another server or OAuth client.
 	ErrMCPOAuthTokensReplaced = errors.New("mcp oauth tokens were replaced meanwhile")
 
 	// Webhook token-related errors

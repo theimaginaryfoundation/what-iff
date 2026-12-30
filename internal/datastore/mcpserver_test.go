@@ -1071,6 +1071,18 @@ func TestUpdateMCPServer_AMoveEndsTheSignInUnderWay(t *testing.T) {
 		sessions, err := ds.dbClient.MCPOAuthSession.Query().Where(entoauth.StateEQ(name)).Count(ctx)
 		require.NoError(t, err, name)
 		require.Equal(t, tt.ends, sessions == 0, name)
+
+		// Its tokens may arrive when the session was taken just before the move.
+		err = ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{AccessToken: "late", IssuedFor: created})
+		got, readErr := ds.GetMCPServer(ctx, userID, created.ID)
+		require.NoError(t, readErr, name)
+		if tt.ends {
+			require.ErrorIs(t, err, ErrMCPOAuthTokensReplaced, name)
+			require.False(t, got.OAuthHasAccessToken, name)
+		} else {
+			require.NoError(t, err, name)
+			require.True(t, got.OAuthHasAccessToken, name)
+		}
 	}
 }
 
