@@ -155,6 +155,10 @@ A write that links a row to an id from a request checks first that the id is the
     Tools return whatever text they like, so `setToolCallFields` cleans it for Postgres (`utils.StorableText`, `utils.StorableJSON`: NUL characters, invalid UTF-8) on every save.
     A message's calls get increasing `created_at` values, so that column gives the order they were made in.
     When a message's tool calls cannot be saved, `CreateChatMessage` saves the message without them.
+- **Sign-in matches a whole username or email, ignoring case** (`userByPassword`), and the password decides when more than one account matches, so no account's name can keep another from signing in.
+  Registration and email changes refuse a username or email another account has in any case; the database's unique indexes are still case-sensitive, because installs may already hold such rows.
+- **A local session is one stored refresh token id** (`newSession`): sign-in and refresh return a token pair only once its id is saved, and only while the account still has the password it was read with.
+  `RefreshUserToken` answers `ErrInvalidCredentials` for any token that cannot be used, including one from before the account moved to an identity provider.
 - **`CheckUserPassword`** reports whether a password is the account's current one (false for identity-provider accounts); it backs `reauth`'s default confirmation.
 - **`errors.go`:** Sentinel errors for handlers and agent.
 - **DB metrics** (`dbmetrics.go`): **`InstrumentEntClient`** adds an ent interceptor and hook that record `db.client.operation.duration` for every query and mutation, with `db.collection.name` = snake_case entity (`chat_message`) and `db.operation.name` = `query`/`create`/`update`/`delete`.

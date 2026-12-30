@@ -413,7 +413,7 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	// Refresh token using datastore
 	tokenPair, err := h.store.RefreshUserToken(r.Context(), req.RefreshToken)
 	if err != nil {
-		if err == datastore.ErrUserNotFound || err == datastore.ErrInvalidCredentials {
+		if errors.Is(err, datastore.ErrUserNotFound) || errors.Is(err, datastore.ErrInvalidCredentials) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Invalid refresh token", nil)
 		} else {
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error refreshing token", err)
