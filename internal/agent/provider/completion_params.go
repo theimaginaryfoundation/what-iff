@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
@@ -95,6 +96,9 @@ func CompletionClaudeParams(model string, req models.CompletionRequest) anthropi
 // not stored. The API takes no stop sequences: the caller cuts the reply (CutAtStop).
 func CompletionResponsesParams(model string, req models.CompletionRequest) responses.ResponseNewParams {
 	params := responses.ResponseNewParams{Model: model, Store: openai.Bool(false)}
+	if req.UserID != uuid.Nil {
+		params.SafetyIdentifier = openai.String(req.UserID.String())
+	}
 	if system := completionSystem(req); system != "" {
 		params.Instructions = openai.String(system)
 	}

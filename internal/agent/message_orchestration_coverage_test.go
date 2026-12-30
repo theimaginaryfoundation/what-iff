@@ -187,7 +187,7 @@ func TestFinalizeChat_NonDefaultNameSkipsRenameAndChecksMockMode(t *testing.T) {
 	}
 
 	require.NotPanics(t, func() {
-		a.finalizeChat(context.Background(), uuid.New(), chatMessage, agentMessage, chatCtx, &provider.ModelContext{}, metering.Decision{Allowed: true})
+		a.finalizeChat(context.Background(), uuid.New(), chatMessage, agentMessage, chatCtx, &provider.ModelContext{})
 	})
 }
 
@@ -205,7 +205,7 @@ func TestFinalizeChat_MessageWithoutTextKeepsPlaceholderName(t *testing.T) {
 	}
 
 	require.NotPanics(t, func() {
-		a.finalizeChat(context.Background(), uuid.New(), chatMessage, agentMessage, chatCtx, &provider.ModelContext{}, metering.Decision{Allowed: true})
+		a.finalizeChat(context.Background(), uuid.New(), chatMessage, agentMessage, chatCtx, &provider.ModelContext{})
 	})
 	require.Equal(t, defaultChatName, chatCtx.chat.Name)
 }
