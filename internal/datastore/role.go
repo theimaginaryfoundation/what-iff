@@ -3,6 +3,8 @@ package datastore
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entrole "github.com/theimaginaryfoundation/what-iff/ent/role"
@@ -18,7 +20,20 @@ var (
 	ErrRoleNotFound    = errors.New("role not found")
 	ErrRoleNameExists  = errors.New("role name already exists")
 	ErrInvalidRoleName = errors.New("invalid role name")
+	// ErrBuiltinRole: the change would rename or delete a built-in role, or give another role a
+	// built-in name.
+	ErrBuiltinRole = errors.New("built-in role names are reserved")
 )
+
+// builtinRoleNames are the roles the code finds by name: sign-up gives "user", and the admin
+// checks look for the other two.
+var builtinRoleNames = []string{"user", "admin", "super_admin"}
+
+// resemblesBuiltinRole reports whether name is a built-in role's name, ignoring case and
+// surrounding spaces.
+func resemblesBuiltinRole(name string) bool {
+	return slices.Contains(builtinRoleNames, strings.ToLower(strings.TrimSpace(name)))
+}
 
 // Convert from Ent role to model
 func toRoleModel(e *ent.Role) *models.Role {
@@ -64,6 +79,13 @@ func (d *Datastore) CreateRole(ctx context.Context, req models.CreateRoleRequest
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
 		return nil, ErrInvalidRoleName
+	}
+	// The exact name may be created when it is missing (startup does not create super_admin).
+	if resemblesBuiltinRole(req.Name) && !slices.Contains(builtinRoleNames, req.Name) {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, ErrBuiltinRole
 	}
 
 	// Check if role name already exists
@@ -266,6 +288,12 @@ func (d *Datastore) UpdateRole(ctx context.Context, roleID uuid.UUID, req models
 
 	// Check if name is being updated and if it conflicts
 	if req.Name != nil && *req.Name != "" && *req.Name != entRole.Name {
+		if slices.Contains(builtinRoleNames, entRole.Name) || resemblesBuiltinRole(*req.Name) {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, ErrBuiltinRole
+		}
 		exists, err := tx.Role.Query().
 			Where(entrole.Name(*req.Name)).
 			Exist(ctx)
@@ -334,7 +362,7 @@ func (d *Datastore) UpdateRole(ctx context.Context, roleID uuid.UUID, req models
 	return toRoleModel(entRole), nil
 }
 
-// DeleteRole deletes a role by ID
+// DeleteRole deletes a role by ID. Built-in roles cannot be deleted.
 func (d *Datastore) DeleteRole(ctx context.Context, roleID uuid.UUID) error {
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
@@ -352,23 +380,26 @@ func (d *Datastore) DeleteRole(ctx context.Context, roleID uuid.UUID) error {
 	}()
 
 	// Check if role exists
-	exists, err := tx.Role.Query().
+	entRole, err := tx.Role.Query().
 		Where(entrole.ID(roleID)).
-		Exist(ctx)
+		Only(ctx)
 
 	if err != nil {
-		d.logger.Error(i18n.T("role.existence_check_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
+		if ent.IsNotFound(err) {
+			return ErrRoleNotFound
+		}
+		d.logger.Error(i18n.T("role.existence_check_failed"), zap.Error(err))
 		return err
 	}
 
-	if !exists {
+	if slices.Contains(builtinRoleNames, entRole.Name) {
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
-		return ErrRoleNotFound
+		return ErrBuiltinRole
 	}
 
 	// Delete role

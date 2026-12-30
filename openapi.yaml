@@ -2564,7 +2564,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or is a built-in name (user, admin, super_admin) in another case
           content:
             application/json:
               schema:
@@ -2669,7 +2669,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or the change would rename a built-in role or give another role a built-in name
           content:
             application/json:
               schema:
@@ -2712,6 +2712,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Built-in roles (user, admin, super_admin) cannot be deleted
           content:
             application/json:
               schema:

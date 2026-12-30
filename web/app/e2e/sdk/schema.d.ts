@@ -4460,7 +4460,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or is a built-in name (user, admin, super_admin) in another case */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4614,7 +4614,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or the change would rename a built-in role or give another role a built-in name */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4679,6 +4679,15 @@ export interface paths {
                 };
                 /** @description Role not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Built-in roles (user, admin, super_admin) cannot be deleted */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
