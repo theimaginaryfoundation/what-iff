@@ -35,9 +35,12 @@ export class ThreadFolderDialogsComponent {
   readonly name = signal('');
   readonly scope = signal<ContextScope>('account');
   readonly renaming = computed(() => this.service.nameDialog()?.group ?? null);
+  /** The sandboxed thread a shared sandbox is being made around. */
+  readonly around = computed(() => this.service.nameDialog()?.around ?? null);
   readonly nameTitle = computed(() => {
     const group = this.renaming();
-    return group ? `Rename ${chatGroupNoun(group)}` : 'New folder';
+    if (group) return `Rename ${chatGroupNoun(group)}`;
+    return this.around() ? 'Make a shared sandbox' : 'New folder';
   });
   readonly canSaveName = computed(() => {
     const name = this.name().trim();
@@ -64,7 +67,7 @@ export class ThreadFolderDialogsComponent {
       const dialog = this.service.nameDialog();
       if (!dialog) return;
       untracked(() => {
-        this.name.set(dialog.group?.name ?? '');
+        this.name.set(dialog.group?.name ?? dialog.around?.name.slice(0, CHAT_GROUP_NAME_MAX) ?? '');
         this.scope.set(dialog.scope);
       });
     });

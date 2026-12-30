@@ -4,6 +4,7 @@ import {
   createChat,
   createChatGroup,
   createPersonality,
+  createSharedSandboxAround,
   deleteChatGroup,
   getChat,
   getChatContext,
@@ -52,4 +53,20 @@ test('threads started in a shared sandbox read and write the same notes', async 
   await patchChatContext(apiClient, first.id!, 'Mine now.', notes!);
   expect((await getChatContext(apiClient, second.id!)).active_scratchpad).toBe(notes);
   expect((await getChat(apiClient, second.id!)).context_scope).toBe('sandbox');
+});
+
+test('a sandboxed thread becomes the first of a shared sandbox, bringing its notes', async ({ apiClient }) => {
+  const personality = await createPersonality(apiClient, { name: 'Wren', systemPrompt: 'You are Wren.' });
+  const start = (name: string, groupId?: string) =>
+    createChat(apiClient, { name, personalityId: personality.id, groupId, contextScope: groupId ? undefined : 'sandbox' });
+  const first = await start('Table one');
+  await patchChatContext(apiClient, first.id!, 'The door is locked.', '');
+
+  const sandbox = await createSharedSandboxAround(apiClient, first.id!, 'Play test');
+  expect(sandbox.thread_count).toBe(1);
+  const second = await start('Table two', sandbox.id);
+  expect((await getChatContext(apiClient, second.id!)).active_scratchpad).toBe('The door is locked.');
+
+  const again = createSharedSandboxAround(apiClient, first.id!, 'Again');
+  await expect(again).rejects.toMatchObject({ status: 400 } satisfies Partial<ApiError>);
 });

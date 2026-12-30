@@ -14,6 +14,7 @@ const GARDEN: ChatGroup = {
   context_scope: 'account',
   thread_count: 3,
   archived_count: 1,
+  hidden: false,
   created_at: '2026-04-01T00:00:00Z',
   updated_at: '2026-04-01T00:00:00Z',
 };

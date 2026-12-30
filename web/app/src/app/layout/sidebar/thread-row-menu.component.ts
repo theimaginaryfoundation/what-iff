@@ -8,7 +8,7 @@ import { RowMenuComponent, RowMenuItemComponent } from './row-menu.component';
 
 /**
  * The menu on a sidebar thread row: star / unstar the thread, open its Scratchpad, Memories, Tools or
- * Files panel, move it to a folder, and archive it.
+ * Files panel, move it to a folder, make a shared sandbox around it, and archive it.
  */
 @Component({
   selector: 'app-thread-row-menu',
@@ -35,6 +35,9 @@ import { RowMenuComponent, RowMenuItemComponent } from './row-menu.component';
         }
         <hr class="divider" />
         <button appRowMenuItem data-testid="thread-menu-move" (click)="onMove()">Move to folder…</button>
+        @if (folders.canShareSandbox(thread())) {
+          <button appRowMenuItem data-testid="thread-menu-share-sandbox" (click)="onShareSandbox()">Make a shared sandbox…</button>
+        }
         <button appRowMenuItem data-testid="thread-menu-archive" (click)="archive.emit(thread())">Archive</button>
       </ng-template>
     </app-row-menu>
@@ -56,7 +59,7 @@ import { RowMenuComponent, RowMenuItemComponent } from './row-menu.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ThreadRowMenuComponent {
-  private readonly folders = inject(ThreadFoldersService);
+  protected readonly folders = inject(ThreadFoldersService);
   private readonly menu = viewChild.required(RowMenuComponent);
 
   readonly thread = input.required<Chat>();
@@ -88,5 +91,10 @@ export class ThreadRowMenuComponent {
     // Before the dialog opens: it gives focus back to what had it.
     this.menu().closeAndRefocus();
     this.folders.openMove([this.thread()]);
+  }
+
+  onShareSandbox(): void {
+    this.menu().closeAndRefocus();
+    this.folders.openShareSandbox(this.thread());
   }
 }

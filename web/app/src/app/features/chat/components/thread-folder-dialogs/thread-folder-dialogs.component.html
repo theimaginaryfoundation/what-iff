@@ -18,7 +18,16 @@
       />
     </label>
 
-    @if (!renaming()) {
+    @if (around(); as thread) {
+      <p class="note" data-testid="folder-around-note">
+        “{{ thread.name }}” becomes the first thread in it, and its scratchpad becomes the shared one. Its memories, files and conversation
+        stay its own. You can then start new threads in the sandbox, but not move other threads in.
+      </p>
+      <p class="note">
+        If the thread is connected to Discord, Slack or Buzz, it stops answering there until you agree that people in the channel can reach
+        the shared notes.
+      </p>
+    } @else if (!renaming()) {
       <fieldset class="choices">
         <legend class="field__label">Kind</legend>
         <label class="choice">

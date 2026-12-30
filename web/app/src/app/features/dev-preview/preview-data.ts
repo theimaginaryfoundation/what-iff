@@ -113,6 +113,7 @@ export function createPreviewGroups(): Omit<ChatGroup, 'thread_count' | 'archive
     id,
     name,
     context_scope,
+    hidden: false,
     created_at: at,
     updated_at: at,
   });

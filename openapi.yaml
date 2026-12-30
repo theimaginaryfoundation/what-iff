@@ -8065,6 +8065,13 @@ paths:
                   enum: [account, sandbox]
                   default: account
                   description: '`sandbox` for a shared sandbox. It cannot be changed later.'
+                from_chat_id:
+                  type: string
+                  format: uuid
+                  description: >-
+                    Makes the shared sandbox around this sandboxed thread, which becomes the first in it and whose
+                    scratchpad becomes the shared one. Needs `context_scope: sandbox`. A channel connected to the thread
+                    pauses until it is acknowledged that people there reach the shared scratchpad.
               required: [name]
       responses:
         '201':
@@ -8074,7 +8081,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChatGroup'
         '400':
-          description: No name, a name over 80 characters, or an unknown context_scope
+          description: >-
+            No name, a name over 80 characters, an unknown context_scope, or a `from_chat_id` that is not a sandboxed
+            thread on its own
           content:
             application/json:
               schema:
@@ -8094,7 +8103,8 @@ paths:
 
   /chat-groups/{id}:
     patch:
-      summary: Rename a folder or shared sandbox
+      summary: Rename, hide or show a folder or shared sandbox
+      description: Give what should change; the rest stays as it is.
       tags: [Chat Management]
       parameters:
         - name: id
@@ -8115,7 +8125,9 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 80
-              required: [name]
+                hidden:
+                  type: boolean
+              minProperties: 1
       responses:
         '200':
           description: Renamed
@@ -8124,7 +8136,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ChatGroup'
         '400':
-          description: Invalid ID, no name, or a name over 80 characters
+          description: Invalid ID, nothing to change, a blank name, or one over 80 characters
           content:
             application/json:
               schema:
@@ -14774,6 +14786,9 @@ components:
             `account` is a folder: it only organizes, and threads move in and out freely. `sandbox` is a shared
             sandbox: threads are created in it, all of them sandboxed, and share one scratchpad per personality.
             Fixed when it is created.
+        hidden:
+          type: boolean
+          description: Taken out of the sidebar by the owner. It only tidies that list.
         thread_count:
           type: integer
           description: Threads in it that are not archived.
@@ -14786,7 +14801,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, name, context_scope, thread_count, archived_count, created_at, updated_at]
+      required: [id, name, context_scope, hidden, thread_count, archived_count, created_at, updated_at]
 
     ForkChatRequest:
       type: object

@@ -13,6 +13,7 @@ function makeGroup(overrides: Partial<ChatGroup> = {}): ChatGroup {
     context_scope: 'account',
     thread_count: 0,
     archived_count: 0,
+    hidden: false,
     created_at: '2026-04-01T00:00:00Z',
     updated_at: '2026-04-01T00:00:00Z',
     ...overrides,
@@ -50,6 +51,24 @@ describe('ChatGroupService', () => {
     expect(service.groupOf({ group_id: 'elsewhere' })).toBeNull();
     // Made on another device since: which kind it is can't be told.
     expect(service.sharedSandboxOf({ group_id: 'elsewhere' })).toBeUndefined();
+  });
+
+  it('hides one without touching its name, and makes a shared sandbox around a thread', async () => {
+    await loadWith(makeGroup());
+
+    const hiding = service.setHidden('g1', true);
+    const patch = http.expectOne(req => req.method === 'PATCH');
+    expect(patch.request.body).toEqual({ hidden: true });
+    patch.flush(makeGroup({ hidden: true }));
+    await hiding;
+    expect(service.get('g1')?.hidden).toBe(true);
+
+    const making = service.createAround('c1', ' Voyage ');
+    const post = http.expectOne(req => req.method === 'POST');
+    expect(post.request.body).toEqual({ name: 'Voyage', context_scope: 'sandbox', from_chat_id: 'c1' });
+    post.flush(makeGroup({ id: 'g2', name: 'Voyage', context_scope: 'sandbox' }));
+    await making;
+    expect(service.sharedSandboxes().map(g => g.id)).toEqual(['g2']);
   });
 
   it('keeps the list by name through creating, renaming and deleting', async () => {

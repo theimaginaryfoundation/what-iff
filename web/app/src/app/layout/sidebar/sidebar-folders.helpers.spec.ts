@@ -3,7 +3,7 @@ import { Chat } from '../../core/models/chat.model';
 import { OPEN_FOLDERS_KEY, loadOpenFolderIds, saveOpenFolderIds, sidebarFolders } from './sidebar-folders.helpers';
 
 function group(id: string, thread_count: number): ChatGroup {
-  return { id, name: id, context_scope: 'account', thread_count, archived_count: 0, created_at: '', updated_at: '' };
+  return { id, name: id, context_scope: 'account', thread_count, archived_count: 0, hidden: false, created_at: '', updated_at: '' };
 }
 
 function chat(id: string, partial: Partial<Chat> = {}): Chat {

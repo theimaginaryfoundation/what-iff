@@ -24,6 +24,8 @@ type store struct {
 	group *models.ChatGroup
 	err   error
 	asked models.ChatGroup
+	from  uuid.UUID
+	patch models.ChatGroupPatch
 }
 
 func (s *store) ListChatGroups(context.Context, uuid.UUID) ([]*models.ChatGroup, error) {
@@ -35,8 +37,13 @@ func (s *store) CreateChatGroup(_ context.Context, _ uuid.UUID, group models.Cha
 	return s.group, s.err
 }
 
-func (s *store) RenameChatGroup(_ context.Context, _, id uuid.UUID, name string) (*models.ChatGroup, error) {
-	s.asked = models.ChatGroup{ID: id, Name: name}
+func (s *store) CreateSharedSandboxFromChat(_ context.Context, _ uuid.UUID, name string, chatID uuid.UUID) (*models.ChatGroup, error) {
+	s.asked, s.from = models.ChatGroup{Name: name}, chatID
+	return s.group, s.err
+}
+
+func (s *store) UpdateChatGroup(_ context.Context, _, id uuid.UUID, patch models.ChatGroupPatch) (*models.ChatGroup, error) {
+	s.asked, s.patch = models.ChatGroup{ID: id}, patch
 	return s.group, s.err
 }
 
@@ -76,7 +83,19 @@ func TestRequestsReachTheStore(t *testing.T) {
 
 	w = serve(s, http.MethodPatch, path, `{"name":"Allotment"}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body)
-	require.Equal(t, models.ChatGroup{ID: s.group.ID, Name: "Allotment"}, s.asked)
+	require.Equal(t, models.ChatGroup{ID: s.group.ID}, s.asked)
+	require.Equal(t, "Allotment", *s.patch.Name)
+	require.Nil(t, s.patch.Hidden, "a rename leaves the rest alone")
+
+	w = serve(s, http.MethodPatch, path, `{"hidden":false}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body)
+	require.Nil(t, s.patch.Name)
+	require.False(t, *s.patch.Hidden)
+
+	chat := uuid.New()
+	w = serve(s, http.MethodPost, "/chat-groups", `{"name":"Garden","context_scope":"sandbox","from_chat_id":"`+chat.String()+`"}`)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body)
+	require.Equal(t, chat, s.from)
 
 	w = serve(s, http.MethodDelete, path, "")
 	require.Equal(t, http.StatusNoContent, w.Code, w.Body)
@@ -92,6 +111,9 @@ func TestErrorsSayWhatToDo(t *testing.T) {
 		{datastore.ErrChatGroupNotFound, http.StatusNotFound, "Folder not found"},
 		{datastore.ErrChatGroupLimitExceeded, http.StatusConflict, "limit of 200"},
 		{datastore.ErrInvalidRequestBody, http.StatusBadRequest, "1 to 80 characters"},
+		{datastore.ErrChatNotFound, http.StatusNotFound, "Thread not found"},
+		{datastore.ErrChatNotSandboxed, http.StatusBadRequest, "Only a sandboxed thread"},
+		{datastore.ErrChatInSharedSandbox, http.StatusBadRequest, "already in a shared sandbox"},
 		{errors.New("no connection"), http.StatusInternalServerError, "Failed to create"},
 	} {
 		w := serve(&store{err: tc.err}, http.MethodPost, "/chat-groups", `{"name":"Garden"}`)
@@ -102,5 +124,8 @@ func TestErrorsSayWhatToDo(t *testing.T) {
 	for path, body := range map[string]string{"/chat-groups": `{"name":`, "/chat-groups?": `{"name":"n","context_scope":"vault"}`} {
 		require.Equal(t, http.StatusBadRequest, serve(&store{}, http.MethodPost, path, body).Code, body)
 	}
+	folderFromChat := `{"name":"n","from_chat_id":"` + uuid.NewString() + `"}`
+	require.Equal(t, http.StatusBadRequest, serve(&store{}, http.MethodPost, "/chat-groups", folderFromChat).Code)
+	require.Equal(t, http.StatusBadRequest, serve(&store{}, http.MethodPatch, "/chat-groups/"+uuid.NewString(), `{}`).Code)
 	require.Equal(t, http.StatusBadRequest, serve(&store{}, http.MethodDelete, "/chat-groups/garden", "").Code)
 }

@@ -58,9 +58,11 @@ var (
 	// ErrChatGroupScope is returned for creating a chat with the account's context in a shared
 	// sandbox: every chat in one is sandboxed.
 	ErrChatGroupScope = errors.New("a chat in a shared sandbox must be sandboxed")
-	// ErrChatGroupSandboxJoin is returned for moving an existing chat into a shared sandbox: a chat
-	// gets into one only by being created there.
+	// ErrChatGroupSandboxJoin is returned for moving an existing chat into a shared sandbox that is
+	// there already: a chat gets into one only by being created in it.
 	ErrChatGroupSandboxJoin = errors.New("a chat can only be created in a shared sandbox, not moved into it")
+	// ErrChatInSharedSandbox is returned for making a shared sandbox from a chat that is in one.
+	ErrChatInSharedSandbox = errors.New("chat is already in a shared sandbox")
 	// ErrChatGroupSandboxLeave is returned for moving a chat out of its shared sandbox while it stays
 	// sandboxed: it leaves by leaving the sandbox.
 	ErrChatGroupSandboxLeave = errors.New("a chat leaves its shared sandbox only by leaving the sandbox")

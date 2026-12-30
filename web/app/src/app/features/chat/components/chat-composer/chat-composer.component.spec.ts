@@ -1143,6 +1143,15 @@ describe('ChatComposerComponent', () => {
       expect(form.classList.contains('composer--thread-drop')).toBe(false);
     });
 
+    it('does not offer to take a thread that can only go to a folder', () => {
+      const form: HTMLElement = fixture.nativeElement.querySelector('form.composer');
+      const over = dragEvent('dragover', ['text/thread-id']);
+      Object.assign(over.dataTransfer!, { effectAllowed: 'move' });
+      form.dispatchEvent(over);
+      expect(over.defaultPrevented).toBe(false);
+      expect(fixture.componentInstance.isThreadDragOver()).toBe(false);
+    });
+
     it('emits a toggle when a thread is dropped, ignoring the active thread and unknown ids', () => {
       const toggled = vi.fn().mockName('threadReferenceToggled');
       fixture.componentInstance.threadReferenceToggled.subscribe(toggled);

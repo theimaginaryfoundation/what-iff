@@ -97,10 +97,11 @@ To make one, open the **Thread Manager** and select **New folder**. Give it a na
 | You want to… | Do this |
 | --- | --- |
 | Start a thread in a folder | Select **+** beside the folder in the sidebar, or select the folder in the Thread Manager and then **New thread here**. You can also pick one under **Folder** whenever you start a new thread. |
-| Move a thread in, out or to another folder | Open the thread's **⋮** menu in the sidebar and select **Move to folder…**. Choose a folder, **No folder** or **New folder…**, then select **Move**. |
+| Move a thread in, out or to another folder | On a computer, drag the thread from the sidebar onto the folder. Or open the thread's **⋮** menu in the sidebar and select **Move to folder…**. Choose a folder, **No folder** or **New folder…**, then select **Move**. |
 | Move several at once | Tick them in the Thread Manager and choose **Move to folder…** from the actions above the table. |
 | See what's in a folder | Select it in the sidebar to open it. It lists its ten latest threads; for the rest, select **Show all**, or **Open in Thread Manager** in its **⋮** menu. |
 | See which folder a thread is in | The Thread Manager shows the folder's name under the thread's title. Select it to move the thread. |
+| Hide a folder from the sidebar | Select **Hide from sidebar** in its **⋮** menu. It keeps its threads and stays in the Thread Manager. To bring it back, select **Show hidden** (it says how many) below the sidebar's folders, then **Show in sidebar** in the folder's menu. |
 | Rename or delete a folder | Use the **⋮** menu beside it in the sidebar, or select it in the Thread Manager and then **Rename** or **Delete**. Deleting a folder never deletes a thread: they stay in your list, outside any folder. |
 
 ![The Folders section of the sidebar: the Garden folder is open and lists two threads, with a plus button and a menu beside its name, and the Lisbon trip folder is closed](images/getting-started/sidebar-folders@2x.png)

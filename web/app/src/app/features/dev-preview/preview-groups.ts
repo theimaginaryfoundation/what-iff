@@ -31,7 +31,8 @@ export function isPreviewSharedSandbox(id: unknown): boolean {
   return isSharedSandbox(load().find(group => group.id === id));
 }
 
-/** Answers a `/chat-groups` request. Deleting one takes its threads out of it, in `chats` itself. */
+/** Answers a `/chat-groups` request. Deleting one takes its threads out of it, and making one around a thread
+ * puts that in it, in `chats` itself. */
 export function respondToChatGroups(method: string, id: string | undefined, body: Record<string, unknown>, chats: Chat[]): unknown {
   const groups = load();
   const now = new Date().toISOString();
@@ -41,10 +42,13 @@ export function respondToChatGroups(method: string, id: string | undefined, body
       id: crypto.randomUUID(),
       name: String(body['name']),
       context_scope: (body['context_scope'] as ContextScope | undefined) ?? 'account',
+      hidden: false,
       created_at: now,
       updated_at: now,
     };
     save([...groups, created]);
+    const around = chats.find(chat => chat.id === body['from_chat_id']);
+    if (around) around.group_id = created.id;
     return counted(created, chats);
   }
 
@@ -57,7 +61,8 @@ export function respondToChatGroups(method: string, id: string | undefined, body
     for (const chat of chats) if (chat.group_id === group.id) chat.group_id = null;
     return null;
   }
-  group.name = String(body['name']);
+  if (body['name'] !== undefined) group.name = String(body['name']);
+  if (body['hidden'] !== undefined) group.hidden = body['hidden'] === true;
   group.updated_at = now;
   save(groups);
   return counted(group, chats);

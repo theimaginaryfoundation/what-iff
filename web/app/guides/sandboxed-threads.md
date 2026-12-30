@@ -116,9 +116,11 @@ If the notes are rewritten somewhere else while you're typing, WhatIff doesn't s
 
 The shared sandbox is now in the sidebar's **Folders** section. For the next thread, select **+** beside it, or pick it under **Folder** when you start a new thread.
 
+**Already have a sandboxed thread that's outgrown itself?** Open its **⋮** menu in the sidebar and select **Make a shared sandbox…**, or use the same button in its **Memories** panel. The thread becomes the first one in it, and its scratchpad becomes the shared one. Its conversation, memories and files stay its own. If it was in a folder, it leaves that.
+
 To make an empty one first, open the **Thread Manager** (select **All** above the sidebar's thread list), select **New folder**, and choose **Shared sandbox** under **Kind**. It counts as one of the 200 folders an account can have, and you find and rename it like [any folder](getting-started.md#folders).
 
-> **Threads are only ever *started* in a shared sandbox, never moved in.** That includes sandboxed threads you already have. A thread that has read your account would bring what it read along, and one that other people have talked in would bring what they said. A shared sandbox can't become a plain folder later either, or the other way around.
+> **Threads are *started* in a shared sandbox, never moved into one that's already there.** That includes sandboxed threads you already have. A thread that has read your account would bring what it read along, and one that other people have talked in would bring what they said. A shared sandbox can't become a plain folder later either, or the other way around.
 
 ### <a id="shared-leave"></a>Taking a thread out, or deleting the sandbox
 
@@ -131,7 +133,7 @@ Deleting a thread doesn't touch the shared notes. Even with no threads left, a s
 
 People who talk to a thread through [Discord](discord.md#existing-thread), [Slack](slack.md#existing-thread) or [Buzz](buzz.md#existing-thread) can ask your personality what's in its notes, and what they say can end up in them. In a shared sandbox, those are the notes all its other threads go by.
 
-So keep a thread that other people can write in on its own. The relay thread WhatIff makes for a channel always is. If you do want a channel to reach a thread in a shared sandbox, you can connect it, but WhatIff first asks you to tick **I understand**, as it does for a thread that isn't sandboxed.
+So keep a thread that other people can write in on its own. The relay thread WhatIff makes for a channel always is. If you do want a channel to reach a thread in a shared sandbox, you can connect it, but WhatIff first asks you to tick **I understand**, as it does for a thread that isn't sandboxed. The same goes when you make a shared sandbox around a thread that's already connected: it stops answering in the channel until you've agreed. Read through its notes first, since new threads will start from what's in them.
 
 ## <a id="turn-off"></a>Turning a Sandbox Off
 
@@ -153,7 +155,7 @@ If what you really want is "the same conversation, but with my memories," it's u
 | Question | Answer |
 | --- | --- |
 | Can I sandbox a thread I already have? | No. Start a new one with **Private (sandboxed) thread** ticked, and pick the same personality. |
-| Can two sandboxed threads share what they know? | Yes, their notes: start both in a [shared sandbox](#shared). Threads that are each sandboxed on their own share nothing, and can't be joined up later. |
+| Can two sandboxed threads share what they know? | Yes, their notes: start both in a [shared sandbox](#shared). Or [make one](#shared-start) around a sandboxed thread you have, and start the next ones in it. Two threads that already exist can't be joined up. |
 | My new thread in a shared sandbox doesn't know what happened in the last one. | It only knows what made it into the scratchpad. Open the **Scratchpad** tab to see, and add what's missing there, or ask your personality in the other thread to note it down. Check that both threads use the same personality, too. |
 | Can I give a sandbox some of my memories? | Not yet. For now, tell it what it needs in the conversation, or upload a file to the thread. |
 | Where do the sandbox's memories show up? | In the thread's own Memories panel, and in the **Memory Manager** with a **Thread** badge. You can edit or delete them like any other memory. |

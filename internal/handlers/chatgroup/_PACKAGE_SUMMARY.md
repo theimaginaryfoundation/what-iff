@@ -6,8 +6,10 @@ Serves an account's folders and shared sandboxes (`ChatGroup`, ADR 0x069) over H
 ## Responsibilities
 - `GET /chat-groups` answers all of them by name with their thread counts, unpaged (`models.MaxChatGroupsPerUser` bounds the list).
 - `POST /chat-groups` (`{name, context_scope}`) creates one: `account` (the default) is a folder, `sandbox` a shared sandbox.
-- `PATCH /chat-groups/{id}` (`{name}`) renames, `DELETE /chat-groups/{id}` deletes and keeps the threads.
-- A group that isn't the account's is a 404, a bad name or scope a 400, and one past the limit a 409.
+  With `from_chat_id` the shared sandbox is made around that sandboxed thread.
+- `PATCH /chat-groups/{id}` (`{name, hidden}`, both optional) renames, or takes it out of the sidebar and puts it back.
+- `DELETE /chat-groups/{id}` deletes and keeps the threads.
+- A group that isn't the account's is a 404, a bad name or scope, or a thread no shared sandbox can be made around, a 400, and one past the limit a 409.
 
 ## Dependencies
 - **Inbound:** `internal/server` mounts it on the authenticated router.

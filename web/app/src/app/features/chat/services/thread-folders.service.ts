@@ -1,7 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 
 import { ChatGroup, chatGroupNoun, isSharedSandbox } from '../../../core/models/chat-group.model';
-import { Chat, ContextScope } from '../../../core/models/chat.model';
+import { Chat, ContextScope, isSandboxed } from '../../../core/models/chat.model';
 import { AnnouncerService } from '../../../core/services/announcer.service';
 import { ChatGroupService } from '../../../core/services/chat-group.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
@@ -9,9 +9,13 @@ import { ThreadListService } from '../../../core/services/thread-list.service';
 import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { ContextPanelService } from './context-panel.service';
 
-/** The name dialog: a new folder or shared sandbox, or a new name for `group`. */
+/**
+ * The name dialog: a new folder or shared sandbox, a new name for `group`, or a shared sandbox made
+ * around the sandboxed thread `around`.
+ */
 export interface FolderNameDialog {
   group: ChatGroup | null;
+  around?: Chat;
   scope: ContextScope;
   onCreated?: (group: ChatGroup) => void;
 }
@@ -36,6 +40,8 @@ export class ThreadFoldersService {
   readonly nameDialog = signal<FolderNameDialog | null>(null);
   /** The threads being moved while the move dialog is open. */
   readonly moving = signal<readonly Chat[] | null>(null);
+  /** The thread being dragged from the sidebar: a drop target can't read it from the drag until the drop. */
+  readonly dragged = signal<Chat | null>(null);
   readonly busy = signal(false);
   /** Why the open dialog's last attempt failed. */
   readonly error = signal<string | null>(null);
@@ -48,6 +54,56 @@ export class ThreadFoldersService {
   openRename(group: ChatGroup): void {
     this.error.set(null);
     this.nameDialog.set({ group, scope: group.context_scope });
+  }
+
+  /** Whether a thread is sandboxed on its own, so a shared sandbox can be made around it. */
+  canShareSandbox(thread: Chat): boolean {
+    return isSandboxed(thread) && this.groups.sharedSandboxOf(thread) === null;
+  }
+
+  /** Asks for the name of a shared sandbox to make around a sandboxed thread. */
+  openShareSandbox(thread: Chat): void {
+    if (!this.canShareSandbox(thread)) return;
+    this.error.set(null);
+    this.nameDialog.set({ group: null, around: thread, scope: 'sandbox' });
+  }
+
+  /** Whether the thread being dragged can be dropped on this group: only folders take threads. */
+  canDropOn(group: ChatGroup): boolean {
+    const thread = this.dragged();
+    return !!thread && !isSharedSandbox(group) && thread.group_id !== group.id && this.canMove(thread);
+  }
+
+  /** Moves the dragged thread to the folder it was dropped on. */
+  async dropOn(group: ChatGroup): Promise<void> {
+    const thread = this.dragged();
+    const allowed = this.canDropOn(group);
+    // The row goes to another place in the list, so its own dragend may never come.
+    this.dragged.set(null);
+    if (!thread || !allowed) return;
+    try {
+      await this.moveThreads([thread], group);
+    } catch (error) {
+      await this.confirmation.alert({
+        title: `Couldn't move “${thread.name}”`,
+        message: apiErrorMessage(error, 'Please try again.'),
+        type: 'danger',
+      });
+    }
+  }
+
+  /** Takes a folder or shared sandbox out of the sidebar, or puts it back. */
+  async setHidden(group: ChatGroup, hidden: boolean): Promise<void> {
+    try {
+      await this.groups.setHidden(group.id, hidden);
+      this.announcer.announce(hidden ? `Hid ${group.name} from the sidebar` : `${group.name} is back in the sidebar`);
+    } catch (error) {
+      await this.confirmation.alert({
+        title: `Couldn't ${hidden ? 'hide' : 'show'} the ${chatGroupNoun(group)}`,
+        message: apiErrorMessage(error, 'Please try again.'),
+        type: 'danger',
+      });
+    }
   }
 
   /** Whether a thread can change folders. One in a shared sandbox stays there until it leaves the sandbox. */
@@ -72,6 +128,7 @@ export class ThreadFoldersService {
   reset(): void {
     this.nameDialog.set(null);
     this.moving.set(null);
+    this.dragged.set(null);
     this.error.set(null);
   }
 
@@ -83,6 +140,11 @@ export class ThreadFoldersService {
       if (dialog.group) {
         const renamed = await this.groups.rename(dialog.group.id, name);
         this.announcer.announce(`Renamed to ${renamed.name}`);
+      } else if (dialog.around) {
+        const created = await this.groups.createAround(dialog.around.id, name);
+        this.threads.applyChatUpdate({ ...dialog.around, group_id: created.id });
+        if (dialog.around.id === this.context.activeChatId()) this.publishActiveGroup(created.id);
+        this.announcer.announce(`Created the shared sandbox ${created.name}`);
       } else {
         const created = await this.groups.create(name, scope);
         this.announcer.announce(`Created the ${chatGroupNoun(created)} ${created.name}`);
@@ -108,16 +170,7 @@ export class ThreadFoldersService {
         folder = this.groups.get(target.groupId);
         if (target.groupId && !folder) throw new Error('That folder no longer exists.');
       }
-      await this.threads.bulkMove(threads, folder?.id ?? null);
-      const failure = this.threads.actionError();
-      if (failure) {
-        // Said in the dialog, so not a second time behind it.
-        this.threads.actionError.set(null);
-        throw new Error(failure);
-      }
-      if (threads.some(thread => thread.id === this.context.activeChatId())) this.publishActiveGroup(folder?.id ?? null);
-      const what = threads.length === 1 ? threads[0].name : `${threads.length} threads`;
-      this.announcer.announce(folder ? `Moved ${what} to ${folder.name}` : `Took ${what} out of the folder`);
+      await this.moveThreads(threads, folder);
       this.moving.set(null);
     });
   }
@@ -149,6 +202,19 @@ export class ThreadFoldersService {
     this.announcer.announce(`Deleted the ${chatGroupNoun(group)} ${group.name}`);
   }
 
+  private async moveThreads(threads: readonly Chat[], folder: ChatGroup | null): Promise<void> {
+    await this.threads.bulkMove(threads, folder?.id ?? null);
+    const failure = this.threads.actionError();
+    if (failure) {
+      // Said by the dialog that asked for the move, so not a second time behind it.
+      this.threads.actionError.set(null);
+      throw new Error(failure);
+    }
+    if (threads.some(thread => thread.id === this.context.activeChatId())) this.publishActiveGroup(folder?.id ?? null);
+    const what = threads.length === 1 ? threads[0].name : `${threads.length} threads`;
+    this.announcer.announce(folder ? `Moved ${what} to ${folder.name}` : `Took ${what} out of the folder`);
+  }
+
   /** The open thread has its own copy of itself, which the thread list doesn't change. */
   private publishActiveGroup(groupId: string | null): void {
     const active = this.context.activeChat();
@@ -174,9 +240,8 @@ function deleteMessage(group: ChatGroup): string {
   if (count === 0) return `Delete “${group.name}”? There are no threads in it.`;
   const threads = count === 1 ? 'The thread in it stays' : `The ${count} threads in it stay`;
   if (!isSharedSandbox(group)) return `Delete “${group.name}”? ${threads}, outside any folder.`;
+  if (count === 1) return `Delete “${group.name}”? ${threads}. It stays sandboxed and keeps a copy of the shared notes.`;
   const alone =
-    count === 1
-      ? 'It stays sandboxed and keeps a copy of the shared notes.'
-      : 'They stay sandboxed, but each on its own: every thread keeps a copy of the shared notes, and what one writes down after that no longer reaches the others.';
-  return `Delete “${group.name}”? ${threads}. ${alone} This can't be undone: a thread can only join a shared sandbox when it is created.`;
+    'They stay sandboxed, but each on its own: every thread keeps a copy of the shared notes, and what one writes down after that no longer reaches the others.';
+  return `Delete “${group.name}”? ${threads}. ${alone} This can't be undone: the threads can't be brought back together.`;
 }

@@ -11,6 +11,7 @@ import { ConfirmationService } from '../../../../core/services/confirmation.serv
 import { ThreadListService } from '../../../../core/services/thread-list.service';
 import { RightPanelService } from '../../../../core/services/right-panel.service';
 import { ContextPanelService } from '../../services/context-panel.service';
+import { ThreadFoldersService } from '../../services/thread-folders.service';
 import { SANDBOX_COPY, ThreadSandboxComponent } from './thread-sandbox.component';
 
 function makeChat(partial: Partial<Chat> = {}): Chat {
@@ -102,6 +103,19 @@ describe('ThreadSandboxComponent', () => {
     expect(host().querySelectorAll('.sandbox__sees-value--closed').length).toBe(6);
     expect(SANDBOX_COPY).toContain('A sandboxed thread');
     expect(button('sandbox-leave')).not.toBeNull();
+  });
+
+  it('offers to make a shared sandbox around a thread that is sandboxed on its own', () => {
+    const thread = makeChat({ context_scope: 'sandbox' });
+    context.setActiveChat(thread);
+    fixture.detectChanges();
+    button('sandbox-share')!.click();
+    expect(TestBed.inject(ThreadFoldersService).nameDialog()).toMatchObject({ around: thread, scope: 'sandbox' });
+
+    groups.set([{ id: 'g1', name: 'Garden', context_scope: 'sandbox' } as ChatGroup]);
+    context.setActiveChat(makeChat({ context_scope: 'sandbox', group_id: 'g1' }));
+    fixture.detectChanges();
+    expect(button('sandbox-share')).toBeNull();
   });
 
   it('names the shared sandbox, and says that only the scratchpad is shared', () => {

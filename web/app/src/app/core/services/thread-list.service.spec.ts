@@ -97,6 +97,15 @@ describe('ThreadListService', () => {
     expect(service.filteredThreads()[0].is_favorite).toBe(true);
   });
 
+  it('keeps the unread badge through a change, whose answer never counts unread messages', async () => {
+    chatService.listAllChats.mockReturnValue(of({ chats: [makeChat({ id: 'a', unread_count: 3 })], truncated: false }));
+    chatService.patchChat.mockReturnValue(of(makeChat({ id: 'a', is_favorite: true, unread_count: 0 })));
+    await service.refresh();
+
+    await service.togglePinned(service.loadedThreads()[0]);
+    expect(service.loadedThreads()[0]).toMatchObject({ is_favorite: true, unread_count: 3 });
+  });
+
   it('adopts a thread saved elsewhere, and never adds one it does not hold', async () => {
     await service.refresh();
 

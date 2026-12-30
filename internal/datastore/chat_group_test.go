@@ -57,6 +57,10 @@ func (w *groupWorld) group(owner uuid.UUID, name string, scope models.ContextSco
 	return g
 }
 
+func (w *groupWorld) rename(g *models.ChatGroup, name string) (*models.ChatGroup, error) {
+	return w.ds.UpdateChatGroup(w.ctx, w.user, g.ID, models.ChatGroupPatch{Name: &name})
+}
+
 // chat makes a chat for personality in group (nil for none), asking for scope ("" for none).
 func (w *groupWorld) chat(personality uuid.UUID, group *models.ChatGroup, scope models.ContextScope) (*models.Chat, error) {
 	c := models.Chat{Name: "Thread", PersonalityID: personality, ContextScope: scope}
@@ -118,7 +122,7 @@ func TestChatGroup_Lifecycle(t *testing.T) {
 	require.Zero(t, groups[1].ChatGroupCounts)
 	require.Equal(t, models.ContextScopeSandbox, groups[1].ContextScope)
 
-	renamed, err := w.ds.RenameChatGroup(w.ctx, w.user, w.folder.ID, "  Allotment ")
+	renamed, err := w.rename(w.folder, "  Allotment ")
 	require.NoError(t, err)
 	require.Equal(t, "Allotment", renamed.Name)
 	require.Equal(t, groups[0].ChatGroupCounts, renamed.ChatGroupCounts)
@@ -126,14 +130,14 @@ func TestChatGroup_Lifecycle(t *testing.T) {
 	for _, name := range []string{"", "  ", strings.Repeat("é", models.MaxChatGroupNameRunes+1)} {
 		_, err = w.ds.CreateChatGroup(w.ctx, w.user, models.ChatGroup{Name: name})
 		require.ErrorIs(t, err, datastore.ErrInvalidRequestBody, "%q", name)
-		_, err = w.ds.RenameChatGroup(w.ctx, w.user, w.folder.ID, name)
+		_, err = w.rename(w.folder, name)
 		require.ErrorIs(t, err, datastore.ErrInvalidRequestBody, "%q", name)
 	}
 	_, err = w.ds.CreateChatGroup(w.ctx, w.user, models.ChatGroup{Name: "Odd", ContextScope: "vault"})
 	require.ErrorIs(t, err, datastore.ErrInvalidRequestBody)
 
 	// Another account's group is not there to rename, delete or put a thread in.
-	_, err = w.ds.RenameChatGroup(w.ctx, w.user, w.strangersSandbox.ID, "Mine")
+	_, err = w.rename(w.strangersSandbox, "Mine")
 	require.ErrorIs(t, err, datastore.ErrChatGroupNotFound)
 	require.ErrorIs(t, w.ds.DeleteChatGroup(w.ctx, w.user, w.strangersSandbox.ID), datastore.ErrChatGroupNotFound)
 	_, err = w.chat(w.ada, w.strangersSandbox, "")
@@ -434,4 +438,56 @@ func TestChatGroup_BranchStaysInTheFolder(t *testing.T) {
 	branch, err := w.ds.ForkChat(w.ctx, w.user, models.ForkChatParams{ParentChatID: c.ID, MessageID: m.ID, IncludeMessage: true})
 	require.NoError(t, err)
 	require.Equal(t, w.folder.ID, *w.db.Chat.Query().Where(entchat.ID(branch.Chat.ID)).OnlyX(w.ctx).GroupID)
+}
+
+func TestSharedSandbox_MadeFromASandboxedThread(t *testing.T) {
+	w := newGroupWorld(t)
+	chat := w.mustChat(w.ada, w.folder, models.ContextScopeSandbox)
+	w.note(chat, "The captain is a cat")
+	bot := w.db.DiscordBot.Create().SetOwnerID(w.user).SetPersonalityID(w.ada).SetApplicationID("A").SetBotUserID("B").SetToken("t").SaveX(w.ctx)
+	w.db.DiscordBinding.Create().SetBot(bot).SetChatID(chat.ID).SetChannelID("c").SetAllowUnrestricted(true).SaveX(w.ctx)
+
+	made, err := w.ds.CreateSharedSandboxFromChat(w.ctx, w.user, " Voyage ", chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Voyage", made.Name)
+	require.Equal(t, models.ContextScopeSandbox, made.ContextScope)
+	require.Equal(t, 1, made.ThreadCount)
+
+	first, second := w.read(chat.ID), w.mustChat(w.ada, made, "")
+	require.Equal(t, made.ID, *first.GroupID, "it left the folder")
+	require.True(t, first.SharesSandbox())
+	require.Contains(t, w.read(second.ID).Scratchpad, "The captain is a cat", "its notes are now the shared ones")
+	w.note(second, "The mate is a dog")
+	require.Contains(t, w.read(chat.ID).Scratchpad, "The mate is a dog")
+	require.Zero(t, w.db.SandboxScratchpad.Query().CountX(w.ctx))
+	require.False(t, w.db.DiscordBinding.Query().OnlyX(w.ctx).AllowUnrestricted, "the owner is asked about the shared notes")
+
+	// Not twice, not for a thread that reads the account, and not for someone else's.
+	groups := w.db.ChatGroup.Query().CountX(w.ctx)
+	_, err = w.ds.CreateSharedSandboxFromChat(w.ctx, w.user, "Again", chat.ID)
+	require.ErrorIs(t, err, datastore.ErrChatInSharedSandbox)
+	_, err = w.ds.CreateSharedSandboxFromChat(w.ctx, w.user, "Open", w.mustChat(w.ada, nil, "").ID)
+	require.ErrorIs(t, err, datastore.ErrChatNotSandboxed)
+	_, err = w.ds.CreateSharedSandboxFromChat(w.ctx, uuid.New(), "Taken", w.mustChat(w.ada, nil, models.ContextScopeSandbox).ID)
+	require.ErrorIs(t, err, datastore.ErrChatNotFound)
+	require.Equal(t, groups, w.db.ChatGroup.Query().CountX(w.ctx))
+	// Another sandboxed thread still can't be moved in.
+	require.ErrorIs(t, w.move(w.mustChat(w.ada, nil, models.ContextScopeSandbox).ID, made), datastore.ErrChatGroupSandboxJoin)
+}
+
+func TestChatGroup_Hiding(t *testing.T) {
+	w := newGroupWorld(t)
+	yes, no, name := true, false, "Allotment"
+	g, err := w.ds.UpdateChatGroup(w.ctx, w.user, w.folder.ID, models.ChatGroupPatch{Hidden: &yes})
+	require.NoError(t, err)
+	require.True(t, g.Hidden)
+	require.Equal(t, "Garden", g.Name)
+	g, err = w.ds.UpdateChatGroup(w.ctx, w.user, w.folder.ID, models.ChatGroupPatch{Name: &name})
+	require.NoError(t, err)
+	require.True(t, g.Hidden, "renaming doesn't bring it back")
+	g, err = w.ds.UpdateChatGroup(w.ctx, w.user, w.folder.ID, models.ChatGroupPatch{Hidden: &no})
+	require.NoError(t, err)
+	require.False(t, g.Hidden)
+	_, err = w.ds.UpdateChatGroup(w.ctx, w.user, w.strangersSandbox.ID, models.ChatGroupPatch{Hidden: &yes})
+	require.ErrorIs(t, err, datastore.ErrChatGroupNotFound)
 }

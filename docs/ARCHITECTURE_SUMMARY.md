@@ -102,7 +102,7 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
   Backend only for now: the app's branch UI comes later.
 - **Folders and shared sandboxes (ADR 0x069):** `ChatGroup` is a named group of a user's threads; a thread is in at most one (`Chat.group_id`).
   Its `context_scope`, fixed at creation, makes it a folder (`account`), which only organizes, or a shared sandbox (`sandbox`), whose threads are all sandboxed and keep one scratchpad per personality between them (`ChatGroupScratchpad`).
-  A thread gets into a shared sandbox only by being created there and leaves it only by leaving the sandbox; it moves in and out of folders freely.
+  A thread gets into a shared sandbox only by being created there, or by being the sandboxed thread it is made around, and leaves it only by leaving the sandbox; it moves in and out of folders freely.
   Deleting either keeps the threads, and those of a shared sandbox stay sandboxed with a copy of the notes each.
   `/api/chat-groups` manages them, `group_id` on `/api/chat` places a thread and filters the list, and `Chat.SharesSandbox()` is what the scratchpad and channel rules ask.
 - **Memory scope versus provenance:** `Memory.scope` controls whether a record is retrieved as User, Chat/Thread, or Summary memory. Its optional `chat` edge records the source conversation and remains valid for User-scoped Global and Personality memories; it must not be used to infer a record's retrieval scope.

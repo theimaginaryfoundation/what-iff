@@ -25,8 +25,8 @@ import { RowMenuComponent, RowMenuItemComponent } from './row-menu.component';
 import { loadOpenFolderIds, saveOpenFolderIds, sidebarFolders } from './sidebar-folders.helpers';
 
 /**
- * The sidebar's "Folders" section: every folder and shared sandbox, each opening in place to its latest
- * threads. The sidebar passes the threads its other sections list, already filtered, and the row it
+ * The sidebar's "Folders" section: the folders and shared sandboxes the owner hasn't hidden, each
+ * opening in place to its latest threads. A thread dragged onto a folder moves there. The sidebar passes the threads its other sections list, already filtered, and the row it
  * draws them with.
  */
 @Component({
@@ -57,7 +57,16 @@ export class AppSidebarFoldersComponent {
   /** Show this folder's threads in the Thread Manager. */
   readonly showAll = output<ChatGroup>();
 
-  protected readonly folders = computed(() => sidebarFolders(this.chatGroups.groups(), this.threads(), this.filtered(), this.complete()));
+  /** Whether the folders taken out of the sidebar are listed too, after the others. */
+  protected readonly showHidden = signal(false);
+  protected readonly hiddenCount = computed(() => this.chatGroups.groups().filter(group => group.hidden).length);
+  protected readonly folders = computed(() => {
+    const groups = this.chatGroups.groups();
+    const listed = [...groups.filter(group => !group.hidden), ...(this.showHidden() ? groups.filter(group => group.hidden) : [])];
+    return sidebarFolders(listed, this.threads(), this.filtered(), this.complete());
+  });
+  /** The folder a dragged thread is over. */
+  protected readonly dropFolderId = signal<string | null>(null);
   protected readonly openIds = signal(loadOpenFolderIds());
   /** The folder whose "⋮" menu is open, so its row keeps the buttons visible. */
   protected readonly menuFolderId = signal<string | null>(null);
@@ -85,10 +94,41 @@ export class AppSidebarFoldersComponent {
 
   protected async remove(group: ChatGroup): Promise<void> {
     await this.actions.remove(group);
-    // The row the focus was on goes with the folder.
+    this.keepFocus(group);
+  }
+
+  protected async setHidden(group: ChatGroup, hidden: boolean): Promise<void> {
+    await this.actions.setHidden(group, hidden);
+    this.keepFocus(group);
+  }
+
+  protected onDragOver(event: DragEvent, group: ChatGroup): void {
+    if (!this.actions.canDropOn(group)) return;
+    // Accepts the drop; without this the browser refuses it.
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    this.dropFolderId.set(group.id);
+  }
+
+  protected onDragLeave(event: DragEvent): void {
+    // Also fires on the way from one part of the folder to another.
+    const { relatedTarget: next, currentTarget: folder } = event;
+    if (next instanceof Node && folder instanceof Node && folder.contains(next)) return;
+    this.dropFolderId.set(null);
+  }
+
+  protected onDrop(event: DragEvent, group: ChatGroup): void {
+    this.dropFolderId.set(null);
+    if (!this.actions.canDropOn(group)) return;
+    event.preventDefault();
+    void this.actions.dropOn(group);
+  }
+
+  /** The row the focus was on goes with a folder that is no longer listed. */
+  private keepFocus(group: ChatGroup): void {
     const active = this.document.activeElement;
     const focusIsHere = active === this.document.body || this.host.nativeElement.contains(active);
-    if (!this.chatGroups.get(group.id) && focusIsHere) this.newFolderButton()?.nativeElement.focus();
+    if (!this.folders().some(folder => folder.group.id === group.id) && focusIsHere) this.newFolderButton()?.nativeElement.focus();
   }
 
   private setOpen(ids: readonly string[]): void {

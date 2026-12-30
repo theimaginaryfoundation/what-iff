@@ -13,6 +13,8 @@ export interface ChatGroup {
   name: string;
   /** `account` is a folder, `sandbox` a shared sandbox. Fixed when it is created. */
   context_scope: ContextScope;
+  /** Taken out of the sidebar by the owner. The Thread Manager still shows it. */
+  hidden: boolean;
   /** Threads in it that are not archived. */
   thread_count: number;
   archived_count: number;

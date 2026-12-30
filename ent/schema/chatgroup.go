@@ -17,7 +17,8 @@ import (
 //     chat may read changes.
 //   - sandbox: a shared sandbox. Every chat in it is sandboxed and keeps its own memories, files and
 //     conversation, but they share one scratchpad per personality (ChatGroupScratchpad). A chat gets
-//     in only by being created in it, and out only by leaving the sandbox.
+//     in only by being created in it, or by being the sandboxed chat it was made from, and out only by
+//     leaving the sandbox.
 //
 // A chat is in at most one group (Chat.group_id). Deleting a group keeps its chats.
 type ChatGroup struct {
@@ -34,6 +35,9 @@ func (ChatGroup) Fields() []ent.Field {
 			Default("account").
 			Immutable().
 			Comment("'account': a folder, which only sorts threads. 'sandbox': a shared sandbox, whose threads are all sandboxed and share a scratchpad. Fixed at creation."),
+		field.Bool("hidden").
+			Default(false).
+			Comment("Whether the owner has taken the group out of the sidebar. It only tidies the list: the group and its threads stay everywhere else."),
 		field.String("import_hash").
 			Optional().
 			Comment("Dedup hash of the exported group this one was restored from, so importing the same export again finds it"),

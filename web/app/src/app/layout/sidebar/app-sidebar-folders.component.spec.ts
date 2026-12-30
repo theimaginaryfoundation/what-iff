@@ -42,6 +42,7 @@ function group(partial: Partial<ChatGroup> = {}): ChatGroup {
     context_scope: 'account',
     thread_count: 0,
     archived_count: 0,
+    hidden: false,
     created_at: '',
     updated_at: '',
     ...partial,
@@ -70,6 +71,9 @@ describe('AppSidebarFoldersComponent', () => {
     openCreate: vi.fn().mockName('openCreate'),
     openRename: vi.fn().mockName('openRename'),
     remove: vi.fn().mockName('remove').mockResolvedValue(undefined),
+    setHidden: vi.fn().mockName('setHidden'),
+    canDropOn: vi.fn().mockName('canDropOn'),
+    dropOn: vi.fn().mockName('dropOn'),
   };
 
   const host = () => fixture.nativeElement as HTMLElement;
@@ -236,7 +240,12 @@ describe('AppSidebarFoldersComponent', () => {
       render();
       expect(byId('sidebar-folder-menu')!.getAttribute('aria-label')).toBe('Actions for Garden');
       click(byId('sidebar-folder-menu'));
-      expect(all('[role="menuitem"]').map(item => item.textContent?.trim())).toEqual(['Open in Thread Manager', 'Rename…', 'Delete…']);
+      expect(all('[role="menuitem"]').map(item => item.textContent?.trim())).toEqual([
+        'Open in Thread Manager',
+        'Rename…',
+        'Hide from sidebar',
+        'Delete…',
+      ]);
       click(byId('sidebar-folder-menu-manager'));
       expect(fixture.componentInstance.shown?.id).toBe('g1');
       expect(all('[role="menuitem"]')).toEqual([]);
@@ -260,6 +269,59 @@ describe('AppSidebarFoldersComponent', () => {
       expect(all('[data-testid="sidebar-folder"]')).toHaveLength(1);
       expect(document.activeElement).toBe(byId('sidebar-new-folder'));
     });
+  });
+
+  it('hides a folder, and lists hidden ones on request to bring them back', async () => {
+    actions.setHidden.mockImplementation(async (changed: ChatGroup, hidden: boolean) =>
+      groups.update(list => list.map(g => (g.id === changed.id ? { ...g, hidden } : g))),
+    );
+    render({ groups: [group(), group({ id: 'g2', name: 'House' })] });
+    expect(byId('sidebar-hidden-folders')).toBeNull();
+    click(byId('sidebar-folder-menu'));
+    click(byId('sidebar-folder-menu-hide'));
+    await fixture.whenStable();
+    expect(all('[data-testid="sidebar-folder"]').map(li => li.querySelector('.folder__name')?.textContent)).toEqual(['House']);
+    expect(document.activeElement).toBe(byId('sidebar-new-folder'));
+
+    expect(byId('sidebar-hidden-folders')!.textContent?.trim()).toBe('Show 1 hidden');
+    click(byId('sidebar-hidden-folders'));
+    expect(all('.folder__name').map(name => name.textContent)).toEqual(['House', 'Garden']);
+    click(all('[data-testid="sidebar-folder-menu"]')[1]);
+    expect(byId('sidebar-folder-menu-hide')!.textContent?.trim()).toBe('Show in sidebar');
+    click(byId('sidebar-folder-menu-hide'));
+    await fixture.whenStable();
+    expect(actions.setHidden).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'g1' }), false);
+    expect(byId('sidebar-hidden-folders')).toBeNull();
+  });
+
+  it('takes a dragged thread where it can go, and shows it', () => {
+    render();
+    const folder = all('[data-testid="sidebar-folder"]')[0];
+    const drag = (type: string, relatedTarget: Node | null = null) => {
+      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer: { dropEffect: 'none' } });
+      Object.defineProperty(event, 'relatedTarget', { value: relatedTarget });
+      toggle().dispatchEvent(event);
+      fixture.detectChanges();
+      return event;
+    };
+    actions.canDropOn.mockReturnValue(false);
+    expect(drag('dragover').defaultPrevented).toBe(false);
+    drag('drop');
+    expect(actions.dropOn).not.toHaveBeenCalled();
+
+    actions.canDropOn.mockReturnValue(true);
+    const over = drag('dragover');
+    expect(over.defaultPrevented).toBe(true);
+    expect(over.dataTransfer.dropEffect).toBe('move');
+    expect(folder.classList).toContain('folder--drop');
+    drag('dragleave', folder.querySelector('.folder__name'));
+    expect(folder.classList).toContain('folder--drop');
+    drag('dragleave');
+    expect(folder.classList).not.toContain('folder--drop');
+    drag('dragover');
+    drag('drop');
+    expect(actions.dropOn).toHaveBeenCalledWith(groups()[0]);
+    expect(folder.classList).not.toContain('folder--drop');
   });
 
   it('leaves only the folders themselves to press while threads are being picked', () => {

@@ -5,6 +5,7 @@ import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ButtonComponent } from '../../../../shared/ui/button/button.component';
 import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
 import { ContextPanelService } from '../../services/context-panel.service';
+import { ThreadFoldersService } from '../../services/thread-folders.service';
 import { ThreadSandboxService } from '../../services/thread-sandbox.service';
 
 /**
@@ -40,6 +41,13 @@ export const SANDBOX_COPY =
             </div>
           }
         </dl>
+        @if (chat(); as thread) {
+          @if (folders.canShareSandbox(thread)) {
+            <ui-button size="sm" variant="secondary" (activate)="folders.openShareSandbox(thread)" data-testid="sandbox-share">
+              Make a shared sandbox…
+            </ui-button>
+          }
+        }
         <ui-button size="sm" variant="secondary" [disabled]="saving()" (activate)="leaveSandbox()" data-testid="sandbox-leave">
           Remove from sandbox
         </ui-button>
@@ -136,6 +144,7 @@ export class ThreadSandboxComponent {
   private readonly context = inject(ContextPanelService);
   private readonly sandbox = inject(ThreadSandboxService);
   private readonly groups = inject(ChatGroupService);
+  protected readonly folders = inject(ThreadFoldersService);
 
   readonly copy = SANDBOX_COPY;
 

@@ -234,6 +234,7 @@ describe('AppLayoutComponent', () => {
       context_scope: 'account' as const,
       thread_count: 0,
       archived_count: 0,
+      hidden: false,
       created_at: '',
       updated_at: '',
     };

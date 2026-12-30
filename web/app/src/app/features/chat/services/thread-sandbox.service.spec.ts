@@ -23,6 +23,7 @@ function group(partial: Partial<ChatGroup> = {}): ChatGroup {
     context_scope: 'sandbox',
     thread_count: 2,
     archived_count: 0,
+    hidden: false,
     created_at: '',
     updated_at: '',
     ...partial,

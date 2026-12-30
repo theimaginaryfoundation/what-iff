@@ -17,21 +17,36 @@ export class ThreadFolders {
   /** The new-thread dialog's "Private (sandboxed) thread". */
   readonly sandboxCheckbox: Locator;
   readonly folderSelect: Locator;
+  /** The sidebar's Folders section. */
+  readonly sidebar: Locator;
 
   constructor(private readonly page: Page) {
     this.confirmation = new ConfirmationModal(page);
     this.newFolderButton = this.page.getByTestId('thread-folders-new').getByRole('button');
-    this.nameDialog = this.page.getByRole('dialog', { name: /^(New|Rename) (folder|shared sandbox)$/ });
+    this.nameDialog = this.page.getByRole('dialog', { name: /^((New|Rename) (folder|shared sandbox)|Make a shared sandbox)$/ });
     this.moveDialog = this.page.getByRole('dialog', { name: /^Move (to folder|\d+ threads to a folder)$/ });
     this.bar = this.page.getByTestId('thread-folder-bar');
     this.newThreadDialog = this.page.getByRole('dialog', { name: 'Start a New Thread' });
     this.sandboxCheckbox = this.page.getByTestId('new-thread-sandbox').getByRole('checkbox');
+    this.sidebar = this.page.getByRole('region', { name: 'Folders' });
     this.folderSelect = this.page.getByTestId('new-thread-folder');
   }
 
   /** A folder's chip in the Thread Manager; its count follows the name. */
   chip(name: string): Locator {
     return this.page.getByTestId('thread-folder-chip').getByRole('button', { name });
+  }
+
+  /** A folder's row in the sidebar, with its threads when it is open. */
+  sidebarFolder(name: string): Locator {
+    return this.sidebar.getByTestId('sidebar-folder').filter({ hasText: name });
+  }
+
+  /** Chooses an item of a sidebar folder's menu. */
+  async chooseFromMenu(folder: string, item: string): Promise<void> {
+    await this.sidebarFolder(folder).hover();
+    await this.sidebar.getByRole('button', { name: `Actions for ${folder}` }).click();
+    await this.page.getByRole('menuitem', { name: item }).click();
   }
 
   /** Shows one folder's threads in the Thread Manager. */

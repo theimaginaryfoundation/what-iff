@@ -2337,6 +2337,8 @@ export class ChatComposerComponent {
   }
 
   onDragOver(event: DragEvent): void {
+    // The open thread can only go to a folder, so the composer doesn't offer to take it.
+    if (isThreadDrag(event) && event.dataTransfer?.effectAllowed === 'move') return;
     event.preventDefault();
     if (isThreadDrag(event)) {
       if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';

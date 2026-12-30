@@ -21,7 +21,8 @@ import (
 type Store interface {
 	ListChatGroups(ctx context.Context, userID uuid.UUID) ([]*models.ChatGroup, error)
 	CreateChatGroup(ctx context.Context, userID uuid.UUID, group models.ChatGroup) (*models.ChatGroup, error)
-	RenameChatGroup(ctx context.Context, userID, id uuid.UUID, name string) (*models.ChatGroup, error)
+	CreateSharedSandboxFromChat(ctx context.Context, userID uuid.UUID, name string, chatID uuid.UUID) (*models.ChatGroup, error)
+	UpdateChatGroup(ctx context.Context, userID, id uuid.UUID, patch models.ChatGroupPatch) (*models.ChatGroup, error)
 	DeleteChatGroup(ctx context.Context, userID, id uuid.UUID) error
 }
 
@@ -41,7 +42,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	r := router.PathPrefix("/chat-groups").Subrouter()
 	r.HandleFunc("", h.List).Methods("GET")
 	r.HandleFunc("", h.Create).Methods("POST")
-	r.HandleFunc("/{id}", h.Rename).Methods("PATCH")
+	r.HandleFunc("/{id}", h.Update).Methods("PATCH")
 	r.HandleFunc("/{id}", h.Delete).Methods("DELETE")
 }
 
@@ -52,10 +53,8 @@ type listResponse struct {
 type createRequest struct {
 	Name         string `json:"name"`
 	ContextScope string `json:"context_scope"`
-}
-
-type renameRequest struct {
-	Name string `json:"name"`
+	// FromChatID is the sandboxed chat a shared sandbox is made around.
+	FromChatID *uuid.UUID `json:"from_chat_id"`
 }
 
 // List answers GET /chat-groups with all of the caller's folders and shared sandboxes, by name.
@@ -72,7 +71,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, listResponse{Results: groups})
 }
 
-// Create answers POST /chat-groups.
+// Create answers POST /chat-groups. With from_chat_id it makes a shared sandbox around that chat.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.user(w, r)
 	if !ok {
@@ -91,7 +90,17 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		group.ContextScope = scope
 	}
-	created, err := h.ds.CreateChatGroup(r.Context(), userID, group)
+	if req.FromChatID != nil && group.ContextScope != models.ContextScopeSandbox {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "from_chat_id needs context_scope sandbox", nil)
+		return
+	}
+	var created *models.ChatGroup
+	var err error
+	if req.FromChatID != nil {
+		created, err = h.ds.CreateSharedSandboxFromChat(r.Context(), userID, req.Name, *req.FromChatID)
+	} else {
+		created, err = h.ds.CreateChatGroup(r.Context(), userID, group)
+	}
 	if err != nil {
 		h.fail(w, err, "Failed to create the folder")
 		return
@@ -99,19 +108,23 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, created)
 }
 
-// Rename answers PATCH /chat-groups/{id}. The name is all that can change.
-func (h *Handler) Rename(w http.ResponseWriter, r *http.Request) {
+// Update answers PATCH /chat-groups/{id}: a new name, or whether the sidebar shows it.
+func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	userID, id, ok := h.userAndID(w, r)
 	if !ok {
 		return
 	}
-	var req renameRequest
-	if !h.decode(w, r, &req) {
+	var patch models.ChatGroupPatch
+	if !h.decode(w, r, &patch) {
 		return
 	}
-	group, err := h.ds.RenameChatGroup(r.Context(), userID, id, req.Name)
+	if patch.Name == nil && patch.Hidden == nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Nothing to change: give a name or hidden", nil)
+		return
+	}
+	group, err := h.ds.UpdateChatGroup(r.Context(), userID, id, patch)
 	if err != nil {
-		h.fail(w, err, "Failed to rename the folder")
+		h.fail(w, err, "Failed to change the folder")
 		return
 	}
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, group)
@@ -165,6 +178,12 @@ func (h *Handler) fail(w http.ResponseWriter, err error, otherwise string) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Folder not found", nil)
 	case errors.Is(err, datastore.ErrChatGroupLimitExceeded):
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "You have reached the limit of 200 folders. Delete one to make another", nil)
+	case errors.Is(err, datastore.ErrChatNotFound):
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Thread not found", nil)
+	case errors.Is(err, datastore.ErrChatNotSandboxed):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Only a sandboxed thread can become a shared sandbox", nil)
+	case errors.Is(err, datastore.ErrChatInSharedSandbox):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "This thread is already in a shared sandbox", nil)
 	case errors.Is(err, datastore.ErrInvalidRequestBody):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "A folder name must have 1 to 80 characters", err)
 	default:

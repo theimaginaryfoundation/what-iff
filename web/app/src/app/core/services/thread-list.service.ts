@@ -565,9 +565,12 @@ export class ThreadListService implements OnDestroy {
     const optimistic = mergePatch(thread, patch);
     this.allThreads.set(snapshot.map(item => (item.id === thread.id ? optimistic : item)));
     try {
-      const updated = await firstValueFrom(this.chatService.patchChat(thread.id, patch));
-      this.allThreads.set(this.allThreads().map(item => (item.id === updated.id ? updated : item)));
-      if (this.openedOutsideList().has(updated.id)) this.rememberOpenedThread(updated);
+      const saved = await firstValueFrom(this.chatService.patchChat(thread.id, patch));
+      // The answer to a change doesn't count unread messages: it always says 0.
+      const withUnread = (known: Chat): Chat => ({ ...saved, unread_count: known.unread_count });
+      this.allThreads.set(this.allThreads().map(item => (item.id === saved.id ? withUnread(item) : item)));
+      const opened = this.openedOutsideList().get(saved.id);
+      if (opened) this.rememberOpenedThread(withUnread(opened));
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);

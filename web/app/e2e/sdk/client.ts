@@ -666,6 +666,17 @@ export async function createChatGroup(
   return data;
 }
 
+/** Makes a shared sandbox around a sandboxed thread that is on its own. */
+export async function createSharedSandboxAround(client: ApiClient, chatId: string, name: string): Promise<ChatGroup> {
+  const { data, error, response } = await client.POST('/chat-groups', {
+    body: { name, context_scope: 'sandbox', from_chat_id: chatId },
+  });
+  if (error || !data) {
+    fail('create shared sandbox around a chat', response.status, error);
+  }
+  return data;
+}
+
 /** Lists the user's folders and shared sandboxes. */
 export async function listChatGroups(client: ApiClient): Promise<ChatGroup[]> {
   const { data, error, response } = await client.GET('/chat-groups');

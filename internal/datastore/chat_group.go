@@ -27,6 +27,7 @@ func toChatGroupModel(g *ent.ChatGroup, counts models.ChatGroupCounts) *models.C
 		ID:              g.ID,
 		Name:            g.Name,
 		ContextScope:    models.ContextScope(g.ContextScope).OrDefault(),
+		Hidden:          g.Hidden,
 		ChatGroupCounts: counts,
 		CreatedAt:       g.CreatedAt,
 		UpdatedAt:       g.UpdatedAt,
@@ -109,14 +110,8 @@ func (d *Datastore) CreateChatGroup(ctx context.Context, userID uuid.UUID, group
 	if !scope.Valid() {
 		return nil, fmt.Errorf("%w: invalid context_scope: %s", ErrInvalidRequestBody, scope)
 	}
-	// A guard on volume, not a strict invariant: two requests at the limit could both pass it.
-	existing, err := d.dbClient.ChatGroup.Query().Where(entchatgroup.UserID(userID)).Count(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "chat groups"), zap.Error(err))
+	if err := d.checkChatGroupLimit(ctx, userID); err != nil {
 		return nil, err
-	}
-	if existing >= models.MaxChatGroupsPerUser {
-		return nil, ErrChatGroupLimitExceeded
 	}
 	created, err := d.dbClient.ChatGroup.Create().
 		SetUserID(userID).
@@ -130,16 +125,118 @@ func (d *Datastore) CreateChatGroup(ctx context.Context, userID uuid.UUID, group
 	return toChatGroupModel(created, models.ChatGroupCounts{}), nil
 }
 
-// RenameChatGroup changes the name of userID's folder or shared sandbox id.
-func (d *Datastore) RenameChatGroup(ctx context.Context, userID, id uuid.UUID, name string) (*models.ChatGroup, error) {
+// checkChatGroupLimit answers ErrChatGroupLimitExceeded when userID has as many groups as allowed. A
+// guard on volume, not a strict invariant: two requests at the limit could both pass it.
+func (d *Datastore) checkChatGroupLimit(ctx context.Context, userID uuid.UUID) error {
+	existing, err := d.dbClient.ChatGroup.Query().Where(entchatgroup.UserID(userID)).Count(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T1("count.failed", "Entity", "chat groups"), zap.Error(err))
+		return err
+	}
+	if existing >= models.MaxChatGroupsPerUser {
+		return ErrChatGroupLimitExceeded
+	}
+	return nil
+}
+
+// CreateSharedSandboxFromChat makes a shared sandbox called name around userID's sandboxed chat chatID,
+// which becomes the first chat in it and leaves the folder it was in. The chat's own scratchpads become
+// the shared ones. That is the one way an existing chat gets into a shared sandbox: there are no other
+// notes to merge with and no other chats for it to bring anything to.
+//
+// ErrChatNotFound, ErrChatNotSandboxed and ErrChatInSharedSandbox say why not.
+func (d *Datastore) CreateSharedSandboxFromChat(ctx context.Context, userID uuid.UUID, name string, chatID uuid.UUID) (*models.ChatGroup, error) {
 	name, err := normalizeChatGroupName(name)
 	if err != nil {
 		return nil, err
 	}
-	updated, err := d.dbClient.ChatGroup.UpdateOneID(id).
-		Where(entchatgroup.UserID(userID)).
+	if err := d.checkChatGroupLimit(ctx, userID); err != nil {
+		return nil, err
+	}
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
+		return nil, err
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			tx.Rollback()
+			panic(v)
+		}
+	}()
+	created, counts, err := sharedSandboxFromChatTx(ctx, tx, userID, name, chatID)
+	if err != nil {
+		if !errors.Is(err, ErrChatNotFound) && !errors.Is(err, ErrChatNotSandboxed) && !errors.Is(err, ErrChatInSharedSandbox) {
+			d.logger.Error(i18n.T1("create.failed", "Entity", "chat group"), zap.Error(err))
+		}
+		return nil, rollbackWith(tx, d.logger, err)
+	}
+	if err := tx.Commit(); err != nil {
+		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
+		return nil, err
+	}
+	return toChatGroupModel(created, counts), nil
+}
+
+func sharedSandboxFromChatTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, name string, chatID uuid.UUID) (*ent.ChatGroup, models.ChatGroupCounts, error) {
+	var counts models.ChatGroupCounts
+	// Held until tx ends, so a scratchpad write to the chat comes either before the notes move or after.
+	chat, err := tx.Chat.Query().
+		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
+		WithGroup().
+		Modify(lockRowForUpdate).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, counts, ErrChatNotFound
+	}
+	if err != nil {
+		return nil, counts, err
+	}
+	if chat.ContextScope != entchat.ContextScopeSandbox {
+		return nil, counts, ErrChatNotSandboxed
+	}
+	if g := chat.Edges.Group; g != nil && g.ContextScope == entchatgroup.ContextScopeSandbox {
+		return nil, counts, ErrChatInSharedSandbox
+	}
+	created, err := tx.ChatGroup.Create().
+		SetUserID(userID).
 		SetName(name).
+		SetContextScope(entchatgroup.ContextScopeSandbox).
 		Save(ctx)
+	if err != nil {
+		return nil, counts, err
+	}
+	if err := shareChatScratchpadsTx(ctx, tx, userID, chatID, created.ID); err != nil {
+		return nil, counts, err
+	}
+	// A channel tied to a sandboxed chat reached that chat alone. The owner is asked before it reaches
+	// notes that other chats go by.
+	if err := withdrawRelayAcknowledgementsTx(ctx, tx, chatID); err != nil {
+		return nil, counts, err
+	}
+	if err := tx.Chat.UpdateOneID(chatID).SetGroupID(created.ID).SetUpdatedAt(chat.UpdatedAt).Exec(ctx); err != nil {
+		return nil, counts, err
+	}
+	if chat.Archived {
+		counts.ArchivedCount = 1
+	} else {
+		counts.ThreadCount = 1
+	}
+	return created, counts, nil
+}
+
+// UpdateChatGroup renames userID's folder or shared sandbox id, or hides it from the sidebar or shows
+// it there again.
+func (d *Datastore) UpdateChatGroup(ctx context.Context, userID, id uuid.UUID, patch models.ChatGroupPatch) (*models.ChatGroup, error) {
+	update := d.dbClient.ChatGroup.UpdateOneID(id).Where(entchatgroup.UserID(userID)).SetNillableHidden(patch.Hidden)
+	if patch.Name != nil {
+		name, err := normalizeChatGroupName(*patch.Name)
+		if err != nil {
+			return nil, err
+		}
+		update.SetName(name)
+	}
+	updated, err := update.Save(ctx)
 	if ent.IsNotFound(err) {
 		return nil, ErrChatGroupNotFound
 	}

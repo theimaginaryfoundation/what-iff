@@ -16,7 +16,7 @@ const LIST_URL = `${environment.apiUrl}/personality?page=1&limit=100`;
 const GROUPS_URL = `${environment.apiUrl}/chat-groups`;
 
 function group(id: string, name: string, scope: ContextScope = 'account'): ChatGroup {
-  return { id, name, context_scope: scope, thread_count: 0, archived_count: 0, created_at: '', updated_at: '' };
+  return { id, name, context_scope: scope, thread_count: 0, archived_count: 0, hidden: false, created_at: '', updated_at: '' };
 }
 
 /**

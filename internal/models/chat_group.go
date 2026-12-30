@@ -20,9 +20,17 @@ type ChatGroup struct {
 	ID           uuid.UUID    `json:"id"`
 	Name         string       `json:"name"`
 	ContextScope ContextScope `json:"context_scope"`
+	// Hidden is whether the owner has taken it out of the sidebar. The Thread Manager still shows it.
+	Hidden bool `json:"hidden"`
 	ChatGroupCounts
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ChatGroupPatch is a change to a group; nil leaves a field as it is.
+type ChatGroupPatch struct {
+	Name   *string `json:"name"`
+	Hidden *bool   `json:"hidden"`
 }
 
 // ChatGroupCounts is how many chats a group holds. Archived ones are counted apart, as the thread

@@ -12514,6 +12514,11 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
+                        /**
+                         * Format: uuid
+                         * @description Makes the shared sandbox around this sandboxed thread, which becomes the first in it and whose scratchpad becomes the shared one. Needs `context_scope: sandbox`. A channel connected to the thread pauses until it is acknowledged that people there reach the shared scratchpad.
+                         */
+                        from_chat_id?: string;
                     };
                 };
             };
@@ -12527,7 +12532,7 @@ export interface paths {
                         "application/json": components["schemas"]["ChatGroup"];
                     };
                 };
-                /** @description No name, a name over 80 characters, or an unknown context_scope */
+                /** @description No name, a name over 80 characters, an unknown context_scope, or a `from_chat_id` that is not a sandboxed thread on its own */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -12626,7 +12631,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Rename a folder or shared sandbox */
+        /**
+         * Rename, hide or show a folder or shared sandbox
+         * @description Give what should change; the rest stays as it is.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -12640,7 +12648,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        name: string;
+                        name?: string;
+                        hidden?: boolean;
                     };
                 };
             };
@@ -12654,7 +12663,7 @@ export interface paths {
                         "application/json": components["schemas"]["ChatGroup"];
                     };
                 };
-                /** @description Invalid ID, no name, or a name over 80 characters */
+                /** @description Invalid ID, nothing to change, a blank name, or one over 80 characters */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -20549,6 +20558,8 @@ export interface components {
              * @enum {string}
              */
             context_scope: "account" | "sandbox";
+            /** @description Taken out of the sidebar by the owner. It only tidies that list. */
+            hidden: boolean;
             /** @description Threads in it that are not archived. */
             thread_count: number;
             /** @description Archived threads in it. */

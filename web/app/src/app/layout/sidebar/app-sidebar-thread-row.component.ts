@@ -7,6 +7,7 @@ import { AuthImagePipe } from '../../core/pipes/auth-image.pipe';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { startThreadDrag } from '../../features/chat/helpers/thread-drag.helpers';
 import type { ContextPanelTab } from '../../features/chat/services/context-panel.service';
+import { ThreadFoldersService } from '../../features/chat/services/thread-folders.service';
 import { personalityCoverUrl } from '../../features/personality/helpers/cover-image.helpers';
 import { personalityAccent, personalityAccentSurface } from '../../features/personality/helpers/personality-vm.helpers';
 import { thumbnailCircleToCirclePreviewTransform } from '../../shared/ui/avatar/avatar-thumbnail.helpers';
@@ -30,7 +31,7 @@ const LONG_PRESS_CLICK_WINDOW_MS = 700;
 
 /**
  * One thread in the sidebar: avatar, name, shield, unread badge and the "⋮" menu. It can be dragged to
- * the composer to attach it, and a long press on a touch screen asks to select threads instead. The
+ * the composer to attach it or to a folder to move it there, and a long press on a touch screen asks to select threads instead. The
  * sidebar decides what opening and selecting mean.
  */
 @Component({
@@ -44,6 +45,7 @@ const LONG_PRESS_CLICK_WINDOW_MS = 700;
 })
 export class AppSidebarThreadRowComponent implements OnDestroy {
   private readonly imageGallery = inject(ImageGalleryService);
+  protected readonly folders = inject(ThreadFoldersService);
 
   readonly thread = input.required<Chat>();
   /** The thread's personality, for the avatar; null while it isn't known. */
@@ -94,13 +96,17 @@ export class AppSidebarThreadRowComponent implements OnDestroy {
   }
 
   protected onDragStart(event: DragEvent): void {
-    // The open thread can't be attached to its own composer; touch long-press must select,
-    // not start a native drag (drag-to-composer is desktop only).
-    if (this.active() || this.lastPointerType !== 'mouse') {
+    // The open thread can't be attached to its own composer, and one in a shared sandbox stays there.
+    // Touch long-press must select, not start a native drag (dragging is desktop only).
+    const thread = this.thread();
+    const attachable = !this.active();
+    const movable = this.folders.canMove(thread);
+    if (this.lastPointerType !== 'mouse' || (!attachable && !movable)) {
       event.preventDefault();
       return;
     }
-    startThreadDrag(event, this.thread().id);
+    startThreadDrag(event, thread.id, attachable && movable ? 'copyMove' : attachable ? 'copy' : 'move');
+    this.folders.dragged.set(thread);
   }
 
   protected onPointerDown(event: PointerEvent): void {

@@ -710,7 +710,7 @@ describe('AppSidebarComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/skills'], { queryParams: { create: '1' }, queryParamsHandling: 'merge' });
   });
   describe('thread drag source', () => {
-    it('makes every thread draggable except the open one', () => {
+    it('makes every thread draggable, the open one too: it can go to a folder', () => {
       threadsStub.filteredThreads.set([
         { id: 'thread-1', name: 'Active', is_favorite: true, personality_id: 'persona-1' },
         { id: 'thread-2', name: 'Cooking', is_favorite: false, personality_id: 'persona-1' },
@@ -720,7 +720,7 @@ describe('AppSidebarComponent', () => {
       const rows = [...fixture.nativeElement.querySelectorAll('.app-sidebar__pinned-thread')] as HTMLButtonElement[];
       const byName = (name: string) => rows.find(r => r.textContent?.includes(name))!;
 
-      expect(byName('Active').getAttribute('draggable')).toBe('false');
+      expect(byName('Active').getAttribute('draggable')).toBe('true');
       expect(byName('Cooking').getAttribute('draggable')).toBe('true');
     });
   });
@@ -732,6 +732,7 @@ describe('AppSidebarComponent', () => {
       context_scope: 'account',
       thread_count: 2,
       archived_count: 0,
+      hidden: false,
       created_at: '',
       updated_at: '',
       ...partial,

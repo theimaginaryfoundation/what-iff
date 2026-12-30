@@ -189,9 +189,8 @@ func upsertSandboxScratchpadTx(ctx context.Context, tx *ent.Tx, userID, chatID, 
 // sandbox's too, so it works before the scratchpad has a row to lock.
 //
 // The shared sandbox's row is locked before the chat's, the order DeleteChatGroup uses. The chat may
-// lose its shared sandbox while this waits for that lock (it was deleted, or the chat left), so which
-// scratchpad it is gets settled only once both are held. It can't gain one: a chat gets into a shared
-// sandbox only by being created there.
+// lose its shared sandbox while this waits (it was deleted, or the chat left) or gain one (it was made
+// from the chat), so which scratchpad it is gets settled only once the chat's row is held.
 func lockSandboxPadTx(ctx context.Context, tx *ent.Tx, userID, chatID, personalityID uuid.UUID) (sandboxPad, error) {
 	pad, err := sandboxPadOf(ctx, tx.Client(), userID, chatID, personalityID)
 	if err != nil {
@@ -220,8 +219,17 @@ func lockSandboxPadTx(ctx context.Context, tx *ent.Tx, userID, chatID, personali
 	if models.ContextScope(chat.ContextScope) != models.ContextScopeSandbox {
 		return sandboxPad{}, ErrChatNotSandboxed
 	}
-	if chat.GroupID == nil || *chat.GroupID != pad.sharedID {
-		pad.sharedID = uuid.Nil
+	if before := pad.sharedID; chat.GroupID == nil || *chat.GroupID != before {
+		if pad, err = sandboxPadOf(ctx, tx.Client(), userID, chatID, personalityID); err != nil {
+			return sandboxPad{}, err
+		}
+		// Made from the chat a moment ago. Taken in the other order here, so against someone deleting it
+		// in that same moment the database ends one of the two with an error, and nothing is lost.
+		if pad.sharedID != uuid.Nil {
+			if _, err := lockOwnedChatGroupTx(ctx, tx, userID, pad.sharedID); err != nil {
+				return sandboxPad{}, err
+			}
+		}
 	}
 	owned, err := tx.Personality.Query().
 		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
@@ -341,6 +349,22 @@ func (d *Datastore) UpdateChatScratchpad(ctx context.Context, userID uuid.UUID, 
 func deleteSandboxScratchpadsTx(ctx context.Context, tx *ent.Tx, chatID uuid.UUID) error {
 	_, err := tx.SandboxScratchpad.Delete().Where(entsandboxscratchpad.ChatID(chatID)).Exec(ctx)
 	return err
+}
+
+// shareChatScratchpadsTx makes the scratchpads chatID keeps on its own those of the new shared sandbox
+// groupID. The caller has locked the chat's row.
+func shareChatScratchpadsTx(ctx context.Context, tx *ent.Tx, userID, chatID, groupID uuid.UUID) error {
+	own, err := tx.SandboxScratchpad.Query().Where(entsandboxscratchpad.ChatID(chatID)).All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, s := range own {
+		shared := sandboxPad{userID: userID, chatID: chatID, personalityID: s.PersonalityID, sharedID: groupID}
+		if err := shared.writeTx(ctx, tx, s.Content); err != nil {
+			return err
+		}
+	}
+	return deleteSandboxScratchpadsTx(ctx, tx, chatID)
 }
 
 // copySharedScratchpadsToChatsTx gives every chat of the shared sandbox groupID its own copy of the

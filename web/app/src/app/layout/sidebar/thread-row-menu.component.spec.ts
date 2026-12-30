@@ -11,7 +11,11 @@ function chat(partial: Partial<Chat> = {}): Chat {
 
 describe('ThreadRowMenuComponent', () => {
   let fixture: ComponentFixture<ThreadRowMenuComponent>;
-  const folders = { openMove: vi.fn().mockName('openMove') };
+  const folders = {
+    openMove: vi.fn().mockName('openMove'),
+    canShareSandbox: vi.fn().mockName('canShareSandbox'),
+    openShareSandbox: vi.fn().mockName('openShareSandbox'),
+  };
   const host = () => fixture.nativeElement as HTMLElement;
   const q = (id: string) => host().querySelector(`[data-testid=${id}]`) as HTMLButtonElement | null;
 
@@ -22,6 +26,7 @@ describe('ThreadRowMenuComponent', () => {
 
   beforeEach(async () => {
     folders.openMove.mockClear();
+    folders.canShareSandbox.mockReset().mockReturnValue(false);
     await TestBed.configureTestingModule({
       imports: [ThreadRowMenuComponent],
       providers: [provideZonelessChangeDetection(), { provide: ThreadFoldersService, useValue: folders }],
@@ -102,6 +107,18 @@ describe('ThreadRowMenuComponent', () => {
     expect(q('thread-menu-move')).toBeNull();
     expect(document.activeElement).toBe(q('thread-menu-trigger'));
     host().remove();
+  });
+
+  it('offers to make a shared sandbox around a thread that allows it', () => {
+    folders.canShareSandbox.mockReturnValue(true);
+    const c = chat({ context_scope: 'sandbox' });
+    render(c);
+    q('thread-menu-trigger')!.click();
+    fixture.detectChanges();
+    q('thread-menu-share-sandbox')!.click();
+    fixture.detectChanges();
+    expect(folders.openShareSandbox).toHaveBeenCalledWith(c);
+    expect(q('thread-menu-share-sandbox')).toBeNull();
   });
 
   describe('keyboard', () => {

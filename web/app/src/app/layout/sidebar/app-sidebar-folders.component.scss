@@ -35,6 +35,13 @@
   gap: 2px;
 }
 
+.folder--drop {
+  background: var(--accent-bg);
+  border-radius: 7px;
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+
 .folder__row {
   align-items: center;
   border-radius: 7px;
@@ -65,9 +72,15 @@
 .folders__new:focus-visible,
 .folder__toggle:focus-visible,
 .folder__new-thread:focus-visible,
+.folders__hidden:focus-visible,
 .folder__show-all:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
+}
+
+/* Not opacity on the row: that would put its open menu under the threads that follow. */
+.folder--hidden .folder__toggle {
+  color: var(--text-muted);
 }
 
 .folder__chevron {
@@ -150,6 +163,7 @@
   padding: 4px;
 }
 
+.folders__hidden,
 .folder__show-all {
   align-self: flex-start;
   border-radius: 6px;
@@ -174,6 +188,7 @@
   }
 
   .folder__toggle,
+  .folders__hidden,
   .folder__show-all {
     min-height: 40px;
   }

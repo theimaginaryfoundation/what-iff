@@ -11,7 +11,15 @@
     @for (folder of folders(); track folder.group.id) {
       @let group = folder.group;
       @let open = openIds().has(group.id);
-      <li class="folder" data-testid="sidebar-folder">
+      <li
+        class="folder"
+        [class.folder--hidden]="group.hidden"
+        [class.folder--drop]="dropFolderId() === group.id"
+        data-testid="sidebar-folder"
+        (dragover)="onDragOver($event, group)"
+        (dragleave)="onDragLeave($event)"
+        (drop)="onDrop($event, group)"
+      >
         <div class="folder__row" [class.folder__row--menu-open]="menuFolderId() === group.id">
           <button
             type="button"
@@ -84,6 +92,13 @@
                   >
                     Rename…
                   </button>
+                  <button
+                    appRowMenuItem
+                    data-testid="sidebar-folder-menu-hide"
+                    (click)="menu.closeAndRefocus(); setHidden(group, !group.hidden)"
+                  >
+                    {{ group.hidden ? "Show in sidebar" : "Hide from sidebar" }}
+                  </button>
                   <button appRowMenuItem data-testid="sidebar-folder-menu-delete" (click)="menu.closeAndRefocus(); remove(group)">
                     Delete…
                   </button>
@@ -127,4 +142,15 @@
       </li>
     }
   </ul>
+  @if (hiddenCount() > 0) {
+    <button
+      type="button"
+      class="folders__hidden"
+      [attr.aria-expanded]="showHidden()"
+      data-testid="sidebar-hidden-folders"
+      (click)="showHidden.set(!showHidden())"
+    >
+      {{ showHidden() ? "Put hidden folders away" : "Show " + hiddenCount() + " hidden" }}
+    </button>
+  }
 </section>

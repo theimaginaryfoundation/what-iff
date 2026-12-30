@@ -97,6 +97,7 @@ describe('ThreadRowComponent', () => {
       context_scope: 'account',
       thread_count: 1,
       archived_count: 0,
+      hidden: false,
       created_at: '2026-04-01T00:00:00Z',
       updated_at: '2026-04-01T00:00:00Z',
       ...overrides,

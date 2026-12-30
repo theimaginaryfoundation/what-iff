@@ -70,3 +70,50 @@ test('threads started in a shared sandbox keep one set of notes', async ({
   await expect(chatPage.scratchpadInput).toHaveValue('The door is locked.');
   await expect(page.getByTestId('scratchpad-shared-sandbox')).toContainText(sandbox.name);
 });
+
+test('drags a thread from the sidebar onto a folder', async ({
+  isMobile,
+  page,
+  seed,
+  threadFolders,
+  threadListPanel,
+  userWithPersonality,
+}) => {
+  /* eslint-disable-next-line playwright/no-skipped-test -- a conditional, per-project skip; the rule can't tell it from a blanket skip. */
+  test.skip(isMobile, 'Dragging is for a mouse; a touch screen has the menu.');
+  const thread = await seed.thread(seedName('dragged'), { personalityId: userWithPersonality.personality.id });
+  const folder = await seed.folder(seedName('folder'));
+  // Opened, so the sidebar lists it under Recent Threads.
+  await page.goto(`/chat/${thread.id}`);
+  await threadFolders.sidebarFolder(folder.name).waitFor();
+  const row = page.locator('.app-sidebar__recent').getByRole('button', { name: thread.name, exact: true });
+  const moved = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(`/chat/${thread.id}`), {
+    timeout: MUTATION_ACK_TIMEOUT,
+  });
+  await row.dragTo(threadFolders.sidebarFolder(folder.name));
+  expect((await moved).ok()).toBe(true);
+  await threadListPanel.navigateTo();
+  await expect(threadFolders.chip(folder.name)).toHaveAccessibleName(/1 thread/);
+});
+
+test('hides a folder from the sidebar and brings it back', async ({
+  page,
+  seed,
+  shell,
+  threadFolders,
+  threadListPanel,
+  userWithPersonality,
+}) => {
+  const folder = await seed.folder(seedName('folder'));
+  await threadListPanel.navigateTo();
+  await shell.prepareSidebar();
+  await threadFolders.chooseFromMenu(folder.name, 'Hide from sidebar');
+  await expect(threadFolders.sidebarFolder(folder.name)).toBeHidden();
+
+  await page.reload();
+  await shell.prepareSidebar();
+  await threadFolders.sidebar.getByTestId('sidebar-hidden-folders').click();
+  await threadFolders.chooseFromMenu(folder.name, 'Show in sidebar');
+  await expect(threadFolders.sidebarFolder(folder.name)).toBeVisible();
+  await expect(threadFolders.sidebar.getByTestId('sidebar-hidden-folders')).toBeHidden();
+});

@@ -43,6 +43,12 @@ So `POST /chat` with a shared sandbox's `group_id` makes a sandboxed thread, and
 A thread leaves a shared sandbox only by leaving the sandbox (`context_scope: account`), which can not be undone.
 It then reads the account like any thread, and the notes stay with the others.
 
+There is one exception: a shared sandbox can be made around a thread that is sandboxed on its own (`from_chat_id` on `POST /chat-groups`).
+That thread becomes its first, and the notes it kept for itself become the shared ones.
+Nothing is merged and nobody else's thread is there yet, so the reasons above don't apply at that moment.
+They do for what comes later: if other people have been in the thread, what they said may be in the notes that new threads start from.
+The owner decides that, and a channel tied to the thread pauses until they agree that people there reach the shared notes (section 6).
+
 Folders have no such rule.
 Any thread moves in and out of one, a sandboxed one too, and stays what it was.
 
@@ -81,6 +87,9 @@ The model is told that the scratchpad is shared, that some notes may come from c
 Deleting a folder or a shared sandbox never deletes a thread.
 The threads of a shared sandbox stay sandboxed, each on its own from then on with a copy of the shared notes: nothing they could read is lost, and nothing they could not read opens up.
 
+A folder or shared sandbox can also be hidden (`hidden`), which only takes it out of the sidebar.
+It is kept on the server, so it holds on every device.
+
 A shared sandbox whose last thread is gone stays, with its notes, until it is deleted.
 
 ### 6. Channels
@@ -108,11 +117,9 @@ A thread the server creates for a channel is still sandboxed on its own.
 - `GET /chat` lists the same threads as before, grouped or not; `group_id` narrows it.
 - Every rule that asks `Chat.IsSandboxed()` holds in a shared sandbox without a change.
   Only the scratchpad and the channel rule ask the new `Chat.SharesSandbox()`.
-- A sandboxed thread that already exists can not become the first of a shared sandbox.
-  Allowing it when no other person has been in the thread would be safe, and is left until someone misses it.
 - Owners may expect a memory saved in one thread to be known in the next.
   The app says that only the notes are shared.
-- Follow-ups: branching inside a sandbox, dragging threads onto folders, and `edited_from` for scratchpads outside a sandbox, which have the same last-write-wins gap.
+- Follow-ups: branching inside a sandbox, and `edited_from` for scratchpads outside a sandbox, which have the same last-write-wins gap.
 
 ## Alternatives considered
 

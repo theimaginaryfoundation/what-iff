@@ -74,10 +74,21 @@ export class ChatGroupService {
     return created;
   }
 
-  async rename(id: string, name: string): Promise<ChatGroup> {
-    const renamed = await firstValueFrom(this.http.patch<ChatGroup>(`${this.apiUrl}/${id}`, { name: name.trim() }));
-    this.change(this.list().map(group => (group.id === id ? renamed : group)));
-    return renamed;
+  /** Makes a shared sandbox around a sandboxed thread that is on its own; its notes become the shared ones. */
+  async createAround(threadId: string, name: string): Promise<ChatGroup> {
+    const body = { name: name.trim(), context_scope: 'sandbox', from_chat_id: threadId };
+    const created = await firstValueFrom(this.http.post<ChatGroup>(this.apiUrl, body));
+    this.change([...this.list(), created]);
+    return created;
+  }
+
+  rename(id: string, name: string): Promise<ChatGroup> {
+    return this.patch(id, { name: name.trim() });
+  }
+
+  /** Takes a folder or shared sandbox out of the sidebar, or puts it back, on every device. */
+  setHidden(id: string, hidden: boolean): Promise<ChatGroup> {
+    return this.patch(id, { hidden });
   }
 
   async delete(id: string): Promise<void> {
@@ -91,6 +102,12 @@ export class ChatGroupService {
     this.list.set([]);
     this.loaded.set(false);
     this.error.set(null);
+  }
+
+  private async patch(id: string, patch: { name?: string; hidden?: boolean }): Promise<ChatGroup> {
+    const updated = await firstValueFrom(this.http.patch<ChatGroup>(`${this.apiUrl}/${id}`, patch));
+    this.change(this.list().map(group => (group.id === id ? updated : group)));
+    return updated;
   }
 
   /** Shows a change made here, which is newer than any load still under way: that one's answer is dropped. */

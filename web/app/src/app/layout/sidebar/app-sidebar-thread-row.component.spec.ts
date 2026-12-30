@@ -1,6 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { Chat } from '../../core/models/chat.model';
@@ -34,14 +34,23 @@ describe('AppSidebarThreadRowComponent', () => {
     return { event, setData };
   }
 
+  const folders = {
+    openMove: vi.fn(),
+    canShareSandbox: () => false,
+    canMove: vi.fn(),
+    dragged: signal<Chat | null>(null),
+  };
+
   beforeEach(async () => {
+    folders.canMove.mockReset().mockReturnValue(true);
+    folders.dragged.set(null);
     await TestBed.configureTestingModule({
       imports: [AppSidebarThreadRowComponent],
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: ThreadFoldersService, useValue: { openMove: vi.fn() } },
+        { provide: ThreadFoldersService, useValue: folders },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(AppSidebarThreadRowComponent);
@@ -57,16 +66,30 @@ describe('AppSidebarThreadRowComponent', () => {
     expect(host().querySelector('[aria-label="Sandboxed thread"]')).toBeNull();
   });
 
-  it('carries its thread id when dragged, except for the open thread', () => {
+  it('can be dragged to the composer and to a folder; the open thread only to a folder', () => {
     render();
     const { event, setData } = drag();
     expect(event.defaultPrevented).toBe(false);
     expect(setData).toHaveBeenCalledWith('text/thread-id', 'c1');
+    expect((event as DragEvent).dataTransfer!.effectAllowed).toBe('copyMove');
+    expect(folders.dragged()?.id).toBe('c1');
+    row().dispatchEvent(new Event('dragend'));
+    expect(folders.dragged()).toBeNull();
 
+    render({}, { active: true });
+    expect((drag().event as DragEvent).dataTransfer!.effectAllowed).toBe('move');
+  });
+
+  it('can only be attached from a shared sandbox, so its open thread goes nowhere', () => {
+    folders.canMove.mockReturnValue(false);
+    render();
+    expect((drag().event as DragEvent).dataTransfer!.effectAllowed).toBe('copy');
+    folders.dragged.set(null);
     render({}, { active: true });
     const open = drag();
     expect(open.event.defaultPrevented).toBe(true);
     expect(open.setData).not.toHaveBeenCalled();
+    expect(folders.dragged()).toBeNull();
   });
 
   it('takes the accent of its personality, and one of its own until that is known', () => {
