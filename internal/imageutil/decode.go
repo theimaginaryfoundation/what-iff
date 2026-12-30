@@ -38,14 +38,11 @@ var ErrTooLarge = errors.New("the image has too many pixels")
 // large one waits for the others; the work is all CPU, so the wait is short.
 var decodeMemory = semaphore.NewWeighted(maxDecodedBytes)
 
-// Decode decodes an image of any format this package registers, or returns ErrTooLarge.
-func Decode(data []byte) (image.Image, string, error) {
-	img, format, done, err := decode(bytes.NewReader(data), maxDecodedBytes)
-	if err != nil {
-		return nil, "", err
-	}
-	done()
-	return img, format, nil
+// Decode decodes an image of any format this package registers, or returns ErrTooLarge. The caller
+// calls done when it no longer uses the pixels, to let others start. Until then it must not decode
+// another image, nor call anything here that does: the second could wait for the first for ever.
+func Decode(data []byte) (img image.Image, format string, done func(), err error) {
+	return decode(bytes.NewReader(data), maxDecodedBytes)
 }
 
 // decode decodes the image r holds from its start, or returns ErrTooLarge when that would take more

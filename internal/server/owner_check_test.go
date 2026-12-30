@@ -31,8 +31,8 @@ func TestWrongCurrentPasswordsAreLimitedAcrossActions(t *testing.T) {
 	}{
 		{http.MethodPut, "/user/password", `{"new_password":"another-password","current_password":%q}`, http.StatusForbidden},
 		{http.MethodPut, "/user/profile", `{"email":"new@example.com","current_password":%q}`, http.StatusForbidden},
-		{http.MethodPut, "/provider-keys/openai", `{"key":"sk-test-abcd1234","current_password":%q}`, http.StatusForbidden},
-		{http.MethodPost, "/provider-connections", `{"preset":"openai","key":"sk-test-abcd1234","current_password":%q}`, http.StatusForbidden},
+		{http.MethodPut, "/provider-keys/openai", `{"key":"sk-test-test-test","current_password":%q}`, http.StatusForbidden},
+		{http.MethodPost, "/provider-connections", `{"preset":"openai","key":"sk-test-test-test","current_password":%q}`, http.StatusForbidden},
 	}
 	ada, bob := register("ada"), register("bob")
 

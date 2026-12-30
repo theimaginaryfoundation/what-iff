@@ -231,10 +231,11 @@ func toPNG(img []byte) ([]byte, error) {
 	if stcard.IsPNG(img) {
 		return img, nil
 	}
-	decoded, _, err := imageutil.Decode(img)
+	decoded, _, done, err := imageutil.Decode(img)
 	if err != nil {
 		return nil, fmt.Errorf("decode cover image: %w", err)
 	}
+	defer done()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, decoded); err != nil {
 		return nil, err

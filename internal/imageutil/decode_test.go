@@ -103,7 +103,7 @@ func TestAnImageWithTooManyPixelsIsRefusedUndecoded(t *testing.T) {
 				},
 				"thumbnail": func() error { _, err := GenerateThumbnail(data, DefaultThumbnailMaxPx); return err },
 				"compact":   func() error { _, err := CompactPNG(data); return err },
-				"decode":    func() error { _, _, err := Decode(data); return err },
+				"decode":    func() error { _, _, _, err := Decode(data); return err },
 			} {
 				var err error
 				used := allocated(func() { err = f() })
@@ -164,7 +164,10 @@ func TestAWebPWhoseTransparencyIsAnotherSizeIsRefused(t *testing.T) {
 	uses := func(data []byte) map[string]error {
 		_, _, upload := NormalizeForUpload(bytes.NewReader(data), io.Discard, "a.webp", 64)
 		_, thumbnail := GenerateThumbnail(data, 64)
-		_, _, plain := Decode(data)
+		_, _, done, plain := Decode(data)
+		if plain == nil {
+			done()
+		}
 		return map[string]error{"upload": upload, "thumbnail": thumbnail, "decode": plain}
 	}
 	for use, err := range uses(webpWithAlpha(t, 150, 100)) {
@@ -187,7 +190,7 @@ func TestADecoderThatPanicsIsAnError(t *testing.T) {
 		func(io.Reader) (image.Config, error) {
 			return image.Config{ColorModel: color.RGBAModel, Width: 8, Height: 8}, nil
 		})
-	_, _, err := Decode([]byte(magic))
+	_, _, _, err := Decode([]byte(magic))
 	require.ErrorIs(t, err, image.ErrFormat)
 	require.True(t, decodeMemory.TryAcquire(maxDecodedBytes), "nothing is still held")
 	decodeMemory.Release(maxDecodedBytes)
@@ -265,15 +268,17 @@ func asProgressive(t *testing.T, jpg []byte) []byte {
 func TestDecodingReleasesItsMemoryShare(t *testing.T) {
 	good, bad := encodePNG(t, image.NewGray(image.Rect(0, 0, 8, 8))), pngOf(t, 64, 64, 8, 6, false)
 	for range 3 {
-		_, _, err := Decode(good)
+		_, _, done, err := Decode(good)
 		require.NoError(t, err)
+		require.False(t, decodeMemory.TryAcquire(maxDecodedBytes), "held while the pixels are in use")
+		done()
 		_, err = GenerateThumbnail(good, 0)
 		require.NoError(t, err)
 		_, err = CompactPNG(good)
 		require.NoError(t, err)
 		_, _, err = NormalizeForUpload(bytes.NewBuffer(good), io.Discard, "a.png", 0)
 		require.NoError(t, err)
-		_, _, err = Decode(bad)
+		_, _, _, err = Decode(bad)
 		require.Error(t, err)
 	}
 	require.True(t, decodeMemory.TryAcquire(maxDecodedBytes), "nothing is still held")

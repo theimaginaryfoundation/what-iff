@@ -32,6 +32,14 @@ func TestJSONBody_ReadsUpToItsLimit(t *testing.T) {
 			err := decode(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(quoted(MaxJSONBodyBytes+1))), &got)
 			var tooLarge *http.MaxBytesError
 			require.ErrorAs(t, err, &tooLarge)
+
+			padded := `"a"` + strings.Repeat(" ", MaxJSONBodyBytes)
+			err = decode(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(padded)), &got)
+			require.ErrorAs(t, err, &tooLarge, "what follows the value counts too")
+
+			chunked := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(quoted(MaxJSONBodyBytes+1)))
+			chunked.ContentLength = -1
+			require.ErrorAs(t, decode(rec, chunked, &got), &tooLarge, "a body of undeclared size")
 		})
 	}
 }

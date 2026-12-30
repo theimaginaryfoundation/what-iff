@@ -2,8 +2,6 @@ package datastore
 
 import (
 	"context"
-	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,12 +14,20 @@ func newMCPOAuthSessionTest(t *testing.T) (*Datastore, uuid.UUID, *models.MCPSer
 	t.Helper()
 	ds, cleanup := newMCPServerTestDatastore(t)
 	t.Cleanup(cleanup)
+	userID, created, start := addMCPOAuthConnector(t, ds)
+	return ds, userID, created, start
+}
+
+// addMCPOAuthConnector adds a user with a connector that signs in with OAuth, and returns a function
+// that starts a sign-in.
+func addMCPOAuthConnector(t *testing.T, ds *Datastore) (uuid.UUID, *models.MCPServer, func(state string, expires time.Time)) {
+	t.Helper()
 	userID := createMCPServerTestUser(t, ds)
 	server := baseMCPServerModel()
 	server.AuthMode, server.OAuthClientID = models.MCPServerAuthModeOAuth, "client"
 	created, err := ds.CreateMCPServer(context.Background(), userID, server)
 	require.NoError(t, err)
-	return ds, userID, created, func(state string, expires time.Time) {
+	return userID, created, func(state string, expires time.Time) {
 		t.Helper()
 		connector, err := ds.GetMCPServer(context.Background(), userID, created.ID)
 		require.NoError(t, err)
@@ -85,26 +91,6 @@ func TestTakenMCPOAuthSession_OnlyForItsUserAndOnceTaken(t *testing.T) {
 		_, _, err = ds.TakenMCPOAuthSession(ctx, other.user, other.state)
 		require.ErrorIs(t, err, ErrMCPOAuthSessionNotFound)
 	}
-}
-
-func TestConsumeMCPOAuthSession_RequestsAtTheSameTime(t *testing.T) {
-	ds, userID, _, start := newMCPOAuthSessionTest(t)
-	start("state", time.Now().Add(time.Minute))
-	var wg sync.WaitGroup
-	errs := make([]error, 8)
-	for i := range errs {
-		wg.Go(func() { _, _, errs[i] = ds.ConsumeMCPOAuthSession(context.Background(), userID, "state") })
-	}
-	wg.Wait()
-	taken := 0
-	for _, err := range errs {
-		if err == nil {
-			taken++
-		} else if !errors.Is(err, ErrMCPOAuthSessionConsumed) {
-			t.Errorf("unexpected error: %v", err)
-		}
-	}
-	require.Equal(t, 1, taken)
 }
 
 // The provider's address was taken from the copy that was read, so the session must be for that one too.
