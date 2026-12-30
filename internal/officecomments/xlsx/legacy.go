@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/officecomments"
 )
 
 // Excel keeps a legacy note for each thread, with placeholder text for older versions and an
@@ -111,21 +113,9 @@ func (b *book) putLegacy(s sheet, ref, threadID, text string) {
 		}
 	}
 	var edits []edit
-	tag := string(data[root.start:root.tagEnd])
 	uid := ""
-	if strings.Contains(tag, `xmlns:xr="`+nsRevision+`"`) {
-		uid = ` xr:uid="` + threadID + `"`
-	} else if ignorable := regexp.MustCompile(`\smc:Ignorable="([^"]*)"`); ignorable.MatchString(tag) || strings.Contains(tag, `xmlns:mc="`) {
-		if ignorable.MatchString(tag) {
-			tag = ignorable.ReplaceAllString(tag, ` mc:Ignorable="$1 xr"`)
-		} else {
-			tag = strings.Replace(tag, `xmlns:mc="`, `mc:Ignorable="xr" xmlns:mc="`, 1)
-		}
-		tag = "<" + qname(data, root) + ` xmlns:xr="` + nsRevision + `"` + strings.TrimPrefix(tag, "<"+qname(data, root))
-		edits = append(edits, edit{root.start, root.tagEnd, tag})
-		uid = ` xr:uid="` + threadID + `"`
-	} else {
-		edits = append(edits, edit{root.start, root.tagEnd, "<" + qname(data, root) + revisionAttrs + strings.TrimPrefix(tag, "<"+qname(data, root))})
+	tag, ok := withRevision(data, root)
+	if ok {
 		uid = ` xr:uid="` + threadID + `"`
 	}
 	author := `<` + pfx + `author>tc=` + threadID + `</` + pfx + `author>`
@@ -147,8 +137,52 @@ func (b *book) putLegacy(s sheet, ref, threadID, text string) {
 		}
 		edits = append(edits, edit{at, at, `<` + pfx + `commentList>` + comment + `</` + pfx + `commentList>`})
 	}
+	if root.selfClosing() {
+		// It has no lists: it is written again with both inside.
+		content := ""
+		for _, e := range edits {
+			content += e.text
+		}
+		edits = []edit{{root.start, root.end, strings.TrimSuffix(tag, "/>") + ">" + content + "</" + qname(data, root) + ">"}}
+	} else {
+		edits = append(edits, edit{root.start, root.tagEnd, tag})
+	}
 	b.p.put(commentsPath, apply(data, edits))
 	b.putShape(s, ref)
+}
+
+// withRevision is the start tag of a notes part able to hold the xr:uid that ties a note to its
+// thread: the xr prefix declared, and listed for older readers to ignore. It is the tag as it was,
+// and false, when the part uses the prefixes for something else.
+func withRevision(data []byte, root *node) (string, bool) {
+	tag := string(data[root.start:root.tagEnd])
+	prefixOfMC, mcTaken, ignorable := "", false, -1
+	for i, a := range root.attr {
+		switch {
+		case a.Name.Space == "xmlns" && a.Name.Local == "xr":
+			return tag, a.Value == nsRevision
+		case a.Name.Space == "xmlns" && a.Value == nsMC:
+			prefixOfMC = a.Name.Local
+		case a.Name.Space == "xmlns" && a.Name.Local == "mc":
+			mcTaken = true
+		case a.Name.Space == nsMC && a.Name.Local == "Ignorable":
+			ignorable = i
+		}
+	}
+	name := len("<" + qname(data, root))
+	attrs := ` xmlns:xr="` + nsRevision + `"`
+	switch written := officecomments.TagAttrs(tag); {
+	case ignorable >= 0 && ignorable < len(written):
+		end := written[ignorable].ValueEnd
+		return tag[:name] + attrs + tag[name:end] + " xr" + tag[end:], true
+	case prefixOfMC != "":
+		attrs += ` ` + prefixOfMC + `:Ignorable="xr"`
+	case mcTaken:
+		return tag, false
+	default:
+		attrs = revisionAttrs
+	}
+	return tag[:name] + attrs + tag[name:], true
 }
 
 const vmlShapeType = `<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>`
