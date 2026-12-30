@@ -1,14 +1,30 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, model, output, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  model,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription } from 'rxjs';
 
+import { ChatGroup } from '../../../core/models/chat-group.model';
 import { Personality } from '../../../core/models/personality.model';
+import { ChatGroupService } from '../../../core/services/chat-group.service';
 import { PersonalityService } from '../../../core/services/personality.service';
 import { ButtonComponent } from '../../../shared/ui/button/button.component';
 import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
 import { ModalComponent } from '../../../shared/ui/modal/modal.component';
 import { DEFAULT_THREAD_NAME } from '../../../core/models/chat.model';
+import { NewThreadFolderFieldComponent } from './new-thread-folder-field.component';
+import { NO_FOLDER, NewThreadFolder, isFolderComplete, newThreadFolderOf, startsInSharedSandbox } from './new-thread-folder.helpers';
 import { PersonaPickerComponent } from './persona-picker.component';
 import { ThreadTitleFieldComponent } from './thread-title-field.component';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
@@ -34,6 +50,7 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
     CheckboxComponent,
     HelpHintComponent,
     ModalComponent,
+    NewThreadFolderFieldComponent,
     NgTemplateOutlet,
     PersonaPickerComponent,
     ThreadTitleFieldComponent,
@@ -55,16 +72,19 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
           <h3 id="new-thread-personality-heading" class="m-0 text-sm font-semibold text-(--color-text-primary)">Choose a Personality</h3>
           <ng-container [ngTemplateOutlet]="pickerTpl" />
         </section>
+        <app-new-thread-folder-field class="mt-4 block" [(choice)]="folder" (submitted)="onStart()" />
         <section class="mt-4" aria-label="Privacy">
           <div class="flex items-start gap-2 border-t border-(--text-muted) pt-4">
             <label class="flex min-w-0 flex-1 items-start gap-2 text-sm text-(--color-text-primary)" data-testid="new-thread-sandbox">
-              <ui-checkbox [checked]="sandboxed()" (checkedChange)="sandboxed.set($event)" />
-              <span>
+              <ui-checkbox
+                [checked]="sandboxed() || inSharedSandbox()"
+                [disabled]="inSharedSandbox()"
+                (checkedChange)="sandboxed.set($event)"
+              />
+              <span class="min-w-0">
                 <span class="font-medium">Private (sandboxed) thread</span>
-                <span class="block text-xs text-(--color-text-secondary)"
-                  >Can't see your other memories, conversations or files. You can take it out of the sandbox later, but not put it
-                  back.</span
-                >
+                <!-- Live: choosing a shared sandbox ticks and locks the box from another field, and this says so. -->
+                <span class="block text-xs wrap-anywhere text-(--color-text-secondary)" aria-live="polite">{{ sandboxText() }}</span>
               </span>
             </label>
             <!-- Outside the label, so opening the hint doesn't toggle the checkbox. -->
@@ -81,7 +101,7 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
         @if (threadForm()) {
           <!-- Primary first in the DOM (BTN-07); flex-row-reverse with justify-start puts it at the inline end. -->
           <div class="flex flex-row-reverse items-center justify-start gap-2">
-            <ui-button variant="primary" [disabled]="!chosen()" data-testid="new-thread-start" (activate)="onStart()"
+            <ui-button variant="primary" [disabled]="!canStart()" data-testid="new-thread-start" (activate)="onStart()"
               >Start thread</ui-button
             >
             <ui-button variant="ghost" (activate)="onCancel()">Cancel</ui-button>
@@ -131,19 +151,33 @@ export class PersonaPickerDialogComponent {
   readonly title = input<string>('Pick a personality');
   readonly subtitle = input<string | null>(null);
   /**
-   * The new-thread form: Thread Title (default "New thread"), Choose a Personality, and a footer with
-   * the Private checkbox, Cancel and Start thread. A click on a
+   * The new-thread form: Thread Title (default "New thread"), Choose a Personality, Folder, the Private
+   * checkbox, and a footer with Cancel and Start thread. A click on a
    * personality only marks it, because the settings below it are still to be set; `select` fires from
-   * Start thread. The parent reads the settings through `[(sandboxed)]` and `[(threadTitle)]`.
+   * Start thread. The parent reads the settings through `[(sandboxed)]`, `[(threadTitle)]` and `[(folder)]`.
    * Off, a click on a personality picks it at once (every other caller).
    */
   readonly threadForm = input<boolean>(false);
+  /** The folder or shared sandbox the form opens with. */
+  readonly startFolder = input<ChatGroup | null>(null);
+  /** What the person ticked. In a shared sandbox the thread is sandboxed whatever this says. */
   readonly sandboxed = model<boolean>(false);
   readonly threadTitle = model<string>('');
+  readonly folder = model<NewThreadFolder>(NO_FOLDER);
   readonly defaultThreadName = DEFAULT_THREAD_NAME;
   readonly sandboxCopy = SANDBOX_COPY;
   /** The personality marked in the form, until Start thread. */
   readonly chosen = signal<Personality | null>(null);
+  readonly canStart = computed(() => !!this.chosen() && isFolderComplete(this.folder()));
+  readonly inSharedSandbox = computed(() => startsInSharedSandbox(this.folder()));
+  readonly sandboxText = computed(() => {
+    if (!this.inSharedSandbox()) {
+      return "Can't see your other memories, conversations or files. You can take it out of the sandbox later, but not put it back.";
+    }
+    const folder = this.folder();
+    const others = folder.kind === 'existing' ? `the other threads in “${folder.group.name}”` : 'the other threads you start in it';
+    return `Always on in a shared sandbox. This thread will share its scratchpad with ${others} that have the same personality, nothing else.`;
+  });
   readonly pickerAppearance = input<'rich' | 'filter-list'>('rich');
 
   /** Not `select`: a host output with a DOM event name also binds the native, bubbling `select` event. */
@@ -152,6 +186,7 @@ export class PersonaPickerDialogComponent {
   readonly create = output<void>();
 
   private readonly personalityService = inject(PersonalityService);
+  private readonly chatGroups = inject(ChatGroupService);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly labelId = `persona-picker-dialog-${randomId()}`;
@@ -167,11 +202,13 @@ export class PersonaPickerDialogComponent {
     effect(() => {
       if (!this.open()) return;
       untracked(() => {
-        // A form reopens fresh: no stale pick, title or privacy choice from the last time it was cancelled.
+        // A form reopens fresh: no stale pick, title, folder or privacy choice from the last time it was cancelled.
         this.chosen.set(null);
         this.sandboxed.set(false);
         this.threadTitle.set(this.threadForm() ? DEFAULT_THREAD_NAME : '');
+        this.folder.set(newThreadFolderOf(this.startFolder()));
         this.load();
+        if (this.threadForm()) void this.chatGroups.load();
       });
     });
 
@@ -197,7 +234,7 @@ export class PersonaPickerDialogComponent {
   /** Start thread: hands the marked personality to the parent, which also reads the settings. */
   onStart(): void {
     const personality = this.chosen();
-    if (personality) this.personalityPicked.emit(personality);
+    if (personality && this.canStart()) this.personalityPicked.emit(personality);
   }
 
   onCancel(): void {

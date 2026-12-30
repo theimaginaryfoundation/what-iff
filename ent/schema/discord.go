@@ -108,11 +108,12 @@ func (DiscordBinding) Fields() []ent.Field {
 		field.Int("listen_checks").Default(0).NonNegative(),
 		field.String("listen_checks_day").Default(""),
 		// The owner's explicit acknowledgement that this relay thread is NOT sandboxed,
-		// so anyone allowed to tag the bot can use its full memory, scratchpad and tools.
-		// Default false: the relay answers only sandboxed threads unless this is set (fail
-		// closed), and it is only ever recorded while the thread is not sandboxed, so
-		// switching a thread's sandbox off later pauses the binding instead of silently
-		// widening it.
+		// so anyone allowed to tag the bot can use its full memory, scratchpad and tools, or
+		// that it is in a shared sandbox, whose notes other threads go by (docs/adr/0x069).
+		// Default false: without it the relay answers only threads sandboxed on their own (fail
+		// closed). It is only ever recorded while the thread needs it, and withdrawn when the
+		// thread leaves its sandbox, so switching the sandbox off later pauses the binding
+		// instead of silently widening it.
 		field.Bool("allow_unrestricted").Default(false),
 		// "Agents may post here without asking": post_to_discord from another thread into this channel
 		// needs the owner's approval while the relay thread is sandboxed, unless this is on

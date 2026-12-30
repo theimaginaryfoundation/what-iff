@@ -23,11 +23,13 @@ var (
 const scratchpadMaxTokens = provider.ScratchpadMaxContentLength * 3 / 2
 
 type ScratchpadUpdate struct {
-	// Content is the scratchpad as saved: the rewrite, plus any notes update_scratchpad appended
-	// while it was being generated.
+	// Content is the scratchpad as it is stored now: the rewrite, plus any notes update_scratchpad
+	// appended while it was being generated. In a shared sandbox it is another chat's version when
+	// that one was saved meanwhile, and this rewrite was dropped (Datastore.RewriteChatScratchpad).
 	Content string
-	// Previous is the stored scratchpad the rewrite started from (read fresh, so it includes
-	// notes appended this turn); the compaction event snapshots it as the old scratchpad.
+	// Previous is what undoing the checkpoint goes back to; the compaction event snapshots it as the
+	// old scratchpad. It is read fresh, so it includes notes appended this turn, and it equals
+	// Content when the rewrite was dropped.
 	Previous   string
 	ResponseID *string
 }
@@ -55,7 +57,7 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 		a.logger.Error("failed to get personality by ID", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to get personality by ID: %w", err)
 	}
-	prompt := withLatestScratchpad(buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat)), personalityModel.Scratchpad, chatCtx.chat.Scratchpad)
+	prompt := a.scratchpadUpdateRequest(ctx, chatCtx.chat, personalityModel)
 
 	// callUtility rather than CallUtility: memory extraction continues from this reply's
 	// stored response, so it needs the response ID.
@@ -92,7 +94,7 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 
 	// Save it: the personality's scratchpad, or a sandboxed chat's own, keeping notes appended
 	// while the rewrite was being generated.
-	saved, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
+	saved, replaced, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
 	if err != nil {
 		a.logger.Error("failed to save updated scratchpad", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to save updated scratchpad: %w", err)
@@ -105,7 +107,7 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 		zap.Bool("sandboxed", chatCtx.chat.IsSandboxed()))
 	// Memory extraction continues from this response; with no ID it would run without the
 	// conversation, so report none and let it refuse.
-	update := ScratchpadUpdate{Content: updatedScratchpad, Previous: personalityModel.Scratchpad}
+	update := ScratchpadUpdate{Content: updatedScratchpad, Previous: replaced}
 	if reply.ResponseID != "" {
 		update.ResponseID = &reply.ResponseID
 	}
@@ -126,6 +128,11 @@ func (a *Agent) summarizeScratchpad(ctx context.Context, userID uuid.UUID, respo
 		return "", fmt.Errorf("scratchpad summarization not available without a personality")
 	}
 
+	input := buildScratchpadSummarizationInput(scratchpad)
+	if chatCtx.chat.SharesSandbox() {
+		// This continues from the chat's conversation, to which the other chats' notes look stale.
+		input = sharedScratchpadUpdateNote + "\n\n" + input
+	}
 	// we always use the mini model for scratchpad summarization because it is faster and cheaper, should not require deep personality context.
 	instructions := fmt.Sprintf(scratchpadSummarizeInstructions+"\n\n TOKEN BUDGET: %d", provider.ScratchpadMaxContentLength)
 	summarized, err := a.CallUtility(ctx, provider.UtilityRequest{
@@ -133,7 +140,7 @@ func (a *Agent) summarizeScratchpad(ctx context.Context, userID uuid.UUID, respo
 		CallPath:           telemetry.CallPathScratchpad,
 		Instructions:       instructions,
 		PreviousResponseID: *responseID,
-		Input:              buildScratchpadSummarizationInput(scratchpad),
+		Input:              input,
 		MaxOutputTokens:    provider.ScratchpadMaxContentLength,
 		SafetyUserID:       userID.String(),
 	})
@@ -159,7 +166,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		a.logger.Error("failed to get personality by ID", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to get personality by ID: %w", err)
 	}
-	prompt := withLatestScratchpad(buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat)), personalityModel.Scratchpad, chatCtx.chat.Scratchpad)
+	prompt := a.scratchpadUpdateRequest(ctx, chatCtx.chat, personalityModel)
 
 	reply, err := a.callUtility(ctx, provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemory,
@@ -190,7 +197,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		}
 	}
 
-	saved, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
+	saved, replaced, err := a.ds.RewriteChatScratchpad(ctx, userID, chatCtx.chat, personalityModel.Scratchpad, updatedScratchpad)
 	if err != nil {
 		return ScratchpadUpdate{}, fmt.Errorf("failed to save updated scratchpad: %w", err)
 	}
@@ -202,7 +209,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		zap.Bool("sandboxed", chatCtx.chat.IsSandboxed()))
 	// ResponseID is intentionally nil — the Claude path passes scratchpad content
 	// explicitly to memory extraction rather than chaining via a response ID.
-	return ScratchpadUpdate{Content: updatedScratchpad, Previous: personalityModel.Scratchpad}, nil
+	return ScratchpadUpdate{Content: updatedScratchpad, Previous: replaced}, nil
 }
 
 // summarizeScratchpadClaude compresses an overlong scratchpad for the Claude archival path.
@@ -245,6 +252,16 @@ func (a *Agent) scratchpadPersonality(ctx context.Context, userID uuid.UUID, cha
 	}
 	sandboxed.ScratchpadHistory = nil
 	return &sandboxed, nil
+}
+
+// scratchpadUpdateRequest asks for the next version of the scratchpad chat reads; personality is
+// chat's, from scratchpadPersonality.
+func (a *Agent) scratchpadUpdateRequest(ctx context.Context, chat *models.Chat, personality *models.Personality) string {
+	prompt := buildUpdateScratchpadPrompt(personality, a.defaultScratchpadUpdatePromptFor(ctx, chat))
+	if chat.SharesSandbox() {
+		prompt = sharedScratchpadUpdateNote + "\n\n" + prompt
+	}
+	return withLatestScratchpad(prompt, personality.Scratchpad, chat.Scratchpad)
 }
 
 // buildUpdateScratchpadPrompt is the request for a personality's next scratchpad: the first one

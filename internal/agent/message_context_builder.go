@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -394,8 +395,10 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	if chat.CheckpointSummary != "" {
 		modelCtx.Append(provider.SegmentKindCheckpointSummary, provider.RoleDeveloper, chat.CheckpointSummary, true)
 	}
-	// For a sandboxed chat this is its own sandbox scratchpad, never the personality's (GetChat).
-	if chat.Scratchpad != "" {
+	// For a sandboxed chat this is its sandbox's scratchpad, never the personality's (GetChat).
+	if chat.SharesSandbox() {
+		modelCtx.Append(provider.SegmentKindScratchpad, provider.RoleDeveloper, sharedScratchpadNote+"\n\n"+cmp.Or(chat.Scratchpad, "(empty so far)"), true)
+	} else if chat.Scratchpad != "" {
 		modelCtx.Append(provider.SegmentKindScratchpad, provider.RoleDeveloper, chat.Scratchpad, true)
 	}
 	if strings.TrimSpace(preContext) != "" {

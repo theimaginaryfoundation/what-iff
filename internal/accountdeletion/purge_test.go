@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/agentjobrun"
+	"github.com/theimaginaryfoundation/what-iff/ent/chatgroup"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/ent/checkpointsnapshot"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
@@ -60,7 +61,8 @@ func seedAccount(t *testing.T, c *ent.Client, name string) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
 	u := c.User.Create().SetUsername(name).SetEmail(name + "@example.com").SetPasswordHash("x").SaveX(ctx)
-	ch := c.Chat.Create().SetName("thread").SetOwner(u).SaveX(ctx)
+	folder := c.ChatGroup.Create().SetUserID(u.ID).SetName("folder").SaveX(ctx)
+	ch := c.Chat.Create().SetName("thread").SetOwner(u).SetGroup(folder).SaveX(ctx)
 	for i := 0; i < 5; i++ {
 		msg := c.ChatMessage.Create().SetChat(ch).SetMessage("hello").SetOrigin(chatmessage.OriginUser).SetSentAt(time.Now()).SaveX(ctx)
 		c.ToolCall.Create().SetToolName("search").SetChatMessage(msg).SaveX(ctx)
@@ -83,7 +85,7 @@ func seedAccount(t *testing.T, c *ent.Client, name string) uuid.UUID {
 }
 
 type rowCounts struct {
-	users, chats, messages, toolCalls, memories, embeddings, attachments, chunks, snapshots, skillStates, audit, jobRuns int
+	users, folders, chats, messages, toolCalls, memories, embeddings, attachments, chunks, snapshots, skillStates, audit, jobRuns int
 }
 
 func countRows(t *testing.T, c *ent.Client, userID uuid.UUID) rowCounts {
@@ -91,6 +93,7 @@ func countRows(t *testing.T, c *ent.Client, userID uuid.UUID) rowCounts {
 	ctx := context.Background()
 	var n rowCounts
 	n.users = c.User.Query().Where(func(s *entsql.Selector) { s.Where(entsql.EQ("id", userID)) }).CountX(ctx)
+	n.folders = c.ChatGroup.Query().Where(chatgroup.UserID(userID)).CountX(ctx)
 	chatIDs := c.Chat.Query().Where(func(s *entsql.Selector) { s.Where(entsql.EQ("user_chats", userID)) }).IDsX(ctx)
 	n.chats = len(chatIDs)
 	msgIDs := c.ChatMessage.Query().Where(func(s *entsql.Selector) { s.Where(entsql.In("chat_messages", anys(chatIDs)...)) }).IDsX(ctx)

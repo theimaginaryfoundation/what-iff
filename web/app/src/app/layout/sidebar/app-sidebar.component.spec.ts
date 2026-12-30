@@ -7,13 +7,16 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 
+import { ChatGroup } from '../../core/models/chat-group.model';
 import { AuthService } from '../../core/services/auth.service';
+import { ChatGroupService } from '../../core/services/chat-group.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { CommandPaletteService } from '../../core/services/command-palette.service';
 import { GalleryViewService } from '../../core/services/gallery-view.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { ModeViewService } from '../../core/services/mode-view.service';
 import { NavService } from '../../core/services/nav.service';
+import { NewThreadDialogService } from '../../core/services/new-thread-dialog.service';
 import { PersonalityChange, PersonalityService } from '../../core/services/personality.service';
 import { RitualViewService } from '../../core/services/ritual-view.service';
 import { ThreadListService } from '../../core/services/thread-list.service';
@@ -49,6 +52,7 @@ describe('AppSidebarComponent', () => {
   let navCollapsed: boolean;
   let confirmationSpy: Pick<MockedObject<ConfirmationService>, 'confirm'>;
   let personalityService: { listAllPersonalities: Mock; changes$: Subject<PersonalityChange> };
+  let chatGroups: { groups: ReturnType<typeof signal<ChatGroup[]>>; loaded: ReturnType<typeof signal<boolean>>; load: Mock; get: Mock };
 
   beforeEach(async () => {
     navMode = 'app';
@@ -115,12 +119,26 @@ describe('AppSidebarComponent', () => {
         },
       ]).asObservable(),
     );
+    localStorage.removeItem('sidebarOpenFolderIds');
+    chatGroups = {
+      groups: signal<ChatGroup[]>([]),
+      loaded: signal(true),
+      load: vi.fn().mockName('ChatGroupService.load').mockResolvedValue(undefined),
+      get: vi.fn().mockName('ChatGroupService.get').mockReturnValue(null),
+    };
     threadsStub = {
+      holdsAllActive: signal(true),
       refresh: vi.fn().mockName('refresh').mockResolvedValue(undefined),
       unpinAll: vi.fn().mockName('unpinAll').mockResolvedValue(undefined),
       setSidebarPersonalityFilter: vi.fn().mockName('setSidebarPersonalityFilter'),
       setActiveThreadId: vi.fn().mockName('setActiveThreadId'),
       activeThreadId: signal<string | null>('thread-1'),
+      setGroupFilter: vi.fn().mockName('setGroupFilter'),
+      setScope: vi.fn().mockName('setScope'),
+      loading: signal(false),
+      query: signal(''),
+      pinnedOnly: signal(false),
+      selectedTag: signal<string | null>(null),
       selectedPersonalityId: signal<string | null>(null),
       personalities: signal([
         { id: 'persona-1', label: 'Ada' },
@@ -198,6 +216,7 @@ describe('AppSidebarComponent', () => {
         { provide: AuthService, useValue: authSpy },
         { provide: PersonalityService, useValue: personalityService },
         { provide: ThreadListService, useValue: threadsStub },
+        { provide: ChatGroupService, useValue: chatGroups },
         { provide: GalleryViewService, useValue: galleryViewStub },
         { provide: MemoryViewService, useValue: memoryViewStub },
         { provide: ModeViewService, useValue: modeViewStub },
@@ -693,7 +712,7 @@ describe('AppSidebarComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/skills'], { queryParams: { create: '1' }, queryParamsHandling: 'merge' });
   });
   describe('thread drag source', () => {
-    it('makes every thread draggable except the open one', () => {
+    it('makes every thread draggable, the open one too: it can go to a folder', () => {
       threadsStub.filteredThreads.set([
         { id: 'thread-1', name: 'Active', is_favorite: true, personality_id: 'persona-1' },
         { id: 'thread-2', name: 'Cooking', is_favorite: false, personality_id: 'persona-1' },
@@ -703,20 +722,124 @@ describe('AppSidebarComponent', () => {
       const rows = [...fixture.nativeElement.querySelectorAll('.app-sidebar__pinned-thread')] as HTMLButtonElement[];
       const byName = (name: string) => rows.find(r => r.textContent?.includes(name))!;
 
-      expect(byName('Active').getAttribute('draggable')).toBe('false');
+      expect(byName('Active').getAttribute('draggable')).toBe('true');
       expect(byName('Cooking').getAttribute('draggable')).toBe('true');
     });
+  });
 
-    it('cancels a drag that starts on the open thread', () => {
+  describe('folders', () => {
+    const group = (partial: Partial<ChatGroup> = {}): ChatGroup => ({
+      id: 'g1',
+      name: 'Garden',
+      context_scope: 'account',
+      thread_count: 2,
+      archived_count: 0,
+      hidden: false,
+      created_at: '',
+      updated_at: '',
+      ...partial,
+    });
+    const q = (fixture: ReturnType<typeof create>, selector: string) =>
+      fixture.nativeElement.querySelector(selector) as HTMLButtonElement | null;
+
+    beforeEach(() => {
+      vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      threadsStub.filteredThreads.set([
+        { id: 'thread-1', name: 'Seeds', group_id: 'g1', personality_id: 'persona-1', updated_at: '2026-01-02T00:00:00Z' },
+        { id: 'thread-2', name: 'Soil', group_id: 'g1', personality_id: 'persona-2', updated_at: '2026-01-01T00:00:00Z' },
+      ]);
+    });
+
+    afterEach(() => localStorage.removeItem('sidebarOpenFolderIds'));
+
+    function openFolder() {
       const fixture = create();
-      const setData = vi.fn().mockName('setData');
-      const event = new Event('dragstart', { cancelable: true }) as DragEvent;
-      Object.defineProperty(event, 'dataTransfer', { value: { setData, effectAllowed: 'none' } });
+      q(fixture, '[data-testid="sidebar-folder"] [aria-expanded]')!.click();
+      fixture.detectChanges();
+      const rows = () =>
+        Array.from(fixture.nativeElement.querySelectorAll('app-sidebar-folders .app-sidebar__pinned-thread') as NodeListOf<HTMLElement>);
+      return { fixture, rows };
+    }
 
-      fixture.componentInstance.onThreadDragStart(event, 'thread-1');
+    it('loads the folders once, and shows no section to an account without any', () => {
+      const fixture = create();
+      expect(chatGroups.load).toHaveBeenCalledTimes(1);
+      expect(q(fixture, 'app-sidebar-folders')).toBeNull();
 
-      expect(event.defaultPrevented).toBe(true);
-      expect(setData).not.toHaveBeenCalled();
+      chatGroups.groups.set([group()]);
+      fixture.detectChanges();
+      const sections = Array.from((q(fixture, '.app-sidebar__threads') as HTMLElement).children).map(el => el.className || el.localName);
+      expect(sections).toEqual(['app-sidebar__pinned', 'app-sidebar-folders', 'app-sidebar__recent']);
+    });
+
+    it('lists the threads of an open folder like the others, and keeps them in Recent', () => {
+      chatGroups.groups.set([group()]);
+      const { fixture, rows } = openFolder();
+      expect(rows().map(row => row.textContent?.trim())).toEqual(['Seeds', 'Soil']);
+      expect(q(fixture, '.app-sidebar__recent')!.textContent).toContain('Seeds');
+
+      rows()[1].click();
+      expect(threadsStub.setActiveThreadId).toHaveBeenCalledWith('thread-2');
+      expect(router.navigate).toHaveBeenCalledWith(['/chat', 'thread-2']);
+    });
+
+    it('narrows a folder by the personalities picked above', () => {
+      chatGroups.groups.set([group()]);
+      const { fixture, rows } = openFolder();
+      fixture.componentInstance.togglePersonalityFilter('persona-2');
+      fixture.detectChanges();
+      expect(rows().map(row => row.textContent?.trim())).toEqual(['Soil']);
+
+      fixture.componentInstance.togglePersonalityFilter('persona-2');
+      fixture.componentInstance.togglePersonalityFilter('persona-9');
+      fixture.detectChanges();
+      expect(q(fixture, 'app-sidebar-folders')!.textContent).toContain('No threads here match the filter.');
+    });
+
+    it('picks threads in a folder to attach, without the folder buttons in the way', () => {
+      chatGroups.groups.set([group()]);
+      const { fixture, rows } = openFolder();
+      expect(q(fixture, '[data-testid="sidebar-folder-menu"]')).not.toBeNull();
+      q(fixture, '.app-sidebar__select-btn')!.click();
+      fixture.detectChanges();
+      expect(q(fixture, '[data-testid="sidebar-folder-menu"]')).toBeNull();
+      expect(q(fixture, '[data-testid="sidebar-folder-new-thread"]')).toBeNull();
+
+      rows()[1].click();
+      fixture.detectChanges();
+      expect(rows()[1].getAttribute('aria-pressed')).toBe('true');
+      expect(
+        TestBed.inject(ContextPanelService)
+          .composerThreadReferences()
+          .map(thread => thread.id),
+      ).toEqual(['thread-2']);
+    });
+
+    it('opens the Thread Manager on a folder with more threads than are loaded', () => {
+      chatGroups.groups.set([group({ thread_count: 12 })]);
+      const { fixture } = openFolder();
+      q(fixture, '[aria-label="Show all 12 threads in Garden"]')!.click();
+      // On the active threads, which the folder counts, whatever tab was open before.
+      expect(threadsStub.setScope).toHaveBeenCalledWith('active');
+      expect(threadsStub.setGroupFilter).toHaveBeenCalledWith('g1');
+      expect(router.navigate).toHaveBeenCalledWith(['/chat']);
+      expect(navSpy.setCollapsed).not.toHaveBeenCalled();
+    });
+
+    it('starts a thread in a folder from its "+"', () => {
+      chatGroups.groups.set([group()]);
+      const fixture = create();
+      q(fixture, '[aria-label="New thread in Garden"]')!.click();
+      const dialog = TestBed.inject(NewThreadDialogService);
+      expect(dialog.open()).toBe(true);
+      expect(dialog.group()?.id).toBe('g1');
+    });
+
+    it('leaves the folder the Thread Manager was on when asked for all threads', () => {
+      const fixture = create();
+      q(fixture, '.app-sidebar__pill--active')!.click();
+      expect(threadsStub.setGroupFilter).toHaveBeenCalledWith(null);
+      expect(router.navigate).toHaveBeenCalledWith(['/chat']);
     });
   });
 
@@ -839,6 +962,18 @@ describe('AppSidebarComponent', () => {
       });
       return () => Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
     }
+
+    it('closes the mobile drawer when a folder opens the Thread Manager', () => {
+      const restore = stubViewport(true);
+      try {
+        const { fixture } = setup();
+        vi.spyOn(router, 'navigate').mockResolvedValue(true);
+        fixture.componentInstance.openFolderInThreadManager({ id: 'g1' } as ChatGroup);
+        expect(navSpy.setCollapsed).toHaveBeenCalledWith(true);
+      } finally {
+        restore();
+      }
+    });
 
     it('Confirm keeps the selection and closes the drawer on mobile', () => {
       const restore = stubViewport(true);

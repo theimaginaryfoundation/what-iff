@@ -17,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
@@ -434,12 +435,13 @@ func (h *Handler) listBindings(w http.ResponseWriter, r *http.Request) {
 // drives this thread, so a thread that can read the account hands them the owner's
 // name, memories, other conversations, files and scratchpad.
 const unrestrictedBindMsg = "That thread is not sandboxed, so anyone allowed to tag the bot could use your memories, " +
-	"other conversations, files and scratchpad. Sandbox the thread first, or confirm with allow_unrestricted."
+	"other conversations, files and scratchpad. Choose a new sandboxed thread, or confirm with allow_unrestricted."
 
 // bindableChat decides whether chatID may be bound to a Discord channel (or a
-// binding repointed to it). A sandboxed thread always may; any other only with the
-// owner's explicit acknowledgement. record is the value to store as the binding's
-// allow_unrestricted: true only for an acknowledged thread that is not sandboxed. When ok is false the response has been written.
+// binding repointed to it): one that needs no acknowledgement always may
+// (RelayThreadOpenWithoutAcknowledgement), any other only with the owner's. record is
+// the value to store as the binding's allow_unrestricted: true only for a thread that
+// needs it. When ok is false the response has been written.
 func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, chatID uuid.UUID, acknowledged bool) (record, ok bool) {
 	chat, err := h.Store.GetChat(r.Context(), userID, chatID)
 	if err != nil {
@@ -450,7 +452,7 @@ func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, c
 		return false, true
 	}
 	if !acknowledged {
-		h.bad(w, unrestrictedBindMsg)
+		h.bad(w, relaykit.UnacknowledgedBindMsg(chat, unrestrictedBindMsg))
 		return false, false
 	}
 	return true, true
@@ -494,8 +496,8 @@ type createBindingRequest struct {
 	// ListenDailyChecks caps its decisions a day (the default when absent).
 	Listen            bool `json:"listen"`
 	ListenDailyChecks *int `json:"listen_daily_checks"`
-	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
-	// Without it such a thread is refused with a 400.
+	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed, or
+	// that is in a shared sandbox. Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking.
 	PostWithoutAsking bool `json:"post_without_asking"`
@@ -620,7 +622,7 @@ type updateBindingRequest struct {
 	Listen            *bool      `json:"listen"`
 	ListenDailyChecks *int       `json:"listen_daily_checks"`
 	// AllowUnrestricted acknowledges (true) or withdraws (false) the owner's
-	// acknowledgement that the thread is not sandboxed. Repointing to
+	// acknowledgement that the thread is not sandboxed, or in a shared sandbox. Repointing to
 	// such a thread requires it; sending it alone acknowledges the current thread.
 	AllowUnrestricted *bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking. It is
@@ -694,7 +696,7 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 		}
 		record := false
 		if *req.AllowUnrestricted {
-			// Only recorded while the thread really is not sandboxed.
+			// Only recorded while the thread really needs it.
 			chat, err := h.Store.GetChat(r.Context(), userID, current.ChatID)
 			if err != nil {
 				h.fail(w, err, "Failed to load the thread")

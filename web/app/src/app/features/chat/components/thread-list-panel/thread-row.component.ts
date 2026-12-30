@@ -2,14 +2,15 @@ import { CommonModule } from '@angular/common';
 import { AsyncPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 
-import { Chat } from '../../../../core/models/chat.model';
+import { ChatGroup, isSharedSandbox } from '../../../../core/models/chat-group.model';
+import { Chat, isSandboxed } from '../../../../core/models/chat.model';
 import { Personality } from '../../../../core/models/personality.model';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
 import { personalityCoverUrl } from '../../../personality/helpers/cover-image.helpers';
 import { personalityAccent } from '../../../personality/helpers/personality-vm.helpers';
 import { thumbnailCircleToImageStyle } from '../../../../shared/ui/avatar/avatar-thumbnail.helpers';
-import { StarIconComponent, TrashIconComponent } from '../../../../shared/ui/icons/icons';
+import { ShieldIconComponent, StarIconComponent, TrashIconComponent } from '../../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { ContextPanelService } from '../../services/context-panel.service';
 import { RouterLink } from '@angular/router';
@@ -24,11 +25,23 @@ import {
   statusLabel,
 } from '../../../agent-job/helpers/job-status.helpers';
 import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.component';
+import { ThreadRowFolderComponent } from './thread-row-folder.component';
 
 @Component({
   selector: 'app-thread-row',
   standalone: true,
-  imports: [CheckboxComponent, CommonModule, AsyncPipe, AuthImagePipe, RouterLink, StarIconComponent, TrashIconComponent, TooltipDirective],
+  imports: [
+    CheckboxComponent,
+    CommonModule,
+    AsyncPipe,
+    AuthImagePipe,
+    RouterLink,
+    ShieldIconComponent,
+    StarIconComponent,
+    ThreadRowFolderComponent,
+    TrashIconComponent,
+    TooltipDirective,
+  ],
   template: `
     <tr
       class="thread-row"
@@ -85,6 +98,9 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       </td>
       <td class="thread-row__title">
         <div class="thread-row__title-wrap">
+          @if (sandboxLabel(); as label) {
+            <span class="thread-row__sandbox" role="img" [attr.aria-label]="label" [uiTooltip]="label"><ui-shield-icon [size]="14" /></span>
+          }
           @if (editing()) {
             <input
               class="thread-row__name-input"
@@ -134,6 +150,9 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
             </button>
           }
         </div>
+        @if (showFolder() && folder(); as group) {
+          <app-thread-row-folder [folder]="group" (move)="moveToFolder.emit(thread())" />
+        }
       </td>
       @if (showJobColumn()) {
         <td class="thread-row__job" (click)="$event.stopPropagation()">
@@ -288,6 +307,12 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
         background: color-mix(in srgb, var(--color-accent) 14%, transparent);
         border-color: var(--color-accent);
         color: var(--color-accent);
+      }
+
+      .thread-row__sandbox {
+        color: var(--color-warning);
+        flex: none;
+        line-height: 0;
       }
 
       .thread-row__title {
@@ -585,6 +610,10 @@ export class ThreadRowComponent {
   readonly active = input(false);
   /** Archived tab: show Restore instead of Archive. */
   readonly isArchivedView = input(false);
+  /** The folder or shared sandbox the thread is in. */
+  readonly folder = input<ChatGroup | null>(null);
+  /** Name the folder under the title; off while the table shows only that folder's threads. */
+  readonly showFolder = input(false);
   /** Thread Manager Jobs tab: render the JOB cell. */
   readonly showJobColumn = input(false);
   readonly jobs = input<ThreadJobSummary | null>(null);
@@ -635,10 +664,17 @@ export class ThreadRowComponent {
   readonly rename = output<{ thread: Chat; name: string }>();
   readonly togglePin = output<Chat>();
   readonly editTags = output<Chat>();
+  readonly moveToFolder = output<Chat>();
   readonly deleteThread = output<Chat>();
   readonly archiveThread = output<Chat>();
   readonly restoreThread = output<Chat>();
   readonly editing = signal(false);
+  /** What the shield beside the title says; null for a thread that is not sandboxed. */
+  readonly sandboxLabel = computed(() => {
+    if (!isSandboxed(this.thread())) return null;
+    const folder = this.folder();
+    return folder && isSharedSandbox(folder) ? `In the shared sandbox “${folder.name}”` : 'Sandboxed thread';
+  });
   /** Whether this thread is attached as context for the next message (composer chip). */
   readonly attachedAsContext = computed(() => this.contextPanel.composerThreadReferences().some(ref => ref.id === this.thread().id));
   readonly personalityLabel = computed(() => this.personality()?.name ?? this.thread().personality_name ?? 'Unassigned');

@@ -9,6 +9,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entchatgroup "github.com/theimaginaryfoundation/what-iff/ent/chatgroup"
 	entchatmcptoolstate "github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	entchatskillstate "github.com/theimaginaryfoundation/what-iff/ent/chatskillstate"
@@ -67,6 +68,10 @@ func toChatModel(e *ent.Chat) *models.Chat {
 	chatModel.ForkedFromChatID = e.ForkedFromChatID
 	chatModel.ForkedFromMessageID = e.ForkedFromMessageID
 	chatModel.ContextScope = models.ContextScope(e.ContextScope).OrDefault()
+	chatModel.GroupID = e.GroupID
+	if e.Edges.Group != nil {
+		chatModel.GroupContextScope = models.ContextScope(e.Edges.Group.ContextScope).OrDefault()
+	}
 
 	if e.ResponseID != "" {
 		chatModel.ResponseID = &e.ResponseID
@@ -95,7 +100,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		chatModel.SystemPrompt = e.Edges.Personality.SystemPrompt
 		// The personality scratchpad is shared by all of its conversations, so a sandboxed chat is
 		// never handed it: this is the one place it enters a Chat model. GetChat gives a sandboxed
-		// chat its own sandbox scratchpad instead.
+		// chat its sandbox's scratchpad instead.
 		if !chatModel.IsSandboxed() {
 			chatModel.Scratchpad = e.Edges.Personality.Scratchpad
 		}
@@ -273,12 +278,9 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 	}
 	isFirstChat := existingChatCount == 0
 
-	scope := chat.ContextScope.OrDefault()
-	if !scope.Valid() {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, fmt.Errorf("%w: invalid context_scope: %s", ErrInvalidRequestBody, scope)
+	scope, err := newChatScopeTx(ctx, tx, userID, chat.ContextScope, chat.GroupID)
+	if err != nil {
+		return nil, rollbackWith(tx, d.logger, err)
 	}
 	disabledTools := append([]string(nil), chat.DisabledTools...)
 	if scope == models.ContextScopeSandbox && chat.DisabledTools == nil {
@@ -298,6 +300,7 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 		SetNillableIsFavorite(chat.IsFavorite).
 		SetIsAutoMood(true).
 		SetContextScope(entchat.ContextScope(scope)).
+		SetNillableGroupID(chat.GroupID).
 		SetNillableReasoningEffort(entEffort[entchat.ReasoningEffort](chat.ReasoningEffort)).
 		SetNillableAgentLoop(entLoop[entchat.AgentLoop](chat.AgentLoop)).
 		SetNillableContextDepth(entContextDepth[entchat.ContextDepth](chat.ContextDepth))
@@ -336,6 +339,7 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 		WithModel().
 		WithPersonality().
 		WithActiveMood().
+		WithGroup().
 		WithMemories(func(q *ent.MemoryQuery) {
 			q.Where(entmemory.ScopeEQ(entmemory.ScopeSummary)).
 				Order(ent.Asc(entmemory.FieldCreatedAt), ent.Asc(entmemory.FieldID)).
@@ -573,6 +577,7 @@ func (d *Datastore) GetChat(ctx context.Context, userID, id uuid.UUID) (*models.
 		WithModel().
 		WithPersonality().
 		WithActiveMood().
+		WithGroup().
 		Only(ctx)
 
 	if err != nil {
@@ -613,6 +618,7 @@ func (d *Datastore) GetChat(ctx context.Context, userID, id uuid.UUID) (*models.
 					WithModel().
 					WithPersonality().
 					WithActiveMood().
+					WithGroup().
 					WithMemories(func(q *ent.MemoryQuery) {
 						q.Where(entmemory.ScopeEQ(entmemory.ScopeSummary)).
 							Order(ent.Asc(entmemory.FieldCreatedAt), ent.Asc(entmemory.FieldID)).
@@ -628,11 +634,15 @@ func (d *Datastore) GetChat(ctx context.Context, userID, id uuid.UUID) (*models.
 		}
 	}
 
-	// A sandboxed chat reads its own scratchpad for its personality (SandboxScratchpad), never the
-	// personality's (toChatModel leaves that out).
+	// A sandboxed chat reads its sandbox's scratchpad for its personality (sandboxPad: its own, or the
+	// one its shared sandbox keeps), never the personality's (toChatModel leaves that out).
 	var sandboxScratchpad string
 	if entChat.ContextScope == entchat.ContextScopeSandbox && entChat.Edges.Personality != nil {
-		sandboxScratchpad, err = sandboxScratchpadTx(ctx, tx, id, entChat.Edges.Personality.ID)
+		pad := sandboxPad{userID: userID, chatID: id, personalityID: entChat.Edges.Personality.ID}
+		if group := entChat.Edges.Group; group != nil && group.ContextScope == entchatgroup.ContextScopeSandbox {
+			pad.sharedID = group.ID
+		}
+		sandboxScratchpad, err = pad.read(ctx, tx.Client())
 		if err != nil {
 			d.logger.Error(i18n.T1("query.failed", "Entity", "sandbox scratchpad"), zap.Error(err))
 			return nil, rollbackWith(tx, d.logger, err)
@@ -659,7 +669,7 @@ func (d *Datastore) GetChatContext(ctx context.Context, userID, chatID uuid.UUID
 		return nil, err
 	}
 
-	// A sandboxed chat's context view shows its own sandbox scratchpad (GetChat), never the
+	// A sandboxed chat's context view shows its sandbox's scratchpad (GetChat), never the
 	// personality's.
 	return &models.ChatContext{
 		ChatID:           chat.ID,
@@ -774,6 +784,12 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 		query = query.Where(entchat.Source(*filters.Source))
 	}
 
+	if filters.GroupID != nil {
+		query = query.Where(entchat.GroupID(*filters.GroupID))
+	} else if filters.Ungrouped {
+		query = query.Where(entchat.GroupIDIsNil())
+	}
+
 	if filters.HasMessages != nil && *filters.HasMessages {
 		// Empty shells never get last_message_time; NULLs also float to the top of DESC sorts.
 		query = query.Where(entchat.LastMessageTimeNotNil())
@@ -803,6 +819,7 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 		WithModel().
 		WithPersonality().
 		WithActiveMood().
+		WithGroup().
 		Offset(offset).
 		Limit(pageSize).
 		Order(ent.Desc(entchat.FieldLastMessageTime), ent.Desc(entchat.FieldCreatedAt))
@@ -884,6 +901,12 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 // Archived semantics:
 //   - chat.Archived == nil -> do not change the archived column (PATCH omit semantics; safe for agent partial updates)
 //   - chat.Archived != nil -> set archived to *chat.Archived
+//
+// Group semantics (folders and shared sandboxes, ADR 0x069):
+//   - chat.SetGroup == false -> keep the group, except that a chat leaving the sandbox also leaves
+//     its shared sandbox
+//   - chat.SetGroup == true  -> move the chat to the folder chat.GroupID, or out of its folder when
+//     nil. ErrChatGroupNotFound, ErrChatGroupSandboxJoin and ErrChatGroupSandboxLeave say why not.
 func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error) {
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
@@ -1081,6 +1104,45 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 	}
 	update.SetIsAutoMood(chat.IsAutoMood)
 	update.SetNillableArchived(chat.Archived)
+	leavingSandbox := chat.SetContextScope && chat.ContextScope.OrDefault() == models.ContextScopeAccount
+	if chat.SetGroup || leavingSandbox {
+		var target *ent.ChatGroup
+		if chat.SetGroup && chat.GroupID != nil {
+			if target, err = lockOwnedChatGroupTx(ctx, tx, userID, *chat.GroupID); err != nil {
+				return nil, rollbackWith(tx, d.logger, err)
+			}
+		}
+		// The row lock keeps the group read here the chat's group until this commits.
+		current, err := tx.Chat.Query().
+			Where(entchat.ID(chat.ID)).
+			WithGroup().
+			Modify(lockRowForUpdate).
+			Only(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
+			return nil, rollbackWith(tx, d.logger, err)
+		}
+		group := current.Edges.Group
+		if chat.SetGroup {
+			if err := checkChatGroupMove(group, target, leavingSandbox); err != nil {
+				return nil, rollbackWith(tx, d.logger, err)
+			}
+			if chat.GroupID != nil {
+				update.SetGroupID(*chat.GroupID)
+			} else {
+				update.ClearGroupID()
+			}
+		} else if group != nil && group.ContextScope == entchatgroup.ContextScopeSandbox {
+			update.ClearGroupID()
+		}
+		// Not for a chat outside a sandbox: "account" said again of it changes nothing.
+		if leavingSandbox && current.ContextScope == entchat.ContextScopeSandbox {
+			if err := withdrawRelayAcknowledgementsTx(ctx, tx, chat.ID); err != nil {
+				d.logger.Error(i18n.T1("update.failed", "Entity", "channel binding"), zap.Error(err))
+				return nil, rollbackWith(tx, d.logger, err)
+			}
+		}
+	}
 	// Only an explicit change writes the scope (see models.Chat.SetContextScope): a stale copy saved
 	// by a turn that started before the user changed it must not write the old value back.
 	if chat.SetContextScope {
@@ -1093,7 +1155,7 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 		}
 		update.SetContextScope(entchat.ContextScope(scope))
 		// A chat leaving the sandbox reads its personality's scratchpad from now on and can never
-		// be sandboxed again, so its sandbox scratchpads would only be dead data.
+		// be sandboxed again, so scratchpads of its own would only be dead data.
 		if scope == models.ContextScopeAccount {
 			if err := deleteSandboxScratchpadsTx(ctx, tx, chat.ID); err != nil {
 				d.logger.Error(i18n.T1("delete.failed", "Entity", "sandbox scratchpad"), zap.Error(err))
@@ -1132,6 +1194,7 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 		WithModel().
 		WithPersonality().
 		WithActiveMood().
+		WithGroup().
 		Only(ctx)
 
 	if err != nil {

@@ -1,0 +1,146 @@
+<ui-modal [open]="service.nameDialog() !== null" labelledBy="thread-folder-name-title" size="sm" (dismiss)="service.close()">
+  <div modal-header>
+    <h2 id="thread-folder-name-title" class="title">{{ nameTitle() }}</h2>
+  </div>
+
+  <form id="thread-folder-name-form" class="body" (submit)="saveName($event)">
+    <label class="field">
+      <span class="field__label">Name</span>
+      <input
+        type="text"
+        class="field__input"
+        data-testid="folder-name-input"
+        data-autofocus
+        autocomplete="off"
+        [maxLength]="nameMax"
+        [value]="name()"
+        (input)="name.set($any($event.target).value)"
+      />
+    </label>
+
+    @if (around(); as thread) {
+      <p class="note" data-testid="folder-around-note">
+        “{{ thread.name }}” becomes the first thread in it, and its scratchpad becomes the shared one. Its memories, files and conversation
+        stay its own. You can then start new threads in the sandbox, but not move other threads in.
+      </p>
+      <p class="note">
+        If the thread is connected to Discord, Slack or Buzz, it stops answering there until you agree that people in the channel can reach
+        the shared notes.
+      </p>
+    } @else if (!renaming()) {
+      <fieldset class="choices">
+        <legend class="field__label">Kind</legend>
+        <label class="choice">
+          <ui-radio name="folder-kind" [checked]="scope() === 'account'" (selected)="scope.set('account')" testId="folder-kind-folder" />
+          <ui-folder-icon class="choice__icon" [size]="16" />
+          <span class="choice__text">
+            <span class="choice__name">Folder</span>
+            <span class="choice__hint">Keeps threads together. Move them in and out whenever you like.</span>
+          </span>
+        </label>
+        <label class="choice">
+          <ui-radio name="folder-kind" [checked]="scope() === 'sandbox'" (selected)="scope.set('sandbox')" testId="folder-kind-sandbox" />
+          <ui-folder-icon class="choice__icon choice__icon--sandbox" [size]="16" [shielded]="true" />
+          <span class="choice__text">
+            <span class="choice__name">Shared sandbox</span>
+            <span class="choice__hint">
+              Every thread you start in it is sandboxed, and those with the same personality share one scratchpad. Threads you already have
+              can't be moved in.
+            </span>
+          </span>
+        </label>
+      </fieldset>
+    }
+
+    @if (service.error(); as message) {
+      <p class="error" role="alert">{{ message }}</p>
+    }
+  </form>
+
+  <div modal-footer class="footer">
+    <ui-button variant="ghost" [disabled]="service.busy()" (activate)="service.close()">Cancel</ui-button>
+    <ui-button
+      variant="primary"
+      [disabled]="!canSaveName()"
+      [loading]="service.busy()"
+      data-testid="folder-name-save"
+      (activate)="saveName()"
+      >{{ renaming() ? "Rename" : "Create" }}</ui-button
+    >
+  </div>
+</ui-modal>
+
+<ui-modal [open]="service.moving() !== null" labelledBy="thread-folder-move-title" size="sm" (dismiss)="service.close()">
+  <div modal-header>
+    <h2 id="thread-folder-move-title" class="title">{{ moveTitle() }}</h2>
+    @if (service.moving()?.length === 1) {
+      <p class="subtitle">{{ service.moving()?.[0]?.name }}</p>
+    }
+  </div>
+
+  <form class="body" (submit)="move($event)">
+    @if (stuckCount() > 0) {
+      <p class="note" data-testid="folder-move-stuck">
+        @if (movable().length === 0) {
+          {{ stuckCount() === 1 ? "This thread stays" : "These threads stay" }} in the shared sandbox. A thread leaves one only by being
+          removed from the sandbox.
+        } @else {
+          {{ stuckCount() }} of them {{ stuckCount() === 1 ? "is" : "are" }} in a shared sandbox and
+          {{ stuckCount() === 1 ? "stays" : "stay" }} there.
+        }
+      </p>
+    }
+    @if (movable().length > 0) {
+      <fieldset class="choices choices--list">
+        <legend class="visually-hidden">Folder</legend>
+        <label class="choice choice--row">
+          <ui-radio name="folder-move" [checked]="choice() === null" (selected)="choice.set(null)" testId="folder-move-none" />
+          <span class="choice__name">No folder</span>
+        </label>
+        @for (folder of folders(); track folder.id) {
+          <label class="choice choice--row">
+            <ui-radio
+              name="folder-move"
+              [checked]="choice() === folder.id"
+              (selected)="choice.set(folder.id)"
+              [testId]="'folder-move-' + folder.id"
+            />
+            <ui-folder-icon class="choice__icon" [size]="16" />
+            <span class="choice__name">{{ folder.name }}</span>
+          </label>
+        }
+        <label class="choice choice--row">
+          <ui-radio name="folder-move" [checked]="choice() === 'new'" (selected)="choice.set('new')" testId="folder-move-new" />
+          <span class="choice__name">New folder…</span>
+        </label>
+      </fieldset>
+      @if (choice() === "new") {
+        <label class="field">
+          <span class="field__label">Name</span>
+          <input
+            type="text"
+            class="field__input"
+            data-testid="folder-move-new-name"
+            autocomplete="off"
+            [maxLength]="nameMax"
+            [value]="newFolder()"
+            (input)="newFolder.set($any($event.target).value)"
+          />
+        </label>
+      }
+      @if (hasSharedSandboxes()) {
+        <p class="note">Shared sandboxes aren't listed: a thread can only be started in one, not moved there.</p>
+      }
+    }
+    @if (service.error(); as message) {
+      <p class="error" role="alert">{{ message }}</p>
+    }
+  </form>
+
+  <div modal-footer class="footer">
+    <ui-button variant="ghost" [disabled]="service.busy()" (activate)="service.close()">Cancel</ui-button>
+    <ui-button variant="primary" [disabled]="!canMove()" [loading]="service.busy()" data-testid="folder-move-save" (activate)="move()"
+      >Move</ui-button
+    >
+  </div>
+</ui-modal>

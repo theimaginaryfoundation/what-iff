@@ -63,6 +63,9 @@ search box.
 - [x] Close a thread — `thread-workspace.spec.ts` (falls back to Thread
       Manager; reopening is exercised via `threadListPanel.open()` elsewhere)
 - [x] Archive/restore a thread — `thread-manager.spec.ts`
+- [x] Folders and shared sandboxes — `folders.spec.ts`: move threads into a
+      folder, start threads in a shared sandbox and read the same notes from
+      both; the rules behind them are in `api-tests/chat-groups.spec.ts`
 - [x] Star/unstar, select-all + clear selection, bulk-assign personality,
       cancel the tag editor, cancel the delete confirmation —
       `thread-manager.spec.ts`

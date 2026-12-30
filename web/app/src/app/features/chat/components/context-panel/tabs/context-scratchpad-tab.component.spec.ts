@@ -1,8 +1,10 @@
 import type { Mock } from 'vitest';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { of, throwError } from 'rxjs';
 
+import { ChatGroup } from '../../../../../core/models/chat-group.model';
 import { ChatService } from '../../../../../core/services/chat.service';
 import { RightPanelService } from '../../../../../core/services/right-panel.service';
 import { ContextPanelService } from '../../../services/context-panel.service';
@@ -154,6 +156,100 @@ describe('ContextScratchpadTabComponent', () => {
     await settle();
 
     expect(textarea().value).toBe('shared notes');
+  });
+
+  describe('in a shared sandbox', () => {
+    const garden = { id: 'garden', name: 'Garden', context_scope: 'sandbox', thread_count: 1 } as ChatGroup;
+    const context = (text: string) => of({ chat_id: 'chat-1', context_scope: 'sandbox', active_scratchpad: text, summary: '' });
+    const text = (selector: string) => fixture.nativeElement.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim();
+
+    beforeEach(async () => {
+      document.body.appendChild(fixture.nativeElement);
+      chatService.getChatContext.mockReturnValue(context('facts'));
+      fixture.componentRef.setInput('sandboxed', true);
+      fixture.componentRef.setInput('groupId', 'garden');
+      fixture.componentRef.setInput('sharedSandbox', garden);
+      await settle();
+    });
+
+    afterEach(() => fixture.nativeElement.remove());
+
+    it('says which threads share the notes, and that they are not the personality’s own', () => {
+      expect(text('[data-testid=scratchpad-shared-sandbox]')).toContain('threads in “Garden” with this personality share these notes');
+      expect(text('[data-testid=scratchpad-shared-sandbox]')).toContain("not the personality's own scratchpad");
+      expect(text('#scratchpad-help')).toBe('Autosaves. Shared by the threads in “Garden” with this personality.');
+      expect(textarea().placeholder).toContain('“Garden”');
+      expect(fixture.nativeElement.querySelector('[data-testid=scratchpad-sandboxed]')).toBeNull();
+    });
+
+    it('is not loaded again when the sandbox is renamed or its threads are counted', async () => {
+      chatService.getChatContext.mockClear();
+      fixture.componentRef.setInput('sharedSandbox', { ...garden, name: 'Yard', thread_count: 2 });
+      await settle();
+
+      expect(text('#scratchpad-help')).toContain('“Yard”');
+      expect(chatService.getChatContext).not.toHaveBeenCalled();
+    });
+
+    it('is loaded again when the sandbox is gone', async () => {
+      chatService.getChatContext.mockReturnValue(context('its own copy'));
+      fixture.componentRef.setInput('sharedSandbox', null);
+      await settle();
+      expect(textarea().value).toBe('its own copy');
+      expect(text('#scratchpad-help')).toContain('Kept for this thread only');
+    });
+
+    it('keeps the caret when notes from another thread arrive', async () => {
+      textarea().focus();
+      textarea().setSelectionRange(2, 2);
+      chatService.getChatContext.mockReturnValue(context('facts\n\nadded elsewhere'));
+      const box = textarea();
+      await TestBed.inject(ScratchpadService).refresh();
+      await settle();
+
+      expect(textarea()).toBe(box);
+      expect(box.value).toBe('facts\n\nadded elsewhere');
+      expect(box.selectionStart).toBe(2);
+      expect(document.activeElement).toBe(box);
+    });
+
+    it('offers the current notes after a refused save, and says what that costs', async () => {
+      chatService.patchChatContext.mockReturnValue(
+        throwError(() => new Error('Changed somewhere else', { cause: new HttpErrorResponse({ status: 409 }) })),
+      );
+      textarea().value = 'mine';
+      textarea().dispatchEvent(new Event('input'));
+      await fixture.componentInstance.saveNow();
+      await settle();
+
+      expect(textarea().value).toBe('mine');
+      expect(text('[role=alert]')).toContain('Changed somewhere else');
+      expect(text('[role=alert]')).toContain('Copy to composer');
+      expect(text('.actions')).not.toContain('Save now');
+
+      chatService.getChatContext.mockReturnValue(context('theirs'));
+      (fixture.nativeElement.querySelector('[data-testid=scratchpad-show-current] button') as HTMLButtonElement).click();
+      await settle();
+      await settle();
+      expect(textarea().value).toBe('theirs');
+      expect(fixture.nativeElement.querySelector('[role=alert]')).toBeNull();
+      expect(text('.actions')).toContain('Save now');
+      expect(document.activeElement).toBe(fixture.nativeElement.querySelector('section'));
+    });
+  });
+
+  it('does not say who shares the notes while that is not known, and loads a shared sandbox’s only once', async () => {
+    fixture.componentRef.setInput('sandboxed', true);
+    fixture.componentRef.setInput('groupId', 'garden');
+    fixture.componentRef.setInput('sharedSandbox', undefined);
+    await settle();
+    expect(fixture.nativeElement.querySelector('[data-testid=scratchpad-sandboxed]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('#scratchpad-help')?.textContent.trim()).toBe('Autosaves.');
+
+    chatService.getChatContext.mockClear();
+    fixture.componentRef.setInput('sharedSandbox', { id: 'garden', name: 'Garden', context_scope: 'sandbox' } as ChatGroup);
+    await settle();
+    expect(chatService.getChatContext).not.toHaveBeenCalled();
   });
 
   it('cannot be edited after a failed load, and offers to try again', async () => {

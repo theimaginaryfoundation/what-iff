@@ -6,6 +6,7 @@ import { of, throwError } from 'rxjs';
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { SlackTabComponent } from './slack-tab.component';
 import { SlackApp, SlackBinding, SlackChannel, SlackManifest, SlackService } from './slack.service';
 
@@ -85,6 +86,7 @@ describe('SlackTabComponent', () => {
       imports: [SlackTabComponent],
       providers: [
         provideRouter([]),
+        provideTestChatGroups(),
         { provide: SlackService, useValue: slack },
         { provide: ConfirmationService, useValue: { confirm } },
         {
@@ -95,6 +97,7 @@ describe('SlackTabComponent', () => {
                 results: [
                   { id: 'chat-open', name: 'My main thread', context_scope: 'account' },
                   { id: 'chat-safe', name: 'Sandbox', context_scope: 'sandbox' },
+                  { id: 'chat-shared', name: 'Session 2', context_scope: 'sandbox', group_id: 'g-shared' },
                 ],
                 total_count: 2,
                 page: 1,
@@ -351,6 +354,22 @@ describe('SlackTabComponent', () => {
       expect(slack['addBinding']).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 'chat-open', allow_unrestricted: true }));
     });
 
+    it('needs the acknowledgement to connect a thread in a shared sandbox, and says why', async () => {
+      const { all, click, tick, q, choose } = await openChannels();
+      await click('slack-channel-connect', channelRow(all, 'dev'));
+      expect(q<HTMLSelectElement>('slack-thread-select')!.textContent).toContain('Session 2 (shared sandbox)');
+      await choose('slack-thread-select', 'chat-shared');
+
+      const warning = q('slack-unrestricted-warning')!.textContent!;
+      expect(warning).toContain('This thread is in the shared sandbox “Harbor”.');
+      expect(warning).toContain('leave notes those threads go by');
+      expect(warning).not.toContain('memories');
+      expect(q<HTMLButtonElement>('slack-connect-channel')!.disabled).toBe(true);
+      await tick('slack-ack-unrestricted');
+      await click('slack-connect-channel');
+      expect(slack['addBinding']).toHaveBeenCalledWith(expect.objectContaining({ chat_id: 'chat-shared', allow_unrestricted: true }));
+    });
+
     it('connects an existing sandboxed thread without the acknowledgement', async () => {
       const { all, click, q, choose } = await openChannels();
       await click('slack-channel-connect', channelRow(all, 'dev'));
@@ -412,6 +431,22 @@ describe('SlackTabComponent', () => {
       expect(q<HTMLAnchorElement>('slack-binding-open-thread')!.getAttribute('href')).toBe('/chat/chat-1');
       expect(q('slack-binding-open-to-anyone')).toBeTruthy();
       expect(q('slack-binding-sandboxed')).toBeTruthy();
+    });
+
+    it('names the shared sandbox of a channel’s thread, and takes the acknowledgement for it', async () => {
+      const shared: SlackBinding = { ...binding, chat_id: 'chat-shared', chat_sandboxed: false };
+      const { tick, q } = await create({ bindings: [shared] });
+      slack['updateBinding'].mockImplementation((_id: string, body: Partial<SlackBinding>) => of({ ...shared, ...body }));
+      expect(q('slack-binding-unsandboxed')).toBeNull();
+      expect(q('slack-binding-shared-sandbox')!.textContent?.trim()).toBe('Shared sandbox: paused');
+      const row = q('slack-binding')!.textContent!;
+      expect(row).toContain('This thread is in the shared sandbox “Harbor”.');
+      expect(row).toContain('Until this is ticked, mentions here are not answered.');
+      expect(row).not.toContain('not sandboxed');
+
+      await tick('slack-binding-ack');
+      expect(slack['updateBinding']).toHaveBeenCalledWith('b1', { allow_unrestricted: true });
+      expect(q('slack-binding-shared-sandbox')!.textContent?.trim()).toBe('Shared sandbox (acknowledged)');
     });
 
     it('saves who can mention the persona, as Slack member ids', async () => {

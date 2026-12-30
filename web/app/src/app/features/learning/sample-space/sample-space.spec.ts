@@ -19,6 +19,7 @@ describe('the sample backend', () => {
       '/chat?limit=200',
       '/model',
       '/provider-access',
+      '/chat-groups',
     ])
       expect(answer('GET', path, null).status, path).toBe(200);
   });
@@ -36,6 +37,18 @@ describe('the sample backend', () => {
       .filter(match => !!match);
     expect(opened.length).toBeGreaterThan(10);
     for (const [route, screen, id] of opened) expect(answer('GET', `/${api[screen]}/${id}`, null).status, route).toBe(200);
+  });
+
+  it('keeps folders for the visit, and their threads when one is deleted', () => {
+    const { id } = answer('POST', '/chat-groups', { name: 'Trips' }).body as { id: string };
+    answer('PATCH', `/chat/${THREADS.trip}`, { group_id: id });
+    const inFolder = () => (answer('GET', `/chat?group_id=${id}`, null).body as { results: { id: string }[] }).results.map(c => c.id);
+    expect(inFolder()).toEqual([THREADS.trip]);
+    expect(answer('PATCH', `/chat-groups/${id}`, { hidden: true }).body).toMatchObject({ name: 'Trips', hidden: true, thread_count: 1 });
+
+    answer('DELETE', `/chat-groups/${id}`, null);
+    expect(inFolder()).toEqual([]);
+    expect(answer('GET', `/chat/${THREADS.trip}`, null).status).toBe(200);
   });
 
   it('refuses what it has no answer for in a way no screen takes for a lost session', () => {

@@ -14,7 +14,6 @@ import {
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { Subscription } from 'rxjs';
-import { firstValueFrom } from 'rxjs';
 import {
   NavigationCancel,
   NavigationEnd,
@@ -36,13 +35,16 @@ import { FileWorkspaceService } from '../features/file-workspace/file-workspace.
 import { SearchApiService } from '../core/services/search-api.service';
 import { ThemeService } from '../core/services/theme.service';
 import { GeneratePersonalityModalService } from '../core/services/generate-personality-modal.service';
-import { PersonalityService } from '../core/services/personality.service';
-import { startChatFailureAlert } from '../features/personality/helpers/start-chat-failure.helpers';
+import { NewThreadDialogService } from '../core/services/new-thread-dialog.service';
 import { ProfileSettingsModalService } from '../features/profile-settings/profile-settings-modal.service';
 import { Personality } from '../core/models/personality.model';
-import { Chat, DEFAULT_THREAD_NAME } from '../core/models/chat.model';
+import { Chat } from '../core/models/chat.model';
 import { CommandPaletteComponent } from './command-palette/command-palette.component';
 import { ContextPanelService } from '../features/chat/services/context-panel.service';
+import { ThreadFoldersService } from '../features/chat/services/thread-folders.service';
+import { ThreadFolderDialogsComponent } from '../features/chat/components/thread-folder-dialogs/thread-folder-dialogs.component';
+import { NO_FOLDER, NewThreadFolder } from '../features/personality/picker/new-thread-folder.helpers';
+import { NewThreadStarterService } from '../features/personality/picker/new-thread-starter.service';
 import { PersonaPickerDialogComponent } from '../features/personality/picker/persona-picker-dialog.component';
 import { PersonalityGenerateComponent } from '../features/personality/personality-generate/personality-generate.component';
 import { ProfileSettingsModalHostComponent } from '../features/profile-settings/profile-settings-modal-host.component';
@@ -53,7 +55,6 @@ import { RightPanelHostComponent } from './right-panel/right-panel-host.componen
 import { AppSidebarComponent } from './sidebar/app-sidebar.component';
 import { ContextPanelComponent } from '../features/chat/components/context-panel/context-panel.component';
 import { ModalComponent, ModalDismissReason } from '../shared/ui/modal/modal.component';
-import { AnnouncerService } from '../core/services/announcer.service';
 import { ConfirmationService } from '../core/services/confirmation.service';
 import { SheetComponent } from '../shared/ui/sheet/sheet.component';
 import { createFocusTrap, releaseFocusTrap, type FocusTrapHandle } from '../shared/ui/helpers/focus-trap.helpers';
@@ -61,6 +62,7 @@ import { isEscapeKey } from '../shared/ui/helpers/keyboard.helpers';
 import {
   MenuIconComponent,
   ChatIconComponent,
+  FolderIconComponent,
   GearIconComponent,
   GraduationCapIconComponent,
   MoonIconComponent,
@@ -92,6 +94,7 @@ import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone
     RightPanelHostComponent,
     RouterOutlet,
     SheetComponent,
+    ThreadFolderDialogsComponent,
     TimezonePausedNoticeComponent,
     MenuIconComponent,
     XIconComponent,
@@ -112,10 +115,10 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   readonly generatePersonalityModal = inject(GeneratePersonalityModalService);
   readonly profileSettingsModal = inject(ProfileSettingsModalService);
   private readonly confirmation = inject(ConfirmationService);
-  private readonly announcer = inject(AnnouncerService);
-  private readonly personalityService = inject(PersonalityService);
+  private readonly threadFolders = inject(ThreadFoldersService);
+  private readonly newThreadStarter = inject(NewThreadStarterService);
+  readonly newThreadDialog = inject(NewThreadDialogService);
 
-  readonly personaPickerOpen = signal(false);
   readonly showRightPanel = signal(false);
   readonly showMobileSheet = signal(false);
   readonly isMobileNav = signal(false);
@@ -207,6 +210,14 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
         run: () => this.openPersonaPicker(),
       }),
       this.palette.registerCommand({
+        id: 'new-folder',
+        label: 'New folder',
+        description: 'Keep threads together, or share a sandbox between them',
+        icon: FolderIconComponent,
+        keywords: ['organize', 'threads', 'shared sandbox'],
+        run: () => this.threadFolders.openCreate(),
+      }),
+      this.palette.registerCommand({
         id: 'open-profile',
         label: 'Open profile',
         description: 'Account, preferences and integrations',
@@ -249,6 +260,9 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    // These services outlive the shell: signing out with a dialog open must not show it to the next account.
+    this.newThreadDialog.hide();
+    this.threadFolders.reset();
     this.releaseMobileNavTrap();
     this.subscriptions.unsubscribe();
     this.shortcutHandle?.();
@@ -268,7 +282,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   openPersonaPicker(): void {
-    this.personaPickerOpen.set(true);
+    this.newThreadDialog.show();
   }
 
   openGeneratePersonality(): void {
@@ -291,47 +305,32 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   closePersonaPicker(): void {
-    this.personaPickerOpen.set(false);
+    this.newThreadDialog.hide();
   }
 
   /** The new-thread form's "Private (sandboxed) thread" choice for the thread about to be created. */
   readonly newThreadSandboxed = signal(false);
   /** The form's Thread Title; blank keeps the default name. */
   readonly newThreadTitle = signal('');
+  /** The form's Folder: none, one there is, or one to make. */
+  readonly newThreadFolder = signal<NewThreadFolder>(NO_FOLDER);
 
   async onPersonaPicked(personality: Personality): Promise<void> {
-    this.personaPickerOpen.set(false);
-    const sandbox = this.newThreadSandboxed();
-    const title = this.newThreadTitle().trim();
-    // No reset here: the dialog resets Title and Private (through the two-way bindings) each time it opens.
-    try {
-      const chat = await firstValueFrom(
-        this.chatService.createChat({
-          name: title || DEFAULT_THREAD_NAME,
-          personality_id: personality.id,
-          ...(sandbox ? { context_scope: 'sandbox' as const } : {}),
-        }),
-      );
-      this.chatService.setLastChatId(chat.id);
-      await this.router.navigate(['/chat', chat.id]);
-      this.announcer.announce(sandbox ? 'Sandboxed thread created' : 'Thread created');
-      if (this.isMobileNav()) {
-        this.closeMobileSidebar();
-      }
-    } catch (error) {
-      // Never fail silently (#318): a stale picker entry for a deleted personality used to look like
-      // a dead click. Refresh every cached personality list and say what happened.
-      console.error('Failed to start chat with personality', error);
-      this.personalityService.invalidate();
-      await this.confirmation.alert({
-        ...startChatFailureAlert(personality.name, error),
-        type: 'danger',
-      });
+    this.closePersonaPicker();
+    // No reset here: the dialog resets the form (through the two-way bindings) each time it opens.
+    const started = await this.newThreadStarter.start({
+      personality,
+      title: this.newThreadTitle(),
+      sandboxed: this.newThreadSandboxed(),
+      folder: this.newThreadFolder(),
+    });
+    if (started && this.isMobileNav()) {
+      this.closeMobileSidebar();
     }
   }
 
   onPersonaPickerCreate(): void {
-    this.personaPickerOpen.set(false);
+    this.closePersonaPicker();
   }
 
   private syncRecentThreadCommands(chats: readonly Chat[]): void {

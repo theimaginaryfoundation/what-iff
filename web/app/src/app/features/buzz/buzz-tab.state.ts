@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { Personality } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { RelayThreadsService } from '../relay/relay-threads.service';
 import { BuzzAgent, BuzzBinding, BuzzCommunity, BuzzJoinPolicy, BuzzService, termsRequired } from './buzz.service';
 
 /**
@@ -24,6 +25,10 @@ export class BuzzTabState {
   readonly agents = signal<BuzzAgent[]>([]);
   readonly bindings = signal<BuzzBinding[]>([]);
   readonly personas = signal<Personality[]>([]);
+
+  constructor() {
+    inject(RelayThreadsService).followBindings(this.bindings);
+  }
 
   async load(): Promise<void> {
     this.personalities.listAllPersonalities().subscribe({

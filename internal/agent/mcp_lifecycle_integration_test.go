@@ -329,6 +329,15 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 			release_notes_seen_at datetime,
 			early_access bool NOT NULL DEFAULT false
 		)`,
+		`CREATE TABLE chat_groups (
+			id uuid PRIMARY KEY,
+			created_at datetime NOT NULL,
+			updated_at datetime NOT NULL,
+			user_id uuid NOT NULL,
+			name text NOT NULL,
+			context_scope text NOT NULL DEFAULT 'account',
+			import_hash text
+		)`,
 		`CREATE TABLE chats (
 			id uuid PRIMARY KEY,
 			created_at datetime NOT NULL,
@@ -358,7 +367,8 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 			voice_autoplay bool NULL,
 			context_depth text NULL,
 			forked_from_chat_id uuid NULL,
-			forked_from_message_id uuid NULL
+			forked_from_message_id uuid NULL,
+			group_id uuid NULL
 		)`,
 		`CREATE TABLE mcp_servers (
 			id uuid PRIMARY KEY,

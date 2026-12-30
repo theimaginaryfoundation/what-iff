@@ -173,7 +173,7 @@
           aria-label="Open Thread Manager"
           uiTooltip="Open Thread Manager"
           placement="right"
-          (click)="clearPersonalityFilters(); navigateToThreadManager()"
+          (click)="openAllThreads()"
         >
           All ({{ sidebarFilteredThreads().length }})
         </button>
@@ -826,85 +826,23 @@
             <p>Star a thread from the manager to keep it handy.</p>
           } @else {
             @for (thread of sidebarPinnedThreads(); track thread.id) {
-              <div class="app-sidebar__thread-row" [class.app-sidebar__thread-row--menu-open]="menuThreadId() === thread.id">
-                <button
-                  type="button"
-                  class="app-sidebar__pinned-thread"
-                  [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
-                  [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
-                  [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
-                  [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
-                  (dragstart)="onThreadDragStart($event, thread.id)"
-                  (pointerdown)="onThreadPointerDown($event, thread)"
-                  (pointermove)="onThreadPointerMove($event)"
-                  (pointerup)="cancelLongPress()"
-                  (pointercancel)="onThreadPointerCancel()"
-                  (pointerleave)="cancelLongPress()"
-                  (contextmenu)="onThreadContextMenu($event)"
-                  [uiTooltip]="thread.name"
-                  truncatedOnly
-                  [truncationTarget]="threadName"
-                  placement="right"
-                  (click)="onThreadClick(thread)"
-                >
-                  <span
-                    class="app-sidebar__thread-avatar"
-                    aria-hidden="true"
-                    [style.background]="threadAvatarBackground(thread.id)"
-                    [style.color]="threadAvatarForeground(thread.id)"
-                  >
-                    @if (threadAvatarMeta(thread.id); as avatarMeta) {
-                      @if (avatarMeta.coverUrl) {
-                        @if (avatarMeta.coverUrl | authImage | async; as avatarSrc) {
-                          @if (avatarMeta.transform; as avatarTransform) {
-                            <span class="app-sidebar__thread-avatar-frame" [style.transform]="avatarTransform">
-                              <img class="app-sidebar__thread-avatar-frame-image" [src]="avatarSrc" [alt]="thread.name" />
-                            </span>
-                          } @else {
-                            <img class="app-sidebar__thread-avatar-image" [src]="avatarSrc" [alt]="thread.name" />
-                          }
-                        } @else {
-                          <ui-user-icon [size]="14" />
-                        }
-                      } @else {
-                        <ui-user-icon [size]="14" />
-                      }
-                    } @else {
-                      <ui-user-icon [size]="14" />
-                    }
-                  </span>
-                  <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
-                  @if (isSandboxed(thread)) {
-                    <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
-                      <ui-shield-icon [size]="12" />
-                    </span>
-                  }
-                  @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
-                    <span class="app-sidebar__ref-check" [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)" aria-hidden="true">{{
-                      isRefSelected(thread.id) ? "✓" : ""
-                    }}</span>
-                  }
-                  @if (thread.unread_count && thread.unread_count > 0) {
-                    <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
-                      {{ thread.unread_count }}
-                    </span>
-                  }
-                </button>
-                @if (!refSelectionMode()) {
-                  <app-thread-row-menu
-                    class="app-sidebar__thread-menu"
-                    [thread]="thread"
-                    (openChange)="menuThreadId.set($event ? thread.id : null)"
-                    (toggleStar)="toggleThreadStar($event)"
-                    (archive)="archiveThread($event)"
-                    (openPanel)="openThreadPanel($event)"
-                  />
-                }
-              </div>
+              <ng-container [ngTemplateOutlet]="threadRow" [ngTemplateOutletContext]="{ $implicit: thread }" />
             }
           }
         </div>
       </section>
+
+      @if (chatGroups.groups().length > 0) {
+        <app-sidebar-folders
+          [threads]="sidebarFilteredThreads()"
+          [filtered]="threadsFiltered()"
+          [complete]="threads.holdsAllActive()"
+          [loading]="threads.loading()"
+          [selecting]="refSelectionMode()"
+          [threadRow]="threadRow"
+          (showAll)="openFolderInThreadManager($event)"
+        />
+      }
 
       <section class="app-sidebar__recent">
         <header class="app-sidebar__pinned-header">
@@ -919,87 +857,28 @@
             <p>Open a thread to see it here.</p>
           } @else {
             @for (thread of sidebarRecentThreads(); track thread.id) {
-              <div class="app-sidebar__thread-row" [class.app-sidebar__thread-row--menu-open]="menuThreadId() === thread.id">
-                <button
-                  type="button"
-                  class="app-sidebar__pinned-thread"
-                  [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
-                  [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
-                  [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
-                  [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
-                  (dragstart)="onThreadDragStart($event, thread.id)"
-                  (pointerdown)="onThreadPointerDown($event, thread)"
-                  (pointermove)="onThreadPointerMove($event)"
-                  (pointerup)="cancelLongPress()"
-                  (pointercancel)="onThreadPointerCancel()"
-                  (pointerleave)="cancelLongPress()"
-                  (contextmenu)="onThreadContextMenu($event)"
-                  [uiTooltip]="thread.name"
-                  truncatedOnly
-                  [truncationTarget]="threadName"
-                  placement="right"
-                  (click)="onThreadClick(thread)"
-                >
-                  <span
-                    class="app-sidebar__thread-avatar"
-                    aria-hidden="true"
-                    [style.background]="threadAvatarBackground(thread.id)"
-                    [style.color]="threadAvatarForeground(thread.id)"
-                  >
-                    @if (threadAvatarMeta(thread.id); as avatarMeta) {
-                      @if (avatarMeta.coverUrl) {
-                        @if (avatarMeta.coverUrl | authImage | async; as avatarSrc) {
-                          @if (avatarMeta.transform; as avatarTransform) {
-                            <span class="app-sidebar__thread-avatar-frame" [style.transform]="avatarTransform">
-                              <img class="app-sidebar__thread-avatar-frame-image" [src]="avatarSrc" [alt]="thread.name" />
-                            </span>
-                          } @else {
-                            <img class="app-sidebar__thread-avatar-image" [src]="avatarSrc" [alt]="thread.name" />
-                          }
-                        } @else {
-                          <ui-user-icon [size]="14" />
-                        }
-                      } @else {
-                        <ui-user-icon [size]="14" />
-                      }
-                    } @else {
-                      <ui-user-icon [size]="14" />
-                    }
-                  </span>
-                  <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
-                  @if (isSandboxed(thread)) {
-                    <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
-                      <ui-shield-icon [size]="12" />
-                    </span>
-                  }
-                  @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
-                    <span class="app-sidebar__ref-check" [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)" aria-hidden="true">{{
-                      isRefSelected(thread.id) ? "✓" : ""
-                    }}</span>
-                  }
-                  @if (thread.unread_count && thread.unread_count > 0) {
-                    <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
-                      {{ thread.unread_count }}
-                    </span>
-                  }
-                </button>
-                @if (!refSelectionMode()) {
-                  <app-thread-row-menu
-                    class="app-sidebar__thread-menu"
-                    [thread]="thread"
-                    (openChange)="menuThreadId.set($event ? thread.id : null)"
-                    (toggleStar)="toggleThreadStar($event)"
-                    (archive)="archiveThread($event)"
-                    (openPanel)="openThreadPanel($event)"
-                  />
-                }
-              </div>
+              <ng-container [ngTemplateOutlet]="threadRow" [ngTemplateOutletContext]="{ $implicit: thread }" />
             }
           }
         </div>
       </section>
     </section>
   }
+
+  <ng-template #threadRow let-thread>
+    <app-sidebar-thread-row
+      [thread]="thread"
+      [personality]="personalityForFilter(thread.personality_id)"
+      [active]="thread.id === threads.activeThreadId()"
+      [selecting]="refSelectionMode()"
+      [selected]="isRefSelected(thread.id)"
+      (pressed)="onThreadPressed(thread)"
+      (longPressed)="activateRefSelection(thread)"
+      (toggleStar)="toggleThreadStar($event)"
+      (archive)="archiveThread($event)"
+      (openPanel)="openThreadPanel($event)"
+    />
+  </ng-template>
 
   @if (!collapsed() && isJobsView()) {
     <app-sidebar-recent-jobs />

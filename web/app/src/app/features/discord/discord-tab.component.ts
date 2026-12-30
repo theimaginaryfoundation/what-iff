@@ -9,8 +9,7 @@ import { PersonalityService } from '../../core/services/personality.service';
 import { Personality } from '../../core/models/personality.model';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
-import { ChatService } from '../../core/services/chat.service';
-import { Chat, isSandboxed } from '../../core/models/chat.model';
+import { Chat } from '../../core/models/chat.model';
 import {
   DiscordBinding,
   DiscordBot,
@@ -22,12 +21,14 @@ import {
   MAX_LISTEN_DAILY_CHECKS,
   UNRESTRICTED_WARNING,
   bindingLabel,
-  needsRelayAcknowledgement,
 } from './discord.service';
 import { DiscordDmLinkComponent } from './discord-dm-link.component';
-import { RELAY_POST_WITHOUT_ASKING_HINT } from '../relay/relay-copy';
+import { RELAY_POST_WITHOUT_ASKING_HINT, RELAY_UNSANDBOXED_NOTE } from '../relay/relay-copy';
+import { RelayBindingAckComponent, RelaySandboxPillComponent } from '../relay/relay-binding-sandbox.component';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
+import { RelayThreadWarningComponent } from '../relay/relay-thread-warning.component';
+import { RelayThreadsService } from '../relay/relay-threads.service';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 import { DiscordInviteButtonComponent } from './discord-invite-button.component';
 
@@ -42,7 +43,7 @@ interface ConnectForm {
   threads: Chat[];
   /** '' = a new relay thread (sandboxed); otherwise an existing thread's id. */
   chatId: string;
-  /** Explicit confirmation, required when the chosen existing thread is not sandboxed. */
+  /** Explicit confirmation, required when the chosen existing thread is not sandboxed on its own. */
   ackUnrestricted: boolean;
   /** Optional Discord user ids that may tag the bot; empty = anyone in the channel. */
   allowIds: string[];
@@ -69,8 +70,11 @@ interface AccessDraft {
     RouterLink,
     DiscordDmLinkComponent,
     DiscordInviteButtonComponent,
+    RelayBindingAckComponent,
     RelayBindingThreadComponent,
     RelayIdChipsComponent,
+    RelaySandboxPillComponent,
+    RelayThreadWarningComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -257,20 +261,7 @@ interface AccessDraft {
                       <span class="inline-flex items-center rounded-full px-2 py-0.5 font-medium" [class]="statusClass(b.status)">
                         {{ b.status === 'active' ? 'Connected' : 'Broken' }}
                       </span>
-                      @if (b.chat_sandboxed === true) {
-                        <span
-                          class="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 font-medium text-green-800 dark:bg-green-900/30 dark:text-green-300"
-                          data-testid="discord-binding-sandboxed"
-                          >Sandboxed thread</span
-                        >
-                      } @else if (b.chat_sandboxed === false) {
-                        <span
-                          class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-900 dark:bg-amber-900/30 dark:text-amber-200"
-                          data-testid="discord-binding-unsandboxed"
-                        >
-                          {{ b.allow_unrestricted ? 'Not sandboxed (acknowledged)' : 'Not sandboxed: paused' }}
-                        </span>
-                      }
+                      <app-relay-sandbox-pill [binding]="b" testIdPrefix="discord-binding" />
                       @if (!b.allow_user_ids.length) {
                         <span
                           class="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700 dark:bg-gray-900/40 dark:text-gray-300"
@@ -296,20 +287,13 @@ interface AccessDraft {
                     @if (b.last_error) {
                       <p class="mt-1 text-xs text-red-700 dark:text-red-300">{{ b.last_error }}</p>
                     }
-                    @if (b.chat_sandboxed === false) {
-                      <label class="mt-2 flex max-w-xl items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
-                        <ui-checkbox
-                          class="mt-0.5"
-                          [checked]="b.allow_unrestricted"
-                          (change)="setAcknowledged(b, $any($event.target))"
-                          testId="discord-binding-ack"
-                        />
-                        <span>
-                          This thread is not sandboxed. {{ unrestrictedWarning }}
-                          Until this is ticked, tags here are not answered. Or sandbox the thread again.
-                        </span>
-                      </label>
-                    }
+                    <app-relay-binding-ack
+                      [binding]="b"
+                      [unsandboxedWarning]="unrestrictedWarning"
+                      triggers="tags"
+                      testIdPrefix="discord-binding"
+                      (toggled)="setAcknowledged(b, $event)"
+                    />
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
                     <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
@@ -485,7 +469,7 @@ interface AccessDraft {
                     >
                       <option value="">A new relay thread (sandboxed, recommended)</option>
                       @for (t of form.threads; track t.id) {
-                        <option [value]="t.id">{{ t.name }}{{ threadUnrestricted(t) ? ' (not sandboxed)' : ' (sandboxed)' }}</option>
+                        <option [value]="t.id">{{ relayThreads.optionLabel(t) }}</option>
                       }
                     </select>
                   </label>
@@ -506,27 +490,17 @@ interface AccessDraft {
                     No allow list: {{ emptyAllowNote }} They can be limited later under "Who can tag".
                   </p>
                 }
-                @if (selectedThreadUnrestricted(form)) {
-                  <div
-                    class="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-200"
-                    role="alert"
-                    data-testid="discord-unrestricted-warning"
-                  >
-                    <p class="font-semibold">This thread is not sandboxed.</p>
-                    <p class="mt-1">
-                      {{ unrestrictedWarning }} Everything said in the Discord channel is read and answered as you, and replies are posted
-                      where other people can read them. Sandboxing the thread first is safer.
-                    </p>
-                    <label class="mt-2 flex items-start gap-2">
-                      <ui-checkbox
-                        class="mt-0.5"
-                        [ngModel]="form.ackUnrestricted"
-                        (ngModelChange)="patchForm(bot.id, { ackUnrestricted: $event })"
-                        testId="discord-ack-unrestricted"
-                      />
-                      <span>I understand: {{ unrestrictedWarning }}</span>
-                    </label>
-                  </div>
+                @if (riskyThread(form); as t) {
+                  <app-relay-thread-warning
+                    class="mt-2 block"
+                    [sharedSandbox]="relayThreads.sharedSandboxOf(t)"
+                    [unsandboxedWarning]="unrestrictedWarning"
+                    [unsandboxedNote]="unsandboxedNote"
+                    [acknowledged]="form.ackUnrestricted"
+                    (acknowledgedChange)="patchForm(bot.id, { ackUnrestricted: $event })"
+                    testId="discord-unrestricted-warning"
+                    ackTestId="discord-ack-unrestricted"
+                  />
                 }
                 @if (!form.loading && form.guilds.length === 0) {
                   <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
@@ -549,9 +523,10 @@ export class DiscordTabComponent implements OnInit {
   private readonly discord = inject(DiscordService);
   private readonly personalities = inject(PersonalityService);
   private readonly confirm = inject(ConfirmationService);
-  private readonly chats = inject(ChatService);
+  readonly relayThreads = inject(RelayThreadsService);
 
   readonly unrestrictedWarning = UNRESTRICTED_WARNING;
+  readonly unsandboxedNote = RELAY_UNSANDBOXED_NOTE;
   readonly maxListenDailyChecks = MAX_LISTEN_DAILY_CHECKS;
   readonly postWithoutAskingHint = RELAY_POST_WITHOUT_ASKING_HINT;
   readonly userIds = DISCORD_USER_IDS;
@@ -575,6 +550,11 @@ export class DiscordTabComponent implements OnInit {
   });
 
   readonly label = bindingLabel;
+
+  constructor() {
+    // A DM's thread is not sandboxed and needs no acknowledgement: only the owner writes there.
+    this.relayThreads.followBindings(computed(() => this.bindings().filter(b => b.kind !== 'dm')));
+  }
 
   ngOnInit(): void {
     void this.reload();
@@ -707,9 +687,10 @@ export class DiscordTabComponent implements OnInit {
     this.patchForm(bot.id, { guilds: [], channels: [], guildId: '', channelId: '', loading: true });
     // The persona's existing threads are an optional alternative to a new relay thread; a
     // failure to list them leaves the (safe) new-thread default.
-    this.chats
-      .listChatsPage(1, 50, { personality_id: bot.personality_id })
-      .subscribe({ next: page => this.patchForm(bot.id, { threads: page.results ?? [] }), error: () => undefined });
+    this.relayThreads.list(bot.personality_id).then(
+      threads => this.patchForm(bot.id, { threads }),
+      () => undefined,
+    );
     try {
       const guilds = await firstValueFrom(this.discord.listGuilds(bot.id));
       this.patchForm(bot.id, { guilds, loading: false });
@@ -719,18 +700,15 @@ export class DiscordTabComponent implements OnInit {
     }
   }
 
-  threadUnrestricted(t: Chat): boolean {
-    return needsRelayAcknowledgement(isSandboxed(t));
-  }
-
-  selectedThreadUnrestricted(form: ConnectForm): boolean {
+  /** The chosen existing thread when it needs the owner's acknowledgement. */
+  riskyThread(form: ConnectForm): Chat | null {
     const t = form.threads.find(x => x.id === form.chatId);
-    return !!t && this.threadUnrestricted(t);
+    return t && this.relayThreads.needsAcknowledgement(t) ? t : null;
   }
 
-  /** A channel and (for an existing thread that is not sandboxed) the explicit acknowledgement are needed. */
+  /** A channel and (for an existing thread that needs it) the explicit acknowledgement are needed. */
   canConnect(form: ConnectForm): boolean {
-    return !!form.channelId && (!this.selectedThreadUnrestricted(form) || form.ackUnrestricted);
+    return !!form.channelId && (!this.riskyThread(form) || form.ackUnrestricted);
   }
 
   pickThread(bot: DiscordBot, chatId: string): void {
@@ -771,7 +749,7 @@ export class DiscordTabComponent implements OnInit {
           channel_name: channel.name,
           allow_user_ids: form.allowIds,
           ...(form.chatId ? { chat_id: form.chatId } : {}),
-          ...(form.chatId && this.selectedThreadUnrestricted(form) ? { allow_unrestricted: form.ackUnrestricted } : {}),
+          ...(this.riskyThread(form) ? { allow_unrestricted: form.ackUnrestricted } : {}),
         }),
       );
       this.bindings.update(list => [...list, binding]);

@@ -825,11 +825,12 @@ func (h *Handler) listBindings(w http.ResponseWriter, r *http.Request) {
 
 // unrestrictedBindMsg is the 400 for binding a thread that is not sandboxed.
 const unrestrictedBindMsg = "That thread is not sandboxed, so anyone allowed to mention the persona could use your memories, " +
-	"other conversations, files and scratchpad. Sandbox the thread first, or confirm with allow_unrestricted."
+	"other conversations, files and scratchpad. Choose a new sandboxed thread, or confirm with allow_unrestricted."
 
 // bindableChat decides whether chatID may be bound to a Buzz channel (or a binding repointed to
-// it), as for Discord: a sandboxed thread always may; any other only with the owner's explicit
-// acknowledgement. record is the value to store as allow_unrestricted.
+// it), as for Discord: one that needs no acknowledgement always may
+// (RelayThreadOpenWithoutAcknowledgement), any other only with the owner's. record is the value to
+// store as allow_unrestricted.
 func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, chatID uuid.UUID, acknowledged bool) (record, ok bool) {
 	chat, err := h.Store.GetChat(r.Context(), userID, chatID)
 	if err != nil {
@@ -840,7 +841,7 @@ func (h *Handler) bindableChat(w http.ResponseWriter, r *http.Request, userID, c
 		return false, true
 	}
 	if !acknowledged {
-		h.bad(w, unrestrictedBindMsg)
+		h.bad(w, relaykit.UnacknowledgedBindMsg(chat, unrestrictedBindMsg))
 		return false, false
 	}
 	return true, true
@@ -880,7 +881,8 @@ type createBindingRequest struct {
 	AllowPubKeys   []string   `json:"allow_pubkeys"`
 	DenyPubKeys    []string   `json:"deny_pubkeys"`
 	AnswerAgents   bool       `json:"answer_agents"`
-	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
+	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed, or that is in
+	// a shared sandbox.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking.
 	PostWithoutAsking bool `json:"post_without_asking"`

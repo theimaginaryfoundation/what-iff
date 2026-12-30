@@ -4,7 +4,7 @@ import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 
 import { environment } from '@environments/environment';
-import { ChatService } from './chat.service';
+import { ChatService, ListAllChatsResult } from './chat.service';
 
 describe('ChatService', () => {
   let service: ChatService;
@@ -100,6 +100,32 @@ describe('ChatService', () => {
       .flush(new Blob(['zip']), { headers: header ? { 'Content-Disposition': header } : {} });
 
     expect(names).toEqual([expected]);
+  });
+
+  describe('listAllChats', () => {
+    /** Answers page after page of an account with `total` threads. */
+    function list(total: number): ListAllChatsResult {
+      let result: ListAllChatsResult | undefined;
+      service.listAllChats(200).subscribe(answer => (result = answer));
+      for (let page = 1; !result; page++) {
+        const request = httpMock.expectOne(req => req.url.endsWith('/chat') && req.params.get('page') === String(page));
+        const length = Math.min(200, Math.max(0, total - (page - 1) * 200));
+        request.flush({ results: Array.from({ length }, (_, i) => ({ id: `${page}-${i}` })), total_count: total, page });
+      }
+      return result;
+    }
+
+    it.each([
+      [0, 0, false],
+      [450, 450, false],
+      [1000, 1000, false],
+      [1001, 1000, true],
+      [1400, 1000, true],
+    ])('of %i threads gives %i, and says whether some are missing: %s', (total, given, truncated) => {
+      const result = list(total);
+      expect(result.chats.length).toBe(given);
+      expect(result.truncated).toBe(truncated);
+    });
   });
 
   describe('markAllChatsRead', () => {

@@ -2,15 +2,14 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 
-import { Chat, isSandboxed } from '../../core/models/chat.model';
-import { ChatService } from '../../core/services/chat.service';
-import { needsRelayAcknowledgement } from '../discord/discord.service';
-import { RELAY_EMPTY_ALLOW_NOTE, RELAY_UNRESTRICTED_WARNING } from '../relay/relay-copy';
+import { Chat } from '../../core/models/chat.model';
+import { RELAY_EMPTY_ALLOW_NOTE, RELAY_UNRESTRICTED_WARNING, RELAY_UNSANDBOXED_NOTE } from '../relay/relay-copy';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
+import { RelayThreadWarningComponent } from '../relay/relay-thread-warning.component';
+import { RelayThreadsService } from '../relay/relay-threads.service';
 import { RELAY_UI } from '../relay/relay-ui';
 import { SLACK_USER_IDS, SlackApp, SlackChannel, SlackService } from './slack.service';
 import { SlackTabState } from './slack-tab.state';
-import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 /**
  * A workspace's channels, to connect one to a relay thread: channels the app is in can be
@@ -21,7 +20,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 @Component({
   selector: 'app-slack-channels',
   standalone: true,
-  imports: [CheckboxComponent, FormsModule, RelayIdChipsComponent],
+  imports: [FormsModule, RelayIdChipsComponent, RelayThreadWarningComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (!open()) {
@@ -100,7 +99,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
                       >
                         <option value="">A new relay thread (sandboxed, recommended)</option>
                         @for (t of threads(); track t.id) {
-                          <option [value]="t.id">{{ t.name }}{{ unrestricted(t) ? ' (not sandboxed)' : ' (sandboxed)' }}</option>
+                          <option [value]="t.id">{{ relayThreads.optionLabel(t) }}</option>
                         }
                       </select>
                     </label>
@@ -120,18 +119,16 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
                       No allow list: {{ emptyAllowNote }} They can be limited later under "Who can mention".
                     </p>
                   }
-                  @if (selectedUnrestricted()) {
-                    <div [class]="ui.warningBox" role="alert" data-testid="slack-unrestricted-warning">
-                      <p class="font-semibold">This thread is not sandboxed.</p>
-                      <p class="mt-1">
-                        {{ unrestrictedWarning }} Everything said in the channel is read and answered as you, and replies are posted where
-                        other people can read them. Sandboxing the thread first is safer.
-                      </p>
-                      <label class="mt-2 flex items-start gap-2">
-                        <ui-checkbox class="mt-0.5" [ngModel]="ack()" (ngModelChange)="ack.set($event)" testId="slack-ack-unrestricted" />
-                        <span>I understand: {{ unrestrictedWarning }}</span>
-                      </label>
-                    </div>
+                  @if (riskyThread(); as t) {
+                    <app-relay-thread-warning
+                      class="block"
+                      [sharedSandbox]="relayThreads.sharedSandboxOf(t)"
+                      [unsandboxedWarning]="unrestrictedWarning"
+                      [unsandboxedNote]="unsandboxedNote"
+                      [(acknowledged)]="ack"
+                      testId="slack-unrestricted-warning"
+                      ackTestId="slack-ack-unrestricted"
+                    />
                   }
                   <div class="flex gap-2">
                     <button
@@ -156,7 +153,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 })
 export class SlackChannelsComponent {
   private readonly slack = inject(SlackService);
-  private readonly chats = inject(ChatService);
+  readonly relayThreads = inject(RelayThreadsService);
   readonly state = inject(SlackTabState);
 
   readonly app = input.required<SlackApp>();
@@ -164,6 +161,7 @@ export class SlackChannelsComponent {
   readonly ui = RELAY_UI;
   readonly userIds = SLACK_USER_IDS;
   readonly unrestrictedWarning = RELAY_UNRESTRICTED_WARNING;
+  readonly unsandboxedNote = RELAY_UNSANDBOXED_NOTE;
   readonly emptyAllowNote = RELAY_EMPTY_ALLOW_NOTE;
   readonly open = signal(false);
   readonly loading = signal(false);
@@ -176,15 +174,12 @@ export class SlackChannelsComponent {
   readonly ack = signal(false);
   readonly allow = signal<string[]>([]);
 
-  readonly selectedUnrestricted = computed(() => {
+  /** The chosen existing thread when it needs the owner's acknowledgement. */
+  readonly riskyThread = computed(() => {
     const t = this.threads().find(x => x.id === this.chatId());
-    return !!t && this.unrestricted(t);
+    return t && this.relayThreads.needsAcknowledgement(t) ? t : null;
   });
-  readonly canConnect = computed(() => !!this.selected() && (!this.selectedUnrestricted() || this.ack()));
-
-  unrestricted(t: Chat): boolean {
-    return needsRelayAcknowledgement(isSandboxed(t));
-  }
+  readonly canConnect = computed(() => !!this.selected() && (!this.riskyThread() || this.ack()));
 
   bound(c: SlackChannel): boolean {
     return this.state.bindingsFor(this.app().id).some(b => b.channel_id === c.id);
@@ -222,9 +217,10 @@ export class SlackChannelsComponent {
     this.allow.set([]);
     if (this.threads().length === 0) {
       // Existing threads are an optional alternative; failing to list them leaves the (safe) new-thread default.
-      this.chats
-        .listChatsPage(1, 50, { personality_id: this.app().personality_id })
-        .subscribe({ next: page => this.threads.set(page.results ?? []), error: () => undefined });
+      this.relayThreads.list(this.app().personality_id).then(
+        threads => this.threads.set(threads),
+        () => undefined,
+      );
     }
   }
 
@@ -247,7 +243,7 @@ export class SlackChannelsComponent {
           is_private: channel.is_private,
           allow_user_ids: this.allow(),
           ...(chatId ? { chat_id: chatId } : {}),
-          ...(chatId && this.selectedUnrestricted() ? { allow_unrestricted: this.ack() } : {}),
+          ...(this.riskyThread() ? { allow_unrestricted: this.ack() } : {}),
         }),
       );
       this.state.putBinding(binding);

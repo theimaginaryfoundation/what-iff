@@ -4,6 +4,7 @@ import { of, throwError } from 'rxjs';
 
 import { ChatService } from '../../core/services/chat.service';
 import { DiscordBinding } from '../discord/discord.service';
+import { provideTestChatGroups } from '../../core/services/chat-groups.test-fixtures';
 import { RelayBindingThreadComponent, RelayThreadMove } from './relay-binding-thread.component';
 
 const binding: DiscordBinding = {
@@ -50,6 +51,8 @@ describe('RelayBindingThreadComponent', () => {
             { id: 'chat-current', name: 'Current relay thread', context_scope: 'sandbox' },
             { id: 'chat-open', name: 'My main thread', context_scope: 'account' },
             { id: 'chat-safe', name: 'Spare sandbox', context_scope: 'sandbox' },
+            { id: 'chat-shared', name: 'Session 2', context_scope: 'sandbox', group_id: 'g-shared' },
+            { id: 'chat-filed', name: 'Filed sandbox', context_scope: 'sandbox', group_id: 'g-folder' },
           ],
           total_count: 3,
           page: 1,
@@ -59,7 +62,7 @@ describe('RelayBindingThreadComponent', () => {
     };
     await TestBed.configureTestingModule({
       imports: [RelayBindingThreadComponent],
-      providers: [provideZonelessChangeDetection(), { provide: ChatService, useValue: chatService }],
+      providers: [provideZonelessChangeDetection(), provideTestChatGroups(), { provide: ChatService, useValue: chatService }],
     }).compileComponents();
     fixture = TestBed.createComponent(RelayBindingThreadComponent<DiscordBinding>);
     fixture.componentRef.setInput('bindingId', binding.id);
@@ -84,6 +87,8 @@ describe('RelayBindingThreadComponent', () => {
     expect(options[0]).toBe('A new sandboxed thread (recommended)');
     expect(options).toContain('My main thread (not sandboxed)');
     expect(options).toContain('Spare sandbox (sandboxed)');
+    expect(options).toContain('Session 2 (shared sandbox)');
+    expect(options).toContain('Filed sandbox (sandboxed)');
     expect(options).not.toContain('Current relay thread (sandboxed)');
     expect(q('discord-binding-move-warning')).toBeNull();
   });
@@ -120,15 +125,34 @@ describe('RelayBindingThreadComponent', () => {
     expect(save).toHaveBeenCalledWith('b1', { chat_id: 'chat-open', allow_unrestricted: true });
   });
 
-  it('moves to an existing sandboxed thread without an acknowledgement', async () => {
+  it('requires the acknowledgement for a thread in a shared sandbox, and says what the channel gets', async () => {
     await openForm();
-    fixture.componentInstance.pick('chat-safe');
+    fixture.componentInstance.pick('chat-shared');
+    fixture.detectChanges();
+
+    const warning = q('discord-binding-move-warning')!.textContent!;
+    expect(warning).toContain('That thread is in the shared sandbox “Harbor”.');
+    expect(warning).toContain('People in the channel could read notes from its other threads and leave notes those threads go by.');
+    expect(warning).not.toContain('not sandboxed');
+    expect(warning).not.toContain('Anyone can use what this thread reads.');
+    expect((q('discord-binding-move-confirm') as HTMLButtonElement).disabled).toBe(true);
+
+    q('discord-binding-move-ack')!.click();
+    fixture.detectChanges();
+    q('discord-binding-move-confirm')!.click();
+    await settle(fixture);
+    expect(save).toHaveBeenCalledWith('b1', { chat_id: 'chat-shared', allow_unrestricted: true });
+  });
+
+  it.each(['chat-safe', 'chat-filed'])('moves to a thread sandboxed on its own (%s) without an acknowledgement', async chatId => {
+    await openForm();
+    fixture.componentInstance.pick(chatId);
     fixture.detectChanges();
 
     expect(q('discord-binding-move-warning')).toBeNull();
     q('discord-binding-move-confirm')!.click();
     await settle(fixture);
-    expect(save).toHaveBeenCalledWith('b1', { chat_id: 'chat-safe' });
+    expect(save).toHaveBeenCalledWith('b1', { chat_id: chatId });
   });
 
   it('names its test ids after the relay it serves', async () => {

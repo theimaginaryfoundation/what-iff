@@ -143,6 +143,8 @@ WhatIff makes this a deliberate choice: you'll see a warning, and you have to ti
 
 The same goes if you turn off the sandbox on a relay thread later. Tags in that channel pause until you either acknowledge it on the Discord tab, or use **Move to another thread** to give the channel a fresh sandboxed thread. Moving is almost always the better choice.
 
+**A thread in a [shared sandbox](sandboxed-threads.md#shared) needs the same kind of acknowledgment**, even though it's sandboxed: WhatIff tells you which shared sandbox it's in, and you have to tick **I understand**. The thread still can't reach your account, but it goes by the same notes as the other threads in there. Anyone allowed to tag the bot could find out what's in those notes, and what they say can end up in them, for the other threads to go by. If you untick it later, tags pause and the channel shows **Shared sandbox: paused**. A sandboxed thread of its own, like the relay thread WhatIff makes, doesn't have that problem.
+
 ## <a id="dms"></a>Talking to It in Your DMs
 
 You can also talk with your personality one-on-one, in Discord DMs. Only you can: anyone else who DMs the bot gets no answer at all.
@@ -227,7 +229,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
 | It doesn't answer to its name | Check **Answer to its name** is ticked on that channel, and that the bot has **Message Content Intent** on in the developer portal (then select **Check Message Content** on its card). The name has to be a whole word. |
 | It never joins in on its own | Check **Join in without being tagged** is ticked on that channel, the bot has **Message Content Intent** on (then **Check Message Content**), and the day's **Decisions a day** aren't used up. It can take a minute to notice a channel you've just switched on. Joining is its call: in a conversation that doesn't need it, it stays quiet. |
-| It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
+| It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, or is in a shared sandbox and you unticked the acknowledgment, tags are paused until you move or acknowledge it. |
 | "I was restarted before I could answer. Please ask me again." | WhatIff restarted while your personality was working on that message, or before it got to it. It doesn't start over by itself, because it may already have done part of the work. Tag it again. |
 | Two personalities don't answer each other | Tick **Answer other bots** on both bots' cards for that channel, and check their allow lists. If they were talking and stopped, that's the limit on bot-to-bot turns: tag either one and ask it to bring in the other, or tag both in one message. |
 | The bot doesn't answer your link code | Send the code exactly as shown (capitals matter) within ten minutes, to the right bot. If it still says nothing, select **New code** and send that. |

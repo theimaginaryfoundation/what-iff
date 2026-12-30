@@ -104,9 +104,12 @@ type ImportConversation struct {
 	// ContextScope restores the chat's context scope from an account export; absent (an export
 	// from before scopes existed) reads as account.
 	ContextScope ContextScope
-	// SandboxScratchpads restore a sandboxed chat's own scratchpads from an account export, keyed
-	// by destination personality ID (personalities the import did not map are dropped).
+	// SandboxScratchpads restore the scratchpads of a sandboxed chat, or of the shared sandbox it is
+	// in, from an account export, keyed by destination personality ID (personalities the import did
+	// not map are dropped).
 	SandboxScratchpads map[uuid.UUID]string
+	// Folder is the folder or shared sandbox the chat was exported from, nil for none.
+	Folder *ImportFolder
 	// TurnSettings restore the thread's reasoning effort and agent loop (ADR 0x026).
 	TurnSettings TurnSettingValues
 	// Archived is whether the thread comes in archived; nil (an export from before it was
@@ -122,6 +125,16 @@ type ImportConversation struct {
 	// RestoreReady: the thread can be used as it is, with the summary it brings (if any), and
 	// needs none made on first use.
 	RestoreReady bool
+}
+
+// ImportFolder is a folder or shared sandbox in an account export (ADR 0x069). The import puts the
+// chats that name it in the account's own folder with that ID, or in the one an earlier import made
+// of it, or in a new one.
+type ImportFolder struct {
+	ID           uuid.UUID
+	Name         string
+	ContextScope ContextScope
+	Hidden       bool
 }
 
 // MaxImportTitleLen is the maximum number of runes from a conversation title included in

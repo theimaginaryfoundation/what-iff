@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entchatgroup "github.com/theimaginaryfoundation/what-iff/ent/chatgroup"
+	entchatgroupscratchpad "github.com/theimaginaryfoundation/what-iff/ent/chatgroupscratchpad"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
@@ -92,6 +94,7 @@ func (d *Datastore) ForEachExportConversation(ctx context.Context, userID uuid.U
 			WithPersonality().
 			WithModel().
 			WithActiveMood(selectMoodID).
+			WithGroup().
 			Order(ent.Asc(entchat.FieldCreatedAt), ent.Asc(entchat.FieldID)).
 			Limit(accountExportBatchSize).
 			All(ctx)
@@ -171,19 +174,9 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		}
 	}
 
-	// A sandboxed chat's own scratchpads travel with it.
-	var sandboxScratchpads []exporter.SandboxScratchpadInput
-	if c.ContextScope == entchat.ContextScopeSandbox {
-		rows, err := d.dbClient.SandboxScratchpad.Query().
-			Where(entsandboxscratchpad.ChatID(c.ID)).
-			Order(ent.Asc(entsandboxscratchpad.FieldPersonalityID)).
-			All(ctx)
-		if err != nil {
-			return exporter.ConversationInput{}, err
-		}
-		for _, r := range rows {
-			sandboxScratchpads = append(sandboxScratchpads, exporter.SandboxScratchpadInput{PersonalityID: r.PersonalityID, Content: r.Content})
-		}
+	sandboxScratchpads, err := d.exportSandboxScratchpads(ctx, c)
+	if err != nil {
+		return exporter.ConversationInput{}, err
 	}
 
 	effort, loop := turnSettingsFromEnt(c.ReasoningEffort, c.AgentLoop).Strings()
@@ -208,6 +201,7 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		ReasoningEffort:            effort,
 		AgentLoop:                  loop,
 		SandboxScratchpads:         sandboxScratchpads,
+		Folder:                     exportFolder(c.Edges.Group),
 		Archived:                   c.Archived,
 		NeedsSummary:               c.Source != "" && c.CheckpointSummary == "" && c.RehydrationState != models.RehydrationStateReady,
 		VoiceAutoplay:              c.VoiceAutoplay,
@@ -215,6 +209,50 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		Model:                      modelName,
 		ActiveModeID:               moodID(c.Edges.ActiveMood),
 	}, nil
+}
+
+// exportSandboxScratchpads returns the scratchpads a sandboxed chat reads: its own, or its shared
+// sandbox's. c has its group loaded.
+func (d *Datastore) exportSandboxScratchpads(ctx context.Context, c *ent.Chat) ([]exporter.SandboxScratchpadInput, error) {
+	if c.ContextScope != entchat.ContextScopeSandbox {
+		return nil, nil
+	}
+	var out []exporter.SandboxScratchpadInput
+	if group := c.Edges.Group; group != nil && group.ContextScope == entchatgroup.ContextScopeSandbox {
+		rows, err := d.dbClient.ChatGroupScratchpad.Query().
+			Where(entchatgroupscratchpad.GroupID(group.ID)).
+			Order(ent.Asc(entchatgroupscratchpad.FieldPersonalityID)).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out = append(out, exporter.SandboxScratchpadInput{PersonalityID: r.PersonalityID, Content: r.Content})
+		}
+		return out, nil
+	}
+	rows, err := d.dbClient.SandboxScratchpad.Query().
+		Where(entsandboxscratchpad.ChatID(c.ID)).
+		Order(ent.Asc(entsandboxscratchpad.FieldPersonalityID)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out = append(out, exporter.SandboxScratchpadInput{PersonalityID: r.PersonalityID, Content: r.Content})
+	}
+	return out, nil
+}
+
+func exportFolder(group *ent.ChatGroup) *exporter.Folder {
+	if group == nil {
+		return nil
+	}
+	folder := &exporter.Folder{ID: group.ID, Name: group.Name, Hidden: group.Hidden}
+	if group.ContextScope == entchatgroup.ContextScopeSandbox {
+		folder.ContextScope = string(group.ContextScope)
+	}
+	return folder
 }
 
 func moodID(m *ent.Mood) *uuid.UUID {

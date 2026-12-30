@@ -1,0 +1,65 @@
+<button
+  type="button"
+  class="app-sidebar__pinned-thread"
+  [class.app-sidebar__pinned-thread--active]="active()"
+  [class.app-sidebar__pinned-thread--ref-selected]="selecting() && selected()"
+  [attr.aria-pressed]="selecting() && !active() ? selected() : null"
+  draggable="true"
+  (dragstart)="onDragStart($event)"
+  (dragend)="folders.dragged.set(null)"
+  (pointerdown)="onPointerDown($event)"
+  (pointermove)="onPointerMove($event)"
+  (pointerup)="cancelLongPress()"
+  (pointercancel)="onPointerCancel()"
+  (pointerleave)="cancelLongPress()"
+  (contextmenu)="onContextMenu($event)"
+  [uiTooltip]="thread().name"
+  truncatedOnly
+  [truncationTarget]="threadName"
+  placement="right"
+  (click)="onClick()"
+>
+  <span class="app-sidebar__thread-avatar" aria-hidden="true" [style.background]="avatar().background" [style.color]="avatar().color">
+    @if (avatar().coverUrl; as coverUrl) {
+      @if (coverUrl | authImage | async; as avatarSrc) {
+        @if (avatar().transform; as avatarTransform) {
+          <span class="app-sidebar__thread-avatar-frame" [style.transform]="avatarTransform">
+            <img class="app-sidebar__thread-avatar-frame-image" [src]="avatarSrc" [alt]="thread().name" />
+          </span>
+        } @else {
+          <img class="app-sidebar__thread-avatar-image" [src]="avatarSrc" [alt]="thread().name" />
+        }
+      } @else {
+        <ui-user-icon [size]="14" />
+      }
+    } @else {
+      <ui-user-icon [size]="14" />
+    }
+  </span>
+  <span #threadName class="app-sidebar__thread-name">{{ thread().name }}</span>
+  @if (sandboxed()) {
+    <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
+      <ui-shield-icon [size]="12" />
+    </span>
+  }
+  @if (selecting() && !active()) {
+    <span class="app-sidebar__ref-check" [class.app-sidebar__ref-check--on]="selected()" aria-hidden="true">{{
+      selected() ? "✓" : ""
+    }}</span>
+  }
+  @if ((thread().unread_count ?? 0) > 0) {
+    <span class="app-sidebar__thread-badge" [attr.aria-label]="thread().unread_count + ' unread messages'">{{
+      thread().unread_count
+    }}</span>
+  }
+</button>
+@if (!selecting()) {
+  <app-thread-row-menu
+    class="app-sidebar__thread-menu"
+    [thread]="thread()"
+    (openChange)="menuOpen.set($event)"
+    (toggleStar)="toggleStar.emit($event)"
+    (archive)="archive.emit($event)"
+    (openPanel)="openPanel.emit($event)"
+  />
+}

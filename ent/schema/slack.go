@@ -93,8 +93,8 @@ func (SlackBinding) Fields() []ent.Field {
 		field.JSON("deny_user_ids", []string{}).Default([]string{}),
 		// Whether other apps' bots may start turns, behind the loop guard (docs/adr/0x031).
 		field.Bool("answer_agents").Default(false),
-		// As for Discord and Buzz: the owner's acknowledgement that the thread is NOT
-		// sandboxed, only ever recorded while it is not, so the relay fails closed.
+		// As for Discord and Buzz: the owner's acknowledgement that the thread is NOT sandboxed,
+		// or in a shared sandbox, only ever recorded while it is, so the relay fails closed.
 		field.Bool("allow_unrestricted").Default(false),
 		// "Agents may post here without asking": post_to_slack from another thread into this channel
 		// needs the owner's approval while the relay thread is sandboxed, unless this is on

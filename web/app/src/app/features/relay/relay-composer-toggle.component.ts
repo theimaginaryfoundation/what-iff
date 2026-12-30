@@ -2,18 +2,19 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { RouterLink } from '@angular/router';
 import { Observable, firstValueFrom } from 'rxjs';
 
-import { isSandboxed } from '../../core/models/chat.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
 import { ContextPanelService } from '../chat/services/context-panel.service';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 import { ChevDownIconComponent } from '../../shared/ui/icons';
+import { RelayThreadsService } from './relay-threads.service';
+import { SharedSandboxLookupService } from '../../core/services/shared-sandbox-lookup.service';
 
 /** The part of a relay binding the composer toggle reads. */
 export interface RelayComposerBinding {
   id: string;
   status: string;
-  /** The owner's acknowledgement that the bound thread is not sandboxed. */
+  /** The owner's acknowledgement that the bound thread is not sandboxed on its own. */
   allow_unrestricted: boolean;
 }
 
@@ -45,9 +46,10 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
  * Above the composer in a relay thread: "Post the next reply to #channel". Off by default and not
  * sticky; the server consumes it with the next reply (or it expires). Renders nothing outside the
  * relay's threads, or when the relay is off for the user. Also says when the relay's mentions are
- * paused because the thread left the sandbox without the owner's acknowledgement. Each relay wraps
- * it with its own source (app-discord-composer-toggle, app-buzz-composer-toggle,
- * app-slack-composer-toggle), and chat-page renders those next to the composer.
+ * paused because the thread left the sandbox, or is in a shared one, without the owner's
+ * acknowledgement. Each relay wraps it with its own source (app-discord-composer-toggle,
+ * app-buzz-composer-toggle, app-slack-composer-toggle), and chat-page renders those next to the
+ * composer.
  */
 @Component({
   selector: 'app-relay-composer-toggle',
@@ -58,8 +60,10 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
     @let s = source();
     <div class="row">
       @if (pausedBindings().length > 0) {
+        @let sandbox = sharedSandbox();
         <p class="paused" role="status" [attr.data-testid]="s.tab + '-paused-note'">
-          This thread is no longer sandboxed, so {{ s.platform }} {{ s.triggers }} in
+          {{ sandbox ? 'This thread is in the shared sandbox “' + sandbox.name + '”' : 'This thread is no longer sandboxed' }}, so
+          {{ s.platform }} {{ s.triggers }} in
           @for (b of pausedBindings().slice(0, collapseAbove + 1); track b.id) {
             <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
           }
@@ -139,6 +143,7 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
         color: var(--color-text-primary);
         font-size: 0.75rem;
         margin: 0 0 0.5rem;
+        overflow-wrap: anywhere;
         padding: 0.5rem 0.75rem;
       }
       .paused a {
@@ -214,19 +219,27 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
 })
 export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
   private readonly contextPanel = inject(ContextPanelService);
+  private readonly relayThreads = inject(RelayThreadsService);
+  private readonly sandboxLookup = inject(SharedSandboxLookupService);
 
   readonly source = input.required<RelayComposerSource<B>>();
 
   readonly bindings = signal<B[]>([]);
   /**
-   * Bindings the relay will not answer right now: the thread is not sandboxed (read live from the
-   * panel's chat, so leaving the sandbox shows this at once) and the owner has not acknowledged
-   * the binding. Nothing is posted to the relay about it, so this is where the owner learns.
+   * Bindings the relay will not answer right now: the thread is not sandboxed on its own (read live
+   * from the panel's chat, so leaving the sandbox shows this at once) and the owner has not
+   * acknowledged the binding. Nothing is posted to the relay about it, so this is where the owner
+   * learns.
    */
   readonly pausedBindings = computed(() => {
     const chat = this.contextPanel.activeChat();
-    if (!chat || isSandboxed(chat)) return [];
+    if (!chat || !this.relayThreads.needsAcknowledgement(chat)) return [];
     return this.bindings().filter(b => !b.allow_unrestricted);
+  });
+  /** The shared sandbox the thread is in, for the paused note; null when it is not sandboxed. */
+  readonly sharedSandbox = computed(() => {
+    const chat = this.contextPanel.activeChat();
+    return chat && this.relayThreads.sharedSandboxOf(chat);
   });
   readonly pending = signal<ReadonlySet<string>>(new Set());
   /** Up to this many channels each get their own toggle in view; more fold behind one summary (#625). */
@@ -240,11 +253,14 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
   readonly error = signal<string | null>(null);
 
   constructor() {
-    // Reload when the thread changes, and when a new reply lands (the server consumes the
-    // pending post with that reply, so the toggle resets).
+    // Reload when the thread changes, when it leaves its sandbox (the server then withdraws its
+    // bindings' acknowledgements), and when a new reply lands (the server consumes the pending post
+    // with that reply, so the toggle resets).
     let shownChatId: string | null = null;
+    const scope = computed(() => this.contextPanel.activeChat()?.context_scope);
     effect(() => {
       const chatId = this.contextPanel.activeChatId();
+      scope();
       this.contextPanel.latestBreakdown();
       untracked(() => {
         if (chatId !== shownChatId) {
@@ -274,6 +290,8 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
       if (!this.isActive(chatId)) return;
       this.bindings.set(state.bindings.filter(b => b.status === 'active'));
       this.pending.set(new Set(state.pending_binding_ids));
+      const chat = this.contextPanel.activeChat();
+      if (chat && this.bindings().some(b => !b.allow_unrestricted)) await this.sandboxLookup.loadGroupsOf([chat]);
     } catch {
       if (this.isActive(chatId)) this.bindings.set([]);
     }

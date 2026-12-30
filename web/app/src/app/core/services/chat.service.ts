@@ -56,23 +56,14 @@ export class ChatService {
     const gather = (page: number, accumulated: Chat[]): Observable<ListAllChatsResult> =>
       this.fetchChatsPage(page, limitPerPage, filters).pipe(
         concatMap(response => {
-          let merged = [...accumulated, ...response.results];
-          let truncated = false;
-          if (merged.length > LIST_ALL_CHATS_MAX_TOTAL) {
-            merged = merged.slice(0, LIST_ALL_CHATS_MAX_TOTAL);
-            truncated = true;
-          }
+          const merged = [...accumulated, ...response.results];
           const totalPages = Math.max(1, Math.ceil(response.total_count / limitPerPage));
-          const naturalDone = page >= totalPages || response.results.length === 0;
-          const pageCapHit = page >= LIST_ALL_CHATS_MAX_PAGES && !naturalDone;
-          if (pageCapHit) {
-            truncated = true;
-          }
-          const stop = naturalDone || truncated || merged.length >= LIST_ALL_CHATS_MAX_TOTAL || page >= LIST_ALL_CHATS_MAX_PAGES;
-          if (!stop) {
+          const lastPage = page >= totalPages || response.results.length === 0;
+          const capHit = merged.length >= LIST_ALL_CHATS_MAX_TOTAL || page >= LIST_ALL_CHATS_MAX_PAGES;
+          if (!lastPage && !capHit) {
             return gather(page + 1, merged);
           }
-          return of({ chats: merged, truncated });
+          return of({ chats: merged.slice(0, LIST_ALL_CHATS_MAX_TOTAL), truncated: !lastPage || merged.length > LIST_ALL_CHATS_MAX_TOTAL });
         }),
         catchError(this.handleError),
       );
@@ -96,6 +87,7 @@ export class ChatService {
       if (filters.max_date) params['max_date'] = filters.max_date;
       if (filters.source) params['source'] = filters.source;
       if (filters.ids) params['ids'] = filters.ids;
+      if (filters.group_id) params['group_id'] = filters.group_id;
     }
     return params;
   }

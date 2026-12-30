@@ -1,16 +1,20 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
 
+import { ChatGroup } from '../../../../core/models/chat-group.model';
 import { Chat, PatchChatRequest } from '../../../../core/models/chat.model';
 import { AgentJob } from '../../../../core/models/agent-job.model';
 import { AgentJobService } from '../../../../core/services/agent-job.service';
+import { ChatGroupService } from '../../../../core/services/chat-group.service';
 import { ChatService } from '../../../../core/services/chat.service';
 import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { ThreadListService } from '../../../../core/services/thread-list.service';
+import { ThreadFoldersService } from '../../services/thread-folders.service';
 import { ThreadListPanelComponent } from './thread-list-panel.component';
 
 function makeChat(overrides: Partial<Chat> = {}): Chat {
@@ -75,7 +79,8 @@ describe('ThreadListPanelComponent', () => {
       imports: [ThreadListPanelComponent],
       providers: [
         provideZonelessChangeDetection(),
-        provideHttpClient(withXhr()),
+        provideHttpClient(),
+        provideHttpClientTesting(),
         ThreadListService,
         { provide: ChatService, useValue: chatService },
         { provide: AgentJobService, useValue: agentJobService },
@@ -578,6 +583,161 @@ describe('ThreadListPanelComponent', () => {
       await fixture.whenStable();
 
       expect(service.selectedCount()).toBe(0);
+    });
+  });
+
+  describe('folders', () => {
+    const GARDEN: ChatGroup = {
+      id: 'garden',
+      name: 'Garden',
+      context_scope: 'account',
+      thread_count: 1,
+      archived_count: 0,
+      hidden: false,
+      created_at: '2026-04-01T00:00:00Z',
+      updated_at: '2026-04-01T00:00:00Z',
+    };
+    const GAME: ChatGroup = { ...GARDEN, id: 'game', name: 'Play test', context_scope: 'sandbox', thread_count: 0 };
+    const visibleIds = () => component.visibleThreads().map(thread => thread.id);
+    const message = () => fixture.nativeElement.querySelector('.ui-data-table__message')?.textContent.trim();
+    const bar = () => fixture.nativeElement.querySelector('[data-testid="thread-folder-bar"]') as HTMLElement | null;
+    const chip = (name: string) =>
+      Array.from(fixture.nativeElement.querySelectorAll('app-thread-folder-strip button') as NodeListOf<HTMLButtonElement>).find(button =>
+        button.textContent?.includes(name),
+      )!;
+    const choose = (name: string) => {
+      chip(name).click();
+      fixture.detectChanges();
+    };
+
+    /** Answers every request for the folders that is under way, the panel's own on opening included. */
+    async function answerFolders(...groups: ChatGroup[]): Promise<void> {
+      const loading = TestBed.inject(ChatGroupService).load();
+      for (const request of TestBed.inject(HttpTestingController).match(req => req.url.endsWith('/chat-groups'))) {
+        request.flush({ results: groups });
+      }
+      await loading;
+      fixture.detectChanges();
+    }
+
+    beforeEach(async () => {
+      chatService.listAllChats.mockReturnValue(
+        of({
+          chats: [
+            makeChat({ id: 'seeds', name: 'Seeds', group_id: 'garden', tags: ['spring'] }),
+            makeChat({ id: 'loose', name: 'Loose', tags: ['autumn'] }),
+          ],
+          truncated: false,
+        }),
+      );
+      await service.refresh();
+      await answerFolders(GARDEN, GAME);
+    });
+
+    it('asks for the folders when it opens', () => {
+      const other = TestBed.createComponent(ThreadListPanelComponent);
+      other.detectChanges();
+      expect(TestBed.inject(HttpTestingController).match(req => req.url.endsWith('/chat-groups')).length).toBe(1);
+    });
+
+    it('narrows the table and select-all to the chosen folder', () => {
+      expect(visibleIds()).toEqual(expect.arrayContaining(['seeds', 'loose']));
+      expect(bar()).toBeNull();
+
+      choose('Garden');
+      expect(visibleIds()).toEqual(['seeds']);
+      expect(bar()?.textContent).toContain('Garden');
+
+      (fixture.nativeElement.querySelector('.ui-data-table__select-all') as HTMLInputElement).click();
+      expect([...service.selectedIds()]).toEqual(['seeds']);
+
+      choose('All threads');
+      expect(visibleIds().length).toBe(2);
+      expect(bar()).toBeNull();
+    });
+
+    it('is still on the folder after going to a thread and back', () => {
+      choose('Garden');
+      fixture.destroy();
+      fixture = TestBed.createComponent(ThreadListPanelComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+
+      expect(visibleIds()).toEqual(['seeds']);
+      expect(chip('Garden').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('shows all threads once the chosen folder is gone', async () => {
+      choose('Garden');
+      await answerFolders(GAME);
+
+      expect(visibleIds().length).toBe(2);
+      expect(service.selectedGroupId()).toBeNull();
+    });
+
+    it('goes back to the active threads when the sidebar opens a folder', async () => {
+      component.onThreadListTab('archived');
+      await vi.waitFor(() => expect(service.loading()).toBe(false));
+      expect(component.threadListTab()).toBe('archived');
+
+      service.setScope('active');
+      service.setGroupFilter('garden');
+      await vi.waitFor(() => expect(service.loading()).toBe(false));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.panel__tabs [aria-selected="true"]').textContent.trim()).toBe('Active');
+      expect(visibleIds()).toEqual(['seeds']);
+    });
+
+    it('says how many threads of an otherwise empty folder are archived', async () => {
+      await answerFolders(GARDEN, { ...GAME, archived_count: 8 });
+      choose('Play test');
+      expect(message()).toBe('No active threads in “Play test” (8 archived).');
+    });
+
+    it('says which folder is empty, and leaves it open when another filter may be why', async () => {
+      choose('Play test');
+      expect(message()).toBe('No threads in “Play test” yet.');
+
+      component.selectedTagFilters.set(['spring']);
+      fixture.detectChanges();
+      expect(message()).toBe('No threads found in “Play test”.');
+
+      component.selectedTagFilters.set([]);
+      chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
+      component.onThreadListTab('archived');
+      await vi.waitFor(() => expect(service.loading()).toBe(false));
+      fixture.detectChanges();
+      expect(message()).toBe('No archived threads in “Play test”.');
+    });
+
+    it('moves a thread from the folder named in its row, and the selected ones from the bulk menu', () => {
+      const folders = TestBed.inject(ThreadFoldersService);
+      const moving = () => folders.moving()?.map(thread => thread.id);
+      (fixture.nativeElement.querySelector('[data-testid="thread-row-folder"]') as HTMLButtonElement).click();
+      expect(moving()).toEqual(['seeds']);
+      folders.close();
+
+      service.setAllSelected(['seeds', 'loose'], true);
+      expect(component.bulkActions().map(action => action.label)).toEqual([
+        'Archive',
+        'Move to folder…',
+        'Assign to personality…',
+        'Delete',
+      ]);
+      component.onBulkAction('move');
+      expect(moving()).toEqual(['seeds', 'loose']);
+      expect(service.selectedCount()).toBe(2);
+    });
+
+    it('moves focus to the chips when the chosen folder is deleted', async () => {
+      choose('Garden');
+      const folders = TestBed.inject(ThreadFoldersService);
+      vi.spyOn(folders, 'remove').mockImplementation(() => answerFolders(GAME));
+
+      (bar()!.querySelector('[data-testid="thread-folder-delete"] button') as HTMLButtonElement).click();
+      await vi.waitFor(() => expect(document.activeElement).toBe(chip('All threads')));
+      expect(folders.remove).toHaveBeenCalledWith(GARDEN);
+      expect(bar()).toBeNull();
     });
   });
 

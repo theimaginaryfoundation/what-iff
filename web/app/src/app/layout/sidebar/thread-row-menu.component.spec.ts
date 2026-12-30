@@ -2,6 +2,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { Chat } from '../../core/models/chat.model';
+import { ThreadFoldersService } from '../../features/chat/services/thread-folders.service';
 import { ThreadRowMenuComponent } from './thread-row-menu.component';
 
 function chat(partial: Partial<Chat> = {}): Chat {
@@ -10,6 +11,11 @@ function chat(partial: Partial<Chat> = {}): Chat {
 
 describe('ThreadRowMenuComponent', () => {
   let fixture: ComponentFixture<ThreadRowMenuComponent>;
+  const folders = {
+    openMove: vi.fn().mockName('openMove'),
+    canShareSandbox: vi.fn().mockName('canShareSandbox'),
+    openShareSandbox: vi.fn().mockName('openShareSandbox'),
+  };
   const host = () => fixture.nativeElement as HTMLElement;
   const q = (id: string) => host().querySelector(`[data-testid=${id}]`) as HTMLButtonElement | null;
 
@@ -19,9 +25,11 @@ describe('ThreadRowMenuComponent', () => {
   }
 
   beforeEach(async () => {
+    folders.openMove.mockClear();
+    folders.canShareSandbox.mockReset().mockReturnValue(false);
     await TestBed.configureTestingModule({
       imports: [ThreadRowMenuComponent],
-      providers: [provideZonelessChangeDetection()],
+      providers: [provideZonelessChangeDetection(), { provide: ThreadFoldersService, useValue: folders }],
     }).compileComponents();
     fixture = TestBed.createComponent(ThreadRowMenuComponent);
   });
@@ -82,9 +90,35 @@ describe('ThreadRowMenuComponent', () => {
     fixture.detectChanges();
     expect(q('thread-menu-sandbox')).toBeNull();
     const items = Array.from(host().querySelectorAll('[role="menuitem"]')).map(i => i.textContent?.trim());
-    expect(items).toEqual(['Star', 'Scratchpad', 'Memories', 'Tools', 'Files', 'Archive']);
+    expect(items).toEqual(['Star', 'Scratchpad', 'Memories', 'Tools', 'Files', 'Move to folder…', 'Archive']);
     q('thread-menu-archive')!.click();
     expect(spy).toHaveBeenCalledWith(c);
+  });
+
+  it('opens the move dialog for the thread, one in a sandbox included, with focus back on the trigger', () => {
+    document.body.appendChild(host());
+    const c = chat({ context_scope: 'sandbox', group_id: 'g1' });
+    render(c);
+    q('thread-menu-trigger')!.click();
+    fixture.detectChanges();
+    q('thread-menu-move')!.click();
+    fixture.detectChanges();
+    expect(folders.openMove).toHaveBeenCalledWith([c]);
+    expect(q('thread-menu-move')).toBeNull();
+    expect(document.activeElement).toBe(q('thread-menu-trigger'));
+    host().remove();
+  });
+
+  it('offers to make a shared sandbox around a thread that allows it', () => {
+    folders.canShareSandbox.mockReturnValue(true);
+    const c = chat({ context_scope: 'sandbox' });
+    render(c);
+    q('thread-menu-trigger')!.click();
+    fixture.detectChanges();
+    q('thread-menu-share-sandbox')!.click();
+    fixture.detectChanges();
+    expect(folders.openShareSandbox).toHaveBeenCalledWith(c);
+    expect(q('thread-menu-share-sandbox')).toBeNull();
   });
 
   describe('keyboard', () => {
@@ -105,7 +139,7 @@ describe('ThreadRowMenuComponent', () => {
       expect(document.activeElement).toBe(items()[0]);
 
       const last = () => items()[items().length - 1];
-      expect(items().length).toBe(6);
+      expect(items().length).toBe(7);
 
       key(items()[0], 'ArrowDown');
       expect(document.activeElement).toBe(items()[1]);
@@ -136,7 +170,7 @@ describe('ThreadRowMenuComponent', () => {
       render(chat());
       q('thread-menu-trigger')!.click();
       fixture.detectChanges();
-      expect(items().map(i => i.getAttribute('tabindex'))).toEqual(Array(6).fill('-1'));
+      expect(items().map(i => i.getAttribute('tabindex'))).toEqual(Array(7).fill('-1'));
     });
 
     it('Tab closes the menu and returns focus to the trigger, leaving the default to move on from there', async () => {
@@ -240,11 +274,27 @@ describe('ThreadRowMenuComponent', () => {
     it('opens upward from a bottom row, with its real bottom edge on the button', async () => {
       render(chat());
       stubTrigger(740);
-      // The measured panel is shorter than the 210px estimate, so settle() moves it down to the button.
       stubPanel(180);
       await open();
 
       expect(parseFloat(panel().style.top) + 180).toBe(736); // the button's top - 4px gap
+    });
+
+    it('decides by the height the menu really has', async () => {
+      render(chat());
+      stubTrigger(540); // 224px below, 528px above
+      stubPanel(220);
+      await open();
+      expect(parseFloat(panel().style.top)).toBe(568);
+
+      q('thread-menu-trigger')!.click();
+      vi.restoreAllMocks();
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800);
+      vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(300);
+      stubTrigger(540);
+      stubPanel(240); // the same menu at a larger text size
+      await open();
+      expect(parseFloat(panel().style.top) + 240).toBe(536);
     });
 
     it('corrects for a transformed ancestor (the mobile drawer) that offsets the fixed panel', async () => {

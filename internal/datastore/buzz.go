@@ -17,7 +17,9 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/buzzcommunity"
 	"github.com/theimaginaryfoundation/what-iff/ent/buzzmessagelink"
 	"github.com/theimaginaryfoundation/what-iff/ent/buzzpendingpost"
+	"github.com/theimaginaryfoundation/what-iff/ent/discordbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
+	"github.com/theimaginaryfoundation/what-iff/ent/slackbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/buzzrelay/nostr"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -1167,6 +1169,26 @@ func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uui
 // there record a platform only when there is just one (models.SoleRelayPlatform).
 func (d *Datastore) RelayPlatformsForChat(ctx context.Context, userID, chatID uuid.UUID) ([]string, error) {
 	return relayPlatformsForChat(ctx, d.dbClient, userID, chatID)
+}
+
+// withdrawRelayAcknowledgementsTx takes back the owner's acknowledgement on every channel bound to
+// chatID, a chat leaving its sandbox: what they acknowledged for a shared sandbox was that people in
+// the channel reach its notes, not the whole account. The relay then pauses the channel until they
+// acknowledge that too.
+func withdrawRelayAcknowledgementsTx(ctx context.Context, tx *ent.Tx, chatID uuid.UUID) error {
+	if err := tx.DiscordBinding.Update().
+		Where(discordbinding.ChatID(chatID), discordbinding.AllowUnrestricted(true)).
+		SetAllowUnrestricted(false).Exec(ctx); err != nil {
+		return err
+	}
+	if err := tx.SlackBinding.Update().
+		Where(slackbinding.ChatID(chatID), slackbinding.AllowUnrestricted(true)).
+		SetAllowUnrestricted(false).Exec(ctx); err != nil {
+		return err
+	}
+	return tx.BuzzBinding.Update().
+		Where(buzzbinding.ChatID(chatID), buzzbinding.AllowUnrestricted(true)).
+		SetAllowUnrestricted(false).Exec(ctx)
 }
 
 // relayPlatformsForChat is RelayPlatformsForChat on any client (a transaction's included).

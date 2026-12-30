@@ -96,6 +96,10 @@ func (Chat) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("Message in the parent thread at which this branch diverged"),
+		field.UUID("group_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("The folder or shared sandbox the chat is in (ChatGroup, ADR 0x069); NULL for none"),
 	}, turnSettingFields("thread")...)
 }
 
@@ -122,6 +126,11 @@ func (Chat) Edges() []ent.Edge {
 			Unique(),
 		edge.To("personality", Personality.Type).
 			Unique(),
+		// The folder or shared sandbox the chat is in; deleting it leaves the chat (ADR 0x069).
+		edge.From("group", ChatGroup.Type).
+			Ref("chats").
+			Field("group_id").
+			Unique(),
 		// Optional: the mood currently active for this conversation.
 		edge.To("active_mood", Mood.Type).
 			Unique(),
@@ -138,6 +147,7 @@ func (Chat) Indexes() []ent.Index {
 		index.Edges("owner").Fields("last_message_time"),
 		index.Edges("owner").Fields("import_hash").Unique(),
 		index.Edges("owner").Fields("forked_from_chat_id"),
+		index.Fields("group_id"),
 	}
 }
 

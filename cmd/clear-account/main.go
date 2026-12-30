@@ -26,6 +26,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entagentjob "github.com/theimaginaryfoundation/what-iff/ent/agentjob"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entchatgroup "github.com/theimaginaryfoundation/what-iff/ent/chatgroup"
 	entsnap "github.com/theimaginaryfoundation/what-iff/ent/checkpointsnapshot"
 	entcompaction "github.com/theimaginaryfoundation/what-iff/ent/compactionevent"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
@@ -144,6 +145,7 @@ func main() {
 	bulkDelete(ctx, "memory merge events", client.MemoryMergeEvent.Delete().Where(entmerge.UserID(uid)).Exec, logger)
 	bulkDelete(ctx, "compaction events", client.CompactionEvent.Delete().Where(entcompaction.UserID(uid)).Exec, logger)
 	bulkDelete(ctx, "checkpoint snapshots", client.CheckpointSnapshot.Delete().Where(entsnap.UserID(uid)).Exec, logger)
+	bulkDelete(ctx, "folders", client.ChatGroup.Delete().Where(entchatgroup.UserID(uid)).Exec, logger)
 	bulkDelete(ctx, "jobs", client.Job.Delete().Where(entjob.HasOwnerWith(entuser.ID(uid))).Exec, logger)
 
 	fmt.Printf("\nCleared content for %s (user, preferences, billing, and roles kept).\n", u.Email)

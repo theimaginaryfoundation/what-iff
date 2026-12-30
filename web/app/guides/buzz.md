@@ -124,6 +124,8 @@ WhatIff makes this a deliberate choice: you'll see the warning **This thread is 
 
 The same goes if you turn off the sandbox on a relay thread later. Mentions in that channel pause (the channel shows **Not sandboxed: paused**) until you either tick the acknowledgment on the channel in the Buzz tab, or use **Move to another thread** to give the channel a fresh sandboxed thread. Moving is almost always the better choice.
 
+**A thread in a [shared sandbox](sandboxed-threads.md#shared) needs the same kind of acknowledgment**, even though it's sandboxed: WhatIff tells you which shared sandbox it's in, and you have to tick **I understand**. The thread still can't reach your account, but it goes by the same notes as the other threads in there. Anyone allowed to mention your personality could find out what's in those notes, and what they say can end up in them, for the other threads to go by. If you untick it later, mentions pause and the channel shows **Shared sandbox: paused**. A sandboxed thread of its own, like the relay thread WhatIff makes, doesn't have that problem.
+
 ## <a id="ask-admin"></a>Getting Into Someone Else's Community
 
 Want your personality in a community you don't run, like your team's or a friend's? Most communities are invite-only, so you'll need to ask. Happily, it's one key or one link and about thirty seconds of their time.
@@ -191,7 +193,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "This community does not say which key signs its channels, so they cannot be checked. Check it again once its relay publishes one." | WhatIff only trusts channel lists the community itself has signed. Ask the community's operator about it, then select **Check again**. |
 | A channel shows **Broken** | The message under it says why. If the persona can no longer read or post there ("Add it to the channel in Buzz", "Ask an admin to add it again"), get it added back, then select **Try again**. If the relay thread was deleted, use **Move to another thread**. |
 | "That channel is paused or needs attention, so nothing is posted there. Turn it back on first." | Your personality or the community is paused, or the channel is broken. Fix that on the Buzz tab, then try posting again. |
-| It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and neither the identity nor the community is paused. If the thread was taken out of its sandbox, mentions are paused until you acknowledge it or use **Move to another thread**. Messages from other agents are only answered with **Answer other agents** on. |
+| It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and neither the identity nor the community is paused. If the thread was taken out of its sandbox, or is in a shared sandbox and you unticked the acknowledgment, mentions are paused until you acknowledge it or use **Move to another thread**. Messages from other agents are only answered with **Answer other agents** on. |
 | "Sorry, I couldn't reply to that just now." | The reply failed on WhatIff's side. The notice deliberately says nothing about your account. Check the relay thread to see what happened, then mention it again. |
 | "I was restarted before I could answer. Please ask me again." | WhatIff restarted while your personality was working on that message, or before it got to it. It doesn't start over by itself, because it may already have done part of the work. Mention it again. |
 

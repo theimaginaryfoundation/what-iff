@@ -294,6 +294,7 @@ func TestUpdateScratchpad_Sandboxed_WritesTheSandboxScratchpad(t *testing.T) {
 	// The note is appended to the sandbox's own notes (as #551 appends to a personality's), under a
 	// lock on the chat row; the personality's scratchpad is never read or written.
 	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `chat_groups`").WillReturnRows(sqlmock.NewRows([]string{"id"})) // not in a shared sandbox
 	mock.ExpectQuery("SELECT .* FROM `chats`").WillReturnRows(sqlmock.NewRows([]string{"id", "context_scope"}).AddRow(chat.ID, "sandbox"))
 	mock.ExpectQuery("SELECT .* FROM `personalities`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(chat.PersonalityID))
 	mock.ExpectQuery("SELECT .* FROM `sandbox_scratchpads`").WillReturnRows(sqlmock.NewRows([]string{"id", "content"}).AddRow(uuid.New(), "earlier note"))

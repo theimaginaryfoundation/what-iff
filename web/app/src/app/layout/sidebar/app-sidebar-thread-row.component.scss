@@ -1,0 +1,149 @@
+@use "./sidebar-lists" as lists;
+
+:host {
+  display: block;
+  position: relative;
+}
+
+.app-sidebar__pinned-thread {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-base);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  /* The right side keeps the row's own content (name, shield, unread badge) clear of the ⋮ button
+     that appears on hover. */
+  padding: 3px 32px 3px 4px;
+  cursor: pointer;
+}
+
+/* Touch only: long-press selects threads, so suppress the text-selection/callout menu there.
+   Desktop keeps normal text selection. */
+@media (hover: none), (pointer: coarse) {
+  .app-sidebar__pinned-thread {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+.app-sidebar__pinned-thread--ref-selected {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.app-sidebar__ref-check {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #fff;
+}
+
+.app-sidebar__ref-check--on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.app-sidebar__pinned-thread--active {
+  color: var(--accent-light, var(--accent-mode));
+  background: var(--thread-active-bg, var(--accent-bg));
+  border-color: var(--accent-mode);
+}
+
+.app-sidebar__thread-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary, var(--bg-base));
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.app-sidebar__thread-avatar-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  transform-origin: center center;
+}
+
+.app-sidebar__thread-avatar-frame {
+  width: 12.5rem;
+  height: 16.6875rem;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+}
+
+.app-sidebar__thread-avatar-frame-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.app-sidebar__thread-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-sidebar__thread-sandbox {
+  align-items: center;
+  color: var(--color-warning);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.app-sidebar__thread-badge {
+  @include lists.unread-badge;
+}
+
+.app-sidebar__thread-menu {
+  position: absolute;
+  right: 4px;
+  /* Centred on the row without a transform: a transformed ancestor would make the menu's
+     position: fixed relative to this box instead of the viewport. The button is 24px tall. */
+  top: calc(50% - 12px);
+  opacity: 0;
+}
+
+:host(:hover) .app-sidebar__thread-menu,
+:host(:focus-within) .app-sidebar__thread-menu,
+:host(.app-sidebar__thread-row--menu-open) .app-sidebar__thread-menu {
+  opacity: 1;
+}
+
+/* Touch has no hover: keep the button reachable. */
+@media (hover: none) {
+  .app-sidebar__thread-menu {
+    opacity: 1;
+  }
+}
+
+/* Lift the row whose menu is open above the rows below it. */
+:host(.app-sidebar__thread-row--menu-open) {
+  z-index: 5;
+}

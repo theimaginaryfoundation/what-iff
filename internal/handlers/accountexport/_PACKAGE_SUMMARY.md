@@ -93,6 +93,7 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - **What an import never brings.**
   Credentials, connectors, relays, share links, approvals and billing are not in the archive.
   Jobs that could run come in paused and their schedules are checked like new ones; a sandboxed chat stays sandboxed, and a context scope this server doesn't know fails that conversation instead of becoming an ordinary one.
+  Its folder or shared sandbox is found again by id or import hash, or made; past the account's limit, or when the scopes disagree, the chat comes in outside any.
 - **References are resolved, not trusted.**
   Every id in the archive is looked up in the maps built while importing, so a crafted file can only link rows the import made or matched.
   A skill, entity page or job whose personality was not imported is skipped, never widened to the whole account.

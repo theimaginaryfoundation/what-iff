@@ -29,7 +29,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 - **A relay thread the server creates for a channel is sandboxed and quiet:** `ContextScope` sandbox, so `CreateChat` gives it the sandbox's default-off tools (`models.SandboxDefaultDisabledTools`), and no MCP connectors (it uses `CreateChat`, which attaches none).
   A refresh or a new token clears `invalid_token` and `intent_disabled` (the gateway's refusals, recorded through the datastore it is given as `Status`) but never resumes a bot the owner paused.
   Binding an existing thread leaves its settings alone.
-- **Threads that are not sandboxed need an acknowledgement** (`allow_unrestricted`) to be bound or repointed to, and it is stored only while the thread is not sandboxed (`bindableChat`, `discordrelay.RelayThreadOpenWithoutAcknowledgement`).
+- **Threads that are not sandboxed, or share a sandbox with others, need an acknowledgement** (`allow_unrestricted`) to be bound or repointed to, and it is stored only while the thread needs it (`bindableChat`, `discordrelay.RelayThreadOpenWithoutAcknowledgement`).
   Bindings report whether their thread is sandboxed right now (`chat_sandboxed`, computed on read).
   Repointing a binding (`chat_id` on update) whose thread was deleted (`discordrelay.ThreadDeletedError`) also reactivates it (#492); one broken for another reason stays broken.
 - **A failed binding leaves nothing behind:** the relay thread created for it is deleted again, and a replaced or removed token's cached REST session is forgotten.

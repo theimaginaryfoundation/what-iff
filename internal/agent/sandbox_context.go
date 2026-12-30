@@ -14,7 +14,7 @@ import (
 // the user message (additional context) and tool results on the assistant message. Both are
 // replayed into later turns, so they are re-filtered against the chat's CURRENT flag here, in the
 // one place the replay is assembled. The personality's scratchpad stays out: the loader gives a
-// sandboxed chat its own sandbox scratchpad instead (datastore.GetChat, SandboxScratchpad).
+// sandboxed chat its sandbox's scratchpad instead (datastore.GetChat).
 
 // userNameLineAllowed reports whether a chat is given the owner's name line ("The user's name
 // is ...", the USER_NAME additional-context item). A sandboxed chat is one strangers may talk in,

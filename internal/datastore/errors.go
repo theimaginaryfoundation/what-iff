@@ -52,6 +52,21 @@ var (
 	ErrInvalidMessageOriginFilter              = errors.New("invalid message origin filter")
 	ErrFavoriteLimitExceeded                   = errors.New("favorite chat best-effort limit exceeded")
 
+	// Chat-group errors (folders and shared sandboxes, ADR 0x069)
+	ErrChatGroupNotFound      = errors.New("chat group not found")
+	ErrChatGroupLimitExceeded = errors.New("chat group limit exceeded")
+	// ErrChatGroupScope is returned for creating a chat with the account's context in a shared
+	// sandbox: every chat in one is sandboxed.
+	ErrChatGroupScope = errors.New("a chat in a shared sandbox must be sandboxed")
+	// ErrChatGroupSandboxJoin is returned for moving an existing chat into a shared sandbox that is
+	// there already: a chat gets into one only by being created in it.
+	ErrChatGroupSandboxJoin = errors.New("a chat can only be created in a shared sandbox, not moved into it")
+	// ErrChatInSharedSandbox is returned for making a shared sandbox from a chat that is in one.
+	ErrChatInSharedSandbox = errors.New("chat is already in a shared sandbox")
+	// ErrChatGroupSandboxLeave is returned for moving a chat out of its shared sandbox while it stays
+	// sandboxed: it leaves by leaving the sandbox.
+	ErrChatGroupSandboxLeave = errors.New("a chat leaves its shared sandbox only by leaving the sandbox")
+
 	// Memory-related errors
 	ErrMemoryNotFound = errors.New("memory not found")
 	// ErrMemoryOutsideChat is returned by a merge or link that was confined to the asking chat's

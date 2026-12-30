@@ -81,6 +81,9 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
   `PUT` and `PATCH` accept it too, marked as an explicit change (`SetContextScope`), but `applyContextScopeChange` refuses `sandbox` on a chat that is not one already: a thread is sandboxed when it is created, never later.
 - **Saving the scratchpad names what it edited:** `GET /chat/{id}/context` says whose scratchpad it shows (`personality_id`, `context_scope`), and `PATCH` accepts both back.
   A save whose text came from another personality's scratchpad, or from a sandbox the chat has left, is refused with 409 instead of replacing the scratchpad the chat uses now.
+  In a sandbox a save can also carry `edited_from`, the text it started from; then notes added since are kept and a save that would undo another thread's change is a 409 (ADR 0x069).
+- **`group_id` (ADR 0x069):** create puts the chat in a folder or shared sandbox; on `PUT` and `PATCH` it moves the chat, `""` takes it out, and an omitted one says nothing (`applyGroupChange` sets `SetGroup`).
+  The datastore decides what is allowed, and `respondToGroupError` words its refusals; the list takes `group_id` as an id or `none`.
 - **`disabled_tools` is not part of create:** `CreateChat` drops it from the request (set it with PATCH); the datastore honours it only for threads the server creates itself, and gives a new sandbox its own defaults.
 
 ## Testing

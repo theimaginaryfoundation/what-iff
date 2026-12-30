@@ -116,13 +116,13 @@ type DiscordBinding struct {
 	// Message Content. ListenDailyChecks caps those decisions a day.
 	Listen            bool `json:"listen"`
 	ListenDailyChecks int  `json:"listen_daily_checks"`
-	// AllowUnrestricted is the owner's stored acknowledgement that the bound thread
-	// is not sandboxed. Without it the relay answers only sandboxed threads.
+	// AllowUnrestricted is the owner's stored acknowledgement for a thread that needs one: it is not
+	// sandboxed, or in a shared sandbox. Without it the relay does not answer there.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
 	// PostWithoutAsking lets the persona post here from its other threads without asking the
 	// owner first, although the bound thread is sandboxed.
 	PostWithoutAsking bool `json:"post_without_asking"`
-	// ChatSandboxed is whether the bound thread is sandboxed right now.
+	// ChatSandboxed is whether the bound thread is sandboxed on its own right now (false in a shared sandbox).
 	// Computed by the API on read, never stored; nil when the thread could not be loaded.
 	ChatSandboxed  *bool                `json:"chat_sandboxed,omitempty"`
 	Status         DiscordBindingStatus `json:"status"`
@@ -156,7 +156,7 @@ type DiscordBindingCreate struct {
 	Listen         bool
 	// ListenDailyChecks of zero takes the default (DefaultDiscordListenDailyChecks).
 	ListenDailyChecks int
-	// AllowUnrestricted records the acknowledgement for a thread that is not sandboxed.
+	// AllowUnrestricted records the acknowledgement for a thread that needs one.
 	AllowUnrestricted bool
 	PostWithoutAsking bool
 }

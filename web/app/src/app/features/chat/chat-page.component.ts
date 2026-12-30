@@ -18,6 +18,8 @@ import { filter } from 'rxjs/operators';
 import { Subscription } from 'rxjs';
 import { take } from 'rxjs/operators';
 
+import { ChatGroupService } from '../../core/services/chat-group.service';
+import { SharedSandboxLookupService } from '../../core/services/shared-sandbox-lookup.service';
 import { ChatService } from '../../core/services/chat.service';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
@@ -190,6 +192,9 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly contextPanel = inject(ContextPanelService);
   private readonly threadSandbox = inject(ThreadSandboxService);
   private readonly scratchpad = inject(ScratchpadService);
+  private readonly chatGroups = inject(ChatGroupService);
+  private readonly sandboxLookup = inject(SharedSandboxLookupService);
+  readonly sharedSandboxName = computed(() => this.chatGroups.sharedSandboxOf(this.session.thread())?.name ?? null);
   private readonly mcpApps = inject(McpAppService);
 
   readonly models = toSignal(this.modelService.models$, { initialValue: [] });
@@ -419,6 +424,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     const nearBottom = this.messageList()?.isNearBottom() ?? true;
     this.session.syncActiveThread(nearBottom);
     this.contextPanel.refreshFiles();
+    this.refreshScratchpad();
   };
   private readonly activeHotkeyListeners = new Map<string, (event: KeyboardEvent) => void>();
   readonly workspace = inject(FileWorkspaceService);
@@ -464,6 +470,14 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.contextPanel.setActiveChat(this.session.thread());
   });
 
+  // The open thread can be in a folder or shared sandbox made on another device since they were loaded.
+  private readonly openGroupId = computed(() => this.session.thread()?.group_id);
+  private readonly loadUnknownGroup = effect(() => {
+    const group_id = this.openGroupId();
+    // While the first load is under way there is nothing to add to it. One that failed is tried again.
+    if (this.chatGroups.settled()) untracked(() => void this.sandboxLookup.loadGroupsOf([{ group_id }]));
+  });
+
   // A change saved from the context panel (sandbox) is the newest copy of the chat; fold it
   // into the session so the header and later optimistic updates don't use a stale copy.
   private readonly adoptContextPanelUpdate = effect(() => {
@@ -484,6 +498,9 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       this.loadThreadSummary(threadId, false);
       void this.scratchpad.refresh();
     });
+  });
+  private readonly refreshScratchpadAfterTurn = effect(() => {
+    if (this.session.settledTurns() > 0) untracked(() => this.refreshScratchpad());
   });
   private readonly syncContextPanelToolCalls = effect(() => {
     this.contextPanel.setToolCalls(this.loadedToolCalls());
@@ -1081,6 +1098,11 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     if (this.contextPanel.isMobileViewport()) {
       this.contextPanel.openMobile();
     }
+  }
+
+  /** Reads the notes on screen again: this thread's agent or another thread may have written to them. */
+  private refreshScratchpad(): void {
+    if (this.session.personalityId() && this.contextPanel.activeTab() === 'scratchpad') void this.scratchpad.refresh();
   }
 
   /** The header shield: asks to take this thread out of its sandbox (the same confirmation as the Memories panel). */

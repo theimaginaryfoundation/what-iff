@@ -49,6 +49,8 @@ export interface Chat {
    * later, never enter one. Absent on older responses = `account`.
    */
   context_scope?: ContextScope;
+  /** The folder or shared sandbox the thread is in (`ChatGroup`), null for none. */
+  group_id?: string | null;
   /**
    * The thread's own reasoning effort (ADR 0x026), which wins over an active mode's (what-iff#764).
    * Null when the thread sets none: each turn then uses the active mode's, then its personality's,
@@ -80,6 +82,8 @@ export interface ChatFilters {
   source?: string;
   /** Comma-separated chat IDs to restrict results to (max 200). */
   ids?: string;
+  /** Threads in this folder or shared sandbox; `none` for those in no group. */
+  group_id?: string;
 }
 
 export interface CreateChatRequest {
@@ -93,6 +97,8 @@ export interface CreateChatRequest {
   is_favorite?: boolean;
   /** Optional. `sandbox` creates the thread sandboxed; the default is `account`. */
   context_scope?: ContextScope;
+  /** Optional: create it in this folder or shared sandbox. In a shared sandbox it is sandboxed whatever `context_scope` says. */
+  group_id?: string;
   /** Optional: the new thread's own value. Omit to leave it unset, so turns inherit it. */
   reasoning_effort?: ReasoningEffort | null;
   /** Optional: the new thread's own value. Omit to leave it unset, so turns inherit it. */
@@ -116,8 +122,10 @@ export interface PatchChatRequest {
   /** Set to true to explicitly clear the active mood (Auto mood). */
   clear_active_mood?: boolean;
   archived?: boolean;
-  /** `account` leaves the sandbox. A thread can only be sandboxed when it is created. */
+  /** `account` leaves the sandbox, and the shared sandbox with it. A thread can only be sandboxed when it is created. */
   context_scope?: ContextScope;
+  /** Move to this folder; `''` takes the thread out of its folder. Omit to keep. A shared sandbox can be neither entered nor left this way. */
+  group_id?: string;
   /** Change the thread's reasoning effort. Omit to keep; `''` clears it. */
   reasoning_effort?: ReasoningEffortUpdate;
   /** Change the thread's agent loop. Omit to keep; `''` clears it. */
@@ -141,4 +149,9 @@ export interface PatchChatContextRequest {
   personality_id?: string;
   context_scope?: ContextScope;
   active_scratchpad: string;
+  /**
+   * The text the edit was made from. In a sandboxed thread, notes added to it since are then kept, and
+   * any other change since answers 409; without it the last write wins.
+   */
+  edited_from?: string;
 }

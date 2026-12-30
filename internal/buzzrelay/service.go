@@ -76,7 +76,7 @@ const TurnSource = "buzz"
 // never posted to Buzz) when mentions are dropped because of the bound thread.
 const (
 	UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Buzz mentions are not answered. " +
-		"Sandbox the thread again, or acknowledge that anyone allowed to mention the persona may use everything the thread can read."
+		"Move the channel to a new sandboxed thread, or acknowledge that anyone allowed to mention the persona may use everything the thread can read."
 	ThreadDeletedError = "The relay thread was deleted. Connect this channel to another thread."
 )
 

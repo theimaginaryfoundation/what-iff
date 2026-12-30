@@ -2,17 +2,38 @@ package relaykit
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // RelayThreadOpenWithoutAcknowledgement reports whether a thread may be driven from another
-// chat service without the owner's acknowledgement: only a sandboxed one. Anything else can
-// read the owner's account (their name, memories, other conversations, files, scratchpad) on
-// behalf of whoever may tag the persona.
+// chat service without the owner's acknowledgement: only a sandboxed one that is on its own.
+// Anything else can read the owner's account (their name, memories, other conversations, files,
+// scratchpad) on behalf of whoever may tag the persona, and a thread in a shared sandbox can read and
+// change the notes the owner's other threads there go by (ADR 0x069).
 func RelayThreadOpenWithoutAcknowledgement(chat *models.Chat) bool {
-	return chat.IsSandboxed()
+	return chat.IsSandboxed() && !chat.SharesSandbox()
+}
+
+const (
+	sharedSandboxBindMsg = "That thread is in a shared sandbox, so anyone allowed to mention the persona could read and change " +
+		"the scratchpad its other threads use. Connect a sandboxed thread of its own, or confirm with allow_unrestricted."
+	// pausedPrefix starts every warning ThreadOpen records, whatever version of the wording it was written with.
+	pausedPrefix         = "Paused: this thread is "
+	sharedSandboxWarning = pausedPrefix + "in a shared sandbox, so mentions are not answered. " +
+		"Connect a sandboxed thread of its own, or acknowledge that anyone allowed to mention the persona may read and change " +
+		"the scratchpad the sandbox's threads share."
+)
+
+// UnacknowledgedBindMsg is the 400 for binding chat without the acknowledgement it needs: notSandboxed,
+// the service's own wording, or what a shared sandbox means.
+func UnacknowledgedBindMsg(chat *models.Chat, notSandboxed string) string {
+	if chat.SharesSandbox() {
+		return sharedSandboxBindMsg
+	}
+	return notSandboxed
 }
 
 // Gate is one binding's bound thread, as ThreadOpen needs it, with the callbacks that record
@@ -30,7 +51,8 @@ type Gate struct {
 	Broken    bool
 	LastError *string
 	// Warning is recorded on the binding while tags are dropped because the thread is not
-	// sandboxed; DeletedError when the thread no longer exists.
+	// sandboxed (a thread in a shared sandbox gets its own wording). It starts with pausedPrefix, by
+	// which it is found and cleared later. DeletedError is recorded when the thread no longer exists.
 	Warning      string
 	DeletedError string
 
@@ -43,7 +65,7 @@ type Gate struct {
 }
 
 // ThreadOpen is the relays' fail-closed check that a bound thread may be driven from outside:
-// it must be sandboxed, or the owner must have acknowledged the binding. The thread's CURRENT
+// it must be sandboxed on its own, or the owner must have acknowledged the binding. The thread's CURRENT
 // sandbox flag is used (it can be switched off in the app after binding), and any doubt
 // (thread or persona missing, lookup failing) means closed.
 //
@@ -51,9 +73,10 @@ type Gate struct {
 // under the deleted one's name.
 //
 // It also keeps the binding's record honest: a deleted thread or persona marks the binding
-// broken; a sandboxed thread withdraws a stale acknowledgement, so switching the sandbox off later
-// pauses the binding instead of silently re-opening it; and an unacknowledged thread that is
-// not sandboxed records Warning (nothing is posted to the channel).
+// broken; a thread that needs no acknowledgement withdraws a stale one, so switching the sandbox off
+// later pauses the binding instead of silently re-opening it (datastore.UpdateChat withdraws the one
+// given for a shared sandbox when the thread leaves it); and a thread that needs one it doesn't have
+// records why (nothing is posted to the channel).
 func ThreadOpen(g Gate) bool {
 	if g.ChatErr != nil || g.Chat == nil {
 		if errors.Is(g.ChatErr, datastore.ErrChatNotFound) && !g.Broken && g.MarkBroken != nil {
@@ -67,8 +90,12 @@ func ThreadOpen(g Gate) bool {
 		}
 		return false
 	}
+	warning := g.Warning
+	if g.Chat.SharesSandbox() {
+		warning = sharedSandboxWarning
+	}
 	clearWarning := func() {
-		if g.LastError != nil && *g.LastError == g.Warning && g.SetLastError != nil {
+		if g.LastError != nil && strings.HasPrefix(*g.LastError, pausedPrefix) && g.SetLastError != nil {
 			g.SetLastError("")
 		}
 	}
@@ -83,8 +110,8 @@ func ThreadOpen(g Gate) bool {
 		clearWarning()
 		return true
 	}
-	if (g.LastError == nil || *g.LastError != g.Warning) && g.SetLastError != nil {
-		g.SetLastError(g.Warning)
+	if (g.LastError == nil || *g.LastError != warning) && g.SetLastError != nil {
+		g.SetLastError(warning)
 	}
 	return false
 }

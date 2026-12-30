@@ -93,7 +93,11 @@
           </div>
         </div>
         <div class="chat-page__title-actions">
-          <app-thread-sandboxed-chip [sandboxed]="isSandboxed(session.thread())" (remove)="removeFromSandbox()" />
+          <app-thread-sandboxed-chip
+            [sandboxed]="isSandboxed(session.thread())"
+            [sharedSandbox]="sharedSandboxName()"
+            (remove)="removeFromSandbox()"
+          />
           <app-thread-bookmarks
             [bookmarks]="bookmarks()"
             (jump)="jumpToBookmark($event)"

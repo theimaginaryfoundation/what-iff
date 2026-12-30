@@ -7,6 +7,7 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
 import { RELAY_POST_WITHOUT_ASKING_HINT } from '../relay/relay-copy';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
+import { RelayBindingAckComponent, RelaySandboxPillComponent } from '../relay/relay-binding-sandbox.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import {
   BUZZ_EMPTY_ALLOW_NOTE,
@@ -37,7 +38,15 @@ interface AccessDraft {
 @Component({
   selector: 'app-buzz-binding',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, RouterLink, RelayBindingThreadComponent, RelayIdChipsComponent],
+  imports: [
+    CheckboxComponent,
+    DatePipe,
+    RouterLink,
+    RelayBindingAckComponent,
+    RelayBindingThreadComponent,
+    RelayIdChipsComponent,
+    RelaySandboxPillComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let b = binding();
@@ -47,13 +56,7 @@ interface AccessDraft {
           <div class="text-sm font-medium text-gray-900 dark:text-white">{{ label() }}</div>
           <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
             <span [class]="ui.chip + ' ' + statusClass(b.status)">{{ b.status === 'active' ? 'Connected' : 'Broken' }}</span>
-            @if (b.chat_sandboxed === true) {
-              <span [class]="ui.chip + ' ' + statusClass('active')" data-testid="buzz-binding-sandboxed">Sandboxed thread</span>
-            } @else if (b.chat_sandboxed === false) {
-              <span [class]="ui.chip + ' ' + statusClass('needs_access')" data-testid="buzz-binding-unsandboxed">
-                {{ b.allow_unrestricted ? 'Not sandboxed (acknowledged)' : 'Not sandboxed: paused' }}
-              </span>
-            }
+            <app-relay-sandbox-pill [binding]="b" testIdPrefix="buzz-binding" />
             @if (!b.allow_pubkeys.length) {
               <span [class]="ui.chip + ' ' + statusClass('disabled')" data-testid="buzz-binding-open-to-anyone"
                 >Open to anyone in the channel</span
@@ -79,18 +82,14 @@ interface AccessDraft {
           @if (b.last_error) {
             <p [class]="ui.error">{{ b.last_error }}</p>
           }
-          @if (b.chat_sandboxed === false) {
-            <label class="mt-2 flex max-w-xl items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
-              <ui-checkbox
-                class="mt-0.5"
-                [checked]="b.allow_unrestricted"
-                [disabled]="state.busy()"
-                (change)="setFlag('allow_unrestricted', $any($event.target))"
-                testId="buzz-binding-ack"
-              />
-              <span>This thread is not sandboxed. {{ unrestrictedWarning }} Until this is ticked, mentions here are not answered.</span>
-            </label>
-          }
+          <app-relay-binding-ack
+            [binding]="b"
+            [unsandboxedWarning]="unrestrictedWarning"
+            triggers="mentions"
+            testIdPrefix="buzz-binding"
+            [disabled]="state.busy()"
+            (toggled)="setFlag('allow_unrestricted', $event)"
+          />
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">

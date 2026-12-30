@@ -27,6 +27,7 @@ type fakeStore struct {
 	getChatContextFn          func(ctx context.Context, userID, chatID uuid.UUID) (*models.ChatContext, error)
 	updateScratchpadFn        func(ctx context.Context, userID uuid.UUID, personality models.Personality) (*models.Personality, error)
 	updateSandboxScratchpadFn func(ctx context.Context, userID, chatID, personalityID uuid.UUID, content string) error
+	editSandboxScratchpadFn   func(ctx context.Context, userID, chatID, personalityID uuid.UUID, base, edited string) error
 	listChatsFn               func(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.ChatFilters) (*models.PaginatedResponse, error)
 	updateChatFn              func(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	markChatMessagesReadFn    func(ctx context.Context, userID, chatID uuid.UUID) (int, error)
@@ -278,6 +279,12 @@ func (f *fakeStore) UpdatePersonalityScratchpad(ctx context.Context, userID uuid
 		return f.updateScratchpadFn(ctx, userID, personality)
 	}
 	return nil, errors.New("not implemented")
+}
+func (f *fakeStore) EditSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, base, edited string) error {
+	if f.editSandboxScratchpadFn != nil {
+		return f.editSandboxScratchpadFn(ctx, userID, chatID, personalityID, base, edited)
+	}
+	return errors.New("not implemented")
 }
 func (f *fakeStore) UpdateSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, content string) error {
 	if f.updateSandboxScratchpadFn != nil {

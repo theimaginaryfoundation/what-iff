@@ -1631,7 +1631,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a channel to a relay thread
-         * @description Binds a channel the bot can see to a thread. Without `chat_id` a new relay thread is created for the bot's personality, `sandboxed` (it reads only itself and writes only Chat-scoped memories), with no MCP connectors, and the tools that act beyond the conversation switched off in its `disabled_tools` (create_agent_job, run_subagent, web_search, fetch_page, generate_image, plus any a build registers). Binding an existing thread leaves its settings alone; a thread that is not sandboxed is refused unless `allow_unrestricted` is true.
+         * @description Binds a channel the bot can see to a thread. Without `chat_id` a new relay thread is created for the bot's personality, `sandboxed` (it reads only itself and writes only Chat-scoped memories), with no MCP connectors, and the tools that act beyond the conversation switched off in its `disabled_tools` (create_agent_job, run_subagent, web_search, fetch_page, generate_image, plus any a build registers). Binding an existing thread leaves its settings alone; a thread that is not sandboxed, or that is in a shared sandbox, is refused unless `allow_unrestricted` is true.
          */
         post: {
             parameters: {
@@ -1708,7 +1708,7 @@ export interface paths {
         head?: never;
         /**
          * Update a channel binding
-         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed, or that is in a shared sandbox, needs `allow_unrestricted`; the acknowledgement is only recorded while the thread needs it, and withdrawn when the thread leaves its sandbox. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -2375,7 +2375,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a channel to a thread
-         * @description Binds a community channel to a relay thread. Without chat_id a new sandboxed relay thread is created. Binding an existing thread that is not sandboxed needs allow_unrestricted.
+         * @description Binds a community channel to a relay thread. Without chat_id a new sandboxed relay thread is created. Binding an existing thread that is not sandboxed, or that is in a shared sandbox, needs allow_unrestricted.
          */
         post: {
             parameters: {
@@ -2452,7 +2452,7 @@ export interface paths {
         head?: never;
         /**
          * Update a binding
-         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed, or that is in a shared sandbox, needs `allow_unrestricted`; the acknowledgement is only recorded while the thread needs it, and withdrawn when the thread leaves its sandbox. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -2934,7 +2934,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a Slack channel to a relay thread
-         * @description Binds a channel of the app's workspace to a thread. Without `chat_id` a new relay thread is created for the app's personality, sandboxed, with no MCP connectors and the sandbox's default-off tools. Binding an existing thread leaves its settings alone; a thread that is not sandboxed is refused unless `allow_unrestricted` is true.
+         * @description Binds a channel of the app's workspace to a thread. Without `chat_id` a new relay thread is created for the app's personality, sandboxed, with no MCP connectors and the sandbox's default-off tools. Binding an existing thread leaves its settings alone; a thread that is not sandboxed, or that is in a shared sandbox, is refused unless `allow_unrestricted` is true.
          */
         post: {
             parameters: {
@@ -3013,7 +3013,7 @@ export interface paths {
         head?: never;
         /**
          * Update a Slack channel binding
-         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed, or that is in a shared sandbox, needs `allow_unrestricted`; the acknowledgement is only recorded while the thread needs it, and withdrawn when the thread leaves its sandbox. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -12562,6 +12562,250 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List folders and shared sandboxes
+         * @description All of them, by name. There are at most 200, so the list has no pages.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The folders and shared sandboxes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: components["schemas"]["ChatGroup"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Create a folder or shared sandbox
+         * @description Put threads in it with `group_id` on `POST /chat`, or for a folder also on `PATCH /chat/{id}`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /**
+                         * @description `sandbox` for a shared sandbox. It cannot be changed later.
+                         * @default account
+                         * @enum {string}
+                         */
+                        context_scope?: "account" | "sandbox";
+                        /**
+                         * Format: uuid
+                         * @description Makes the shared sandbox around this sandboxed thread, which becomes the first in it and whose scratchpad becomes the shared one. Needs `context_scope: sandbox`. A channel connected to the thread pauses until it is acknowledged that people there reach the shared scratchpad.
+                         */
+                        from_chat_id?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatGroup"];
+                    };
+                };
+                /** @description No name, a name over 80 characters, an unknown context_scope, or a `from_chat_id` that is not a sandboxed thread on its own */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The account has 200 already */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a folder or shared sandbox
+         * @description Its threads stay. Those of a shared sandbox stay sandboxed, each on its own from then on with a copy of the shared scratchpads.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Folder or shared sandbox ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Folder not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Rename, hide or show a folder or shared sandbox
+         * @description Give what should change; the rest stays as it is.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Folder or shared sandbox ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        hidden?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Renamed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatGroup"];
+                    };
+                };
+                /** @description Invalid ID, nothing to change, a blank name, or one over 80 characters */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Folder not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/chat": {
         parameters: {
             query?: never;
@@ -12601,6 +12845,8 @@ export interface paths {
                     max_date?: string;
                     /** @description Filter to chats imported from this source (e.g. 'openai', 'anthropic'). Used by the post-import thread picker. */
                     source?: "openai" | "anthropic";
+                    /** @description Only threads in this folder or shared sandbox (see `/chat-groups`), or `none` for threads in none. Omitted returns threads whatever they are in. */
+                    group_id?: string;
                 };
                 header?: never;
                 path?: never;
@@ -12673,10 +12919,15 @@ export interface paths {
                         /** @description Whether the chat is marked as favorite */
                         is_favorite?: boolean;
                         /**
-                         * @description Optional. `sandbox` creates the thread sandboxed; see the `context_scope` property of the Chat schema. Defaults to `account`.
+                         * @description Optional. `sandbox` creates the thread sandboxed; see the `context_scope` property of the Chat schema. Defaults to `account`, or to `sandbox` when `group_id` names a shared sandbox (where `account` is a 400).
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
+                        /**
+                         * Format: uuid
+                         * @description Optional. Creates the thread in this folder or shared sandbox (see `/chat-groups`). Creating a thread in a shared sandbox is the only way into one.
+                         */
+                        group_id?: string;
                     };
                 };
             };
@@ -12839,6 +13090,8 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
+                        /** @description Optional. Moves the thread into this folder; `""` takes it out of the one it is in. A thread can't be moved into a shared sandbox, nor out of one except together with `context_scope` `account`, which on its own takes it out too. Omit it to leave the thread where it is. */
+                        group_id?: string;
                     };
                 };
             };
@@ -12987,6 +13240,8 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
+                        /** @description Optional. Moves the thread into this folder; `""` takes it out of the one it is in. A thread can't be moved into a shared sandbox, nor out of one except together with `context_scope` `account`, which on its own takes it out too. Omit it to leave the thread where it is. */
+                        group_id?: string;
                     };
                 };
             };
@@ -13289,7 +13544,7 @@ export interface paths {
         };
         /**
          * Get chat context
-         * @description Returns the current scratchpad and checkpoint summary that power the chat session. For a sandboxed thread (`context_scope` of `sandbox`) `active_scratchpad` is the thread's own scratchpad for its current personality, never the personality's.
+         * @description Returns the current scratchpad and checkpoint summary that power the chat session. For a sandboxed thread (`context_scope` of `sandbox`) `active_scratchpad` is the thread's own scratchpad for its current personality, or the one its shared sandbox keeps, never the personality's.
          */
         get: {
             parameters: {
@@ -20359,6 +20614,7 @@ export interface components {
          *       "is_favorite": false,
          *       "archived": false,
          *       "context_scope": "account",
+         *       "group_id": null,
          *       "created_at": "2024-01-01T00:00:00Z",
          *       "updated_at": "2024-01-01T00:00:00Z"
          *     }
@@ -20394,10 +20650,15 @@ export interface components {
             /** @description When true, the thread is in the archive and omitted from default list responses */
             archived?: boolean;
             /**
-             * @description How much of the account the thread may read. `account` (the default) reads everything, as any thread. `sandbox` reads nothing outside itself: no memories except those created in the thread, no other conversation, not the personality's scratchpad, no account-wide files, jobs, skills or other personalities, and only the files uploaded to the thread. Memories it creates are Chat-scoped and visible only inside the thread. Instead of the personality's scratchpad it keeps its own, one per personality it runs as, which is deleted when the thread leaves the sandbox. It cannot schedule jobs or sort the gallery, and a sub-agent it runs keeps its own personality and no skills. It is created with no MCP connectors and with web search, page fetching, image generation and sub-agents in its `disabled_tools` (the owner can enable any of these afterwards), and it is never given the owner's name or auto-selected moods. Chosen at creation: a thread can leave the sandbox (`account`) but never enter one later.
+             * @description How much of the account the thread may read. `account` (the default) reads everything, as any thread. `sandbox` reads nothing outside itself: no memories except those created in the thread, no other conversation, not the personality's scratchpad, no account-wide files, jobs, skills or other personalities, and only the files uploaded to the thread. Memories it creates are Chat-scoped and visible only inside the thread. Instead of the personality's scratchpad it keeps its own, one per personality it runs as, which is deleted when the thread leaves the sandbox. It cannot schedule jobs or sort the gallery, and a sub-agent it runs keeps its own personality and no skills. It is created with no MCP connectors and with web search, page fetching, image generation and sub-agents in its `disabled_tools` (the owner can enable any of these afterwards), and it is never given the owner's name or auto-selected moods. Chosen at creation: a thread can leave the sandbox (`account`) but never enter one later. Threads of one shared sandbox (`group_id`) keep their scratchpads together: each reads and writes the same one for its personality, and it stays when a thread leaves. Everything else stays each thread's own.
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
+            /**
+             * Format: uuid
+             * @description The folder or shared sandbox the thread is in (see `/chat-groups`); null for none.
+             */
+            group_id?: string | null;
             /**
              * Format: uuid
              * @description Set on "What if…" branches: the thread this chat was branched from. The parent may since have been deleted (see `GET /chat/{id}/lineage`).
@@ -20412,6 +20673,28 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        /** @description A folder or shared sandbox (ADR 0x069). A thread is in at most one, its `group_id`. */
+        ChatGroup: {
+            /** Format: uuid */
+            id: string;
+            /** @description Not necessarily unique. */
+            name: string;
+            /**
+             * @description `account` is a folder: it only organizes, and threads move in and out freely. `sandbox` is a shared sandbox: threads are created in it, all of them sandboxed, and share one scratchpad per personality. Fixed when it is created.
+             * @enum {string}
+             */
+            context_scope: "account" | "sandbox";
+            /** @description Taken out of the sidebar by the owner. It only tidies that list. */
+            hidden: boolean;
+            /** @description Threads in it that are not archived. */
+            thread_count: number;
+            /** @description Archived threads in it. */
+            archived_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         ForkChatRequest: {
             /**
@@ -20478,7 +20761,7 @@ export interface components {
              */
             personality_id?: string;
             /**
-             * @description `sandbox` when `active_scratchpad` is the sandboxed thread's own; `account` when it is the personality's.
+             * @description `sandbox` when `active_scratchpad` is the sandboxed thread's own or its shared sandbox's; `account` when it is the personality's.
              * @enum {string}
              */
             context_scope: "account" | "sandbox";
@@ -20500,6 +20783,8 @@ export interface components {
             context_scope?: "account" | "sandbox";
             /** @description Scratchpad text to persist for the active personality. */
             active_scratchpad: string;
+            /** @description The `active_scratchpad` this text was edited from. Only a sandboxed thread's save uses it, since other threads may write the same scratchpad: notes added since are kept after the edit, and after any other change the save is refused (409). Without it the save replaces whatever is there. */
+            edited_from?: string;
         };
         /** @description User-configured remote MCP server. Authentication token is never returned by API responses. */
         MCPServer: {
@@ -20941,7 +21226,7 @@ export interface components {
             /** @description First 12 hex characters of the SHA-256 of the checkpoint summary that was in context. */
             summary_sha?: string;
             /**
-             * @description The chat's context scope when this turn ran. A sandboxed turn has only memories created in the chat and only its own sandbox scratchpad, never the personality's. Always present on turns with a manifest.
+             * @description The chat's context scope when this turn ran. A sandboxed turn has only memories created in the chat and only its sandbox's scratchpad, never the personality's. Always present on turns with a manifest.
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
@@ -22677,11 +22962,11 @@ export interface components {
             listen: boolean;
             /** @description How many of those decisions the channel may use a day (UTC). Each costs one call on the simple background model; a decision to join also starts a turn. */
             listen_daily_checks: number;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account, or that it is in a shared sandbox, whose notes other threads go by. Without it the relay does not answer such a thread, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
-            /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
+            /** @description Whether the bound thread is sandboxed on its own right now; false in a shared sandbox, which needs the acknowledgement too (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
             status: "active" | "broken";
@@ -22717,7 +23002,7 @@ export interface components {
             listen: boolean;
             /** @default 100 */
             listen_daily_checks: number;
-            /** @description Acknowledge binding an existing thread that is not sandboxed */
+            /** @description Acknowledge binding an existing thread that is not sandboxed, or that is in a shared sandbox */
             allow_unrestricted?: boolean;
             /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
             post_without_asking?: boolean;
@@ -22882,11 +23167,11 @@ export interface components {
             deny_pubkeys: string[];
             /** @description Whether other agents (events carrying an owner attestation) may start turns */
             answer_agents: boolean;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, or that it is in a shared sandbox. Without it the relay does not answer such a thread. */
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
-            /** @description Whether the bound thread is sandboxed right now (computed) */
+            /** @description Whether the bound thread is sandboxed on its own right now; false in a shared sandbox, which needs the acknowledgement too (computed) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
             status: "active" | "broken";
@@ -23051,11 +23336,11 @@ export interface components {
             deny_user_ids: string[];
             /** @description Let other apps' bots start turns, behind the relay's loop guard (ADR 0x031) */
             answer_agents: boolean;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed. Without it the relay answers only sandboxed threads. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, or that it is in a shared sandbox. Without it the relay does not answer such a thread. */
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
             post_without_asking: boolean;
-            /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
+            /** @description Whether the bound thread is sandboxed on its own right now; false in a shared sandbox, which needs the acknowledgement too (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
             status: "active" | "broken";
@@ -23085,7 +23370,7 @@ export interface components {
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
-            /** @description Acknowledge binding an existing thread that is not sandboxed */
+            /** @description Acknowledge binding an existing thread that is not sandboxed, or that is in a shared sandbox */
             allow_unrestricted?: boolean;
             /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
             post_without_asking?: boolean;

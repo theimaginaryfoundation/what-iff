@@ -21,6 +21,10 @@ import (
 // the room again.
 var ErrScratchpadFull = errors.New("scratchpad is full")
 
+// ErrScratchpadChanged is returned by EditSandboxScratchpad when saving the edit would undo a change
+// the editor hasn't seen.
+var ErrScratchpadChanged = errors.New("scratchpad was changed since it was read")
+
 // scratchpadNoteSeparator sits between appended notes.
 const scratchpadNoteSeparator = "\n\n"
 
@@ -119,25 +123,34 @@ func (d *Datastore) RewritePersonalityScratchpad(ctx context.Context, userID, pe
 }
 
 // rewrittenKeepingLateNotes is rewritten plus whatever was appended to stored after base was read.
+// When stored no longer starts with base it was replaced meanwhile, and rewritten replaces it in turn.
+func rewrittenKeepingLateNotes(stored, base, rewritten string) string {
+	late, ok := notesAddedSince(stored, base)
+	if !ok || late == "" {
+		return rewritten
+	}
+	return JoinScratchpadNote(rewritten, late)
+}
+
+// notesAddedSince is what was appended to a scratchpad after base was read, or false when stored is
+// not base with something appended.
 //
 // An append stores base without its trailing whitespace (JoinScratchpadNote), so base is compared
 // trimmed: a note appended to "facts" followed by blank lines, spaces or CRLF is stored as
 // "facts", a blank line, then the note. What follows the trimmed base must start a new line or be
-// nothing: "facts" edited to "factsheet" is a replacement, not a note.
-func rewrittenKeepingLateNotes(stored, base, rewritten string) string {
+// blank: "facts" edited to "factsheet" is a replacement, not a note, and "facts " is still "facts".
+// isSameOrAddedTo in web/app's scratchpad.service.ts is the same rule.
+func notesAddedSince(stored, base string) (string, bool) {
 	base = strings.TrimRight(base, " \t\r\n")
-	if !strings.HasPrefix(stored, base) {
-		return rewritten
-	}
-	rest := strings.TrimPrefix(stored, base)
-	if base != "" && rest != "" && !strings.HasPrefix(rest, "\n") && !strings.HasPrefix(rest, "\r\n") {
-		return rewritten
+	rest, ok := strings.CutPrefix(stored, base)
+	if !ok {
+		return "", false
 	}
 	late := strings.TrimSpace(rest)
-	if late == "" {
-		return rewritten
+	if base != "" && late != "" && !strings.HasPrefix(rest, "\n") && !strings.HasPrefix(rest, "\r\n") {
+		return "", false
 	}
-	return JoinScratchpadNote(rewritten, late)
+	return late, true
 }
 
 // lockOwnedPersonalityTx loads userID's personality inside tx, locking the row on dialects that

@@ -1,3 +1,4 @@
+import { ChatGroup } from '../../core/models/chat-group.model';
 import { Chat } from '../../core/models/chat.model';
 import { ChatMessage } from '../../core/models/message.model';
 import { CompactionEvent } from '../../core/models/memory.model';
@@ -73,12 +74,12 @@ function buildThread(
 }
 
 /** A thread whose replies carry sample tool calls, for looking at the tool-call panels. */
-function buildToolThread(id: string, name: string, day: number): PreviewThread {
+function buildToolThread(id: string, name: string, day: number, extra: Partial<Chat>): PreviewThread {
   const thread = buildThread(
     id,
     name,
     day,
-    { tags: ['travel'] },
+    extra,
     PREVIEW_TOOL_TURNS.map(([user, assistant]) => [user, assistant]),
   );
   PREVIEW_TOOL_TURNS.forEach(([, , calls], turn) => {
@@ -101,13 +102,31 @@ const EXPRESSIONS = ['curious', 'thoughtful', 'warm', 'focused', 'playful'];
 
 export const FIRST_THREAD_ID = threadId(1);
 
+const groupId = (n: number) => `00000000-0000-4000-8000-00000000010${n}`;
+const TRIPS = groupId(1);
+const HARBOR_MYSTERY = groupId(2);
+
+/** A folder with threads, a shared sandbox (ADR 0x069), and an empty folder. The preview backend counts their threads. */
+export function createPreviewGroups(): Omit<ChatGroup, 'thread_count' | 'archived_count'>[] {
+  const at = '2026-12-10T09:00:00.000Z';
+  const group = (id: string, name: string, context_scope: ChatGroup['context_scope']) => ({
+    id,
+    name,
+    context_scope,
+    hidden: false,
+    created_at: at,
+    updated_at: at,
+  });
+  return [group(TRIPS, 'Trips', 'account'), group(HARBOR_MYSTERY, 'Harbor mystery', 'sandbox'), group(groupId(3), 'Recipes', 'account')];
+}
+
 export function createPreviewThreads(): PreviewThread[] {
   return [
     buildThread(
       threadId(1),
       'Planning a week in Kyoto',
       14,
-      { is_favorite: true, tags: ['travel'] },
+      { is_favorite: true, tags: ['travel'], group_id: TRIPS },
       [
         [
           'I have seven days in Kyoto in early April. Where do I start?',
@@ -165,7 +184,20 @@ export function createPreviewThreads(): PreviewThread[] {
       ['Suggest a title.', 'Three options:\n\n- **Clear Weather**\n- **The Lamp in Daylight**\n- **Thirty-One Years of Fog**'],
       ['The second one.', '**The Lamp in Daylight** it is. Want me to outline the middle section next?'],
     ]),
-    buildToolThread(threadId(4), 'Tool calls: trip research', 13),
+    buildToolThread(threadId(4), 'Tool calls: trip research', 13, { tags: ['travel'], group_id: TRIPS }),
+    buildThread(threadId(5), 'Session 2: the ferry log', 12, { context_scope: 'sandbox', group_id: HARBOR_MYSTERY }, [
+      [
+        'I ask the harbor master for the ferry log.',
+        'Odell hands it over without looking at you. The page for Tuesday has been cut out, very neatly.',
+      ],
+      ['Is there anything on the next page?', 'Dents from a heavy pen. You can make out a time, **4:40**, and half a name: *Mar*.'],
+    ]),
+    buildThread(threadId(6), 'Session 1: the missing ferry', 11, { context_scope: 'sandbox', group_id: HARBOR_MYSTERY }, [
+      [
+        'Let’s play a mystery. I’m a retired postwoman in a small harbor town.',
+        'The bell on the pier has not rung this morning, Inge. The ferry is an hour late, and nobody at the harbor will say so out loud.',
+      ],
+    ]),
   ];
 }
 
@@ -209,9 +241,10 @@ function addExpressionReasons(messages: ChatMessage[]): void {
 
 /**
  * Sample checkpoints, one per state of the chat's checkpoint marker: a full one, one that stopped part
- * way, and (in CHECKPOINT_MESSAGES only) one with no record.
+ * way, and (in CHECKPOINT_MESSAGES only) one with no record. The last is of a thread in the shared
+ * sandbox, whose scratchpad its other threads use too.
  */
-const CHECKPOINT_MESSAGES = [`${threadId(1)}-6`, `${threadId(2)}-4`, `${threadId(3)}-4`];
+const CHECKPOINT_MESSAGES = [`${threadId(1)}-6`, `${threadId(2)}-4`, `${threadId(3)}-4`, `${threadId(5)}-4`];
 
 function markCheckpoints(messages: ChatMessage[]): void {
   for (const m of messages) if (CHECKPOINT_MESSAGES.includes(m.id)) m.checkpoint_completed_at = m.sent_at;
@@ -220,6 +253,7 @@ function markCheckpoints(messages: ChatMessage[]): void {
 export function previewCheckpoints(): CompactionEvent[] {
   const at = '2026-12-14T14:08:00.000Z';
   const snapshot = (id: string, kind: 'summary' | 'scratchpad', content: string) => ({ id, kind, content, created_at: at });
+  const sandboxNotes = (id: string, content: string) => ({ ...snapshot(id, 'scratchpad', content), chat_id: threadId(5) });
   const memory = (n: number, content: string) => ({ memory_id: `preview-memory-${n}`, content, scope: 'User' });
   return [
     {
@@ -304,6 +338,22 @@ export function previewCheckpoints(): CompactionEvent[] {
         entries: [],
         started_at: at,
       },
+      created_at: at,
+      updated_at: at,
+    },
+    {
+      id: 'preview-checkpoint-3',
+      chat_id: threadId(5),
+      chat_name: 'Session 2: the ferry log',
+      personality_id: 'atlas',
+      assistant_message_id: CHECKPOINT_MESSAGES[3],
+      reason: 'assistant_messages_since_checkpoint (5) >= 5',
+      new_summary: snapshot('s4', 'summary', 'Inge got the ferry log from Odell. The page for Tuesday is cut out.'),
+      old_scratchpad: sandboxNotes('p3', 'Inge is a retired postwoman.\nThe ferry never arrived on Tuesday.'),
+      new_scratchpad: sandboxNotes(
+        'p4',
+        'Inge is a retired postwoman.\nThe ferry never arrived on Tuesday.\nThe log for that day is cut out: 4:40, "Mar...".',
+      ),
       created_at: at,
       updated_at: at,
     },

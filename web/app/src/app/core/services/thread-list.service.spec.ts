@@ -5,6 +5,7 @@ import { signal } from '@angular/core';
 import { of, Subject, throwError } from 'rxjs';
 
 import { AgentJobService } from './agent-job.service';
+import { ChatGroupService } from './chat-group.service';
 import { ChatService } from './chat.service';
 import { ThreadListService } from './thread-list.service';
 import { Chat, PatchChatRequest } from '../models/chat.model';
@@ -26,9 +27,11 @@ describe('ThreadListService', () => {
   let chatService: Pick<MockedObject<ChatService>, 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead' | 'getChat'>;
 
   let agentJobService: { listAgentJobs: ReturnType<typeof vi.fn> };
+  let chatGroups: { load: ReturnType<typeof vi.fn>; get: ReturnType<typeof vi.fn>; loaded: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     clearRecentOpenedThreadIds();
+    chatGroups = { load: vi.fn().mockResolvedValue(undefined), get: vi.fn().mockReturnValue(null), loaded: vi.fn().mockReturnValue(false) };
     agentJobService = { listAgentJobs: vi.fn().mockReturnValue(of({ results: [], total_count: 0, page: 1 })) };
     chatService = {
       listAllChats: vi.fn().mockName('ChatService.listAllChats'),
@@ -52,6 +55,7 @@ describe('ThreadListService', () => {
         ThreadListService,
         { provide: ChatService, useValue: chatService },
         { provide: AgentJobService, useValue: agentJobService },
+        { provide: ChatGroupService, useValue: chatGroups },
       ],
     });
     service = TestBed.inject(ThreadListService);
@@ -93,6 +97,15 @@ describe('ThreadListService', () => {
     expect(service.filteredThreads()[0].is_favorite).toBe(true);
   });
 
+  it('keeps the unread badge through a change, whose answer never counts unread messages', async () => {
+    chatService.listAllChats.mockReturnValue(of({ chats: [makeChat({ id: 'a', unread_count: 3 })], truncated: false }));
+    chatService.patchChat.mockReturnValue(of(makeChat({ id: 'a', is_favorite: true, unread_count: 0 })));
+    await service.refresh();
+
+    await service.togglePinned(service.loadedThreads()[0]);
+    expect(service.loadedThreads()[0]).toMatchObject({ is_favorite: true, unread_count: 3 });
+  });
+
   it('adopts a thread saved elsewhere, and never adds one it does not hold', async () => {
     await service.refresh();
 
@@ -101,6 +114,149 @@ describe('ThreadListService', () => {
 
     expect(service.loadedThreads().find(t => t.id === 'a')?.context_scope).toBe('account');
     expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'b']);
+  });
+
+  describe('folders', () => {
+    /** As the server keeps a chat: '' takes it out of its folder. */
+    const saveChat = (id: string, patch: PatchChatRequest) =>
+      of(makeChat({ id, ...(patch as Partial<Chat>), group_id: patch.group_id || null }));
+
+    beforeEach(() => {
+      chatService.patchChat.mockImplementation(saveChat);
+    });
+
+    it('moves threads in and out and counts the folders once', async () => {
+      await service.refresh();
+      chatGroups.load.mockClear();
+
+      await service.bulkMove(service.loadedThreads(), 'garden');
+      expect(chatService.patchChat).toHaveBeenCalledWith('a', { group_id: 'garden' });
+      expect(service.loadedThreads().map(t => t.group_id)).toEqual(['garden', 'garden']);
+      expect(chatGroups.load).toHaveBeenCalledTimes(1);
+
+      await service.moveThread(service.loadedThreads()[0], null);
+      expect(chatService.patchChat).toHaveBeenLastCalledWith('a', { group_id: '' });
+      expect(service.loadedThreads().map(t => t.group_id)).toEqual([null, 'garden']);
+      expect(chatGroups.load).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks nothing of the server for a thread that is already there, so a move can be tried again', async () => {
+      await service.refresh();
+      chatService.patchChat.mockImplementation((id, patch) => (id === 'a' ? throwError(() => new Error('busy')) : saveChat(id, patch)));
+      vi.spyOn(console, 'error').mockReturnValue(undefined);
+      const threads = service.loadedThreads();
+
+      await service.bulkMove(threads, 'garden');
+      expect(service.actionError()).toBe('busy');
+      expect(service.loadedThreads().map(t => t.group_id ?? null)).toEqual([null, 'garden']);
+
+      chatService.patchChat.mockClear();
+      chatService.patchChat.mockImplementation(saveChat);
+      await service.bulkMove(threads, 'garden');
+      expect(chatService.patchChat).toHaveBeenCalledTimes(1);
+      expect(service.actionError()).toBeNull();
+    });
+
+    it('counts the folder that an opened archived thread moves to', async () => {
+      await service.refresh();
+      const archived = makeChat({ id: 'old', archived: true });
+      service.rememberOpenedThread(archived);
+      await service.bulkMove([archived], 'garden');
+      expect(service.openedThreadsOutsideList()[0].group_id).toBe('garden');
+      expect(chatGroups.load).toHaveBeenCalledTimes(1);
+
+      chatService.patchChat.mockClear();
+      await service.bulkMove([archived], 'garden');
+      expect(chatService.patchChat).not.toHaveBeenCalled();
+    });
+
+    it('keeps the threads of a deleted folder, outside any', async () => {
+      await service.refresh();
+      await service.moveThread(service.loadedThreads()[0], 'garden');
+      service.setGroupFilter('garden');
+
+      service.forgetGroup('garden');
+
+      expect(service.loadedThreads().map(t => [t.id, t.group_id ?? null])).toEqual([
+        ['a', null],
+        ['b', null],
+      ]);
+      expect(service.selectedGroupId()).toBeNull();
+    });
+
+    it('narrows the loaded list on screen, and asks the server only when the list is cut off', async () => {
+      await service.refresh();
+      chatService.listAllChats.mockClear();
+      service.setGroupFilter('garden');
+      expect(chatService.listAllChats).not.toHaveBeenCalled();
+
+      // The sidebar reads the same list, so the folder's own threads come on top of the others.
+      chatService.listAllChats.mockImplementation((_, filters) =>
+        of(
+          filters?.group_id
+            ? { chats: [makeChat({ id: 'a', group_id: 'garden' }), makeChat({ id: 'old', group_id: 'garden' })], truncated: false }
+            : { chats: [makeChat({ id: 'a', group_id: 'garden' }), makeChat({ id: 'b' })], truncated: true },
+        ),
+      );
+      await service.refresh();
+      expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, { group_id: 'garden' });
+      expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'b', 'old']);
+      expect(service.listTruncated()).toBe(false);
+      expect(service.loading()).toBe(false);
+
+      service.setGroupFilter(null);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, undefined);
+    });
+
+    it('asks for the threads of a folder that was chosen while a cut-off list was on its way', async () => {
+      const list = new Subject<{ chats: Chat[]; truncated: boolean }>();
+      chatService.listAllChats.mockReturnValueOnce(list);
+      const refreshing = service.refresh();
+      service.setGroupFilter('garden');
+      chatService.listAllChats.mockReturnValue(of({ chats: [makeChat({ id: 'old', group_id: 'garden' })], truncated: false }));
+      list.next({ chats: [makeChat({ id: 'a' })], truncated: true });
+      list.complete();
+      await refreshing;
+      expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, { group_id: 'garden' });
+      expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'old']);
+      expect(service.holdsAllActive()).toBe(false);
+
+      // The threads with jobs are all there, so choosing among them asks for nothing.
+      service.setScope('jobs');
+      await vi.waitFor(() => expect(service.loading()).toBe(false));
+      chatService.listAllChats.mockClear();
+      service.setGroupFilter(null);
+      expect(chatService.listAllChats).not.toHaveBeenCalled();
+      expect(service.loading()).toBe(false);
+    });
+
+    it('loads the folders again for one made on another device', async () => {
+      chatService.listAllChats.mockReturnValue(of({ chats: [makeChat({ id: 'a', group_id: 'elsewhere' })], truncated: false }));
+      await service.refresh();
+      expect(chatGroups.load).not.toHaveBeenCalled();
+
+      chatGroups.loaded.mockReturnValue(true);
+      await service.refresh();
+      expect(chatGroups.load).toHaveBeenCalledTimes(1);
+
+      chatGroups.get.mockReturnValue({ id: 'elsewhere' });
+      await service.refresh();
+      expect(chatGroups.load).toHaveBeenCalledTimes(1);
+    });
+
+    it('lists a thread that was just created, once', async () => {
+      await service.refresh();
+      service.addThread(makeChat({ id: 'c', group_id: 'garden' }));
+      service.addThread(makeChat({ id: 'c', group_id: 'garden' }));
+      expect(service.loadedThreads().map(t => t.id)).toEqual(['c', 'a', 'b']);
+      expect(chatGroups.load).toHaveBeenCalledTimes(1);
+
+      service.setScope('archived');
+      service.addThread(makeChat({ id: 'd', group_id: 'garden' }));
+      expect(service.loadedThreads().map(t => t.id)).not.toContain('d');
+      expect(chatGroups.load).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('rolls back optimistic delete on failure', async () => {

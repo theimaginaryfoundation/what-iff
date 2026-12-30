@@ -1,0 +1,156 @@
+<section class="folders" aria-labelledby="sidebar-folders-title">
+  <header class="folders__header">
+    <span id="sidebar-folders-title">Folders</span>
+    <button #newFolder type="button" class="folders__new" data-testid="sidebar-new-folder" (click)="actions.openCreate()">
+      <ui-plus-icon [size]="12" />
+      New folder
+    </button>
+  </header>
+
+  <ul class="folders__list">
+    @for (folder of folders(); track folder.group.id) {
+      @let group = folder.group;
+      @let open = openIds().has(group.id);
+      <li
+        class="folder"
+        [class.folder--hidden]="group.hidden"
+        [class.folder--drop]="dropFolderId() === group.id"
+        data-testid="sidebar-folder"
+        (dragover)="onDragOver($event, group)"
+        (dragleave)="onDragLeave($event)"
+        (drop)="onDrop($event, group)"
+      >
+        <div class="folder__row" [class.folder__row--menu-open]="menuFolderId() === group.id">
+          <button
+            type="button"
+            class="folder__toggle"
+            [attr.aria-expanded]="open"
+            [attr.aria-controls]="'sidebar-folder-' + group.id"
+            [uiTooltip]="group.name"
+            truncatedOnly
+            [truncationTarget]="folderName"
+            placement="right"
+            (click)="toggle(group)"
+          >
+            <svg
+              class="folder__chevron"
+              [class.folder__chevron--open]="open"
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="9 6 15 12 9 18" />
+            </svg>
+            @if (isSharedSandbox(group)) {
+              <span class="folder__icon folder__icon--sandbox" role="img" aria-label="Shared sandbox" uiTooltip="Shared sandbox">
+                <ui-folder-icon [size]="16" [shielded]="true" />
+              </span>
+            } @else {
+              <ui-folder-icon class="folder__icon" [size]="16" />
+            }
+            <span #folderName class="folder__name">{{ group.name }}</span>
+            <span class="folder__count"
+              >{{ group.thread_count }}<span class="sr-only">{{ group.thread_count === 1 ? " thread" : " threads" }}</span></span
+            >
+            @if (!open && folder.unread > 0) {
+              <span class="folder__unread" [attr.aria-label]="folder.unread + ' unread messages'">{{ folder.unread }}</span>
+            }
+          </button>
+          @if (!selecting()) {
+            <div class="folder__actions">
+              <button
+                type="button"
+                class="folder__new-thread"
+                [attr.aria-label]="'New thread in ' + group.name"
+                uiTooltip="New thread"
+                data-testid="sidebar-folder-new-thread"
+                (click)="startThread(group)"
+              >
+                <ui-plus-icon [size]="14" />
+              </button>
+              <app-row-menu
+                #menu
+                [label]="'Actions for ' + group.name"
+                triggerTestId="sidebar-folder-menu"
+                (openChange)="menuFolderId.set($event ? group.id : null)"
+              >
+                <ng-template>
+                  <button appRowMenuItem data-testid="sidebar-folder-menu-manager" (click)="showAll.emit(group)">
+                    Open in Thread Manager
+                  </button>
+                  <!-- Closed before the dialog opens, which gives focus back to what had it. -->
+                  <button
+                    appRowMenuItem
+                    data-testid="sidebar-folder-menu-rename"
+                    (click)="menu.closeAndRefocus(); actions.openRename(group)"
+                  >
+                    Rename…
+                  </button>
+                  <button
+                    appRowMenuItem
+                    data-testid="sidebar-folder-menu-hide"
+                    (click)="menu.closeAndRefocus(); setHidden(group, !group.hidden)"
+                  >
+                    {{ group.hidden ? "Show in sidebar" : "Hide from sidebar" }}
+                  </button>
+                  <button appRowMenuItem data-testid="sidebar-folder-menu-delete" (click)="menu.closeAndRefocus(); remove(group)">
+                    Delete…
+                  </button>
+                </ng-template>
+              </app-row-menu>
+            </div>
+          }
+        </div>
+
+        <div class="folder__threads" [id]="'sidebar-folder-' + group.id" [hidden]="!open">
+          @if (open) {
+            @for (thread of folder.threads; track thread.id) {
+              <ng-container [ngTemplateOutlet]="threadRow()" [ngTemplateOutletContext]="{ $implicit: thread }" />
+            }
+            @if (folder.threads.length === 0) {
+              @if (group.thread_count === 0) {
+                <p class="folder__note">
+                  {{ group.archived_count > 0 ? "No active threads (" + group.archived_count + " archived)." : "No threads here yet." }}
+                </p>
+              } @else if (loading()) {
+                <p class="folder__note">Loading…</p>
+              } @else if (filtered()) {
+                <p class="folder__note">
+                  {{ folder.total === null ? "None of the latest threads match the filter." : "No threads here match the filter." }}
+                </p>
+              }
+            }
+            @if ((folder.total === null || folder.total > folder.threads.length) && !(loading() && folder.threads.length === 0)) {
+              <button
+                type="button"
+                class="folder__show-all"
+                [attr.aria-label]="'Show all ' + (folder.total === null ? '' : folder.total + ' ') + 'threads in ' + group.name"
+                data-testid="sidebar-folder-show-all"
+                (click)="showAll.emit(group)"
+              >
+                Show all {{ folder.total ?? "" }}
+              </button>
+            }
+          }
+        </div>
+      </li>
+    }
+  </ul>
+  @if (hiddenCount() > 0) {
+    <button
+      type="button"
+      class="folders__hidden"
+      [attr.aria-expanded]="showHidden()"
+      data-testid="sidebar-hidden-folders"
+      (click)="showHidden.set(!showHidden())"
+    >
+      {{ showHidden() ? "Put hidden folders away" : "Show " + hiddenCount() + " hidden" }}
+    </button>
+  }
+</section>

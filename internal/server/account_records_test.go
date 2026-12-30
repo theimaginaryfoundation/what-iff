@@ -74,7 +74,9 @@ func newAccount(t *testing.T, s *Server, c *ent.Client, name string) account {
 	connector := c.MCPServer.Create().SetOwner(u).SetName(secret).SetServerURL(deadAddress).SetDescription(secret).SaveX(ctx)
 	add("connector", connector.ID)
 
-	ch := c.Chat.Create().SetName(secret).SetOwner(u).SetPersonality(p).SaveX(ctx)
+	folder := c.ChatGroup.Create().SetUserID(u.ID).SetName(secret).SaveX(ctx)
+	add("folder", folder.ID)
+	ch := c.Chat.Create().SetName(secret).SetOwner(u).SetPersonality(p).SetGroup(folder).SaveX(ctx)
 	add("chat", ch.ID)
 	msg := c.ChatMessage.Create().SetChat(ch).SetMessage(secret).SetOrigin(chatmessage.OriginAssistant).
 		SetSentAt(time.Now()).SetBookmarked(true).SaveX(ctx)

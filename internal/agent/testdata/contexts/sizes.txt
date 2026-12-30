@@ -33,6 +33,8 @@ scratchpad                                   claude                  1    8081  
 scratchpad                                   gemini                  1    7941       0
 scratchpad                                   chat-completions        1    7940       0
 sandboxed                                    openai                  1    5734       0
+shared-sandbox                               openai                  1    5720       0
+shared-sandbox                               openai                  2    5768    5293
 image-now                                    openai                  1    7960       0
 image-now                                    openai                  2    7959    6940
 image-now                                    claude                  1    8123       0

@@ -17,4 +17,5 @@ export { ProfileSettingsModal } from './profile-settings.modal';
 export { BackgroundModelsStep, ProviderKeyPrompt, ProvidersTab, type ProviderFormFields } from './provider-keys';
 export { RegisterPage, type RegistrationDetails } from './register.page';
 export { SkillsPage } from './skills.page';
+export { ThreadFolders } from './thread-folders.page';
 export { ThreadListPanel } from './thread-list-panel.page';

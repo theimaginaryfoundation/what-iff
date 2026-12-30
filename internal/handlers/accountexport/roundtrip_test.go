@@ -32,6 +32,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/agentjob"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	"github.com/theimaginaryfoundation/what-iff/ent/chatgroup"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/ent/memory"
 	"github.com/theimaginaryfoundation/what-iff/ent/migrate"
@@ -163,7 +164,8 @@ func (s *server) seed(userID uuid.UUID) {
 		SetRecommendedModel(chatModel.String()).SetReasoningEffort(mood.ReasoningEffortLow).SetAgentLoop(mood.AgentLoopAdvanced).
 		AddPersonalityIDs(ada.ID).AddRitualIDs(skill.ID).SetCreatedAt(at).SetUpdatedAt(at.Add(time.Hour)).SaveX(ctx)
 
-	chat := c.Chat.Create().SetOwnerID(userID).SetName("Planning").SetCreatedAt(at).SetLastMessageTime(at.Add(2 * time.Minute)).
+	work := c.ChatGroup.Create().SetUserID(userID).SetName("Work").SetHidden(true).SaveX(ctx)
+	chat := c.Chat.Create().SetOwnerID(userID).SetName("Planning").SetGroupID(work.ID).SetCreatedAt(at).SetLastMessageTime(at.Add(2 * time.Minute)).
 		SetCheckpointSummary("They planned.").SetCheckpointUserMessageCount(3).SetLastCheckpointAt(at.Add(time.Minute)).
 		SetDisabledTools([]string{"web_search"}).SetTags([]string{"work"}).SetVoiceAutoplay(true).SetIsFavorite(true).
 		SetIsAutoMood(false).SetArchived(true).SetContextDepth(entchat.ContextDepthExtended).
@@ -179,6 +181,16 @@ func (s *server) seed(userID uuid.UUID) {
 		SetContextScope(entchat.ContextScopeSandbox).SetPersonalityID(ada.ID).SaveX(ctx)
 	c.ChatMessage.Create().SetChatID(sandbox.ID).SetOrigin(chatmessage.OriginUser).SetMessage("Only here").SetSentAt(at.Add(time.Hour)).ExecX(ctx)
 	c.SandboxScratchpad.Create().SetUserID(userID).SetChatID(sandbox.ID).SetPersonalityID(ada.ID).SetContent("kept in here").ExecX(ctx)
+
+	table := c.ChatGroup.Create().SetUserID(userID).SetName("Game table").SetContextScope(chatgroup.ContextScopeSandbox).SaveX(ctx)
+	c.ChatGroupScratchpad.Create().SetUserID(userID).SetGroupID(table.ID).SetPersonalityID(ada.ID).SetContent("the dragon is Ember").ExecX(ctx)
+	for i, name := range []string{"Session one", "Session two"} {
+		session := c.Chat.Create().SetOwnerID(userID).SetName(name).SetCreatedAt(at.Add(time.Duration(i+2) * time.Hour)).
+			SetLastMessageTime(at.Add(time.Duration(i+2) * time.Hour)).SetGroupID(table.ID).
+			SetContextScope(entchat.ContextScopeSandbox).SetPersonalityID(ada.ID).SaveX(ctx)
+		c.ChatMessage.Create().SetChatID(session.ID).SetOrigin(chatmessage.OriginUser).SetMessage("We begin " + name).
+			SetSentAt(at.Add(time.Duration(i+2) * time.Hour)).ExecX(ctx)
+	}
 
 	c.Memory.Create().SetOwnerID(userID).SetScope(memory.ScopeUser).SetContent("Likes tea").SetConfidence(0.9).SetStarred(true).
 		SetPinnedPersonalityID(ada.ID).SetCreatedAt(at).ExecX(ctx)
@@ -212,7 +224,7 @@ func (s *server) seed(userID uuid.UUID) {
 
 // rowNames is the column that names a row, for comparing links between two accounts.
 var rowNames = map[string]string{
-	"agent_jobs": "title", "chats": "name", "chat_messages": "message", "models": "name", "moods": "name",
+	"agent_jobs": "title", "chat_groups": "name", "chats": "name", "chat_messages": "message", "models": "name", "moods": "name",
 	"personalities": "name", "rituals": "slug",
 }
 
@@ -336,7 +348,7 @@ func TestAccountExportRoundTrip(t *testing.T) {
 	archive := source.export(alice)
 	result := target.importZip(bob, archive, nil)
 	requireSameContents(t, want, target.contents())
-	require.Equal(t, 2, result.Conversations.Imported)
+	require.Equal(t, 4, result.Conversations.Imported)
 	require.Equal(t, 2, result.Memories.ImportedCount)
 	require.Equal(t, models.SectionImportCounts{Created: 2}, result.Personalities)
 	require.Equal(t, models.SectionImportCounts{Created: 3}, result.Entities)
