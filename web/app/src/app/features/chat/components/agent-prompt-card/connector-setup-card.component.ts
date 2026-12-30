@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { AgentPromptPayload, AgentPromptResponse } from '../../../../core/models/job.model';
 import { MCPServer, MCPServerOAuthDiscovery } from '../../../../core/models/mcp-server.model';
 import { AccessGate } from '../../../../core/services/access-gate';
+import { ConnectorSignInService } from '../../../../core/services/connector-sign-in.service';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
 
 import {
@@ -29,6 +30,7 @@ export class ConnectorSetupCardComponent {
   readonly chatId = input<string | null>(null);
   readonly answer = output<AgentPromptResponse>();
   private readonly api = inject(MCPServerService);
+  private readonly signIns = inject(ConnectorSignInService);
   private readonly destroyRef = inject(DestroyRef);
   readonly allowed = toSignal(inject(AccessGate).hasAccess(), { initialValue: false });
   readonly busy = signal(false);
@@ -254,6 +256,8 @@ export class ConnectorSetupCardComponent {
         this.error.set('Sign-in was blocked because the authorization address did not match the saved provider endpoint.');
         return;
       }
+      // The provider opens in a new tab, which may have no session of its own when it comes back.
+      this.signIns.expectAnswer(url);
       this.signInUrl.set(url);
     });
   }

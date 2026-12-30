@@ -2,6 +2,7 @@ package mcpoauth
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,10 @@ type fakeStore struct {
 	createdVerifier string
 	createdRedirect string
 	consumeRedirect string
+	sessionErr      error
+	consumed        int
+	taken           *models.MCPOAuthSession
+	takenErr        error
 	savedTokenSet   *models.MCPOAuthTokenSet
 	saveErr         error
 }
@@ -35,7 +40,17 @@ func (f *fakeStore) CreateMCPOAuthSession(_ context.Context, _ uuid.UUID, _ mode
 	f.createdRedirect = redirectAfter
 	return &models.MCPOAuthSession{State: state, CodeVerifier: codeVerifier}, nil
 }
-func (f *fakeStore) ConsumeMCPOAuthSessionByState(context.Context, string) (*models.MCPOAuthSession, *models.MCPServer, error) {
+func (f *fakeStore) MCPOAuthSessionRedirect(context.Context, string) (string, error) {
+	return f.consumeRedirect, f.sessionErr
+}
+func (f *fakeStore) ConsumeMCPOAuthSession(_ context.Context, userID uuid.UUID, _ string) (*models.MCPOAuthSession, *models.MCPServer, error) {
+	if f.sessionErr != nil {
+		return nil, nil, f.sessionErr
+	}
+	if userID != f.server.UserID {
+		return nil, nil, datastore.ErrMCPOAuthSessionOtherUser
+	}
+	f.consumed++
 	return &models.MCPOAuthSession{
 		UserID:        f.server.UserID,
 		MCPServerID:   f.server.ID,
@@ -43,6 +58,9 @@ func (f *fakeStore) ConsumeMCPOAuthSessionByState(context.Context, string) (*mod
 		CodeVerifier:  f.createdVerifier,
 		RedirectAfter: f.consumeRedirect,
 	}, f.server, nil
+}
+func (f *fakeStore) TakenMCPOAuthSession(context.Context, uuid.UUID, string) (*models.MCPOAuthSession, *models.MCPServer, error) {
+	return f.taken, f.server, f.takenErr
 }
 func (f *fakeStore) SaveMCPServerOAuthTokens(_ context.Context, _, _ uuid.UUID, set models.MCPOAuthTokenSet) error {
 	copy := set
@@ -84,7 +102,7 @@ func TestStartAuthBuildsAuthorizeURL(t *testing.T) {
 	require.NotEmpty(t, store.createdVerifier)
 }
 
-func TestHandleCallbackExchangesAndStoresTokens(t *testing.T) {
+func TestFinishSignInExchangesAndStoresTokens(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		w.Header().Set("Content-Type", "application/json")
@@ -108,7 +126,7 @@ func TestHandleCallbackExchangesAndStoresTokens(t *testing.T) {
 		AllowedRedirects:    []string{"http://localhost:4200"},
 	})
 	store.createdVerifier = "verifier"
-	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "auth-code"})
 	redirectURL, success := res.RedirectURL, res.Success
 	require.NoError(t, err)
 	require.True(t, success)
@@ -155,7 +173,7 @@ func TestStartAuthRejectsInvalidURLs(t *testing.T) {
 	require.Contains(t, err.Error(), "invalid oauth auth url")
 }
 
-func TestHandleCallbackFailsOnMalformedTokenJSON(t *testing.T) {
+func TestFinishSignInFailsOnMalformedTokenJSON(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`not-json`))
@@ -178,7 +196,7 @@ func TestHandleCallbackFailsOnMalformedTokenJSON(t *testing.T) {
 		AllowedRedirects:    []string{"http://localhost:4200"},
 	})
 	store.createdVerifier = "verifier"
-	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "auth-code"})
 	redirectURL, message, success := res.RedirectURL, res.Message, res.Success
 	require.NoError(t, err)
 	require.False(t, success)
@@ -197,29 +215,29 @@ func TestWithOAuthResult_SanitizesOAuthMessage(t *testing.T) {
 	require.Equal(t, "oauth error", raw)
 }
 
-func TestHandleCallback_MessageReadsAsPlainText(t *testing.T) {
+func TestFinishSignIn_MessageReadsAsPlainText(t *testing.T) {
 	store := &fakeStore{server: &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthIssuer: "https://sign-in.example.com"}}
 	svc := New(store, loopbackHTTPClient(), nil, Config{PostAuthRedirectURL: "http://localhost:4200/integrations"})
 
 	for name, tc := range map[string]struct {
-		params CallbackParams
+		params SignInAnswer
 		want   string
 	}{
 		"our own words": {
-			CallbackParams{State: "state", Iss: "https://other.example.com"},
+			SignInAnswer{State: "state", Iss: "https://other.example.com"},
 			"The sign-in answer didn't come from this connector's sign-in server. Start authentication again.",
 		},
 		"the provider's words": {
-			CallbackParams{State: "state", Error: "access_denied", ErrorDescription: `You can't use "R&D" here: ask for &lt;read&gt; <b>first</b>`},
+			SignInAnswer{State: "state", Error: "access_denied", ErrorDescription: `You can't use "R&D" here: ask for &lt;read&gt; <b>first</b>`},
 			`OAuth provider declined authentication: You can't use "R&D" here: ask for <read> first`,
 		},
 		"only markup": {
-			CallbackParams{State: "state", Error: "access_denied", ErrorDescription: "<b></b>"},
+			SignInAnswer{State: "state", Error: "access_denied", ErrorDescription: "<b></b>"},
 			"OAuth provider declined authentication.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := svc.HandleCallback(context.Background(), tc.params)
+			res, err := svc.FinishSignIn(context.Background(), store.server.UserID, tc.params)
 			require.NoError(t, err)
 			parsed, err := url.Parse(res.RedirectURL)
 			require.NoError(t, err)
@@ -254,7 +272,7 @@ func TestStartAuthRejectsDisallowedRedirectAfter(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidRedirectAfter)
 }
 
-func TestHandleCallbackFallsBackWhenSessionRedirectNotAllowed(t *testing.T) {
+func TestFinishSignInFallsBackWhenSessionRedirectNotAllowed(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"at","refresh_token":"rt","expires_in":3600}`))
@@ -278,7 +296,7 @@ func TestHandleCallbackFallsBackWhenSessionRedirectNotAllowed(t *testing.T) {
 		AllowedRedirects:    []string{"http://localhost:4200"},
 	})
 	store.createdVerifier = "verifier"
-	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "auth-code"})
 	redirectURL, success := res.RedirectURL, res.Success
 	require.NoError(t, err)
 	require.True(t, success)
@@ -346,7 +364,7 @@ func TestTokenRequest_RejectsOversizedResponse(t *testing.T) {
 	require.ErrorContains(t, err, "(status 200) exceeds")
 }
 
-func TestHandleCallback_ConnectorDeletedMeanwhile(t *testing.T) {
+func TestFinishSignIn_ConnectorDeletedMeanwhile(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"access_token":"at"}`))
 	}))
@@ -356,8 +374,122 @@ func TestHandleCallback_ConnectorDeletedMeanwhile(t *testing.T) {
 		saveErr: datastore.ErrMCPServerNotFound,
 	}
 	svc := New(store, loopbackHTTPClient(), nil, Config{})
-	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "auth-code"})
 	require.NoError(t, err)
 	require.False(t, res.Success)
 	require.Contains(t, res.Message, "deleted")
+}
+
+// The callback's request names no account, so it only hands the answer to the web app's page: no code
+// is exchanged, no session used up and nothing saved.
+func TestSignInPageURL_PassesTheAnswerOnAndChangesNothing(t *testing.T) {
+	exchanges := 0
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exchanges++
+		_, _ = w.Write([]byte(`{"access_token":"at"}`))
+	}))
+	defer tokenSrv.Close()
+	for name, tc := range map[string]struct{ redirectAfter, origin string }{
+		"the default page":                 {"", "http://localhost:4200"},
+		"started from an allowed address":  {"https://app.example.com/chat/1?a=b", "https://app.example.com"},
+		"started from an address like it":  {"https://app.example.com.evil.example/", "http://localhost:4200"},
+		"an address no longer in the list": {"https://old.example.com/chat/1", "http://localhost:4200"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeStore{server: &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthTokenURL: tokenSrv.URL}, consumeRedirect: tc.redirectAfter}
+			svc := New(store, loopbackHTTPClient(), nil, Config{
+				PostAuthRedirectURL: "http://localhost:4200/integrations", AllowedRedirects: []string{"http://localhost:4200", "https://app.example.com"},
+			})
+			got, err := svc.SignInPageURL(context.Background(), SignInAnswer{State: "st&te", Code: "c#1+/=", Iss: "https://auth.example.com", Error: "e", ErrorDescription: "d é"})
+			require.NoError(t, err)
+
+			page, answer, _ := strings.Cut(got, "#")
+			require.Equal(t, tc.origin+"/connector-sign-in", page)
+			decoded, err := base64.RawURLEncoding.DecodeString(answer)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"state":"st&te","code":"c#1+/=","iss":"https://auth.example.com","error":"e","error_description":"d é"}`, string(decoded))
+			require.Zero(t, store.consumed)
+			require.Nil(t, store.savedTokenSet)
+		})
+	}
+	require.Zero(t, exchanges)
+}
+
+func TestSignInPageURL_AnUnknownSignInGoesBackWithAnError(t *testing.T) {
+	store := &fakeStore{sessionErr: datastore.ErrMCPOAuthSessionExpired}
+	svc := New(store, loopbackHTTPClient(), nil, Config{PostAuthRedirectURL: "http://localhost:4200/integrations"})
+	got, err := svc.SignInPageURL(context.Background(), SignInAnswer{State: "state", Code: "code"})
+	require.ErrorIs(t, err, datastore.ErrMCPOAuthSessionExpired)
+	require.True(t, strings.HasPrefix(got, "http://localhost:4200/integrations?"))
+	require.Contains(t, got, "oauth_status=error")
+	require.NotContains(t, got, "code=code")
+}
+
+func TestFinishSignIn_OnlyForTheUserWhoStartedIt(t *testing.T) {
+	exchanges := 0
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exchanges++
+		_, _ = w.Write([]byte(`{"access_token":"at"}`))
+	}))
+	defer tokenSrv.Close()
+	store := &fakeStore{server: &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthTokenURL: tokenSrv.URL}}
+	svc := New(store, loopbackHTTPClient(), nil, Config{})
+
+	_, err := svc.FinishSignIn(context.Background(), uuid.New(), SignInAnswer{State: "state", Code: "code"})
+	require.ErrorIs(t, err, datastore.ErrMCPOAuthSessionOtherUser)
+	require.Zero(t, exchanges)
+	require.Nil(t, store.savedTokenSet)
+
+	res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "code"})
+	require.NoError(t, err)
+	require.True(t, res.Success)
+	require.Same(t, store.server, store.savedTokenSet.IssuedFor)
+}
+
+func TestFinishSignIn_AskedAgainTellsHowItWent(t *testing.T) {
+	at := func(d time.Duration) *time.Time { v := time.Now().Add(d); return &v }
+	for name, tc := range map[string]struct {
+		taken         *time.Time
+		authenticated *time.Time
+		takenErr      error
+		want          error
+	}{
+		"signed in":                        {taken: at(-time.Minute), authenticated: at(-59 * time.Second)},
+		"still being finished":             {taken: at(-time.Second), want: ErrSignInUnderWay},
+		"still, with an earlier sign-in":   {taken: at(-time.Second), authenticated: at(-time.Hour), want: ErrSignInUnderWay},
+		"failed":                           {taken: at(-time.Minute), want: datastore.ErrMCPOAuthSessionConsumed},
+		"failed, with an earlier sign-in":  {taken: at(-time.Minute), authenticated: at(-time.Hour), want: datastore.ErrMCPOAuthSessionConsumed},
+		"another person's, or gone by now": {taken: at(0), takenErr: datastore.ErrMCPOAuthSessionNotFound, want: datastore.ErrMCPOAuthSessionNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthAuthenticatedAt: tc.authenticated, OAuthHasAccessToken: tc.authenticated != nil}
+			store := &fakeStore{
+				server: server, sessionErr: datastore.ErrMCPOAuthSessionConsumed, takenErr: tc.takenErr,
+				taken: &models.MCPOAuthSession{MCPServerID: server.ID, ConsumedAt: tc.taken},
+			}
+			svc := New(store, loopbackHTTPClient(), nil, Config{PostAuthRedirectURL: "http://localhost:4200/integrations"})
+			res, err := svc.FinishSignIn(context.Background(), server.UserID, SignInAnswer{State: "state", Code: "code"})
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, tc.want == nil, res.Success)
+			if tc.want == nil {
+				require.Equal(t, server.ID, res.ConnectorID)
+				require.Contains(t, res.RedirectURL, "oauth_status=success")
+			}
+		})
+	}
+}
+
+func TestFinishSignIn_ConnectorChangedMeanwhile(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"at"}`))
+	}))
+	defer tokenSrv.Close()
+	store := &fakeStore{
+		server:  &models.MCPServer{ID: uuid.New(), UserID: uuid.New(), OAuthTokenURL: tokenSrv.URL},
+		saveErr: datastore.ErrMCPOAuthTokensReplaced,
+	}
+	res, err := New(store, loopbackHTTPClient(), nil, Config{}).FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "code"})
+	require.NoError(t, err)
+	require.False(t, res.Success)
+	require.Contains(t, res.Message, "changed during the sign-in")
 }

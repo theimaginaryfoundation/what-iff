@@ -16419,7 +16419,7 @@ export interface paths {
         };
         /**
          * OAuth callback for connector authentication
-         * @description Handles the OAuth callback and redirects the browser back to the integrations view with status query params. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current.
+         * @description Public. Where the provider sends the browser back to. It connects nothing: it redirects to the web app's /connector-sign-in page with the parameters in the fragment (base64url of a MCPServerSignInAnswer), and that page finishes the sign-in with POST /mcp-servers/oauth/finish. A state that is unknown, used or expired redirects to the integrations view with an error in its query parameters.
          */
         get: {
             parameters: {
@@ -16437,7 +16437,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Redirect to integrations page with oauth_status query parameter. */
+                /** @description Redirect to the web app's sign-in page, or to the integrations page with an oauth_status=error query parameter. */
                 302: {
                     headers: {
                         [name: string]: unknown;
@@ -16448,6 +16448,85 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/oauth/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish connector OAuth authentication
+         * @description Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the account that started the sign-in can finish it, once and within ten minutes. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current. The sign-in is finished even if the caller's connection drops; asking again with the same answer then tells how it went.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MCPServerSignInAnswer"];
+                };
+            };
+            responses: {
+                /** @description The answer was taken; `success` says whether the connector is signed in now. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FinishMCPServerOAuthResponse"];
+                    };
+                };
+                /** @description Invalid body, or a sign-in that is unknown, expired, or was used without success. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Another account started this sign-in. Nothing was connected, and that account can still finish it. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An earlier request is still finishing this sign-in. Ask again in a few seconds. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -20806,6 +20885,25 @@ export interface components {
              * @enum {string}
              */
             registration: "manual" | "metadata_document" | "dynamic";
+        };
+        /** @description The query parameters of the provider's redirect to the callback. */
+        MCPServerSignInAnswer: {
+            state: string;
+            code?: string;
+            /** @description The authorization response's issuer (RFC 9207), when the provider sends one. */
+            iss?: string;
+            error?: string;
+            error_description?: string;
+        };
+        FinishMCPServerOAuthResponse: {
+            success: boolean;
+            /** @description What happened, for the person. */
+            message: string;
+            /**
+             * Format: uri
+             * @description Where the sign-in was started (redirect_after), with the result in oauth_* query parameters.
+             */
+            redirect_url: string;
         };
         MCPServerOAuthConfigResponse: {
             /**
