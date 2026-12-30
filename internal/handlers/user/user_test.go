@@ -82,6 +82,10 @@ func (m *mockUserStore) UpdateUserPassword(context.Context, uuid.UUID, models.Up
 	return m.updatePasswordErr
 }
 
+func (m *mockUserStore) StartUserSession(context.Context, uuid.UUID) (*models.TokenPair, error) {
+	panic("not implemented")
+}
+
 func (m *mockUserStore) DeleteUser(_ context.Context, id uuid.UUID) error {
 	m.deletedUserID = id
 	return m.deleteUserErr

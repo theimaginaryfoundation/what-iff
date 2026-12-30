@@ -30,6 +30,8 @@ type userStore interface {
 	SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error)
 	ResumeTimezoneFollowing(ctx context.Context, userID uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error
+	// StartUserSession issues tokens for a user the request has already authenticated.
+	StartUserSession(ctx context.Context, userID uuid.UUID) (*models.TokenPair, error)
 	DeleteUser(ctx context.Context, userID uuid.UUID) error
 	RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error)
 	GetUserPreferences(ctx context.Context, userID uuid.UUID) (*models.UserPreferences, error)
@@ -293,6 +295,11 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.NewPassword == "" {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "New password is required", nil)
+		return
+	}
+
 	// Update password using datastore
 	err := h.store.UpdateUserPassword(r.Context(), userID, req)
 	if err != nil {
@@ -309,7 +316,14 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, map[string]string{"message": "Password updated successfully"})
+	res := models.UpdatePasswordResponse{Message: "Password updated successfully"}
+	if tokens, err := h.store.StartUserSession(r.Context(), userID); err != nil {
+		// The password is changed either way; without new tokens the client signs in again.
+		h.logger.Warn("failed to start a session after a password change", zap.String("user_id", userID.String()), zap.Error(err))
+	} else {
+		res.AccessToken, res.RefreshToken = tokens.AccessToken, tokens.RefreshToken
+	}
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, res)
 }
 
 // DeleteUser handles deleting a user account

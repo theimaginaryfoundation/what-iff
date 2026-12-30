@@ -321,7 +321,8 @@ func createOrPromoteAdmin(ctx context.Context, client *ent.Client, logger *zap.L
 				}
 				return AdminProvisionNone, err
 			}
-			updateBuilder = updateBuilder.SetPasswordHash(passwordHash)
+			// A new password ends the account's existing session.
+			updateBuilder = updateBuilder.SetPasswordHash(passwordHash).ClearRefreshTokenID()
 		}
 
 		_, err = updateBuilder.Save(ctx)
