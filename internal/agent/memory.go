@@ -292,7 +292,7 @@ func (a *Agent) getMemories(ctx context.Context, userID uuid.UUID, chatID uuid.U
 			return memories, nil, userNameLine, err
 		}
 
-		dbMemories, err := a.ds.GetRelatedMemories(ctx, userID, chatID, memoryQueryEmbedding, personalityID, sandboxed, models.RelatedMemoryFilter{})
+		dbMemories, err := a.retrievalStore().GetRelatedMemories(ctx, userID, chatID, memoryQueryEmbedding, personalityID, sandboxed, models.RelatedMemoryFilter{})
 		if err != nil {
 			a.logger.Error("failed to get related memories", zap.Error(err))
 			return memories, nil, userNameLine, err
@@ -430,6 +430,7 @@ func (a *Agent) refreshStoredCandidates(ctx context.Context, userID uuid.UUID, c
 			c.Content = strings.TrimSpace(mem.Content)
 			c.Scope = normalizeMemoryScope(mem.Scope)
 			c.Starred = mem.Starred
+			c.Confidence = models.MemoryConfidenceFromFloat(mem.Confidence)
 		}
 		out = append(out, c)
 	}

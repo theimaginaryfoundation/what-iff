@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -217,4 +218,50 @@ func TestPostgres_ParallelMemoryFoldsAllCount(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, row.ChainMetadata)
 	require.Equal(t, 1+folds, row.ChainMetadata.DuplicateCount)
+}
+
+func TestPostgres_ParallelAppendsToAMessageAllStay(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	chat, err := ds.dbClient.Chat.Create().SetName("appends").SetOwnerID(userID).Save(ctx)
+	require.NoError(t, err)
+	msg, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "Here.", Origin: models.MessageOriginAssistant})
+	require.NoError(t, err)
+
+	const n = 8
+	errs := make([]error, n)
+	runTogether(n, func(i int) { errs[i] = ds.AppendToChatMessage(ctx, userID, msg.ID, fmt.Sprintf("note %d", i)) })
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	saved, err := ds.GetChatMessage(ctx, userID, msg.ID)
+	require.NoError(t, err)
+	require.Len(t, strings.Split(saved.Message, "\n\n"), n+1, saved.Message)
+}
+
+func TestPostgres_ParallelAcceptsKeepOnePersonality(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	flow, err := ds.GetOrCreateActiveFlow(ctx, userID)
+	require.NoError(t, err)
+
+	const n = 4
+	ids, errs := make([]uuid.UUID, n), make([]error, n)
+	for i := range ids {
+		p, err := ds.CreatePersonality(ctx, userID, models.Personality{Name: "Bo", SystemPrompt: "hi"})
+		require.NoError(t, err)
+		ids[i] = p.ID
+	}
+	runTogether(n, func(i int) { _, errs[i] = ds.AcceptFlow(ctx, userID, flow.ID, ids[i]) })
+	accepted, err := ds.GetFlow(ctx, userID, flow.ID)
+	require.NoError(t, err)
+	for i, err := range errs {
+		if ids[i] == *accepted.PersonalityID {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, ErrFlowAlreadyAccepted)
+		}
+	}
 }

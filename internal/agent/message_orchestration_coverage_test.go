@@ -92,11 +92,9 @@ func TestHandleUserMessage_UpdateJobStatusFailureReturnsEarly(t *testing.T) {
 	t.Parallel()
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
-	// UpdateJob's ownership read (prior status) finds no row, so updateJobStatus fails
-	// with ErrJobNotFound before any UPDATE is issued.
-	mock.ExpectBegin()
+	// StartTurnJob updates no row and then finds none, so it fails with ErrJobNotFound.
+	mock.ExpectExec("UPDATE .*").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"status"}))
-	mock.ExpectRollback()
 	// setJobStatusFailed's own UpdateJob call hits the same missing row, so it logs and
 	// returns without touching draft deltas or the user message.
 	mock.ExpectBegin()

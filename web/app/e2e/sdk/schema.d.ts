@@ -3510,7 +3510,7 @@ export interface paths {
         };
         /**
          * The models the account's background work runs on
-         * @description For each utility role (background work that isn't the assistant talking: memory and summaries, memory merging, simple tasks such as chat naming, personality generation), the account's choice and the deployment's: a model, or off. The account's choice wins, then the deployment's. A role neither chose is not set, and its work doesn't run until one is.
+         * @description For each utility role (background work that isn't the assistant talking: memory and summaries, memory merging, simple tasks such as chat naming, personality generation), the account's choice and the deployment's: a model, or off. A personality's own background model (`/personality/{id}/background-model`) wins for its work, then the account's choice, then the deployment's. A role neither chose is not set, and its work doesn't run until one is.
          */
         get: {
             parameters: {
@@ -3561,7 +3561,7 @@ export interface paths {
         get?: never;
         /**
          * Choose the account's model for a utility role, or switch it off
-         * @description Send either a model or `off`. The model must be one the account can use: a catalog model whose provider it holds a key for, or one enabled on its own provider connections. A choice that can't be used later (turned off, its connection gone or unreachable, its provider's key removed, or an experimental model after the account turns experimental models off) is passed over for the deployment's choice, logged and counted; with none, the role's work doesn't run. A role switched off doesn't run either, by the account's choice. A choice can be replaced but not cleared: where accounts choose, nothing stands behind it.
+         * @description Send either a model or `off`. The model must be one the account can use: a catalog model whose provider it holds a key for, or one enabled on its own provider connections. A choice that can't be used later (turned off, its connection gone or unreachable, its provider's key removed, or an experimental model after the account turns experimental models off) is passed over for the deployment's choice, logged and counted; with none, the role's work doesn't run. A role switched off doesn't run either, by the account's choice. Where the deployment supplies the keys but offers accounts some models (`offered_model_ids`), a choice is one of those and nothing else: no `off`, effort or tier.
          */
         put: {
             parameters: {
@@ -3605,7 +3605,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The deployment supplies the keys, so it chooses the models; or the model is experimental and the account hasn't turned experimental models on */
+                /** @description The deployment supplies the keys, so it chooses the models, or how the ones it offers work; or the model is experimental and the account hasn't turned experimental models on */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -3635,7 +3635,65 @@ export interface paths {
             };
         };
         post?: never;
-        delete?: never;
+        /** Give a utility role back to the deployment's choice */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    role: components["schemas"]["UtilityRole"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Every role after the change */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["UtilityModels"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The deployment supplies the keys and offers accounts no models */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not a utility role */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The deployment chose nothing for the role, so clearing it would stop its work */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -8494,6 +8552,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/personality/{id}/background-model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a personality's background model
+         * @description One model for the personality's memory, memory merging and simple tasks (ADR 0x027 §6), over the account's choices in `/utility-models`. If it can't be used later, the account's choice does the work. A role the account switched off stays off. Answers the personality.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SetPersonalityBackgroundModelRequest"];
+                };
+            };
+            responses: {
+                /** @description The personality, with its background model */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Personality"];
+                    };
+                };
+                /** @description No model, one the account can't use, or one the deployment doesn't offer */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The deployment supplies the keys and offers accounts no models; or the model is experimental and the account hasn't turned experimental models on */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Personality not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A catalog model whose provider the account holds no key for (`provider_not_configured`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Clear a personality's background model */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The personality, without a background model */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Personality"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Personality not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/personality/{id}": {
         parameters: {
             query?: never;
@@ -9625,11 +9815,17 @@ export interface paths {
         };
         /**
          * List compaction (checkpoint) audit events
-         * @description Returns paginated compaction events, newest first. Each captures a conversation checkpoint: the before/after conversation summary and personality scratchpad (as content-addressed snapshots), the memories loaded into the segment, and every merge/link/create action produced.
+         * @description Returns paginated compaction events, newest first. Each captures a conversation checkpoint: the before/after conversation summary and personality scratchpad (as content-addressed snapshots), the memories loaded into the segment, and every merge/link/create action produced. The filters combine, and only ever narrow the caller's own events.
          */
         get: {
             parameters: {
                 query?: {
+                    /** @description Only checkpoints of this conversation. */
+                    chat_id?: string;
+                    /** @description Only checkpoints that ran with this personality active. */
+                    personality_id?: string;
+                    /** @description Only the checkpoint that ran after this assistant message. Empty when it has no record. */
+                    assistant_message_id?: string;
                     page?: number;
                     limit?: number;
                 };
@@ -9648,6 +9844,15 @@ export interface paths {
                         "application/json": components["schemas"]["PaginatedResponse"] & {
                             results?: components["schemas"]["CompactionEvent"][];
                         };
+                    };
+                };
+                /** @description A filter is not a valid UUID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Unauthorized */
@@ -11111,13 +11316,14 @@ export interface paths {
         put?: never;
         /**
          * Enqueue an account export ZIP import
-         * @description Restores conversations, memories, and personalities from an export ZIP (produced by
-         *     `/account/export`). Additive and id-stripped: conversations dedupe by import hash,
+         * @description Restores conversations, memories, personalities, entity pages, skills, modes and jobs from an
+         *     export ZIP (produced by `/account/export`). Additive and id-stripped: conversations dedupe by import hash,
          *     personalities dedupe by name, and everything is created fresh under the importing user, so an
          *     export loads into any account without key collisions. Whatiff metadata in `conversations.json`
          *     preserves checkpoint context and personality associations; source chat/personality references are
-         *     remapped before memories import. Summarized threads are immediately resumable, while threads
-         *     without a summary remain archived for lazy rehydration. The upload is staged to a temporary
+         *     remapped before memories import. A thread keeps whether it was archived; exports from before that
+         *     was recorded bring threads without a summary in archived, for lazy rehydration. Jobs come in
+         *     paused. Credentials, connectors, share links and approvals are never in an export. The upload is staged to a temporary
          *     file, then restored by a bounded in-process worker. Returns `202` with a Job; poll
          *     `GET /account/import/{id}` until terminal status. Its JSON-encoded `progress` contains phase,
          *     section counts, warnings, and the final result. Memory import requires the server to have an
@@ -11146,11 +11352,13 @@ export interface paths {
                         file: string;
                         /**
                          * @description Optional JSON object narrowing what is restored. Omit to import everything. Shape:
-                         *     `{"personality_ids":["<source-uuid>"],"conversation_ids":["<source-uuid>"],"include_memories":true}`.
+                         *     `{"personality_ids":["<source-uuid>"],"conversation_ids":["<source-uuid>"],"include_memories":true,"include_setup":true}`.
                          *     IDs are the source ids as they appear in the export (personality ids and conversation
                          *     uuids), which the client reads from the ZIP to build its selection ledger. When present
                          *     it is authoritative: only the listed personalities and conversations are restored (an
-                         *     empty list restores none), and memories are all-or-nothing via `include_memories`.
+                         *     empty list restores none), and memories are all-or-nothing via `include_memories`,
+                         *     which covers entity pages too. `include_setup` does the same for skills, modes and
+                         *     jobs, and is false when left out.
                          */
                         selection?: string;
                     };
@@ -20613,7 +20821,7 @@ export interface components {
             generation_expression_image_url?: string;
             /** @description Expression label from the personality slot at load time (short display + when-to-use hint) */
             generation_expression_label?: string | null;
-            /** @description Short classifier rationale for why this expression portrait was chosen */
+            /** @description Short reason this expression portrait was chosen, in the personality's own voice (older ones are in the third person) */
             generation_expression_reasoning?: string | null;
             /** @description Reasoning/thinking text the model reported for this assistant turn (e.g. z.ai GLM thinking blocks, Xiaomi MiMo reasoning_content, OpenAI reasoning summaries and Anthropic thinking when a reasoning effort is selected), joined across the turn's tool rounds. Display-only; never replayed to the model. Omitted when the provider reported none, and on Advanced turns, whose working notes are in agent_run. */
             model_reasoning?: string | null;
@@ -20876,12 +21084,21 @@ export interface components {
             deployment: components["schemas"]["UtilityChoice"] | null;
         };
         UtilityModels: {
-            /** @description Whether an account may choose its own models: only where accounts bring their own keys, and so pay for their background work. Where the deployment supplies the keys, it chooses; account choices are refused and not reported. */
+            /** @description Whether an account may choose its own models: only where accounts bring their own keys, and so pay for their background work. Where the deployment supplies the keys, it chooses; account choices are refused and not reported, unless it offers some (`offered_model_ids`). */
             accounts_choose: boolean;
+            /** @description The models an account may choose where the deployment supplies the keys but offers some for background work; absent elsewhere. A choice there is a model only: no `off`, effort or tier. */
+            offered_model_ids?: string[];
             /** @description The roles background work needs, which onboarding asks for. */
             roles: components["schemas"]["UtilityRoleModel"][];
             /** @description The roles that run on audio models (ADR 0x052): `transcription`, for dictation. Optional features, off until chosen, so they are listed apart. */
             speech_roles?: components["schemas"]["UtilityRoleModel"][];
+        };
+        SetPersonalityBackgroundModelRequest: {
+            /**
+             * Format: uuid
+             * @description The model to choose.
+             */
+            model_id: string;
         };
         /** @description Exactly one of `model_id` and `off`; a reasoning effort and service tier go with a model only. */
         SetUtilityModelRequest: {
@@ -21750,6 +21967,11 @@ export interface components {
         Personality: {
             /** @description The personality's voice (ADR 0x052), or absent for none. Set and cleared on `/personality/{id}/voice`; a personality PUT never changes it. */
             voice?: components["schemas"]["PersonalityVoice"] | null;
+            /**
+             * Format: uuid
+             * @description The model the personality's background work runs on, or absent for the account's choices. Set and cleared on `/personality/{id}/background-model`; a personality PUT never changes it.
+             */
+            readonly background_model_id?: string;
             /** @description Reasoning effort for this personality's threads that set none of their own (over the account default; read at each turn). On update, omitting the field keeps it; null or an empty string clears it. */
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description Agent loop for this personality's threads that set none of their own. On update, omitting the field keeps it; null or an empty string clears it. */

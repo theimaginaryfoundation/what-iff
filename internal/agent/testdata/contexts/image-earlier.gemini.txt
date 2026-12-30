@@ -1,0 +1,48 @@
+A picture sent earlier in the conversation comes back as its thumbnail.
+Gemini (gemini-2.5-pro)
+
+======== request 1: turn 1 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content:
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] What is this?
+        type: text
+      - image_url:
+          url: data:image/jpeg;base64,{{bytes of users/<user>/images/thumbs/<heron.png>.jpg}}
+        type: image_url
+    role: user
+  - content: A grey heron, badly drawn.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Are you sure?
+    role: user

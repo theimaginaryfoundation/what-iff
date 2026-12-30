@@ -47,6 +47,8 @@ type Request struct {
 	Content       string
 	// Scope is ScopeUser or ScopeChat; anything else is saved as ScopeChat.
 	Scope string
+	// Confidence is how sure the saver is; empty is unknown and saved as the default.
+	Confidence models.MemoryConfidence
 	// About names the subjects the fact is about; [[Name]] links in Content are added to them.
 	About []string
 	// Facts is how many facts were merged into Content (PlanInput.Facts); 0 means one.
@@ -115,6 +117,7 @@ func (s *Service) Save(ctx context.Context, req Request) (Result, error) {
 		ChatID:         req.ChatID,
 		Content:        content,
 		Scope:          req.Scope,
+		Confidence:     req.Confidence.Float(),
 		Provenance:     req.Origin.Provenance.OrDefault(),
 		SourceSpeaker:  req.Origin.SpeakerPtr(),
 		SourcePlatform: req.Origin.PlatformPtr(),

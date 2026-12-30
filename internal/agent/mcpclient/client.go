@@ -540,6 +540,21 @@ func parseFullToolName(name string) (connectorPrefix string, toolName string, er
 	return connectorPrefix, toolName, nil
 }
 
+// FindTool returns the connector a tool's full name ("mcp__<connector>__<tool>") belongs to, and the
+// tool's own name; nil when none of servers has it.
+func FindTool(servers []*models.MCPServer, fullName string) (*models.MCPServer, string) {
+	prefix, tool, err := parseFullToolName(fullName)
+	if err != nil {
+		return nil, ""
+	}
+	for _, server := range servers {
+		if server != nil && connectorPrefix(server) == prefix {
+			return server, tool
+		}
+	}
+	return nil, ""
+}
+
 func mcpToolDescription(server *models.MCPServer, tool mcpToolDefinition) string {
 	base := strings.TrimSpace(tool.Description)
 	if base == "" {

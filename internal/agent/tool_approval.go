@@ -26,6 +26,8 @@ import (
 // sub-agents) is not offered these tools (buildTurnToolPolicy), and if one is called anyway the
 // gate refuses before preparing anything. An approval-required tool runs only through this gate:
 // dispatch refuses a plain handler registered under its name.
+//
+// A build can change which calls ask, for these tools and any other (decideToolApproval).
 
 // pendingApproval is a prepared change waiting for the person.
 type pendingApproval struct {
@@ -41,8 +43,11 @@ type pendingApproval struct {
 	// preApproved: the person has already allowed this exact change in their settings (a
 	// connector set to let agents turn it on without asking), the change only adds to something
 	// (update_mode / update_skill appends), or there is nothing to change, so execute runs
-	// without a prompt. Its approvalRecord has no prompt id.
+	// without a prompt. Its approvalRecord has no prompt id. A build may decide otherwise
+	// (decideToolApproval).
 	preApproved bool
+	// nothingToDo: the call would change nothing, so decideToolApproval is not asked about it.
+	nothingToDo bool
 	// notApproved, when set, is what does not happen when the person declines or does not answer
 	// ("the reply will not be posted to #general"), for a tool that acts rather than changes
 	// something.
@@ -65,6 +70,21 @@ type approvalRecord struct {
 	promptID uuid.UUID
 	// note is what the person wrote with their approval, passed back to the model.
 	note string
+}
+
+// asked reports whether a person approved the change, rather than it running without a card.
+func (r approvalRecord) asked() bool { return r.promptID != uuid.Nil }
+
+// addTo tells the model, in a tool's result, that the person approved and what they wrote. A call
+// that ran without a card says neither: "approved" is only there when they were asked, since false
+// would read as a refusal (#666).
+func (r approvalRecord) addTo(res map[string]any) {
+	if r.asked() {
+		res["approved"] = true
+	}
+	if r.note != "" {
+		res["note"] = r.note
+	}
 }
 
 // approvalGatedTool prepares a call of an approval-required tool (step 1 above).
@@ -145,12 +165,17 @@ var preApprovableWithoutHuman = map[string]bool{
 	buzzPostToolName:                         true,
 }
 
+// canAskPerson reports whether somebody is there to answer an approval card on this turn.
+func (a *Agent) canAskPerson(chatCtx *chatContext) bool {
+	return chatCtx.attended() && a.promptStore() != nil
+}
+
 // runApprovalGated runs one call of an approval-required tool through the gate.
 func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name string, prepare approvalGatedTool, input []byte) (string, error) {
 	if chatCtx == nil || chatCtx.chat == nil {
 		return "", errApprovalUnavailable
 	}
-	canAsk := chatCtx.promptJob != nil && a.promptStore() != nil
+	canAsk := a.canAskPerson(chatCtx)
 	if !canAsk && !preApprovableWithoutHuman[name] {
 		return "", errApprovalUnavailable
 	}
@@ -158,12 +183,24 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 	if err != nil {
 		return "", err
 	}
+	if !pending.nothingToDo {
+		pending.preApproved = a.runsWithoutAsking(ctx, chatCtx, name, input, pending, canAsk)
+	}
+	return a.runPrepared(ctx, chatCtx, name, input, pending, canAsk)
+}
+
+// runPrepared runs a prepared call, first asking the person unless it is pre-approved.
+func (a *Agent) runPrepared(ctx context.Context, chatCtx *chatContext, name string, input []byte, pending *pendingApproval, canAsk bool) (string, error) {
+	if !pending.preApproved && !canAsk {
+		return "", pending.unavailableErr()
+	}
+	end := approvalEndStopped
+	ended := a.startApprovalWatch(ctx, chatCtx, name, input, pending)
+	defer func() { ended(end) }()
 	if pending.preApproved {
+		end = approvalEndPreApproved
 		a.logger.Info("tool approval skipped: pre-approved", zap.String("tool", name))
 		return pending.execute(ctx, approvalRecord{})
-	}
-	if !canAsk {
-		return "", pending.unavailableErr()
 	}
 	payload := models.AgentPromptPayload{
 		Kind:     models.AgentPromptKindApproval,
@@ -185,6 +222,14 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 		zap.String("prompt_id", out.promptID.String()),
 		zap.String("status", string(out.status)),
 		zap.Bool("approved", approved))
+	switch {
+	case approved:
+		end = approvalEndApproved
+	case out.answered():
+		end = approvalEndDeclined
+	default:
+		end = approvalEndNoAnswer
+	}
 	if !approved {
 		return marshalToolJSON(notApprovedResult(name, pending.notApproved, out))
 	}

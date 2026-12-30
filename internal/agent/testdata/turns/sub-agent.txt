@@ -1,0 +1,18 @@
+The model hands work to a sub-agent, whose calls are charged too.
+
+======== turn 1: Ask around. ========
+call 1
+  called run_subagent {"message":"Any herons?"}
+call 2, with no tools
+  said "Two herons."
+call 3
+  shown {"success":true,"model":"{{model}}","model_id":"{{id of the model}}","personality_id":"{{id of the personality}}","output":"Two herons."}
+  said "Two, apparently."
+job: complete
+user message: "Ask around."
+assistant message: "Two, apparently."
+  tool row, step 0: run_subagent {"message":"Any herons?"} gave {"success":true,"model":"{{model}}","model_id":"{{id of the model}}","personality_id":"{{id of the personality}}","output":"Two herons."}
+meter: check chat_message
+meter: check job_run
+meter: record job_run on the model, by a sub-agent: 1 calls (5 in, 7 out)
+meter: record chat_message on the model: 2 calls (5 in, 7 out; 5 in, 7 out)

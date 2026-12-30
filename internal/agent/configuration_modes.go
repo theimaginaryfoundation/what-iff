@@ -96,14 +96,11 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 			}
 			res := map[string]any{
 				"status":      "created",
-				"approved":    true,
 				"mode_id":     saved.ID.String(),
 				"name":        saved.Name,
 				"instruction": instruction + ".",
 			}
-			if approval.note != "" {
-				res["note"] = approval.note
-			}
+			approval.addTo(res)
 			return marshalToolJSON(res)
 		},
 	}, nil
@@ -347,18 +344,17 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 		"saved":             true,
 		"mode":              saved.Name,
 		"fields":            fields,
-		"approval_required": gated,
+		"approval_required": approval.asked(),
 	}
-	if gated {
-		// Only when the user was asked: "approved": false on a saved change reads as a refusal (#666).
-		res["approved"] = true
+	switch {
+	case approval.asked():
 		res["instruction"] = "Saved. The change applies from your next reply."
-	} else {
+	case gated:
+		res["instruction"] = "Saved without asking. The change applies from your next reply. Mention what you changed in a few words in your reply."
+	default:
 		res["instruction"] = "Saved without asking, as it only adds. Mention what you added in a few words in your reply."
 	}
-	if approval.note != "" {
-		res["note"] = approval.note
-	}
+	approval.addTo(res)
 	return marshalToolJSON(res)
 }
 

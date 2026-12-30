@@ -1,4 +1,4 @@
-package mcprig
+package modeltest
 
 import (
 	"encoding/json"
@@ -6,25 +6,23 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 // modelAPI translates between one vendor's wire format and the rig's rounds and answers. read
 // returns what the vendor would refuse the request for, or "".
 type modelAPI struct {
-	read  func(m *fakeModel, body map[string]any) (round, string)
-	write func(m *fakeModel, w http.ResponseWriter, a answer, stream bool)
+	read  func(m *Model, body map[string]any) (Round, string)
+	write func(m *Model, w http.ResponseWriter, a Answer, stream bool)
 }
 
 var apis map[string]modelAPI
 
 func init() {
 	apis = map[string]modelAPI{
-		openAI.name:  {readResponses, writeResponses},
-		claude.name:  {readClaude, writeClaude},
-		gemini.name:  {readChatCompletions(checkGeminiMessage), writeChatCompletions(true)},
-		mistral.name: {readChatCompletions(nil), writeChatCompletions(false)},
+		OpenAI.Name:  {readResponses, writeResponses},
+		Claude.Name:  {readClaude, writeClaude},
+		Gemini.Name:  {readChatCompletions(checkGeminiMessage), writeChatCompletions(true)},
+		Mistral.Name: {readChatCompletions(nil), writeChatCompletions(false)},
 	}
 }
 
@@ -64,9 +62,9 @@ func textOf(v any) string {
 }
 
 // unanswered returns the first of calls with no result, or "".
-func unanswered(calls []string, results []shownResult) string {
+func unanswered(calls []string, results []ShownResult) string {
 	for _, id := range calls {
-		if !slices.ContainsFunc(results, func(r shownResult) bool { return r.CallID == id }) {
+		if !slices.ContainsFunc(results, func(r ShownResult) bool { return r.CallID == id }) {
 			return id
 		}
 	}
@@ -74,7 +72,7 @@ func unanswered(calls []string, results []shownResult) string {
 }
 
 // unasked returns the first of results that answers none of calls, or "".
-func unasked(calls []string, results []shownResult) string {
+func unasked(calls []string, results []ShownResult) string {
 	for _, r := range results {
 		if !slices.Contains(calls, r.CallID) {
 			return r.CallID
@@ -89,16 +87,16 @@ func halves(args string) (string, string) { return args[:len(args)/2], args[len(
 
 // OpenAI Responses API.
 
-func readResponses(m *fakeModel, body map[string]any) (round, string) {
-	var rd round
+func readResponses(m *Model, body map[string]any) (Round, string) {
+	var rd Round
 	for _, t := range objects(body["tools"]) {
 		if t["type"] == "function" {
-			rd.Tools = append(rd.Tools, offeredTool{str(t["name"]), str(t["description"]), object(t["parameters"])})
+			rd.Tools = append(rd.Tools, OfferedTool{str(t["name"]), str(t["description"]), object(t["parameters"])})
 		}
 	}
 	for _, item := range objects(body["input"]) {
 		if item["type"] == "function_call_output" {
-			rd.Results = append(rd.Results, shownResult{CallID: str(item["call_id"]), Text: textOf(item["output"])})
+			rd.Results = append(rd.Results, ShownResult{CallID: str(item["call_id"]), Text: textOf(item["output"])})
 		}
 	}
 	m.mu.Lock()
@@ -116,41 +114,41 @@ func readResponses(m *fakeModel, body map[string]any) (round, string) {
 	return rd, ""
 }
 
-func writeResponses(m *fakeModel, w http.ResponseWriter, a answer, stream bool) {
-	id := "resp_" + uuid.NewString()
+func writeResponses(m *Model, w http.ResponseWriter, a Answer, stream bool) {
+	id := m.newID("resp")
 	var output []map[string]any
 	var ids []string
-	for _, c := range a.calls {
-		ids = append(ids, c.id)
-		output = append(output, map[string]any{"type": "function_call", "id": "fc_" + c.id, "call_id": c.id, "name": c.name, "arguments": c.args, "status": "completed"})
+	for _, c := range a.Calls {
+		ids = append(ids, c.ID)
+		output = append(output, map[string]any{"type": "function_call", "id": "fc_" + c.ID, "call_id": c.ID, "name": c.Name, "arguments": c.Args, "status": "completed"})
 	}
-	if a.text != "" {
+	if a.Text != "" {
 		output = append(output, map[string]any{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
-			"content": []map[string]any{{"type": "output_text", "text": a.text, "annotations": []any{}}}})
+			"content": []map[string]any{{"type": "output_text", "text": a.Text, "annotations": []any{}}}})
 	}
 	m.mu.Lock()
 	m.openCalls[id] = ids
 	m.mu.Unlock()
-	resp := map[string]any{"id": id, "object": "response", "created_at": 1, "model": openAI.model, "status": "completed", "output": output,
-		"usage": map[string]any{"input_tokens": 5, "output_tokens": 7, "total_tokens": 12}}
+	resp := map[string]any{"id": id, "object": "response", "created_at": 1, "model": OpenAI.Model, "status": "completed", "output": output,
+		"usage": map[string]any{"input_tokens": a.inputTokens(), "output_tokens": 7, "total_tokens": a.inputTokens() + 7}}
 	if !stream {
 		writeJSON(w, resp)
 		return
 	}
 	bodies := []map[string]any{{"type": "response.created", "sequence_number": 0, "response": map[string]any{"id": id, "object": "response", "status": "in_progress", "output": []any{}}}}
-	if a.text != "" {
-		bodies = append(bodies, map[string]any{"type": "response.output_text.delta", "sequence_number": 1, "item_id": "msg_1", "output_index": 0, "content_index": 0, "delta": a.text})
+	if a.Text != "" {
+		bodies = append(bodies, map[string]any{"type": "response.output_text.delta", "sequence_number": 1, "item_id": "msg_1", "output_index": 0, "content_index": 0, "delta": a.Text})
 	}
 	events(w, true, append(bodies, map[string]any{"type": "response.completed", "sequence_number": 2, "response": resp})...)
 }
 
 // Anthropic Messages API.
 
-func readClaude(_ *fakeModel, body map[string]any) (round, string) {
-	var rd round
+func readClaude(_ *Model, body map[string]any) (Round, string) {
+	var rd Round
 	for _, t := range objects(body["tools"]) {
 		if _, ok := t["input_schema"]; ok {
-			rd.Tools = append(rd.Tools, offeredTool{str(t["name"]), str(t["description"]), object(t["input_schema"])})
+			rd.Tools = append(rd.Tools, OfferedTool{str(t["name"]), str(t["description"]), object(t["input_schema"])})
 		}
 	}
 	messages := objects(body["messages"])
@@ -169,12 +167,12 @@ func readClaude(_ *fakeModel, body map[string]any) (round, string) {
 				}
 			}
 		}
-		var results []shownResult
+		var results []ShownResult
 		if i+1 < len(messages) {
 			for _, b := range objects(messages[i+1]["content"]) {
 				if b["type"] == "tool_result" {
 					isError, _ := b["is_error"].(bool)
-					results = append(results, shownResult{str(b["tool_use_id"]), textOf(b["content"]), isError})
+					results = append(results, ShownResult{str(b["tool_use_id"]), textOf(b["content"]), isError})
 				}
 			}
 		}
@@ -192,18 +190,18 @@ func readClaude(_ *fakeModel, body map[string]any) (round, string) {
 	return rd, ""
 }
 
-func writeClaude(_ *fakeModel, w http.ResponseWriter, a answer, stream bool) {
+func writeClaude(m *Model, w http.ResponseWriter, a Answer, stream bool) {
 	stop := "end_turn"
 	var content []map[string]any
-	if a.text != "" {
-		content = append(content, map[string]any{"type": "text", "text": a.text})
+	if a.Text != "" {
+		content = append(content, map[string]any{"type": "text", "text": a.Text})
 	}
-	for _, c := range a.calls {
+	for _, c := range a.Calls {
 		stop = "tool_use"
-		content = append(content, map[string]any{"type": "tool_use", "id": c.id, "name": c.name, "input": json.RawMessage(c.args)})
+		content = append(content, map[string]any{"type": "tool_use", "id": c.ID, "name": c.Name, "input": json.RawMessage(c.Args)})
 	}
-	msg := map[string]any{"id": "msg_" + uuid.NewString(), "type": "message", "role": "assistant", "model": claude.model,
-		"content": content, "stop_reason": stop, "stop_sequence": nil, "usage": map[string]any{"input_tokens": 5, "output_tokens": 7}}
+	msg := map[string]any{"id": m.newID("msg"), "type": "message", "role": "assistant", "model": Claude.Model,
+		"content": content, "stop_reason": stop, "stop_sequence": nil, "usage": map[string]any{"input_tokens": a.inputTokens(), "output_tokens": 7}}
 	if !stream {
 		writeJSON(w, msg)
 		return
@@ -250,12 +248,16 @@ func checkGeminiMessage(msg map[string]any) string {
 	return ""
 }
 
-func readChatCompletions(check func(map[string]any) string) func(*fakeModel, map[string]any) (round, string) {
-	return func(_ *fakeModel, body map[string]any) (round, string) {
-		var rd round
+// mistralToolAck is what the app says for the model between tool results and a user message, which
+// Mistral refuses side by side (provider.mistralMessageOrder). It is not a reply.
+const mistralToolAck = "I have the tool results."
+
+func readChatCompletions(check func(map[string]any) string) func(*Model, map[string]any) (Round, string) {
+	return func(_ *Model, body map[string]any) (Round, string) {
+		var rd Round
 		for _, t := range objects(body["tools"]) {
 			fn := object(t["function"])
-			rd.Tools = append(rd.Tools, offeredTool{str(fn["name"]), str(fn["description"]), object(fn["parameters"])})
+			rd.Tools = append(rd.Tools, OfferedTool{str(fn["name"]), str(fn["description"]), object(fn["parameters"])})
 		}
 		messages := objects(body["messages"])
 		for i := 0; i < len(messages); i++ {
@@ -274,9 +276,9 @@ func readChatCompletions(check func(map[string]any) string) func(*fakeModel, map
 				}
 				continue
 			}
-			var results []shownResult
+			var results []ShownResult
 			for j := i + 1; j < len(messages) && messages[j]["role"] == "tool"; j++ {
-				results = append(results, shownResult{CallID: str(messages[j]["tool_call_id"]), Text: textOf(messages[j]["content"])})
+				results = append(results, ShownResult{CallID: str(messages[j]["tool_call_id"]), Text: textOf(messages[j]["content"])})
 			}
 			if id := unanswered(calls, results); id != "" {
 				return rd, "an assistant message with tool_calls must be followed by tool messages for each tool_call_id: " + id
@@ -284,7 +286,9 @@ func readChatCompletions(check func(map[string]any) string) func(*fakeModel, map
 			if id := unasked(calls, results); id != "" {
 				return rd, "tool_call_id not found in the tool_calls before it: " + id
 			}
-			if !slices.ContainsFunc(messages[i+1:], func(m map[string]any) bool { return m["role"] == "assistant" }) {
+			if !slices.ContainsFunc(messages[i+1:], func(m map[string]any) bool {
+				return m["role"] == "assistant" && textOf(m["content"]) != mistralToolAck
+			}) {
 				// The latest results, also when text for the model follows them.
 				rd.Results = results
 			}
@@ -294,14 +298,14 @@ func readChatCompletions(check func(map[string]any) string) func(*fakeModel, map
 	}
 }
 
-func writeChatCompletions(signed bool) func(*fakeModel, http.ResponseWriter, answer, bool) {
-	return func(_ *fakeModel, w http.ResponseWriter, a answer, stream bool) {
+func writeChatCompletions(signed bool) func(*Model, http.ResponseWriter, Answer, bool) {
+	return func(_ *Model, w http.ResponseWriter, a Answer, stream bool) {
 		finish := "stop"
-		msg := map[string]any{"role": "assistant", "content": a.text}
+		msg := map[string]any{"role": "assistant", "content": a.Text}
 		var calls []map[string]any
-		for i, c := range a.calls {
+		for i, c := range a.Calls {
 			finish = "tool_calls"
-			call := map[string]any{"index": i, "id": c.id, "type": "function", "function": map[string]any{"name": c.name, "arguments": c.args}}
+			call := map[string]any{"index": i, "id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": c.Args}}
 			if signed {
 				call["extra_content"] = map[string]any{"google": map[string]any{"thought_signature": thoughtSignature}}
 			}
@@ -310,7 +314,7 @@ func writeChatCompletions(signed bool) func(*fakeModel, http.ResponseWriter, ans
 		if calls != nil {
 			msg["tool_calls"], msg["content"] = calls, nil
 		}
-		usage := map[string]any{"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
+		usage := map[string]any{"prompt_tokens": a.inputTokens(), "completion_tokens": 7, "total_tokens": a.inputTokens() + 7}
 		body := map[string]any{"id": "chatcmpl-1", "created": 1, "model": "model"}
 		if !stream {
 			body["object"], body["usage"] = "chat.completion", usage
@@ -324,9 +328,9 @@ func writeChatCompletions(signed bool) func(*fakeModel, http.ResponseWriter, ans
 		chunks := []map[string]any{chunk([]map[string]any{{"index": 0, "delta": msg, "finish_reason": nil}}, nil)}
 		if !signed {
 			// Google sends each call whole; the others send its arguments in pieces.
-			for i, c := range a.calls {
-				head, tail := halves(c.args)
-				calls[i]["function"] = map[string]any{"name": c.name, "arguments": head}
+			for i, c := range a.Calls {
+				head, tail := halves(c.Args)
+				calls[i]["function"] = map[string]any{"name": c.Name, "arguments": head}
 				rest := []map[string]any{{"index": i, "function": map[string]any{"arguments": tail}}}
 				chunks = append(chunks, chunk([]map[string]any{{"index": 0, "delta": map[string]any{"tool_calls": rest}, "finish_reason": nil}}, nil))
 			}

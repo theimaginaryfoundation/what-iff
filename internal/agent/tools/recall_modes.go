@@ -796,20 +796,14 @@ func (t *RecallTool) bookmarks(ctx context.Context, chat *models.Chat, a recallA
 	if rows != nil {
 		total = rows.TotalCount
 	}
-	if rows != nil {
-		for _, item := range rows.Results {
-			message, ok := item.(*models.ChatMessage)
-			if !ok || message == nil {
-				continue
-			}
-			bookmarks = append(bookmarks, recallBookmark{
-				MessageID:   message.ID.String(),
-				Origin:      string(message.Origin),
-				SentAt:      message.SentAt.UTC().Format(time.RFC3339),
-				Snippet:     models.BookmarkSnippet(message.Message),
-				FetchTarget: bookmarkFetchTarget(chatID, message.ID),
-			})
-		}
+	for _, message := range rows.ChatMessages() {
+		bookmarks = append(bookmarks, recallBookmark{
+			MessageID:   message.ID.String(),
+			Origin:      string(message.Origin),
+			SentAt:      message.SentAt.UTC().Format(time.RFC3339),
+			Snippet:     models.BookmarkSnippet(message.Message),
+			FetchTarget: bookmarkFetchTarget(chatID, message.ID),
+		})
 	}
 	res := recallResult{Mode: recallModeBookmarks, Bookmarks: bookmarks}
 	res.setPageCursor(page, pageSize, total)

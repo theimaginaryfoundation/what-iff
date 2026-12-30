@@ -24,6 +24,8 @@ type ephemeralPromptOptions struct {
 	skipUsageRecording bool
 	// countsAsJobRun logs the turn as one of the user's agent-job runs (ADR 0x064).
 	countsAsJobRun bool
+	// appWritten marks a prompt the app wrote itself: moderation sees the turn, not the text.
+	appWritten bool
 }
 
 // HandleAgentJobPromptAsync creates a background job and processes the prompt asynchronously.
@@ -41,6 +43,7 @@ func (a *Agent) HandleWelcomeMessagePromptAsync(ctx context.Context, chatID uuid
 	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, nil, ephemeralPromptOptions{
 		skipQuotaCheck:     true,
 		skipUsageRecording: true,
+		appWritten:         true,
 	})
 }
 
@@ -152,7 +155,7 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			telemetry.CallPathAgentJob,
 			opts,
 		)
-		if RefusedByPlan(runErr) {
+		if RefusedByPlan(runErr) || errors.Is(runErr, ErrPromptNotChecked) || stoppedForAccount(runErr) {
 			discardRun()
 		}
 		// As on the chat path, a cancelled run context means the job was cancelled even when the
@@ -179,7 +182,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 				)
 				return
 			}
-			_, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, providerkeys.FailureText(runErr))
+			failText := providerkeys.FailureText(runErr)
+			if errors.Is(runErr, datastore.ErrAccountCheckFailed) {
+				failText = datastore.ErrAccountCheckFailed.Error() // the cause is only logged
+			}
+			_, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, failText)
 			if failErr == nil {
 				a.recordJobFailureCode(runCtx, userID, jobID, runErr)
 			}
@@ -346,6 +353,12 @@ func (a *Agent) handleEphemeralPrompt(
 		draftJob = ticket
 	}
 
+	// Checked once the turn is this run's: the check carries the run's id, the account's standing is
+	// current after a long queue, and the cleanup above ends the ticket of a refused run.
+	if err := a.moderateRunPrompt(ctx, userID, chatID, draftJob, prompt, opts.appWritten); err != nil {
+		return nil, err
+	}
+
 	// Rehydration gate: stall if this thread's import summary is still in flight (no-op otherwise).
 	a.WaitForThreadRehydration(ctx, userID, chatID)
 	// The prompt is "sent" when the turn starts, not when it queued: its time is shown to the
@@ -386,6 +399,8 @@ func (a *Agent) handleEphemeralPrompt(
 	if model != nil {
 		runChatOnModel(chatCtx.chat, model)
 	}
+
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
 
 	// Reasoning effort and agent loop: the job's (on ctx), then the thread's active mode, then
 	// the thread (ADR 0x026). This path does not select a mode, so the current one is read.
@@ -589,6 +604,14 @@ func (a *Agent) finalizeEphemeralAdvancedDraft(ctx context.Context, userID uuid.
 	}
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTerminalPersistTimeout)
 	defer cancel()
+	// The notes can hold the reply moderation refused, so nothing of the run is kept, on the job
+	// either. The caller still ends the job.
+	if failsWithoutPartial(cause) {
+		if err := a.ds.ClearJobDraftDeltas(persistCtx, userID, draftJob.ID); err != nil {
+			a.logger.Warn("failed to clear the draft of a refused run", zap.String("job_id", draftJob.ID.String()), zap.Error(err))
+		}
+		return
+	}
 	cancelled := errors.Is(cause, context.Canceled) || ctx.Err() != nil
 	chatID := chatCtx.chat.ID
 	handled, err := a.ds.FinalizeAdvancedDraft(persistCtx, userID, draftJob.ID, chatID, cancelled, cause.Error(), failureCode(cause))

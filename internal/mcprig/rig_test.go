@@ -3,7 +3,6 @@ package mcprig
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,19 +11,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"entgo.io/ent/dialect"
-	entsql "entgo.io/ent/dialect/sql"
-	"entgo.io/ent/dialect/sql/schema"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -34,6 +27,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient/mcptest"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore/sqlitetest"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/chat"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/job"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/mcpserver"
@@ -82,16 +76,16 @@ func newRig(t *testing.T, v vendor) *rig {
 func newRigWithTimeout(t *testing.T, v vendor, mcpTimeout time.Duration) *rig {
 	t.Helper()
 	ctx := context.Background()
-	client, ds := openDB(t)
+	client, ds := sqlitetest.Open(t, appLogger())
 	r := &rig{t: t, db: client, ds: ds, locks: &advisoryLocks{}, files: &memoryFiles{objects: map[string][]byte{}}, models: map[string]uuid.UUID{}}
 
 	person := client.User.Create().SetUsername("person").SetEmail("person@example.com").SetPasswordHash("x").SaveX(ctx)
 	r.userID = person.ID
 	for _, v := range vendors {
-		r.models[v.name] = client.Model.Create().SetName(v.model).SetDisplayName(v.name).SetDescription("").
-			SetProvider(entmodel.Provider(v.provider)).SetToolSupport(true).SaveX(ctx).ID
+		r.models[v.Name] = client.Model.Create().SetName(v.Model).SetDisplayName(v.Name).SetDescription("").
+			SetProvider(entmodel.Provider(v.Provider)).SetToolSupport(true).SaveX(ctx).ID
 	}
-	client.UserPreference.Create().SetUserID(person.ID).SetDefaultModel(r.models[v.name]).SaveX(ctx)
+	client.UserPreference.Create().SetUserID(person.ID).SetDefaultModel(r.models[v.Name]).SaveX(ctx)
 
 	r.startApp(mcpTimeout)
 	r.chatID = r.newChat()
@@ -118,7 +112,7 @@ func (r *rig) startApp(mcpTimeout time.Duration) {
 	r.model = newFakeModel(t)
 	keys := map[models.ModelProvider]string{}
 	for _, v := range vendors {
-		keys[models.ModelProvider(v.provider)] = "test"
+		keys[models.ModelProvider(v.Provider)] = "test"
 	}
 	// The connector client's guard refuses loopback, where the fakes listen. This is the opt-in the
 	// server uses for MCP_ALLOW_LOCALHOST_CONNECTIONS; private addresses stay refused.
@@ -126,7 +120,7 @@ func (r *rig) startApp(mcpTimeout time.Duration) {
 	r.oauth = mcpoauth.New(ds, mcpHTTP, logger, mcpoauth.Config{AllowLocalhost: true, Locks: r.locks, MaxRefreshFailures: maxFailures})
 	r.agent = agent.NewAgent(ds, logger, &telemetry.Telemetry{Logger: logger}, r.files, agent.AgentConfig{
 		LifecycleContext: ctx,
-		HTTPClient:       r.model.client(),
+		HTTPClient:       r.model.Client(),
 		KeyResolver:      providerkeys.NewDeploymentResolver(keys),
 		LLMBackend:       "vendor",
 		MCPHTTPClient:    mcpHTTP,
@@ -147,7 +141,7 @@ func (r *rig) startApp(mcpTimeout time.Duration) {
 	})
 	model := r.model
 	t.Cleanup(func() {
-		for _, refusal := range model.refused() {
+		for _, refusal := range model.Refused() {
 			t.Errorf("the model's API refused a request: %s", refusal)
 		}
 	})
@@ -191,57 +185,6 @@ func (f *memoryFiles) DeleteFile(_ context.Context, key string) error {
 	defer f.mu.Unlock()
 	delete(f.objects, key)
 	return nil
-}
-
-// emptyDB is a database file with the app's tables, made once and copied for each scenario.
-var emptyDB = sync.OnceValues(func() ([]byte, error) {
-	dir, err := os.MkdirTemp("", "mcprig")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	path := filepath.Join(dir, "empty.db")
-	db, err := sql.Open("sqlite3", "file:"+path+"?_fk=1")
-	if err != nil {
-		return nil, err
-	}
-	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, db)))
-	// Postgres-only column types (pgvector) have no SQLite spelling; store them as text here.
-	err = client.Schema.Create(context.Background(), schema.WithHooks(func(next schema.Creator) schema.Creator {
-		return schema.CreateFunc(func(ctx context.Context, tables ...*schema.Table) error {
-			for _, tbl := range tables {
-				for _, c := range tbl.Columns {
-					if c.SchemaType[dialect.Postgres] != "" && c.SchemaType[dialect.SQLite] == "" {
-						c.SchemaType[dialect.SQLite] = "text"
-					}
-				}
-			}
-			return next.Create(ctx, tables...)
-		})
-	}))
-	if err != nil {
-		return nil, err
-	}
-	if err := client.Close(); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(path)
-})
-
-func openDB(t *testing.T) (*ent.Client, *datastore.Datastore) {
-	t.Helper()
-	empty, err := emptyDB()
-	require.NoError(t, err)
-	path := filepath.Join(t.TempDir(), "rig.db")
-	require.NoError(t, os.WriteFile(path, empty, 0o600))
-	// WAL and a busy timeout let the turn's background writes wait for each other instead of failing.
-	db, err := sql.Open("sqlite3", "file:"+path+"?_fk=1&_journal_mode=WAL&_busy_timeout=10000&_txlock=immediate")
-	require.NoError(t, err)
-	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, db)))
-	t.Cleanup(func() { _ = client.Close() })
-	ds, err := datastore.NewDatastore(client, db, appLogger(), "12345678901234567890123456789012", nil)
-	require.NoError(t, err)
-	return client, ds
 }
 
 // request calls one of the app's routes as the person and decodes the answer into out.
@@ -404,29 +347,6 @@ func (c connector) approve() json.RawMessage {
 	return answer
 }
 
-// Scripted model rounds.
-
-// says ends the turn with text.
-func says(text string) step {
-	return func(round) answer { return answer{text: text} }
-}
-
-// calls makes one tool call.
-func calls(name string, args map[string]any) step { return callsEach(newCall(name, args)) }
-
-// callsEach makes several tool calls in one answer.
-func callsEach(made ...modelCall) step {
-	return func(round) answer { return answer{calls: slices.Clone(made)} }
-}
-
-func newCall(name string, args map[string]any) modelCall {
-	if args == nil {
-		args = map[string]any{}
-	}
-	raw, _ := json.Marshal(args)
-	return modelCall{name: name, args: string(raw)}
-}
-
 // loads calls load_tools for some of the connector's tools.
 func (c connector) loads(names ...string) step {
 	return calls("load_tools", map[string]any{"mcp_server_id": c.id.String(), "tools": names})
@@ -457,7 +377,7 @@ func (r *rig) send(text string, script ...step) string {
 
 func (r *rig) sendMessage(body map[string]any, script ...step) string {
 	r.t.Helper()
-	r.model.play(script)
+	r.model.Play(script)
 	return r.post(body)
 }
 
@@ -492,7 +412,7 @@ func (r *rig) finish(jobID string) turn {
 	r.t.Helper()
 	r.eventually("the turn to end", func() bool { return r.ended(jobID) })
 	j := r.job(jobID)
-	rounds, left := r.model.received()
+	rounds, left := r.model.Received()
 	tn := turn{t: r.t, job: j, rounds: rounds}
 	if j.Status == models.JobStatusComplete {
 		require.Zero(r.t, left, "the turn ended before the model's script did")

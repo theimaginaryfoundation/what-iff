@@ -147,13 +147,19 @@ type Told struct {
 }
 
 type toldPerson struct {
-	// told: the notice arrived, or is on its way.
+	// told: the notice arrived.
 	told bool
+	// posting: the notice is on its way. It may still fail.
+	posting bool
 	// expected is the message the notice will be for, while that is not on its way yet.
 	expected string
 	// owed take the messages without a notice of their own, once a notice does arrive.
 	owed []func()
+	// held are the messages taken for the notice on its way. If that fails they are given back.
+	held []heldMessage
 }
+
+type heldMessage struct{ cover, giveBack func() }
 
 // person is who's record. The caller holds the lock.
 func (t *Told) person(who string) *toldPerson {
@@ -186,14 +192,17 @@ func (t *Told) Drop(who, message string) {
 }
 
 // covered reports whether message needs no notice of its own: who was told already, or will be under
-// another message, still to come. cover takes it, at once or when that notice arrives; if it never
+// another message, on its way or still to come. cover takes it, at once or when that notice arrives; if it never
 // does, the next server finds both.
 func (t *Told) covered(who, message string, cover func()) bool {
 	t.mu.Lock()
 	p := t.person(who)
-	told, waits := p.told, p.expected != "" && p.expected != message
+	told, waits := p.told, p.posting || (p.expected != "" && p.expected != message)
 	if !told && waits {
 		p.owed = append(p.owed, cover)
+		if p.expected == message {
+			p.expected = "" // it came: nobody may wait for it if the notice on its way fails
+		}
 	}
 	t.mu.Unlock()
 	if told {
@@ -224,29 +233,50 @@ func (t *Told) Tell(ctx context.Context, who, message string, claim func(context
 		t.Drop(who, message)
 		return
 	}
+	giveBack := func() {
+		record, cancel := RecordContext(ctx)
+		defer cancel()
+		release(record)
+	}
 	t.mu.Lock()
 	p := t.person(who)
-	told := p.told
-	p.told, p.expected = true, ""
-	t.mu.Unlock()
-	if told {
+	if p.told {
+		t.mu.Unlock()
 		return
 	}
-	arrived := post()
-	if !arrived {
-		record, cancel := RecordContext(ctx)
-		release(record)
-		cancel()
+	p.held = append(p.held, heldMessage{cover, giveBack})
+	p.expected = ""
+	if p.posting {
+		t.mu.Unlock()
+		return // the notice on its way, which began after covered looked, is for this message too
 	}
-	t.mu.Lock()
-	var owed []func()
-	if arrived {
-		owed, p.owed = p.owed, nil
-	} else {
-		p.told, p.owed = false, append(p.owed, cover)
-	}
+	p.posting = true
 	t.mu.Unlock()
-	for _, take := range owed {
-		take()
+
+	if post() {
+		t.mu.Lock()
+		owed := p.owed
+		p.told, p.posting, p.owed, p.held = true, false, nil, nil
+		t.mu.Unlock()
+		for _, take := range owed {
+			take()
+		}
+		return
 	}
+	// Every message is given back before another notice may start, which would then cover them all.
+	t.mu.Lock()
+	for len(p.held) > 0 {
+		held := p.held
+		p.held = nil
+		t.mu.Unlock()
+		for _, m := range held {
+			m.giveBack()
+		}
+		t.mu.Lock()
+		for _, m := range held {
+			p.owed = append(p.owed, m.cover)
+		}
+	}
+	p.posting = false
+	t.mu.Unlock()
 }

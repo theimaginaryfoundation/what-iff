@@ -32,6 +32,16 @@ func TestBuildExpressionPickUserMessageBody(t *testing.T) {
 	require.NotContains(t, body, "focused, etc.")
 }
 
+// The reason is shown in the chat as the personality's own words. Both ways of asking share the
+// instructions, and the schema's field stays as it was.
+func TestExpressionPickInstructions_AskForTheReasonInTheAssistantsVoice(t *testing.T) {
+	t.Parallel()
+	require.Contains(t, expressionPickInstructions, "write it in the assistant's voice")
+	require.Contains(t, expressionPickInstructions, `First person ("I"), speaking to the user as "you"`)
+	require.Contains(t, expressionPickInstructions, "one or two short sentences")
+	require.Contains(t, expressionPickInstructions, "Do not make up feelings or events")
+}
+
 func TestParseExpressionPickPayload(t *testing.T) {
 	t.Parallel()
 	k, r := parseExpressionPickPayload(`{"expression_key":"sad","reasoning":"  Tone was subdued. "}`)

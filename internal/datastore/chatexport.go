@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -129,9 +128,7 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	// Stream messages in batches to avoid loading everything into memory
 	const batchSize = 100
 	encoder := json.NewEncoder(messagesFile)
-	var lastSentAt time.Time
-	var lastMessageID uuid.UUID
-	hasCursor := false
+	var last *ent.ChatMessage
 
 	// Pre-allocate reusable structures to minimize allocations in the loop
 	var messageExport models.ChatMessageExport
@@ -140,8 +137,7 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 	var toolCallNames []string
 
 	for {
-		// Query messages in batches, in chronological order. sent_at alone is not unique, so the id
-		// breaks ties: without it, messages sharing a time at a batch edge could repeat or go missing.
+		// Query messages in batches, each starting after the last message of the one before.
 		query := tx.ChatMessage.Query().
 			Where(
 				chatmessage.HasChatWith(
@@ -150,17 +146,14 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 				// Past versions (superseded messages) are not part of the transcript.
 				chatmessage.SupersededAtIsNil(),
 			)
-		if hasCursor {
-			query = query.Where(chatmessage.Or(
-				chatmessage.SentAtGT(lastSentAt),
-				chatmessage.And(chatmessage.SentAtEQ(lastSentAt), chatmessage.IDGT(lastMessageID)),
-			))
+		if last != nil {
+			query = query.Where(afterInTranscript(last))
 		}
 		entMessages, err := query.
 			WithFileAttachments().
 			WithRituals().
 			WithToolCalls().
-			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID)).
+			Order(transcriptOrder()...).
 			Limit(batchSize).
 			All(ctx)
 
@@ -245,8 +238,7 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 		}
 
 		// Move to next batch
-		last := entMessages[len(entMessages)-1]
-		lastSentAt, lastMessageID, hasCursor = last.SentAt, last.ID, true
+		last = entMessages[len(entMessages)-1]
 
 		// If we got fewer than batchSize, we're done
 		if len(entMessages) < batchSize {

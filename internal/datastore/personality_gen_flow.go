@@ -392,6 +392,10 @@ func (d *Datastore) SetFlowGenerated(ctx context.Context, userID, flowID uuid.UU
 		SetGeneratedAboutMe(aboutMe).
 		SetGeneratedNames(names).
 		Save(ctx)
+	if ent.IsNotFound(err) {
+		d.rollbackTx(tx)
+		return nil, ErrFlowNotFound
+	}
 	if err != nil {
 		d.logger.Error(i18n.T("personality.flow.set_generated_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -407,7 +411,8 @@ func (d *Datastore) SetFlowGenerated(ctx context.Context, userID, flowID uuid.UU
 	return toFlowModel(updated), nil
 }
 
-// AcceptFlow links the flow to a created personality and marks it as accepted.
+// AcceptFlow links the flow to a created personality and marks it as accepted. A flow is accepted
+// once: ErrFlowAlreadyAccepted when another request did so first, whose personality it keeps.
 func (d *Datastore) AcceptFlow(ctx context.Context, userID, flowID, personalityID uuid.UUID) (*models.PersonalityGenFlow, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -442,9 +447,14 @@ func (d *Datastore) AcceptFlow(ctx context.Context, userID, flowID, personalityI
 	}
 
 	updated, err := tx.PersonalityGenFlow.UpdateOneID(flowID).
+		Where(personalitygenflow.StatusNEQ(personalitygenflow.StatusAccepted)).
 		SetStatus(personalitygenflow.StatusAccepted).
 		SetPersonalityID(personalityID).
 		Save(ctx)
+	if ent.IsNotFound(err) {
+		d.rollbackTx(tx)
+		return nil, ErrFlowAlreadyAccepted
+	}
 	if err != nil {
 		d.logger.Error(i18n.T("personality.flow.accept_failed"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {

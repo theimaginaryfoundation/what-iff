@@ -1,5 +1,7 @@
 package tools
 
+import "github.com/theimaginaryfoundation/what-iff/internal/models"
+
 // Tool name constants used for disabled-tool matching.
 const (
 	ToolNameWebSearch = "web_search"
@@ -170,6 +172,15 @@ var CreateMemoryAboutProperty = map[string]interface{}{
 	"maxItems":    3,
 }
 
+// MemoryConfidenceProperty is the optional confidence argument of the tools that write a memory. It
+// steers "high" to what a person said, or a model marks nearly everything high. Read-only: specs
+// share it.
+var MemoryConfidenceProperty = map[string]interface{}{
+	"type":        "string",
+	"enum":        []string{string(models.MemoryConfidenceLow), string(models.MemoryConfidenceMedium), string(models.MemoryConfidenceHigh)},
+	"description": "Optional: how sure you are that this is true and will stay true. high: the person it is about said it plainly or confirmed it, and it is unlikely to change. medium: probably true, but may change. low: your own guess or inference, or likely short-lived. Leave it out if you can't tell; that counts as medium.",
+}
+
 var CreateMemoryToolSpec = FunctionToolSpec{
 	Name:        "create_memory",
 	Description: CreateMemoryDescription,
@@ -183,7 +194,8 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 			"description": "The scope of the memory. Use 'User' for information that applies globally across all conversations (e.g., preferences, personal facts). Use 'Chat' for information specific to this conversation (e.g., project-specific context, conversation goals).",
 			"enum":        []string{MemoryScopeUser, MemoryScopeChat},
 		},
-		"about": CreateMemoryAboutProperty,
+		"about":      CreateMemoryAboutProperty,
+		"confidence": MemoryConfidenceProperty,
 		"speaker": map[string]interface{}{
 			"type":        "string",
 			"description": "Optional, and only in a conversation relayed from Discord, Buzz or Slack: the display name of the person this memory came from, as labelled before the parenthesis in their message (alice in \"alice (Slack, #general): ...\"). Defaults to the author of the message you are answering. Omit it everywhere else.",

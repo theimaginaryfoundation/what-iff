@@ -242,9 +242,11 @@ func (g *chatTurnGate) acquire(ctx context.Context, job *models.Job, chatID uuid
 	if waited > 0 && recordWait != nil {
 		recordWait(waited)
 	}
-	if err == nil && waited > 0 {
-		// A queued job may have been cancelled from another instance, which has no way to stop a
-		// worker here that is not yet running a turn.
+	if err == nil {
+		// The job may have been cancelled since its worker started: a follow-up taken in by the running
+		// turn, or a Stop on another instance, which has no way to stop a worker here that is not yet
+		// running a turn. Checked even when there was no wait, as the turn that took it in may have
+		// finished before this worker got here.
 		if st, serr := g.store.JobStatus(ctx, job.UserID, job.ID); serr == nil && st == models.JobStatusCancelled {
 			err = errQueuedTurnCancelled
 		}
@@ -443,6 +445,8 @@ func (a *Agent) beginEphemeralChatTurn(ctx context.Context, userID, chatID uuid.
 		defer cancel()
 		if _, uerr := g.store.UpdateJobStatus(persistCtx, userID, ticket.ID, status, msg); uerr != nil {
 			a.logger.Error("failed to finish turn ticket job", zap.String("job_id", ticket.ID.String()), zap.Error(uerr))
+		} else if status == models.JobStatusFailed && failsWithoutPartial(outcome) {
+			a.recordJobFailureCode(persistCtx, userID, ticket.ID, outcome)
 		}
 	}
 	release, err := a.awaitChatTurn(ctx, ticket, chatID)

@@ -129,6 +129,9 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 				"You're out of credits.", nil)
 			return
 		}
+		if handlerutils.RespondIfAccountRefused(w, h.logger, err) {
+			return
+		}
 		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
 			return
 		}
@@ -178,6 +181,9 @@ func (h *Handler) RetryChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, agent.ErrRetryNotUserOrigin) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Only user messages can be retried", err)
+			return
+		}
+		if handlerutils.RespondIfAccountRefused(w, h.logger, err) {
 			return
 		}
 		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {

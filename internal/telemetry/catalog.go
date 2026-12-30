@@ -226,6 +226,10 @@ var FileOperationDuration = Histogram{"whatiff.file.operation.duration", unitSec
 // memories, chunks...). Attributes: operation, kind, outcome (imported, skipped, failed).
 var FileOperationItems = Histogram{"whatiff.file.operation.items", "{item}", "Items handled per heavy file operation.", BucketsCount}
 
+// GeneratedFilesUnsaved counts images and other files made for a reply that could not be stored, so
+// the reply ends with a note instead of showing them.
+var GeneratedFilesUnsaved = Counter{"whatiff.file.generated_unsaved", "{file}", "Files made for a reply that could not be stored."}
+
 // ImageResolves counts attachment image reads by the object key that answered. Each key before
 // the one that answered was a storage miss, so source shows how many round trips a read cost.
 // Attributes: variant (thumbnail, full), source (thumbnail, canonical, s3_key, chat, none).

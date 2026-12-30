@@ -9,7 +9,12 @@ import { ModelService } from '../../../core/services/model.service';
 import { UtilityModelsService } from '../../../core/services/utility-models.service';
 import { apiErrorMessage, hasErrorCode } from '../../../core/utils/api-error.helpers';
 import { UTILITY_ROLE_COPY } from '../../../core/utils/utility-role-copy';
-import { OFF_VALUE, backgroundModelLabel } from '../../../core/utils/background-models';
+import {
+  OFF_VALUE,
+  backgroundModelLabel,
+  canChooseBackgroundModels,
+  choosableBackgroundModels,
+} from '../../../core/utils/background-models';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 
 /** What the tier select offers, after the API's default. */
@@ -38,6 +43,10 @@ interface RoleRow {
   offersTier: boolean;
   /** The account chose nothing, and the deployment's choice stands in. */
   deploymentChooses: boolean;
+  /** The server chose for the role, so the account can give its own choice back. */
+  hasDefault: boolean;
+  /** What giving it back runs on: "Default", with the model's name when the account can see it. */
+  defaultLabel: string;
   /** The deployment switched the role off, so with no choice of the account's it doesn't run. */
   deploymentOff: boolean;
 }
@@ -54,8 +63,9 @@ export function offersServiceTier(model: Model | null): boolean {
  * The models the account's background work runs on, one per utility role (ADR 0x027
  * section 6). Each role takes one of the account's models, with how hard it thinks and, where
  * the model offers one, its service tier; or is switched off. A role with nothing chosen
- * doesn't run, and says so. A choice is replaced, never cleared. Shown only where accounts
- * choose, which is where they bring their own keys.
+ * doesn't run, and says so. Where the server chose for a role too, the account can go back to that.
+ * Shown where accounts bring their own keys, and where the server offers them some models to choose
+ * among: a choice is then a model only.
  *
  * Self-contained so any build's settings modal can place it.
  */
@@ -73,7 +83,12 @@ export class BackgroundModelsComponent implements OnInit {
 
   readonly offValue = OFF_VALUE;
   readonly tierOptions = SERVICE_TIER_OPTIONS;
-  readonly models = signal<readonly Model[]>([]);
+  private readonly accountModels = signal<readonly Model[]>([]);
+  /** The models a role can be given. */
+  readonly models = computed(() => choosableBackgroundModels(this.accountModels(), this.utility()));
+  readonly canChoose = computed(() => canChooseBackgroundModels(this.utility()));
+  /** The server offers some models: no Off, effort or tier. */
+  readonly offeredOnly = computed(() => !!this.utility()?.offered_model_ids && !this.utility()?.accounts_choose);
   /** Whether the account's models have loaded, so a choice missing from them really is gone. */
   readonly modelsLoaded = signal(false);
   /** The account's models couldn't be loaded, so only Off can be offered. */
@@ -90,7 +105,7 @@ export class BackgroundModelsComponent implements OnInit {
   constructor() {
     // The account's models change when models are chosen on the Providers tab.
     this.modelService.models$.pipe(takeUntilDestroyed()).subscribe(models => {
-      this.models.set(models);
+      this.accountModels.set(models);
       if (models.length > 0) this.modelsLoaded.set(true);
     });
   }
@@ -101,7 +116,7 @@ export class BackgroundModelsComponent implements OnInit {
     } catch (err) {
       this.error.set(apiErrorMessage(err, 'Could not load background models.'));
     }
-    if (this.models().length === 0) {
+    if (this.accountModels().length === 0) {
       try {
         await firstValueFrom(this.modelService.getModels());
         this.modelsLoaded.set(true);
@@ -114,25 +129,28 @@ export class BackgroundModelsComponent implements OnInit {
   readonly modelLabel = backgroundModelLabel;
 
   /**
-   * A new model, or Off. A model keeps the effort and tier set before, where it takes them. The
+   * A new model, Off, or back to the server's choice. A model keeps the effort and tier set before, where it takes them. The
    * placeholder and an unavailable choice are what is saved already, so picking them changes
    * nothing.
    */
   async onModelChange(row: RoleRow, select: HTMLSelectElement): Promise<void> {
-    if (!select.value || select.value === row.chosen) return;
+    if (select.value === row.chosen) return;
+    if (!select.value) {
+      return row.hasDefault ? this.save(row, select, this.service.clear(row.role)) : undefined;
+    }
     if (select.value === OFF_VALUE) {
       return this.save(row, select, this.service.switchOff(row.role));
     }
     const model = this.models().find(m => m.id === select.value) ?? null;
     const effortOptions = model?.connection_id ? [] : reasoningEffortOptions(model?.reasoning_support);
-    const effort = row.effort && effortOptions.some(o => o.value === row.effort) ? row.effort : null;
+    const effort = !this.offeredOnly() && row.effort && effortOptions.some(o => o.value === row.effort) ? row.effort : null;
     return this.save(
       row,
       select,
       this.service.choose(row.role, {
         model_id: select.value,
         reasoning_effort: effort,
-        service_tier: offersServiceTier(model) ? row.tier : null,
+        service_tier: !this.offeredOnly() && offersServiceTier(model) ? row.tier : null,
       }),
     );
   }
@@ -185,6 +203,12 @@ export class BackgroundModelsComponent implements OnInit {
     }
   }
 
+  private defaultLabel(deployment: UtilityChoice | null): string {
+    if (deployment?.off) return 'Default (off)';
+    const model = this.accountModels().find(m => m.id === deployment?.model_id);
+    return model ? `Default (${backgroundModelLabel(model)})` : 'Default';
+  }
+
   private row(r: UtilityRoleModel, byId: Map<string, Model>): RoleRow {
     const choice: UtilityChoice | null = r.account;
     const model = choice?.model_id ? (byId.get(choice.model_id) ?? null) : null;
@@ -197,8 +221,10 @@ export class BackgroundModelsComponent implements OnInit {
       effort: choice?.reasoning_effort ?? null,
       tier: choice?.service_tier ?? null,
       // A connection's Chat Completions models take no effort from here, so none is offered.
-      effortOptions: model?.connection_id ? [] : reasoningEffortOptions(model?.reasoning_support),
-      offersTier: offersServiceTier(model),
+      effortOptions: this.offeredOnly() || model?.connection_id ? [] : reasoningEffortOptions(model?.reasoning_support),
+      offersTier: !this.offeredOnly() && offersServiceTier(model),
+      hasDefault: !!r.deployment,
+      defaultLabel: this.defaultLabel(r.deployment),
       deploymentChooses: !choice && !!r.deployment && !r.deployment.off,
       deploymentOff: !choice && !!r.deployment?.off,
     };

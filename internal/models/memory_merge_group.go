@@ -31,6 +31,10 @@ type MemoryMergeGroupProposal struct {
 	CanonicalContent string              `json:"canonical_content" jsonschema_description:"For a MERGE of two or more members: the canonical wording preserving every load-bearing detail. For a LINK: a short shared label. For a SINGLE-member group (a memory kept as-is): leave EMPTY — do not echo the memory's text back (it is derived from the member)."`
 	Scope            string              `json:"scope" jsonschema:"enum=User,enum=Chat" jsonschema_description:"User for global memories, Chat for thread-specific"`
 	Confidence       MemoryConfidence    `json:"confidence" jsonschema:"enum=low,enum=medium,enum=high"`
+	// ConfidenceLowered marks Confidence as a deliberate downgrade: the merge pass answered below
+	// its members' highest because they disagree. A fold then takes it as is; otherwise
+	// repetition is corroboration and the fold keeps the highest. Set by code, never by the model.
+	ConfidenceLowered bool `json:"-"`
 }
 
 type MemoryMergeGroupingResponse struct {

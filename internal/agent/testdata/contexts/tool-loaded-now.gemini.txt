@@ -1,0 +1,147 @@
+The model loads a built-in tool mid-turn. It is there from the next call on, which costs the prompt cache once.
+Gemini (gemini-2.5-pro)
+
+======== request 1: turn 1 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Start a journal.
+    role: user
+
+======== request 2: turn 1, call 2 ========
+(the prompt cache starts over: the loaded tool joins the tools, which come first)
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+  + agent_file_write (after move_files)
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Start a journal.
+    role: user
+  - content: [tool call]
+    tool_calls:
+      - id: call_00000000000000000000000000000001
+        function:
+          arguments: {"tools":["agent_file_write"]}
+          name: load_tools
+        type: function
+        extra_content:
+          google:
+            thought_signature: signed-thought
+    role: assistant
+  - content: {"loaded":["agent_file_write"],"note":"Loaded tools are available now: call them in your next step of this same turn."}
+    tool_call_id: call_00000000000000000000000000000001
+    role: tool
+    name: load_tools
+
+======== request 3: turn 2 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the same as request 2
+messages: the first 1 the same as request 2, then
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] Start a journal.
+    role: user
+  - content: Loaded.
+    role: assistant
+  - content: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): load_tools → ok
+    role: user
+  - content: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
+    role: user
+  - content: |
+      [Earlier tool result — load_tools (1 turn ago)]
+      {"loaded":["agent_file_write"],"note":"Loaded tools are available now: call them in your next step of this same turn."}
+    role: user
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      Loadable built-in tools: their definitions are only sent once they are loaded in this chat, and they stay loaded across turns.
+      Already loaded in this chat, so they are in your toolset now (call them directly): agent_file_write.
+      Not loaded yet. When a request needs one, call load_tools with its name (no mcp_server_id) and then use it in the same turn:
+      - agent_file_read {{agent_file_read}}
+      - archive_memory {{archive_memory}}
+      - create_agent_job {{create_agent_job}}
+      - create_mode {{create_mode}}
+      - create_personality {{create_personality}}
+      - create_skill {{create_skill}}
+      - diagram {{diagram}}
+      - entity_get {{entity_get}}
+      - entity_write {{entity_write}}
+      - generate_expressions {{generate_expressions}}
+      - generate_image {{generate_image}}
+      - run_subagent {{run_subagent}}
+      - update_agent_job {{update_agent_job}}
+      - update_mode {{update_mode}}
+      - update_personality {{update_personality}}
+      - update_skill {{update_skill}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Thanks.
+    role: user

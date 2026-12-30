@@ -105,6 +105,28 @@ func TestCreateAgentJobReportsASkillItCouldNotAttach(t *testing.T) {
 	require.Equal(t, models.AgentJobStatusNeedsValues, res.Status)
 }
 
+// A skill deleted while the job is being made can't be attached later either, so the model is not told
+// to try again.
+func TestCreateAgentJobDoesNotOfferToRetryADeletedSkill(t *testing.T) {
+	f := newJobCreateFixture(t)
+	skill := createTestSkill(t, f.ds, f.chat.UserID, models.Ritual{Name: "Journal"})
+	f.client.AgentJob.Use(hook.On(func(next ent.Mutator) ent.Mutator {
+		return hook.AgentJobFunc(func(ctx context.Context, m *ent.AgentJobMutation) (ent.Value, error) {
+			if err := m.Client().Ritual.DeleteOneID(skill.ID).Exec(ctx); err != nil {
+				return nil, err
+			}
+			return next.Mutate(ctx, m)
+		})
+	}, ent.OpCreate))
+
+	res := f.run(t, fmt.Sprintf(`{"schedule_input":"every day at 8am","prompt":"check in","skill_ids":[%q]}`, skill.ID))
+
+	require.True(t, res.Success, res.Error)
+	require.Equal(t, []string{skill.ID.String()}, res.SkillsNotAttached)
+	require.Contains(t, res.Note, "deleted in the meantime")
+	require.NotContains(t, res.Note, "update_agent_job")
+}
+
 func TestCreateAgentJobToolArgs_ParsesOptionalFields(t *testing.T) {
 	t.Parallel()
 

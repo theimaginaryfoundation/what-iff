@@ -1,0 +1,201 @@
+An Advanced run: a plan, a tool call and the answer, then the next turn.
+Claude (claude-sonnet-4-5)
+
+======== request 1: turn 1 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the usual ones
+  + update_plan (after find_context)
+system:
+  - text: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    cache_control:
+      ttl: 5m
+      type: ephemeral
+    type: text
+messages:
+  - content:
+      - text: |
+          {{tool lifecycle note}}
+
+          {{skills and modes note}}
+
+          {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Advanced, set on this thread.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+        type: text
+    role: user
+  - content:
+      - text: |
+          You are working in extended mode: you can take many steps and tool calls to finish this request, so do the work thoroughly rather than stopping early.
+
+          For work that takes several steps, keep a checklist with update_plan: write the steps, mark one in_progress while you work on it, and mark each completed or cancelled as you go. You will be asked to continue while any item is pending or in_progress.
+
+          Text you write before your final reply is shown to the user as your working notes, not as the answer. When everything is done, write the final reply so it stands on its own (it is the only part kept as your answer) and call no more tools.
+        type: text
+    role: user
+  - content:
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] What files do I have?
+        type: text
+    role: user
+
+======== request 2: turn 1, call 2 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the same as request 1
+system: the same as request 1
+messages: the first 3 the same as request 1, then
+  - content:
+      - id: call_00000000000000000000000000000001
+        input:
+          items:
+            - content: Look at the files
+              status: in_progress
+        name: update_plan
+        type: tool_use
+    role: assistant
+  - content:
+      - tool_use_id: call_00000000000000000000000000000001
+        is_error: false
+        content:
+          - text: {"open_items":1,"success":true,"total":1}
+            type: text
+        type: tool_result
+    role: user
+
+======== request 3: turn 1, call 3 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the same as request 2
+system: the same as request 2
+messages: the first 5 the same as request 2, then
+  - content:
+      - id: call_00000000000000000000000000000002
+        input:
+          kind: files
+        name: list
+        type: tool_use
+    role: assistant
+  - content:
+      - tool_use_id: call_00000000000000000000000000000002
+        is_error: false
+        content:
+          - text: {"kind":"files","count":0,"page":1,"items":[]}
+            type: text
+        type: tool_result
+    role: user
+
+======== request 4: turn 1, call 4 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the same as request 3
+system: the same as request 3
+messages: the first 7 the same as request 3, then
+  - content:
+      - id: call_00000000000000000000000000000003
+        input:
+          items:
+            - content: Look at the files
+              status: completed
+        name: update_plan
+        type: tool_use
+    role: assistant
+  - content:
+      - tool_use_id: call_00000000000000000000000000000003
+        is_error: false
+        content:
+          - text: {"open_items":0,"success":true,"total":1}
+            type: text
+        type: tool_result
+    role: user
+
+======== request 5: turn 2 ========
+max_tokens: 8192
+model: claude-sonnet-4-5
+stream: true
+tools: the same as request 4
+system: the same as request 4
+messages:
+  - content:
+      - text: [sys:Mon 2026-03-02 09:00:00 +00:00] What files do I have?
+        type: text
+    role: user
+  - content:
+      - text: None.
+        type: text
+    role: assistant
+  - content:
+      - text: Tool calls that ran during the assistant reply above, as recorded by the app (not written by the assistant; ids shortened): update_plan → ok; list → ok; update_plan → ok
+        cache_control:
+          ttl: 5m
+          type: ephemeral
+        type: text
+    role: user
+  - content:
+      - text: Results from earlier tool calls in this conversation, carried forward so you don't have to re-run them:
+        type: text
+    role: user
+  - content:
+      - text: |
+          [Earlier tool result — update_plan (1 turn ago)]
+          {"open_items":1,"success":true,"total":1}
+        type: text
+    role: user
+  - content:
+      - text: |
+          [Earlier tool result — list (1 turn ago)]
+          {"kind":"files","count":0,"page":1,"items":[]}
+        type: text
+    role: user
+  - content:
+      - text: |
+          [Earlier tool result — update_plan (1 turn ago)]
+          {"open_items":0,"success":true,"total":1}
+        type: text
+    role: user
+  - content:
+      - text: |
+          {{tool lifecycle note}}
+
+          {{skills and modes note}}
+
+          {{loadable tools note}}
+
+          Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+          - Model: claude-sonnet-4-5 from Anthropic
+          - Reasoning effort: not set (model default).
+          - Agent loop: Advanced, set on this thread.
+          This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+        type: text
+    role: user
+  - content:
+      - text: |
+          You are working in extended mode: you can take many steps and tool calls to finish this request, so do the work thoroughly rather than stopping early.
+
+          For work that takes several steps, keep a checklist with update_plan: write the steps, mark one in_progress while you work on it, and mark each completed or cancelled as you go. You will be asked to continue while any item is pending or in_progress.
+
+          Text you write before your final reply is shown to the user as your working notes, not as the answer. When everything is done, write the final reply so it stands on its own (it is the only part kept as your answer) and call no more tools.
+        type: text
+    role: user
+  - content:
+      - text: [sys:Mon 2026-03-02 09:02:00 +00:00] Not even one?
+        type: text
+    role: user

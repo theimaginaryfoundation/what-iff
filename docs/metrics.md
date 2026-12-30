@@ -176,7 +176,7 @@ Notes on these metrics:
 
 | Metric | Type | Buckets | Attributes |
 |---|---|---|---|
-| `whatiff.scheduler.runs` | counter | — | `outcome` (ran, failed, stopped, skipped_overlap, skipped_inactive, skipped_congestion, deferred, load_failed, chat_resolve_failed, misfire) |
+| `whatiff.scheduler.runs` | counter | — | `outcome` (ran, failed, stopped, skipped_overlap, skipped_inactive, skipped_congestion, skipped_moderation, deferred, load_failed, chat_resolve_failed, misfire) |
 | `whatiff.scheduler.run.duration` | histogram, s | job | `outcome` (ran, failed) |
 | `whatiff.scheduler.lateness` | histogram, s | job | |
 
@@ -194,6 +194,7 @@ and deferred retries are excluded.
 | `whatiff.file.size` | histogram, By | bytes (1 KiB–256 MiB) | `operation`, `kind` |
 | `whatiff.file.operation.duration` | histogram, s | job | `operation`, `stage`, `error.type` |
 | `whatiff.file.operation.items` | histogram | counts | `operation`, `kind`, `outcome` (imported, skipped, failed, exported) |
+| `whatiff.file.generated_unsaved` | counter | — | — |
 | `whatiff.file.image_resolve` | counter | — | `variant` (thumbnail, full), `source` (thumbnail, canonical, s3_key, chat, none) |
 | `whatiff.file.thumbnail_backfill` | counter | — | `outcome` (written, failed, dropped, skipped) |
 
@@ -203,6 +204,9 @@ The operation and stage sets are defined in
   `account_export`.
 - **Upload counting:** uploads are counted once per upload across the chat, personality and gallery
   paths.
+- **Lost files:** `generated_unsaved` counts images and other files made for a reply that could not be
+  stored. The reply ends with a note instead. It should stay at zero; the error log says why each
+  one failed.
 - **Image reads:** `image_resolve` counts each attachment image read
   (`storage.ResolveAttachmentImage`) by the object key that answered.
   Keys are tried in order (thumbnail, s3_key, canonical, chat for a thumbnail; canonical, s3_key,

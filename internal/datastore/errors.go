@@ -107,6 +107,7 @@ var (
 
 	// Personality generation flow errors
 	ErrFlowNotFound                   = errors.New("personality gen flow not found")
+	ErrFlowAlreadyAccepted            = errors.New("personality gen flow was already accepted")
 	ErrFlowGenerationJobAlreadyActive = errors.New("personality generation job already active for flow")
 
 	// Safety violation event-related errors

@@ -292,11 +292,9 @@ func runExtractionCreateMemory(_ context.Context, b *extractionToolbox, input []
 	if scope != "User" && scope != "Chat" {
 		return fail(`scope must be "User" or "Chat"`)
 	}
-	conf := models.MemoryConfidence(strings.ToLower(strings.TrimSpace(args.Confidence)))
-	switch conf {
-	case "low", "medium", "high":
-	default:
-		conf = "medium"
+	conf := models.ParseMemoryConfidence(args.Confidence)
+	if conf == "" {
+		conf = models.MemoryConfidenceMedium
 	}
 	mem := models.ExtractedMemory{Content: content, Scope: scope, Confidence: conf}
 	if b.chatCtx.externalMemoryChat() {

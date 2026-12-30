@@ -551,10 +551,7 @@ func (a *Agent) loadSkillTool(ctx context.Context, chatCtx *chatContext, input [
 		return marshalSkillLifecycleResult(res)
 	}
 
-	ids := make([]uuid.UUID, 0, len(toLoad))
-	for _, r := range toLoad {
-		ids = append(ids, r.ID)
-	}
+	ids := SkillIDs(toLoad)
 	if _, err := a.ds.AddChatLoadedSkills(ctx, chatCtx.userID, chatCtx.chat.ID, ids); err != nil {
 		return marshalSkillLifecycleResult(skillLifecycleResult{Error: fmt.Sprintf("failed to record loaded skills: %v", err)})
 	}
@@ -809,10 +806,7 @@ func (a *Agent) unloadSkillTool(ctx context.Context, chatCtx *chatContext, input
 		res.Note = "Nothing to unload. Only skills loaded with load_skill can be unloaded; the mode's and this message's skills stay for their turn."
 		return marshalSkillLifecycleResult(res)
 	}
-	ids := make([]uuid.UUID, 0, len(targets))
-	for _, r := range targets {
-		ids = append(ids, r.ID)
-	}
+	ids := SkillIDs(targets)
 	if _, err := a.ds.RemoveChatLoadedSkills(ctx, chatCtx.userID, chatCtx.chat.ID, ids); err != nil {
 		return marshalSkillLifecycleResult(skillLifecycleResult{Error: fmt.Sprintf("failed to unload skills: %v", err)})
 	}

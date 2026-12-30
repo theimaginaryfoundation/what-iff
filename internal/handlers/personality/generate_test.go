@@ -825,3 +825,41 @@ func TestAcceptFlow_CoverImageGone_Returns404(t *testing.T) {
 		t.Fatalf("got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+// A second click while the first accept is still running: both answers name the same personality,
+// and the one the second made is deleted.
+func TestAcceptFlow_AcceptedMeanwhileReturnsTheFirstPersonality(t *testing.T) {
+	t.Parallel()
+
+	first, second := uuid.New(), uuid.New()
+	raced := false
+	var deleted []uuid.UUID
+	w := postAcceptFlow(&fakeStore{
+		getFlowFn: func(_ context.Context, _, fid uuid.UUID) (*models.PersonalityGenFlow, error) {
+			if raced {
+				return &models.PersonalityGenFlow{ID: fid, Status: "accepted", GeneratedPrompt: "You are kind.", PersonalityID: &first}, nil
+			}
+			return &models.PersonalityGenFlow{ID: fid, Status: "generated", GeneratedPrompt: "You are kind."}, nil
+		},
+		createPersonalityFn: func(_ context.Context, _ uuid.UUID, p models.Personality) (*models.Personality, error) {
+			return &models.Personality{ID: second, Name: p.Name}, nil
+		},
+		acceptFlowFn: func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*models.PersonalityGenFlow, error) {
+			raced = true
+			return nil, datastore.ErrFlowAlreadyAccepted
+		},
+		getPersonalityFn: func(_ context.Context, _, id uuid.UUID) (*models.Personality, error) {
+			return &models.Personality{ID: id, Name: "Kind"}, nil
+		},
+		deletePersonalityFn: func(_ context.Context, _, id uuid.UUID) error {
+			deleted = append(deleted, id)
+			return nil
+		},
+	})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), first.String()) {
+		t.Fatalf("expected the first personality %s, got %d: %s", first, w.Code, w.Body.String())
+	}
+	if len(deleted) != 1 || deleted[0] != second {
+		t.Fatalf("expected only the duplicate %s to be deleted, got %v", second, deleted)
+	}
+}

@@ -108,11 +108,7 @@ func (a *Agent) updateAgentJobTool(ctx context.Context, chat *models.Chat, args 
 			if err != nil {
 				return nil, err
 			}
-			ids := make([]uuid.UUID, len(found))
-			for i, skill := range found {
-				ids[i] = skill.ID
-			}
-			return ids, nil
+			return SkillIDs(found), nil
 		},
 		logger: a.logger,
 	}

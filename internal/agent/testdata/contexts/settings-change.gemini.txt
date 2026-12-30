@@ -1,0 +1,98 @@
+Model, reasoning effort and loop all change between two turns.
+Gemini (gemini-2.5-pro)
+
+======== request 1: turn 1 ========
+model: gemini-2.5-pro
+max_completion_tokens: 8192
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] I heard something in the hedge.
+    role: user
+  - content: Probably me.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro from Google Gemini
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Hello.
+    role: user
+
+======== request 2: turn 2 ========
+(the prompt cache starts over: Advanced adds update_plan to the tools, which come first)
+model: gemini-2.5-pro-mini
+max_completion_tokens: 16384
+reasoning_effort: high
+stream_options:
+  include_usage: true
+stream: true
+tools: the usual ones
+  + update_plan (after find_context)
+messages:
+  - content: |
+
+      {{base system prompt}}
+
+
+      ---
+
+      **Your personality prompt:**
+
+      You are Wren, a dry-witted field naturalist. You keep answers short and you like birds more than people.
+
+      {{about these instructions}}
+    role: system
+  - content: [sys:Mon 2026-03-02 09:00:00 +00:00] I heard something in the hedge.
+    role: user
+  - content: Probably me.
+    role: assistant
+  - content: [sys:Mon 2026-03-02 09:02:00 +00:00] Hello.
+    role: user
+  - content: Noted.
+    role: assistant
+  - content: |
+      {{tool lifecycle note}}
+
+      {{skills and modes note}}
+
+      {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gemini-2.5-pro-mini from Google Gemini (new; the last reply was from gemini-2.5-pro)
+      - Reasoning effort: high, set on this thread.
+      - Agent loop: Advanced, set on this thread.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
+    role: user
+  - content: |
+      You are working in extended mode: you can take many steps and tool calls to finish this request, so do the work thoroughly rather than stopping early.
+
+      For work that takes several steps, keep a checklist with update_plan: write the steps, mark one in_progress while you work on it, and mark each completed or cancelled as you go. You will be asked to continue while any item is pending or in_progress.
+
+      Text you write before your final reply is shown to the user as your working notes, not as the answer. When everything is done, write the final reply so it stands on its own (it is the only part kept as your answer) and call no more tools.
+    role: user
+  - content: [sys:Mon 2026-03-02 09:04:00 +00:00] Take your time.
+    role: user

@@ -10,8 +10,7 @@ The package has no code besides its tests.
 - `newRig(t, vendor)` starts the real HTTP handlers, agent, MCP client, sign-in service and datastore (SQLite) for one person with one chat.
 - `rig.anotherInstance` starts a second copy of the app on the same database, for what two instances could do to each other.
 - The MCP server is `mcpclient/mcptest`.
-- `model_test.go` and `model_apis_test.go` play the model: one script drives the OpenAI Responses, Claude, Gemini and Chat Completions APIs, each in its own wire format.
-  They refuse requests the vendors are known to refuse, such as one with an unanswered tool call, a repeated or too long tool name, or a schema reference that points nowhere.
+- The model is `agent/provider/modeltest`: one script drives the OpenAI Responses, Claude, Gemini and Chat Completions APIs, each in its own wire format, and requests the vendors are known to refuse are refused.
 - A scenario fails when the app broke the MCP or OAuth protocol, or a model API refused a request, even if its own checks pass.
 
 ## Where things are
