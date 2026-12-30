@@ -33,6 +33,13 @@ func CheckPassword(password, hashedPassword string) bool {
 	return err == nil
 }
 
+// SpendPasswordCheck takes about as long as CheckPassword does, for a sign-in that has no password
+// to check. Answering faster would tell the caller that the account does not exist.
+func SpendPasswordCheck(password string) {
+	const maxBytes = 72 // bcrypt refuses to hash more
+	_, _ = HashPassword(password[:min(len(password), maxBytes)])
+}
+
 // ExternalAuthPasswordPlaceholder marks accounts whose authentication is handled
 // by an upstream identity provider, so they have no local password in our
 // database. It is a single sentinel value shared by every package that reads or
