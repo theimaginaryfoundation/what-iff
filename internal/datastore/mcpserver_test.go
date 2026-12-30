@@ -997,6 +997,40 @@ func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
 	}
 }
 
+// An update writes every column from the copy it was made from, so one read before the connector moved
+// must not bring the old address back beside the secrets saved for the new one.
+func TestUpdateMCPServer_RefusesACopyReadBeforeAMove(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+
+	for name, move := range map[string]func(*models.MCPServer){
+		"another server URL": func(s *models.MCPServer) { s.ServerURL = "https://elsewhere.example.com/mcp" },
+		"another token URL":  func(s *models.MCPServer) { s.OAuthTokenURL = "https://elsewhere.example.com/token" },
+	} {
+		created, err := ds.CreateMCPServer(ctx, userID, baseMCPServerModel())
+		require.NoError(t, err, name)
+		renamed, moved := *created, *created
+		renamed.Name = "Renamed"
+		move(&moved)
+		_, err = ds.UpdateMCPServer(ctx, userID, moved, models.MCPServerAuthTokenUpdate{Provided: true, Value: "new-token"},
+			models.MCPOAuthSecretUpdate{Provided: true, Value: "new-secret"}, nil)
+		require.NoError(t, err, name)
+
+		_, err = ds.UpdateMCPServer(ctx, userID, renamed, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+		require.ErrorIs(t, err, ErrMCPServerMoved, name)
+
+		got, err := ds.GetMCPServer(ctx, userID, created.ID)
+		require.NoError(t, err, name)
+		require.Equal(t, []string{created.Name, moved.ServerURL, moved.OAuthTokenURL, "new-token", "new-secret"},
+			[]string{got.Name, got.ServerURL, got.OAuthTokenURL, got.AuthToken, got.OAuthClientSecret}, name)
+		got.Name = "Renamed"
+		_, err = ds.UpdateMCPServer(ctx, userID, *got, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+		require.NoError(t, err, "%s: read again, it can be saved", name)
+	}
+}
+
 // An invalid connector is not tried again by itself, so a change of how it connects has to revive it.
 func TestUpdateMCPServer_ChangedConnectionRevivesAnInvalidConnector(t *testing.T) {
 	ds, cleanup := newMCPServerTestDatastore(t)

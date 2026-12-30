@@ -101,6 +101,7 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 	}
 
 	m := &models.MCPServer{
+		SavedFor:                   connectorAddresses(e),
 		ID:                         e.ID,
 		UserID:                     userID,
 		Name:                       e.Name,
@@ -450,6 +451,8 @@ func (d *Datastore) validateUserOwnsMCPServerIDs(ctx context.Context, tx *ent.Tx
 // and OAuth token-specific methods for those fields.
 // Auth token update semantics are controlled via authTokenUpdate.
 // ritualIDsUpdate: nil means do not change ritual links; non-nil replaces the set (empty clears).
+// server is an edited copy of what the store returned. ErrMCPServerMoved refuses one read before the
+// connector got another address.
 func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, server models.MCPServer, authTokenUpdate models.MCPServerAuthTokenUpdate, oauthSecretUpdate models.MCPOAuthSecretUpdate, ritualIDsUpdate *[]uuid.UUID) (*models.MCPServer, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -477,6 +480,12 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		d.logger.Error("failed to query mcp server", zap.Error(err))
 		tx.Rollback()
 		return nil, err
+	}
+	if connectorAddresses(current) != server.SavedFor {
+		// Every column is written from the copy, but the secrets it leaves alone are the row's: they
+		// were saved for the address the connector has now, not for the one in the copy.
+		tx.Rollback()
+		return nil, ErrMCPServerMoved
 	}
 
 	update := tx.MCPServer.UpdateOneID(server.ID).
@@ -1378,6 +1387,10 @@ func (d *Datastore) connectionChanged(current *ent.MCPServer, next models.MCPSer
 		strings.TrimSpace(current.AuthMode) != strings.TrimSpace(next.AuthMode) ||
 		oauthClientChanged(current, next) ||
 		!slices.Equal(headers, next.CustomHeaders)
+}
+
+func connectorAddresses(e *ent.MCPServer) models.MCPServerAddresses {
+	return models.MCPServerAddresses{ServerURL: e.ServerURL, OAuthTokenURL: e.OauthTokenURL}
 }
 
 // oauthClientChanged reports whether an update moves the connector to another OAuth client,

@@ -88,10 +88,13 @@ var (
 	ErrRitualSlugTaken = errors.New("ritual slug already in use")
 
 	// MCP server-related errors
-	ErrMCPServerNotFound         = errors.New("mcp server not found")
-	ErrMCPOAuthSessionNotFound   = errors.New("mcp oauth session not found")
-	ErrMCPOAuthSessionExpired    = errors.New("mcp oauth session expired")
-	ErrMCPOAuthSessionConsumed   = errors.New("mcp oauth session already consumed")
+	ErrMCPOAuthSessionNotFound = errors.New("mcp oauth session not found")
+	ErrMCPOAuthSessionExpired  = errors.New("mcp oauth session expired")
+	ErrMCPOAuthSessionConsumed = errors.New("mcp oauth session already consumed")
+	ErrMCPServerNotFound       = errors.New("mcp server not found")
+	// ErrMCPServerMoved means an update was made from a copy of a connector that has another address by
+	// now, so saving it would bring a secret of one address together with the other.
+	ErrMCPServerMoved            = errors.New("mcp server was moved meanwhile")
 	ErrMCPOAuthConnectorNotReady = errors.New("mcp oauth connector is not configured")
 	// ErrMCPOAuthTokensReplaced means the connector holds other tokens than the caller worked with.
 	ErrMCPOAuthTokensReplaced = errors.New("mcp oauth tokens were replaced meanwhile")

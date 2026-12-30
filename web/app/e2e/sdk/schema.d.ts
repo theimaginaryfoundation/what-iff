@@ -16546,6 +16546,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -16668,6 +16677,15 @@ export interface paths {
                 };
                 /** @description MCP server not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -20631,6 +20649,11 @@ export interface components {
          *     - empty string: no change
          *     - non-empty string: update token
          *     - null: clear stored token
+         *
+         *     Saved secrets stay with their address. An update that changes `server_url` to another address (scheme,
+         *     host, port or path) is refused with 400 unless it sends `authentication` and every custom header's value
+         *     again, or clears them; one that changes `oauth_token_url` needs `oauth_client_secret` the same way.
+         *
          *     ritual_ids: omitted means do not change ritual links; present (including []) replaces the full set.
          */
         UpdateMCPServerRequest: {
@@ -20664,7 +20687,7 @@ export interface components {
             unattended_writes?: "allow" | "non_destructive" | "read_only";
             /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Omitting it keeps what is saved. */
             views_disabled?: boolean;
-            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. */
+            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. When server_url changes to another address, saved values are not kept. */
             custom_headers?: components["schemas"]["MCPCustomHeaderInput"][] | null;
             default_enabled?: boolean;
             /**
@@ -20687,7 +20710,8 @@ export interface components {
             auth_mode?: "header" | "oauth";
             /**
              * @description Optional authentication override for connection testing.
-             *     - omitted: for edits, fallback to stored token when connector_id is provided
+             *     - omitted: the stored token of connector_id's connector, only when server_url is that connector's
+             *       server; for another server the test is not run and `message` asks for the token
              *     - null: explicitly test without authentication
              *     - string: use provided value
              */
