@@ -23,6 +23,7 @@ on:
       - 'web/app/nginx-headers*.conf'
       - 'web/app/src/environments/environment.docker.ts'
       - 'scripts/compose-smoke.sh'
+      - 'scripts/check-web-headers.sh'
       - '.github/workflows/docker-images.yml'
   schedule:
     - cron: '30 7 * * *'
@@ -43,7 +44,11 @@ jobs:
       - name: Build, start, register and restart
         run: make compose-smoke
 
-      - name: Build the share site's image and check its nginx settings
+      - name: Build the share site's image and check its nginx settings and headers
         run: |
           docker build --target share --build-arg PREVIEW_URL=https://apps.example.com/ -t share-image-check web/app
           docker run --rm share-image-check nginx -t
+          docker run -d --rm --name share-image-check -p 127.0.0.1:8099:80 share-image-check
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8099/
+          scripts/check-web-headers.sh http://127.0.0.1:8099 "frame-src https://apps.example.com;"
+          docker stop share-image-check
