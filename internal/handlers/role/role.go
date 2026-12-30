@@ -18,7 +18,7 @@ import (
 func (h *Handler) CreateRole(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
 	var req models.CreateRoleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -123,7 +123,7 @@ func (h *Handler) UpdateRole(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req models.UpdateRoleRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

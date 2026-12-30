@@ -25,6 +25,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
   The IP rule is `netguard.IsPublicIP`, the same predicate the client enforces at connect time, so a URL that saves is one the client will dial.
   A hostname is refused if any address it resolves to is non-public, even when others are public: the name points into an internal network, and whether it worked would depend on which answer the dialer tried first.
   This is the early, friendly error; the enforcement is the connect-time guard, which also covers DNS rebinding and connectors saved before the check existed (discovery marks those `invalid`).
+- JSON bodies are read through `handlerutils.JSONBody`, so one request cannot fill the server's memory.
 - Runtime health fields (`status`, `status_reason`, `last_checked_at`, `last_healthy_at`, `tool_count`) are read-only from this handler and updated by runtime discovery/execution paths in `internal/agent`.
 - **Connector settings (ADR 0x061, `connector_settings.go`):** `unattended_writes`, `views_disabled` and `custom_headers` on create and update; responses carry `custom_header_names` only.
   On update a header sent without a value keeps its saved value (matched case-insensitively), one left out is removed, and `null` or `[]` removes them all; validation is `models.ResolveMCPCustomHeaders`.
@@ -45,7 +46,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
 
 - `handler_test.go` — connection testing, OAuth start and callback, and URL validation on create and update (`TestSavingMCPServerValidatesURLs`: private, CGNAT, NAT64, resolved hostnames, loopback with and without the flag, OAuth endpoints, and renaming a legacy connector).
 - `oauth_discovery_test.go` — discovery, auto setup, the callback's tool listing and the metadata document.
-- `saved_secrets_test.go` — which updates may keep a saved token, header value or client secret.
+- `saved_secrets_test.go` — which updates may keep a saved token, header value or client secret; `limits_test.go` — body limits.
 
 ## Related documentation
 

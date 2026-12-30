@@ -114,7 +114,7 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req models.Chat
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -460,7 +460,7 @@ func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req patchChatContextRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -559,7 +559,7 @@ func (h *Handler) UpdateChat(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req chatUpdateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -609,7 +609,7 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req chatPatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

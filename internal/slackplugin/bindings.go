@@ -403,7 +403,7 @@ func (h *Handler) appCreds(w http.ResponseWriter, r *http.Request) (*models.Slac
 func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		h.bad(w, "invalid request body")
+		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet, "invalid request body", err)
 		return false
 	}
 	return true

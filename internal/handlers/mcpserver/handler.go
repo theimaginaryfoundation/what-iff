@@ -137,7 +137,7 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req createMCPServerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -249,7 +249,7 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 	}
 
 	var req testMCPServerConnectionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -486,7 +486,7 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req updateMCPServerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -713,7 +713,7 @@ func (h *Handler) StartMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req startMCPServerOAuthRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
