@@ -371,8 +371,8 @@ func (d *Datastore) GetUserByCredentials(ctx context.Context, credentials models
 //
 // The pair is returned only when it was stored, and it is stored only while u still has the
 // password it was read with, so a request that overlaps a password change cannot start a session
-// the change should have ended.
-func (d *Datastore) newSession(ctx context.Context, u *ent.User, touch func(*ent.UserUpdate)) (*models.TokenPair, error) {
+// the change should have ended. still is what else has to hold for the account by then.
+func (d *Datastore) newSession(ctx context.Context, u *ent.User, touch func(*ent.UserUpdate), still ...predicate.User) (*models.TokenPair, error) {
 	pair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
 	if err != nil {
 		d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
@@ -380,6 +380,7 @@ func (d *Datastore) newSession(ctx context.Context, u *ent.User, touch func(*ent
 	}
 	update := d.dbClient.User.Update().
 		Where(user.ID(u.ID), user.PasswordHash(u.PasswordHash)).
+		Where(still...).
 		SetRefreshTokenID(refreshTokenID)
 	touch(update)
 	stored, err := update.Save(ctx)
@@ -743,7 +744,8 @@ func (d *Datastore) RefreshUserToken(ctx context.Context, refreshToken string) (
 		return nil, ErrInvalidCredentials
 	}
 
-	return d.newSession(ctx, u, func(update *ent.UserUpdate) { update.SetLastSeen(time.Now()) })
+	// A refresh token works once: of two requests that send the same one, the second finds it replaced.
+	return d.newSession(ctx, u, func(update *ent.UserUpdate) { update.SetLastSeen(time.Now()) }, user.RefreshTokenID(claims.TokenID))
 }
 
 // getOrCreateExternalUser, when non-nil, provisions or links a user from an

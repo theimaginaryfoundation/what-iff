@@ -42,6 +42,33 @@ func TestRefreshRefusesUnusableTokens(t *testing.T) {
 	}
 }
 
+// A refresh token works once, also when two requests send it at the same time.
+func TestRefreshTokenSentTwiceAtOnceWorksOnce(t *testing.T) {
+	ctx := context.Background()
+	ds := newSignInTestDatastore(t)
+	_, tokens := registerSignInTestUser(t, ds, "sam", "sam@example.com", "sam-password")
+	var other *models.TokenPair
+	raced := false
+	// The other request comes in once this one has read the account and is about to save.
+	ds.dbClient.User.Use(hook.On(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if !raced {
+				raced = true
+				var err error
+				other, err = ds.RefreshUserToken(ctx, tokens.RefreshToken)
+				require.NoError(t, err)
+			}
+			return next.Mutate(ctx, m)
+		})
+	}, ent.OpUpdate))
+
+	pair, err := ds.RefreshUserToken(ctx, tokens.RefreshToken)
+	require.ErrorIs(t, err, ErrInvalidCredentials)
+	require.Nil(t, pair)
+	_, err = ds.RefreshUserToken(ctx, other.RefreshToken)
+	require.NoError(t, err, "the one that got through keeps its session")
+}
+
 // Tokens are handed out only when their refresh token was stored, so a client never holds a pair
 // that fails at its next refresh.
 func TestSessionIsNotReturnedUnlessStored(t *testing.T) {
