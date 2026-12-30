@@ -42,12 +42,13 @@ var decodeMemory = semaphore.NewWeighted(maxDecodedBytes)
 // calls done when it no longer uses the pixels, to let others start. Until then it must not decode
 // another image, nor call anything here that does: the second could wait for the first for ever.
 func Decode(data []byte) (img image.Image, format string, done func(), err error) {
-	return decode(bytes.NewReader(data), maxDecodedBytes)
+	return decode(bytes.NewReader(data), 0)
 }
 
 // decode decodes the image r holds from its start, or returns ErrTooLarge when that would take more
-// than limit bytes. The caller calls done when it no longer uses the pixels, to let others start.
-func decode(r io.ReadSeeker, limit int64) (img image.Image, format string, done func(), err error) {
+// than maxDecodedBytes. extra is how many bytes a pixel the caller's own copies take until it calls
+// done, which lets others start; they count as the image's.
+func decode(r io.ReadSeeker, extra int64) (img image.Image, format string, done func(), err error) {
 	release := func() {}
 	// The files come from anyone, and some callers run where a panic would end the server: one in a
 	// decoder means only that this file cannot be read.
@@ -57,11 +58,11 @@ func decode(r io.ReadSeeker, limit int64) (img image.Image, format string, done 
 			img, format, done, err = nil, "", nil, fmt.Errorf("%w: the decoder failed: %v", image.ErrFormat, p)
 		}
 	}()
-	size, alone, err := decodedBytes(r)
+	size, alone, err := decodedBytes(r, extra)
 	if err != nil {
 		return nil, "", nil, err
 	}
-	if size > limit {
+	if size > maxDecodedBytes {
 		return nil, "", nil, ErrTooLarge
 	}
 	if alone {
@@ -70,7 +71,7 @@ func decode(r io.ReadSeeker, limit int64) (img image.Image, format string, done 
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, "", nil, err
 	}
-	// Without a deadline this fails only for more than the semaphore holds, which limit rules out.
+	// Without a deadline this fails only for more than the semaphore holds, which the check above rules out.
 	if err := decodeMemory.Acquire(context.Background(), size); err != nil {
 		return nil, "", nil, err
 	}
@@ -84,9 +85,9 @@ func decode(r io.ReadSeeker, limit int64) (img image.Image, format string, done 
 }
 
 // decodedBytes is about how much memory the decoder of r's format takes for its pixels, from the
-// headers. alone means the decoder's own tables can be as large whatever the size of the picture, so
-// no other image should be decoded next to it.
-func decodedBytes(r io.ReadSeeker) (size int64, alone bool, err error) {
+// headers, with extra bytes added for each pixel. alone means the decoder's own tables can be as
+// large whatever the size of the picture, so no other image should be decoded next to it.
+func decodedBytes(r io.ReadSeeker, extra int64) (size int64, alone bool, err error) {
 	cfg, format, err := image.DecodeConfig(r)
 	if err != nil {
 		return 0, false, err
@@ -98,6 +99,7 @@ func decodedBytes(r io.ReadSeeker) (size int64, alone bool, err error) {
 		return 0, false, err
 	}
 	pixels := int64(cfg.Width) * int64(cfg.Height)
+	defer func() { size += pixels * extra }()
 	switch format {
 	case "jpeg":
 		perPixel, err := jpegBytesPerPixel(r)

@@ -233,13 +233,60 @@ func TestDecodedBytesCoversTheDecoder(t *testing.T) {
 		"WebP":                         webp,
 	} {
 		t.Run(name, func(t *testing.T) {
-			size, _, err := decodedBytes(bytes.NewReader(data))
+			size, _, err := decodedBytes(bytes.NewReader(data), 0)
 			require.NoError(t, err)
 			used := allocated(func() { _, _, _ = image.Decode(bytes.NewReader(data)) })
 			require.LessOrEqual(t, used, size+size/20+256<<10)
 			require.LessOrEqual(t, size, 5*used, "and is not far more than it takes")
 		})
 	}
+}
+
+// What re-encoding a PNG takes is counted too: a palette holds a byte a pixel, its copies five more.
+func TestCompactingAPNGStaysWithinItsShare(t *testing.T) {
+	const side = 1500
+	bounds := image.Rect(0, 0, side, side)
+	for name, data := range map[string][]byte{
+		"palette":                 pngOf(t, side, side, 8, 3, true),
+		"grey, 1 bit":             pngOf(t, side, side, 1, 0, true),
+		"grey":                    pngOf(t, side, side, 8, 0, true),
+		"opaque":                  pngOf(t, side, side, 8, 2, true),
+		"opaque, many colours":    encodePNG(t, manyColours(bounds)),
+		"transparent":             pngOf(t, side, side, 8, 6, true),
+		"transparent, 16 bits":    pngOf(t, side, side, 16, 6, true),
+		"transparent, interlaced": interlacedPNG(t, side, side, 8, 6),
+		"palette, interlaced":     interlacedPNG(t, side, side, 8, 3),
+	} {
+		t.Run(name, func(t *testing.T) {
+			share, _, err := decodedBytes(bytes.NewReader(data), 2*4)
+			require.NoError(t, err)
+			used := allocated(func() { _, err = CompactPNG(data) })
+			require.NoError(t, err)
+			files := 5 * int64(len(data)) // the compact file as it grows
+			require.LessOrEqual(t, used, share+share/20+files+2<<20)
+		})
+	}
+
+	// Small enough to decode, but not to copy.
+	flat := pngOf(t, 8160, 8160, 8, 3, true)
+	_, _, done, err := Decode(flat)
+	require.NoError(t, err)
+	done()
+	used := allocated(func() { _, err = CompactPNG(flat) })
+	require.ErrorIs(t, err, ErrTooLarge)
+	require.Less(t, used, int64(4<<20))
+	require.Equal(t, flat, CompactPNGForStorage(flat), "it is stored as it is")
+}
+
+// manyColours is an opaque picture with more colours than a palette holds.
+func manyColours(bounds image.Rectangle) image.Image {
+	img := image.NewRGBA(bounds)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(x / 8), G: uint8(y / 8), A: 255})
+		}
+	}
+	return img
 }
 
 // withAdobeRGB adds the segment that says a JPEG holds RGB, after its pixels.

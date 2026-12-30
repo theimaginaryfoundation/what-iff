@@ -33,8 +33,8 @@ func CompactPNG(data []byte) ([]byte, error) {
 	if !bytes.HasPrefix(data, []byte(pngSignature)) {
 		return data, nil
 	}
-	// Re-encoding holds up to two more pictures of the same size.
-	img, _, done, err := decode(bytes.NewReader(data), maxDecodedBytes/3)
+	// Re-encoding holds two more pictures: one of four bytes a pixel and the compact one.
+	img, _, done, err := decode(bytes.NewReader(data), 2*4)
 	if err != nil {
 		return nil, fmt.Errorf("decode PNG: %w", err)
 	}

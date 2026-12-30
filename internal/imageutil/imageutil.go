@@ -66,7 +66,7 @@ func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxP
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", "", fmt.Errorf("read image for upload: %w", err)
 	}
-	src, format, done, err := decode(file, maxDecodedBytes)
+	src, format, done, err := decode(file, 0)
 	if err != nil {
 		return "", "", fmt.Errorf("decode image for upload: %w", err)
 	}
@@ -146,7 +146,7 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 		maxPx = DefaultThumbnailMaxPx
 	}
 
-	src, _, done, err := decode(bytes.NewReader(data), maxDecodedBytes)
+	src, _, done, err := decode(bytes.NewReader(data), 0)
 	if err != nil {
 		return nil, fmt.Errorf("decode image for thumbnail: %w", err)
 	}
