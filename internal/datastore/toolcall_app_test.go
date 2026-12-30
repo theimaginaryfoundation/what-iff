@@ -79,10 +79,13 @@ func TestSetToolCallAppCall(t *testing.T) {
 	assert.JSONEq(t, `{"content":[{"type":"text","text":"created #7"}]}`, string(got.App.Result), "a later model context keeps the call")
 	assert.JSONEq(t, `{"title":"sent","_ui_submitted":true}`, string(got.App.Input))
 
-	require.NoError(t, ds.SetToolCallAppCall(ctx, userID, chatID, withApp.ID, json.RawMessage(`{}`), nil))
+	// A second submit that passed the agent's check alongside the first does not replace it.
+	require.NoError(t, ds.SetToolCallAppCall(ctx, userID, chatID, withApp.ID, json.RawMessage(`{"title":"again","_ui_submitted":true}`), json.RawMessage(`{"content":[{"type":"text","text":"created #8"}]}`)))
 	got, err = ds.GetChatToolCall(ctx, userID, chatID, withApp.ID)
 	require.NoError(t, err)
-	assert.Empty(t, got.App.Result, "a result too large to keep is left out")
+	assert.JSONEq(t, `{"title":"sent","_ui_submitted":true}`, string(got.App.Input))
+	assert.JSONEq(t, `{"content":[{"type":"text","text":"created #7"}]}`, string(got.App.Result))
+	assert.JSONEq(t, `{"structuredContent":{"seen":"created"}}`, string(got.App.ModelContext))
 
 	assert.ErrorIs(t, ds.SetToolCallAppCall(ctx, userID, chatID, plain.ID, json.RawMessage(`{}`), json.RawMessage(`{}`)), ErrToolCallNotFound, "no App")
 	assert.ErrorIs(t, ds.SetToolCallAppCall(ctx, uuid.New(), chatID, withApp.ID, json.RawMessage(`{}`), json.RawMessage(`{}`)), ErrToolCallNotFound, "another account")

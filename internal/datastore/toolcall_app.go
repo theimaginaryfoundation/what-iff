@@ -48,9 +48,14 @@ func (d *Datastore) SetToolCallAppModelContext(ctx context.Context, userID, chat
 
 // SetToolCallAppCall saves the input and result of a successful call an MCP App view made to its
 // own tool, which the view is sent from then on in place of the ones it first opened with (ADR
-// 0x042, issue #761). The tool call must belong to the account's chat and have an App.
+// 0x042, issue #761). A call saved before stays: two submits sent together both pass the agent's
+// check before either is saved, and the second must not replace what the first did. The tool call
+// must belong to the account's chat and have an App.
 func (d *Datastore) SetToolCallAppCall(ctx context.Context, userID, chatID, id uuid.UUID, input, result json.RawMessage) error {
 	return d.updateToolCallApp(ctx, userID, chatID, id, func(app *models.ToolCallApp) {
+		if len(app.Input) > 0 {
+			return
+		}
 		app.Input = utils.StorableJSON(input)
 		app.Result = utils.StorableJSON(result)
 	})

@@ -178,6 +178,8 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   Nothing else is saved.
   A call marked `isError` leaves the form as it was, to be corrected and sent again.
   Once a call is saved, or when the model's own call succeeded, later calls are not, so a view that browses or refreshes through its own tool still opens with what the model asked for, and the row is not rewritten on every call.
+  Two submits sent together both pass that check before either is saved, so the save itself, under the row lock, keeps a call already saved: the first stays.
+  Both still reach the connector; GitHub's form disables its submit button while one is in flight, and a server-side guard was left out.
   Only `isError` marks the model's call as unfinished, so a form whose server answers the model with a success is not covered, and a view that calls its tool twice to finish (a preview, then the write) keeps the first.
   A result over the 256 KB cap saves neither, so a view never gets one call's input with another call's result.
   The tool has already run, so a failed save is logged rather than returned, and the save does not stop when the person leaves the chat.

@@ -140,6 +140,23 @@ func TestAViewsCallIsSavedAfterThePersonLeaves(t *testing.T) {
 	assert.JSONEq(t, `{}`, string(saved.App.Input), "no arguments are saved as an empty object")
 }
 
+// Two submits sent together (two tabs) both read the form still waiting, so both pass the check
+// before either is saved. The first one saved stays, and the view reopens with what it did.
+func TestOverlappingSubmitsKeepTheFirst(t *testing.T) {
+	ctx := context.Background()
+	a, ds, client, userID, chat := newSkillsAgentFixture(t)
+	row := savedAppCall(t, client, chat.ID, `{}`,
+		&models.ToolCallApp{ServerID: uuid.New(), ResourceURI: "ui://github/issue-write", ToolName: "issue_write", Result: awaitingResult})
+
+	a.saveMCPAppCall(ctx, userID, chat.ID, row.ID, awaitingResult, json.RawMessage(`{"title":"first","_ui_submitted":true}`), json.RawMessage(`{"content":[{"type":"text","text":"created #7"}]}`))
+	a.saveMCPAppCall(ctx, userID, chat.ID, row.ID, awaitingResult, json.RawMessage(`{"title":"second","_ui_submitted":true}`), json.RawMessage(`{"content":[{"type":"text","text":"created #8"}]}`))
+
+	saved, err := ds.GetChatToolCall(ctx, userID, chat.ID, row.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"title":"first","_ui_submitted":true}`, string(saved.App.Input))
+	assert.JSONEq(t, `{"content":[{"type":"text","text":"created #7"}]}`, string(saved.App.Result))
+}
+
 // What a view opens with stays one call's input and that call's own result, and only a call that
 // finishes a failed one replaces it.
 func TestWhichOfAViewsCallsAreSaved(t *testing.T) {

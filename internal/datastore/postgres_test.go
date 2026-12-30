@@ -284,11 +284,12 @@ func TestPostgres_AViewsCallAndModelContextBothStay(t *testing.T) {
 		tc, err := ds.dbClient.ToolCall.Create().SetChatMessageID(msg.ID).SetToolName("mcp__gh__issue_write").SetApp(app).Save(ctx)
 		require.NoError(t, err)
 
+		// Several submits race too: one call stays, its input with its own result.
 		const n = 8
 		errs := make([]error, n)
 		runTogether(n, func(i int) {
 			if i%2 == 0 {
-				errs[i] = ds.SetToolCallAppCall(ctx, userID, chat.ID, tc.ID, json.RawMessage(fmt.Sprintf(`{"call":%d}`, i)), json.RawMessage(`{"content":[]}`))
+				errs[i] = ds.SetToolCallAppCall(ctx, userID, chat.ID, tc.ID, json.RawMessage(fmt.Sprintf(`{"call":%d}`, i)), json.RawMessage(fmt.Sprintf(`{"content":[],"structuredContent":{"call":%d}}`, i)))
 			} else {
 				errs[i] = ds.SetToolCallAppModelContext(ctx, userID, chat.ID, tc.ID, json.RawMessage(fmt.Sprintf(`{"structuredContent":{"update":%d}}`, i)))
 			}
@@ -299,7 +300,11 @@ func TestPostgres_AViewsCallAndModelContextBothStay(t *testing.T) {
 		saved, err := ds.GetChatToolCall(ctx, userID, chat.ID, tc.ID)
 		require.NoError(t, err)
 		require.NotEmpty(t, saved.App.Input, "round %d: a model context undid the call", round)
-		require.JSONEq(t, `{"content":[]}`, string(saved.App.Result), "round %d", round)
+		var call struct {
+			Call int `json:"call"`
+		}
+		require.NoError(t, json.Unmarshal(saved.App.Input, &call))
+		require.JSONEq(t, fmt.Sprintf(`{"content":[],"structuredContent":{"call":%d}}`, call.Call), string(saved.App.Result), "round %d: the input and result are not one call's", round)
 		require.NotEmpty(t, saved.App.ModelContext, "round %d: the call undid a model context", round)
 	}
 }

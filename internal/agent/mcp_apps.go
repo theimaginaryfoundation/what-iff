@@ -202,7 +202,8 @@ const mcpAppCallSaveTimeout = 10 * time.Second
 // Nothing else is kept. A failed call leaves the form as it was, to be corrected and sent again.
 // Once a call is kept, or when the model's own call succeeded, later calls are not: a view that
 // browses or refreshes through its own tool opens with what the model asked for, and the row is not
-// rewritten on every call. A result too large to keep (keptAppResult) keeps neither, so the view
+// rewritten on every call. Two calls sent together both pass the check here, so the save keeps the
+// first (SetToolCallAppCall). A result too large to keep (keptAppResult) keeps neither, so the view
 // never gets one call's input with another's result.
 //
 // The tool has run by then, so a failed save is logged and not returned: an error would only ask
