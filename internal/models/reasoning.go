@@ -212,7 +212,9 @@ type TurnSettingLevels struct {
 }
 
 // ResolveTurnSettings applies ADR 0x026's precedence for a turn, per setting: job, then the
-// active mode, then the thread's own value, then its personality, then the account default.
+// thread's own value, then the active mode, then its personality, then the account default. A value
+// the person picked on the thread wins over the mode (what-iff#764): otherwise the only way back to
+// Standard turns in an Advanced mode was to leave the mode.
 // Nothing is copied between levels, so each turn sees the current value at every level.
 // Invalid stored values are skipped.
 func ResolveTurnSettings(levels TurnSettingLevels) TurnSettings {
@@ -222,8 +224,8 @@ func ResolveTurnSettings(levels TurnSettingLevels) TurnSettings {
 	}
 	order := []level{
 		{levels.Job, SettingSourceJob},
-		{levels.Mode, SettingSourceMode},
 		{levels.Thread, SettingSourceThread},
+		{levels.Mode, SettingSourceMode},
 		{levels.Personality, SettingSourcePersonality},
 		{levels.Account, SettingSourceAccount},
 	}

@@ -904,6 +904,61 @@ describe('ChatComposerComponent', () => {
     expect(moodService.listMoods).toHaveBeenCalled();
   });
 
+  // what-iff#764: the turn settings depend on the active mode, looked up in this list.
+  describe('keeping the active mode current', () => {
+    const research: Mood = { ...TEST_MODES[0], id: 'mode-research', name: 'Research', agent_loop: 'advanced' };
+    const listed = (modes: Mood[]) => of({ results: modes, total_count: modes.length, page: 1 });
+
+    it('reloads the modes once when the active mode is not among them', () => {
+      const emitted: (Mood | null)[] = [];
+      fixture.componentInstance.activeModeChange.subscribe(mode => emitted.push(mode));
+      const before = moodService.listMoods.mock.calls.length;
+      moodService.listMoods.mockReturnValue(listed([...TEST_MODES, research]));
+
+      fixture.componentRef.setInput('activeMoodId', 'mode-research');
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before + 1);
+      expect(fixture.componentInstance.activeMode()?.agent_loop).toBe('advanced');
+      expect(emitted.at(-1)?.id).toBe('mode-research');
+    });
+
+    it('does not keep reloading for an active mode the list never has', () => {
+      const before = moodService.listMoods.mock.calls.length;
+      fixture.componentRef.setInput('activeMoodId', 'mode-gone');
+      fixture.detectChanges();
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before + 1);
+      expect(fixture.componentInstance.activeMode()).toBeNull();
+    });
+
+    it('reloads the modes when a turn ends with a mode active, so an edited mode is current', () => {
+      fixture.componentRef.setInput('activeMoodId', 'mode-writing');
+      fixture.componentRef.setInput('isGenerating', true);
+      fixture.detectChanges();
+      const before = moodService.listMoods.mock.calls.length;
+      moodService.listMoods.mockReturnValue(listed([{ ...TEST_MODES[0], agent_loop: 'advanced' }, TEST_MODES[1]]));
+
+      fixture.componentRef.setInput('isGenerating', false);
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before + 1);
+      expect(fixture.componentInstance.activeMode()?.agent_loop).toBe('advanced');
+    });
+
+    it('does not reload when a turn ends without a mode', () => {
+      fixture.componentRef.setInput('isGenerating', true);
+      fixture.detectChanges();
+      const before = moodService.listMoods.mock.calls.length;
+
+      fixture.componentRef.setInput('isGenerating', false);
+      fixture.detectChanges();
+
+      expect(moodService.listMoods.mock.calls.length).toBe(before);
+    });
+  });
+
   it('shows locked mode label in plus menu', () => {
     fixture.componentRef.setInput('isAutoMood', false);
     fixture.componentRef.setInput('activeMoodId', 'mode-review');

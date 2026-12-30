@@ -63,10 +63,10 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
 /**
  * Composer control for the thread's reasoning effort and agent loop (ADR 0x026), and its context
  * depth (ADR 0x056: thread, then personality, then Standard; only the thread's own value in a sandbox). The trigger
- * shows what the next turn uses (mode → thread → personality → account default; only the thread's
+ * shows what the next turn uses (thread → mode → personality → account default; only the thread's
  * own values in a sandboxed thread) and where an inherited or mode value comes from; the popover
- * edits the thread's own values, with "Inherit" clearing them. The reasoning part is hidden when
- * the model has no effort control.
+ * edits the thread's own values, which win over the mode (what-iff#764), with "Inherit" clearing
+ * them. The reasoning part is hidden when the model has no effort control.
  */
 @Component({
   selector: 'app-turn-settings-picker',
@@ -102,7 +102,11 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
               <p class="turn-settings__help">{{ effortDescription }}</p>
               @if (resolved().reasoningEffort.source === 'mode') {
                 <p class="turn-settings__mode-note" [uiTooltip]="modeOverrideTooltip()">
-                  {{ modeName() }} {{ modeNoun }} sets {{ effectiveEffortLabel() }} while it's active.
+                  {{ modeName() }} {{ modeNoun }} sets {{ effectiveEffortLabel() }} while it's active. Pick a level to override it here.
+                </p>
+              } @else if (overriddenModeEffortLabel(); as modeValue) {
+                <p class="turn-settings__mode-note" [uiTooltip]="modeOverrideTooltip()">
+                  Overrides {{ modeValueOwner() }}'s {{ modeValue }} in this thread.
                 </p>
               }
               <label class="turn-settings__option">
@@ -131,7 +135,11 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
             <legend class="turn-settings__legend">Agent loop</legend>
             @if (resolved().agentLoop.source === 'mode') {
               <p class="turn-settings__mode-note" [uiTooltip]="modeOverrideTooltip()">
-                {{ modeName() }} {{ modeNoun }} sets {{ effectiveLoopLabel() }} while it's active.
+                {{ modeName() }} {{ modeNoun }} sets {{ effectiveLoopLabel() }} while it's active. Pick a loop to override it here.
+              </p>
+            } @else if (overriddenModeLoopLabel(); as modeValue) {
+              <p class="turn-settings__mode-note" [uiTooltip]="modeOverrideTooltip()">
+                Overrides {{ modeValueOwner() }}'s {{ modeValue }} in this thread.
               </p>
             }
             <label class="turn-settings__option turn-settings__option--described">
@@ -374,8 +382,14 @@ export class TurnSettingsPickerComponent {
       thread: { reasoning_effort: this.threadReasoningEffort(), agent_loop: this.threadAgentLoop() },
     }),
   );
-  /** What the thread falls back to without values of its own (the "Inherit" choice), mode aside. */
-  private readonly fallback = computed(() => resolveEffectiveTurnSettings({ ...this.inherited() }));
+  /**
+   * What the thread falls back to without values of its own (the "Inherit" choice): the active
+   * mode's, then its personality's and the account default. A sandboxed thread drops the mode and
+   * those levels on its own (resolveEffectiveTurnSettings).
+   */
+  private readonly fallback = computed(() => resolveEffectiveTurnSettings({ ...this.inherited(), mode: this.activeMode() }));
+  /** The active mode's own values, where they apply (not in a sandboxed thread). */
+  private readonly modeValues = computed(() => resolveEffectiveTurnSettings({ mode: this.activeMode(), sandboxed: this.sandboxed() }));
   readonly effortOptions = computed(() => reasoningEffortOptions(this.reasoningSupport()));
   /** The thread's effort as this model runs it, so the matching choice is checked (e.g. High → On). */
   readonly threadEffortChoice = computed(() => effectiveReasoningEffort(this.reasoningSupport(), this.threadReasoningEffort()));
@@ -384,6 +398,19 @@ export class TurnSettingsPickerComponent {
   );
   readonly effectiveLoopLabel = computed(() => AGENT_LOOP_LABELS[this.resolved().agentLoop.value ?? 'standard']);
   readonly modeName = computed(() => this.activeMode()?.name?.trim() || 'This');
+  /** "the Research mode", or "the active mode" when it has no name. */
+  readonly modeValueOwner = computed(() => `the ${this.activeMode()?.name?.trim() || 'active'} ${this.modeNoun}`);
+  /** The mode's effort, when the thread's own choice overrides it (and the effort is shown). */
+  readonly overriddenModeEffortLabel = computed(() => {
+    const mode = this.modeValues().reasoningEffort.value;
+    if (!mode || this.resolved().reasoningEffort.source !== 'thread' || this.effortOptions().length === 0) return null;
+    return reasoningEffortLabel(this.reasoningSupport(), mode);
+  });
+  /** The mode's agent loop, when the thread's own choice overrides it. */
+  readonly overriddenModeLoopLabel = computed(() => {
+    const mode = this.modeValues().agentLoop.value;
+    return mode && this.resolved().agentLoop.source === 'thread' ? AGENT_LOOP_LABELS[mode] : null;
+  });
   /** True when the mode supplies a value that is shown (a hidden reasoning part does not count). */
   readonly setByMode = computed(() => {
     const { reasoningEffort, agentLoop } = this.resolved();
@@ -405,11 +432,13 @@ export class TurnSettingsPickerComponent {
   readonly inheritedEffortHint = computed(() => {
     const { value, source } = this.fallback().reasoningEffort;
     const label = reasoningEffortLabel(this.reasoningSupport(), value);
+    if (label && source === 'mode') return `${label}, from ${this.modeValueOwner()}`;
     return label && isInheritedSource(source) ? `${label}, ${INHERITED_SOURCE_LABELS[source]}` : 'model default';
   });
   readonly inheritedLoopHint = computed(() => {
     const { value, source } = this.fallback().agentLoop;
     const label = AGENT_LOOP_LABELS[value ?? 'standard'];
+    if (value && source === 'mode') return `${label}, from ${this.modeValueOwner()}`;
     return value && isInheritedSource(source) ? `${label}, ${INHERITED_SOURCE_LABELS[source]}` : label;
   });
   /** The next turn's context depth; modes and the account default have no say in it. */
@@ -440,8 +469,8 @@ export class TurnSettingsPickerComponent {
 
   readonly modeOverrideTooltip = computed(
     () =>
-      `The ${this.activeMode()?.name?.trim() || 'active'} ${this.modeNoun} sets this while it's active, overriding the thread's setting. ` +
-      `Changing it here changes the thread's own setting, which applies when the ${this.modeNoun} is off.`,
+      `The ${this.activeMode()?.name?.trim() || 'active'} ${this.modeNoun} sets this while it's active, unless this thread has its own setting. ` +
+      `Picking a value here sets the thread's own, which wins over the ${this.modeNoun}; Inherit goes back to the ${this.modeNoun}'s.`,
   );
 
   readonly triggerTooltip = computed(() => {

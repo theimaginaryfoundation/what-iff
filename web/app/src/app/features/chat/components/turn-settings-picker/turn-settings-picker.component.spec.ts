@@ -103,9 +103,8 @@ describe('TurnSettingsPickerComponent', () => {
     expect(checked?.closest('label')?.textContent?.trim()).toBe('On');
   });
 
-  it('shows the mode value as effective and says the mode set it', () => {
+  it('shows the mode value as effective and says the mode set it, when the thread sets none', () => {
     fixture.componentRef.setInput('reasoningSupport', 'optional');
-    fixture.componentRef.setInput('threadReasoningEffort', 'low');
     fixture.componentRef.setInput('activeMode', { name: 'Deep work', reasoning_effort: 'high', agent_loop: null });
     fixture.detectChanges();
 
@@ -115,9 +114,33 @@ describe('TurnSettingsPickerComponent', () => {
 
     open();
     expect(host.querySelector('.turn-settings__mode-note')?.textContent).toContain('Deep work mode sets High');
-    // The popover still edits the thread's own value.
+    // Inherit is the mode's value now.
     const checked = host.querySelector<HTMLInputElement>(TURN_RADIOS_CHECKED);
-    expect(checked?.closest('label')?.textContent?.trim()).toBe('Low');
+    expect(checked?.closest('label')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Inherit (High, from the Deep work mode)');
+  });
+
+  // what-iff#764: the thread's own choice wins over the mode, so a person can run Standard turns
+  // (or a lower effort) without leaving the mode.
+  it("uses the thread's own value over the mode's and says it overrides the mode", () => {
+    fixture.componentRef.setInput('reasoningSupport', 'optional');
+    fixture.componentRef.setInput('threadReasoningEffort', 'low');
+    fixture.componentRef.setInput('threadAgentLoop', 'standard');
+    fixture.componentRef.setInput('activeMode', { name: 'Deep work', reasoning_effort: 'high', agent_loop: 'advanced' });
+    fixture.detectChanges();
+
+    expect(text(trigger())).toBe('Low');
+    expect(trigger().textContent).not.toContain('set by mode');
+    expect(trigger().classList).toContain('turn-settings__trigger--active');
+
+    open();
+    const notes = [...host.querySelectorAll('.turn-settings__mode-note')].map(note => text(note));
+    expect(notes).toEqual([
+      "Overrides the Deep work mode's High in this thread.",
+      "Overrides the Deep work mode's Advanced in this thread.",
+    ]);
+    const checked = [...host.querySelectorAll<HTMLInputElement>(TURN_RADIOS_CHECKED)].map(radio => text(radio.closest('label')));
+    expect(checked[0]).toBe('Low');
+    expect(checked[1]).toContain('Standard');
   });
 
   it('closes on an outside click but not on a click inside the panel', () => {
@@ -254,7 +277,7 @@ describe('TurnSettingsPickerComponent', () => {
     expect(trigger().textContent).toContain('set by mode');
     const tooltip = fixture.componentInstance.triggerTooltip();
     expect(tooltip).toContain("The Research mode sets this while it's active");
-    expect(tooltip).toContain('applies when the mode is off');
+    expect(tooltip).toContain('wins over the mode');
 
     const loops: unknown[] = [];
     fixture.componentInstance.agentLoopChange.subscribe(value => loops.push(value));

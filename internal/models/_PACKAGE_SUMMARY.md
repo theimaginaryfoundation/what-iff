@@ -89,7 +89,7 @@
   `AdditionalContextItem.Ref` is a retrieved item's handle (`entity:<key>`, `summary:<id>`, `file:<id>`); `IsRetrievedContextType` names the ENTITY / SUMMARY / FILE_POINTER types.
 - **Turn settings (ADR 0x026, `reasoning.go`):** `ReasoningEffort` (`off`/`low`/`medium`/`high`) and `AgentLoop` (`standard`/`advanced`), where the zero value means "not set" (the model's default; Standard).
   `TurnSettingValues` is the nullable pair embedded in the preference, personality, mood, chat and agent-job DTOs; on update routes `""` clears (`Normalized`, `Validate`, `ParseReasoningEffortUpdate`).
-  `ResolveTurnSettings(TurnSettingLevels)` applies job → mode → thread → personality → account per setting and reports each value's source; a `Sandboxed` turn uses only job and thread.
+  `ResolveTurnSettings(TurnSettingLevels)` applies job → thread → mode → personality → account per setting and reports each value's source; a `Sandboxed` turn uses only job and thread.
   `TurnSettingKeys` / `KeepOmittedTurnSettings` let a PUT route keep a setting its body omitted.
   The per-provider model-family tables (which models always think, take a budget, reject `none`, take Qwen's `reasoning_effort`, and so on) live in `reasoning_models.go`, read by both `ReasoningSupportFor` and the provider mappings.
   `ReasoningSupportFor(provider, name)` derives a model's effort support from code (none/optional/toggle/always), so admin-added models are covered; an admin's `Model.ReasoningSupportOverride` wins over it (`ReasoningSupportWithOverride`); `EffectiveReasoningEffort` maps a selection onto it.

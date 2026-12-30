@@ -3,8 +3,9 @@
  * tool loop drives it (`agent_loop`). Both are nullable at every level (account default,
  * personality, thread, mode, agent job); null means "not set at this level".
  *
- * Precedence for a turn is agent job → active mode → thread → personality → account default, read
- * at each turn (see {@link resolveEffectiveTurnSettings}). A sandboxed thread uses only its own
+ * Precedence for a turn is agent job → thread → active mode → personality → account default, read
+ * at each turn (see {@link resolveEffectiveTurnSettings}): a value the person picked on the thread
+ * wins over the mode (what-iff#764). A sandboxed thread uses only its own
  * values (and a job's); the mode, personality and account default do not apply there.
  */
 
@@ -186,12 +187,12 @@ export interface TurnSettingLevels {
 export type InheritedTurnSettings = Pick<TurnSettingLevels, 'personality' | 'account' | 'sandboxed'>;
 
 /** Highest precedence first, as the server resolves a turn. */
-const LEVEL_ORDER: readonly TurnSettingSource[] = ['job', 'mode', 'thread', 'personality', 'account'];
+const LEVEL_ORDER: readonly TurnSettingSource[] = ['job', 'thread', 'mode', 'personality', 'account'];
 const SANDBOX_LEVELS: ReadonlySet<TurnSettingSource> = new Set(['job', 'thread']);
 
 /**
- * Resolves what a turn uses, per setting, the way the server does: agent job → active mode →
- * thread → personality → account default, the first level that sets a valid value winning. In a
+ * Resolves what a turn uses, per setting, the way the server does: agent job → thread → active
+ * mode → personality → account default, the first level that sets a valid value winning. In a
  * sandboxed thread only the job and the thread apply. Invalid stored values are skipped. An unset
  * loop runs Standard; an unset effort is the model's default.
  */

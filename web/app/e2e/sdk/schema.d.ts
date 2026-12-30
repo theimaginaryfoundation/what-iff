@@ -20345,7 +20345,7 @@ export interface components {
         Chat: {
             /** @description Whether this chat's replies are read aloud as they arrive, overriding its personality's default (ADR 0x052 §9); null follows the personality. Set on `/speech/chats/{id}/autoplay`. */
             voice_autoplay?: boolean | null;
-            /** @description The thread's own reasoning effort. Null when the thread sets none; each turn then uses its personality's, then the account default (none of those in a sandboxed thread). An active mode's value overrides the thread's for a turn (not in a sandboxed thread), and an agent job's overrides everything. */
+            /** @description The thread's own reasoning effort, which wins over an active mode's. Null when the thread sets none; each turn then uses the active mode's, then its personality's, then the account default (none of those in a sandboxed thread). An agent job's overrides everything. */
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description The thread's own agent loop, resolved like reasoning_effort. Null when the thread sets none. */
             agent_loop?: components["schemas"]["AgentLoop"] | null;
@@ -22265,9 +22265,9 @@ export interface components {
             personality_ids?: string[];
             /** @description A JPEG thumbnail of the image, base64-encoded. */
             thumbnail_data?: string;
-            /** @description Overrides the thread's reasoning effort while the mood is active. Null leaves it alone. */
+            /** @description Reasoning effort for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone. */
             reasoning_effort: components["schemas"]["ReasoningEffort"] | null;
-            /** @description Overrides the thread's agent loop while the mood is active. Null leaves it alone. */
+            /** @description Agent loop for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone. */
             agent_loop: components["schemas"]["AgentLoop"] | null;
             /** Format: date-time */
             created_at: string;

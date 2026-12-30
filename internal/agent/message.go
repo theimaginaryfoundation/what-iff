@@ -1065,7 +1065,7 @@ type chatContext struct {
 	activeMood         *models.Mood
 	activeMoodRituals  []*models.Ritual
 	// turnSettings are the turn's resolved reasoning effort and agent loop with their sources
-	// (job → mode → thread; ADR 0x026). See resolveTurnSettings.
+	// (job → thread → mode; ADR 0x026). See resolveTurnSettings.
 	turnSettings models.TurnSettings
 	// reasoningEffort is what the provider request carries for this model: turnSettings'
 	// effort mapped through the model's reasoning support. "" sends nothing (today's request).
