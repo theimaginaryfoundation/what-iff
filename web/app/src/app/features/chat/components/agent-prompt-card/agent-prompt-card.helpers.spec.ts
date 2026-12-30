@@ -149,6 +149,6 @@ describe('agent prompt card helpers', () => {
     for (const tool of ['post_to_discord', 'post_to_slack', 'post_to_buzz']) {
       expect(enforcedApprovalNote(tool)).toContain('Agents may post here without asking');
     }
-    expect(enforcedApprovalNote(undefined)).toBe('WhatIff will always ask you before this runs.');
+    expect(enforcedApprovalNote(undefined)).toBe('WhatIff asks you before this runs.');
   });
 });

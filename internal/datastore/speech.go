@@ -60,23 +60,9 @@ func (d *Datastore) SetPersonalityVoice(ctx context.Context, userID, personality
 	if voice == nil {
 		update.ClearVoiceModelID().SetVoice("").SetVoiceStyle("").SetVoiceAutoplay(false)
 	} else {
-		v := *voice
-		v.Voice, v.Style = strings.TrimSpace(v.Voice), strings.TrimSpace(v.Style)
-		if err := v.ValidateStyle(); err != nil {
-			return nil, err
-		}
-		if err := assertUserCanUseModelOfKindTx(ctx, tx, userID, v.ModelID, models.ModelKindSpeech); err != nil {
-			if errors.Is(err, ErrModelNotFound) {
-				return nil, fmt.Errorf("%w: not a voice model you can use", models.ErrInvalidPersonalityVoice)
-			}
-			return nil, err
-		}
-		m, err := tx.Model.Query().Where(entmodel.ID(v.ModelID)).Only(ctx)
+		v, err := checkedPersonalityVoiceTx(ctx, tx, userID, *voice)
 		if err != nil {
 			return nil, err
-		}
-		if !slices.ContainsFunc(m.SpeechVoices, func(o models.SpeechVoice) bool { return o.ID == v.Voice }) {
-			return nil, fmt.Errorf("%w: %s doesn't offer the voice %q", models.ErrInvalidPersonalityVoice, m.DisplayName, v.Voice)
 		}
 		update.SetVoiceModelID(v.ModelID).SetVoice(v.Voice).SetVoiceStyle(v.Style).SetVoiceAutoplay(v.Autoplay)
 	}
@@ -87,6 +73,29 @@ func (d *Datastore) SetPersonalityVoice(ctx context.Context, userID, personality
 		return nil, err
 	}
 	return d.GetPersonality(ctx, userID, personalityID)
+}
+
+// checkedPersonalityVoiceTx is v tidied, or models.ErrInvalidPersonalityVoice when its model isn't
+// a speech model the account can use or doesn't offer the voice.
+func checkedPersonalityVoiceTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, v models.PersonalityVoice) (models.PersonalityVoice, error) {
+	v.Voice, v.Style = strings.TrimSpace(v.Voice), strings.TrimSpace(v.Style)
+	if err := v.ValidateStyle(); err != nil {
+		return v, err
+	}
+	if err := assertUserCanUseModelOfKindTx(ctx, tx, userID, v.ModelID, models.ModelKindSpeech); err != nil {
+		if errors.Is(err, ErrModelNotFound) {
+			return v, fmt.Errorf("%w: not a voice model you can use", models.ErrInvalidPersonalityVoice)
+		}
+		return v, err
+	}
+	m, err := tx.Model.Query().Where(entmodel.ID(v.ModelID)).Only(ctx)
+	if err != nil {
+		return v, err
+	}
+	if !slices.ContainsFunc(m.SpeechVoices, func(o models.SpeechVoice) bool { return o.ID == v.Voice }) {
+		return v, fmt.Errorf("%w: %s doesn't offer the voice %q", models.ErrInvalidPersonalityVoice, m.DisplayName, v.Voice)
+	}
+	return v, nil
 }
 
 func toSpeechTrack(e *ent.SpeechTrack) *models.SpeechTrack {

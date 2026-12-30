@@ -25,8 +25,8 @@ type Mood struct {
 	// from the attached image. Omitted from list responses; fetch via
 	// GET /api/mood/{id} or included inline in the personality response.
 	ThumbnailData string `json:"thumbnail_data,omitempty"`
-	// TurnSettingValues override the thread's reasoning effort and agent loop while this mood is
-	// the active mode (ADR 0x026); nil fields leave the thread's value in effect.
+	// TurnSettingValues set the reasoning effort and agent loop while this mood is the active mode,
+	// in a thread that sets none of its own (ADR 0x026, what-iff#764); nil fields set nothing.
 	TurnSettingValues
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

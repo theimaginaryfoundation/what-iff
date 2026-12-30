@@ -190,3 +190,44 @@ func TestUtilityModelSettings_EffortAndTier(t *testing.T) {
 		SetRole(string(models.UtilityRoleSimple)).SetServiceTier("flex").Save(ctx)
 	require.Error(t, err, "Off with a tier, written past the datastore")
 }
+
+func TestSetPersonalityBackgroundModel(t *testing.T) {
+	ds, alice, bob, modelA, modelB := newUtilityModelFixture(t)
+	ctx := context.Background()
+	p, err := ds.CreatePersonality(ctx, alice, models.Personality{Name: "Aster", SystemPrompt: "You are Aster."})
+	require.NoError(t, err)
+	require.Nil(t, p.BackgroundModelID)
+
+	got, err := ds.SetPersonalityBackgroundModel(ctx, alice, p.ID, modelA)
+	require.NoError(t, err)
+	require.Equal(t, modelA, got.BackgroundModelID)
+
+	// A personality PUT knows nothing of it, and leaves it.
+	edited := *got
+	edited.Name, edited.BackgroundModelID = "Aster II", nil
+	got, err = ds.UpdatePersonality(ctx, alice, edited)
+	require.NoError(t, err)
+	require.Equal(t, modelA, got.BackgroundModelID)
+
+	_, err = ds.SetPersonalityBackgroundModel(ctx, bob, p.ID, modelB)
+	require.ErrorIs(t, err, ErrPersonalityNotFound, "another account's personality")
+	_, err = ds.dbClient.Model.UpdateOneID(*modelB).SetDeleted(true).Save(ctx)
+	require.NoError(t, err)
+	_, err = ds.SetPersonalityBackgroundModel(ctx, alice, p.ID, modelB)
+	require.ErrorIs(t, err, ErrModelNotFound, "a retired model")
+	got, err = ds.GetPersonality(ctx, alice, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, modelA, got.BackgroundModelID, "a refused choice changes nothing")
+
+	_, err = ds.dbClient.UserPreference.Create().SetUserID(alice).Save(ctx)
+	require.NoError(t, err)
+	chat, err := ds.CreateChat(ctx, alice, models.Chat{Name: "t", ModelID: *modelA, PersonalityID: p.ID})
+	require.NoError(t, err)
+	chat, err = ds.GetChat(ctx, alice, chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, modelA, chat.PersonalityBackgroundModelID, "a turn reads it off its chat")
+
+	got, err = ds.SetPersonalityBackgroundModel(ctx, alice, p.ID, nil)
+	require.NoError(t, err)
+	require.Nil(t, got.BackgroundModelID)
+}

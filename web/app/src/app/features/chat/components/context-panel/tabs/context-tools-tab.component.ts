@@ -61,13 +61,13 @@ type ToolContextTab = 'available' | 'history';
 
       @if (activeToolTab() === 'available') {
         <div class="finder" role="search">
-          <label class="visually-hidden" for="context-panel-search">Search tools, skills and MCP servers</label>
+          <label class="visually-hidden" for="context-panel-search">Search tools, skills and connectors</label>
           <input
             id="context-panel-search"
             type="search"
             class="finder__input"
             data-testid="context-panel-search"
-            placeholder="Search tools, skills, MCP servers"
+            placeholder="Search tools, skills, connectors"
             autocomplete="off"
             [value]="searchText()"
             (input)="searchText.set($any($event.target).value)"
@@ -190,17 +190,17 @@ type ToolContextTab = 'available' | 'history';
       @if (!query() || visibleConnected().length + visibleAvailable().length > 0) {
         <details class="mcp-section" [open]="!!query()">
           <summary>
-            MCP servers
+            Connectors
             <!-- preventDefault keeps a click on the hint from also toggling the details. -->
             <span class="summary-hint" (click)="$event.preventDefault()">
-              <ui-help-hint label="What are MCP servers?" heading="MCP servers" align="end">
-                External services that give the personality extra tools. Attach one to use its tools in this thread; set servers up under
+              <ui-help-hint label="What are connectors?" heading="Connectors" align="end">
+                External services that give the personality extra tools. Attach one to use its tools in this thread; set them up under
                 Manage integrations.
               </ui-help-hint>
             </span>
           </summary>
           @if (mcpLoading()) {
-            <p class="state">Loading MCP servers…</p>
+            <p class="state">Loading connectors…</p>
           } @else {
             <div class="mcp-grid">
               <div>
@@ -209,7 +209,7 @@ type ToolContextTab = 'available' | 'history';
                   @for (server of visibleConnected(); track server.id) {
                     <li>
                       {{ server.name }}
-                      <button type="button" uiTooltip="Stop using this server's tools in this thread" (click)="detach(server)">
+                      <button type="button" uiTooltip="Stop using this connector's tools in this thread" (click)="detach(server)">
                         Detach
                       </button>
                     </li>
@@ -222,7 +222,7 @@ type ToolContextTab = 'available' | 'history';
                   @for (server of visibleAvailable(); track server.id) {
                     <li>
                       {{ server.name }}
-                      <button type="button" uiTooltip="Use this server's tools in this thread" (click)="attach(server)">Attach</button>
+                      <button type="button" uiTooltip="Use this connector's tools in this thread" (click)="attach(server)">Attach</button>
                     </li>
                   }
                 </ul>
@@ -574,7 +574,7 @@ export class ContextToolsTabComponent implements OnChanges {
   readonly skillsLoading = signal(false);
   readonly loadedSkills = signal<LoadedSkill[]>([]);
 
-  /** Raw text of the panel's search box. One box filters tools, loaded skills and MCP servers. */
+  /** Raw text of the panel's search box. One box filters tools, loaded skills and connectors. */
   readonly searchText = signal('');
   /** The trimmed query, in effect only on the Available view (history is a different data set). */
   readonly query = computed(() => (this.activeToolTab() === 'available' ? this.searchText().trim() : ''));
@@ -615,7 +615,7 @@ export class ContextToolsTabComponent implements OnChanges {
     if (total === 0) return `No results for ${this.query()}`;
     const servers = this.visibleConnected().length + this.visibleAvailable().length;
     const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-    return `${count(total, 'result', 'results')}: ${count(this.visibleTools().length, 'tool', 'tools')}, ${count(this.visibleSkills().length, 'skill', 'skills')}, ${count(servers, 'MCP server', 'MCP servers')}`;
+    return `${count(total, 'result', 'results')}: ${count(this.visibleTools().length, 'tool', 'tools')}, ${count(this.visibleSkills().length, 'skill', 'skills')}, ${count(servers, 'connector', 'connectors')}`;
   });
 
   clearSearch(event: Event): void {
@@ -735,7 +735,7 @@ export class ContextToolsTabComponent implements OnChanges {
       await firstValueFrom(this.mcpService.addToChat(chatId, server.id));
       if (this.isShown(chatId)) await this.loadMcp(chatId);
     } catch (error) {
-      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to attach MCP server'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to attach the connector'));
     }
   }
 
@@ -746,7 +746,7 @@ export class ContextToolsTabComponent implements OnChanges {
       await firstValueFrom(this.mcpService.removeFromChat(chatId, server.id));
       if (this.isShown(chatId)) await this.loadMcp(chatId);
     } catch (error) {
-      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to detach MCP server'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to detach the connector'));
     }
   }
 
@@ -831,7 +831,7 @@ export class ContextToolsTabComponent implements OnChanges {
       this.connected.set(active ?? []);
       this.available.set(available);
     } catch (error) {
-      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to load MCP servers'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to load connectors'));
     } finally {
       if (this.isShown(chatId)) this.mcpLoading.set(false);
     }

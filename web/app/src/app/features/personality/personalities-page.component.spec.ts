@@ -6,8 +6,8 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 
-import { PersonalitiesPageComponent } from './personalities-page.component';
 import { AuthService } from '../../core/services/auth.service';
+import { PersonalitiesPageComponent } from './personalities-page.component';
 import { PersonalityService } from '../../core/services/personality.service';
 import { PersonalityCardImportOutcome, PersonalityCardService } from '../../core/services/personality-card.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -91,6 +91,7 @@ describe('PersonalitiesPageComponent', () => {
       imports: [PersonalitiesPageComponent],
       providers: [
         provideZonelessChangeDetection(),
+        { provide: AuthService, useValue: { currentUser: signal(null) } },
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: PersonalityService, useValue: personalityService },

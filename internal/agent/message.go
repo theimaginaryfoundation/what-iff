@@ -112,6 +112,8 @@ type Agent struct {
 	QwenProvider *provider.QwenProvider
 	// XiaomiProvider is non-nil when XIAOMI_API_KEY is configured.
 	XiaomiProvider *provider.XiaomiProvider
+	// MetaProvider is non-nil when META_API_KEY is configured.
+	MetaProvider *provider.MetaProvider
 	// LocalProvider is non-nil when LLMBackend == "local"; talks to a real
 	// local OpenAI-compatible server (e.g. Ollama, LM Studio).
 	LocalProvider  *provider.LocalProvider
@@ -291,6 +293,8 @@ type AgentConfig struct {
 	QwenBaseURL string
 	// XiaomiBaseURL overrides Xiaomi MiMo's OpenAI-compatible base URL; optional.
 	XiaomiBaseURL string
+	// MetaBaseURL overrides Meta's OpenAI-compatible base URL; optional.
+	MetaBaseURL string
 }
 
 // NewAgent creates a new agent wired to every provider this deployment can
@@ -417,6 +421,12 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		a.XiaomiProvider = provider.NewXiaomiProvider("", cfg.XiaomiBaseURL, tel, cfg.HTTPClient)
 	} else {
 		logger.Info("no Xiaomi MiMo credential configured; MiMo models will be unavailable")
+	}
+
+	if cfg.KeyResolver.Configured(models.ModelProviderMeta) {
+		a.MetaProvider = provider.NewMetaProvider("", cfg.MetaBaseURL, tel, cfg.HTTPClient)
+	} else {
+		logger.Info("no Meta credential configured; Muse models will be unavailable")
 	}
 
 	a.imageGenerators = buildImageGenerators(cfg, a)
@@ -694,6 +704,8 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 			additionalDeveloperContextForChat(a, chatCtx.chat),
 		}, "\n\n"))
 	}
+	// The builder adds the setup note last, after everything a provider caches: it changes with the model.
+	baseNormsOverride := a.chatPromptOverride(ctx, baseSystemPromptNormsForChat, chatCtx.chat)
 	// The skills index tells the model to call load_skill, and the mode hint to call list_modes and
 	// change_mode; neither is sent when a build's allowlist leaves those tools out.
 	skillsIndex := ""
@@ -725,9 +737,10 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		IncludeAttachmentContext:   chatCtx.chat.ToolsEnabled,
 		AdditionalDeveloperContext: additionalDevContext,
 		LoadHistoryImageBytes:      chatCtx.modelVisionSupport,
+		SetupNote:                  a.turnSetupNoteFor(ctx, chatCtx, baseNormsOverride),
 		PreContext:                 chatCtx.turnOptions.TurnPreContext(),
 		PostContext:                chatCtx.turnOptions.TurnPostContext(),
-		BaseSystemPrompt:           a.baseSystemPromptForChat(ctx, chatCtx.chat),
+		BaseSystemPrompt:           composeBaseSystemPrompt(baseNormsOverride),
 		WithoutMemoryRecall:        !chatCtx.turnOptions.RecallsMemory(),
 		Budget:                     &turnBudget,
 		Retrieved:                  chatCtx.retrievedItems,
@@ -915,6 +928,9 @@ func (a *Agent) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid
 	if err != nil {
 		return nil, err
 	}
+	if err := a.ds.CheckAccountAccess(detachedCtx, userID); err != nil {
+		return nil, err
+	}
 
 	msg, err := a.ds.GetChatMessage(detachedCtx, userID, messageID)
 	if err != nil {
@@ -1024,6 +1040,10 @@ type chatContext struct {
 	// is the id of a prompt that is never saved. create_memory attributes an external memory to its
 	// relay author by default, and find_context's digest starts at the user's message before it.
 	triggerMessageID uuid.UUID
+	// triggerText is that message's text, and toolReads the latest tool results of the turn (kept
+	// only for watchToolApproval and decideToolApproval).
+	triggerText string
+	toolReads   []toolRead
 	// offeredTools is the set of function-tool names given to the model for this turn (or this
 	// sub-agent loop); dispatchToolUse refuses any other. See setOfferedTools.
 	offeredTools map[string]struct{}
@@ -1052,7 +1072,7 @@ type chatContext struct {
 	activeMood         *models.Mood
 	activeMoodRituals  []*models.Ritual
 	// turnSettings are the turn's resolved reasoning effort and agent loop with their sources
-	// (job → mode → thread; ADR 0x026). See resolveTurnSettings.
+	// (job → thread → mode; ADR 0x026). See resolveTurnSettings.
 	turnSettings models.TurnSettings
 	// reasoningEffort is what the provider request carries for this model: turnSettings'
 	// effort mapped through the model's reasoning support. "" sends nothing (today's request).
@@ -1162,6 +1182,9 @@ type chatContext struct {
 	mcpApps map[string]*models.ToolCallApp
 	// elicitations counts the MCP elicitation requests shown this turn (maxElicitationsPerTurn).
 	elicitations int
+	// toolFailures counts each tool's failed calls in a row and switches a tool off for the rest
+	// of the turn once it keeps failing (tool_failure_guard.go, what-iff#763).
+	toolFailures toolFailureGuard
 	// steerNotes are the follow-ups the person sent while the turn ran and it took in (ADR 0x042),
 	// kept for an Advanced run's compacted work log.
 	steerNotes []string
@@ -1265,6 +1288,9 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		a.logger.Error("failed to prepare chat context", zap.Error(err))
 		return nil, a.endTurnBeforeReply(ctx, chatJob, err)
 	}
+	// The rest of the turn's background work, its checkpoint included, runs on the personality's
+	// own model where it has one.
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
 	chatCtx.promptJob = interactivePromptJob(ctx, chatJob, chatCtx)
 	// Resolve active mood and load mood-driven rituals before determining action type
 	// (a mood may inject image-generation rituals). Mode skills are injected into the
@@ -2014,7 +2040,7 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 }
 
 // generateAssistantForMessageOpenAIChatCompletions drives a chat turn through an
-// OpenAI-compatible Chat Completions API (Mistral, DeepSeek, Qwen, Xiaomi MiMo).
+// OpenAI-compatible Chat Completions API (Mistral, DeepSeek, Qwen, Xiaomi MiMo, Meta).
 // Gemini uses a separate path for tool-call compatibility.
 func (a *Agent) generateAssistantForMessageOpenAIChatCompletions(ctx context.Context, userID uuid.UUID, chatJob *models.Job, chatMessage *models.ChatMessage, chatCtx *chatContext, modelContext *provider.ModelContext) (*models.ChatMessage, *provider.GenerateResponse, error) {
 	build := func(mc *provider.ModelContext) (provider.AgentAdapter, error) {
@@ -2093,6 +2119,13 @@ func (a *Agent) openAIChatCompletionsAdapter(chatCtx *chatContext, params openai
 			adapter.DisableThinking()
 		}
 		return adapter, nil
+	case models.ModelProviderMeta:
+		if a.MetaProvider == nil {
+			return nil, providerNotConfigured("Meta model %q requested but META_API_KEY is not configured", chatCtx.model)
+		}
+		provider.ApplyMetaReasoning(&params, chatCtx.reasoningEffort)
+		applyTurnOutputCapChat(&params, chatCtx)
+		return provider.NewMetaAdapter(a.MetaProvider, params, functionTools, disabledTools), nil
 	default:
 		return nil, fmt.Errorf("unsupported OpenAI Chat Completions provider %q for model %q", chatCtx.modelProvider, chatCtx.model)
 	}
@@ -2685,7 +2718,7 @@ func (a *Agent) prepareChatContext(ctx context.Context, userID uuid.UUID, chatMe
 // when it is given: a job that names a model runs on it, so the thread's model,
 // turned off or gone, is never checked for it. personality is the one the turn speaks as, when it is
 // not the chat's: it is set on the turn's copy of the chat before recall, so its own memories are the
-// ones recalled.
+// ones recalled, and recall's background calls run on its model.
 func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model, personality *models.Personality) (*chatContext, error) {
 	defer a.timeTurnStage(ctx, turnStagePrepareContext)()
 	// Get parent chat
@@ -2698,6 +2731,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		parentChat.PersonalityName = personality.Name
 		parentChat.SystemPrompt = personality.SystemPrompt
 		parentChat.PersonalityExpressionsEnabled = personality.ExpressionsEnabled
+		parentChat.PersonalityBackgroundModelID = personality.BackgroundModelID
 		parentChat.Scratchpad = personality.Scratchpad
 		if parentChat.IsSandboxed() {
 			// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
@@ -2708,6 +2742,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 			}
 		}
 	}
+	ctx = withPersonalityModel(ctx, parentChat.PersonalityBackgroundModelID)
 
 	// Get relevant memories (only the user-name line when the turn's options turn recall off).
 	// Retrieved items besides memories follow the chat's context depth (ADR 0x056).
@@ -2782,6 +2817,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		relayPlatform:          relayPlatform,
 		memoryPlatform:         memoryPlatform,
 		triggerMessageID:       chatMessage.ID,
+		triggerText:            chatMessage.Message,
 	}, nil
 }
 

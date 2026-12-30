@@ -64,7 +64,11 @@ func (a *Agent) dispatchToolUse(ctx context.Context, chatCtx *chatContext, use p
 		return "", nil, fmt.Errorf("unknown tool: %s", use.Name)
 	}
 	// Tools a build contributes see the turn's chat context too (turnChatContextFrom).
-	return handler(withTurnChatContext(ctx, chatCtx), use.Input)
+	ctx = withTurnChatContext(ctx, chatCtx)
+	if a.buildAsksFirst(ctx, chatCtx, use) {
+		return a.runAskedFirst(ctx, chatCtx, use, fmt.Sprintf("Use “%s”", use.Name), handler)
+	}
+	return handler(ctx, use.Input)
 }
 
 type toolHandler func(context.Context, []byte) (string, []*models.FileAttachment, error)
@@ -105,6 +109,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			// Files made earlier in the turn are not stored yet: move_files renames and files them by
 			// name before the reply saves them (what-iff#547).
 			ctx = tools.WithPendingTurnFileEditor(ctx, chatCtx.editPendingTurnFile)
+			// Their names, for the error a name that matches none of them gets (what-iff#763).
+			ctx = tools.WithPendingTurnFiles(ctx, chatCtx.pendingTurnFiles)
 			out, err := a.moveFilesTool.Move(ctx, chatCtx.chat, input)
 			return out, nil, err
 		},
@@ -210,11 +216,30 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 }
 
 func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, use provider.ToolUse) (string, []*models.FileAttachment, error) {
+	servers, err := a.callableMCPServers(ctx, chatCtx, use.Name)
+	if err != nil {
+		return "", nil, err
+	}
+	if !a.buildAsksFirst(ctx, chatCtx, use) {
+		return a.callMCPTool(ctx, chatCtx, servers, use)
+	}
+	return a.runAskedFirst(ctx, chatCtx, use, connectorToolTitle(servers, use.Name), func(ctx context.Context, _ []byte) (string, []*models.FileAttachment, error) {
+		// The connector may have been taken off the thread while the card waited.
+		servers, err := a.callableMCPServers(ctx, chatCtx, use.Name)
+		if err != nil {
+			return "", nil, err
+		}
+		return a.callMCPTool(ctx, chatCtx, servers, use)
+	})
+}
+
+// callableMCPServers returns the turn's in-scope connectors, or why the tool can't be called now.
+func (a *Agent) callableMCPServers(ctx context.Context, chatCtx *chatContext, toolName string) ([]*models.MCPServer, error) {
 	if a.mcpClient == nil {
-		return "", nil, fmt.Errorf("mcp client is not configured")
+		return nil, fmt.Errorf("mcp client is not configured")
 	}
 	if chatCtx == nil || chatCtx.chat == nil {
-		return "", nil, fmt.Errorf("mcp tool requires an active chat context")
+		return nil, fmt.Errorf("mcp tool requires an active chat context")
 	}
 	// The in-scope connectors (thread-attached + active skills'), same set list/load see. A tool
 	// whose connector fell out of scope (e.g. its Mode was switched away) is not callable even
@@ -225,7 +250,7 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 			zap.String("chat_id", chatCtx.chat.ID.String()),
 			zap.String("user_id", chatCtx.userID.String()),
 			zap.Error(err))
-		return "", nil, fmt.Errorf("unable to resolve the connectors available in this chat; retry the call")
+		return nil, fmt.Errorf("unable to resolve the connectors available in this chat; retry the call")
 	}
 	if len(chatCtx.mcpServers) == 0 {
 		// Cache miss: remember the scope together with the chat's loaded-tool state.
@@ -235,16 +260,21 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 				zap.String("chat_id", chatCtx.chat.ID.String()),
 				zap.String("user_id", chatCtx.userID.String()),
 				zap.Error(err))
-			return "", nil, fmt.Errorf("unable to read loaded MCP tool state; retry after loading tools again")
+			return nil, fmt.Errorf("unable to read loaded MCP tool state; retry after loading tools again")
 		}
 		chatCtx.setMCPServerCache(servers, loadedByServer)
 	}
-	if !chatCtx.subagent && !mcpToolIsLoaded(chatCtx, use.Name) {
-		if mcpToolLoadedOutOfScope(chatCtx, servers, use.Name) {
-			return "", nil, fmt.Errorf("mcp tool %q belongs to a connector that is not in scope right now (it comes from a skill that is not active); it can't be called until that skill is active again", use.Name)
+	if !chatCtx.subagent && !mcpToolIsLoaded(chatCtx, toolName) {
+		if mcpToolLoadedOutOfScope(chatCtx, servers, toolName) {
+			return nil, fmt.Errorf("mcp tool %q belongs to a connector that is not in scope right now (it comes from a skill that is not active); it can't be called until that skill is active again", toolName)
 		}
-		return "", nil, fmt.Errorf("mcp tool %q is not loaded for this chat; call %q first", use.Name, tools.LoadToolsToolSpec.Name)
+		return nil, fmt.Errorf("mcp tool %q is not loaded for this chat; call %q first", toolName, tools.LoadToolsToolSpec.Name)
 	}
+	return servers, nil
+}
+
+// callMCPTool runs a connector's tool that callableMCPServers let through.
+func (a *Agent) callMCPTool(ctx context.Context, chatCtx *chatContext, servers []*models.MCPServer, use provider.ToolUse) (string, []*models.FileAttachment, error) {
 	// A server may ask the person for input while its tool runs (elicitation, ADR 0x042).
 	out, err := a.mcpClient.CallToolByFullNameWithSessionStateDetailed(a.elicitationContext(ctx, chatCtx), servers, use.Name, use.Input, sessionStateFromChatContext(chatCtx))
 	if err != nil {

@@ -139,6 +139,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   Refusals share `sandboxedNote`, so the model gets one consistent message.
 - **One save path (ADR 0x059):** `create_memory` saves through `internal/memorysave`.
   Its optional `about` names (and `[[Name]]` links in the content) file the fact under those subjects' entity pages: created, appended as a bullet, or skipped with a reason, which the result lists under `entities` (or `note` when no page could be touched).
+  Its optional `confidence` (low, medium, high) is read by `memoryConfidenceArg`: a missing or wrong value saves the default and never costs the memory.
   `entity_write` is for curating whole pages; its `append` creates a missing page and says so in the result's note.
 - **Memory provenance:** `CreateMemoryToolWithOrigin` writes the origin the agent computed for the turn (external in a Discord relay thread); its optional `speaker` argument names the Discord user a memory came from and is ignored elsewhere.
   `find_context` shows external memories through the shared formatter (`source=external(...)`) and marks a relay thread's summary chunks with `provenance`; distillation material carries the same note.
@@ -147,6 +148,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 - **`find_context` fetches files made earlier in the turn (`recall_turn_files.go`, what-iff#547):** a tool's output file has no row or ID until the reply is saved, so the agent loop passes the turn's pending files on the context (`WithPendingTurnFiles`) and fetch by name checks them before the store (the file just made wins a name clash).
   An image comes back `ContextOnly` with no ID (so it is not saved twice), text inline like an unchunked file, anything else as a note to fetch it next turn; near misses list pending names among the suggestions.
   `move_files` reaches them too: a name in `ids` that is not an id names a pending file, and the rename or folder is applied to the attachment the reply saves (`WithPendingTurnFileEditor`), with the same name rule as `RenameGalleryFile`.
+  A name that matches none of them is refused with the pending names it could have used, or a note that there are none and that an image seen without an id cannot be moved by name (`notAFileIDMessage`, what-iff#763).
   Fetch by ID cannot reach such a file: it has none until it is saved.
 
 ## Testing

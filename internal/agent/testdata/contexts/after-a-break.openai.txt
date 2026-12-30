@@ -34,6 +34,12 @@ input:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
   - content: [sys:Mon 2026-03-02 10:02:00 +00:00, about an hour since the last message] Back from the hide.
     role: user
@@ -60,6 +66,12 @@ input: the first 2 the same as request 1, then
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
   - content: [sys:Wed 2026-03-04 10:04:00 +00:00, 2 days since the last message] Sorry, long weekend.
     role: user
@@ -86,6 +98,12 @@ input: the first 4 the same as request 2, then
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
+      - Agent loop: Standard.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
   - content: [sys:Wed 2026-03-25 10:06:00 +00:00, 3 weeks since the last message] Right. Where were we?
     role: user

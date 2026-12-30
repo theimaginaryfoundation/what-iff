@@ -50,6 +50,9 @@ A conversation with a good reason to start over says so with `w.startsOver[reque
 
 ## Adding a conversation
 
+Add one whenever you add something a model can be sent, or a situation that changes it: a new setting, a new source of context, or a change between turns (another model, effort or loop, as `model-changes` and `settings-change` do).
+If no conversation shows it, the diff can't either.
+
 Add a case to `contextCases` in `internal/agent/snapshot_cases_test.go` and run `make contexts`.
 Set `everyAPI` when the vendors' formats express it differently, such as images and tool calls.
 Store everything through the `snapWorld` helpers, which give it fixed ids and times.

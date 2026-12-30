@@ -14,6 +14,8 @@ A write that links a row to an id from a request checks first that the id is the
     `ClaimDueAccountDeletion` claims a due row with a conditional update, so of several instances exactly one purges an account.
     `ExecPurgeBatch` runs one batched DELETE the purge builds in the database's dialect, and `RefuseIfAccountPendingDeletion` is the lock check background paths use.
     Times are stored in UTC so the due and claim comparisons also hold on SQLite.
+  - `accountaccess.go`: `checkAccountAccess`, unset here, lets a build refuse an existing account.
+    `CheckAccountAccess` runs it wherever the deletion lock is checked, and returns an `*AccountRefusedError` (code and message for the owner), or `ErrAccountCheckFailed` when the hook could not find out; callers act on neither kind of account.
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
     The claims and the read of their messages share one transaction, so a failed claim leaves every follow-up queued.
@@ -39,6 +41,8 @@ A write that links a row to an id from a request checks first that the id is the
     **`ListChatBranches`**, **`GetChatName`** and **`BranchOmitsParentHistory`** back the lineage API (`GET /chat/{id}/lineage`).
   - Conversation import & rehydration: `chat_import.go` (**`ImportChats`** — one tx per conversation, dedups on `(owner_id, import_hash)`, sets `source`, optional progress callback) and `chat_rehydration.go` (**`GetChatMessagesForSummary`** lean chronological transcript; **`GetChatRehydrationState`**; **`GetChatPersonalityID`** (cheap lookup of the thread's personality for memory seeding); **`SetChatRehydrationState`**; **`SetImportedThreadRehydrated`** — writes checkpoint summary + count + window pointer `last_checkpoint_at` and flips `rehydration_state=ready` in one update; **`GetChatSummary`** — the summary and window start, for the webhook summary route and the catch-up; `ClaimChatRehydration` also claims a thread remote sync flagged `stale`).
     `chat_rehydration_recovery.go` releases a thread whose summary run died, to `failed`, or `stale` when it already has a summary, so it can be claimed again: `ReleaseDeadChatRehydration` (one thread, its job unwritten for the stale bound), `ReleaseDeadRehydrations` (all of them, at startup, including a claimed thread that never got a job) and `InterruptChatRehydration` (at shutdown).
+- Account sections: `accountsections.go` exports and imports entity pages, skills, modes and jobs for the user's own account export, and creates its personalities, settings, voice and background model included, in one transaction (`CreateImportedPersonality`).
+  Rows get ids derived from the target user and the source id, and links resolve only through `AccountImportRefs`.
 - Account backup: `accountbackup.go` imports versioned admin ZIP archives into an existing target user with UUID-based idempotency.
 - **Audit trail:** `auditlog.go` appends rows to Ent `AuditLog` for admin model CRUD, account backup import, user account export/import, profile **memory ZIP** export/import, memory scope moves (`memory` / `scope_move`, ids and levels only, never content), and personality changes an agent made with the person's approval (`personality` / `agent_create`, `agent_update`: ids, field names and the approval's prompt id, never the prompt text; `personality_agent_audit.go`) (best-effort writes; failures only log).
   - Memory & embeddings: `memory.go` (CRUD, vector search, **`DeleteMemoriesBatch`** / **`PatchMemoriesBatch`** for bulk UI actions), ZIP export, and UUID-deduped import with embedding regeneration.
@@ -143,7 +147,8 @@ A write that links a row to an id from a request checks first that the id is the
     `CreateChat` without a model and with no default stores none; the chat's turns use the account's default once it has one.
     Background notices (`background_notices.go`) record background work on a chat that failed or fell back, one per chat and step: `SettleBackgroundNotices` applies a checkpoint's outcome step by step, so one write that fails doesn't undo the others (a failed step's notice created or counted in its own transaction, a succeeded step's deleted), `ListBackgroundNotices` returns the undismissed ones, and `DismissBackgroundNotice` hides one until its cause (the code, provider or model) changes.
     Utility model settings (`utilitymodels.go`, ADR 0x027 section 6) choose the model for a utility role at a scope, or switch it off (no `model_id`): the deployment's (no `user_id`) or an account's.
-    `ListUtilityModelSettings` returns the deployment's with the account's, `SetUtilityModel` replaces a role's choice (a nil model switches it off) and `ClearUtilityModel` removes it, leaving the role to the next scope or not set; no route clears an account's.
+    `ListUtilityModelSettings` returns the deployment's with the account's, `SetUtilityModel` replaces a role's choice (a nil model switches it off) and `ClearUtilityModel` removes it, leaving the role to the next scope or not set.
+    `SetPersonalityBackgroundModel` sets or clears a personality's one background model, which a personality update never touches; `GetChat` carries it as `PersonalityBackgroundModelID`.
     An account may choose only a model it can use (`assertUserCanUseModelTx`), and the deployment, whose choice applies to every account, only a catalog model; deleting the model or the account deletes the setting.
     A choice of a model may carry a reasoning effort and a service tier; Off carries neither, which a second CHECK constraint holds in the database too.
     A setting that can't exist (an unknown role, scope, effort or tier, a scope with the wrong owner, or Off with an effort or tier) is refused with `ErrInvalidUtilitySetting` before anything is written or cleared.
@@ -188,6 +193,8 @@ A write that links a row to an id from a request checks first that the id is the
 - **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
   `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).
   A claim with no starter after `onboardingClaimTimeout` is `Abandoned`, and `RestartOnboarding` accepts it.
+- **Lesson completions** (`lesson_completions.go`, ADR 0x068): one row per account and learning center lesson.
+  `AddLessonCompletion` is a single insert that leaves an existing row alone (the unique index decides), so two calls at once record the lesson once; `ListLessonCompletions` returns the ids oldest first.
 - **Mark all read:** `MarkAllChatMessagesRead` flips every unread assistant message in the user's own chats (archived included) to read in one scoped UPDATE, so it either clears everything or nothing.
   Other users' chats are excluded by the owner predicate, not by a pre-check.
 - **Message pagination:** `ListChatMessages` is newest-first and offset-paginated for the chat UI's initial page.
@@ -304,9 +311,13 @@ A write that links a row to an id from a request checks first that the id is the
 - **Memory links (`memory_merge.go`):** `PersistMemoryLinkGroup` relates only members that are still active when it writes; when fewer than two are left it saves a new one as an ordinary memory and records no event.
 - **Memory folds (`memory_merge.go`):** a `fold_live` into an existing survivor adopts the merger's canonical content and re-embeds the survivor in the same transaction, using the embedding the caller passes to `PersistMemoryMergeGroup` (the datastore never calls the embedding API).
   The survivor row is locked for the transaction (`lockRowsForUpdate`: `FOR UPDATE` on Postgres only, since SQLite rejects it) so a concurrent edit or star is not overwritten.
+  `lockFoldGroupTx` first locks the survivor and the members to absorb in ID order, for folds and their undo, so two of them over the same memories cannot deadlock.
   A survivor that had no embedding gets one keyed by its memory ID with an on-conflict upsert, so a racing writer cannot leave two rows.
   A survivor that already has more than one embedding row (a data bug) fails the fold or undo with `errDuplicateMemoryEmbedding` and rolls back, rather than snapshotting one row while overwriting all of them.
   `decideSurvivorRewrite` is the rule: no rewrite when the content only differs in case/whitespace, when the survivor is **starred** (the user's "keep this" signal), or when no embedding was supplied.
+  The survivor takes the highest confidence in its group (its own, the absorbed rows' and the group's), because repetition is corroboration; `ConfidenceLowered` on the group is the one exception, set when the merge pass found its members disagreeing.
+  An empty group confidence is unknown and changes nothing.
+  Undo restores the survivor's prior confidence, except a 0 recorded while saves left it unset, which becomes the default.
   Absorbed memories are set inactive but keep their embeddings; recall only searches `status=active`, so they are invisible until an undo reactivates them.
   A starred memory is never absorbed: `lockAbsorbableMemoriesTx` locks the members to absorb and leaves the starred ones active and out of the fold's count, origin and event, so a star added after the merge was planned counts.
   When only starred members were left to absorb and there is no new one, nothing is written.
@@ -315,6 +326,8 @@ A write that links a row to an id from a request checks first that the id is the
   Undo never retires a starred memory, even one the snapshot recorded as inactive.
   Legacy events (snapshot `Version` 0) take the absorbed set from `source_members` in the survivor's scope (the old fold never absorbed cross-scope members), reactivating only rows still inactive.
   Their embeddings were hard-deleted by the old fold, so undo logs that they need a re-embed backfill.
+- **Memory confidence is never 0:** requests take low, medium or high (0.3, 0.6, 0.9), so `CreateMemory` reads 0 as "not set" and stores the default.
+  `UpdateMemory` leaves the stored value alone unless the patch names one.
 - **Agent memory archive (`memory_archive.go`, ADR 0x036):** `ArchiveMemory` is the `archive_memory` tool's write, and it archives exactly as a merge retires a memory: the row, content and embedding stay and the status becomes inactive; nothing is deleted.
   Under a row lock it also sets `archived_at` and the archiving personality and conversation, and writes an `archive` merge event carrying them and the reason in the snapshot (`MemoryMergeEvent.Archival`).
   It refuses (`ErrMemoryNotArchivable`, text meant for the model) a memory already inactive (archived by an agent, the user or a merge), a checkpoint summary, a starred memory, or a reason over 500 characters; which memories a conversation may see is the tool's check.
@@ -357,6 +370,7 @@ A write that links a row to an id from a request checks first that the id is the
   `GetRelatedMemories` scopes a sandboxed chat to its own Chat-scoped memories in the `WHERE` clause (so it still gets a full set of matches), and `GetRelatedSummaryMemories` takes the one chat whose summary may be searched (`RelatedMemoryFilter.OnlyChatID`).
   `ListMemoryMergeEvents` takes `OnlyChatID` (fold events whose survivor memory was created in that chat; link events are excluded).
   `CreateCompactionEvent` also stores the segment's non-memory loaded context (`loaded_context`: entities, summaries, files, conversation chunks, by type); events from before it read back with none.
+  `ListCompactionEvents` filters by chat, personality and `assistant_message_id` (the reply a checkpoint ran after, which is how the chat's checkpoint marker finds its record), always within the caller's own events.
   `SetCompactionEventExtractionLog` replaces a compaction event's `extraction_log` (ADR 0x058); the extraction loop saves it before its first call and after every round, and the one-shot extraction once, when it filed memories under entity pages.
   `MemoryIDsCreatedInChat` re-checks persisted memory ids against the chat's own memories.
   `toChatModel` leaves out the personality scratchpad for a sandboxed chat; `GetChat` fills `Chat.Scratchpad` with the chat's own sandbox scratchpad for its current personality instead (`sandbox_scratchpad.go`: `SandboxScratchpad` rows keyed by chat and personality, FK-cascaded from the chat, the personality and the user), so a turn and `GetChatContext` see only that.
@@ -431,7 +445,7 @@ A write that links a row to an id from a request checks first that the id is the
   Its `TestPostgres_*` tests are skipped unless `TEST_POSTGRES_DSN` is set; `make test-postgres` starts a database for them.
 - `chat_checkpoint_test.go`, `chatmessage_test.go`, `chatmessage_mark_read_test.go` — message and checkpoint behavior.
 - `background_notices_test.go` — a notice's life: counted, invisible to another account, dismissed and staying so for the same cause, shown again for a new code or for the same code from another provider or model, one failed write not undoing the rest, cleared by success, and gone with its chat.
-- `utilitymodels_test.go` — the deployment's and an account's settings side by side (never another account's), replacing and clearing a choice, Off replacing a model and a model replacing Off, an effort and tier kept and refused when unknown or on Off, what each scope may choose, and the cascades from a deleted model or account.
+- `utilitymodels_test.go` — the deployment's and an account's settings side by side (never another account's), replacing and clearing a choice, Off replacing a model and a model replacing Off, an effort and tier kept and refused when unknown or on Off, what each scope may choose, the cascades from a deleted model or account, and a personality's background model set, kept through an update, cleared, and refused for another account's personality or a retired model.
 - `model_connection_test.go` — the catalog excludes connection models, a user sees only their own, and the usage check refuses another account's.
 - `turnsettings_test.go` — threads store only explicit values, `InheritedTurnSettings` reads the personality and account default, explicit-only chat writes, and preference update semantics for the turn settings.
 - `memory_test.go`, `memory2_test.go`, `filechunk_test.go` — retrieval (including **`ListMemories`** excluding Summary unless `level=summary`), ZIP export/import helpers, full import count/persist coverage, and chunks.
@@ -444,7 +458,7 @@ A write that links a row to an id from a request checks first that the id is the
   `TestAutoPin_AppliesToEveryMemoryCreationPath` covers the auto-pin rule on each creation path.
 - `memory_scope_move_test.go` — scope moves: record moved not copied, source thread and embedding kept, audit row, moves across personalities and threads, the sandbox rule, ownership, and that `relatedMemoryReadable` follows each move.
 - `accountbackup_test.go` — backup JSONL parsing edge cases such as large records and optional sections.
-- `accountexport_test.go` — conversation export’s timestamp/ID cursor covers a batch boundary where all messages share a timestamp.
+- `accountexport_test.go` — an imported memory's confidence falls back to the default when out of range; conversation export’s timestamp/ID cursor covers a batch boundary where all messages share a timestamp.
 - `chat_fork_hook_test.go` — `MessageIDMap` and the `forkChatHook` (runs in the transaction, its error rolls the fork back).
 - `chat_fork_test.go` — the n-1 base rule with 0/1/2/4 checkpoints and the include/exclude pivot, skipped events (no summary, superseded boundary, re-run, missing snapshot), superseded messages, tool-call copies, refusing sandboxed and pre-log threads, cross-user/cross-thread isolation, branch listing and `BranchOmitsParentHistory`.
   The fork suite adds the compaction tables (`createCompactionEventTestSchema`).
@@ -455,6 +469,7 @@ A write that links a row to an id from a request checks first that the id is the
 - `dbmetrics_test.go` — ent instrumentation on the sqlite harness: collections, operation names, bulk create as one sample, eager loads folded, NotFound handling, transactions.
 - `agentjob_schedule_reactivate_test.go` — terminal-state → active when rescheduling with a next run.
 - `year_review_test.go` — a whole year, midnight and New Year across timezones, streaks, what is left out, another account, imports, branches, sandbox privacy, and the Postgres SQL.
+- `lesson_completions_test.go` — a repeated or concurrent completion keeps the first row, order, and per-account scope.
 - `userpreferences_test.go` — favorites mapping plus the nil-vs-empty write rule.
   The write assertions capture the SQL Ent emits and filter to `UPDATE` statements, because "was this column written at all" is the behaviour under test and the re-read that follows names every column regardless.
 

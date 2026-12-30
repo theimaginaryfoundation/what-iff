@@ -13,6 +13,7 @@ import (
 var contextOverflowMarkers = []string{
 	"context_length_exceeded",              // OpenAI error code
 	"maximum context length",               // OpenAI, DeepSeek, Mistral, Qwen (OpenAI-compatible)
+	"context length is only",               // Meta: the model's context length is only N tokens
 	"prompt is too long",                   // Anthropic
 	"exceed context limit",                 // Anthropic: input length and max_tokens exceed context limit
 	"exceeds the maximum number of tokens", // Gemini

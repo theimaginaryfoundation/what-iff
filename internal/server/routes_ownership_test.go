@@ -124,6 +124,7 @@ var requestBodies = map[string]string{
 	"PUT /job/{id}/status":                                       `{"status":"complete"}`,
 	"PUT /mood/{id}":                                             `{"name":"new"}`,
 	"PUT /personality/{id}":                                      `{"name":"new","system_prompt":"new"}`,
+	"PUT /personality/{id}/background-model":                     `{"model_id":"<job>"}`,
 	"PUT /personality/{id}/expressions/{expression_key}":         `{"label":"new"}`,
 	"PUT /personality/{id}/voice":                                `{"model_id":"<job>","voice":"alloy"}`,
 	"PUT /provider-connections/{id}/models":                      `{"models":[{"id":"m","enabled":true}]}`,

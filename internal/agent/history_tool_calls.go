@@ -165,10 +165,15 @@ func summarizeHistoryToolCall(tc *models.ToolCall) string {
 		}
 		return outcome + ": " + clipRunes(reason, historyToolCallErrorRunes)
 	}
-	if e := strings.TrimSpace(tc.ToolError); e != "" {
-		return withReason("error", e)
-	}
 	out := strings.TrimSpace(tc.ToolOutput)
+	if e := strings.TrimSpace(tc.ToolError); e != "" {
+		if !toolOutputReportsError(e) {
+			return withReason("error", e)
+		}
+		// A tool's own {"error": ...} answer, saved as a failed call (what-iff#763): read it as
+		// the result it is, so the reason is its error text rather than the raw JSON.
+		out = e
+	}
 	if out == "" {
 		return "no result"
 	}

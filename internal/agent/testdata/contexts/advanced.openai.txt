@@ -31,6 +31,12 @@ input:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
+      - Agent loop: Advanced, set on this thread.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
   - content: |
       You are working in extended mode: you can take many steps and tool calls to finish this request, so do the work thoroughly rather than stopping early.
@@ -131,6 +137,12 @@ input:
       {{skills and modes note}}
 
       {{loadable tools note}}
+
+      Your setup for this reply (it can change between messages, so earlier replies in this thread may have come from another model or other settings):
+      - Model: gpt-5.1 from OpenAI
+      - Reasoning effort: not set (model default).
+      - Agent loop: Advanced, set on this thread.
+      This is for your own awareness. Use it when it matters or when you're asked; don't bring it up otherwise.
     role: developer
   - content: |
       You are working in extended mode: you can take many steps and tool calls to finish this request, so do the work thoroughly rather than stopping early.

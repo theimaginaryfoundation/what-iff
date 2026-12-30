@@ -143,7 +143,6 @@ func (a *Agent) prepareCreatePersonality(ctx context.Context, chatCtx *chatConte
 			})
 			res := map[string]any{
 				"status":         "created",
-				"approved":       true,
 				"personality_id": created.ID.String(),
 				"name":           created.Name,
 				"instruction":    "Tell the user it was created. They can start a thread with it from the personality picker; it has no portrait yet.",
@@ -154,9 +153,7 @@ func (a *Agent) prepareCreatePersonality(ctx context.Context, chatCtx *chatConte
 					res["about"] = about
 				}
 			}
-			if approval.note != "" {
-				res["note"] = approval.note
-			}
+			approval.addTo(res)
 			return marshalToolJSON(res)
 		},
 	}, nil
@@ -518,13 +515,10 @@ func (a *Agent) executeUpdatePersonality(ctx context.Context, store personalityT
 	audit(saved)
 	res := map[string]any{
 		"status":      "updated",
-		"approved":    true,
 		"fields":      fields,
 		"instruction": "Saved. Your new prompt and name apply from your next reply; this reply still runs on the old ones.",
 	}
-	if approval.note != "" {
-		res["note"] = approval.note
-	}
+	approval.addTo(res)
 	return marshalToolJSON(res)
 }
 

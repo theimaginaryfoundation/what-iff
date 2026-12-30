@@ -153,7 +153,7 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			telemetry.CallPathAgentJob,
 			opts,
 		)
-		if RefusedByPlan(runErr) || errors.Is(runErr, ErrPromptNotChecked) {
+		if RefusedByPlan(runErr) || errors.Is(runErr, ErrPromptNotChecked) || stoppedForAccount(runErr) {
 			discardRun()
 		}
 		// As on the chat path, a cancelled run context means the job was cancelled even when the
@@ -180,7 +180,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 				)
 				return
 			}
-			_, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, providerkeys.FailureText(runErr))
+			failText := providerkeys.FailureText(runErr)
+			if errors.Is(runErr, datastore.ErrAccountCheckFailed) {
+				failText = datastore.ErrAccountCheckFailed.Error() // the cause is only logged
+			}
+			_, failErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusFailed, failText)
 			if failErr == nil {
 				a.recordJobFailureCode(runCtx, userID, jobID, runErr)
 			}
@@ -393,6 +397,8 @@ func (a *Agent) handleEphemeralPrompt(
 	if model != nil {
 		runChatOnModel(chatCtx.chat, model)
 	}
+
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
 
 	// Reasoning effort and agent loop: the job's (on ctx), then the thread's active mode, then
 	// the thread (ADR 0x026). This path does not select a mode, so the current one is read.

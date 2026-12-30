@@ -2,7 +2,7 @@ services:
   # Generates this install's JWT and token-encryption secrets on first run, so
   # `docker compose up` needs no setup. See docker/secrets-init.sh.
   secrets-init:
-    image: busybox:1.36
+    image: busybox:1.38
     command: ["sh", "/secrets-init.sh"]
     volumes:
       - ./docker/secrets-init.sh:/secrets-init.sh:ro
@@ -10,7 +10,7 @@ services:
     restart: "no"
 
   local-files-init:
-    image: busybox:1.36
+    image: busybox:1.38
     command: sh -c "mkdir -p /tmp/chat-app-files && chown -R 65532:0 /tmp/chat-app-files && chmod -R 775 /tmp/chat-app-files"
     volumes:
       - local-files:/tmp/chat-app-files

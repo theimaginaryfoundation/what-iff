@@ -7,6 +7,7 @@ import { MemoryService } from '../../core/services/memory.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { mergedSourceCount } from './helpers/compaction-event.helpers';
 import { memoryScopeLabel, mergeTypeDescription, mergeTypeLabel, mergeUndoDescription } from './helpers/memory-vm.helpers';
 
 @Component({
@@ -59,21 +60,13 @@ export class MemoryMergeHistoryPageComponent implements OnInit {
   readonly introText =
     'Automatic merges and links from memory extraction, and memories an agent archived. Expand an event to see exactly what happened.';
   readonly undoText =
-    "Undoing a merge restores the kept memory's confidence and verified count; merged duplicates stay archived. " +
+    "Undoing a merge restores the kept memory's confidence and verified count, and brings the merged memories back. " +
     'Undoing a created memory deletes it. Undoing an archive restores the memory.';
   readonly mergeTypeLabel = mergeTypeLabel;
+  readonly mergedSourceCount = mergedSourceCount;
   readonly mergeTypeDescription = mergeTypeDescription;
   readonly undoDescription = mergeUndoDescription;
   readonly scopeLabel = memoryScopeLabel;
-
-  /** Source memories that went into a fold (stored duplicates_folded is absorb-count = n-1). */
-  mergedSourceCount(event: MemoryMergeEvent): number {
-    const fromMembers = event.source_members?.length ?? 0;
-    if (fromMembers > 0) {
-      return fromMembers;
-    }
-    return Math.max(event.duplicates_folded + 1, 0);
-  }
 
   isLink(event: MemoryMergeEvent): boolean {
     return event.merge_type === 'link';

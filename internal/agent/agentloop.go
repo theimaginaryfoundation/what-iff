@@ -77,9 +77,10 @@ func (a *Agent) runToolRounds(
 	}
 	for round := 0; round < maxToolCallRounds; round++ {
 		// Send only the tools loaded so far: a load_tools call in the previous round shows its
-		// tools in this one (see provider.ToolScoper).
+		// tools in this one (see provider.ToolScoper). A tool that kept failing this turn is left
+		// out too (toolFailureGuard).
 		if scoper, ok := adapter.(provider.ToolScoper); ok {
-			if hidden := chatCtx.loadedToolFilter(); hidden != nil {
+			if hidden := chatCtx.toolRoundFilter(); hidden != nil {
 				scoper.ScopeTools(hidden)
 			}
 		}
@@ -175,10 +176,21 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 	results := make([]provider.ToolResult, len(uses))
 	toolErrs := make([]error, len(uses))
 	generatedAttachments := make([][]*models.FileAttachment, len(uses))
+	// guardNotes are added to the model-facing results only after the saved calls are built, so
+	// the saved output stays what the tool returned.
+	guardNotes := make([]string, len(uses))
 	for i, use := range uses {
 		progress.Started(round, use)
-		results[i], generatedAttachments[i], toolErrs[i] = a.executeToolUseWithRecovery(ctx, chatCtx, use)
+		if chatCtx.toolWithdrawn(use.Name) {
+			// Switched off after failing again and again this turn (what-iff#763): the model was
+			// told, and the tool is no longer offered, but a model can still name it.
+			results[i] = withdrawnToolRefusal(use)
+		} else {
+			results[i], generatedAttachments[i], toolErrs[i] = a.executeToolUseWithRecovery(ctx, chatCtx, use)
+		}
+		guardNotes[i] = a.recordToolOutcome(chatCtx, use, results[i])
 		progress.Finished(results[i])
+		chatCtx.rememberToolRead(use.Name, results[i].Output)
 		// What the tool made is not stored until the reply is; later calls this turn still reach it
 		// (reference_images, find_context fetch: what-iff#547).
 		chatCtx.rememberTurnFiles(generatedAttachments[i])
@@ -199,12 +211,20 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 			// Kept on an errored call too: it may be a form waiting for the person (dispatchMCPToolUse).
 			App: chatCtx.takeMCPApp(uses[i].ID),
 		}
-		if r.IsErr {
+		if toolResultFailed(r.IsErr, r.Output) {
+			// A tool that answers a bad argument with {"error": ...} (most built-in tools) failed
+			// too: saved as a failed call, the person sees it as one, and later turns' replay and
+			// metering treat it as one (what-iff#763).
 			tc.ToolError = r.Output
 		} else {
 			tc.ToolOutput = r.Output
 		}
 		modelToolCalls[i] = tc
+	}
+	for i, note := range guardNotes {
+		if note != "" {
+			results[i].Output += "\n\n" + note
+		}
 	}
 
 	// Files a tool only fetched for the model to look at (ContextOnly) ride along too, so the

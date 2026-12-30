@@ -19,6 +19,14 @@ const (
 	runClaimRenewInterval = time.Minute
 )
 
+// claimLease is how long a run claim lasts without renewal.
+func (m *Manager) claimLease() time.Duration {
+	if m.runClaimLease > 0 {
+		return m.runClaimLease
+	}
+	return runClaimLease
+}
+
 // acquireAgentJobRunClaim claims the agent job in the datastore for this run, so no other instance
 // runs the same job at the same time (ADR 0x053). It returns an error, after recording the outcome,
 // when the job is already claimed by a run elsewhere (ErrJobAlreadyRunning, skipped_overlap), no
@@ -27,10 +35,7 @@ const (
 // it renews the claim in the background until the returned release is called, which stops renewing
 // and drops the claim.
 func (m *Manager) acquireAgentJobRunClaim(ctx context.Context, userID, agentJobID uuid.UUID) (func(), error) {
-	lease, renewEvery := m.runClaimLease, m.runClaimRenewInterval
-	if lease <= 0 {
-		lease = runClaimLease
-	}
+	lease, renewEvery := m.claimLease(), m.runClaimRenewInterval
 	if renewEvery <= 0 {
 		renewEvery = runClaimRenewInterval
 	}

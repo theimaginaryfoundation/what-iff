@@ -50,6 +50,7 @@
   A `BackgroundStep` knows its role (`Role`), so notices can be shown by role.
   A `UtilityModelSetting` chooses a model, with an optional reasoning effort and `UtilityServiceTier`, or switches its role off (`Off`, no `ModelID`); `UtilityChoice` is how the API reports one scope's.
   `UsesOpenAIResponsesAPI` (`model_defaults.go`) reports a catalog model on OpenAI's own Responses API, the only one that takes a service tier or continues a stored conversation.
+  `PersonalityUtilityRoles` are the roles a personality's `BackgroundModelID` covers (`FollowsPersonality`): memory, memory merging and simple.
   `UtilityRoles` lists them in display order and `Valid` checks one.
   They live here, not in `agent/provider`, so code that can't import the agent, such as the datastore, can name a role.
   `transcription` (dictation, ADR 0x052) is a role too, listed apart in `SpeechUtilityRoles` since it is optional and nothing asks for it; `UtilityRole.ModelKind` is the model kind each role runs on.
@@ -89,11 +90,11 @@
   `AdditionalContextItem.Ref` is a retrieved item's handle (`entity:<key>`, `summary:<id>`, `file:<id>`); `IsRetrievedContextType` names the ENTITY / SUMMARY / FILE_POINTER types.
 - **Turn settings (ADR 0x026, `reasoning.go`):** `ReasoningEffort` (`off`/`low`/`medium`/`high`) and `AgentLoop` (`standard`/`advanced`), where the zero value means "not set" (the model's default; Standard).
   `TurnSettingValues` is the nullable pair embedded in the preference, personality, mood, chat and agent-job DTOs; on update routes `""` clears (`Normalized`, `Validate`, `ParseReasoningEffortUpdate`).
-  `ResolveTurnSettings(TurnSettingLevels)` applies job → mode → thread → personality → account per setting and reports each value's source; a `Sandboxed` turn uses only job and thread.
+  `ResolveTurnSettings(TurnSettingLevels)` applies job → thread → mode → personality → account per setting and reports each value's source; a `Sandboxed` turn uses only job and thread.
   `TurnSettingKeys` / `KeepOmittedTurnSettings` let a PUT route keep a setting its body omitted.
   The per-provider model-family tables (which models always think, take a budget, reject `none`, take Qwen's `reasoning_effort`, and so on) live in `reasoning_models.go`, read by both `ReasoningSupportFor` and the provider mappings.
   `ReasoningSupportFor(provider, name)` derives a model's effort support from code (none/optional/toggle/always), so admin-added models are covered; an admin's `Model.ReasoningSupportOverride` wins over it (`ReasoningSupportWithOverride`); `EffectiveReasoningEffort` maps a selection onto it.
-  `NativeReasoningEffort` is the level a model reasons at when nothing is sent (from the same tables; off where the docs state none), and `ReasoningEffortAboveNative` keeps an effort only above it, for metering.
+  `NativeReasoningEffort` is the level a model reasons at when nothing is sent (from the same tables; off where the docs state none; low for Meta's Muse models, which are always sent an effort), and `ReasoningEffortAboveNative` keeps an effort only above it, for metering.
   `WithJobTurnSettings` / `CopyJobTurnSettings` carry an agent job's values on the run's context.
   `WithJobRun` / `JobRunFromContext` / `CopyJobRun` (`job_run.go`) carry the agent job a scheduled run is for (`JobRun`, an alias of `modeltypes.JobRun`), which its ticket and reply record as `job_run` (ADR 0x040).
   `Chat.SetReasoningEffort` / `SetAgentLoop` mark explicit changes on `UpdateChat`, like `SetContextScope`.

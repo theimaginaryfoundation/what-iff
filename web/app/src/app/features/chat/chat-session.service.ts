@@ -70,6 +70,7 @@ export class ChatSessionService implements OnDestroy {
   private readonly _model = signal<Model | null>(null);
   private readonly _loading = signal(false);
   private readonly _error = signal<string | null>(null);
+  private readonly _goneThreadId = signal<string | null>(null);
 
   private activeThreadId: string | null = null;
   /**
@@ -124,6 +125,8 @@ export class ChatSessionService implements OnDestroy {
   readonly isStreaming = this.turn.isStreaming;
   readonly loading = this._loading.asReadonly();
   readonly error = this._error.asReadonly();
+  /** The last thread asked for that the server no longer has, for example because it was deleted on another device. */
+  readonly goneThreadId = this._goneThreadId.asReadonly();
   readonly pendingAssistantDraftText = this.turn.pendingAssistantDraftText;
   /** Tool calls the in-flight turn has made so far, for the live timeline above the pending reply. */
   readonly liveToolCalls = this.turn.liveToolCalls;
@@ -238,6 +241,7 @@ export class ChatSessionService implements OnDestroy {
           if (!this.isActiveThread(requestedThreadId)) return;
           this._error.set(error?.message ?? 'Failed to load chat');
           this.showThread(null);
+          if (error?.cause?.status === 404) this._goneThreadId.set(requestedThreadId);
         },
       }),
     );

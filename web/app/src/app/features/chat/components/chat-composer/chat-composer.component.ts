@@ -11,6 +11,7 @@ import {
   input,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -1793,6 +1794,27 @@ export class ChatComposerComponent {
       if (chatId && personalityId) {
         this.modePickerLoads.next();
       }
+    });
+
+    // The active mode is looked up in modeOptions, and the turn settings shown depend on it
+    // (what-iff#764). A mode made or switched to during a turn (create_mode, change_mode, auto
+    // mode), or edited by update_mode, is missing or stale in a list loaded earlier, and the
+    // composer would then show the thread's settings without the mode's. So the list reloads when
+    // a turn ends with a mode active, and once for an active mode it does not hold.
+    let wasGenerating = false;
+    effect(() => {
+      const generating = this.isGenerating();
+      const ended = wasGenerating && !generating;
+      wasGenerating = generating;
+      if (ended && untracked(() => this.chatId() && this.activeMoodId())) this.modePickerLoads.next();
+    });
+    let reloadedForMissing: string | null = null;
+    effect(() => {
+      const id = this.activeMoodId();
+      if (!id || !this.chatId() || this.modeLoading() || reloadedForMissing === id) return;
+      if (this.modeOptions().some(m => m.id === id)) return;
+      reloadedForMissing = id;
+      untracked(() => this.modePickerLoads.next());
     });
 
     effect(() => this.activeModeChange.emit(this.activeMode()));

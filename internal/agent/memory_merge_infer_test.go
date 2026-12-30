@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -388,7 +390,7 @@ func TestFallbackExactMergeGroups_GroupsExactDuplicates(t *testing.T) {
 	require.Len(t, groups, 2, "case-insensitive duplicate content collapses to one group")
 	for _, g := range groups {
 		if len(g.MemberIndices) == 2 {
-			require.Equal(t, models.MemoryConfidenceLow, g.Confidence, "lowest-ranked confidence wins")
+			require.Equal(t, models.MemoryConfidenceMedium, g.Confidence, "the highest confidence is kept")
 		}
 	}
 }
@@ -521,4 +523,145 @@ func TestInferMemoryMergeGroups_SuccessFiltersAndBackfillsAndCovers(t *testing.T
 	require.Len(t, groups, 2)
 	require.Equal(t, "Likes tea", groups[0].CanonicalContent, "empty singleton canonical is backfilled from its member")
 	require.Equal(t, "Likes coffee", groups[1].CanonicalContent, "the model-omitted candidate is covered by the completeness net")
+}
+
+// --- group confidence ---
+
+func TestResolveGroupConfidence(t *testing.T) {
+	t.Parallel()
+	const low, medium, high = models.MemoryConfidenceLow, models.MemoryConfidenceMedium, models.MemoryConfidenceHigh
+	cases := []struct {
+		name        string
+		members     []models.MemoryConfidence
+		answer      models.MemoryConfidence
+		want        models.MemoryConfidence
+		wantLowered bool
+	}{
+		{name: "corroboration keeps the highest", members: []models.MemoryConfidence{medium, high}, answer: high, want: high},
+		{name: "the model cannot raise above the highest", members: []models.MemoryConfidence{low, medium}, answer: high, want: medium},
+		{name: "an answer below the highest is a downgrade", members: []models.MemoryConfidence{high, medium}, answer: low, want: low, wantLowered: true},
+		{name: "a memory on its own keeps its confidence", members: []models.MemoryConfidence{high}, answer: medium, want: high},
+		{name: "no answer keeps the highest", members: []models.MemoryConfidence{low, medium}, answer: "", want: medium},
+		{name: "an unknown member does not count", members: []models.MemoryConfidence{"", low}, answer: medium, want: low},
+		{name: "nothing known stays unknown", members: []models.MemoryConfidence{"", ""}, answer: low, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var candidates []memoryMergeCandidate
+			group := models.MemoryMergeGroupProposal{Relation: models.MemoryMergeRelationMerge, Confidence: tc.answer}
+			for i, c := range tc.members {
+				candidates = append(candidates, memoryMergeCandidate{Content: "fact", Scope: "User", Confidence: c})
+				group.MemberIndices = append(group.MemberIndices, i)
+			}
+			groups := []models.MemoryMergeGroupProposal{group}
+			resolveGroupConfidence(groups, candidates)
+			require.Equal(t, tc.want, groups[0].Confidence)
+			require.Equal(t, tc.wantLowered, groups[0].ConfidenceLowered)
+		})
+	}
+}
+
+// The model sees each candidate's confidence, which is what makes a lower answer a judgment, and
+// its answer goes through resolveGroupConfidence.
+func TestInferMemoryMergeGroups_ConfidenceComesFromTheMembers(t *testing.T) {
+	t.Parallel()
+	raw := `{\"groups\":[{\"member_indices\":[0,1],\"relation\":\"merge\",\"canonical_content\":\"Likes tea\",\"scope\":\"User\",\"confidence\":\"high\"}]}`
+	srv := jsonResponsesServer(t, responseTextJSONBody("resp_1", raw))
+	defer srv.Close()
+
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
+	candidates := []memoryMergeCandidate{
+		{Content: "Likes tea", Scope: "User", Confidence: models.MemoryConfidenceLow},
+		{Content: "Enjoys tea", Scope: "User", Confidence: models.MemoryConfidenceMedium},
+	}
+	require.Contains(t, formatMemoryMergeCandidateList(candidates), "0. Likes tea [scope=User] [confidence=low]")
+	groups := a.inferMemoryMergeGroups(withTestUtilityModels(context.Background()), uuid.New(), "", candidates)
+	require.Len(t, groups, 1)
+	require.Equal(t, models.MemoryConfidenceMedium, groups[0].Confidence)
+
+	schema, err := json.Marshal(memoryMergeGroupingSchema)
+	require.NoError(t, err)
+	require.NotContains(t, string(schema), "owered", "the downgrade flag is ours, not the model's")
+}
+
+// A memory in the MemoryRefs snapshot takes its confidence from the loaded row, and stays unknown
+// without one rather than being assumed medium.
+func TestBuildMemoryMergeCandidates_SnapshotConfidence(t *testing.T) {
+	t.Parallel()
+	loaded, unloaded := uuid.New(), uuid.New()
+	mc := &provider.ModelContext{MemoryRefs: []provider.ContextMemoryRef{
+		{Content: "Likes tea", Scope: "User", MemoryID: loaded.String()},
+		{Content: "Has a cat", Scope: "User", MemoryID: unloaded.String()},
+	}}
+	live := []*models.Memory{{ID: loaded, Content: "Likes tea", Scope: "User", Confidence: 0.9}}
+
+	candidates := buildMemoryMergeCandidates(mc, live, nil)
+	require.Len(t, candidates, 2)
+	require.Equal(t, models.MemoryConfidenceHigh, candidates[0].Confidence)
+	require.Empty(t, candidates[1].Confidence)
+	require.NotContains(t, formatMemoryMergeCandidateList(candidates[1:]), "confidence")
+}
+
+// The model's answer is read as a bucket; anything else is no answer rather than a downgrade.
+func TestResolveGroupConfidence_NormalizesTheAnswer(t *testing.T) {
+	t.Parallel()
+	for answer, want := range map[models.MemoryConfidence]struct {
+		confidence models.MemoryConfidence
+		lowered    bool
+	}{
+		"HIGH":      {models.MemoryConfidenceHigh, false},
+		"very_high": {models.MemoryConfidenceHigh, false},
+		" Low ":     {models.MemoryConfidenceLow, true},
+	} {
+		candidates := []memoryMergeCandidate{
+			{Content: "fact", Scope: "User", Confidence: models.MemoryConfidenceMedium},
+			{Content: "fact", Scope: "User", Confidence: models.MemoryConfidenceHigh},
+		}
+		groups := []models.MemoryMergeGroupProposal{{Relation: models.MemoryMergeRelationMerge, MemberIndices: []int{0, 1}, Confidence: answer}}
+		resolveGroupConfidence(groups, candidates)
+		require.Equal(t, want.confidence, groups[0].Confidence, string(answer))
+		require.Equal(t, want.lowered, groups[0].ConfidenceLowered, string(answer))
+	}
+}
+
+// A starred memory the fold leaves alone takes no part in its confidence: it neither raises the
+// survivor nor makes the model's answer read as a downgrade. With a survivor only the new members'
+// confidence is passed on; the datastore reads the stored ones from their locked rows.
+func TestPlanFoldGroup_ConfidenceLeavesOutStarredMembersItKeeps(t *testing.T) {
+	t.Parallel()
+	const low, medium, high = models.MemoryConfidenceLow, models.MemoryConfidenceMedium, models.MemoryConfidenceHigh
+	stored := func(c models.MemoryConfidence, starred bool) memoryMergeCandidate {
+		id := uuid.New()
+		return memoryMergeCandidate{Content: "Likes tea", Scope: "User", Confidence: c, MemoryID: &id, Starred: starred}
+	}
+	fresh := func(c models.MemoryConfidence) memoryMergeCandidate {
+		return memoryMergeCandidate{Content: "Likes tea", Scope: "User", Confidence: c, IsNew: true}
+	}
+	cases := []struct {
+		name        string
+		candidates  []memoryMergeCandidate
+		answer      models.MemoryConfidence
+		want        models.MemoryConfidence
+		wantLowered bool
+	}{
+		{name: "a kept star does not raise it", candidates: []memoryMergeCandidate{stored(low, true), stored(high, true), fresh(low)}, answer: high, want: low},
+		{name: "a kept star does not make the answer a downgrade", candidates: []memoryMergeCandidate{stored(medium, true), stored(high, true), fresh(medium)}, answer: medium, want: medium},
+		{name: "no new member passes nothing", candidates: []memoryMergeCandidate{stored(low, false), stored(high, false)}, answer: high, want: ""},
+		{name: "a real downgrade stands", candidates: []memoryMergeCandidate{stored(high, false), fresh(medium)}, answer: low, want: low, wantLowered: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			group := models.MemoryMergeGroupProposal{Relation: models.MemoryMergeRelationMerge, CanonicalContent: "Likes tea", Scope: "User", Confidence: tc.answer}
+			for i := range tc.candidates {
+				group.MemberIndices = append(group.MemberIndices, i)
+			}
+			groups := []models.MemoryMergeGroupProposal{group}
+			resolveGroupConfidence(groups, tc.candidates)
+
+			fold, ok := planFoldGroup(groups[0], tc.candidates)
+			require.True(t, ok)
+			require.Equal(t, tc.want, fold.Group.Confidence)
+			require.Equal(t, tc.wantLowered, fold.Group.ConfidenceLowered)
+		})
+	}
 }
