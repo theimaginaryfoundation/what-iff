@@ -5,6 +5,7 @@ import { of, throwError } from 'rxjs';
 import { AgentPromptResponse } from '../../../../core/models/job.model';
 import { MCPServer } from '../../../../core/models/mcp-server.model';
 import { AccessGate } from '../../../../core/services/access-gate';
+import { ConnectorSignInService } from '../../../../core/services/connector-sign-in.service';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
 import { ConnectorSetupCardComponent } from './connector-setup-card.component';
 import { buildCreateRequest, matchingAuthorizationUrl, connectorReturnUrl, CONNECTOR_LOOKUP_MAX_PAGES } from './connector-setup.helpers';
@@ -33,6 +34,7 @@ describe('ConnectorSetupCardComponent', () => {
     discoverOAuth: vi.fn(),
     startOAuth: vi.fn(),
   };
+  const signIns = { expectAnswer: vi.fn() };
   let fixture: ComponentFixture<ConnectorSetupCardComponent>;
   let card: ConnectorSetupCardComponent;
   let answers: AgentPromptResponse[];
@@ -50,6 +52,7 @@ describe('ConnectorSetupCardComponent', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: MCPServerService, useValue: api },
+        { provide: ConnectorSignInService, useValue: signIns },
         { provide: AccessGate, useValue: { hasAccess: () => of(true) } },
       ],
     }).compileComponents();
@@ -257,9 +260,11 @@ describe('ConnectorSetupCardComponent', () => {
     await card.prepareSignIn();
     expect(card.signInUrl()).toBe('');
     expect(card.error()).toContain('did not match');
+    expect(signIns.expectAnswer).not.toHaveBeenCalled();
     api.startOAuth.mockReturnValue(of({ authorization_url: endpoint + '?state=123' }));
     await card.prepareSignIn();
     expect(card.signInUrl()).toBe(endpoint + '?state=123');
+    expect(signIns.expectAnswer).toHaveBeenCalledExactlyOnceWith(endpoint + '?state=123');
     expect(matchingAuthorizationUrl(endpoint, 'https://auth.example.com/other')).toBeNull();
     expect(matchingAuthorizationUrl(endpoint, 'http://auth.example.com/oauth/authorize')).toBeNull();
     expect(matchingAuthorizationUrl(endpoint, 'https://user@auth.example.com/oauth/authorize')).toBeNull();

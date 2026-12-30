@@ -3,6 +3,7 @@ package mcprig
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -285,6 +286,17 @@ func (c connector) tool(name string) string {
 // the app sent them afterwards.
 func (c connector) signIn() string {
 	c.r.t.Helper()
+	var done struct {
+		RedirectURL string `json:"redirect_url"`
+	}
+	c.r.must("POST", "/mcp-servers/oauth/finish", c.approve(), &done)
+	return done.RedirectURL
+}
+
+// approve starts a sign-in and grants everything at the provider. It returns the provider's answer as
+// the app's sign-in page gets it.
+func (c connector) approve() json.RawMessage {
+	c.r.t.Helper()
 	var started struct {
 		URL string `json:"authorization_url"`
 	}
@@ -299,7 +311,11 @@ func (c connector) signIn() string {
 	rec := httptest.NewRecorder()
 	c.r.public.ServeHTTP(rec, httptest.NewRequest("GET", strings.TrimPrefix(back.RequestURI(), "/api"), nil))
 	require.Contains(c.r.t, []int{http.StatusFound, http.StatusSeeOther}, rec.Code, rec.Body.String())
-	return rec.Header().Get("Location")
+	_, fragment, _ := strings.Cut(rec.Header().Get("Location"), "/connector-sign-in#")
+	answer, err := base64.RawURLEncoding.DecodeString(fragment)
+	require.NoError(c.r.t, err)
+	require.True(c.r.t, json.Valid(answer), rec.Header().Get("Location"))
+	return answer
 }
 
 // loads calls load_tools for some of the connector's tools.

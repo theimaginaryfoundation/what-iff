@@ -20,6 +20,7 @@ func TestRoutesLimitTheirBody(t *testing.T) {
 		{http.MethodPost, "/mcp-servers/test-connection"},
 		{http.MethodPost, "/mcp-servers/oauth/discover"},
 		{http.MethodPost, "/mcp-servers/" + id + "/oauth/start"},
+		{http.MethodPost, "/mcp-servers/oauth/finish"},
 	} {
 		provider := &fakeProvider{}
 		rec := httptest.NewRecorder()
