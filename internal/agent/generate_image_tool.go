@@ -399,7 +399,7 @@ func (a *Agent) generateImageTool(ctx context.Context, chat *models.Chat, args [
 	}
 	if a.meter != nil {
 		for i := 0; i < successCount; i++ {
-			a.meter.Record(ctx, qd, metering.Usage{
+			a.meter.Record(context.WithoutCancel(ctx), qd, metering.Usage{
 				UserID:        chat.UserID,
 				ActionType:    models.ActionTypeImageGeneration,
 				ChatID:        chat.ID.String(),

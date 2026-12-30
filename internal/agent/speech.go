@@ -243,7 +243,7 @@ func (a *Agent) Transcribe(ctx context.Context, userID uuid.UUID, clip Dictation
 	}
 	a.metrics().Record(ctx, telemetry.SpeechClipDuration, seconds, attrs...)
 	if a.meter != nil {
-		a.meter.Record(ctx, decision, metering.Usage{
+		a.meter.Record(context.WithoutCancel(ctx), decision, metering.Usage{
 			UserID:         userID,
 			ActionType:     models.ActionTypeTranscription,
 			Model:          st.model,

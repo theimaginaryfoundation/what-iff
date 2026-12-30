@@ -3,6 +3,7 @@ package provider
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -52,4 +53,12 @@ func TestCompletionParams_DefaultCap(t *testing.T) {
 	require.EqualValues(t, DefaultMaxContentLength, CompletionClaudeParams("m", req).MaxTokens)
 	require.False(t, CompletionChatParams("m", req).MaxCompletionTokens.Valid())
 	require.False(t, CompletionResponsesParams("m", req).MaxOutputTokens.Valid())
+}
+
+// A completion on the Responses API names the account it runs for.
+func TestCompletionResponsesParams_NamesTheAccount(t *testing.T) {
+	t.Parallel()
+	account := uuid.New()
+	require.Equal(t, account.String(), CompletionResponsesParams("m", models.CompletionRequest{UserID: account}).SafetyIdentifier.Value)
+	require.False(t, CompletionResponsesParams("m", models.CompletionRequest{}).SafetyIdentifier.Valid())
 }

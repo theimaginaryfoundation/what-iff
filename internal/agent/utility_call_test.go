@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry/telemetrytest"
@@ -242,4 +244,30 @@ func TestCallUtilityOn_ResponsesTakesTheRoleEffortAndTier(t *testing.T) {
 	require.NotContains(t, got[0], "service_tier")
 	require.Equal(t, "none", got[1]["reasoning"].(map[string]any)["effort"])
 	require.Equal(t, "flex", got[1]["service_tier"])
+}
+
+// A utility call is attributed to an account: the one its call site names, or else the one the
+// call runs for.
+func TestCallUtilityOn_NamesTheAccount(t *testing.T) {
+	t.Parallel()
+	srv, reqs := capturingResponsesServer(t, `{"id":"r","object":"response","status":"completed","output":[{"type":"message","id":"m","role":"assistant","status":"completed","content":[{"type":"output_text","text":"named","annotations":[]}]}]}`)
+	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(srv.URL))
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: provider.NewOpenAIProvider(nil, &client, nil, nil)}
+	account := uuid.New()
+
+	named := utilityTestRequest
+	named.SafetyUserID = "named-by-the-call"
+	ctx := middleware.ContextWithUser(withTestUtilityModels(context.Background()), account, "")
+	_, err := a.CallUtility(ctx, named)
+	require.NoError(t, err)
+	_, err = a.CallUtility(ctx, utilityTestRequest)
+	require.NoError(t, err)
+	_, err = a.CallUtility(withTestUtilityModels(context.Background()), utilityTestRequest)
+	require.NoError(t, err)
+
+	got := reqs()
+	require.Len(t, got, 3)
+	require.Equal(t, "named-by-the-call", got[0]["safety_identifier"])
+	require.Equal(t, account.String(), got[1]["safety_identifier"])
+	require.NotContains(t, got[2], "safety_identifier", "no account to name")
 }

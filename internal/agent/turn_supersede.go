@@ -29,7 +29,8 @@ import (
 // No turn continues a Responses chain from an earlier turn: each OpenAI turn sends its whole
 // context and starts its adapter with no previous_response_id, and a checkpoint chains only off the
 // response of the turn it ends. chat.response_id (written after each turn, read by nothing that
-// builds a turn) is cleared anyway when a turn is superseded, so it never names a superseded reply.
+// builds a turn) is cleared anyway when a turn is superseded. A run that was saving its reply at that
+// moment finishes recording it and may write the id again, which is harmless for the same reason.
 //
 // What cannot be undone: memories, the scratchpad and the checkpoint summary already written by a
 // checkpoint that ran at the end of the turn (or of a later one, before the supersede), the side
