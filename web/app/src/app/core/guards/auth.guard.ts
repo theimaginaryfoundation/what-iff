@@ -1,5 +1,6 @@
 import { CanActivateFn, Router } from '@angular/router';
-import { inject } from '@angular/core';
+import { LocationStrategy } from '@angular/common';
+import { InjectionToken, inject } from '@angular/core';
 import { AuthService } from '../services/auth.service';
 import { ExternalAuthProvider } from '../auth/external-auth.provider';
 import { CONNECTOR_SIGN_IN_PATH, keptSignInAnswer } from '../utils/connector-sign-in-answer';
@@ -21,12 +22,28 @@ export async function hasSession(authService: AuthService, externalAuth: Externa
   }
 }
 
+/** Loads a page of the app from the start, as typing its address does. */
+export const LOAD_PAGE = new InjectionToken<(url: string) => void>('LOAD_PAGE', {
+  providedIn: 'root',
+  factory: () => {
+    const location = inject(LocationStrategy);
+    return url => window.location.assign(location.prepareExternalUrl(url));
+  },
+});
+
 export const authGuard: CanActivateFn = async (route, state) => {
   const authService = inject(AuthService);
   const externalAuth = inject(ExternalAuthProvider);
   const router = inject(Router);
+  const loadPage = inject(LOAD_PAGE);
 
   if (await hasSession(authService, externalAuth)) {
+    // Signed in again on a page that still holds what it loaded for the last session. A kept
+    // connector sign-in outlasts the loading, and is picked up below on the fresh page.
+    if (authService.needsFreshPage()) {
+      loadPage(state.url);
+      return false;
+    }
     // Not every sign-in screen returns to the address it was opened from, so a connector sign-in
     // that waited for this session is finished from wherever the person landed.
     return keptSignInAnswer() ? router.parseUrl(CONNECTOR_SIGN_IN_PATH) : true;
