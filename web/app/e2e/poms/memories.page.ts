@@ -270,14 +270,24 @@ export class MemoriesPage {
     await this.bulkBar.getByLabel('Select all').check();
   }
 
+  /**
+   * Runs `action` and waits for the memory update it sends. A test that opens another page right
+   * after the click would otherwise abort the request, and the memory would stay as it was.
+   */
+  private async patchWith(action: () => Promise<void>): Promise<void> {
+    const saved = this.page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().includes('/api/memory/') && r.ok());
+    await action();
+    await saved;
+  }
+
   async archiveFromMenu(content: string): Promise<void> {
     await this.openCardMenu(content);
-    await this.page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await this.patchWith(() => this.page.getByRole('menuitem', { name: 'Archive', exact: true }).click());
   }
 
   async unarchiveFromMenu(content: string): Promise<void> {
     await this.openCardMenu(content);
-    await this.page.getByRole('menuitem', { name: 'Unarchive', exact: true }).click();
+    await this.patchWith(() => this.page.getByRole('menuitem', { name: 'Unarchive', exact: true }).click());
   }
 
   async moveFromMenu(content: string, destination: string): Promise<void> {
