@@ -137,6 +137,22 @@ func TestNamedBy(t *testing.T) {
 		"a >>> after a code block":     {msg("```py\ncode\n```  >>> vix what does this do"), true},
 		"a quote after a code block":   {msg("```x```\n>>> vix"), false},
 		"code between two words":       {msg("is zoë`x`bot around"), false},
+		"``` inside inline code":       {msg("`a ```b` text ```vix```"), false},
+		"a name between code and code": {msg("`a ``` b` vix ```x```"), true},
+		"a backtick on a quoted line":  {msg("> `sample\nvix\n`"), true},
+		"text after a masked link":     {msg("[x](https://example.com)vix, help"), true},
+		"two masked links in a row":    {msg("[x](https://example.com)[vix](https://example.org)"), true},
+		"a masked address with ( )":    {msg("[w](https://en.wikipedia.org/wiki/A_(b))vix, see?"), true},
+		"escaped backticks":            {msg("\\`vix\\`"), true},
+		"opened by more backticks":     {msg("``vix`"), false},
+		"link text that is a link":     {msg("[https://vix.example.com](https://vix.example.com)"), false},
+		"code in a link's text":        {msg("[`vix`](https://example.com)"), false},
+		"an emoji in a link's text":    {msg("[<:vix:123>](https://example.com)"), false},
+		"a quote inside link brackets": {msg("[see\n> vix\n](https://example.com)"), false},
+		"a quote at a link text start": {msg("see [> vix](https://example.com)"), true},
+		"an empty code block":          {msg("```\n``` vix ```"), false},
+		"a fence on a quoted line":     {msg("> ```\nvix\n```"), true},
+		"an escaped backslash":         {msg("\\\\`vix`"), false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
