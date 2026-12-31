@@ -168,475 +168,307 @@ func excludeReferenceCopies() predicate.FileAttachment {
 
 // CreateFileAttachment persists a new file attachment to the datastore
 func (d *Datastore) CreateFileAttachment(ctx context.Context, userID uuid.UUID, fileAttachment models.FileAttachment) (*models.FileAttachment, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Check if user exists
-	userExists, err := tx.User.Query().
-		Where(user.ID(userID)).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "user"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if !userExists {
-		d.logger.Error(i18n.T1("user.not_found", "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrUnauthorized
-	}
-
-	// Create file attachment
-	create := tx.FileAttachment.Create().
-		SetName(fileAttachment.Name).
-		SetFileType(fileAttachment.FileType).
-		SetOwnerID(userID)
-	if fileAttachment.Description != nil {
-		create.SetDescription(*fileAttachment.Description)
-	}
-
-	if fileAttachment.S3Key != "" {
-		create.SetS3Key(fileAttachment.S3Key)
-	}
-	if fileAttachment.OriginalID != nil {
-		create.SetOriginalID(*fileAttachment.OriginalID)
-	}
-
-	if fileAttachment.Folder != "" {
-		folder, ferr := models.NormalizeFolder(fileAttachment.Folder)
-		if ferr == nil && models.IsReservedFolder(folder) && !fileAttachment.IsSkillFile() {
-			// Only a skill's own bundle files live under skills/ (ADR 0x035 §3); refusing here
-			// covers every writer (uploads, generated images, agent tools, imports).
-			ferr = models.ErrReservedFolder
-		}
-		if ferr != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ferr
-		}
-		create.SetFolder(folder)
-	}
-
-	if fileAttachment.FileID != nil {
-		create.SetFileID(*fileAttachment.FileID)
-	}
-
-	if fileAttachment.ChatMessageID != nil {
-		create.SetChatMessageID(*fileAttachment.ChatMessageID)
-	}
-
-	if fileAttachment.PersonalityID != nil {
-		if err := ensureUserOwnsPersonality(ctx, tx, userID, *fileAttachment.PersonalityID); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.FileAttachment, error) {
+		if err := d.ensureUserExistsTx(ctx, tx, userID); err != nil {
 			return nil, err
 		}
-		create.SetPersonalityID(*fileAttachment.PersonalityID)
-	}
-
-	if fileAttachment.ContextOnly {
-		create.SetContextOnly(true)
-	}
-
-	if fileAttachment.Origin != "" {
-		create.SetOrigin(entfileattachment.Origin(fileAttachment.Origin))
-	}
-	if fileAttachment.IsSkillFile() {
-		create.SetNillableSkillID(fileAttachment.SkillID)
-		create.SetNillableSizeBytes(fileAttachment.SizeBytes)
-	}
-	if fileAttachment.AgentAuthored() {
-		create.SetNillableCreatedByPersonalityID(fileAttachment.CreatedByPersonalityID).
-			SetNillableCreatedByChatID(fileAttachment.CreatedByChatID)
-	}
-
-	entFileAttachment, err := create.Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("create.failed", "Entity", "file attachment"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		folder, err := newFileFolder(fileAttachment)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
-	}
-
-	// Load relationships needed for model conversion
-	entFileAttachment, err = tx.FileAttachment.Query().
-		Where(entfileattachment.ID(entFileAttachment.ID)).
-		WithOwner().
-		WithChatMessage().
-		WithPersonality().
-		Only(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T("file_attachment.relationships_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if fileAttachment.PersonalityID != nil {
+			if err := ensureUserOwnsPersonality(ctx, tx, userID, *fileAttachment.PersonalityID); err != nil {
+				return nil, err
+			}
 		}
-		return nil, err
-	}
 
-	model := toFileAttachmentModel(entFileAttachment)
-	if err := d.populateAttachmentPersonalities(ctx, tx, userID, []*ent.FileAttachment{entFileAttachment}, map[uuid.UUID]*models.FileAttachment{
-		model.ID: model,
+		saved, err := newFileAttachmentCreate(tx, userID, fileAttachment, folder).Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("create.failed", "Entity", "file attachment"), zap.Error(err))
+			return nil, err
+		}
+		row, err := tx.FileAttachment.Query().
+			Where(entfileattachment.ID(saved.ID)).
+			WithOwner().
+			WithChatMessage().
+			WithPersonality().
+			Only(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T("file_attachment.relationships_load_failed"), zap.Error(err))
+			return nil, err
+		}
+		return d.fileWithPersonalitiesTx(ctx, tx, userID, row)
+	})
+}
+
+// newFileFolder returns the folder a new file is stored under. Only a skill's own bundle files live
+// under skills/ (ADR 0x035 §3); refusing here covers every writer (uploads, generated images, agent
+// tools, imports).
+func newFileFolder(file models.FileAttachment) (string, error) {
+	if file.Folder == "" {
+		return "", nil
+	}
+	folder, err := models.NormalizeFolder(file.Folder)
+	if err != nil {
+		return "", err
+	}
+	if models.IsReservedFolder(folder) && !file.IsSkillFile() {
+		return "", models.ErrReservedFolder
+	}
+	return folder, nil
+}
+
+func newFileAttachmentCreate(tx *ent.Tx, userID uuid.UUID, file models.FileAttachment, folder string) *ent.FileAttachmentCreate {
+	create := tx.FileAttachment.Create().
+		SetName(file.Name).
+		SetFileType(file.FileType).
+		SetOwnerID(userID).
+		SetFolder(folder).
+		SetContextOnly(file.ContextOnly).
+		SetNillableDescription(file.Description).
+		SetNillableOriginalID(file.OriginalID).
+		SetNillableFileID(file.FileID).
+		SetNillableChatMessageID(file.ChatMessageID).
+		SetNillablePersonalityID(file.PersonalityID)
+	if file.S3Key != "" {
+		create.SetS3Key(file.S3Key)
+	}
+	if file.Origin != "" {
+		create.SetOrigin(entfileattachment.Origin(file.Origin))
+	}
+	if file.IsSkillFile() {
+		create.SetNillableSkillID(file.SkillID)
+		create.SetNillableSizeBytes(file.SizeBytes)
+	}
+	if file.AgentAuthored() {
+		create.SetNillableCreatedByPersonalityID(file.CreatedByPersonalityID).
+			SetNillableCreatedByChatID(file.CreatedByChatID)
+	}
+	return create
+}
+
+// fileWithPersonalitiesTx converts one file, with every personality that uses it.
+func (d *Datastore) fileWithPersonalitiesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, row *ent.FileAttachment) (*models.FileAttachment, error) {
+	file := toFileAttachmentModel(row)
+	if err := d.populateAttachmentPersonalities(ctx, tx, userID, []*ent.FileAttachment{row}, map[uuid.UUID]*models.FileAttachment{
+		file.ID: file,
 	}); err != nil {
 		d.logger.Error("failed to populate file attachment personalities", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return model, nil
+	return file, nil
 }
 
 // GetFileAttachment retrieves a file attachment from the datastore by ID
 func (d *Datastore) GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Query file attachment with authorization check.
-	// WithChatMessage + WithChat lets callers derive FileKeyForChat for gallery fallback.
-	entFileAttachment, err := tx.FileAttachment.Query().
-		Where(
-			entfileattachment.ID(id),
-			entfileattachment.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		WithOwner().
-		WithChatMessage(func(q *ent.ChatMessageQuery) {
-			q.WithChat()
-		}).
-		WithPersonality().
-		Only(ctx)
-
-	if err != nil {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.FileAttachment, error) {
+		// WithChatMessage + WithChat lets callers derive FileKeyForChat for gallery fallback.
+		row, err := tx.FileAttachment.Query().
+			Where(entfileattachment.ID(id), entfileattachment.HasOwnerWith(user.ID(userID))).
+			WithOwner().
+			WithChatMessage(func(q *ent.ChatMessageQuery) {
+				q.WithChat()
+			}).
+			WithPersonality().
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			d.logger.Error(i18n.T2("file_attachment.not_found_or_unauthorized", "FileAttachmentID", id.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return nil, ErrFileAttachmentNotFound
 		}
-
-		d.logger.Error(i18n.T1("query.failed", "Entity", "file attachment"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "file attachment"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
-
-	model := toFileAttachmentModel(entFileAttachment)
-	if err := d.populateAttachmentPersonalities(ctx, tx, userID, []*ent.FileAttachment{entFileAttachment}, map[uuid.UUID]*models.FileAttachment{
-		model.ID: model,
-	}); err != nil {
-		d.logger.Error("failed to populate file attachment personalities", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return model, nil
+		return d.fileWithPersonalitiesTx(ctx, tx, userID, row)
+	})
 }
 
 // ListFileAttachments returns a paginated list of file attachments for a user that match optional filter criteria
 func (d *Datastore) ListFileAttachments(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Build query with user authorization
-	query := tx.FileAttachment.Query().
-		Where(
-			entfileattachment.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		WithOwner().
-		WithChatMessage().
-		WithPersonality()
-
-	// Apply filters if provided
-	if filters.Name != nil && *filters.Name != "" {
-		search := *filters.Name
-		expressionImageIDs, exprErr := tx.PersonalityExpression.Query().
-			Where(personalityexpression.HasPersonalityWith(
-				personality.HasUserWith(user.ID(userID)),
-				personality.NameContainsFold(search),
-			)).
-			QueryImage().
-			IDs(ctx)
-		if exprErr != nil {
-			d.logger.Error("failed to list expression image ids for search filter", zap.Error(exprErr))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, exprErr
-		}
-		predicates := []predicate.FileAttachment{
-			entfileattachment.NameContainsFold(search),
-			entfileattachment.DescriptionContainsFold(search),
-			entfileattachment.HasChatMessageWith(
-				entchatmessage.HasChatWith(chat.NameContainsFold(search)),
-			),
-			entfileattachment.HasPersonalityWith(personality.NameContainsFold(search)),
-		}
-		if len(expressionImageIDs) > 0 {
-			predicates = append(predicates, entfileattachment.IDIn(expressionImageIDs...))
-		}
-		query = query.Where(entfileattachment.Or(predicates...))
-	}
-
-	if filters.ExactName != nil {
-		query = query.Where(entfileattachment.NameEqualFold(*filters.ExactName))
-	}
-	if filters.FileType != nil && *filters.FileType != "" {
-		query = query.Where(entfileattachment.FileTypeContainsFold(*filters.FileType))
-	}
-	if kind := galleryKindPredicate(filters.Kind); kind != nil {
-		query = query.Where(kind)
-	}
-
-	if filters.ChatMessageID != nil {
-		query = query.Where(entfileattachment.HasChatMessageWith(
-			entchatmessage.ID(*filters.ChatMessageID),
-		))
-	}
-
-	if filters.PersonalityID != nil {
-		if filters.DocsOnly != nil && *filters.DocsOnly {
-			// Restrict to user-uploaded RAG documents: must have a direct
-			// personality_id FK and must NOT be an image type.
-			// Expression images (expression-*.png) and cover photos are stored
-			// with personality_id set, so the image-type exclusion is the only
-			// way to reliably separate them from text/doc uploads. User-uploaded
-			// docs cannot be images (the upload form enforces text/doc MIME
-			// types), so this filter is safe.
-			query = query.Where(
-				entfileattachment.HasPersonalityWith(personality.ID(*filters.PersonalityID)),
-				entfileattachment.Not(entfileattachment.FileTypeHasPrefix(models.ImageMIMEPrefix)),
-			)
-		} else {
-			// Collect expression image IDs for this personality. The
-			// HasPersonalityWith predicate inside the subquery scopes results
-			// exclusively to the requested personality, so expressionImageIDs
-			// cannot leak attachments from other personalities.
-			expressionImageIDs, exprErr := tx.PersonalityExpression.Query().
-				Where(personalityexpression.HasPersonalityWith(personality.ID(*filters.PersonalityID))).
-				QueryImage().
-				IDs(ctx)
-			if exprErr != nil {
-				d.logger.Error("failed to list expression image ids for personality filter", zap.Error(exprErr))
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
-				return nil, exprErr
-			}
-			// OR: files with a direct personality FK  ∪  expression images for
-			// this personality (both sets are already personality-scoped).
-			predicates := []predicate.FileAttachment{
-				entfileattachment.HasPersonalityWith(personality.ID(*filters.PersonalityID)),
-			}
-			if len(expressionImageIDs) > 0 {
-				predicates = append(predicates, entfileattachment.IDIn(expressionImageIDs...))
-			}
-			query = query.Where(entfileattachment.Or(predicates...))
-		}
-	}
-	if filters.GlobalOnly != nil && *filters.GlobalOnly {
-		expressionImageIDs, exprErr := tx.PersonalityExpression.Query().
-			Where(personalityexpression.HasPersonalityWith(personality.HasUserWith(user.ID(userID)))).
-			QueryImage().
-			IDs(ctx)
-		if exprErr != nil {
-			d.logger.Error("failed to list expression image ids for global filter", zap.Error(exprErr))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, exprErr
-		}
-		predicates := []predicate.FileAttachment{
-			entfileattachment.Not(entfileattachment.HasPersonality()),
-		}
-		if len(expressionImageIDs) > 0 {
-			predicates = append(predicates, entfileattachment.Not(entfileattachment.IDIn(expressionImageIDs...)))
-		}
-		query = query.Where(entfileattachment.And(predicates...))
-	}
-
-	// A context-only row is a file already listed in its own right, shown again on a reply that
-	// fetched it; it loads with that reply, never as a file of its own.
-	query = query.Where(entfileattachment.ContextOnly(false))
-
-	if filters.Folder != nil {
-		query = query.Where(entfileattachment.FolderEQ(*filters.Folder))
-	}
-	if filters.FolderPrefix != nil && *filters.FolderPrefix != "" {
-		// The folder itself or anything beneath it; the trailing slash keeps "charts" from
-		// matching "charts-old".
-		query = query.Where(entfileattachment.Or(
-			entfileattachment.FolderEQ(*filters.FolderPrefix),
-			entfileattachment.FolderHasPrefix(*filters.FolderPrefix+"/"),
-		))
-	}
-
-	if filters.Origin != "" {
-		query = query.Where(entfileattachment.OriginEQ(entfileattachment.Origin(filters.Origin)))
-	} else if !listingUnderSkillsFolder(filters) {
-		// Skill bundle files live under the reserved skills folder and are managed by the skill
-		// editor; a gallery listing leaves them out unless it looks inside that folder.
-		query = query.Where(entfileattachment.OriginNEQ(entfileattachment.OriginSkill))
-	}
-
-	if filters.ExcludeReferenceCopies {
-		query = query.Where(excludeReferenceCopies())
-	}
-
-	if filters.MinDate != nil {
-		query = query.Where(entfileattachment.CreatedAtGTE(*filters.MinDate))
-	}
-
-	if filters.MaxDate != nil {
-		query = query.Where(entfileattachment.CreatedAtLTE(*filters.MaxDate))
-	}
-
-	// Get total count
-	totalCount, err := query.Count(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "file attachments"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Apply pagination
-	if pageNum < 1 {
-		pageNum = 1
-	}
+	pageNum = max(pageNum, 1)
 	if pageSize < 1 {
 		pageSize = 10
 	}
 
-	offset := (pageNum - 1) * pageSize
-	query = query.
-		Offset(offset).
-		Limit(pageSize).
-		// The id breaks ties between files saved together, so paging neither skips nor repeats one.
-		Order(ent.Desc(entfileattachment.FieldCreatedAt, entfileattachment.FieldID))
-
-	// Execute query with selected fields (excluding file_content for performance)
-	entFileAttachments, err := query.Select(
-		entfileattachment.FieldID,
-		entfileattachment.FieldName,
-		entfileattachment.FieldFileType,
-		entfileattachment.FieldDescription,
-		entfileattachment.FieldFileID,
-		entfileattachment.FieldS3Key,
-		entfileattachment.FieldFolder,
-		entfileattachment.FieldCreatedAt,
-		// What a list shows changes by: a diagram tile's preview URL and a page's files
-		// (ADR 0x050 §6) are keyed by the content version.
-		entfileattachment.FieldContentVersion,
-		entfileattachment.FieldUpdatedAt,
-		// Who wrote the file: Source is worked out from the origin.
-		entfileattachment.FieldOrigin,
-		entfileattachment.FieldSkillID,
-		entfileattachment.FieldSizeBytes,
-		entfileattachment.FieldCreatedByPersonalityID,
-		entfileattachment.FieldCreatedByChatID,
-	).All(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("list.failed", "Entity", "file attachments"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.PaginatedResponse, error) {
+		where, err := d.fileAttachmentFiltersTx(ctx, tx, userID, filters)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
-	}
-
-	// Convert to model types
-	fileAttachmentModels := make([]any, len(entFileAttachments))
-	modelsByID := make(map[uuid.UUID]*models.FileAttachment, len(entFileAttachments))
-	for i, entFileAttachment := range entFileAttachments {
-		model := toFileAttachmentModel(entFileAttachment)
-		fileAttachmentModels[i] = model
-		modelsByID[model.ID] = model
-	}
-	if err := d.populateAttachmentPersonalities(ctx, tx, userID, entFileAttachments, modelsByID); err != nil {
-		d.logger.Error("failed to populate file attachment personalities", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		query := tx.FileAttachment.Query().
+			Where(entfileattachment.HasOwnerWith(user.ID(userID))).
+			Where(where...)
+		totalCount, err := query.Clone().Count(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("count.failed", "Entity", "file attachments"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
+
+		rows, err := query.
+			WithOwner().
+			WithChatMessage().
+			WithPersonality().
+			Offset((pageNum - 1) * pageSize).
+			Limit(pageSize).
+			// The id breaks ties between files saved together, so paging neither skips nor repeats one.
+			Order(ent.Desc(entfileattachment.FieldCreatedAt, entfileattachment.FieldID)).
+			Select(listedFileFields...).
+			All(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("list.failed", "Entity", "file attachments"), zap.Error(err))
+			return nil, err
+		}
+
+		results := make([]any, len(rows))
+		filesByID := make(map[uuid.UUID]*models.FileAttachment, len(rows))
+		for i, row := range rows {
+			file := toFileAttachmentModel(row)
+			results[i] = file
+			filesByID[file.ID] = file
+		}
+		if err := d.populateAttachmentPersonalities(ctx, tx, userID, rows, filesByID); err != nil {
+			d.logger.Error("failed to populate file attachment personalities", zap.Error(err))
+			return nil, err
+		}
+		return &models.PaginatedResponse{
+			Results:    results,
+			TotalCount: totalCount,
+			Page:       pageNum,
+		}, nil
+	})
+}
+
+// listedFileFields leaves out file_content, which a list has no use for and which can be large.
+var listedFileFields = []string{
+	entfileattachment.FieldID,
+	entfileattachment.FieldName,
+	entfileattachment.FieldFileType,
+	entfileattachment.FieldDescription,
+	entfileattachment.FieldFileID,
+	entfileattachment.FieldS3Key,
+	entfileattachment.FieldFolder,
+	entfileattachment.FieldCreatedAt,
+	// What a list shows changes by: a diagram tile's preview URL and a page's files
+	// (ADR 0x050 §6) are keyed by the content version.
+	entfileattachment.FieldContentVersion,
+	entfileattachment.FieldUpdatedAt,
+	// Who wrote the file: Source is worked out from the origin.
+	entfileattachment.FieldOrigin,
+	entfileattachment.FieldSkillID,
+	entfileattachment.FieldSizeBytes,
+	entfileattachment.FieldCreatedByPersonalityID,
+	entfileattachment.FieldCreatedByChatID,
+}
+
+// fileAttachmentFiltersTx turns the filters into conditions. It reads the database because an
+// expression image belongs to a personality through its expression, not through a column of its own.
+func (d *Datastore) fileAttachmentFiltersTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, filters models.FileAttachmentFilters) ([]predicate.FileAttachment, error) {
+	where := fileColumnFilters(filters)
+
+	if filters.Name != nil && *filters.Name != "" {
+		search := *filters.Name
+		expressionImageIDs, err := expressionImagesTx(ctx, tx, personality.HasUserWith(user.ID(userID)), personality.NameContainsFold(search))
+		if err != nil {
+			d.logger.Error("failed to list expression image ids for search filter", zap.Error(err))
+			return nil, err
+		}
+		where = append(where, entfileattachment.Or(
+			entfileattachment.NameContainsFold(search),
+			entfileattachment.DescriptionContainsFold(search),
+			entfileattachment.HasChatMessageWith(entchatmessage.HasChatWith(chat.NameContainsFold(search))),
+			entfileattachment.HasPersonalityWith(personality.NameContainsFold(search)),
+			entfileattachment.IDIn(expressionImageIDs...),
+		))
 	}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
+	if filters.PersonalityID != nil {
+		ofPersonality := entfileattachment.HasPersonalityWith(personality.ID(*filters.PersonalityID))
+		if filters.DocsOnly != nil && *filters.DocsOnly {
+			// The documents uploaded for the personality to search. Its expression images and cover
+			// photo carry its id too, and an upload here cannot be an image, so the type tells them apart.
+			where = append(where, ofPersonality, entfileattachment.Not(entfileattachment.FileTypeHasPrefix(models.ImageMIMEPrefix)))
+		} else {
+			expressionImageIDs, err := expressionImagesTx(ctx, tx, personality.ID(*filters.PersonalityID))
+			if err != nil {
+				d.logger.Error("failed to list expression image ids for personality filter", zap.Error(err))
+				return nil, err
+			}
+			where = append(where, entfileattachment.Or(ofPersonality, entfileattachment.IDIn(expressionImageIDs...)))
+		}
 	}
 
-	return &models.PaginatedResponse{
-		Results:    fileAttachmentModels,
-		TotalCount: totalCount,
-		Page:       pageNum,
-	}, nil
+	if filters.GlobalOnly != nil && *filters.GlobalOnly {
+		expressionImageIDs, err := expressionImagesTx(ctx, tx, personality.HasUserWith(user.ID(userID)))
+		if err != nil {
+			d.logger.Error("failed to list expression image ids for global filter", zap.Error(err))
+			return nil, err
+		}
+		where = append(where,
+			entfileattachment.Not(entfileattachment.HasPersonality()),
+			entfileattachment.IDNotIn(expressionImageIDs...),
+		)
+	}
+	return where, nil
+}
+
+// expressionImagesTx returns the files used as expression images by the personalities that match.
+func expressionImagesTx(ctx context.Context, tx *ent.Tx, of ...predicate.Personality) ([]uuid.UUID, error) {
+	return tx.PersonalityExpression.Query().
+		Where(personalityexpression.HasPersonalityWith(of...)).
+		QueryImage().
+		IDs(ctx)
+}
+
+// fileColumnFilters holds the filters that need nothing but the file's own row and its message.
+func fileColumnFilters(filters models.FileAttachmentFilters) []predicate.FileAttachment {
+	// A context-only row is a file already listed in its own right, shown again on a reply that
+	// fetched it; it loads with that reply, never as a file of its own.
+	where := []predicate.FileAttachment{entfileattachment.ContextOnly(false)}
+
+	if filters.ExactName != nil {
+		where = append(where, entfileattachment.NameEqualFold(*filters.ExactName))
+	}
+	if filters.FileType != nil && *filters.FileType != "" {
+		where = append(where, entfileattachment.FileTypeContainsFold(*filters.FileType))
+	}
+	if kind := galleryKindPredicate(filters.Kind); kind != nil {
+		where = append(where, kind)
+	}
+	if filters.ChatMessageID != nil {
+		where = append(where, entfileattachment.HasChatMessageWith(entchatmessage.ID(*filters.ChatMessageID)))
+	}
+	if filters.Folder != nil {
+		where = append(where, entfileattachment.FolderEQ(*filters.Folder))
+	}
+	if filters.FolderPrefix != nil && *filters.FolderPrefix != "" {
+		where = append(where, inFolder(*filters.FolderPrefix))
+	}
+	if filters.Origin != "" {
+		where = append(where, entfileattachment.OriginEQ(entfileattachment.Origin(filters.Origin)))
+	} else if !listingUnderSkillsFolder(filters) {
+		// Skill bundle files live under the reserved skills folder and are managed by the skill
+		// editor; a gallery listing leaves them out unless it looks inside that folder.
+		where = append(where, entfileattachment.OriginNEQ(entfileattachment.OriginSkill))
+	}
+	if filters.ExcludeReferenceCopies {
+		where = append(where, excludeReferenceCopies())
+	}
+	if filters.MinDate != nil {
+		where = append(where, entfileattachment.CreatedAtGTE(*filters.MinDate))
+	}
+	if filters.MaxDate != nil {
+		where = append(where, entfileattachment.CreatedAtLTE(*filters.MaxDate))
+	}
+	return where
+}
+
+// inFolder matches the files in a folder or anywhere beneath it. The slash keeps "charts" from
+// matching "charts-old".
+func inFolder(folder string) predicate.FileAttachment {
+	return entfileattachment.Or(
+		entfileattachment.FolderEQ(folder),
+		entfileattachment.FolderHasPrefix(folder+"/"),
+	)
 }
 
 func (d *Datastore) populateAttachmentPersonalities(
@@ -720,72 +552,28 @@ func (d *Datastore) populateAttachmentPersonalities(
 
 // DeleteFileAttachment deletes a file attachment by ID
 func (d *Datastore) DeleteFileAttachment(ctx context.Context, userID, id uuid.UUID) error {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		exists, err := tx.FileAttachment.Query().
+			Where(entfileattachment.ID(id), entfileattachment.HasOwnerWith(user.ID(userID))).
+			Exist(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "file attachment"), zap.Error(err))
+			return err
 		}
-	}()
-
-	// Check if file attachment exists and belongs to the user
-	exists, err := tx.FileAttachment.Query().
-		Where(
-			entfileattachment.ID(id),
-			entfileattachment.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "file attachment"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if !exists {
+			d.logger.Error(i18n.T2("file_attachment.not_found_or_unauthorized", "FileAttachmentID", id.String(), "UserID", userID.String()))
+			return ErrFileAttachmentNotFound
 		}
-		return err
-	}
-
-	if !exists {
-		d.logger.Error(i18n.T2("file_attachment.not_found_or_unauthorized", "FileAttachmentID", id.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err := handOverCopies(ctx, tx, userID, id, nil); err != nil {
+			d.logger.Error("failed to hand a file's copies to a new original", zap.Error(err))
+			return err
 		}
-		return ErrFileAttachmentNotFound
-	}
-
-	if err := handOverCopies(ctx, tx, userID, id, nil); err != nil {
-		d.logger.Error("failed to hand a file's copies to a new original", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err := tx.FileAttachment.DeleteOneID(id).Exec(ctx); err != nil {
+			d.logger.Error(i18n.T1("delete.failed", "Entity", "file attachment"), zap.Error(err))
+			return err
 		}
-		return err
-	}
-
-	// Delete file attachment
-	err = tx.FileAttachment.DeleteOneID(id).Exec(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("delete.failed", "Entity", "file attachment"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
-	}
-
-	return nil
+		return nil
+	})
 }
 
 // SetFileAttachmentS3Key sets the s3_key on an existing file attachment record.
