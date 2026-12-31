@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/stretchr/testify/assert"
@@ -426,4 +428,94 @@ func TestSummaryFitsAComment(t *testing.T) {
 	assert.LessOrEqual(t, len(md), maxCommentBytes+100)
 	assert.Equal(t, strings.Count(md, "<details>"), strings.Count(md, "</details>"))
 	assert.Contains(t, md, "did not fit")
+}
+
+// An attempt that got no answer may have been billed, so it counts toward the caps like any other.
+func TestCaps_CountEveryAttempt(t *testing.T) {
+	m := &meter{maxUSD: 1}
+	require.NoError(t, m.reserve(0.6))
+	m.lose(0.6)
+	assert.ErrorIs(t, m.reserve(0.6), errCap)
+	require.NoError(t, m.reserve(0.4))
+	m.settle(0.4, Usage{Calls: 1, USD: 0.1})
+	assert.Equal(t, lostCalls{Calls: 1, USD: 0.6}, m.lost)
+	assert.InDelta(t, 0.1, m.spent.USD, 1e-9)
+
+	o := testOptions(t, 1, "old", "new")
+	o.Concurrency, o.MaxCalls = 1, 1
+	model := &senderFunc{reply: func(context.Context, string) (evalkit.Reply, error) {
+		return evalkit.Reply{}, context.DeadlineExceeded
+	}}
+	r := &runner{runOptions: o, meter: &meter{maxCalls: 1}, slot: make(chan struct{}, 1), stop: func(error) {}}
+	synctest.Test(t, func(t *testing.T) {
+		_, _, err := r.send(t.Context(), model, "m", o.Base.Cases[0].Body, 0)
+		assert.ErrorIs(t, err, errCap, "the retry is a second call")
+	})
+	assert.Equal(t, 1, model.count())
+	assert.Equal(t, 1, r.meter.lost.Calls)
+	assert.Zero(t, r.meter.inFlight)
+}
+
+// A later round of the tool loop is billed for the whole conversation, which its body does not hold.
+func TestCaps_CountTheCarriedContext(t *testing.T) {
+	_, c := renderedCase(t, "memory-extraction-loop/nothing-to-do")
+	file := testFile("h", *c)
+	o := runOptions{Base: file, Head: file, BaseModel: "m", HeadModel: "m", All: true, Runs: 2, Concurrency: 1,
+		Prices: map[string]evalkit.Price{"m": {In: 1}}, MaxUSD: 0.1}
+	// Each response is named after the tokens of the conversation up to and including it.
+	model := &senderFunc{reply: func(_ context.Context, body string) (evalkit.Reply, error) {
+		var req struct {
+			Previous string `json:"previous_response_id"`
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			return evalkit.Reply{}, err
+		}
+		before, _ := strconv.ParseInt(req.Previous, 10, 64)
+		in := before + worstTokens(json.RawMessage(body))
+		return evalkit.Reply{ResponseID: strconv.FormatInt(in+500, 10), InputTokens: in, OutputTokens: 500,
+			ToolCalls: []evalkit.ToolCall{{ID: "c", Name: "find_context", Arguments: `{}`}}}, nil
+	}}
+	o.Sender = model
+	_, m, err := runTest(t, o)
+	require.NoError(t, err)
+	assert.True(t, m.stopped)
+	assert.LessOrEqual(t, m.spent.USD, o.MaxUSD)
+}
+
+// A cap is an expected end: the command succeeds and its report says why there is no result.
+func TestRunCommand_OverACapIsNotAFailure(t *testing.T) {
+	o := testOptions(t, 4, "old", "new")
+	dir := t.TempDir()
+	basePath, headPath := filepath.Join(dir, "base.json"), filepath.Join(dir, "head.json")
+	require.NoError(t, writeJSON(basePath, o.Base))
+	require.NoError(t, writeJSON(headPath, o.Head))
+	args := []string{"-mock", "-base", basePath, "-head", headPath, "-out", dir, "-cache", ""}
+	require.NoError(t, runCommand(t.Context(), append(args, "-max-calls", "3")))
+	summary, err := os.ReadFile(filepath.Join(dir, "summary.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(summary), "over the cap of 3")
+
+	for _, bad := range []string{"NaN", "Inf", "-1"} {
+		assert.ErrorContains(t, runCommand(t.Context(), append(args, "-max-usd", bad)), "-max-usd", bad)
+	}
+}
+
+// The workflow's comment tells "no baseline" from "nothing changed" by these.
+func TestDiffCommand_Outputs(t *testing.T) {
+	o := testOptions(t, 1, "old", "new")
+	for want, base := range map[string]*RequestFile{
+		"baseline=true\nchanged=true\nprompts=chat-name\n": o.Base,
+		"baseline=true\nchanged=false\nprompts=\n":         o.Head,
+		"baseline=false\nchanged=false\nprompts=\n":        {Revision: "b", Missing: "too old"},
+	} {
+		dir := t.TempDir()
+		basePath, headPath, outputs := filepath.Join(dir, "base.json"), filepath.Join(dir, "head.json"), filepath.Join(dir, "outputs")
+		require.NoError(t, writeJSON(basePath, base))
+		require.NoError(t, writeJSON(headPath, o.Head))
+		t.Setenv("GITHUB_OUTPUT", outputs)
+		require.NoError(t, diffCommand(t.Context(), []string{"-base", basePath, "-head", headPath, "-out", filepath.Join(dir, "diff.md")}))
+		got, err := os.ReadFile(outputs)
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got))
+	}
 }

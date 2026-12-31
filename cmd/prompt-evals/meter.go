@@ -29,22 +29,30 @@ var errCap = errors.New("stopped at the run's cost or call cap")
 
 // meter enforces the caps while a run is under way, for when calls cost more than the estimate said.
 // A call is let through only if the caps hold with it and every call in flight at their worst: all
-// the output tokens they may use.
+// the output tokens they may use. A call that got no answer may have been billed all the same, so it
+// goes on counting at its worst.
 type meter struct {
 	maxCalls int     // 0 is no cap
 	maxUSD   float64 // 0 is no cap
 
 	mu       sync.Mutex
 	spent    Usage
+	lost     lostCalls
 	inFlight float64
 	calls    int
 	stopped  bool
 }
 
+// lostCalls are calls that got no answer, and the most they can have cost.
+type lostCalls struct {
+	Calls int     `json:"calls"`
+	USD   float64 `json:"usd"`
+}
+
 func (m *meter) reserve(worst float64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if (m.maxCalls > 0 && m.calls >= m.maxCalls) || (m.maxUSD > 0 && m.spent.USD+m.inFlight+worst > m.maxUSD) {
+	if (m.maxCalls > 0 && m.calls >= m.maxCalls) || (m.maxUSD > 0 && m.spent.USD+m.lost.USD+m.inFlight+worst > m.maxUSD) {
 		m.stopped = true
 		return errCap
 	}
@@ -60,6 +68,15 @@ func (m *meter) settle(worst float64, u Usage) {
 	m.spent.add(u)
 }
 
+// lose ends a call that got no answer.
+func (m *meter) lose(worst float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inFlight -= worst
+	m.lost.Calls++
+	m.lost.USD += worst
+}
+
 // charsPerToken is the usual rule of thumb for English; worstCharsPerToken leaves room for text and
 // JSON that take more tokens.
 const (
@@ -69,13 +86,16 @@ const (
 
 func estimateTokens(body json.RawMessage) int64 { return int64(len(body) / charsPerToken) }
 
-// worstCost is the most a request can cost: its input, and output up to its own cap.
-func worstCost(p evalkit.Price, body json.RawMessage) float64 {
+func worstTokens(body json.RawMessage) int64 { return int64(len(body) / worstCharsPerToken) }
+
+// worstCost is the most a request can cost: its input, and output up to its own cap. carried is the
+// conversation it continues (previous_response_id), which is billed as input but is not in the body.
+func worstCost(p evalkit.Price, body json.RawMessage, carried int64) float64 {
 	var caps struct {
 		Responses int64 `json:"max_output_tokens"`
 		Chat      int64 `json:"max_completion_tokens"`
 		Anthropic int64 `json:"max_tokens"`
 	}
 	_ = json.Unmarshal(body, &caps)
-	return p.Cost(int64(len(body)/worstCharsPerToken), max(caps.Responses, caps.Chat, caps.Anthropic))
+	return p.Cost(worstTokens(body)+carried, max(caps.Responses, caps.Chat, caps.Anthropic))
 }

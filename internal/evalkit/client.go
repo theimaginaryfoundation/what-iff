@@ -89,7 +89,8 @@ type Sender interface {
 }
 
 // NewSender is api's client. The key comes from the environment variable keyEnv, or the vendor's
-// usual one when it is "". baseURL "" is the vendor's own.
+// usual one when it is "". baseURL "" is the vendor's own. The SDK retries nothing: WithRetry does, and
+// a caller that counts the cost of attempts has to see each one.
 func NewSender(api API, baseURL, keyEnv string) (Sender, error) {
 	if _, err := ParseAPI(string(api)); err != nil {
 		return nil, err
@@ -110,9 +111,9 @@ func NewSender(api API, baseURL, keyEnv string) (Sender, error) {
 			// point at a local proxy.
 			baseURL = "https://api.anthropic.com"
 		}
-		return anthropicSender{anthropic.NewClient(aoption.WithAPIKey(key), aoption.WithBaseURL(baseURL))}, nil
+		return anthropicSender{anthropic.NewClient(aoption.WithAPIKey(key), aoption.WithBaseURL(baseURL), aoption.WithMaxRetries(0))}, nil
 	}
-	opts := []ooption.RequestOption{ooption.WithAPIKey(key)}
+	opts := []ooption.RequestOption{ooption.WithAPIKey(key), ooption.WithMaxRetries(0)}
 	if baseURL != "" {
 		opts = append(opts, ooption.WithBaseURL(baseURL))
 	}
@@ -224,6 +225,9 @@ func WithRetry(ctx context.Context, call func(ctx context.Context) (Reply, error
 // and 5xx. Both SDKs' API errors (openai.Error, anthropic.Error) carry the HTTP status; anything else
 // is a network or timeout error.
 func Retryable(err error) bool {
+	if errors.As(err, &noRetry{}) {
+		return false
+	}
 	code := statusCode(err)
 	switch {
 	case code == http.StatusRequestTimeout, code == http.StatusConflict, code == http.StatusTooManyRequests:
@@ -232,6 +236,25 @@ func Retryable(err error) bool {
 		return false
 	}
 	return true
+}
+
+// noRetry is an error from NoRetry.
+type noRetry struct{ error }
+
+func (e noRetry) Unwrap() error { return e.error }
+
+// NoRetry marks an error of a call's own that WithRetry must return at once.
+func NoRetry(err error) error { return noRetry{err} }
+
+// Unanswered reports whether a call failed without the API's own word on it (a timeout, a lost
+// connection, a gateway's error, an answer that could not be read), so that it may have run, and been
+// billed, all the same.
+func Unanswered(err error) bool {
+	switch statusCode(err) {
+	case 0, http.StatusRequestTimeout, http.StatusBadGateway, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
 }
 
 // Misconfigured reports whether every other call of the run would fail the same way: the key was

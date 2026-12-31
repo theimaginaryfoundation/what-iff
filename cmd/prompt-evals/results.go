@@ -16,6 +16,7 @@ type Results struct {
 	Runs       int      `json:"runs"`
 	// Spent is what this run paid for; Estimated is what it was expected to pay.
 	Spent     Usage          `json:"spent"`
+	Lost      lostCalls      `json:"lost,omitzero"`
 	Estimated Usage          `json:"estimated"`
 	Notes     []string       `json:"notes,omitempty"`
 	Prompts   []PromptResult `json:"prompts"`

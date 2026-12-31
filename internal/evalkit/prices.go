@@ -2,6 +2,7 @@ package evalkit
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -45,10 +46,13 @@ func ParsePrices(specs []string) (map[string]Price, error) {
 		in, op, ok2 := strings.Cut(p, "/")
 		a, err1 := strconv.ParseFloat(strings.TrimSpace(in), 64)
 		b, err2 := strconv.ParseFloat(strings.TrimSpace(op), 64)
-		if !ok || !ok2 || err1 != nil || err2 != nil || a < 0 || b < 0 {
+		if !ok || !ok2 || err1 != nil || err2 != nil || !isPrice(a) || !isPrice(b) {
 			return nil, fmt.Errorf("-price %q: want model=IN/OUT", spec)
 		}
 		out[strings.TrimSpace(m)] = Price{In: a, Out: b}
 	}
 	return out, nil
 }
+
+// isPrice rules out NaN and infinity, which ParseFloat reads and no cap can hold.
+func isPrice(v float64) bool { return v >= 0 && !math.IsInf(v, 1) }

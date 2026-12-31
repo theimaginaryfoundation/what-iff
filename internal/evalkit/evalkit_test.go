@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,8 +35,10 @@ func TestParsePrices(t *testing.T) {
 	p, err := ParsePrices([]string{"gpt-6-luna=0.1/0.8"})
 	require.NoError(t, err)
 	assert.Equal(t, Price{In: 0.1, Out: 0.8}, p["gpt-6-luna"])
-	_, err = ParsePrices([]string{"bad"})
-	assert.Error(t, err)
+	for _, bad := range []string{"bad", "m=1", "m=-1/2", "m=NaN/1", "m=1/nan", "m=Inf/1", "m=1/+Inf"} {
+		_, err = ParsePrices([]string{bad})
+		assert.Error(t, err, bad)
+	}
 }
 
 func TestRetryable(t *testing.T) {
@@ -73,6 +76,40 @@ func TestWithRetry(t *testing.T) {
 	})
 	assert.True(t, Misconfigured(err))
 	assert.Equal(t, 1, calls, "a refused key is not retried")
+
+	calls = 0
+	own := errors.New("over the cap")
+	_, err = WithRetry(context.Background(), func(context.Context) (Reply, error) {
+		calls++
+		return Reply{}, NoRetry(own)
+	})
+	assert.ErrorIs(t, err, own)
+	assert.Equal(t, 1, calls)
+}
+
+func TestUnanswered(t *testing.T) {
+	assert.True(t, Unanswered(context.DeadlineExceeded))
+	assert.True(t, Unanswered(&openai.Error{StatusCode: 504}))
+	assert.False(t, Unanswered(&openai.Error{StatusCode: 429}))
+	assert.False(t, Unanswered(&anthropic.Error{StatusCode: 529}))
+}
+
+// A retry inside the SDK would be a paid attempt that no caller sees.
+func TestSendersDoNotRetry(t *testing.T) {
+	t.Setenv("EVALKIT_TEST_KEY", "k")
+	for _, api := range []API{APIResponses, APIChat, APIAnthropic} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(srv.Close)
+		s, err := NewSender(api, srv.URL, "EVALKIT_TEST_KEY")
+		require.NoError(t, err)
+		_, err = s.Send(context.Background(), json.RawMessage(`{}`))
+		assert.True(t, Retryable(err))
+		assert.EqualValues(t, 1, calls.Load(), string(api))
+	}
 }
 
 // Each sender posts the rendered body unchanged to its API's path, and reads the reply.

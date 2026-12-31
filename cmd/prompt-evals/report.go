@@ -68,6 +68,9 @@ func summaryMarkdown(res Results) string {
 		sb.WriteString(howToRead(res))
 	}
 	fmt.Fprintf(&sb, "This run made %d calls: %d input and %d output tokens, about $%.2f at list prices.", res.Spent.Calls, res.Spent.InputTokens, res.Spent.OutputTokens, res.Spent.USD)
+	if res.Lost.Calls > 0 {
+		fmt.Fprintf(&sb, " %d %s got no answer and may have been billed too, up to $%.2f more.", res.Lost.Calls, plural(res.Lost.Calls, "call", "calls"), res.Lost.USD)
+	}
 	if res.Estimated.Calls > 0 {
 		fmt.Fprintf(&sb, " The estimate was $%.2f.", res.Estimated.USD)
 	}

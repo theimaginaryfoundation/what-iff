@@ -71,7 +71,10 @@ Other flags worth knowing:
 
 A run prints its estimate first and refuses to start above `-max-usd` or `-max-calls`. While it runs,
 it reserves the most each call could cost and stops before the cap would be passed. Failed calls are
-retried with a growing delay; a refused key stops the run at once.
+retried with a growing delay, and each attempt counts: one that got no answer may have been billed, so
+it counts at the most it could cost. A refused key stops the run at once.
+
+Stopping at a cap is not an error: the report says so, and the command (and the CI job) succeeds.
 
 At list prices on the default model (gpt-5.6-luna) with 3 runs and gpt-6-sol as the judge, one of the
 large prompts comes to about $0.40 to $0.90, a small one to about $0.35, and all fifteen to about $7. That is

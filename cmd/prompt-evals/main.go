@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -162,7 +163,8 @@ func diffCommand(_ context.Context, args []string) error {
 	if err := writeFile(*out, []byte(report)); err != nil {
 		return err
 	}
-	// In a GitHub Actions step, the workflow reads what changed from the step's outputs.
+	// In a GitHub Actions step, the workflow reads from the step's outputs whether there was a base to
+	// compare with, and what changed.
 	outputs := os.Getenv("GITHUB_OUTPUT")
 	if outputs == "" {
 		return nil
@@ -176,7 +178,7 @@ func diffCommand(_ context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "changed=%t\nprompts=%s\n", len(changed) > 0, strings.Join(changed, ","))
+	_, err = fmt.Fprintf(f, "baseline=%t\nchanged=%t\nprompts=%s\n", base.Missing == "", len(changed) > 0, strings.Join(changed, ","))
 	return errors.Join(err, f.Close())
 }
 
@@ -204,6 +206,9 @@ func runCommand(ctx context.Context, args []string) error {
 	fs.Var(&priceSpecs, "price", "model=IN/OUT in USD per million tokens (repeatable), for a model without a known price")
 	_ = fs.Parse(args)
 
+	if math.IsNaN(*maxUSD) || math.IsInf(*maxUSD, 0) || *maxUSD < 0 {
+		return errors.New("-max-usd must be a number, 0 or more")
+	}
 	head, err := readRequests(*headPath)
 	if err != nil {
 		return err
@@ -284,8 +289,9 @@ func runCommand(ctx context.Context, args []string) error {
 		return nil
 	}
 	if err := o.checkCaps(total); err != nil {
+		// Not a failure, as reaching a cap halfway is not: the report says why there is no result.
 		res.Aborted = err.Error()
-		return errors.Join(err, writeResults(*outDir, res))
+		return writeResults(*outDir, res)
 	}
 	if len(plan) > 0 && !*mock {
 		if *envFile != "" {
@@ -303,7 +309,7 @@ func runCommand(ctx context.Context, args []string) error {
 		}
 	}
 	pairs, m, runErr := o.execute(ctx, plan)
-	res.Spent = m.spent
+	res.Spent, res.Lost = m.spent, m.lost
 	res.Prompts = analyse(kept, pairs, o.JudgeModel != "")
 	switch {
 	case runErr != nil:

@@ -261,8 +261,9 @@ func (o runOptions) execute(ctx context.Context, plan []planned) ([]PairResult, 
 	return results, r.meter, nil
 }
 
-// send makes one paid call, within the caps and the concurrency limit.
-func (r *runner) send(ctx context.Context, s evalkit.Sender, model string, body json.RawMessage) (evalkit.Reply, Usage, error) {
+// send makes one paid call, within the caps and the concurrency limit. Each attempt counts toward the
+// caps, since each may be billed. carried is worstCost's.
+func (r *runner) send(ctx context.Context, s evalkit.Sender, model string, body json.RawMessage, carried int64) (evalkit.Reply, Usage, error) {
 	r.slot <- struct{}{}
 	defer func() { <-r.slot }()
 	if err := context.Cause(ctx); err != nil {
@@ -272,19 +273,27 @@ func (r *runner) send(ctx context.Context, s evalkit.Sender, model string, body 
 	if err != nil {
 		return evalkit.Reply{}, Usage{}, err
 	}
-	worst := worstCost(price, body)
-	if err := r.meter.reserve(worst); err != nil {
-		return evalkit.Reply{}, Usage{}, err
-	}
-	reply, err := evalkit.WithRetry(ctx, func(ctx context.Context) (evalkit.Reply, error) { return s.Send(ctx, body) })
+	worst := worstCost(price, body, carried)
 	var u Usage
-	if err == nil {
-		u = Usage{Calls: 1, InputTokens: reply.InputTokens, CachedTokens: reply.CachedTokens, OutputTokens: reply.OutputTokens,
-			USD: price.Cost(reply.InputTokens, reply.OutputTokens)}
-	} else if evalkit.Misconfigured(err) {
+	reply, err := evalkit.WithRetry(ctx, func(ctx context.Context) (evalkit.Reply, error) {
+		if err := r.meter.reserve(worst); err != nil {
+			return evalkit.Reply{}, evalkit.NoRetry(err)
+		}
+		reply, err := s.Send(ctx, body)
+		if err != nil && evalkit.Unanswered(err) {
+			r.meter.lose(worst)
+			return reply, err
+		}
+		if err == nil {
+			u = Usage{Calls: 1, InputTokens: reply.InputTokens, CachedTokens: reply.CachedTokens, OutputTokens: reply.OutputTokens,
+				USD: price.Cost(reply.InputTokens, reply.OutputTokens)}
+		}
+		r.meter.settle(worst, u)
+		return reply, err
+	})
+	if err != nil && evalkit.Misconfigured(err) {
 		r.stop(fmt.Errorf("the API refused the key or the model %s: %w", model, err))
 	}
-	r.meter.settle(worst, u)
 	return reply, u, err
 }
 
@@ -298,9 +307,10 @@ func (r *runner) produce(ctx context.Context, p planned, s side, run int) Output
 	}
 	var out Output
 	body := s.body
+	var carried int64 // tokens of the rounds so far
 	ctx = withMockSeed(ctx, s.keys[run])
 	for round := 1; ; round++ {
-		reply, u, err := r.send(ctx, r.Sender, s.model, body)
+		reply, u, err := r.send(ctx, r.Sender, s.model, body, carried)
 		out.Usage.add(u)
 		if err != nil {
 			out.Error = err.Error()
@@ -315,6 +325,11 @@ func (r *runner) produce(ctx context.Context, p planned, s side, run int) Output
 		if round == agent.ExtractionLoopEvalMaxRounds {
 			out.Capped = true
 			break
+		}
+		if reply.InputTokens > 0 {
+			carried = reply.InputTokens + reply.OutputTokens
+		} else { // the reply had no usage
+			carried += worstTokens(body) + int64(p.rig.OutTokens)
 		}
 		if body, err = nextRound(s.body, reply, p.diff.Head.Script); err != nil {
 			out.Error = err.Error()
@@ -420,7 +435,7 @@ func (r *runner) ask(ctx context.Context, p planned, c *Case, first, second stri
 	if out, ok := r.Cache.get(key); ok {
 		return readPick(out.Text, firstSide, secondSide)
 	}
-	reply, u, err := r.send(withMockSeed(ctx, key), r.JudgeSender, r.JudgeModel, body)
+	reply, u, err := r.send(withMockSeed(ctx, key), r.JudgeSender, r.JudgeModel, body, 0)
 	if err != nil {
 		return "", "", err
 	}

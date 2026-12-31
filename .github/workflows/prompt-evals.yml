@@ -72,6 +72,7 @@ jobs:
       (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-evals')))
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
+      baseline: ${{ steps.diff.outputs.baseline }}
     steps:
       # Full history for the merge base, and the branch as its author left it rather than merged
       # with main: main's own prompt changes are not this pull request's.
@@ -208,11 +209,14 @@ jobs:
       - name: Write the comment
         env:
           RESULT: ${{ needs.evals.result }}
+          BASELINE: ${{ needs.detect.outputs.baseline }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
             if [ -f "$RUNNER_TEMP/evals/summary.md" ]; then
               cat "$RUNNER_TEMP/evals/summary.md"
+            elif [ "$RESULT" = skipped ] && [ "$BASELINE" = false ]; then
+              printf '### Prompt evals\n\nThere is nothing to compare with: the base branch does not have this eval tool, or its code does not build with it. The summary of the run says which.\n'
             elif [ "$RESULT" = skipped ]; then
               # Not the diff itself, which can be longer than a comment may be.
               printf '### Prompt evals\n\nThere is nothing to evaluate: no background prompt has a changed request to compare.\n'
