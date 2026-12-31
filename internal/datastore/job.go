@@ -954,12 +954,6 @@ func (d *Datastore) loadJobWithOwnerTx(ctx context.Context, tx *ent.Tx, jobID uu
 		Only(ctx)
 }
 
-func (d *Datastore) rollbackTx(tx *ent.Tx) {
-	if rerr := tx.Rollback(); rerr != nil {
-		d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-	}
-}
-
 // SetJobResult sets the result ID for a completed job
 func (d *Datastore) SetJobResult(ctx context.Context, userID, id uuid.UUID, resultID uuid.UUID) (*models.Job, error) {
 	// Start transaction

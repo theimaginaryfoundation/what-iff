@@ -19,62 +19,47 @@ import (
 // another client or server since is refused with ErrMCPOAuthConnectorNotReady: the caller sends the
 // person to the old provider, whose answer must not go to the new one.
 func (d *Datastore) CreateMCPOAuthSession(ctx context.Context, userID uuid.UUID, connector models.MCPServer, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Locked, so an update that moves the connector ends this sign-in, or this sees where it moved.
-	current, err := tx.MCPServer.Query().
-		Where(entmcp.ID(connector.ID), entmcp.HasOwnerWith(user.ID(userID))).
-		Modify(lockRowForUpdate).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.MCPOAuthSession, error) {
+		// Locked, so an update that moves the connector ends this sign-in, or this sees where it moved.
+		current, err := tx.MCPServer.Query().
+			Where(entmcp.ID(connector.ID), entmcp.HasOwnerWith(user.ID(userID))).
+			Modify(lockRowForUpdate).
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			return nil, ErrMCPServerNotFound
 		}
-		return nil, err
-	}
-	if oauthClientChanged(current, connector) {
-		_ = tx.Rollback()
-		return nil, ErrMCPOAuthConnectorNotReady
-	}
+		if err != nil {
+			return nil, err
+		}
+		if oauthClientChanged(current, connector) {
+			return nil, ErrMCPOAuthConnectorNotReady
+		}
 
-	s, err := tx.MCPOAuthSession.Create().
-		SetOwnerID(userID).
-		SetMcpServerID(connector.ID).
-		SetState(strings.TrimSpace(state)).
-		SetCodeVerifier(strings.TrimSpace(codeVerifier)).
-		SetRedirectAfter(strings.TrimSpace(redirectAfter)).
-		SetExpiresAt(expiresAt.UTC()).
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
+		s, err := tx.MCPOAuthSession.Create().
+			SetOwnerID(userID).
+			SetMcpServerID(connector.ID).
+			SetState(strings.TrimSpace(state)).
+			SetCodeVerifier(strings.TrimSpace(codeVerifier)).
+			SetRedirectAfter(strings.TrimSpace(redirectAfter)).
+			SetExpiresAt(expiresAt.UTC()).
+			Save(ctx)
+		if err != nil {
+			return nil, err
+		}
 
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &models.MCPOAuthSession{
-		ID:            s.ID,
-		UserID:        userID,
-		MCPServerID:   connector.ID,
-		State:         s.State,
-		CodeVerifier:  s.CodeVerifier,
-		ExpiresAt:     s.ExpiresAt,
-		ConsumedAt:    s.ConsumedAt,
-		RedirectAfter: s.RedirectAfter,
-		CreatedAt:     s.CreatedAt,
-		UpdatedAt:     s.UpdatedAt,
-	}, nil
+		return &models.MCPOAuthSession{
+			ID:            s.ID,
+			UserID:        userID,
+			MCPServerID:   connector.ID,
+			State:         s.State,
+			CodeVerifier:  s.CodeVerifier,
+			ExpiresAt:     s.ExpiresAt,
+			ConsumedAt:    s.ConsumedAt,
+			RedirectAfter: s.RedirectAfter,
+			CreatedAt:     s.CreatedAt,
+			UpdatedAt:     s.UpdatedAt,
+		}, nil
+	})
 }
 
 // mcpOAuthSession reads the sign-in session of state, with its owner and connector.
@@ -223,121 +208,90 @@ func saveOAuthTokensUpdate(ctx context.Context, upd *ent.MCPServerUpdate, signIn
 }
 
 func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpServerID uuid.UUID, set models.MCPOAuthTokenSet) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	current, upd, err := d.oauthTokensUpdate(ctx, tx, userID, mcpServerID, set.Replaces)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if set.IssuedFor != nil && oauthClientChanged(current, *set.IssuedFor) {
-		_ = tx.Rollback()
-		return ErrMCPOAuthTokensReplaced
-	}
-	hasAccessToken := strings.TrimSpace(set.AccessToken) != ""
-	if hasAccessToken {
-		cipher, err := d.encryptTokenForWrite(set.AccessToken)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		current, upd, err := d.oauthTokensUpdate(ctx, tx, userID, mcpServerID, set.Replaces)
 		if err != nil {
-			_ = tx.Rollback()
 			return err
 		}
-		upd = upd.SetOauthAccessToken(cipher)
-	}
-	if strings.TrimSpace(set.RefreshToken) != "" {
-		cipher, err := d.encryptTokenForWrite(set.RefreshToken)
-		if err != nil {
-			_ = tx.Rollback()
-			return err
+		if set.IssuedFor != nil && oauthClientChanged(current, *set.IssuedFor) {
+			return ErrMCPOAuthTokensReplaced
 		}
-		upd = upd.SetOauthRefreshToken(cipher)
-	}
-	if hasAccessToken {
-		// A fresh access token indicates recovery from prior OAuth auth/refresh errors. A refresh
-		// carries the same scopes, though, so it doesn't settle a request for more access
-		// (needs_more_access): only a sign-in (AuthenticatedAt set) does.
-		upd = upd.SetOauthRefreshFailCount(0).SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
+		hasAccessToken := strings.TrimSpace(set.AccessToken) != ""
+		if hasAccessToken {
+			cipher, err := d.encryptTokenForWrite(set.AccessToken)
+			if err != nil {
+				return err
+			}
+			upd = upd.SetOauthAccessToken(cipher)
+		}
+		if strings.TrimSpace(set.RefreshToken) != "" {
+			cipher, err := d.encryptTokenForWrite(set.RefreshToken)
+			if err != nil {
+				return err
+			}
+			upd = upd.SetOauthRefreshToken(cipher)
+		}
+		if hasAccessToken {
+			// A fresh access token indicates recovery from prior OAuth auth/refresh errors. A refresh
+			// carries the same scopes, though, so it doesn't settle a request for more access
+			// (needs_more_access): only a sign-in (AuthenticatedAt set) does.
+			upd = upd.SetOauthRefreshFailCount(0).SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
+			if set.AuthenticatedAt != nil {
+				// A sign-in asked for the connector's saved scopes: record them, so a later refusal
+				// can tell scopes waiting for a reconnect from scopes the provider didn't grant.
+				upd = upd.SetOauthSigninScopes(current.OauthScopes)
+			}
+			if set.AuthenticatedAt != nil || current.Status != models.MCPServerStatusNeedsMoreAccess {
+				upd = upd.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
+			}
+		}
+		switch {
+		case set.AccessTokenExpiresAt != nil:
+			upd = upd.SetOauthAccessTokenExpiresAt(set.AccessTokenExpiresAt.UTC())
+		case hasAccessToken:
+			// The old token's expiry says nothing about this one.
+			upd = upd.ClearOauthAccessTokenExpiresAt()
+		}
+		if set.RefreshTokenExpiresAt != nil {
+			upd = upd.SetOauthRefreshTokenExpiresAt(set.RefreshTokenExpiresAt.UTC())
+		}
 		if set.AuthenticatedAt != nil {
-			// A sign-in asked for the connector's saved scopes: record them, so a later refusal
-			// can tell scopes waiting for a reconnect from scopes the provider didn't grant.
-			upd = upd.SetOauthSigninScopes(current.OauthScopes)
+			upd = upd.SetOauthAuthenticatedAt(set.AuthenticatedAt.UTC())
 		}
-		if set.AuthenticatedAt != nil || current.Status != models.MCPServerStatusNeedsMoreAccess {
-			upd = upd.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
+		if set.LastRefreshAt != nil {
+			upd = upd.SetOauthLastRefreshAt(set.LastRefreshAt.UTC())
 		}
-	}
-	switch {
-	case set.AccessTokenExpiresAt != nil:
-		upd = upd.SetOauthAccessTokenExpiresAt(set.AccessTokenExpiresAt.UTC())
-	case hasAccessToken:
-		// The old token's expiry says nothing about this one.
-		upd = upd.ClearOauthAccessTokenExpiresAt()
-	}
-	if set.RefreshTokenExpiresAt != nil {
-		upd = upd.SetOauthRefreshTokenExpiresAt(set.RefreshTokenExpiresAt.UTC())
-	}
-	if set.AuthenticatedAt != nil {
-		upd = upd.SetOauthAuthenticatedAt(set.AuthenticatedAt.UTC())
-	}
-	if set.LastRefreshAt != nil {
-		upd = upd.SetOauthLastRefreshAt(set.LastRefreshAt.UTC())
-	}
-	if err := saveOAuthTokensUpdate(ctx, upd, set.Replaces); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
+		return saveOAuthTokensUpdate(ctx, upd, set.Replaces)
+	})
 }
 
 // MarkMCPServerOAuthRefreshFailure records a token request that brought no tokens. It returns
 // ErrMCPOAuthTokensReplaced, and changes nothing, when failure.SignIn is no longer the connector's.
 func (d *Datastore) MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, failure models.MCPOAuthRefreshFailure) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		current, upd, err := d.oauthTokensUpdate(ctx, tx, userID, mcpServerID, failure.SignIn)
+		if err != nil {
+			return err
 		}
-	}()
-
-	current, upd, err := d.oauthTokensUpdate(ctx, tx, userID, mcpServerID, failure.SignIn)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	status := models.MCPServerStatusRefreshError
-	if failure.Terminal {
-		status = models.MCPServerStatusInvalid
-	}
-	if failure.Refused {
-		upd = upd.AddOauthRefreshFailCount(1)
-	}
-	if failure.RetryAt != nil {
-		upd = upd.AddOauthRefreshRetries(1).SetOauthRefreshRetryAt(failure.RetryAt.UTC())
-	} else {
-		upd = upd.SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
-	}
-	// A transient failure doesn't replace needs_more_access: the sign-in it asks for fixes both,
-	// and the next refresh would otherwise see no step-up to keep. A terminal one still wins.
-	if failure.Terminal || current.Status != models.MCPServerStatusNeedsMoreAccess {
-		upd = upd.SetStatus(status).SetStatusReason(strings.TrimSpace(failure.Reason))
-	}
-	if err := saveOAuthTokensUpdate(ctx, upd, failure.SignIn); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
+		status := models.MCPServerStatusRefreshError
+		if failure.Terminal {
+			status = models.MCPServerStatusInvalid
+		}
+		if failure.Refused {
+			upd = upd.AddOauthRefreshFailCount(1)
+		}
+		if failure.RetryAt != nil {
+			upd = upd.AddOauthRefreshRetries(1).SetOauthRefreshRetryAt(failure.RetryAt.UTC())
+		} else {
+			upd = upd.SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
+		}
+		// A transient failure doesn't replace needs_more_access: the sign-in it asks for fixes both,
+		// and the next refresh would otherwise see no step-up to keep. A terminal one still wins.
+		if failure.Terminal || current.Status != models.MCPServerStatusNeedsMoreAccess {
+			upd = upd.SetStatus(status).SetStatusReason(strings.TrimSpace(failure.Reason))
+		}
+		return saveOAuthTokensUpdate(ctx, upd, failure.SignIn)
+	})
 }
 
 // ListOAuthMCPServersDueForRefresh returns connectors whose access token runs out before the given

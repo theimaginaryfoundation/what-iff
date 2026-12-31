@@ -1,0 +1,101 @@
+package datastore
+
+import (
+	"context"
+
+	"github.com/theimaginaryfoundation/what-iff/ent"
+	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entmcp "github.com/theimaginaryfoundation/what-iff/ent/mcpserver"
+	"github.com/theimaginaryfoundation/what-iff/ent/ritual"
+	"github.com/theimaginaryfoundation/what-iff/ent/user"
+
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+)
+
+// Checks that an id from a request is the user's, to run before a write links a row to it: a
+// foreign key accepts any existing row, whoever owns it. A missing row and somebody else's give the
+// same error, so an id cannot be probed.
+
+// ensureUserOwnsChat returns ErrChatNotFound unless the chat is the user's. chats is the
+// transaction's client (tx.Chat) in a write, or the datastore's for a read.
+func (d *Datastore) ensureUserOwnsChat(ctx context.Context, chats *ent.ChatClient, userID, chatID uuid.UUID) error {
+	owned, err := chats.Query().
+		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
+		Exist(ctx)
+	if err != nil {
+		d.logger.Error("failed to query chat", zap.Error(err))
+		return err
+	}
+	if !owned {
+		return ErrChatNotFound
+	}
+	return nil
+}
+
+// ensureUserOwnsMCPServer returns ErrMCPServerNotFound unless the connector is the user's.
+func (d *Datastore) ensureUserOwnsMCPServer(ctx context.Context, tx *ent.Tx, userID, mcpServerID uuid.UUID) error {
+	owned, err := tx.MCPServer.Query().
+		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
+		Exist(ctx)
+	if err != nil {
+		d.logger.Error("failed to query mcp server", zap.Error(err))
+		return err
+	}
+	if !owned {
+		return ErrMCPServerNotFound
+	}
+	return nil
+}
+
+// validateUserOwnsRitualIDs returns ErrInvalidRequestBody unless every id is one of the user's
+// skills. Repeats are allowed.
+func (d *Datastore) validateUserOwnsRitualIDs(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ritualIDs []uuid.UUID) error {
+	if len(ritualIDs) == 0 {
+		return nil
+	}
+	unique := distinctIDs(ritualIDs)
+	n, err := tx.Ritual.Query().
+		Where(ritual.IDIn(unique...), ritual.HasOwnerWith(user.ID(userID))).
+		Count(ctx)
+	if err != nil {
+		return err
+	}
+	if n != len(unique) {
+		return ErrInvalidRequestBody
+	}
+	return nil
+}
+
+// validateUserOwnsMCPServerIDs returns ErrInvalidRequestBody unless every id is one of the user's
+// connectors. Repeats are allowed.
+func (d *Datastore) validateUserOwnsMCPServerIDs(ctx context.Context, tx *ent.Tx, userID uuid.UUID, mcpServerIDs []uuid.UUID) error {
+	if len(mcpServerIDs) == 0 {
+		return nil
+	}
+	unique := distinctIDs(mcpServerIDs)
+	n, err := tx.MCPServer.Query().
+		Where(entmcp.IDIn(unique...), entmcp.HasOwnerWith(user.ID(userID))).
+		Count(ctx)
+	if err != nil {
+		return err
+	}
+	if n != len(unique) {
+		return ErrInvalidRequestBody
+	}
+	return nil
+}
+
+// distinctIDs returns ids without the repeats, in the order they first appear.
+func distinctIDs(ids []uuid.UUID) []uuid.UUID {
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	distinct := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		distinct = append(distinct, id)
+	}
+	return distinct
+}
