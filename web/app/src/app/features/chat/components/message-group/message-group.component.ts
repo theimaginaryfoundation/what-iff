@@ -60,6 +60,7 @@ let nextCheckpointPanelId = 0;
             (toggleBookmark)="toggleBookmark.emit($event)"
             (openToolCall)="openToolCall.emit($event)"
             [threadActions]="threadActions()"
+            [rerunMessageId]="rerunMessageId()"
             (fork)="fork.emit($event)"
             (rerun)="rerun.emit($event)"
           />
@@ -340,6 +341,7 @@ export class MessageGroupComponent {
   readonly retryUserMessage = output<ChatMessage>();
   readonly openToolCall = output<ToolCall>();
   readonly threadActions = input(false);
+  readonly rerunMessageId = input<string | null>(null);
   readonly fork = output<ChatMessage>();
   readonly rerun = output<ChatMessage>();
 

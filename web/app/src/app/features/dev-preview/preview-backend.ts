@@ -16,6 +16,8 @@ const FLAG = 'whatiff-ui-preview';
 const STORE = 'whatiff-ui-preview-threads';
 const NOW = '2026-12-16T09:00:00.000Z';
 const JOB_PREFIX = 'preview-job-';
+/** How long a re-run takes, so its progress can be seen. */
+const RERUN_MS = 6000;
 
 export function isUiPreview(): boolean {
   return sessionStorage.getItem(FLAG) === '1';
@@ -65,6 +67,7 @@ function respond(req: HttpRequest<unknown>): unknown {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const read = req.method === 'GET';
   const threads = load();
+  if (deliverReruns(threads)) save(threads);
   const thread = threads.find(t => t.chat.id === id);
 
   if (root === 'user' && id === 'profile') {
@@ -95,9 +98,12 @@ function respond(req: HttpRequest<unknown>): unknown {
     return page(previewCheckpoints().filter(e => (!message || e.assistant_message_id === message) && (!chat || e.chat_id === chat)));
   }
 
-  // Every job in the preview finished the moment it was asked for.
+  // A sent message is answered at once; a re-run stays in progress for a few seconds.
   if (root === 'job' && id?.startsWith(JOB_PREFIX)) {
-    return { id, job_type: 'chat_message', status: 'complete', result_id: id.slice(JOB_PREFIX.length), created_at: NOW, updated_at: NOW };
+    const replyId = id.slice(JOB_PREFIX.length);
+    const job = { id, job_type: 'chat_message', created_at: NOW, updated_at: NOW };
+    if (threads.some(t => t.pending?.replyId === replyId)) return { ...job, status: 'processing' };
+    return { ...job, status: 'complete', result_id: replyId };
   }
 
   if (root === 'chat') {
@@ -115,6 +121,12 @@ function respond(req: HttpRequest<unknown>): unknown {
         save(threads);
       }
       return thread.chat;
+    }
+    if (child === 'active-job') {
+      const pending = thread.pending;
+      if (!pending) return {};
+      const job_id = `${JOB_PREFIX}${pending.replyId}`;
+      return { job_id, job_type: 'chat_message', status: 'processing', message_id: pending.userMessageId };
     }
     if (child === 'chat-message') {
       const message = thread.messages.find(m => m.id === childId);
@@ -148,6 +160,27 @@ export const previewInterceptor: HttpInterceptorFn = (req, next) => {
   if (!isUiPreview() || !req.url.startsWith(environment.apiUrl)) return next(req);
   return of(new HttpResponse({ status: 200, body: respond(req), url: req.url }));
 };
+
+/** Adds the replies of re-runs whose time is up. */
+function deliverReruns(threads: PreviewThread[]): boolean {
+  let delivered = false;
+  for (const thread of threads) {
+    const pending = thread.pending;
+    if (!pending || Date.now() < pending.readyAt) continue;
+    thread.messages.push({
+      id: pending.replyId,
+      chat_id: thread.chat.id,
+      origin: 'Assistant',
+      read_status: 'read',
+      sent_at: new Date().toISOString(),
+      message: `Sample re-run reply (attempt ${pending.attempt}). Nothing was sent to a model.`,
+      generation_model: PREVIEW_MODELS[0].name,
+    });
+    delete thread.pending;
+    delivered = true;
+  }
+  return delivered;
+}
 
 /** "Fork - Name", then "Fork 2 - Name": a fork of a fork keeps the original's name. */
 function forkName(source: string, threads: PreviewThread[]): string {
@@ -212,13 +245,18 @@ const previewThreadActions: ThreadActions = {
       parent: from ? { id: from, name: parent?.chat.name ?? '', deleted: !parent } : null,
     };
   },
+  /** Only the latest reply. The old one goes, and the new one arrives a few seconds later. */
   rerun(message: ChatMessage): void {
     const threads = load();
-    const target = threads.find(t => t.chat.id === message.chat_id)?.messages.find(m => m.id === message.id);
-    if (!target) return;
-    target.message = `${target.message}\n\n_Re-run sample._`;
+    const thread = threads.find(t => t.chat.id === message.chat_id);
+    const latest = thread?.messages.at(-1);
+    const asked = thread?.messages.filter(m => m.origin === 'User').at(-1);
+    if (!thread || !asked || latest?.id !== message.id || thread.pending) return;
+    const attempt = Number(/attempt (\d+)/.exec(latest.message)?.[1] ?? 1) + 1;
+    thread.messages.pop();
+    thread.pending = { userMessageId: asked.id, replyId: crypto.randomUUID(), attempt, readyAt: Date.now() + RERUN_MS };
     save(threads);
-    location.reload();
+    location.assign(`/chat/${thread.chat.id}`);
   },
 };
 

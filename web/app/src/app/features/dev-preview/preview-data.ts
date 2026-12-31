@@ -19,6 +19,8 @@ export const PREVIEW_MODELS: Model[] = [
 ];
 
 export interface PreviewThread {
+  /** A re-run still in progress. */
+  pending?: { userMessageId: string; replyId: string; attempt: number; readyAt: number };
   /** Id of the thread this one was forked from. */
   forkedFrom?: string;
   chat: Chat;

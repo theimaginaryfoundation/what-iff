@@ -260,6 +260,11 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     const id = this.session.thread()?.id;
     return id ? (this.threadActions?.lineage?.(id) ?? null) : null;
   });
+  /** Only the latest turn can be run again, and only once its reply has finished. */
+  readonly rerunMessageId = computed(() => {
+    const latest = this.session.messages().at(-1);
+    return latest?.origin === 'Assistant' && !this.session.isGenerating() ? latest.id : null;
+  });
   private readonly messageList = viewChild(MessageListComponent);
   /** Most recent assistant message that captured a Context X-ray, or null. */
   readonly latestContextMessage = computed(() => {

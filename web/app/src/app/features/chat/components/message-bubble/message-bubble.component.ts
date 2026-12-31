@@ -204,6 +204,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
           [mode]="generationMode()"
           [showContextAction]="hasContextBreakdown()"
           [threadActions]="threadActions()"
+          [canRerun]="rerunMessageId() === message().id"
           (copy)="copy.emit($event)"
           (toggleBookmark)="toggleBookmark.emit($event)"
           (showContext)="showContext.emit($event)"
@@ -749,6 +750,7 @@ export class MessageBubbleComponent {
   readonly showContext = output<ChatMessage>();
   /** Offers Fork and Re-run; see `MessageActionsComponent.threadActions`. */
   readonly threadActions = input(false);
+  readonly rerunMessageId = input<string | null>(null);
   readonly fork = output<ChatMessage>();
   readonly rerun = output<ChatMessage>();
   /** A tool call opened from the working notes. */

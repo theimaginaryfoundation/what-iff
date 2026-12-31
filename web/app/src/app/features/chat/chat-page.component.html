@@ -258,6 +258,7 @@
             (openToolCallDetail)="openToolCall($event)"
             (retryUserMessage)="retryUserMessageFromList($event)"
             [threadActions]="!!threadActions"
+            [rerunMessageId]="rerunMessageId()"
             (fork)="threadActions?.fork($event)"
             (rerun)="threadActions?.rerun($event)"
             (loadOlder)="session.loadOlderMessages()"

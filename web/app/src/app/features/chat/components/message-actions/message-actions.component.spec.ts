@@ -217,7 +217,7 @@ describe('MessageActionsComponent', () => {
     });
 
     it('offers Re-run on a reply when the host supports it, and closes after using it', () => {
-      render({ threadActions: true });
+      render({ threadActions: true, canRerun: true });
       const rerun = vi.fn();
       fixture.componentInstance.rerun.subscribe(rerun);
       button('bubble__more').click();
@@ -226,6 +226,14 @@ describe('MessageActionsComponent', () => {
       fixture.detectChanges();
       expect(rerun).toHaveBeenCalledOnce();
       expect(panel()).toBeNull();
+    });
+
+    it('leaves Re-run out of a reply that cannot be run again', () => {
+      render({ threadActions: true });
+      button('bubble__more').click();
+      fixture.detectChanges();
+      expect(root().querySelector('.bubble__fork')).not.toBeNull();
+      expect(root().querySelector('.bubble__rerun')).toBeNull();
     });
 
     it('offers Fork in the menu on a reply, and closes after using it', () => {

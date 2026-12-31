@@ -175,10 +175,12 @@ export function formatFullStamp(iso: string): string {
                     <ui-fork-icon [size]="14" />
                     <span>Fork thread from here</span>
                   </button>
-                  <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
-                    <ui-refresh-icon [size]="14" />
-                    <span>Re-run</span>
-                  </button>
+                  @if (canRerun()) {
+                    <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
+                      <ui-refresh-icon [size]="14" />
+                      <span>Re-run</span>
+                    </button>
+                  }
                 }
               </div>
             </div>
@@ -360,6 +362,8 @@ export class MessageActionsComponent {
   readonly showContextAction = input(false);
   /** Fork and re-run. Off unless the host can carry them out. */
   readonly threadActions = input(false);
+  /** True on the one reply that can be run again: the latest turn's, once it has finished. */
+  readonly canRerun = input(false);
 
   readonly copy = output<ChatMessage>();
   readonly toggleBookmark = output<ChatMessage>();

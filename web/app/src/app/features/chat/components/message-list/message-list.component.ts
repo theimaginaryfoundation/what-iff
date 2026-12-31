@@ -66,6 +66,7 @@ interface AssistantVisual {
                 (retryUserMessage)="retryUserMessage.emit($event)"
                 (openToolCall)="openToolCallDetail.emit($event)"
                 [threadActions]="threadActions()"
+                [rerunMessageId]="rerunMessageId()"
                 (fork)="fork.emit($event)"
                 (rerun)="rerun.emit($event)"
               />
@@ -231,6 +232,7 @@ export class MessageListComponent {
   readonly openToolCallDetail = output<ToolCall>();
   readonly retryUserMessage = output<ChatMessage>();
   readonly threadActions = input(false);
+  readonly rerunMessageId = input<string | null>(null);
   readonly fork = output<ChatMessage>();
   readonly rerun = output<ChatMessage>();
   readonly scrollToBottomRequested = output<void>();
