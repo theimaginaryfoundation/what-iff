@@ -11,9 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/personalitypromptchange"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
-	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"go.uber.org/zap"
 )
 
 var ErrPersonalityPromptChangeNotFound = fmt.Errorf("personality prompt change not found")
@@ -60,70 +58,44 @@ func createPersonalityPromptChangeTx(
 // transaction. The existing UpdatePersonality method remains available for
 // internal callers that deliberately do not represent a user prompt edit.
 func (d *Datastore) UpdatePersonalityWithPromptHistory(ctx context.Context, userID uuid.UUID, personalityModel models.Personality) (*models.Personality, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-
-	if personalityModel.CoverImageID != nil {
-		if err := ensureUserOwnsImage(ctx, tx, userID, *personalityModel.CoverImageID); err != nil {
-			_ = tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Personality, error) {
+		currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
+		if err != nil {
 			return nil, err
 		}
-	}
 
-	// The same field list as UpdatePersonality (context depth included), so the two paths cannot drift.
-	update := applyPersonalityPut(tx.Personality.UpdateOneID(personalityModel.ID), currentPersonality, personalityModel)
+		if personalityModel.CoverImageID != nil {
+			if err := ensureUserOwnsImage(ctx, tx, userID, *personalityModel.CoverImageID); err != nil {
+				return nil, err
+			}
+		}
 
-	entPersonality, err := update.Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
+		// The same field list as UpdatePersonality (context depth included), so the two paths cannot drift.
+		update := applyPersonalityPut(tx.Personality.UpdateOneID(personalityModel.ID), currentPersonality, personalityModel)
 
-	if !personalityModel.KeepSystemPrompt && currentPersonality.SystemPrompt != personalityModel.SystemPrompt {
-		if _, err := createPersonalityPromptChangeTx(
-			ctx,
-			tx,
-			userID,
-			personalityModel.ID,
-			currentPersonality.SystemPrompt,
-			personalityModel.SystemPrompt,
-			personalitypromptchange.ActionEdit,
-			nil,
-		); err != nil {
-			_ = tx.Rollback()
+		entPersonality, err := update.Save(ctx)
+		if err != nil {
 			return nil, err
 		}
-	}
 
-	entPersonality, err = tx.Personality.Query().
-		Where(personality.ID(entPersonality.ID)).
-		WithCoverImage().
-		WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
+		if !personalityModel.KeepSystemPrompt && currentPersonality.SystemPrompt != personalityModel.SystemPrompt {
+			if _, err := createPersonalityPromptChangeTx(ctx, tx, userID, personalityModel.ID,
+				currentPersonality.SystemPrompt, personalityModel.SystemPrompt, personalitypromptchange.ActionEdit, nil); err != nil {
+				return nil, err
+			}
+		}
 
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toPersonalityModel(entPersonality), nil
+		entPersonality, err = tx.Personality.Query().
+			Where(personality.ID(entPersonality.ID)).
+			WithCoverImage().
+			WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
+			Only(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		return toPersonalityModel(entPersonality), nil
+	})
 }
 
 // ListPersonalityPromptChanges returns immutable prompt transitions newest first.
@@ -160,64 +132,37 @@ func (d *Datastore) ListPersonalityPromptChanges(ctx context.Context, userID, pe
 // RevertPersonalityPromptChange restores the old_prompt captured by a historical
 // change and appends a new revert event. Historical rows are never rewritten.
 func (d *Datastore) RevertPersonalityPromptChange(ctx context.Context, userID, personalityID, changeID uuid.UUID) (*models.PersonalityPromptChange, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	change, err := tx.PersonalityPromptChange.Query().
-		Where(
-			personalitypromptchange.ID(changeID),
-			personalitypromptchange.UserID(userID),
-			personalitypromptchange.PersonalityID(personalityID),
-		).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.PersonalityPromptChange, error) {
+		change, err := tx.PersonalityPromptChange.Query().
+			Where(
+				personalitypromptchange.ID(changeID),
+				personalitypromptchange.UserID(userID),
+				personalitypromptchange.PersonalityID(personalityID),
+			).
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			return nil, ErrPersonalityPromptChangeNotFound
 		}
-		return nil, err
-	}
+		if err != nil {
+			return nil, err
+		}
 
-	current, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityID)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
+		current, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityID)
+		if err != nil {
+			return nil, err
+		}
+		if current.SystemPrompt == change.OldPrompt {
+			return toPersonalityPromptChangeModel(change), nil
+		}
 
-	if current.SystemPrompt == change.OldPrompt {
-		_ = tx.Rollback()
-		return toPersonalityPromptChangeModel(change), nil
-	}
-
-	if _, err := tx.Personality.UpdateOneID(personalityID).SetSystemPrompt(change.OldPrompt).Save(ctx); err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-
-	revert, err := createPersonalityPromptChangeTx(
-		ctx,
-		tx,
-		userID,
-		personalityID,
-		current.SystemPrompt,
-		change.OldPrompt,
-		personalitypromptchange.ActionRevert,
-		&change.ID,
-	)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toPersonalityPromptChangeModel(revert), nil
+		if err := tx.Personality.UpdateOneID(personalityID).SetSystemPrompt(change.OldPrompt).Exec(ctx); err != nil {
+			return nil, err
+		}
+		revert, err := createPersonalityPromptChangeTx(ctx, tx, userID, personalityID,
+			current.SystemPrompt, change.OldPrompt, personalitypromptchange.ActionRevert, &change.ID)
+		if err != nil {
+			return nil, err
+		}
+		return toPersonalityPromptChangeModel(revert), nil
+	})
 }
