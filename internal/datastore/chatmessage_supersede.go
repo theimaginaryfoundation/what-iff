@@ -8,7 +8,6 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
@@ -16,7 +15,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/job"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
-	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
@@ -241,30 +239,6 @@ func checkLatestTurn(ctx context.Context, c *ent.ChatMessageClient, chatID uuid.
 	}
 	if later {
 		return ErrTurnNotLatest
-	}
-	return nil
-}
-
-// inTx runs fn in a transaction, committing when it returns nil and rolling back otherwise.
-func (d *Datastore) inTx(ctx context.Context, fn func(tx *ent.Tx) error) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-	if err := fn(tx); err != nil {
-		d.rollbackTx(tx)
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
 	}
 	return nil
 }

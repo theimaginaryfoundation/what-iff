@@ -58,9 +58,7 @@ func TestGetChatMCPServers_ChatServersLoadFailsReturnsNil(t *testing.T) {
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
 
-	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .*").WillReturnError(errCoverageTestSentinel)
-	mock.ExpectRollback()
 
 	a := newTestAgent(ds)
 	got := a.getChatMCPServers(context.Background(), uuid.New(), uuid.New(), nil)
@@ -73,10 +71,8 @@ func TestGetChatMCPServers_NoRitualIDsReturnsChatServersOnly(t *testing.T) {
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
 
-	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uuid.New()))
 	mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	mock.ExpectCommit()
 
 	a := newTestAgent(ds)
 	got := a.getChatMCPServers(context.Background(), uuid.New(), uuid.New(), nil)
@@ -89,9 +85,7 @@ func TestPrepareTurnMCPToolSpecs_ChatServersLoadFailureYieldsNoTools(t *testing.
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
 
-	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .*").WillReturnError(errCoverageTestSentinel)
-	mock.ExpectRollback()
 
 	a := newTestAgent(ds)
 	a.mcpClient = mcpclient.New(loopbackMCPHTTPClient(), nil)
