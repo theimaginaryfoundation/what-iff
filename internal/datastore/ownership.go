@@ -5,9 +5,12 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	entmcp "github.com/theimaginaryfoundation/what-iff/ent/mcpserver"
 	"github.com/theimaginaryfoundation/what-iff/ent/ritual"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
+	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -16,6 +19,21 @@ import (
 // Checks that an id from a request is the user's, to run before a write links a row to it: a
 // foreign key accepts any existing row, whoever owns it. A missing row and somebody else's give the
 // same error, so an id cannot be probed.
+
+// ensureUserExistsTx returns ErrUnauthorized when the account is gone, as it is for a request that was
+// under way while the account was deleted.
+func (d *Datastore) ensureUserExistsTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID) error {
+	exists, err := tx.User.Query().Where(user.ID(userID)).Exist(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T1("query.failed", "Entity", "user"), zap.Error(err))
+		return err
+	}
+	if !exists {
+		d.logger.Error(i18n.T1("user.not_found", "UserID", userID.String()))
+		return ErrUnauthorized
+	}
+	return nil
+}
 
 // ensureUserOwnsChat returns ErrChatNotFound unless the chat is the user's. chats is the
 // transaction's client (tx.Chat) in a write, or the datastore's for a read.
@@ -44,6 +62,44 @@ func (d *Datastore) ensureUserOwnsMCPServer(ctx context.Context, tx *ent.Tx, use
 	}
 	if !owned {
 		return ErrMCPServerNotFound
+	}
+	return nil
+}
+
+// ensureUserOwnsImages returns ErrFileAttachmentNotFound unless every id is an image of the user's.
+func ensureUserOwnsImages(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	owned, err := tx.FileAttachment.Query().
+		Where(
+			entfileattachment.IDIn(ids...),
+			entfileattachment.HasOwnerWith(user.ID(userID)),
+			entfileattachment.FileTypeHasPrefix(models.ImageMIMEPrefix),
+		).
+		Count(ctx)
+	if err != nil {
+		return err
+	}
+	if owned != len(ids) {
+		return ErrFileAttachmentNotFound
+	}
+	return nil
+}
+
+// ensureUserOwnsRituals returns ErrRitualNotFound unless every id is one of the user's skills.
+func ensureUserOwnsRituals(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	owned, err := tx.Ritual.Query().
+		Where(ritual.IDIn(ids...), ritual.HasOwnerWith(user.ID(userID))).
+		Count(ctx)
+	if err != nil {
+		return err
+	}
+	if owned != len(ids) {
+		return ErrRitualNotFound
 	}
 	return nil
 }

@@ -153,13 +153,8 @@ func (d *Datastore) decryptMCPSecret(serverID uuid.UUID, name, ciphertext string
 
 func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, server models.MCPServer) (*models.MCPServer, error) {
 	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.MCPServer, error) {
-		userExists, err := tx.User.Query().Where(user.ID(userID)).Exist(ctx)
-		if err != nil {
-			d.logger.Error("failed to query user", zap.Error(err))
+		if err := d.ensureUserExistsTx(ctx, tx, userID); err != nil {
 			return nil, err
-		}
-		if !userExists {
-			return nil, ErrUnauthorized
 		}
 
 		create := tx.MCPServer.Create().

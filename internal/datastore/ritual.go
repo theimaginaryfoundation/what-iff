@@ -8,11 +8,13 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	entritual "github.com/theimaginaryfoundation/what-iff/ent/ritual"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -67,156 +69,84 @@ func toRitualModel(e *ent.Ritual) *models.Ritual {
 
 // CreateRitual persists a new ritual to the datastore
 func (d *Datastore) CreateRitual(ctx context.Context, userID uuid.UUID, ritual models.Ritual) (*models.Ritual, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Check if user exists
-	userExists, err := tx.User.Query().
-		Where(user.ID(userID)).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "user"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if !userExists {
-		d.logger.Error(i18n.T1("user.not_found", "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrUnauthorized
-	}
-
-	// The slug is the skill's name in the Agent Skills sense; the handler derives it from the
-	// display name when the request has none (skills.Normalize), so an empty one here is a bug.
-	slug := strings.TrimSpace(ritual.Slug)
-	if slug == "" {
-		slug = skills.Slugify(ritual.Name)
-	}
-	taken, err := ritualSlugTaken(ctx, tx.Client(), userID, slug, uuid.Nil)
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "ritual"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	if taken {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrRitualSlugTaken
-	}
-
-	// Create ritual
-	create := tx.Ritual.Create().
-		SetName(ritual.Name).
-		SetSlug(slug).
-		SetDescription(ritual.Description).
-		SetContent(ritual.Content).
-		SetHotkeys(ritual.Hotkeys).
-		SetLicense(ritual.LicenseText()).
-		SetCompatibility(ritual.CompatibilityText()).
-		SetMetadata(ritual.MetadataMap()).
-		SetAllowedTools(ritual.AllowedToolList()).
-		SetDisableModelInvocation(!ritual.IsModelInvocable()).
-		SetUserInvocable(ritual.IsUserInvocable()).
-		SetOwnerID(userID)
-	if ritual.MCPServerIDs != nil && len(*ritual.MCPServerIDs) > 0 {
-		if err := d.validateUserOwnsMCPServerIDs(ctx, tx, userID, *ritual.MCPServerIDs); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Ritual, error) {
+		if err := d.ensureUserExistsTx(ctx, tx, userID); err != nil {
 			return nil, err
 		}
-		create.AddMcpServerIDs((*ritual.MCPServerIDs)...)
-	}
 
-	if ritual.PersonalityID != uuid.Nil {
-		if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+		// The slug is the skill's name in the Agent Skills sense; the handler derives it from the
+		// display name when the request has none (skills.Normalize), so an empty one here is a bug.
+		slug := strings.TrimSpace(ritual.Slug)
+		if slug == "" {
+			slug = skills.Slugify(ritual.Name)
+		}
+		taken, err := ritualSlugTaken(ctx, tx.Client(), userID, slug, uuid.Nil)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "ritual"), zap.Error(err))
 			return nil, err
 		}
-		create.SetPersonalityID(ritual.PersonalityID)
-	}
-
-	entRitual, err := create.Save(ctx)
-	if err != nil {
-		if isRitualSlugConflict(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+		if taken {
 			return nil, ErrRitualSlugTaken
 		}
-		d.logger.Error(i18n.T1("create.failed", "Entity", "ritual"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
 
-	// Load relationships needed for model conversion
-	entRitual, err = tx.Ritual.Query().
-		Where(entritual.ID(entRitual.ID)).
+		create := tx.Ritual.Create().
+			SetName(ritual.Name).
+			SetSlug(slug).
+			SetDescription(ritual.Description).
+			SetContent(ritual.Content).
+			SetHotkeys(ritual.Hotkeys).
+			SetLicense(ritual.LicenseText()).
+			SetCompatibility(ritual.CompatibilityText()).
+			SetMetadata(ritual.MetadataMap()).
+			SetAllowedTools(ritual.AllowedToolList()).
+			SetDisableModelInvocation(!ritual.IsModelInvocable()).
+			SetUserInvocable(ritual.IsUserInvocable()).
+			SetOwnerID(userID)
+		if ritual.MCPServerIDs != nil && len(*ritual.MCPServerIDs) > 0 {
+			if err := d.validateUserOwnsMCPServerIDs(ctx, tx, userID, *ritual.MCPServerIDs); err != nil {
+				return nil, err
+			}
+			create.AddMcpServerIDs((*ritual.MCPServerIDs)...)
+		}
+
+		if ritual.PersonalityID != uuid.Nil {
+			if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
+				return nil, err
+			}
+			create.SetPersonalityID(ritual.PersonalityID)
+		}
+
+		entRitual, err := create.Save(ctx)
+		if err != nil {
+			if isRitualSlugConflict(err) {
+				return nil, ErrRitualSlugTaken
+			}
+			d.logger.Error(i18n.T1("create.failed", "Entity", "ritual"), zap.Error(err))
+			return nil, err
+		}
+
+		return d.savedRitualTx(ctx, tx, entRitual.ID)
+	})
+}
+
+// savedRitualTx reads a skill back after a write, with the edges toRitualModel maps.
+func (d *Datastore) savedRitualTx(ctx context.Context, tx *ent.Tx, id uuid.UUID) (*models.Ritual, error) {
+	entRitual, err := tx.Ritual.Query().
+		Where(entritual.ID(id)).
 		WithOwner().
 		WithPersonality().
 		WithMcpServers().
 		Only(ctx)
-
 	if err != nil {
 		d.logger.Error(i18n.T("ritual.relationships_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
 	return toRitualModel(entRitual), nil
 }
 
 // GetRitual retrieves a ritual from the datastore by ID
 func (d *Datastore) GetRitual(ctx context.Context, userID, id uuid.UUID) (*models.Ritual, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Query ritual with authorization check
-	entRitual, err := tx.Ritual.Query().
+	entRitual, err := d.dbClient.Ritual.Query().
 		Where(
 			entritual.ID(id),
 			entritual.HasOwnerWith(
@@ -227,26 +157,13 @@ func (d *Datastore) GetRitual(ctx context.Context, userID, id uuid.UUID) (*model
 		WithPersonality().
 		WithMcpServers().
 		Only(ctx)
-
 	if err != nil {
 		if ent.IsNotFound(err) {
 			d.logger.Error(i18n.T2("ritual.not_found_or_unauthorized", "RitualID", id.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return nil, ErrRitualNotFound
 		}
 
 		d.logger.Error(i18n.T1("query.failed", "Entity", "ritual"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, err
 	}
 
@@ -256,28 +173,12 @@ func (d *Datastore) GetRitual(ctx context.Context, userID, id uuid.UUID) (*model
 // GetRitualsByIDs retrieves multiple rituals by their IDs for a specific user
 // This method ensures the user owns all requested rituals for security
 func (d *Datastore) GetRitualsByIDs(ctx context.Context, userID uuid.UUID, ritualIDs []uuid.UUID) ([]*models.Ritual, error) {
-	// Early return for empty list
 	if len(ritualIDs) == 0 {
 		return []*models.Ritual{}, nil
 	}
 
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
 	// Query rituals with authorization check - only get rituals owned by the user
-	entRituals, err := tx.Ritual.Query().
+	entRituals, err := d.dbClient.Ritual.Query().
 		Where(
 			entritual.IDIn(ritualIDs...),
 			entritual.HasOwnerWith(
@@ -288,22 +189,11 @@ func (d *Datastore) GetRitualsByIDs(ctx context.Context, userID uuid.UUID, ritua
 		WithPersonality().
 		WithMcpServers().
 		All(ctx)
-
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "rituals by IDs"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Convert to model types
 	ritualModels := make([]*models.Ritual, len(entRituals))
 	for i, entRitual := range entRituals {
 		ritualModels[i] = toRitualModel(entRitual)
@@ -319,72 +209,44 @@ func (d *Datastore) GetRitualsByIDs(ctx context.Context, userID uuid.UUID, ritua
 
 // ListRituals returns a paginated list of rituals for a user that match optional filter criteria
 func (d *Datastore) ListRituals(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.RitualFilters) (*models.PaginatedResponse, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Build query with user authorization
-	query := tx.Ritual.Query().
-		Where(
-			entritual.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		WithOwner().
-		WithPersonality().
-		WithMcpServers()
-
-	// Apply filters if provided
-	if filters.Name != nil && *filters.Name != "" {
-		query = query.Where(entritual.NameContainsFold(*filters.Name))
-	}
+	query := applyRitualFilters(d.dbClient.Ritual.Query(), filters).
+		Where(entritual.HasOwnerWith(user.ID(userID)))
 
 	if filters.Query != nil && *filters.Query != "" {
-		query = query.Where(
-			entritual.Or(
-				entritual.SlugContainsFold(*filters.Query),
-				entritual.NameContainsFold(*filters.Query),
-				entritual.DescriptionContainsFold(*filters.Query),
-				entritual.ContentContainsFold(*filters.Query),
-			),
-		)
+		query = query.Where(entritual.Or(entritual.SlugContainsFold(*filters.Query), ritualTextContains(*filters.Query)))
 	}
-
 	if filters.Slug != nil && *filters.Slug != "" {
 		query = query.Where(entritual.Slug(*filters.Slug))
 	}
-
 	if filters.PersonalityID != nil {
 		query = query.Where(entritual.HasPersonalityWith(personality.ID(*filters.PersonalityID)))
 	}
-
 	if len(filters.PersonalityIDs) > 0 {
 		query = query.Where(entritual.HasPersonalityWith(personality.IDIn(filters.PersonalityIDs...)))
 	}
-
 	if filters.GlobalOnly != nil && *filters.GlobalOnly {
 		query = query.Where(entritual.Not(entritual.HasPersonality()))
 	}
 
+	order := models.RitualSortCreatedDesc
+	if filters.Sort != nil {
+		order = *filters.Sort
+	}
+	return d.pageRituals(ctx, query, pageNum, pageSize, order)
+}
+
+// applyRitualFilters narrows query by the filters that mean the same in every list of skills: name,
+// creation date and whether there are hotkeys.
+func applyRitualFilters(query *ent.RitualQuery, filters models.RitualFilters) *ent.RitualQuery {
+	if filters.Name != nil && *filters.Name != "" {
+		query = query.Where(entritual.NameContainsFold(*filters.Name))
+	}
 	if filters.MinDate != nil {
 		query = query.Where(entritual.CreatedAtGTE(*filters.MinDate))
 	}
-
 	if filters.MaxDate != nil {
 		query = query.Where(entritual.CreatedAtLTE(*filters.MaxDate))
 	}
-
 	if filters.HasHotkeys != nil {
 		if *filters.HasHotkeys {
 			query = query.Where(entritual.HotkeysNEQ(""))
@@ -392,154 +254,138 @@ func (d *Datastore) ListRituals(ctx context.Context, userID uuid.UUID, pageNum, 
 			query = query.Where(entritual.HotkeysEQ(""))
 		}
 	}
+	return query
+}
 
-	// Get total count
+// ritualTextContains matches a skill with text in its name, description or instructions.
+func ritualTextContains(text string) predicate.Ritual {
+	return entritual.Or(
+		entritual.NameContainsFold(text),
+		entritual.DescriptionContainsFold(text),
+		entritual.ContentContainsFold(text),
+	)
+}
+
+// pageRituals counts what query matches and returns one page of it; an unknown order is newest first.
+func (d *Datastore) pageRituals(ctx context.Context, query *ent.RitualQuery, pageNum, pageSize int, order models.RitualSort) (*models.PaginatedResponse, error) {
 	totalCount, err := query.Count(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("count.failed", "Entity", "rituals"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
-	// Apply pagination
-	if pageNum < 1 {
-		pageNum = 1
-	}
-	if pageSize < 1 {
-		pageSize = 10
-	}
-
-	offset := (pageNum - 1) * pageSize
-	query = query.
-		Offset(offset).
-		Limit(pageSize)
-
 	// The id breaks ties (names are not unique), so paging neither skips nor repeats a skill.
-	switch {
-	case filters.Sort == nil, *filters.Sort == models.RitualSortCreatedDesc:
-		query = query.Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
-	case *filters.Sort == models.RitualSortNameAsc:
+	switch order {
+	case models.RitualSortNameAsc:
 		query = query.Order(ent.Asc(entritual.FieldName, entritual.FieldID))
-	case *filters.Sort == models.RitualSortUpdatedDesc:
+	case models.RitualSortUpdatedDesc:
 		query = query.Order(ent.Desc(entritual.FieldUpdatedAt, entritual.FieldID))
 	default:
 		query = query.Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
 	}
-
-	// Execute query
-	entRituals, err := query.All(ctx)
+	page := utils.NormalizePagination(pageNum, pageSize)
+	entRituals, err := query.
+		WithOwner().
+		WithPersonality().
+		WithMcpServers().
+		Offset(page.Offset).
+		Limit(page.PageSize).
+		All(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("list.failed", "Entity", "rituals"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
-	// Convert to model types
 	ritualModels := make([]any, len(entRituals))
 	for i, entRitual := range entRituals {
 		ritualModels[i] = toRitualModel(entRitual)
 	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
 	return &models.PaginatedResponse{
 		Results:    ritualModels,
 		TotalCount: totalCount,
-		Page:       pageNum,
+		Page:       page.Page,
 	}, nil
 }
 
 // UpdateRitual updates an existing ritual
 func (d *Datastore) UpdateRitual(ctx context.Context, userID uuid.UUID, ritual models.Ritual) (*models.Ritual, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Ritual, error) {
+		// Check if ritual exists and belongs to the user; the current row's slug tells whether the
+		// bundle files need refiling.
+		current, err := tx.Ritual.Query().
+			Where(
+				entritual.ID(ritual.ID),
+				entritual.HasOwnerWith(
+					user.ID(userID),
+				),
+			).
+			Only(ctx)
+		if err != nil && !ent.IsNotFound(err) {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "ritual"), zap.Error(err))
+			return nil, err
 		}
-	}()
 
-	// Check if ritual exists and belongs to the user; the current row's slug tells whether the
-	// bundle files need refiling.
-	current, err := tx.Ritual.Query().
-		Where(
-			entritual.ID(ritual.ID),
-			entritual.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		Only(ctx)
-
-	if err != nil && !ent.IsNotFound(err) {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "ritual"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if current == nil {
+			d.logger.Error(i18n.T2("ritual.not_found_or_unauthorized", "RitualID", ritual.ID.String(), "UserID", userID.String()))
+			return nil, ErrRitualNotFound
 		}
-		return nil, err
-	}
 
-	if current == nil {
-		d.logger.Error(i18n.T2("ritual.not_found_or_unauthorized", "RitualID", ritual.ID.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrRitualNotFound
-	}
-
-	if ritual.MCPServerIDs != nil {
-		if err := d.validateUserOwnsMCPServerIDs(ctx, tx, userID, *ritual.MCPServerIDs); err != nil {
-			if err == ErrInvalidRequestBody {
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
+		if ritual.MCPServerIDs != nil {
+			if err := d.validateUserOwnsMCPServerIDs(ctx, tx, userID, *ritual.MCPServerIDs); err != nil {
 				return nil, err
 			}
-			d.logger.Error(i18n.T1("query.failed", "Entity", "mcp server"), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, err
 		}
-	}
 
-	// Update ritual. An empty slug keeps the stored one; the pointer fields follow the same rule.
-	update := tx.Ritual.UpdateOneID(ritual.ID).
-		SetName(ritual.Name).
-		SetDescription(ritual.Description).
-		SetContent(ritual.Content).
-		SetHotkeys(ritual.Hotkeys)
-	if slug := strings.TrimSpace(ritual.Slug); slug != "" {
-		taken, err := ritualSlugTaken(ctx, tx.Client(), userID, slug, ritual.ID)
-		if err != nil {
-			d.logger.Error(i18n.T1("query.failed", "Entity", "ritual"), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// An empty slug keeps the stored one.
+		update := tx.Ritual.UpdateOneID(ritual.ID).
+			SetName(ritual.Name).
+			SetDescription(ritual.Description).
+			SetContent(ritual.Content).
+			SetHotkeys(ritual.Hotkeys)
+		if slug := strings.TrimSpace(ritual.Slug); slug != "" {
+			taken, err := ritualSlugTaken(ctx, tx.Client(), userID, slug, ritual.ID)
+			if err != nil {
+				d.logger.Error(i18n.T1("query.failed", "Entity", "ritual"), zap.Error(err))
+				return nil, err
 			}
+			if taken {
+				return nil, ErrRitualSlugTaken
+			}
+			update.SetSlug(slug)
+		}
+		setRitualOptionalFields(update, ritual)
+
+		if ritual.PersonalityID != uuid.Nil {
+			if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
+				return nil, err
+			}
+			update.SetPersonalityID(ritual.PersonalityID)
+		} else {
+			update.ClearPersonality()
+		}
+
+		entRitual, err := update.Save(ctx)
+		if err != nil {
+			if isRitualSlugConflict(err) {
+				return nil, ErrRitualSlugTaken
+			}
+			d.logger.Error(i18n.T1("update.failed", "Entity", "ritual"), zap.Error(err))
 			return nil, err
 		}
-		if taken {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// The bundle's files are filed under skills/<slug>/…; a new slug moves them along (ADR 0x035 §3).
+		if newSlug := strings.TrimSpace(ritual.Slug); newSlug != "" && newSlug != current.Slug {
+			if err := moveSkillFilesToSlug(ctx, tx, ritual.ID, current.Slug, newSlug); err != nil {
+				d.logger.Error("failed to refile a skill's files after its slug changed", zap.Error(err))
+				return nil, err
 			}
-			return nil, ErrRitualSlugTaken
 		}
-		update.SetSlug(slug)
-	}
+
+		return d.savedRitualTx(ctx, tx, entRitual.ID)
+	})
+}
+
+// setRitualOptionalFields writes the fields a request may leave out: nil keeps what is stored.
+func setRitualOptionalFields(update *ent.RitualUpdateOne, ritual models.Ritual) {
 	if ritual.License != nil {
 		update.SetLicense(*ritual.License)
 	}
@@ -559,72 +405,8 @@ func (d *Datastore) UpdateRitual(ctx context.Context, userID uuid.UUID, ritual m
 		update.SetUserInvocable(*ritual.UserInvocable)
 	}
 	if ritual.MCPServerIDs != nil {
-		update.ClearMcpServers()
-		if len(*ritual.MCPServerIDs) > 0 {
-			update.AddMcpServerIDs((*ritual.MCPServerIDs)...)
-		}
+		update.ClearMcpServers().AddMcpServerIDs((*ritual.MCPServerIDs)...)
 	}
-
-	if ritual.PersonalityID != uuid.Nil {
-		if err := ensureUserOwnsPersonality(ctx, tx, userID, ritual.PersonalityID); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, err
-		}
-		update.SetPersonalityID(ritual.PersonalityID)
-	} else {
-		update.ClearPersonality()
-	}
-
-	entRitual, err := update.Save(ctx)
-	if err != nil {
-		if isRitualSlugConflict(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrRitualSlugTaken
-		}
-		d.logger.Error(i18n.T1("update.failed", "Entity", "ritual"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	// The bundle's files are filed under skills/<slug>/…; a new slug moves them along (ADR 0x035 §3).
-	if newSlug := strings.TrimSpace(ritual.Slug); newSlug != "" && newSlug != current.Slug {
-		if err := moveSkillFilesToSlug(ctx, tx, ritual.ID, current.Slug, newSlug); err != nil {
-			d.logger.Error("failed to refile a skill's files after its slug changed", zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, err
-		}
-	}
-
-	// Load the relationships
-	entRitual, err = tx.Ritual.Query().
-		Where(entritual.ID(entRitual.ID)).
-		WithOwner().
-		WithPersonality().
-		WithMcpServers().
-		Only(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T("ritual.relationships_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toRitualModel(entRitual), nil
 }
 
 // DeleteRitual deletes the user's skill; see DeleteRitualWithFiles, whose bundle rows it drops.
@@ -665,145 +447,34 @@ func (d *Datastore) DeleteRitualWithFiles(ctx context.Context, userID, id uuid.U
 // GetAvailableRituals returns a paginated list of available rituals for a particular chat that match optional filter criteria
 // Rituals are filtered to match the personality of the chat (or no personality if chat has no personality)
 func (d *Datastore) GetAvailableRituals(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.RitualFilters) (*models.PaginatedResponse, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Check if chat exists and belongs to the user
-	dbChat, err := tx.Chat.Query().
+	dbChat, err := d.dbClient.Chat.Query().
 		Where(chat.ID(chatID), chat.HasOwnerWith(user.ID(userID))).
 		WithPersonality().
 		Only(ctx)
-
 	if err != nil {
 		if ent.IsNotFound(err) {
 			d.logger.Error(i18n.T2("ritual.chat_not_found_or_unauthorized", "ChatID", chatID.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return nil, ErrChatNotFound
 		}
 
 		d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
-	// Build query with user authorization and personality filtering. This is the user's
-	// invocation surface (the /skill picker and hotkeys), so skills marked not user-invocable are
-	// left out; the model may still load them (ADR 0x035 §1).
-	query := tx.Ritual.Query().
-		Where(entritual.HasOwnerWith(user.ID(userID)), entritual.UserInvocable(true)).
-		WithOwner().
-		WithPersonality().
-		WithMcpServers()
-
-	// Filter rituals based on chat's personality
+	// This is the user's invocation surface (the /skill picker and hotkeys), so skills marked not
+	// user-invocable are left out; the model may still load them (ADR 0x035 §1). The filters' own
+	// personality is ignored: the chat decides it.
+	query := applyRitualFilters(d.dbClient.Ritual.Query(), filters).
+		Where(entritual.HasOwnerWith(user.ID(userID)), entritual.UserInvocable(true))
+	inScope := entritual.Not(entritual.HasPersonality())
 	if dbChat.Edges.Personality != nil {
-		// Chat has a personality - get rituals that match this personality or are global for the user (no personality)
-		query = query.Where(entritual.Or(entritual.HasPersonalityWith(personality.ID(dbChat.Edges.Personality.ID)), entritual.Not(entritual.HasPersonality())))
-	} else {
-		// Chat has no personality - get rituals that are global for the user (no personality)
-		query = query.Where(entritual.Not(entritual.HasPersonality()))
+		inScope = entritual.Or(entritual.HasPersonalityWith(personality.ID(dbChat.Edges.Personality.ID)), inScope)
 	}
-
-	// Apply additional filters if provided
-	if filters.Name != nil && *filters.Name != "" {
-		query = query.Where(entritual.NameContainsFold(*filters.Name))
-	}
-
+	query = query.Where(inScope)
 	if filters.Query != nil && *filters.Query != "" {
-		query = query.Where(
-			entritual.Or(
-				entritual.NameContainsFold(*filters.Query),
-				entritual.DescriptionContainsFold(*filters.Query),
-				entritual.ContentContainsFold(*filters.Query),
-			),
-		)
+		query = query.Where(ritualTextContains(*filters.Query))
 	}
-
-	if filters.MinDate != nil {
-		query = query.Where(entritual.CreatedAtGTE(*filters.MinDate))
-	}
-
-	if filters.MaxDate != nil {
-		query = query.Where(entritual.CreatedAtLTE(*filters.MaxDate))
-	}
-
-	if filters.HasHotkeys != nil {
-		if *filters.HasHotkeys {
-			query = query.Where(entritual.HotkeysNEQ(""))
-		} else {
-			query = query.Where(entritual.HotkeysEQ(""))
-		}
-	}
-
-	// Note: PersonalityID filter from filters is ignored since we're already filtering by chat's personality
-
-	// Get total count
-	totalCount, err := query.Count(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "available rituals"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Apply pagination
-	if pageNum < 1 {
-		pageNum = 1
-	}
-	if pageSize < 1 {
-		pageSize = 10
-	}
-
-	offset := (pageNum - 1) * pageSize
-	query = query.
-		Offset(offset).
-		Limit(pageSize).
-		Order(ent.Desc(entritual.FieldCreatedAt, entritual.FieldID))
-
-	// Execute query
-	entRituals, err := query.All(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "available rituals"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Convert to model types
-	ritualModels := make([]any, len(entRituals))
-	for i, entRitual := range entRituals {
-		ritualModels[i] = toRitualModel(entRitual)
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return &models.PaginatedResponse{
-		Results:    ritualModels,
-		TotalCount: totalCount,
-		Page:       pageNum,
-	}, nil
+	return d.pageRituals(ctx, query, pageNum, pageSize, models.RitualSortCreatedDesc)
 }
 
 // ritualSlugTaken reports whether one of userID's other rituals (not excludeID) has slug.
