@@ -273,7 +273,10 @@ func (r *runner) send(ctx context.Context, s evalkit.Sender, model string, body 
 	if err != nil {
 		return evalkit.Reply{}, Usage{}, err
 	}
-	worst := worstCost(price, body, carried)
+	worst, err := worstCost(price, body, carried)
+	if err != nil && r.MaxUSD > 0 {
+		return evalkit.Reply{}, Usage{}, fmt.Errorf("the $%.2f cap cannot be kept: %w", r.MaxUSD, err)
+	}
 	var u Usage
 	reply, err := evalkit.WithRetry(ctx, func(ctx context.Context) (evalkit.Reply, error) {
 		if err := r.meter.reserve(worst); err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/evalkit"
@@ -90,12 +91,19 @@ func worstTokens(body json.RawMessage) int64 { return int64(len(body) / worstCha
 
 // worstCost is the most a request can cost: its input, and output up to its own cap. carried is the
 // conversation it continues (previous_response_id), which is billed as input but is not in the body.
-func worstCost(p evalkit.Price, body json.RawMessage, carried int64) float64 {
+// A request with no output cap has no worst cost.
+func worstCost(p evalkit.Price, body json.RawMessage, carried int64) (float64, error) {
 	var caps struct {
 		Responses int64 `json:"max_output_tokens"`
 		Chat      int64 `json:"max_completion_tokens"`
 		Anthropic int64 `json:"max_tokens"`
 	}
-	_ = json.Unmarshal(body, &caps)
-	return p.Cost(worstTokens(body)+carried, max(caps.Responses, caps.Chat, caps.Anthropic))
+	if err := json.Unmarshal(body, &caps); err != nil {
+		return 0, fmt.Errorf("reading the request's output cap: %w", err)
+	}
+	out := max(caps.Responses, caps.Chat, caps.Anthropic)
+	if out <= 0 {
+		return 0, errors.New("the request has no output token cap, so the most it can cost is not known")
+	}
+	return p.Cost(worstTokens(body)+carried, out), nil
 }

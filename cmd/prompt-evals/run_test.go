@@ -519,3 +519,18 @@ func TestDiffCommand_Outputs(t *testing.T) {
 		assert.Equal(t, want, string(got))
 	}
 }
+
+// Without an output cap in the request there is no worst cost to hold against the run's own cap.
+func TestCaps_NeedAnOutputCap(t *testing.T) {
+	o := testOptions(t, 1, "old", "new")
+	model := says("x")
+	for body, ok := range map[string]bool{`{"max_output_tokens":5}`: true, `{"max_completion_tokens":5}`: true, `{"max_tokens":5}`: true, `{}`: false, `{"max_output_tokens":"5"}`: false} {
+		o.MaxUSD = 1
+		r := &runner{runOptions: o, meter: &meter{maxUSD: 1}, slot: make(chan struct{}, 1)}
+		_, _, err := r.send(t.Context(), model, "m", json.RawMessage(body), 0)
+		assert.Equal(t, ok, err == nil, "%s: %v", body, err)
+		r.MaxUSD, r.meter.maxUSD = 0, 0
+		_, _, err = r.send(t.Context(), model, "m", json.RawMessage(body), 0)
+		assert.NoError(t, err, "no cap to keep: %s", body)
+	}
+}
