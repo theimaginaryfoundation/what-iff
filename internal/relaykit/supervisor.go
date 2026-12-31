@@ -206,7 +206,7 @@ func (s *Supervisor[T]) lead(ctx context.Context, lock Lock) {
 	if s.OnLead != nil {
 		until := make(chan struct{})
 		defer close(until)
-		go s.OnLead(ctx, until)
+		Go(s.Logger, "the start of leading", func() { s.OnLead(ctx, until) })
 	}
 	for !s.stopped(ctx) {
 		healthy, err := lock.IsHealthy(ctx)

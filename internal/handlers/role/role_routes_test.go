@@ -24,9 +24,11 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// roleRoutes serves the role routes over an empty in-memory database. The function it returns sends
-// a request as a user holding role, or as nobody when role is "".
-func roleRoutes(t *testing.T) func(role, method, path, body string) *httptest.ResponseRecorder {
+type sendAs func(role, method, path, body string) *httptest.ResponseRecorder
+
+// roleRoutes serves the role routes over an empty in-memory database, whose client it returns too.
+// The function it returns sends a request as a user holding role, or as nobody when role is "".
+func roleRoutes(t *testing.T) (sendAs, *ent.Client) {
 	t.Helper()
 	db, err := sql.Open("sqlite3", "file:"+uuid.NewString()+"?mode=memory&cache=shared&_fk=1")
 	require.NoError(t, err)
@@ -53,10 +55,10 @@ func roleRoutes(t *testing.T) func(role, method, path, body string) *httptest.Re
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec
-	}
+	}, client
 }
 
-func createRole(t *testing.T, do func(role, method, path, body string) *httptest.ResponseRecorder, name string) models.Role {
+func createRole(t *testing.T, do sendAs, name string) models.Role {
 	t.Helper()
 	rec := do("admin", http.MethodPost, "/roles", `{"name":"`+name+`","description":"about `+name+`"}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -66,7 +68,7 @@ func createRole(t *testing.T, do func(role, method, path, body string) *httptest
 }
 
 func TestRoleCreateReadUpdateDelete(t *testing.T) {
-	do := roleRoutes(t)
+	do, _ := roleRoutes(t)
 	created := createRole(t, do, "tester")
 	createRole(t, do, "writer")
 	path := "/roles/" + created.ID.String()
@@ -106,7 +108,7 @@ func TestRoleCreateReadUpdateDelete(t *testing.T) {
 }
 
 func TestRoleRequestsRefused(t *testing.T) {
-	do := roleRoutes(t)
+	do, _ := roleRoutes(t)
 	createRole(t, do, "writer")
 	tester := "/roles/" + createRole(t, do, "tester").ID.String()
 	unknown := "/roles/" + uuid.NewString()

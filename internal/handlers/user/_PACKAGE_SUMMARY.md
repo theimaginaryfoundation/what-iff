@@ -9,6 +9,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 - **`Handler`:** `/api/...` user routes (exact paths in `user.go`); uses `internal/auth` and datastore.
 - Registration validates signup policy before user creation: production rejects `+` email aliases, and the deployment's sign-up policy (`internal/signup`, `SIGNUP_ALLOWED_DOMAINS`) applies in every environment.
   An empty policy permits all emails.
+- Register, login and refresh are open to anyone, so they read at most 16 KiB of body (`maxAccountBodyBytes`); so do the profile and password routes beside them.
 
 ## Dependencies
 
@@ -40,6 +41,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 
 - `user_test.go` — selected HTTP behaviors.
 - `user_status_test.go` — the status and message each account route gives for each store error, that a route acts on the signed-in user and not on an id in the body, and the usage periods.
+- `session_test.go` — which refresh failures end a session.
 - `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user, and passing `reported_at` through.
 - `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` or a default personality the user does not own is a 400.
 

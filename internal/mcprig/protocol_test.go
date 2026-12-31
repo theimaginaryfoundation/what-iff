@@ -207,6 +207,40 @@ func TestServerPingsDuringACall(t *testing.T) {
 	assert.Equal(t, "exported", tn.shown(1).Text)
 }
 
+// A server that pings while it lists its tools, and then does not want the answer, has a passing
+// problem. Only the person can bring back a connector marked invalid, so it must not become one.
+func TestServerThatRefusesTheAnswerToItsPing(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, claude)
+			srv := r.server(mcptest.Options{Headers: map[string]string{"Authorization": "Bearer key"}}, searchTool())
+			tracker := r.connect(srv, settings{"auth_mode": "header", "authentication": "Bearer key"})
+			srv.Intercept(func(w http.ResponseWriter, _ *http.Request, msg mcptest.Message) bool {
+				switch msg.Method {
+				case "tools/list":
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\n")
+				case "": // the answer
+					w.WriteHeader(status)
+				default:
+					return false
+				}
+				return true
+			})
+
+			r.say("are you there?", says("Yes."))
+			assert.Equal(t, models.MCPServerStatusRefreshError, tracker.saved().Status)
+			assert.Contains(t, tracker.saved().StatusReason, "refused our answer")
+
+			srv.Intercept(nil)
+			tn := r.say("look it up", tracker.loads("search"), tracker.searches(), says("Done."))
+			assert.Equal(t, "found bugs", tn.shown(1).Text)
+		})
+	}
+}
+
 func TestServerErrorIsShownToTheModelAndTheTurnGoesOn(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, claude)

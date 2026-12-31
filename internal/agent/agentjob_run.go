@@ -86,13 +86,15 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 		discardRun = a.logWebhookRun(detachedCtx, userID)
 	}
 
+	// The run owns backgroundJob once it starts (its status writes replace it): read its id first.
+	jobID := backgroundJob.ID
 	runCtx, cancel := context.WithCancel(detachedCtx)
-	a.registerRunningJobCancel(backgroundJob.ID, userID, cancel)
+	a.registerRunningJobCancel(jobID, userID, cancel)
 	// A Stop handled by another API instance reaches the run through the job's status, as for a
 	// user's turn: without the watch it would only mark the row cancelled, and the run's own status
 	// writes would later overwrite that.
-	go a.watchChatJobCancel(runCtx, userID, backgroundJob.ID, cancel)
-	go func(jobID uuid.UUID, runCtx context.Context) {
+	go a.watchChatJobCancel(runCtx, userID, jobID, cancel)
+	go func(runCtx context.Context) {
 		defer cancel()
 		defer a.unregisterRunningJobCancel(jobID)
 		// Registered before the panic guard so it runs after it; a panic keeps the initial outcome.
@@ -203,11 +205,11 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 		}
 
 		// Phases through inference → expression → compaction are finalized inside HandleAgentJobPrompt.
-	}(backgroundJob.ID, runCtx)
+	}(runCtx)
 
 	return &models.ChatMessageResponse{
-		ID:    backgroundJob.ID,
-		JobID: backgroundJob.ID.String(),
+		ID:    jobID,
+		JobID: jobID.String(),
 		Type:  JobTypeAgentJobRun,
 	}, nil
 }
@@ -482,21 +484,26 @@ func (a *Agent) handleEphemeralPrompt(
 		}
 		endTurn(nil)
 	}
-	// A phase that can't be recorded fails the job, but only after the post-processing, which records
-	// the reply's usage.
+	// A phase that can't be recorded fails the job, but only after the usage record and the
+	// post-processing, which the saved reply still needs.
 	phaseErr := a.advanceJobInferenceComplete(ctx, trackingJob, agentMessage.ID)
 	if phaseErr != nil {
 		phaseErr = fmt.Errorf("failed to advance agent job after inference: %w", phaseErr)
 	} else {
 		// The prompt was ephemeral, so there is no saved user message to point at.
 		a.fireReplyHook(userID, agentMessage, nil, trackingJob, callPath)
+	}
+	if !opts.skipUsageRecording {
+		a.recordTurnUsage(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, actionType, qd)
+	}
+	if phaseErr == nil {
 		if err := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage); err != nil {
 			phaseErr = fmt.Errorf("agent job expression phase: %w", err)
 		}
 	}
 
 	donePostProcess := a.timeTurnStage(ctx, turnStagePostProcess)
-	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext, actionType, qd, opts.skipUsageRecording)
+	a.postMessageProcessing(ctx, userID, ephemeralUserMessage, agentMessage, chatCtx, modelContext)
 	donePostProcess()
 
 	if phaseErr != nil {

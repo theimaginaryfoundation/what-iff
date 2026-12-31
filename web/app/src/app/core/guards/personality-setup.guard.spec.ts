@@ -65,6 +65,12 @@ describe('personalitySetupGuard', () => {
     expect(personalityService.listPersonalities).not.toHaveBeenCalled();
   });
 
+  it('opens the learning center before there is anything in the account', async () => {
+    const value = await runGuard('/learn');
+    expect(value).toBe(true);
+    expect(personalityService.listPersonalities).not.toHaveBeenCalled();
+  });
+
   it('redirects to personalities when the user has none', async () => {
     personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
 

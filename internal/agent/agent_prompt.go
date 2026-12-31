@@ -197,6 +197,10 @@ func (a *Agent) awaitPrompt(ctx context.Context, chatCtx *chatContext, source mo
 // readPrompt reports the prompt's outcome once it is no longer pending.
 func (a *Agent) readPrompt(ctx context.Context, store agentPromptStore, userID, id uuid.UUID) (promptOutcome, bool) {
 	p, err := store.GetAgentPrompt(ctx, userID, id)
+	if errors.Is(err, datastore.ErrAgentPromptNotFound) {
+		// Its chat was deleted while the turn waited, so no answer can come.
+		return promptOutcome{status: models.AgentPromptCancelled, promptID: id}, true
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			a.logger.Warn("failed to read agent prompt", zap.String("prompt_id", id.String()), zap.Error(err))

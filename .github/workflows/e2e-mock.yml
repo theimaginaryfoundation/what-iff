@@ -1076,7 +1076,9 @@ jobs:
           path: web/app/e2e-summary.json
           retention-days: 14
 
-      # PR runs fetch the newest main-run summary of this same workflow.
+      # PR runs fetch the newest main-run summary of this same workflow. The
+      # repository ids are compared because a fork can have a branch called
+      # main too.
       # Plain curl+jq+python3 rather than `gh` so the identical step works in
       # e2e-local-llm.yml's container job, where gh is not installed. Fails
       # open: no baseline just drops the "vs main" column from the comment,
@@ -1092,7 +1094,8 @@ jobs:
           url=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
               "$API/actions/artifacts?name=$NAME&per_page=50" \
             | jq -r '[.artifacts[]
-                      | select(.expired == false and .workflow_run.head_branch == "main")
+                      | select(.expired == false and .workflow_run.head_branch == "main"
+                               and .workflow_run.head_repository_id == .workflow_run.repository_id)
                      ][0].archive_download_url // empty')
           if [ -z "$url" ]; then
             echo "no main baseline found — comment will omit the vs-main column"

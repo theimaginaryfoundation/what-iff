@@ -143,6 +143,7 @@ var tablesNotExported = map[string]string{
 	"models":                     "the deployment's catalogue, and models of a provider connection",
 	"user_preferences":           accountOwn,
 	"utility_model_settings":     accountOwn,
+	"lesson_completions":         "progress in the learning center, which the target account keeps of its own",
 	"account_deletions":          serverLog,
 	"account_provider_keys":      secret,
 	"provider_connections":       secret,

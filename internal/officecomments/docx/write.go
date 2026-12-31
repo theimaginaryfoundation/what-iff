@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -226,13 +227,14 @@ func (c *comments) appendTo(key, entries string) error {
 	if err != nil {
 		return officecomments.NotOffice(err)
 	}
-	edits := withNamespaces(data, root, rootNamespaces[key])
+	edits, err := withNamespaces(root, rootNamespaces[key])
+	if err != nil {
+		return err
+	}
 	edits = append(edits, appendChildren(data, root, entries))
 	c.p.write(name, applyEdits(data, edits))
 	return nil
 }
-
-var doneAttr = regexp.MustCompile(`\s(\w+):done="[^"]*"`)
 
 // setDone writes done on each comment of the thread, adding the commentEx a comment lacks.
 func (c *comments) setDone(t *thread, resolved bool) error {
@@ -255,13 +257,19 @@ func (c *comments) setDone(t *thread, resolved bool) error {
 		}
 	}
 	value := doneValue(resolved)
-	edits := withNamespaces(data, root, rootNamespaces["extended"])
+	edits, err := withNamespaces(root, rootNamespaces["extended"])
+	if err != nil {
+		return err
+	}
 	var missing strings.Builder
 	rootPara := t.comments[0].lastParaID
+	written := map[string]bool{}
 	for i, wc := range t.comments {
-		if wc.lastParaID == "" {
+		// Two comments with one paragraph id share its entry.
+		if wc.lastParaID == "" || written[wc.lastParaID] {
 			continue
 		}
+		written[wc.lastParaID] = true
 		el := byPara[wc.lastParaID]
 		if el == nil {
 			parent := ""
@@ -272,9 +280,10 @@ func (c *comments) setDone(t *thread, resolved bool) error {
 			continue
 		}
 		tag := string(data[el.start:el.startEnd])
-		if m := doneAttr.FindStringSubmatchIndex(tag); m != nil {
-			prefix := tag[m[2]:m[3]]
-			tag = tag[:m[0]] + ` ` + prefix + `:done="` + value + `"` + tag[m[1]:]
+		attrs := officecomments.TagAttrs(tag)
+		done := slices.IndexFunc(attrs, func(a officecomments.TagAttr) bool { return strings.HasSuffix(a.Name, ":done") })
+		if done >= 0 {
+			tag = tag[:attrs[done].ValueStart] + value + tag[attrs[done].ValueEnd:]
 		} else {
 			cut := len(tag) - 1
 			if strings.HasSuffix(tag, "/>") {

@@ -347,21 +347,31 @@ func AddEdge(data []byte, pageRef string, ne NewEdge) ([]byte, string, error) {
 	return out, id, nil
 }
 
+// ancestors are the cells c is in, innermost first. A file's parents can loop; the walk ends where
+// it would start over.
+func (p *page) ancestors(c *cell) []*cell {
+	var out []*cell
+	seen := map[*cell]bool{c: true}
+	for c.parent != "" {
+		c = p.byID[c.parent]
+		if c == nil || seen[c] {
+			break
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return out
+}
+
 // commonContainer is the innermost container or layer both cells are in.
 func (p *page) commonContainer(a, b *cell) string {
-	above := map[string]bool{}
-	for c := p.byID[a.parent]; c != nil; c = p.byID[c.parent] {
-		above[c.id] = true
-		if c.parent == "" || c.parent == c.id {
-			break
-		}
+	above := map[*cell]bool{}
+	for _, c := range p.ancestors(a) {
+		above[c] = true
 	}
-	for c := p.byID[b.parent]; c != nil; c = p.byID[c.parent] {
-		if above[c.id] && c.isContainer() {
+	for _, c := range p.ancestors(b) {
+		if above[c] && c.isContainer() {
 			return c.id
-		}
-		if c.parent == "" || c.parent == c.id {
-			break
 		}
 	}
 	return p.defaultLayer()
@@ -453,23 +463,13 @@ func Delete(data []byte, pageRef, id string) ([]byte, []string, error) {
 		if c.id == "0" || c.id == p.defaultLayer() {
 			return nil, inputErr("%q is the page's root or default layer and cannot be deleted", c.id)
 		}
-		gone := map[string]bool{c.id: true}
-		for grew := true; grew; {
-			grew = false
-			for _, x := range p.cells {
-				if gone[x.id] {
-					continue
-				}
-				if gone[x.parent] || (x.edge && (gone[x.source] || gone[x.target])) {
-					gone[x.id] = true
-					grew = true
-				}
-			}
-		}
+		gone := p.deletedWith(c)
 		var edits []edit
 		for _, x := range p.cells {
-			if gone[x.id] {
-				removed = append(removed, x.id)
+			if gone[x] {
+				if x.id != "" {
+					removed = append(removed, x.id)
+				}
 				edits = append(edits, removeNode(d.data, x.outer))
 			}
 		}
@@ -479,4 +479,34 @@ func Delete(data []byte, pageRef, id string) ([]byte, []string, error) {
 		return nil, nil, err
 	}
 	return out, removed, nil
+}
+
+// deletedWith are the cells that go when c does: c, every other cell with its id, what is in a cell
+// that goes, and the connectors to one. A cell without an id holds nothing and has no connectors.
+func (p *page) deletedWith(c *cell) map[*cell]bool {
+	needs := map[string][]*cell{} // by id, the cells that go when the cell with that id does
+	for _, x := range p.cells {
+		needs[x.id] = append(needs[x.id], x)
+		needs[x.parent] = append(needs[x.parent], x)
+		if x.edge {
+			needs[x.source] = append(needs[x.source], x)
+			needs[x.target] = append(needs[x.target], x)
+		}
+	}
+	gone := map[*cell]bool{c: true}
+	for queue := []*cell{c}; len(queue) > 0; {
+		id := queue[len(queue)-1].id
+		queue = queue[:len(queue)-1]
+		if id == "" {
+			continue
+		}
+		for _, x := range needs[id] {
+			if !gone[x] {
+				gone[x] = true
+				queue = append(queue, x)
+			}
+		}
+		delete(needs, id)
+	}
+	return gone
 }

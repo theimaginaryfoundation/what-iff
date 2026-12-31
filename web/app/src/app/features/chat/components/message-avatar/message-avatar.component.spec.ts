@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
+import { environment } from '../../../../../environments/environment';
 import { MessageAvatarComponent } from './message-avatar.component';
 
 describe('MessageAvatarComponent', () => {
@@ -142,9 +143,10 @@ describe('MessageAvatarComponent', () => {
   });
 
   it('shows initials when the portrait cannot be loaded, and does not ask for it again on opening', async () => {
-    await render({ expressionKey: 'curious', expressionImageUrl: 'http://img/missing' });
+    const missing = `${environment.apiUrl}/image-gallery/missing`;
+    await render({ expressionKey: 'curious', expressionImageUrl: missing });
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('http://img/missing').flush(null, { status: 404, statusText: 'Not Found' });
+    http.expectOne(missing).flush(null, { status: 404, statusText: 'Not Found' });
     await click();
     expect(host.querySelector('img')).toBeNull();
     expect(host.querySelector('.message-avatar__popout-image')!.textContent!.trim()).toBe('AR');

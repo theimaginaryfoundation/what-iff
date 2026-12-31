@@ -91,7 +91,8 @@ type UtilityRequest struct {
 	Schema *UtilitySchema
 	// MaxOutputTokens caps the reply; zero leaves the API's default.
 	MaxOutputTokens int64
-	// SafetyUserID identifies the account to APIs that take one.
+	// SafetyUserID identifies the account to APIs that take one. Empty means the account on the
+	// call's context, which the agent fills in on dispatch.
 	SafetyUserID string
 	// ServiceTier is the tier the call asks for, where its API offers one. It comes from the
 	// role's choice, which the agent sets on dispatch; call sites leave it.

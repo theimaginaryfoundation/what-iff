@@ -3,16 +3,22 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
+	"entgo.io/ent/dialect"
 	"go.uber.org/zap"
 )
 
 const schedulerLockQueryTimeout = 2 * time.Second
+
+// ErrNoAdvisoryLocks means the database has no advisory locks at all, as SQLite. Any other error only
+// means that this try failed, and someone else may hold the lock.
+var ErrNoAdvisoryLocks = errors.New("scheduler lock: this database has no advisory locks")
 
 // SchedulerLeaderLock represents a held distributed scheduler lock.
 type SchedulerLeaderLock interface {
@@ -39,7 +45,7 @@ type pgSchedulerLeaderLock struct {
 // DB session. The returned bool indicates whether leadership was acquired.
 func (d *Datastore) TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey int64) (SchedulerLeaderLock, bool, error) {
 	if d.sqlDB == nil {
-		return nil, false, fmt.Errorf("scheduler lock: sql DB is not configured")
+		return nil, false, ErrNoAdvisoryLocks
 	}
 
 	lockCtx, cancel := context.WithTimeout(ctx, schedulerLockQueryTimeout)
@@ -56,6 +62,9 @@ func (d *Datastore) TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey i
 	done(err)
 	if err != nil {
 		_ = conn.Close()
+		if name, dialectErr := d.sqlDialect(lockCtx); dialectErr == nil && name != dialect.Postgres {
+			return nil, false, ErrNoAdvisoryLocks
+		}
 		return nil, false, fmt.Errorf("scheduler lock: try advisory lock: %w", err)
 	}
 

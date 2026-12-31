@@ -515,14 +515,14 @@ func (h *Handler) recheck(ctx context.Context, userID uuid.UUID, community *mode
 	status, detail := h.probe(ctx, conn)
 	if withProfile && status == models.BuzzCommunityActive {
 		published := make(chan struct{})
-		go func() {
+		relaykit.Go(h.Logger, "a Buzz profile", func() {
 			defer close(published)
 			ctx, cancel := context.WithTimeout(detached, profileTimeout)
 			defer cancel()
 			if err := h.publishProfile(ctx, userID, conn); err != nil {
 				h.Logger.Warn("buzz profile publish failed", zap.Error(err))
 			}
-		}()
+		})
 		select {
 		case <-published:
 		case <-ctx.Done(): // a portrait can take long to upload; the owner does not wait for it
@@ -1217,7 +1217,7 @@ func (h *Handler) pathID(w http.ResponseWriter, r *http.Request, name string) (u
 func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		h.bad(w, "invalid request body")
+		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet, "invalid request body", err)
 		return false
 	}
 	return true

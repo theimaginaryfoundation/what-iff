@@ -30,6 +30,8 @@ type userStore interface {
 	SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error)
 	ResumeTimezoneFollowing(ctx context.Context, userID uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error
+	// StartUserSession issues tokens for a user the request has already authenticated.
+	StartUserSession(ctx context.Context, userID uuid.UUID) (*models.TokenPair, error)
 	DeleteUser(ctx context.Context, userID uuid.UUID) error
 	RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error)
 	GetUserPreferences(ctx context.Context, userID uuid.UUID) (*models.UserPreferences, error)
@@ -100,6 +102,11 @@ func (h *Handler) WithFileStore(fs storage.FileStore) *Handler {
 	return h
 }
 
+// maxAccountBodyBytes bounds the bodies of the routes in this file. Register, login and refresh are
+// open to anyone, so theirs is far below the default (handlerutils.MaxJSONBodyBytes): a few short
+// fields, or one token.
+const maxAccountBodyBytes = 16 << 10
+
 // RegisterRoutes registers all profile-related routes
 func (h *Handler) RegisterRoutes(router *mux.Router) {
 	router.HandleFunc("/user/profile", h.GetProfile).Methods("GET")
@@ -118,7 +125,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
 	var req models.UserRegisterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -193,7 +200,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
 	var req models.UserLoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -253,7 +260,7 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req models.UpdateUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -288,8 +295,13 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req models.UpdatePasswordRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
+		return
+	}
+
+	if req.NewPassword == "" {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "New password is required", nil)
 		return
 	}
 
@@ -309,7 +321,14 @@ func (h *Handler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, map[string]string{"message": "Password updated successfully"})
+	res := models.UpdatePasswordResponse{Message: "Password updated successfully"}
+	if tokens, err := h.store.StartUserSession(r.Context(), userID); err != nil {
+		// The password is changed either way; without new tokens the client signs in again.
+		h.logger.Warn("failed to start a session after a password change", zap.String("user_id", userID.String()), zap.Error(err))
+	} else {
+		res.AccessToken, res.RefreshToken = tokens.AccessToken, tokens.RefreshToken
+	}
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, res)
 }
 
 // DeleteUser handles deleting a user account
@@ -405,7 +424,7 @@ func (h *Handler) GetUserByID(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	// Parse request body
 	var req models.RefreshTokenRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAccountBodyBytes)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request payload", err)
 		return
 	}
@@ -413,7 +432,7 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	// Refresh token using datastore
 	tokenPair, err := h.store.RefreshUserToken(r.Context(), req.RefreshToken)
 	if err != nil {
-		if err == datastore.ErrUserNotFound || err == datastore.ErrInvalidCredentials {
+		if errors.Is(err, datastore.ErrUserNotFound) || errors.Is(err, datastore.ErrInvalidCredentials) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Invalid refresh token", nil)
 		} else {
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error refreshing token", err)

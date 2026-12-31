@@ -23,7 +23,7 @@ func (h *Handler) SetVoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req models.PersonalityVoice
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ModelID == uuid.Nil || req.Voice == "" {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil || req.ModelID == uuid.Nil || req.Voice == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Send a model_id and a voice", err)
 		return
 	}

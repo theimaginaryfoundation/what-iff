@@ -24,7 +24,8 @@ type fakeBackground struct {
 	err    error
 	calls  []models.BackgroundCall
 	// hold, when set, keeps each call waiting until it is closed.
-	hold chan struct{}
+	hold   chan struct{}
+	panics bool
 }
 
 func (b *fakeBackground) CallSimple(_ context.Context, req models.BackgroundCall) (string, error) {
@@ -37,6 +38,9 @@ func (b *fakeBackground) CallSimple(_ context.Context, req models.BackgroundCall
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.panics {
+		panic("cannot read this")
+	}
 	return b.answer, b.err
 }
 
@@ -380,6 +384,40 @@ func TestAFailedListeningTurnPostsNoNotice(t *testing.T) {
 	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
 	assert.Never(t, func() bool { return len(h.discord.allPosts()) > 0 }, 150*time.Millisecond, 5*time.Millisecond,
 		"nobody asked the bot, so nobody is told it could not answer")
+}
+
+func TestListeningGoesOnAfterACheckThatPanics(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	bg.panics = true
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "hm"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+
+	bg.mu.Lock()
+	bg.panics = false
+	bg.mu.Unlock()
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "222", "anyone?"))
+	h.reply(t, 0, "Here.")
+	assert.Contains(t, h.turns.started()[0].Message.Message, "anyone?")
+}
+
+// A panic is recovered further up, so it must not leave the lock that every tag and check takes.
+func TestAPanicUnderTheListeningLockLetsItGo(t *testing.T) {
+	h := newHarness(t)
+	h.svc.defaults()
+	counts := h.svc.turns.Counts
+	h.svc.turns.Counts = func(inboundWork) bool { panic("cannot count this") }
+	require.Panics(t, func() { h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1")) })
+	require.True(t, h.svc.listenMu.TryLock(), "a tag")
+	h.svc.listenMu.Unlock()
+
+	require.Panics(t, func() { h.svc.checkListen(h.ctx, "no such place", nil, 0) })
+	require.True(t, h.svc.listenMu.TryLock(), "a check")
+	h.svc.listenMu.Unlock()
+
+	h.svc.turns.Counts = counts
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m2"))
+	h.reply(t, 0, "Here.")
 }
 
 func TestListeningDoesNotCheckWhenTheModelFails(t *testing.T) {

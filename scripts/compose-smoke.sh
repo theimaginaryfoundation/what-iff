@@ -4,9 +4,10 @@
 #
 # Checks that both images build, that the API starts on the generated secrets
 # and reaches its database, that the web app is served with its settings filled
-# in, that someone can register, and that recreating the containers keeps the
-# account and the secrets. Uses its own compose project and random ports, and
-# removes its containers and volumes afterwards.
+# in and with its security headers, that someone can register, and that
+# recreating the containers keeps the account and the secrets. Uses its own
+# compose project and random ports, and removes its containers and volumes
+# afterwards.
 #
 # Requires: docker (compose v2), curl, jq, openssl.
 set -euo pipefail
@@ -73,6 +74,9 @@ if compose exec -T web grep -rlE "$placeholders" /usr/share/nginx/html; then
   echo "❌ the files above still hold a build placeholder"
   exit 1
 fi
+
+step "checking the security headers"
+scripts/check-web-headers.sh "$WEB" "frame-ancestors 'self'"
 
 step "registering"
 password="$(openssl rand -hex 12)"

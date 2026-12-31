@@ -35,9 +35,9 @@ type SessionConfig struct {
 	// connect Start minus Skew, on a reconnect the newest event seen minus Skew, so a short
 	// outage loses nothing (redeliveries are the caller's to dedupe, on the event id).
 	Subs map[string]Filter
-	// OnEvent receives every verified event of a subscription. It runs on the read loop,
-	// so it must hand work off quickly.
-	OnEvent func(subID string, ev nostr.Event)
+	// OnEvent receives every verified event of a subscription. It runs on the read loop, so it must
+	// hand work off quickly, or wait to slow a busy relay down; ctx ends when the session closes.
+	OnEvent func(ctx context.Context, subID string, ev nostr.Event)
 	// OnState is told when the connection's state changes, with a detail for the owner.
 	OnState func(state SessionState, detail string)
 	// OnClosed is told when the relay closes a subscription (a channel the persona may not
@@ -259,7 +259,7 @@ func (s *Session) connectOnce(ctx context.Context) (bool, error) {
 			}
 			return true, fmt.Errorf("%w: connection lost: %v", ErrUnreachable, err)
 		}
-		s.handle(raw)
+		s.handle(ctx, raw)
 	}
 }
 
@@ -325,8 +325,10 @@ func (s *Session) authenticate(ws *websocket.Conn, send func(any) error) error {
 	}
 }
 
-// handle processes one relay message after authentication.
-func (s *Session) handle(raw []byte) {
+// handle processes one relay message after authentication. It runs on the read loop, which goes on
+// with the next message after one that panics.
+func (s *Session) handle(ctx context.Context, raw []byte) {
+	defer relaykit.Recover(s.cfg.Logger, "a Buzz relay message")
 	var msg []json.RawMessage
 	if json.Unmarshal(raw, &msg) != nil || len(msg) < 2 {
 		return
@@ -353,7 +355,7 @@ func (s *Session) handle(raw []byte) {
 		}
 		s.mu.Unlock()
 		if s.cfg.OnEvent != nil {
-			s.cfg.OnEvent(subID, ev)
+			s.cfg.OnEvent(ctx, subID, ev)
 		}
 	case "CLOSED":
 		var subID, reason string

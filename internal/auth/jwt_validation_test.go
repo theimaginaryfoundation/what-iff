@@ -54,10 +54,6 @@ func TestTokenValidationRefuses(t *testing.T) {
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 
-	claims := func(expires time.Time) jwt.MapClaims {
-		return jwt.MapClaims{"user_id": uuid.NewString(), "exp": expires.Unix(), "iat": time.Now().Unix()}
-	}
-	valid := claims(time.Now().Add(time.Hour))
 	sign := func(method jwt.SigningMethod, key any, c jwt.Claims) string {
 		token, err := jwt.NewWithClaims(method, c).SignedString(key)
 		require.NoError(t, err)
@@ -76,6 +72,15 @@ func TestTokenValidationRefuses(t *testing.T) {
 	for _, v := range validators {
 		t.Run(v.name, func(t *testing.T) {
 			secret := []byte(v.secret)
+			// A refresh token names its token id, and an access token has none.
+			claims := func(expires time.Time) jwt.MapClaims {
+				c := jwt.MapClaims{"user_id": uuid.NewString(), "exp": expires.Unix(), "iat": time.Now().Unix()}
+				if v.name == "refresh" {
+					c["token_id"] = uuid.NewString()
+				}
+				return c
+			}
+			valid := claims(time.Now().Add(time.Hour))
 			require.NoError(t, v.validate(sign(jwt.SigningMethodHS256, secret, valid)), "a well-formed token must pass, or the cases below prove nothing")
 
 			good := sign(jwt.SigningMethodHS256, secret, valid)

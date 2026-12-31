@@ -117,6 +117,14 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		h.bad(w, "app_id and channel_id are required")
 		return
 	}
+	allow, ok := h.userIDs(w, req.AllowUserIDs)
+	if !ok {
+		return
+	}
+	deny, ok := h.userIDs(w, req.DenyUserIDs)
+	if !ok {
+		return
+	}
 	app, err := h.Store.GetSlackApp(r.Context(), userID, req.AppID)
 	if err != nil {
 		h.fail(w, err, "Failed to load the Slack app")
@@ -156,8 +164,8 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		ChannelName:       channelName,
 		IsPrivate:         req.IsPrivate,
 		InboundEnabled:    inbound,
-		AllowUserIDs:      cleanIDs(req.AllowUserIDs),
-		DenyUserIDs:       cleanIDs(req.DenyUserIDs),
+		AllowUserIDs:      allow,
+		DenyUserIDs:       deny,
 		AnswerAgents:      req.AnswerAgents,
 		AllowUnrestricted: allowUnrestricted,
 		PostWithoutAsking: req.PostWithoutAsking,
@@ -218,11 +226,17 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled, ChannelName: req.ChannelName, AnswerAgents: req.AnswerAgents, PostWithoutAsking: req.PostWithoutAsking,
 	}
 	if req.AllowUserIDs != nil {
-		ids := cleanIDs(*req.AllowUserIDs)
+		ids, ok := h.userIDs(w, *req.AllowUserIDs)
+		if !ok {
+			return
+		}
 		p.AllowUserIDs = &ids
 	}
 	if req.DenyUserIDs != nil {
-		ids := cleanIDs(*req.DenyUserIDs)
+		ids, ok := h.userIDs(w, *req.DenyUserIDs)
+		if !ok {
+			return
+		}
 		p.DenyUserIDs = &ids
 	}
 	if req.Reactivate {
@@ -403,7 +417,7 @@ func (h *Handler) appCreds(w http.ResponseWriter, r *http.Request) (*models.Slac
 func (h *Handler) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		h.bad(w, "invalid request body")
+		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet, "invalid request body", err)
 		return false
 	}
 	return true
@@ -510,18 +524,23 @@ func isSlackUserID(id string) bool {
 	return strings.ContainsAny(id[1:], "0123456789")
 }
 
-// cleanIDs trims, upper-cases, drops empties and anything that is not a Slack user id, and
-// de-duplicates.
-func cleanIDs(ids []string) []string {
+// userIDs normalises an allow or deny list of Slack user ids, upper-cased and
+// de-duplicated. A bad entry is a 400 naming it, rather than being
+// dropped: an empty allow list means anyone, and a deny list without it lets that person in.
+func (h *Handler) userIDs(w http.ResponseWriter, in []string) ([]string, bool) {
 	seen := map[string]bool{}
 	out := []string{}
-	for _, id := range ids {
-		id = strings.ToUpper(strings.TrimSpace(id))
-		if !isSlackUserID(id) || seen[id] {
+	for _, raw := range in {
+		id := strings.ToUpper(strings.TrimSpace(raw))
+		if id == "" || seen[id] {
 			continue
+		}
+		if !isSlackUserID(id) {
+			h.bad(w, "Not a Slack member id (U or W, then letters and digits): "+strings.TrimSpace(raw))
+			return nil, false
 		}
 		seen[id] = true
 		out = append(out, id)
 	}
-	return out
+	return out, true
 }

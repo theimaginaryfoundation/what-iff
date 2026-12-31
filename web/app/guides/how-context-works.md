@@ -25,7 +25,7 @@ Each response is assembled from layered context segments. Together they define w
 - **Scratchpad and summary:** durable notes and a rolling snapshot of where the thread stands.
 - **Recent messages:** turns since the latest checkpoint window.
 - **Retrieved memories:** semantically matched entries pulled in for this turn.
-- **Retrieved context:** short notes on people, places and things you mention, and, with [Extended context depth](#context-depth), related earlier conversations and files looked up before the turn.
+- **Retrieved context:** short notes on people, places and things you mention, and, with [Extended context depth](#context-depth), related earlier conversations looked up before the turn.
 - **Expression context (when enabled):** the last expression used, its image, description, and the rationale for selecting it.
 - **Mode and tools (when active):** Mode configuration and relevant tool context for the current turn.
 
@@ -36,7 +36,7 @@ Most of these artifacts are visible in the UI. That makes debugging much easier 
 Context depth sets how much WhatIff looks up for your personality *before* each reply:
 
 - **Standard** (the default): recent messages, memories, and short notes on people and things you mention. If you name someone or something that has an [entity page](agent-files-and-entities.md), a short note from it comes along automatically.
-- **Extended:** also looks up related earlier conversations with the same personality, matching entity pages and relevant files before each turn, and keeps a longer stretch of the conversation in view. Replies take a little longer to start and <!-- slot: extended-cost -->cost more, because<!-- /slot --> there's more for the model to read.
+- **Extended:** also looks up related earlier conversations with the same personality, matching entity pages and the names of notes files it wrote before each turn, and keeps a longer stretch of the conversation in view. Replies take a little longer to start and <!-- slot: extended-cost -->cost more, because<!-- /slot --> there's more for the model to read.
 
 Extended is worth it for long-running work where the past matters: an ongoing project, a story you've been writing for months, a personality that should just *know* what you talked about last week. For quick questions, Standard is plenty.
 

@@ -34,6 +34,8 @@ type AuthOptions struct {
 	ReuseRevokes bool
 	// OnRefresh runs before a refresh is handled, so a test can hold two of them side by side.
 	OnRefresh func()
+	// OnExchange runs before a sign-in's code is exchanged, so a test can act while the app waits.
+	OnExchange func()
 }
 
 // AuthServer is an OAuth authorization server for a Server's Options.Auth. Everyone who opens its
@@ -215,14 +217,14 @@ func (a *AuthServer) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 
 func (a *AuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
-	hold := a.opts.OnRefresh
+	hold := map[string]func(){"refresh_token": a.opts.OnRefresh, "authorization_code": a.opts.OnExchange}
 	a.mu.Unlock()
 	if err := r.ParseForm(); err != nil {
 		oauthError(w, http.StatusBadRequest, "invalid_request", "unreadable form")
 		return
 	}
-	if r.PostForm.Get("grant_type") == "refresh_token" && hold != nil {
-		hold()
+	if before := hold[r.PostForm.Get("grant_type")]; before != nil {
+		before()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

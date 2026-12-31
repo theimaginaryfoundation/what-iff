@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -216,8 +217,8 @@ func (c imageHTTPClient) postOnce(ctx context.Context, endpoint string, headers 
 // download fetches a result image and returns it base64-encoded with its
 // sniffed MIME type. Result URLs are pre-signed object-store links on the
 // vendor's CDN. The URL comes from the vendor's response, so only https is
-// followed: a plain-http or other-scheme link is refused rather than fetched
-// through the provider client.
+// followed, redirects included: a plain-http or other-scheme link is refused
+// rather than fetched through the provider client.
 func (c imageHTTPClient) download(ctx context.Context, rawURL string) (GeneratedImage, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Scheme != "https" || u.Host == "" {
@@ -260,13 +261,28 @@ func downloadRetryable(status int) bool {
 	return status == http.StatusNotFound || status == http.StatusTooManyRequests || status >= 500
 }
 
+// httpsRedirects is an http.Client CheckRedirect that follows a redirect only to
+// https, at most 10 times. Another host is fine: a vendor's file link may move
+// to its CDN.
+func httpsRedirects(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return errors.New("refusing a redirect to a non-https URL")
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
 // downloadOnce fetches the image once, returning the HTTP status (0 when no response arrived).
 func (c imageHTTPClient) downloadOnce(ctx context.Context, rawURL string) (GeneratedImage, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return GeneratedImage{}, 0, fmt.Errorf("build image download: %w", err)
 	}
-	resp, err := c.httpClient().Do(req)
+	client := *c.httpClient()
+	client.CheckRedirect = httpsRedirects
+	resp, err := client.Do(req)
 	if err != nil {
 		return GeneratedImage{}, 0, fmt.Errorf("download image: %w", err)
 	}

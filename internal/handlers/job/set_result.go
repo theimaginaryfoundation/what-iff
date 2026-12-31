@@ -46,7 +46,7 @@ func (h *Handler) SetJobResult(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var request ResultUpdateRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&request); err != nil {
 		h.logger.Error("Invalid request body", zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return

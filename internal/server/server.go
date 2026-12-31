@@ -38,6 +38,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/health"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/imagegallery"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/job"
+	learninghandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/learning"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/mcpserver"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/memory"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/model"
@@ -55,6 +56,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
 	versionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/version"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/webhook"
+	"github.com/theimaginaryfoundation/what-iff/internal/learning"
 	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -108,6 +110,9 @@ type Server struct {
 	waitForTransfers func(context.Context) error
 	// oauthSweeperDone closes when the connector token refresh has stopped, after backgroundCtx ends.
 	oauthSweeperDone chan struct{}
+	// stopTokenRefreshes starts no more token refreshes of connectors, for a turn or the sweep, and
+	// returns when the ones under way have ended.
+	stopTokenRefreshes func(context.Context) error
 }
 
 func NewServer(config *Config, logger *zap.Logger, tel *telemetry.Telemetry, db *ent.Client, sqlDB *sql.DB) *Server {
@@ -175,6 +180,9 @@ func (s *Server) setupRoutes() {
 	dataStore, err := datastore.NewDatastore(s.db, s.sqlDB, s.logger, s.config.TokenEncryptionSecret, s.telemetry.Metrics)
 	if err != nil {
 		s.logger.Fatal("failed to configure token encryption", zap.Error(err))
+	}
+	if s.config.ProviderConnectionsPublicOnlyErr != nil {
+		s.logger.Fatal("invalid PROVIDER_CONNECTIONS_PUBLIC_ONLY", zap.Error(s.config.ProviderConnectionsPublicOnlyErr))
 	}
 	if s.config.SignupPolicyErr != nil {
 		s.logger.Fatal("invalid SIGNUP_ALLOWED_DOMAINS", zap.Error(s.config.SignupPolicyErr))
@@ -266,6 +274,17 @@ func (s *Server) setupRoutes() {
 	// connector calls already egressed in those modes, and MCP OAuth now does the same.
 	mcpHTTPClient := telemetry.InstrumentHTTPClient(netguard.NewHTTPClient(netguard.Control(s.config.MCPAllowLocalhostConnections), 20*time.Second))
 
+	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
+		RedirectURL:         s.config.MCPOAuthRedirectURL,
+		PostAuthRedirectURL: s.config.MCPOAuthPostAuthURL,
+		AllowedRedirects:    s.config.MCPOAuthAllowedRedirects,
+		ClientMetadataURL:   s.config.MCPOAuthClientMetadataURL,
+		Locks:               dataStore,
+		MaxRefreshFailures:  s.config.MCPOAuthMaxFailures,
+		AllowLocalhost:      s.config.MCPAllowLocalhostConnections,
+	})
+	s.stopTokenRefreshes = oauthService.StopRefreshes
+
 	agentCfg := agent.AgentConfig{
 		LifecycleContext: s.lifecycleCtx,
 		HTTPClient:       providerHTTPClient,
@@ -292,7 +311,8 @@ func (s *Server) setupRoutes() {
 		Connections:          agent.ConnectionResolverFunc(connectionEndpoint(connections)),
 		ConnectionHTTPClient: listingHTTPClient,
 
-		MCPHTTPClient: mcpHTTPClient,
+		MCPHTTPClient:   mcpHTTPClient,
+		MCPTokenRenewer: oauthService.RenewAccessToken,
 	}
 	if s.config.LLMBackend == "vendor" {
 		// ErrNotConfigured (no PARALLEL_API_KEY) leaves vendor-native search in place; any
@@ -421,26 +441,20 @@ func (s *Server) setupRoutes() {
 	go accountdeletion.NewRunner(dataStore, accountPurger, s.logger, s.config.AccountDeletionPurgeInterval).Run(s.backgroundCtx)
 	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.backgroundCtx)
 	s.waitForTransfers = accountExportHandler.Wait
-	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
-		RedirectURL:         s.config.MCPOAuthRedirectURL,
-		PostAuthRedirectURL: s.config.MCPOAuthPostAuthURL,
-		AllowedRedirects:    s.config.MCPOAuthAllowedRedirects,
-		ClientMetadataURL:   s.config.MCPOAuthClientMetadataURL,
-		AllowLocalhost:      s.config.MCPAllowLocalhostConnections,
-	})
 	oauthSweeper := mcpoauth.NewSweeper(oauthService, dataStore, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures)
 	s.oauthSweeperDone = make(chan struct{})
 	go func() {
 		defer close(s.oauthSweeperDone)
 		oauthSweeper.Run(s.backgroundCtx)
 	}()
-	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(mcpHTTPClient, s.logger), oauthService, s.logger, mcpserver.Config{
+	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(mcpHTTPClient, s.logger).WithTokenRenewer(oauthService.RenewAccessToken), oauthService, s.logger, mcpserver.Config{
 		AllowLocalhostConnections: s.config.MCPAllowLocalhostConnections,
 	})
 	modelHandler := model.NewHandler(dataStore, s.logger)
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
 	onboardingHandler := startershandler.NewHandler(onboardingSvc, s.logger)
+	learningHandler := learninghandler.NewHandler(learning.NewService(dataStore, s.logger), s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
 	go agent.SweepSpeech(s.backgroundCtx, time.Hour)
 	// Deletes agent-generated expression candidates nobody kept.
@@ -536,6 +550,7 @@ func (s *Server) setupRoutes() {
 	personalityHandler.RegisterRoutes(authRouter)
 	speechHandler.RegisterRoutes(authRouter)
 	onboardingHandler.RegisterRoutes(authRouter)
+	learningHandler.RegisterRoutes(authRouter)
 	ritualHandler.RegisterRoutes(authRouter)
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
@@ -790,6 +805,14 @@ func (s *Server) recordInterrupted() {
 			case <-s.oauthSweeperDone:
 			case <-ctx.Done():
 				s.logger.Warn("stopped during a connector token refresh; its owner may have to sign in again")
+			}
+		})
+	}
+	// A turn may have started one too, and turns run on until the process ends, so none may start now.
+	if s.stopTokenRefreshes != nil {
+		recording.Go(func() {
+			if err := s.stopTokenRefreshes(ctx); err != nil {
+				s.logger.Warn("stopped during a turn's connector token refresh; its owner may have to sign in again")
 			}
 		})
 	}

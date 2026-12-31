@@ -114,6 +114,24 @@ func TestSendChatMessage_Unauthorized(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
+// A webhook token reads only so much of a message: over the limit nothing is sent to the agent.
+func TestSendChatMessage_RefusesAnOversizedBody(t *testing.T) {
+	t.Parallel()
+
+	agent := &mockAgent{}
+	h := NewHandler(&mockProvider{}, agent, zap.NewNop())
+	req := newWebhookRequest(t, map[string]any{
+		"mode":    "user",
+		"message": strings.Repeat("a", handlerutils.MaxJSONBodyBytes),
+	}, uuid.New())
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+	rec := httptest.NewRecorder()
+
+	h.SendChatMessage(rec, req)
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	require.Nil(t, agent.lastUserMessageInput)
+}
+
 func TestSendChatMessage_UserMode(t *testing.T) {
 	t.Parallel()
 

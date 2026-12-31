@@ -510,11 +510,10 @@ func TestADiscoveredConnectorSendsItsResourceEverywhere(t *testing.T) {
 	assert.Equal(t, "https://mcp.example.com/mcp", u.Query().Get("resource"))
 	assert.Equal(t, "S256", u.Query().Get("code_challenge_method"))
 
-	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "code", Iss: "https://auth.example.com"})
+	res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "code", Iss: "https://auth.example.com"})
 	require.NoError(t, err)
 	require.True(t, res.Success)
 	assert.Equal(t, store.server.ID, res.ConnectorID)
-	assert.Equal(t, store.server.UserID, res.UserID)
 
 	store.server.OAuthRefreshToken = "rt"
 	_, err = svc.refreshToken(context.Background(), store.server)
@@ -546,7 +545,7 @@ func TestTheCallbackChecksTheIssuer(t *testing.T) {
 			store := discoveredStore(tokenSrv.URL)
 			store.server.OAuthIssParamSupported = tc.supported
 			svc := New(store, loopbackHTTPClient(), nil, Config{})
-			res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "code", Iss: tc.iss,
+			res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "code", Iss: tc.iss,
 				Error: "", ErrorDescription: ""})
 			require.NoError(t, err)
 			assert.Equal(t, tc.ok, res.Success)
@@ -558,7 +557,7 @@ func TestTheCallbackChecksTheIssuer(t *testing.T) {
 func TestAnAnswerFromAnotherIssuerDoesntShowItsError(t *testing.T) {
 	store := discoveredStore("https://auth.example.com/token")
 	svc := New(store, loopbackHTTPClient(), nil, Config{})
-	res, err := svc.HandleCallback(context.Background(), CallbackParams{
+	res, err := svc.FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{
 		State: "state", Iss: "https://attacker.example", Error: "access_denied", ErrorDescription: "Call 555-0100 to restore access",
 	})
 	require.NoError(t, err)
@@ -575,7 +574,7 @@ func TestAManualConnectorIgnoresIss(t *testing.T) {
 	defer tokenSrv.Close()
 	store := discoveredStore(tokenSrv.URL)
 	store.server.OAuthIssuer, store.server.OAuthResource = "", ""
-	res, err := New(store, loopbackHTTPClient(), nil, Config{}).HandleCallback(context.Background(), CallbackParams{State: "state", Code: "c", Iss: "https://whatever.example"})
+	res, err := New(store, loopbackHTTPClient(), nil, Config{}).FinishSignIn(context.Background(), store.server.UserID, SignInAnswer{State: "state", Code: "c", Iss: "https://whatever.example"})
 	require.NoError(t, err)
 	assert.True(t, res.Success)
 }

@@ -645,6 +645,31 @@ describe('IntegrationsConnectorsTabComponent', () => {
       });
     });
 
+    // An empty field keeps the saved secret; only the button removes it.
+    it.each([
+      ['keeps', undefined],
+      ['removes', null],
+    ] as const)('%s the saved client secret on a move', async (does, secret) => {
+      component.editingServer.set(
+        makeServer({ auth_mode: 'oauth', oauth_issuer: 'https://auth.example.com', oauth_client_registration: 'manual' }),
+      );
+      component.formName.set('Files');
+      component.formDescription.set('My files');
+      component.formAuthMode.set('oauth');
+      component.formOAuthSetup.set('auto');
+      component.formOAuthOwnClient.set(true);
+      component.formOAuthClientID.set('mine');
+      component.onServerURLChange('https://other.example.com/mcp');
+      mcpServerService.updateMCPServer.mockReturnValue(of(makeServer()));
+
+      if (does === 'removes') component.unsetOAuthClientSecret();
+      await component.save();
+
+      const payload = mcpServerService.updateMCPServer.mock.lastCall![1];
+      expect(payload).toMatchObject({ oauth_auto: true, oauth_client_id: 'mine' });
+      expect(payload.oauth_client_secret).toBe(secret);
+    });
+
     it('shows what the server says on Check server', () => {
       newOAuthConnector();
       mcpServerService.discoverOAuth.mockReturnValueOnce(of(discovery));

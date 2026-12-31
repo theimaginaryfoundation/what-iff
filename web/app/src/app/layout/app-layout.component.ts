@@ -62,6 +62,7 @@ import {
   MenuIconComponent,
   ChatIconComponent,
   GearIconComponent,
+  GraduationCapIconComponent,
   MoonIconComponent,
   SunIconComponent,
   UserIconComponent,
@@ -125,6 +126,8 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
    * don't flash it.
    */
   readonly navigating = signal(false);
+  /** The learning center needs no provider key, so nothing asks for one over it. */
+  readonly onLearningCenter = signal(false);
   /** Path (no query or fragment) of the last completed navigation; see closeMobileSidebarOnPathChange. */
   private lastPath = AppLayoutComponent.pathOf(this.router.url);
   readonly rightPanelService = inject(RightPanelService);
@@ -164,6 +167,8 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
 
     this.subscriptions.add(this.chatService.chats$.subscribe(chats => this.syncRecentThreadCommands(chats)));
     this.setRightPanelVisibility(this.router.url);
+    // On a fresh page load the first navigation can be over before the subscription below exists.
+    this.setOnLearningCenter(this.router.url);
     this.subscriptions.add(
       this.router.events.subscribe(event => {
         if (event instanceof NavigationStart) {
@@ -178,6 +183,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
         }
         if (event instanceof NavigationEnd) {
           this.setRightPanelVisibility(event.urlAfterRedirects);
+          this.setOnLearningCenter(event.urlAfterRedirects);
           this.closeMobileSidebarOnPathChange(event.urlAfterRedirects);
         }
       }),
@@ -207,6 +213,14 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
         icon: UserIconComponent,
         keywords: ['settings', 'account'],
         run: () => this.profileSettingsModal.open('profile'),
+      }),
+      this.palette.registerCommand({
+        id: 'open-learning-center',
+        label: 'Open learning center',
+        description: 'Short tours of what WhatIff can do',
+        icon: GraduationCapIconComponent,
+        keywords: ['help', 'tour', 'tutorial', 'lesson', 'guide', 'onboarding'],
+        run: () => void this.router.navigate(['/learn']),
       }),
       this.palette.registerCommand({
         id: 'switch-config',
@@ -386,6 +400,10 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
 
   private static pathOf(url: string): string {
     return url.split('?')[0].split('#')[0];
+  }
+
+  private setOnLearningCenter(url: string): void {
+    this.onLearningCenter.set(AppLayoutComponent.pathOf(url) === '/learn');
   }
 
   private setRightPanelVisibility(url: string): void {
