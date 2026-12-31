@@ -9,12 +9,12 @@ import { ChatMessage } from '../../core/models/message.model';
 export interface ThreadActions {
   fork(message: ChatMessage): void;
   rerun(message: ChatMessage): void;
-  /** The thread this one branched from, shaped like `parent` in `GET /chat/{id}/lineage`. */
+  /** The thread this one was forked from, shaped like `parent` in `GET /chat/{id}/lineage`. */
   lineage?(chatId: string): ThreadLineage;
 }
 
 export interface ThreadLineage {
-  /** Null for a thread that is not a branch. A deleted parent is still a parent. */
+  /** Null for a thread that is not a fork. A deleted parent is still a parent. */
   parent: { id: string; name: string; deleted: boolean } | null;
 }
 

@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { ForkIconComponent } from '../../../../shared/ui/icons/icons';
 import { ThreadLineage } from '../../thread-actions';
 
-/** One line under the title, on a branch: the thread it branched from. */
+/** One line under the title, on a fork: the thread it was forked from. */
 @Component({
   selector: 'app-thread-lineage',
   standalone: true,
@@ -12,10 +12,10 @@ import { ThreadLineage } from '../../thread-actions';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (lineage().parent; as parent) {
-      <nav class="lineage" aria-label="Branched thread">
+      <nav class="lineage" aria-label="Forked thread">
         <ui-fork-icon [size]="13" />
         <span>
-          Branched from
+          Forked from
           @if (parent.deleted) {
             a deleted thread
           } @else {

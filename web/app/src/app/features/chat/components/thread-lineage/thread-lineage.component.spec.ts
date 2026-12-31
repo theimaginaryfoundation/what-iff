@@ -13,9 +13,9 @@ describe('ThreadLineageComponent', () => {
     return fixture.nativeElement as HTMLElement;
   }
 
-  it('links a branch to the thread it came from', () => {
+  it('links a fork to the thread it came from', () => {
     const el = render({ id: 'p1', name: 'Kyoto', deleted: false });
-    expect(el.textContent).toContain('Branched from');
+    expect(el.textContent).toContain('Forked from');
     expect(el.querySelector('a')?.getAttribute('href')).toBe('/chat/p1');
     expect(el.querySelector('a')?.textContent?.trim()).toBe('Kyoto');
   });
@@ -26,7 +26,7 @@ describe('ThreadLineageComponent', () => {
     expect(el.querySelector('a')).toBeNull();
   });
 
-  it('shows nothing on a thread that is not a branch', () => {
+  it('shows nothing on a thread that is not a fork', () => {
     expect(render(null).querySelector('nav')).toBeNull();
   });
 });

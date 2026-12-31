@@ -19,7 +19,7 @@ export const PREVIEW_MODELS: Model[] = [
 ];
 
 export interface PreviewThread {
-  /** Id of the thread this one branched from. */
+  /** Id of the thread this one was forked from. */
   forkedFrom?: string;
   chat: Chat;
   messages: ChatMessage[];

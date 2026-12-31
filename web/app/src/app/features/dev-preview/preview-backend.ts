@@ -149,12 +149,12 @@ export const previewInterceptor: HttpInterceptorFn = (req, next) => {
   return of(new HttpResponse({ status: 200, body: respond(req), url: req.url }));
 };
 
-/** "Branch - Name", then "Branch 2 - Name": a branch of a branch keeps the original's name. */
+/** "Fork - Name", then "Fork 2 - Name": a fork of a fork keeps the original's name. */
 function forkName(source: string, threads: PreviewThread[]): string {
-  const original = source.replace(/^Branch( \d+)? - /, '');
+  const original = source.replace(/^Fork( \d+)? - /, '');
   const taken = new Set(threads.map(t => t.chat.name));
-  let name = `Branch - ${original}`;
-  for (let n = 2; taken.has(name); n++) name = `Branch ${n} - ${original}`;
+  let name = `Fork - ${original}`;
+  for (let n = 2; taken.has(name); n++) name = `Fork ${n} - ${original}`;
   return name;
 }
 
@@ -180,8 +180,8 @@ function sampleTurn(thread: PreviewThread, text: string) {
 
 /**
  * Fork and Re-run over the sample data. Both reload, so every part of the screen reads the change.
- * A branch copies through the chosen reply into a new thread and leaves bookmarks behind, as the API
- * does (ADR 0x063). The name is ours, sent as the API's `name`: branches are numbered, never stacked.
+ * A fork copies through the chosen reply into a new thread and leaves bookmarks behind, as the API
+ * does (ADR 0x063). The name is ours, sent as the API's `name`: forks are numbered, never stacked.
  */
 const previewThreadActions: ThreadActions = {
   fork(message: ChatMessage): void {
