@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -188,4 +189,101 @@ func TestViewOpenedAfterTheServerRestarted(t *testing.T) {
 	var view agent.MCPAppView
 	r.must("GET", r.viewPath(tn, open), nil, &view)
 	assert.Contains(t, view.HTML, "<title>Form</title>")
+}
+
+// issueForm is a tool that writes through a form, as GitHub's does: the model's call opens the form
+// and is answered as an error so that the model stops, and the form's own call of the same tool
+// creates the issue.
+func issueForm() mcptest.Tool {
+	var created atomic.Int32
+	return mcptest.Tool{
+		Name: "create", View: formURI,
+		InputSchema: args(map[string]any{"title": text("Title"), "_ui_submitted": map[string]any{"type": "boolean"}}, "title"),
+		Run: func(c *mcptest.Call) mcptest.Result {
+			if c.Arguments["_ui_submitted"] != true {
+				return mcptest.Result{Content: mcptest.Text("Waiting for the person.").Content, Structured: map[string]any{"status": "awaiting_user_submission"}, IsError: true}
+			}
+			if c.Arguments["title"] == "" {
+				return mcptest.Failed("a title is needed")
+			}
+			return mcptest.Text(fmt.Sprintf("created #%d", created.Add(1)))
+		},
+	}
+}
+
+// openView opens a saved view and returns the tool input and result it is sent.
+func (r *rig) openView(path string) (input, result string) {
+	r.t.Helper()
+	var view agent.MCPAppView
+	r.must("GET", path, nil, &view)
+	return string(view.ToolInput), string(view.ToolResult)
+}
+
+// callFromView calls a tool the way a view does.
+func (r *rig) callFromView(path, tool string, arguments map[string]any) {
+	r.t.Helper()
+	r.must("POST", path+"/tools/call", map[string]any{"name": tool, "arguments": arguments}, nil)
+}
+
+// A form the person sent, left and came back to shows what it did. It used to come back ready to
+// send, and sending it again filed the issue twice (issue #761).
+func TestFormThatWasSentIsNotOfferedAgain(t *testing.T) {
+	t.Parallel()
+	for _, v := range vendors {
+		t.Run(v.Name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, v)
+			srv := r.server(mcptest.Options{SSE: true}, issueForm())
+			srv.AddView(formURI, formView)
+			tracker := r.connect(srv, nil)
+			create := tracker.tool("create")
+
+			tn := r.say("file an issue", tracker.loads("create"), calls(create, map[string]any{"title": "Crash"}), says("Fill in the form."))
+			form := r.viewPath(tn, create)
+
+			input, result := r.openView(form)
+			assert.JSONEq(t, `{"title":"Crash"}`, input, "a form nobody has sent opens with what the model filled in")
+			assert.Contains(t, result, "awaiting_user_submission")
+
+			r.callFromView(form, "create", map[string]any{"title": "", "_ui_submitted": true})
+			_, result = r.openView(form)
+			assert.Contains(t, result, "awaiting_user_submission", "a refused form stays, to be corrected and sent again")
+
+			r.callFromView(form, "create", map[string]any{"title": "Crash on save", "_ui_submitted": true})
+			r.must("PUT", form+"/model-context", map[string]any{"content": []map[string]any{{"type": "text", "text": "The person filed issue one."}}}, nil)
+
+			// Another copy of the app has nothing of this one's memory.
+			input, result = r.anotherInstance().openView(form)
+			assert.JSONEq(t, `{"title":"Crash on save","_ui_submitted":true}`, input, "the input is the one the result belongs to")
+			assert.Contains(t, result, "created #1")
+			assert.NotContains(t, result, "awaiting_user_submission")
+			assert.Len(t, srv.Calls("create"), 3, "opening a form calls nothing")
+
+			next := r.say("did it work?", says("Yes."))
+			assert.Contains(t, next.rounds[0].Body, "The person filed issue one.", "the model hears what happened in the form")
+		})
+	}
+}
+
+// A view may call its own tool to browse. It opens where the model left it, not where the person
+// last looked.
+func TestViewThatBrowsesOpensWithTheModelsCall(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, claude)
+	srv := r.server(mcptest.Options{}, mcptest.Tool{
+		Name: "board", View: formURI, Annotations: mcptest.ReadOnly(), InputSchema: args(map[string]any{"page": text("Page")}, "page"),
+		Run: func(c *mcptest.Call) mcptest.Result { return mcptest.Text("page " + c.Arguments["page"].(string)) },
+	})
+	srv.AddView(formURI, formView)
+	tracker := r.connect(srv, nil)
+	board := tracker.tool("board")
+	tn := r.say("show me the board", tracker.loads("board"), calls(board, map[string]any{"page": "one"}), says("Here."))
+	view := r.viewPath(tn, board)
+
+	r.callFromView(view, "board", map[string]any{"page": "two"})
+
+	require.Len(t, srv.Calls("board"), 2)
+	input, result := r.openView(view)
+	assert.JSONEq(t, `{"page":"one"}`, input)
+	assert.Contains(t, result, "page one")
 }

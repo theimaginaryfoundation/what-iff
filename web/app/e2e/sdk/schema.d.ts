@@ -14717,7 +14717,7 @@ export interface paths {
         };
         /**
          * MCP App view of a tool call
-         * @description Returns the MCP App (SEP-1865) view of a saved tool call whose MCP tool has one (ADR 0x042): the view's HTML, read from its connector with its Content-Security-Policy already inserted at the top, plus the tool's input and raw result. Render it in a sandboxed frame without allow-same-origin.
+         * @description Returns the MCP App (SEP-1865) view of a saved tool call whose MCP tool has one (ADR 0x042): the view's HTML, read from its connector with its Content-Security-Policy already inserted at the top, plus the tool's input and raw result. When the tool's result was an error (a form waiting to be sent, for one) and the view has since called its own tool successfully, the input and result are that call's (issue #761). Render it in a sandboxed frame without allow-same-origin.
          */
         get: {
             parameters: {
@@ -14788,7 +14788,7 @@ export interface paths {
         put?: never;
         /**
          * Run a tool for an MCP App view
-         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones.
+         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones. A successful call of the view's own tool (the one that opened it), made while that tool's saved result is an error, is saved as the input and result the view is sent when it opens again (issue #761); later calls are not saved.
          */
         post: {
             parameters: {
@@ -21973,7 +21973,11 @@ export interface components {
             tool_name?: string;
             /** @description True when the call ran on a turn nobody was watching (a job or a relay); its view may call only read-only tools. Absent otherwise. */
             unattended?: boolean;
-            /** @description The tool's raw CallToolResult (absent when it was too large to keep). */
+            /** @description The arguments of the view's own call of its tool that succeeded where the model's call had failed, such as a form's submit (issue #761). The view opens with these in place of the model's input. Absent until then. */
+            input?: {
+                [key: string]: unknown;
+            };
+            /** @description The tool's raw CallToolResult, or that of the view's call in input once there is one (absent when it was too large to keep). */
             result?: {
                 [key: string]: unknown;
             };
@@ -21999,7 +22003,9 @@ export interface components {
             html: string;
             csp: string;
             prefers_border?: boolean;
+            /** @description The arguments of the view's own call that finished the model's failed one, such as a form's submit, or else the model's. */
             tool_input: unknown;
+            /** @description The raw CallToolResult of the same call; absent when it was too large to keep. */
             tool_result?: unknown;
             /** @description The tool's MCP definition on its connector (absent when it no longer lists it), sent to the view as hostContext.toolInfo.tool. */
             tool?: {

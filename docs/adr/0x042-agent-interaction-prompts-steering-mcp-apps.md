@@ -173,6 +173,17 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   The policy is built server-side from the view's declared domains, keeping only `https`/`wss` origins (with an optional `*.` wildcard).
   When nothing is declared, the view gets no network at all.
 - **`POST …/app/tools/call`** proxies the view's `tools/call` to its own connector, only for tools visible to apps.
+  When the saved result is an error and the view then calls its own tool (the one that opened it) successfully, that call is saved on `ToolCall.App` as `input` and `result`, and the view is sent those when it opens again, in place of the model's input and the first result (issue #761).
+  A server that hands a write to a form (GitHub's) answers the model with "waiting for the form", marked `isError` so the model stops, and the form submits through that same tool; reopened with the first result, the form came back ready to submit, and submitting again wrote twice.
+  Nothing else is saved.
+  A call marked `isError` leaves the form as it was, to be corrected and sent again.
+  Once a call is saved, or when the model's own call succeeded, later calls are not, so a view that browses or refreshes through its own tool still opens with what the model asked for, and the row is not rewritten on every call.
+  Two submits sent together both pass that check before either is saved, so the save itself, under the row lock, keeps a call already saved: the first stays.
+  Both still reach the connector; GitHub's form disables its submit button while one is in flight, and a server-side guard was left out.
+  Only `isError` marks the model's call as unfinished, so a form whose server answers the model with a success is not covered, and a view that calls its tool twice to finish (a preview, then the write) keeps the first.
+  A result over the 256 KB cap saves neither, so a view never gets one call's input with another call's result.
+  The tool has already run, so a failed save is logged rather than returned, and the save does not stop when the person leaves the chat.
+  The tool call's own `tool_input` stays the model's.
 - **Rendering (Gori's call): `srcdoc` iframe with `sandbox="allow-scripts allow-forms"` and no `allow-same-origin`.**
   The view gets an opaque origin, with no access to the app's DOM, storage or cookies, and talks to the chat only through `postMessage`.
   The spec's sandbox-proxy page on a separate origin is the hardened follow-up.
