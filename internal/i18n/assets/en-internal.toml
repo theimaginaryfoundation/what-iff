@@ -20,7 +20,6 @@ reload.failed = "failed to reload {{.Entity}}"
 upsert.failed = "failed to save {{.Entity}}"
 
 # Job
-job.set_result_failed = "failed to set job result"
 job.owner_load_failed = "failed to load owner relationship"
 job.not_found_or_unauthorized = "job not found or user not authorized (job_id={{.JobID}}, user_id={{.UserID}})"
 
