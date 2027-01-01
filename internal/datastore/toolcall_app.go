@@ -65,30 +65,25 @@ func (d *Datastore) SetToolCallAppCall(ctx context.Context, userID, chatID, id u
 // the change is saved: a view's call and its model context arrive in separate requests and are
 // kept in the same column, so neither may write back an App read before the other was saved.
 func (d *Datastore) updateToolCallApp(ctx context.Context, userID, chatID, id uuid.UUID, change func(*models.ToolCallApp)) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	row, err := tx.ToolCall.Query().
-		Where(
-			toolcall.ID(id),
-			toolcall.HasChatMessageWith(chatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID)))),
-		).
-		Modify(lockRowForUpdate).
-		Only(ctx)
-	if ent.IsNotFound(err) {
-		return rollbackWith(tx, d.logger, ErrToolCallNotFound)
-	}
-	if err != nil {
-		return rollbackWith(tx, d.logger, err)
-	}
-	if row.App == nil {
-		return rollbackWith(tx, d.logger, ErrToolCallNotFound)
-	}
-	app := *row.App
-	change(&app)
-	if err := tx.ToolCall.UpdateOneID(id).SetApp(&app).Exec(ctx); err != nil {
-		return rollbackWith(tx, d.logger, err)
-	}
-	return tx.Commit()
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		row, err := tx.ToolCall.Query().
+			Where(
+				toolcall.ID(id),
+				toolcall.HasChatMessageWith(chatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID)))),
+			).
+			Modify(lockRowForUpdate).
+			Only(ctx)
+		if ent.IsNotFound(err) {
+			return ErrToolCallNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if row.App == nil {
+			return ErrToolCallNotFound
+		}
+		app := *row.App
+		change(&app)
+		return tx.ToolCall.UpdateOneID(id).SetApp(&app).Exec(ctx)
+	})
 }

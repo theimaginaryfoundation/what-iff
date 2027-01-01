@@ -188,23 +188,13 @@ func errSkillFileExists(folder, name string) error {
 }
 
 func withSkillFilesTx[T any](ctx context.Context, d *Datastore, userID, ritualID uuid.UUID, fn func(tx *ent.Tx) (T, error)) (T, error) {
-	var zero T
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return zero, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := lockSkillForFiles(ctx, tx, userID, ritualID); err != nil {
-		return zero, err
-	}
-	out, err := fn(tx)
-	if err != nil {
-		return zero, err
-	}
-	if err := tx.Commit(); err != nil {
-		return zero, err
-	}
-	return out, nil
+	return inTxResult(ctx, d, func(tx *ent.Tx) (T, error) {
+		if err := lockSkillForFiles(ctx, tx, userID, ritualID); err != nil {
+			var zero T
+			return zero, err
+		}
+		return fn(tx)
+	})
 }
 
 // PutSkillFile records obj as the bundle file at folder/name: a new row, or, with replace, the

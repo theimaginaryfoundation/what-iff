@@ -50,6 +50,22 @@ func TestWalkObjectsVisitsEveryObject(t *testing.T) {
 	assert.NoError(t, WalkObjects(ctx, store, "users/nobody/", func(ObjectInfo) error { return nil }))
 }
 
+// A file deleted while the walk is going on is passed over, as an object gone between two pages of an
+// S3 listing is. (Windows still lists it: a directory entry there carries its own details.)
+func TestLocalWalkObjectsSkipsAFileDeletedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	store := &localFileStore{dataDir: t.TempDir(), logger: zap.NewNop()}
+	for _, k := range []string{"users/u/a.txt", "users/u/b.txt", "users/u/c.txt"} {
+		require.NoError(t, store.UploadFile(ctx, k, []byte("x"), ""))
+	}
+	var last string
+	require.NoError(t, store.WalkObjects(ctx, "users/u/", func(o ObjectInfo) error {
+		last = o.Key
+		return store.DeleteFile(ctx, "users/u/b.txt")
+	}))
+	assert.Equal(t, "users/u/c.txt", last)
+}
+
 // bareStore is a FileStore with none of the optional interfaces.
 type bareStore struct{ data map[string][]byte }
 
