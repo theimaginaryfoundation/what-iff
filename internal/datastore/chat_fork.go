@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,22 +76,83 @@ type forkChatHook func(ctx context.Context, tx *ent.Tx, fork forkChatCopy) error
 
 // forkChat is ForkChat with an optional hook (nil for none) run before the transaction commits.
 func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams, hook forkChatHook) (*models.ForkChatResult, error) {
-	tx, err := d.dbClient.Tx(ctx)
+	var branchID uuid.UUID
+	result, err := inTxResult(ctx, d, func(tx *ent.Tx) (*models.ForkChatResult, error) {
+		src, err := d.readForkSourceTx(ctx, tx, userID, params)
+		if err != nil {
+			return nil, err
+		}
+		failed := func(what string, err error) error {
+			d.logger.Error("chat fork: "+what, zap.String("parent_chat_id", src.parent.ID.String()), zap.Error(err))
+			return err
+		}
+		create, err := d.newBranchCreateTx(ctx, tx, userID, params, src)
+		if err != nil {
+			return nil, err
+		}
+		branch, err := create.Save(ctx)
+		if err != nil {
+			return nil, failed("failed to create branch", err)
+		}
+		branchID = branch.ID
+
+		idMap, err := copyForkMessages(ctx, tx, src.copies, branch.ID)
+		if err != nil {
+			return nil, failed("failed to copy messages", err)
+		}
+		copiedMemories := 0
+		if src.last >= 0 {
+			// Memories record no message, so this cut is by time: the last message the branch shares.
+			copiedMemories, err = copyForkThreadMemories(ctx, tx, userID, src.parent.ID, branch.ID, src.order[src.last].sentAt)
+			if err != nil {
+				return nil, failed("failed to copy thread memories", err)
+			}
+		}
+		if hook != nil {
+			// The hook gets its own copy of the map, so what it does with it cannot change the result.
+			fork := forkChatCopy{ParentID: src.parent.ID, BranchID: branch.ID, MessageIDs: maps.Clone(idMap)}
+			if err := hook(ctx, tx, fork); err != nil {
+				return nil, failed("hook failed", err)
+			}
+		}
+
+		result := &models.ForkChatResult{
+			CopiedMessages: len(src.copies),
+			CopiedMemories: copiedMemories,
+			ContextFrom:    src.plan.source,
+			MessageIDMap:   idMap,
+		}
+		if len(src.copies) > 0 {
+			result.CopiedFromMessageID = &src.copies[0].ID
+		}
+		return result, nil
+	})
 	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
 		return nil, err
 	}
-	committed := false
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
 
+	result.Chat, err = d.GetChat(ctx, userID, branchID)
+	if err != nil {
+		return nil, fmt.Errorf("load branch: %w", err)
+	}
+	return result, nil
+}
+
+// forkSource is what a branch is made from.
+type forkSource struct {
+	parent *ent.Chat
+	// order is the parent's live messages in thread order.
+	order []forkThreadMessage
+	// last is the position in order of the last message the branch shares, -1 when it shares none.
+	last int
+	plan forkContextPlan
+	// copies are the messages the branch gets copies of; the rest it knows from a summary.
+	copies []*ent.ChatMessage
+}
+
+// readForkSourceTx loads the parent thread, finds the branch point in it and picks the context the
+// branch starts from, or says why the thread cannot be branched there.
+func (d *Datastore) readForkSourceTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, params models.ForkChatParams) (forkSource, error) {
 	parent, err := tx.Chat.Query().
 		Where(entchat.ID(params.ParentChatID), entchat.HasOwnerWith(user.ID(userID))).
 		WithOwner().
@@ -98,36 +161,28 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 		WithActiveMood().
 		WithMcpServers().
 		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, ErrChatNotFound
-		}
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
-		return nil, err
+	if ent.IsNotFound(err) {
+		return forkSource{}, ErrChatNotFound
 	}
-
+	if err != nil {
+		d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
+		return forkSource{}, err
+	}
 	if parent.ContextScope == entchat.ContextScopeSandbox {
-		return nil, ErrForkSandboxed
+		return forkSource{}, ErrForkSandboxed
 	}
 
 	order, err := forkThreadOrder(ctx, tx, parent.ID)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		return nil, err
+		return forkSource{}, err
 	}
 	// A superseded message is out of the conversation (and out of order), so it is not a branch
 	// point either.
-	pivotAt := -1
-	for i, m := range order {
-		if m.id == params.MessageID {
-			pivotAt = i
-			break
-		}
+	last := slices.IndexFunc(order, func(m forkThreadMessage) bool { return m.id == params.MessageID })
+	if last < 0 {
+		return forkSource{}, ErrForkMessageNotFound
 	}
-	if pivotAt < 0 {
-		return nil, ErrForkMessageNotFound
-	}
-	last := pivotAt
 	if !params.IncludeMessage {
 		last--
 	}
@@ -137,19 +192,23 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 		if !errors.Is(err, ErrForkHistoryNotLogged) {
 			d.logger.Error("chat fork: failed to plan branch context", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
 		}
-		return nil, err
+		return forkSource{}, err
 	}
-	msgs, err := loadForkCopies(ctx, tx, order, plan)
+	copies, err := loadForkCopies(ctx, tx, order, plan)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		return nil, err
+		return forkSource{}, err
 	}
+	return forkSource{parent: parent, order: order, last: last, plan: plan, copies: copies}, nil
+}
 
+// newBranchCreateTx is the branch's own row: the parent's settings, and where its context starts.
+func (d *Datastore) newBranchCreateTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, params models.ForkChatParams, src forkSource) (*ent.ChatCreate, error) {
+	parent := src.parent
 	lastMessageTime := time.Now()
-	if n := len(msgs); n > 0 {
-		lastMessageTime = msgs[n-1].SentAt
+	if n := len(src.copies); n > 0 {
+		lastMessageTime = src.copies[n-1].SentAt
 	}
-
 	create := tx.Chat.Create().
 		SetOwnerID(userID).
 		SetName(forkChatName(params.Name, parent.Name)).
@@ -160,10 +219,17 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 		SetNillableAgentLoop(parent.AgentLoop).
 		SetNillableVoiceAutoplay(parent.VoiceAutoplay).
 		SetForkedFromChatID(parent.ID).
-		SetForkedFromMessageID(params.MessageID)
-	if modelID, err := d.forkModelID(ctx, tx, userID, parent); err != nil {
+		SetForkedFromMessageID(params.MessageID).
+		SetCheckpointUserMessageCount(forkCheckpointCount(src.order, src.plan))
+	if src.plan.source == models.ForkContextFromCheckpoint {
+		create.SetCheckpointSummary(src.plan.summary).SetLastCheckpointAt(*src.plan.lastCheckpointAt)
+	}
+
+	modelID, err := d.forkModelID(ctx, tx, userID, parent)
+	if err != nil {
 		return nil, err
-	} else if modelID != uuid.Nil {
+	}
+	if modelID != uuid.Nil {
 		create.SetModelID(modelID)
 	}
 	if parent.Edges.Personality != nil {
@@ -181,66 +247,7 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 	for _, server := range parent.Edges.McpServers {
 		create.AddMcpServerIDs(server.ID)
 	}
-
-	create.SetCheckpointUserMessageCount(forkCheckpointCount(order, plan))
-	if plan.source == models.ForkContextFromCheckpoint {
-		create.SetCheckpointSummary(plan.summary).SetLastCheckpointAt(*plan.lastCheckpointAt)
-	}
-
-	branch, err := create.Save(ctx)
-	if err != nil {
-		d.logger.Error("chat fork: failed to create branch", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
-		return nil, err
-	}
-
-	idMap, err := copyForkMessages(ctx, tx, msgs, branch.ID)
-	if err != nil {
-		d.logger.Error("chat fork: failed to copy messages", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
-		return nil, err
-	}
-	copiedMemories := 0
-	if last >= 0 {
-		// Memories record no message, so this cut is by time: the last message the branch shares.
-		copiedMemories, err = copyForkThreadMemories(ctx, tx, userID, parent.ID, branch.ID, order[last].sentAt)
-		if err != nil {
-			d.logger.Error("chat fork: failed to copy thread memories", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
-			return nil, err
-		}
-	}
-	if hook != nil {
-		// The hook gets its own copy of the map, so what it does with it cannot change the result.
-		hookMap := make(map[uuid.UUID]uuid.UUID, len(idMap))
-		for k, v := range idMap {
-			hookMap[k] = v
-		}
-		if err := hook(ctx, tx, forkChatCopy{ParentID: parent.ID, BranchID: branch.ID, MessageIDs: hookMap}); err != nil {
-			d.logger.Error("chat fork: hook failed", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
-			return nil, err
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-	committed = true
-
-	out, err := d.GetChat(ctx, userID, branch.ID)
-	if err != nil {
-		return nil, fmt.Errorf("load branch: %w", err)
-	}
-	result := &models.ForkChatResult{
-		Chat:           out,
-		CopiedMessages: len(msgs),
-		CopiedMemories: copiedMemories,
-		ContextFrom:    plan.source,
-		MessageIDMap:   idMap,
-	}
-	if len(msgs) > 0 {
-		first := msgs[0].ID
-		result.CopiedFromMessageID = &first
-	}
-	return result, nil
+	return create, nil
 }
 
 // loadForkCopies loads the parent messages at positions plan.first..plan.last of order, in that
@@ -329,7 +336,7 @@ func copyForkMessages(ctx context.Context, tx *ent.Tx, msgs []*ent.ChatMessage, 
 // gate CreateChat applies to an explicit model); otherwise it falls back to the user's default.
 func (d *Datastore) forkModelID(ctx context.Context, tx *ent.Tx, userID uuid.UUID, parent *ent.Chat) (uuid.UUID, error) {
 	if m := parent.Edges.Model; m != nil && !m.Deleted {
-		if err := d.assertUserCanUseModel(ctx, tx, userID, m.ID); err == nil {
+		if err := assertUserCanUseModelTx(ctx, tx, userID, m.ID); err == nil {
 			return m.ID, nil
 		}
 	}
