@@ -247,6 +247,44 @@ func TestQwenImageGenerator(t *testing.T) {
 	})
 }
 
+func TestMetaImageGenerator(t *testing.T) {
+	pngBytes := testImageBytes(t, "png")
+
+	t.Run("asks for base64 PNG and decodes it", func(t *testing.T) {
+		f := newFakeImageVendor(t)
+		f.respond = func(w http.ResponseWriter) {
+			writeJSON(w, http.StatusOK, map[string]any{"created": 1, "data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(pngBytes)}}, "output_format": "png"})
+		}
+		g := NewMetaImageGenerator(f.srv.Client(), f.srv.URL+"/v1", nil)
+
+		img, err := g.GenerateImage(context.Background(), "a fox", ImageQualityMedium, ImageAspectRatioPortrait)
+		require.NoError(t, err)
+		require.Equal(t, base64.StdEncoding.EncodeToString(pngBytes), img.Base64)
+		require.Equal(t, "image/png", img.MIMEType)
+		require.Equal(t, "/v1/images/generations", f.lastPath)
+		require.Equal(t, map[string]any{"model": MetaImageModel, "prompt": "a fox", "size": "1024x1536", "n": float64(1), "response_format": "b64_json", "output_format": "png"}, f.lastBody)
+	})
+
+	t.Run("a content-policy refusal is a safety violation", func(t *testing.T) {
+		f := newFakeImageVendor(t)
+		f.respond = func(w http.ResponseWriter) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "blocked", "type": "invalid_request_error", "code": "content_policy_violation"}})
+		}
+		_, err := NewMetaImageGenerator(f.srv.Client(), f.srv.URL, nil).GenerateImage(context.Background(), "x", ImageQualityLow, ImageAspectRatioSquare)
+		requireSafetyViolation(t, err, models.SafetyViolationProviderMeta, "content_policy_violation")
+	})
+
+	t.Run("high quality doubles each side in multiples of 16", func(t *testing.T) {
+		for aspect, want := range map[ImageAspectRatio]string{ImageAspectRatioSquare: "2048x2048", ImageAspectRatioLandscape: "2048x1360", ImageAspectRatioPortrait: "1360x2048"} {
+			require.Equal(t, want, buildMetaImageRequest(MetaImageModel, "p", ImageQualityHigh, aspect).Size)
+		}
+	})
+
+	t.Run("an empty base URL is Meta's API", func(t *testing.T) {
+		require.Equal(t, DefaultMetaBaseURL, NewMetaImageGenerator(nil, "", nil).baseURL)
+	})
+}
+
 func TestImageDownloadRefusesNonHTTPSURLs(t *testing.T) {
 	for _, u := range []string{"http://169.254.169.254/latest/meta-data", "file:///etc/passwd", "", "https://"} {
 		_, err := imageHTTPClient{}.download(context.Background(), u)

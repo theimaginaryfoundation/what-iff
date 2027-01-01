@@ -46,7 +46,7 @@ func (UserPreference) Fields() []ent.Field {
 			Comment("Model IDs the user has starred in the model picker, user-global (not per-personality).").
 			Annotations(entsql.Default("[]")),
 		field.Enum("image_generation_provider").
-			Values("openai", "google", "zai", "qwen").
+			Values("openai", "google", "zai", "qwen", "meta").
 			Optional().
 			Nillable().
 			Comment("Vendor the generate_image tool and image ritual call; unset means OpenAI. Values match models.ModelProvider."),

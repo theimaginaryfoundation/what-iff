@@ -138,8 +138,9 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 | `OpenAIAdapter` / `ClaudeAdapter` | Implements `AgentAdapter` for `agentloop`. |
 | `ClaudeFunctionTool` | Converts provider-neutral function specs into Anthropic tool params; selection stays in `internal/agent`. |
 | `ImageGenerator` / `GeneratedImage` | Vendor-neutral text-to-image: `GenerateImage(ctx, prompt, quality, aspect)` returns base64 plus the image's real MIME type (Gemini answers JPEG). |
-| `OpenAIProvider.ImageGenerator` / `GeminiImageGenerator` / `ZAIImageGenerator` / `QwenImageGenerator` | One adapter per vendor in `ImageGenerationProviders` (OpenAI first, the default).
+| `OpenAIProvider.ImageGenerator` / `GeminiImageGenerator` / `ZAIImageGenerator` / `QwenImageGenerator` / `MetaImageGenerator` | One adapter per vendor in `ImageGenerationProviders` (OpenAI first, the default).
   OpenAI wraps the Images API path; Gemini calls native `generateContent` (`GeminiNativeBaseURL`); z.ai (`ZAIPaaSBaseURL`) and Qwen (`QwenNativeBaseURL`, DashScope sync) answer with a URL that is downloaded at once (https only) because it expires.
+  Meta calls `images/generations` on the Meta Model API (Muse Image 2 is not on Chat Completions) and gets base64 PNG back.
   Each maps quality/aspect to its own sizes, retries 429/503 with a short backoff (`defaultImageRetryDelays`), and turns its vendor's content refusal into a `SafetyViolationError`. |
 | `BuildOpenAITools` | Merges function tools; image tool when model supports it. |
 | `NewOpenAIProvider` / `NewClaudeProvider` | SDK clients; optional `*telemetry.Telemetry` (metrics + logger). All provider constructors take an optional `*http.Client` (nil = SDK default) so mock mode can inject the deny transport. |

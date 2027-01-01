@@ -14001,10 +14001,10 @@ components:
 
     ImageGenerationProvider:
       type: string
-      enum: [openai, google, zai, qwen]
+      enum: [openai, google, zai, qwen, meta]
       description: |
         The vendor the generate_image tool and the image ritual call: OpenAI (GPT Image),
-        Google (Gemini image), z.ai (GLM-Image) or Qwen (Qwen-Image). Defaults to `openai`
+        Google (Gemini image), z.ai (GLM-Image), Qwen (Qwen-Image) or Meta (Muse Image). Defaults to `openai`
         for a user who never chose.
 
     UserPreferencesUpdateRequest:

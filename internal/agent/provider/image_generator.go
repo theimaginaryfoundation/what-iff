@@ -47,6 +47,7 @@ var ImageGenerationProviders = []models.ModelProvider{
 	models.ModelProviderGoogle,
 	models.ModelProviderZAI,
 	models.ModelProviderQwen,
+	models.ModelProviderMeta,
 }
 
 // IsImageGenerationProvider reports whether p has an ImageGenerator.

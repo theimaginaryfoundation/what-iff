@@ -82,11 +82,12 @@ func TestProviderEndpoints_GeminiNativeFollowsConfiguredBaseURL(t *testing.T) {
 func TestImageGenerationProviders_ListsOnlyConfiguredVendorsInOrder(t *testing.T) {
 	t.Parallel()
 	resolver := providerkeys.NewDeploymentResolver(map[appmodels.ModelProvider]string{
+		appmodels.ModelProviderMeta:     "m",
 		appmodels.ModelProviderQwen:     "q",
 		appmodels.ModelProviderOpenAI:   "o",
 		appmodels.ModelProviderDeepSeek: "d", // no image API
 	})
-	require.Equal(t, []string{"openai", "qwen"}, imageGenerationProviders(context.Background(), resolver))
+	require.Equal(t, []string{"openai", "qwen", "meta"}, imageGenerationProviders(context.Background(), resolver))
 }
 
 // Every rule names its provider, including path-scoped ones, so a request with
