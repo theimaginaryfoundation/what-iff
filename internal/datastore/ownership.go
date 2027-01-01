@@ -69,6 +69,7 @@ func (d *Datastore) ensureUserOwnsMCPServer(ctx context.Context, tx *ent.Tx, use
 }
 
 // ensureUserOwnsImages returns ErrFileAttachmentNotFound unless every id is an image of the user's.
+// Repeats are allowed.
 func ensureUserOwnsImages(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
@@ -83,13 +84,14 @@ func ensureUserOwnsImages(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 	if err != nil {
 		return err
 	}
-	if owned != len(ids) {
+	if owned != len(distinctIDs(ids)) {
 		return ErrFileAttachmentNotFound
 	}
 	return nil
 }
 
 // ensureUserOwnsRituals returns ErrRitualNotFound unless every id is one of the user's skills.
+// Repeats are allowed.
 func ensureUserOwnsRituals(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
@@ -100,7 +102,7 @@ func ensureUserOwnsRituals(ctx context.Context, tx *ent.Tx, userID uuid.UUID, id
 	if err != nil {
 		return err
 	}
-	if owned != len(ids) {
+	if owned != len(distinctIDs(ids)) {
 		return ErrRitualNotFound
 	}
 	return nil
