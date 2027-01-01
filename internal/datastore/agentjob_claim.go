@@ -39,7 +39,7 @@ func (d *Datastore) ClaimAgentJobRun(ctx context.Context, userID, id, claimID uu
 		return true, nil
 	}
 	exists, err := d.dbClient.AgentJob.Query().
-		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+		Where(isOwnedAgentJob(userID, id)).
 		Exist(ctx)
 	if err != nil {
 		return false, normalizeAgentJobDatastoreUnexpectedError(err)
