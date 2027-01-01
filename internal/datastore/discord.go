@@ -25,7 +25,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/slackbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"go.uber.org/zap"
 )
 
 // Discord relay storage (docs/adr/0x025-discord-relay.md). Methods taking a userID are owner-scoped:
@@ -283,21 +282,9 @@ func (d *Datastore) LinkDiscordDM(ctx context.Context, userID, botID, chatID uui
 	if err := d.requireOwnedChat(ctx, userID, chatID); err != nil {
 		return nil, err
 	}
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("start discord dm link: %w", err)
-	}
-	binding, err := linkDiscordDM(ctx, tx.Client(), botID, chatID, in)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Warn("discord dm link: rollback failed", zap.Error(rerr))
-		}
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit discord dm link: %w", err)
-	}
-	return binding, nil
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.DiscordBinding, error) {
+		return linkDiscordDM(ctx, tx.Client(), botID, chatID, in)
+	})
 }
 
 // linkDiscordDM is LinkDiscordDM's work inside its transaction.

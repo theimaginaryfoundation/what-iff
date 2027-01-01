@@ -1,6 +1,7 @@
 import { computed, signal } from '@angular/core';
 
 import { RangeRef, parseRangeA1, rangeA1 } from '../../shared/a1';
+import { resolveTarget } from '../../shared/ooxml';
 import {
   PivotCacheModel,
   PivotLocation,
@@ -143,14 +144,7 @@ export class PivotWorkspace {
 
   private cachePathOf(pivotPath: string): string | null {
     const rel = (this.preserved.rels[pivotPath] ?? []).find(r => r.type === REL_CACHE);
-    if (!rel) return null;
-    const base = pivotPath.slice(0, pivotPath.lastIndexOf('/') + 1);
-    const out: string[] = [];
-    for (const segment of (base + rel.target).split('/')) {
-      if (segment === '..') out.pop();
-      else if (segment !== '.' && segment) out.push(segment);
-    }
-    return rel.target.startsWith('/') ? rel.target.slice(1) : out.join('/');
+    return rel ? resolveTarget(pivotPath, rel.target) : null;
   }
 
   /** Where the cache reads from, resolving a table name. */
@@ -356,10 +350,11 @@ export class PivotWorkspace {
     this.entries.update(list => list.filter(e => e.id !== id));
     if (!this.entries().some(e => e.cachePath === entry.cachePath)) {
       const records = this.recordsPath(entry.cachePath);
-      if (records) delete this.preserved.parts[records];
       delete this.preserved.parts[entry.cachePath];
       delete this.preserved.rels[entry.cachePath];
       this.preserved.pivotCaches = this.preserved.pivotCaches.filter(c => c.path !== entry.cachePath);
+      // Another cache can name the same records.
+      if (records && !this.preserved.pivotCaches.some(c => this.recordsPath(c.path) === records)) delete this.preserved.parts[records];
       this.caches.delete(entry.cachePath);
     }
   }
@@ -381,7 +376,7 @@ export class PivotWorkspace {
 
   private recordsPath(cachePath: string): string | null {
     const rel = (this.preserved.rels[cachePath] ?? []).find(r => r.type === REL_RECORDS);
-    return rel ? `${cachePath.slice(0, cachePath.lastIndexOf('/') + 1)}${rel.target}` : null;
+    return rel ? resolveTarget(cachePath, rel.target) : null;
   }
 
   private freePath(prefix: string, suffix: string): string {

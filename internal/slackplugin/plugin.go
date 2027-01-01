@@ -17,9 +17,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
-	"strconv"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -54,13 +51,6 @@ func init() {
 	plugins.Register(apply)
 }
 
-// envFlag reads a boolean environment variable when the plugin is applied (not at package
-// init, so a value from the server's .env file counts).
-func envFlag(name string) bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv(name)))
-	return v == "true" || v == "1" || v == "on"
-}
-
 // outside is the Slack the relay talks to, and the pace it keeps.
 type outside struct {
 	api    *slackrelay.API
@@ -79,7 +69,7 @@ type outside struct {
 // newOutside is the real Slack, behind the public-address guard. Tests replace it with a Slack on
 // loopback, which the guard refuses.
 var newOutside = func(d plugins.Deps, logger *zap.Logger) outside {
-	return outside{api: slackrelay.NewAPI(), dialer: slackrelay.NewDialer(), locker: locker(d, logger)}
+	return outside{api: slackrelay.NewAPI(), dialer: slackrelay.NewDialer(), locker: relaykit.LockerFromEnv("SLACK_GATEWAY", d.DataStore, DefaultLockKey, logger)}
 }
 
 func apply(d plugins.Deps) {
@@ -145,22 +135,6 @@ func apply(d plugins.Deps) {
 	}
 	go sup.Run(d.Lifecycle)
 	logger.Info("slack relay: routes registered, gateway supervisor started")
-}
-
-func locker(d plugins.Deps, logger *zap.Logger) relaykit.Locker {
-	if envFlag("SLACK_GATEWAY_SINGLE_INSTANCE") {
-		logger.Info("slack relay: single-instance gateway (no leader lock)")
-		return relaykit.SingleInstanceLocker{}
-	}
-	key := DefaultLockKey
-	if v := strings.TrimSpace(os.Getenv("SLACK_GATEWAY_LOCK_KEY")); v != "" {
-		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil {
-			key = parsed
-		} else {
-			logger.Warn("slack relay: ignoring invalid SLACK_GATEWAY_LOCK_KEY", zap.String("value", v))
-		}
-	}
-	return relaykit.AdvisoryLocker{DS: d.DataStore, Key: key}
 }
 
 // fingerprint changes when a connection must be reopened: new tokens. Bindings do not count:

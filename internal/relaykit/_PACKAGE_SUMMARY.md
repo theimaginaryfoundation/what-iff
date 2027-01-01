@@ -41,7 +41,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
 - **`Supervisor[T]`:** one long-lived connection per target while holding a leader lock; it re-lists targets, reconnects on a changed fingerprint, and closes everything and releases the lock when it stops leading.
   `Kick` makes the leader reconcile now (after the owner bound a channel, say).
   `OnLead` runs beside the connections while it leads, and `Stop` ends it for good.
-  `AdvisoryLocker` (the datastore's Postgres advisory lock, a key per relay) and `SingleInstanceLocker`.
+  `AdvisoryLocker` (the datastore's Postgres advisory lock, a key per relay) and `SingleInstanceLocker`; `LockerFromEnv` picks one from a relay's `<gateway>_LOCK_KEY` and `<gateway>_SINGLE_INSTANCE`.
 - **`ThreadOpen`, `Gate`:** the fail-closed check that a bound thread may be driven from outside (sandboxed, or acknowledged by the owner) and that the persona still exists, keeping the binding's record honest (deleted thread or persona, stale acknowledgement, paused warning).
 - **`LoadReplyFiles`, `SkippedNote`:** the files a reply produced, within a platform's limits, never the context-only ones, and the note naming those left out.
 - **`ReplyText`:** the text of a reply to post: all of it, less vendor-labelled narration that the app folds away as progress notes (the rule matches `foldedNarrationIndex` in the web app).
@@ -54,7 +54,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
 
 ## Key types and entry points
 
-- `Stopping`, `RecordContext`, `Told`, `Recovery`, `RecoveryTiming`, `SavedReply`.
+- `EnvFlag`, `LockerFromEnv`, `Stopping`, `RecordContext`, `Told`, `Recovery`, `RecoveryTiming`, `SavedReply`.
 - `TurnQueue`, `LoopGuard`, `LastInbound`, `Policy`, `PolicyFromEnv`, `BatchPrompt`, `Clock`, `Replies`, `Throttle`, `Supervisor`, `Lock`, `Locker`, `Conn`, `AdvisoryLocker`, `SingleInstanceLocker`, `PublicOnlyControl`, `IsPublicIP`, `SpeakerLabel`, `MessageBody`, `ContinuationNote`, `Allowed`, `SleepCtx`, `ReplyText`, `NeverSent`, `Unconfirmed`, `LoadReplyFiles`, `SkippedNote`, `SplitText`, `TablesToCodeBlocks`, `CodeBlock`.
 
 ## Dependencies

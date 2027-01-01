@@ -129,46 +129,24 @@ func normalizeModelProvider(raw string) (entmodel.Provider, error) {
 }
 
 func (d *Datastore) ListModels(ctx context.Context) ([]*models.Model, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) ([]*models.Model, error) {
+		// The deployment's own catalog only: models from an account's provider
+		// connections are that account's, and ListModelsForUser adds them.
+		dbModels, err := tx.Model.Query().
+			Where(entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
+			All(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "models"), zap.Error(err))
+			return nil, err
 		}
-	}()
 
-	// The deployment's own catalog only: models from an account's provider
-	// connections are that account's, and ListModelsForUser adds them.
-	dbModels, err := tx.Model.Query().
-		Where(entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
-		All(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "models"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		models := make([]*models.Model, len(dbModels))
+		for i, dbModel := range dbModels {
+			models[i] = toModelModel(dbModel)
 		}
-		return nil, err
-	}
 
-	err = tx.Commit()
-	if err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	models := make([]*models.Model, len(dbModels))
-	for i, dbModel := range dbModels {
-		models[i] = toModelModel(dbModel)
-	}
-
-	return models, nil
+		return models, nil
+	})
 }
 
 func filterVisibleModels(all []*models.Model, allowExperimental bool) []*models.Model {
@@ -371,77 +349,50 @@ func (d *Datastore) CheckUserCanUseModelOfKind(ctx context.Context, userID, mode
 
 // AdminPatchUserExperimentalModels toggles experimental model access for a user.
 func (d *Datastore) AdminPatchUserExperimentalModels(ctx context.Context, userID uuid.UUID, enabled bool) (*models.UserResponse, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	u, err := tx.User.Query().
-		Where(user.ID(userID)).
-		WithRoles().
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+	updated, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.User, error) {
+		u, err := tx.User.Query().
+			Where(user.ID(userID)).
+			WithRoles().
+			Only(ctx)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				return nil, ErrUserNotFound
 			}
-			return nil, ErrUserNotFound
+			d.logger.Error(i18n.T("admin.user_get_failed"), zap.Error(err))
+			return nil, err
 		}
-		d.logger.Error(i18n.T("admin.user_get_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
 
-	for _, role := range u.Edges.Roles {
-		if role.Name == "super_admin" {
-			d.logger.Warn(i18n.T1("admin.super_admin_modify_attempted", "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		for _, role := range u.Edges.Roles {
+			if role.Name == "super_admin" {
+				d.logger.Warn(i18n.T1("admin.super_admin_modify_attempted", "UserID", userID.String()))
+				return nil, ErrCannotModifySuperAdmin
 			}
-			return nil, ErrCannotModifySuperAdmin
 		}
-	}
 
-	if _, err := tx.User.UpdateOneID(userID).
-		SetEnableExperimentalModels(enabled).
-		Save(ctx); err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "user"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if _, err := tx.User.UpdateOneID(userID).
+			SetEnableExperimentalModels(enabled).
+			Save(ctx); err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "user"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
 
-	u, err = tx.User.Query().
-		Where(user.ID(userID)).
-		WithPreferences().
-		WithRoles().
-		Only(ctx)
+		u, err = tx.User.Query().
+			Where(user.ID(userID)).
+			WithPreferences().
+			WithRoles().
+			Only(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T("admin.user_prefs_load_failed"), zap.Error(err))
+			return nil, err
+		}
+		return u, nil
+	})
 	if err != nil {
-		d.logger.Error(i18n.T("admin.user_prefs_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, err
 	}
 
 	d.logger.Info(i18n.T1("admin.user_updated", "UserID", userID.String()))
-	return toUserModel(u), nil
+	return toUserModel(updated), nil
 }
 
 // GetModel retrieves an active (non-deleted) model by ID.
@@ -533,81 +484,40 @@ func (d *Datastore) GetModelByName(ctx context.Context, name string) (*models.Mo
 // only the catalog: models on an account's own connections are that account's
 // (ADR 0x027), so an admin can't list, rename, delete or make one the default.
 func (d *Datastore) AdminListModels(ctx context.Context, deleted bool) ([]*models.Model, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) ([]*models.Model, error) {
+		dbModels, err := tx.Model.Query().
+			Where(entmodel.Deleted(deleted), entmodel.ConnectionIDIsNil()).
+			Order(ent.Asc(entmodel.FieldDisplayName)).
+			All(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "models"), zap.Error(err))
+			return nil, err
 		}
-	}()
 
-	dbModels, err := tx.Model.Query().
-		Where(entmodel.Deleted(deleted), entmodel.ConnectionIDIsNil()).
-		Order(ent.Asc(entmodel.FieldDisplayName)).
-		All(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "models"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		result := make([]*models.Model, len(dbModels))
+		for i, dbModel := range dbModels {
+			result[i] = toModelModel(dbModel)
 		}
-		return nil, err
-	}
 
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	result := make([]*models.Model, len(dbModels))
-	for i, dbModel := range dbModels {
-		result[i] = toModelModel(dbModel)
-	}
-
-	return result, nil
+		return result, nil
+	})
 }
 
 func (d *Datastore) AdminGetModel(ctx context.Context, id uuid.UUID) (*models.Model, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	dbModel, err := tx.Model.Query().
-		Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Model, error) {
+		dbModel, err := tx.Model.Query().
+			Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+			Only(ctx)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				return nil, ErrModelNotFound
 			}
-			return nil, ErrModelNotFound
+			d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
+			return nil, err
 		}
-		d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
 
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toModelModel(dbModel), nil
+		return toModelModel(dbModel), nil
+	})
 }
 
 // AdminModelKind is the kind AdminCreateModel gives req: the known table's for a model it knows
@@ -622,158 +532,103 @@ func AdminModelKind(req models.CreateModelRequest) (models.ModelKind, error) {
 }
 
 func (d *Datastore) AdminCreateModel(ctx context.Context, req models.CreateModelRequest) (*models.Model, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
+	action, message := "create", "admin created model"
+	saved, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.Model, error) {
+		name := strings.TrimSpace(req.Name)
+		displayName := strings.TrimSpace(req.DisplayName)
+		if name == "" || displayName == "" {
+			return nil, ErrInvalidModelName
+		}
+		providerValue, err := normalizeModelProvider(req.Provider)
+		if err != nil {
+			return nil, err
+		}
+		subscriptionTier, err := normalizeModelSubscriptionTier(req.SubscriptionTier)
+		if err != nil {
+			return nil, err
+		}
 
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+		kind, voices, err := models.ResolveSpeechModel(models.ModelProvider(providerValue), name, req.Kind, req.SpeechVoices)
+		if err != nil {
+			return nil, err
 		}
-	}()
+		audio := kind.IsAudio()
+		if !validSpeechPrice(req.CreditsPer1kChars) || !validSpeechPrice(req.CreditsPerMinute) {
+			return nil, ErrInvalidSpeechPrice
+		}
 
-	name := strings.TrimSpace(req.Name)
-	displayName := strings.TrimSpace(req.DisplayName)
-	if name == "" || displayName == "" {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrInvalidModelName
-	}
-	providerValue, err := normalizeModelProvider(req.Provider)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	subscriptionTier, err := normalizeModelSubscriptionTier(req.SubscriptionTier)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	kind, voices, err := models.ResolveSpeechModel(models.ModelProvider(providerValue), name, req.Kind, req.SpeechVoices)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	audio := kind.IsAudio()
-	if !validSpeechPrice(req.CreditsPer1kChars) || !validSpeechPrice(req.CreditsPerMinute) {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrInvalidSpeechPrice
-	}
-
-	existing, err := tx.Model.Query().
-		Where(entmodel.Name(name), entmodel.ConnectionIDIsNil()).
-		Only(ctx)
-	if err == nil {
-		existingKind := models.ModelKind(existing.Kind)
-		if existingKind == "" {
-			existingKind = models.ModelKindChat
-		}
-		if existing.Deleted && existingKind != kind {
-			// Chats, personalities and settings may still name the deleted row; restoring it as
-			// another kind would hand them a model they can't run on.
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		existing, err := tx.Model.Query().
+			Where(entmodel.Name(name), entmodel.ConnectionIDIsNil()).
+			Only(ctx)
+		if err == nil {
+			existingKind := models.ModelKind(existing.Kind)
+			if existingKind == "" {
+				existingKind = models.ModelKindChat
 			}
-			return nil, fmt.Errorf("%w: a deleted %s model has this name; restore it as one or choose another name", models.ErrInvalidModelKind, existingKind)
-		}
-		if existing.Deleted {
-			restored, rerr := tx.Model.UpdateOneID(existing.ID).
-				SetDeleted(false).
-				SetDisplayName(displayName).
-				SetDescription(req.Description).
-				SetProvider(providerValue).
-				SetToolSupport(req.ToolSupport && !audio).
-				SetVisionSupport(req.VisionSupport && !audio).
-				SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(req.BaseCreditsPerSlab)).
-				SetSubscriptionTier(subscriptionTier).
-				SetKind(entmodel.Kind(kind)).
-				SetSpeechVoices(voices).
-				SetCreditsPer1kChars(req.CreditsPer1kChars).
-				SetCreditsPerMinute(req.CreditsPerMinute).
-				Save(ctx)
-			if rerr != nil {
-				d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(rerr))
-				if rbErr := tx.Rollback(); rbErr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rbErr))
+			if existing.Deleted && existingKind != kind {
+				// Chats, personalities and settings may still name the deleted row; restoring it as
+				// another kind would hand them a model they can't run on.
+				return nil, fmt.Errorf("%w: a deleted %s model has this name; restore it as one or choose another name", models.ErrInvalidModelKind, existingKind)
+			}
+			if existing.Deleted {
+				restored, rerr := tx.Model.UpdateOneID(existing.ID).
+					SetDeleted(false).
+					SetDisplayName(displayName).
+					SetDescription(req.Description).
+					SetProvider(providerValue).
+					SetToolSupport(req.ToolSupport && !audio).
+					SetVisionSupport(req.VisionSupport && !audio).
+					SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(req.BaseCreditsPerSlab)).
+					SetSubscriptionTier(subscriptionTier).
+					SetKind(entmodel.Kind(kind)).
+					SetSpeechVoices(voices).
+					SetCreditsPer1kChars(req.CreditsPer1kChars).
+					SetCreditsPerMinute(req.CreditsPerMinute).
+					Save(ctx)
+				if rerr != nil {
+					d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(rerr))
+					return nil, rerr
 				}
-				return nil, rerr
+				action, message = "restore", "admin restored soft-deleted model"
+				return restored, nil
 			}
-			if cerr := tx.Commit(); cerr != nil {
-				d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(cerr))
-				return nil, cerr
-			}
-			out := toModelModel(restored)
-			d.writeAuditLog(ctx, auditEntry{
-				Category: auditCategoryModel,
-				Action:   "restore",
-				Message:  fmt.Sprintf("admin restored soft-deleted model id=%s name=%s", out.ID, out.Name),
-				Metadata: map[string]any{
-					"model_id":     out.ID.String(),
-					"name":         out.Name,
-					"display_name": out.DisplayName,
-				},
-			})
-			return out, nil
+			return nil, ErrModelNameExists
 		}
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if !ent.IsNotFound(err) {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
+			return nil, err
 		}
-		return nil, ErrModelNameExists
-	}
-	if !ent.IsNotFound(err) {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
 
-	dbModel, err := tx.Model.Create().
-		SetName(name).
-		SetDisplayName(displayName).
-		SetDescription(req.Description).
-		SetProvider(providerValue).
-		SetToolSupport(req.ToolSupport && !audio).
-		SetVisionSupport(req.VisionSupport && !audio).
-		SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(req.BaseCreditsPerSlab)).
-		SetSubscriptionTier(subscriptionTier).
-		SetKind(entmodel.Kind(kind)).
-		SetSpeechVoices(voices).
-		SetCreditsPer1kChars(req.CreditsPer1kChars).
-		SetCreditsPerMinute(req.CreditsPerMinute).
-		SetDeleted(false).
-		Save(ctx)
+		dbModel, err := tx.Model.Create().
+			SetName(name).
+			SetDisplayName(displayName).
+			SetDescription(req.Description).
+			SetProvider(providerValue).
+			SetToolSupport(req.ToolSupport && !audio).
+			SetVisionSupport(req.VisionSupport && !audio).
+			SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(req.BaseCreditsPerSlab)).
+			SetSubscriptionTier(subscriptionTier).
+			SetKind(entmodel.Kind(kind)).
+			SetSpeechVoices(voices).
+			SetCreditsPer1kChars(req.CreditsPer1kChars).
+			SetCreditsPerMinute(req.CreditsPerMinute).
+			SetDeleted(false).
+			Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("create.failed", "Entity", "model"), zap.Error(err))
+			return nil, err
+		}
+		return dbModel, nil
+	})
 	if err != nil {
-		d.logger.Error(i18n.T1("create.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	out := toModelModel(dbModel)
+	out := toModelModel(saved)
 	d.writeAuditLog(ctx, auditEntry{
 		Category: auditCategoryModel,
-		Action:   "create",
-		Message:  fmt.Sprintf("admin created model id=%s name=%s", out.ID, out.Name),
+		Action:   action,
+		Message:  fmt.Sprintf("%s id=%s name=%s", message, out.ID, out.Name),
 		Metadata: map[string]any{
 			"model_id":     out.ID.String(),
 			"name":         out.Name,
@@ -784,165 +639,117 @@ func (d *Datastore) AdminCreateModel(ctx context.Context, req models.CreateModel
 }
 
 func (d *Datastore) AdminUpdateModel(ctx context.Context, id uuid.UUID, req models.UpdateModelRequest) (*models.Model, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	current, err := tx.Model.Query().
-		Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
-		Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrModelNotFound
-		}
-		d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	update := tx.Model.UpdateOneID(current.ID)
-
-	if req.Name != "" {
-		name := strings.TrimSpace(req.Name)
-		if name == "" {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrInvalidModelName
-		}
-		if name != current.Name {
-			exists, qerr := tx.Model.Query().
-				Where(entmodel.Name(name), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
-				Exist(ctx)
-			if qerr != nil {
-				d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(qerr))
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
-				return nil, qerr
-			}
-			if exists {
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
-				return nil, ErrModelNameExists
-			}
-			update.SetName(name)
-		}
-	}
-
-	if req.DisplayName != "" {
-		displayName := strings.TrimSpace(req.DisplayName)
-		if displayName != "" {
-			update.SetDisplayName(displayName)
-		}
-	}
-
-	if req.Description != "" {
-		update.SetDescription(req.Description)
-	}
-	if req.Provider != "" {
-		providerValue, perr := normalizeModelProvider(req.Provider)
-		if perr != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, perr
-		}
-		update.SetProvider(providerValue)
-	}
-
-	// A speech or transcription model takes no tools or images, as on create.
-	audio := models.ModelKind(current.Kind).IsAudio()
-	if req.ToolSupport != nil {
-		update.SetToolSupport(*req.ToolSupport && !audio)
-	}
-	if req.VisionSupport != nil {
-		update.SetVisionSupport(*req.VisionSupport && !audio)
-	}
-	if req.ReasoningSupportOverride != nil {
-		if v := models.ReasoningSupport(*req.ReasoningSupportOverride); v == "" {
-			update.ClearReasoningSupportOverride()
-		} else if v.Valid() {
-			update.SetReasoningSupportOverride(entmodel.ReasoningSupportOverride(v))
-		} else {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrInvalidReasoningSupport
-		}
-	}
-	if req.BaseCreditsPerSlab != nil {
-		update.SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(*req.BaseCreditsPerSlab))
-	}
-	if req.CreditsPer1kChars != nil {
-		if !validSpeechPrice(*req.CreditsPer1kChars) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrInvalidSpeechPrice
-		}
-		update.SetCreditsPer1kChars(*req.CreditsPer1kChars)
-	}
-	if req.CreditsPerMinute != nil {
-		if !validSpeechPrice(*req.CreditsPerMinute) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrInvalidSpeechPrice
-		}
-		update.SetCreditsPerMinute(*req.CreditsPerMinute)
-	}
-	if req.SpeechVoices != nil {
-		voices, verr := models.CheckSpeechVoices(models.ModelProvider(current.Provider), current.Name, req.SpeechVoices)
-		// kind is NOT NULL with a chat default, so every row has one.
-		if verr == nil && current.Kind != entmodel.KindSpeech {
-			verr = models.ErrInvalidSpeechVoices
-		}
-		if verr != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, verr
-		}
-		update.SetSpeechVoices(voices)
-	}
-	if req.SubscriptionTier != nil {
-		subscriptionTier, err := normalizeModelSubscriptionTier(*req.SubscriptionTier)
+	updated, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.Model, error) {
+		current, err := tx.Model.Query().
+			Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+			Only(ctx)
 		if err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			if ent.IsNotFound(err) {
+				return nil, ErrModelNotFound
 			}
+			d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
 			return nil, err
 		}
-		update.SetSubscriptionTier(subscriptionTier)
-	}
 
-	updated, err := update.Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		update := tx.Model.UpdateOneID(current.ID)
+
+		if req.Name != "" {
+			name := strings.TrimSpace(req.Name)
+			if name == "" {
+				return nil, ErrInvalidModelName
+			}
+			if name != current.Name {
+				exists, qerr := tx.Model.Query().
+					Where(entmodel.Name(name), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+					Exist(ctx)
+				if qerr != nil {
+					d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(qerr))
+					return nil, qerr
+				}
+				if exists {
+					return nil, ErrModelNameExists
+				}
+				update.SetName(name)
+			}
 		}
-		return nil, err
-	}
 
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
+		if req.DisplayName != "" {
+			displayName := strings.TrimSpace(req.DisplayName)
+			if displayName != "" {
+				update.SetDisplayName(displayName)
+			}
+		}
+
+		if req.Description != "" {
+			update.SetDescription(req.Description)
+		}
+		if req.Provider != "" {
+			providerValue, perr := normalizeModelProvider(req.Provider)
+			if perr != nil {
+				return nil, perr
+			}
+			update.SetProvider(providerValue)
+		}
+
+		// A speech or transcription model takes no tools or images, as on create.
+		audio := models.ModelKind(current.Kind).IsAudio()
+		if req.ToolSupport != nil {
+			update.SetToolSupport(*req.ToolSupport && !audio)
+		}
+		if req.VisionSupport != nil {
+			update.SetVisionSupport(*req.VisionSupport && !audio)
+		}
+		if req.ReasoningSupportOverride != nil {
+			if v := models.ReasoningSupport(*req.ReasoningSupportOverride); v == "" {
+				update.ClearReasoningSupportOverride()
+			} else if v.Valid() {
+				update.SetReasoningSupportOverride(entmodel.ReasoningSupportOverride(v))
+			} else {
+				return nil, ErrInvalidReasoningSupport
+			}
+		}
+		if req.BaseCreditsPerSlab != nil {
+			update.SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(*req.BaseCreditsPerSlab))
+		}
+		if req.CreditsPer1kChars != nil {
+			if !validSpeechPrice(*req.CreditsPer1kChars) {
+				return nil, ErrInvalidSpeechPrice
+			}
+			update.SetCreditsPer1kChars(*req.CreditsPer1kChars)
+		}
+		if req.CreditsPerMinute != nil {
+			if !validSpeechPrice(*req.CreditsPerMinute) {
+				return nil, ErrInvalidSpeechPrice
+			}
+			update.SetCreditsPerMinute(*req.CreditsPerMinute)
+		}
+		if req.SpeechVoices != nil {
+			voices, verr := models.CheckSpeechVoices(models.ModelProvider(current.Provider), current.Name, req.SpeechVoices)
+			// kind is NOT NULL with a chat default, so every row has one.
+			if verr == nil && current.Kind != entmodel.KindSpeech {
+				verr = models.ErrInvalidSpeechVoices
+			}
+			if verr != nil {
+				return nil, verr
+			}
+			update.SetSpeechVoices(voices)
+		}
+		if req.SubscriptionTier != nil {
+			subscriptionTier, err := normalizeModelSubscriptionTier(*req.SubscriptionTier)
+			if err != nil {
+				return nil, err
+			}
+			update.SetSubscriptionTier(subscriptionTier)
+		}
+
+		updated, err := update.Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
+			return nil, err
+		}
+		return updated, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -961,40 +768,22 @@ func (d *Datastore) AdminUpdateModel(ctx context.Context, id uuid.UUID, req mode
 }
 
 func (d *Datastore) AdminDeleteModel(ctx context.Context, id uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
+	err := d.inTx(ctx, func(tx *ent.Tx) error {
+		affected, err := tx.Model.Update().
+			Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+			SetDeleted(true).
+			Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
+			return err
+		}
+
+		if affected == 0 {
+			return ErrModelNotFound
+		}
+		return nil
+	})
 	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	affected, err := tx.Model.Update().
-		Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
-		SetDeleted(true).
-		Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-
-	if affected == 0 {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return ErrModelNotFound
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return err
 	}
 
@@ -1012,59 +801,35 @@ func (d *Datastore) AdminDeleteModel(ctx context.Context, id uuid.UUID) error {
 // that at most one default is ever active, satisfying the "only one at a time" rule
 // without relying on a partial unique index.
 func (d *Datastore) AdminSetDefaultModel(ctx context.Context, id uuid.UUID) (*models.Model, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// The target must exist and be active (soft-deleted models cannot be the default).
-	if _, err := tx.Model.Query().
-		Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
-		Only(ctx); err != nil {
-		if ent.IsNotFound(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+	updated, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.Model, error) {
+		// The target must exist and be active (soft-deleted models cannot be the default).
+		if _, err := tx.Model.Query().
+			Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
+			Only(ctx); err != nil {
+			if ent.IsNotFound(err) {
+				return nil, ErrModelNotFound
 			}
-			return nil, ErrModelNotFound
+			d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
+			return nil, err
 		}
-		d.logger.Error(i18n.T1("query.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
 
-	// Clear the flag from any other model currently marked default.
-	if _, err := tx.Model.Update().
-		Where(entmodel.IsDefault(true), entmodel.IDNEQ(id), entmodel.ConnectionIDIsNil()).
-		SetIsDefault(false).
-		Save(ctx); err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Clear the flag from any other model currently marked default.
+		if _, err := tx.Model.Update().
+			Where(entmodel.IsDefault(true), entmodel.IDNEQ(id), entmodel.ConnectionIDIsNil()).
+			SetIsDefault(false).
+			Save(ctx); err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
 
-	updated, err := tx.Model.UpdateOneID(id).SetIsDefault(true).Save(ctx)
+		updated, err := tx.Model.UpdateOneID(id).SetIsDefault(true).Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
+			return nil, err
+		}
+		return updated, nil
+	})
 	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, err
 	}
 

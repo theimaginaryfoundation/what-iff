@@ -212,7 +212,7 @@ func TestSearch_AggregatesAcrossSections(t *testing.T) {
 	require.Equal(t, "/memory/"+memoryID.String(), bySectionType[TypeMemory].Results[0].Route)
 
 	require.Len(t, bySectionType[TypeImage].Results, 1)
-	require.Equal(t, "/image-gallery", bySectionType[TypeImage].Results[0].Route)
+	require.Equal(t, "/gallery", bySectionType[TypeImage].Results[0].Route)
 }
 
 func TestSearch_TypesFilterRestrictsSections(t *testing.T) {

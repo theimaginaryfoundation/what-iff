@@ -286,11 +286,3 @@ func moveFilesUnderTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, from, t
 func movedFolder(folder, from, to string) string {
 	return strings.TrimPrefix(to+folder[len(from):], "/")
 }
-
-// rollbackWith rolls tx back and returns err, logging (not masking) a failed rollback.
-func rollbackWith(tx *ent.Tx, logger *zap.Logger, err error) error {
-	if rerr := tx.Rollback(); rerr != nil {
-		logger.Error("rollback failed", zap.Error(rerr))
-	}
-	return err
-}
