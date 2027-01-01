@@ -176,10 +176,15 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 		out = provider.CompletionFromClaude(msg)
 	case t.connection != nil, models.UsesOpenAIChatCompletionsAPI(t.provider, t.name):
 		params := provider.CompletionChatParams(t.name, req)
-		// Meta refuses a request that sets stop, so the reply is cut here instead.
-		cutStops := t.connection == nil && models.IsMetaModel(t.provider, t.name)
-		if cutStops {
-			params.Stop = openai.ChatCompletionNewParamsStopUnion{}
+		// Meta refuses a request that sets stop, and Moonshot one with a long stop sequence, so the
+		// reply is cut here instead.
+		cutStops := false
+		switch {
+		case t.connection != nil:
+		case models.IsMetaModel(t.provider, t.name):
+			params.Stop, cutStops = openai.ChatCompletionNewParamsStopUnion{}, true
+		case models.IsMoonshotModel(t.provider, t.name):
+			cutStops = provider.DropLongMoonshotStops(&params)
 		}
 		var adapter provider.AgentAdapter
 		if t.connection == nil && models.IsGeminiModel(t.provider, t.name) {
@@ -228,7 +233,7 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 	return &out, nil
 }
 
-// cutCompletionAtStop applies the stop sequences to a reply from an API that takes none.
+// cutCompletionAtStop applies the stop sequences to a reply whose API was not sent them all.
 func cutCompletionAtStop(out *models.Completion, stops []string) {
 	if text, cut := provider.CutAtStop(out.Text, stops); cut {
 		out.Text = text

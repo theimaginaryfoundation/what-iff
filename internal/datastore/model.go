@@ -121,6 +121,8 @@ func normalizeModelProvider(raw string) (entmodel.Provider, error) {
 		return entmodel.ProviderXiaomi, nil
 	case string(entmodel.ProviderMeta):
 		return entmodel.ProviderMeta, nil
+	case string(entmodel.ProviderMoonshot):
+		return entmodel.ProviderMoonshot, nil
 	default:
 		return "", ErrInvalidProvider
 	}

@@ -20195,7 +20195,7 @@ export interface components {
              * @description Provider backend used for this model: a built-in provider, or for a model from a provider connection, the preset the connection was made from.
              * @enum {string}
              */
-            provider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi" | "meta" | "openrouter" | "ollama" | "lmstudio" | "custom";
+            provider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi" | "meta" | "moonshot" | "openrouter" | "ollama" | "lmstudio" | "custom";
             /** @description Whether the model supports tool/function calling */
             tool_support: boolean;
             /** @description Whether the model accepts image input. Images are stripped from the context sent to models without it. */
@@ -21287,7 +21287,7 @@ export interface components {
          * @description A model provider.
          * @enum {string}
          */
-        ModelProvider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi" | "meta";
+        ModelProvider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi" | "meta" | "moonshot";
         ProviderAccess: {
             /**
              * @description Where provider keys come from. With `account`, the provider-key routes are served.

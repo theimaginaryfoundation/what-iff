@@ -321,6 +321,7 @@ func TestLateToolAdder(t *testing.T) {
 	assert.NotNil(t, lateToolAdder(&provider.LocalAdapter{}))
 	assert.NotNil(t, lateToolAdder(&provider.GeminiAdapter{}))
 	assert.NotNil(t, lateToolAdder(&provider.XiaomiAdapter{}))
+	assert.NotNil(t, lateToolAdder(&provider.MoonshotAdapter{}))
 	assert.Nil(t, lateToolAdder(nil))
 }
 

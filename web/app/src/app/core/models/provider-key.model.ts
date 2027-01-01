@@ -1,5 +1,5 @@
 /** A model provider, as the API names it. */
-export type ModelProvider = 'openai' | 'anthropic' | 'zai' | 'google' | 'mistral' | 'deepseek' | 'qwen' | 'xiaomi' | 'meta';
+export type ModelProvider = 'openai' | 'anthropic' | 'zai' | 'google' | 'mistral' | 'deepseek' | 'qwen' | 'xiaomi' | 'meta' | 'moonshot';
 
 /**
  * Where the account's provider keys come from, and which providers it has a key
@@ -39,6 +39,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
   { id: 'qwen', name: 'Qwen', usedFor: 'Chatting with Qwen models, and Qwen images' },
   { id: 'xiaomi', name: 'Xiaomi MiMo', usedFor: 'Chatting with MiMo models' },
   { id: 'meta', name: 'Meta', usedFor: 'Chatting with Muse models, and Muse images' },
+  { id: 'moonshot', name: 'Moonshot AI', usedFor: 'Chatting with Kimi models' },
 ];
 
 /** The provider's display name, or its id when unknown. */

@@ -79,9 +79,6 @@ func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID,
 	// Contain panics to this conversation: roll back its transaction and record a redacted error,
 	// then return normally so the outer loop continues. A single malformed conversation must not be
 	// able to abort the entire import batch (the job's top-level recover would fail the whole import).
-	// The persist call is a single expression so that, after recover(), we can check panicked and
-	// return before any post-panic logic (e.g. Imported++) runs.
-	panicked := false
 	defer func() {
 		if v := recover(); v != nil {
 			d.logger.Error("chat import: panic during conversation; rolling back and skipping",
@@ -92,15 +89,10 @@ func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID,
 				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 			}
 			result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: unexpected error; skipped", models.TruncateImportTitle(conv.Title)))
-			panicked = true
 		}
 	}()
 
-	committed := d.persistImportedConversation(ctx, tx, userID, conv, result)
-	if panicked {
-		return
-	}
-	if committed {
+	if d.persistImportedConversation(ctx, tx, userID, conv, result) {
 		result.Imported++
 	}
 }

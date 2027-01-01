@@ -61,7 +61,8 @@ func parseSafetyViolation(err error, p models.SafetyViolationProvider) (*SafetyV
 	}
 	raw := openaierr.Text(err)
 	lower := strings.ToLower(raw)
-	if !looksLikeSafetyViolation(raw, lower) && !isQwenContentRefusal(p, raw) && !isMetaContentPolicyError(p, lower) {
+	if !looksLikeSafetyViolation(raw, lower) && !isQwenContentRefusal(p, raw) &&
+		!isMetaContentPolicyError(p, lower) && !isMoonshotContentFilterError(p, lower) {
 		return nil, false
 	}
 
@@ -121,6 +122,14 @@ func isQwenContentRefusal(p models.SafetyViolationProvider, raw string) bool {
 	return p == models.SafetyViolationProviderQwen && qwenContentFilterCodes[extractJSONField(raw, "code")]
 }
 
+// isMoonshotContentFilterError reports Moonshot's content-review refusal ("considered high risk",
+// error type content_filter). It is read for Moonshot only, so how other vendors' errors are
+// classified does not change.
+func isMoonshotContentFilterError(p models.SafetyViolationProvider, lower string) bool {
+	return p == models.SafetyViolationProviderMoonshot &&
+		(strings.Contains(lower, "considered high risk") || strings.Contains(lower, `"type":"content_filter"`))
+}
+
 func looksLikeSafetyViolation(raw, lower string) bool {
 	strongNeedles := []string{
 		"moderation_blocked",
@@ -172,6 +181,8 @@ func detectProvider(lower string) models.SafetyViolationProvider {
 	case strings.Contains(lower, "meta api call"), strings.Contains(lower, "meta final-response"):
 		// Not "meta" alone, which is also in "metadata".
 		return models.SafetyViolationProviderMeta
+	case strings.Contains(lower, "moonshot"):
+		return models.SafetyViolationProviderMoonshot
 	case strings.Contains(lower, "zai"), strings.Contains(lower, "glm"):
 		return models.SafetyViolationProviderZAI
 	case strings.Contains(lower, "local model"):

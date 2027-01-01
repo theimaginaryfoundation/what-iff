@@ -3,9 +3,9 @@ import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input
 import { MarkdownModule } from 'ngx-markdown';
 
 import { FileAttachment, isImageAttachment } from '../../../../core/models/file-attachment.model';
+import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { FileAttachmentService } from '../../../../core/services/file-attachment.service';
 import { writeTextToClipboard } from '../../../../core/utils/clipboard.helpers';
-import { saveBlobAsFile } from '../../../../core/utils/download.helpers';
 import { renderLatexMath } from '../../../../core/utils/latex-math.helpers';
 import { renderMermaid } from '../../../../core/utils/mermaid.helpers';
 import { DIAGRAMS_URL } from '../../../diagrams/diagram-site.config';
@@ -17,6 +17,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 import { addBlockCopyButtons } from '../../helpers/block-copy.helpers';
 import { UNDESCRIBED_IMAGE_ALT, buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { extractImages } from '../../helpers/message-content.helpers';
+import { saveAttachment } from '../../helpers/attachment-download.helpers';
 import { MessageImageAttachmentsComponent } from './message-image-attachments.component';
 
 @Component({
@@ -255,6 +256,7 @@ export class MessageContentComponent {
   private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly files = inject(FileAttachmentService);
+  private readonly confirmations = inject(ConfirmationService);
   private readonly workspace = inject(FileWorkspaceService);
   private readonly diagramsSite = inject(DIAGRAMS_URL);
 
@@ -310,9 +312,8 @@ export class MessageContentComponent {
   }
 
   downloadAttachment(attachment: FileAttachment): void {
-    this.files
-      .downloadFileAttachment(attachment.id)
-      .subscribe(blob => saveBlobAsFile(blob, attachment.name || `attachment-${attachment.id}`));
+    const fileName = attachment.name || `attachment-${attachment.id}`;
+    saveAttachment(this.files.downloadFileAttachment(attachment.id), fileName, this.confirmations);
   }
 }
 

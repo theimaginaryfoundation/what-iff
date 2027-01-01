@@ -35,8 +35,9 @@ func (d *Datastore) ensureUserExistsTx(ctx context.Context, tx *ent.Tx, userID u
 	return nil
 }
 
-// ensureUserOwnsChat returns ErrChatNotFound unless the chat is the user's. chats is the
-// transaction's client (tx.Chat) in a write, or the datastore's for a read.
+// ensureUserOwnsChat returns ErrChatNotFound unless the chat is the user's, and logs the refusal so
+// that a request for another account's chat leaves a trace. chats is the transaction's client
+// (tx.Chat) in a write, or the datastore's for a read.
 func (d *Datastore) ensureUserOwnsChat(ctx context.Context, chats *ent.ChatClient, userID, chatID uuid.UUID) error {
 	owned, err := chats.Query().
 		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
@@ -46,6 +47,7 @@ func (d *Datastore) ensureUserOwnsChat(ctx context.Context, chats *ent.ChatClien
 		return err
 	}
 	if !owned {
+		d.logger.Error(i18n.T2("chat.not_found_or_unauthorized", "ChatID", chatID.String(), "UserID", userID.String()))
 		return ErrChatNotFound
 	}
 	return nil

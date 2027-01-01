@@ -16,6 +16,13 @@ describe('initials helpers', () => {
 
     it('handles unicode code points', () => {
       expect(initials('🦊 friend')).toBe('🦊F');
+      expect(initials('🦊 friend of 🐻', 2)).toBe('🦊F');
+    });
+
+    it('keeps the first few letters when asked', () => {
+      expect(initials('Vera of the Dark', 2)).toBe('VO');
+      expect(initials('Quinn', 2)).toBe('Q');
+      expect(initials('  ', 2)).toBe('?');
     });
   });
 

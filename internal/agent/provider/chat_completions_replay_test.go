@@ -143,8 +143,8 @@ func TestChatCompletionsFinal_ContinueWithAppendsReplyThenUser(t *testing.T) {
 	}
 }
 
-// DeepSeek (thinking on by default, 400 without it) and Qwen (read with preserve_thinking) get the
-// tool-call turn's reasoning_content echoed back, through the shared reasoningChatAdapter.
+// DeepSeek (thinking on by default, 400 without it), Qwen (read with preserve_thinking) and Moonshot
+// (wants the whole assistant message back) get the tool-call turn's reasoning_content echoed back, through the shared reasoningChatAdapter.
 func TestReasoningChatAdapters_ReplayReasoningContentOnToolCall(t *testing.T) {
 	for name, build := range map[string]func(baseURL string) AgentAdapter{
 		"deepseek": func(baseURL string) AgentAdapter {
@@ -152,6 +152,9 @@ func TestReasoningChatAdapters_ReplayReasoningContentOnToolCall(t *testing.T) {
 		},
 		"qwen": func(baseURL string) AgentAdapter {
 			return NewQwenAdapter(NewQwenProvider("k", baseURL, nil, nil), openai.ChatCompletionNewParams{Model: "qwen3.7-plus"}, nil, nil)
+		},
+		"moonshot": func(baseURL string) AgentAdapter {
+			return NewMoonshotAdapter(NewMoonshotProvider("k", baseURL, nil, nil), openai.ChatCompletionNewParams{Model: "kimi-k3.1-pro"}, nil, nil)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

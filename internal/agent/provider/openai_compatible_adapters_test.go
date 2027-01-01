@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The Mistral, DeepSeek, Qwen, Xiaomi, Meta, and Local adapters are near-identical
+// The Mistral, DeepSeek, Qwen, Xiaomi, Meta, Moonshot, and Local adapters are near-identical
 // wrappers over the same OpenAI-compatible Chat Completions API — this file
 // drives them all through one shared table rather than duplicating the same
 // assertions for each. Local differs in one respect (no streaming path),
@@ -61,6 +61,13 @@ func openAICompatSpecs() []openAICompatSpec {
 			supportsStreaming: true,
 			newAdapter: func(baseURL string) AgentAdapter {
 				return NewMetaAdapter(NewMetaProvider("test-key", baseURL, nil, nil), params(), nil, nil)
+			},
+		},
+		{
+			name:              "moonshot",
+			supportsStreaming: true,
+			newAdapter: func(baseURL string) AgentAdapter {
+				return NewMoonshotAdapter(NewMoonshotProvider("test-key", baseURL, nil, nil), params(), nil, nil)
 			},
 		},
 		{
@@ -439,6 +446,7 @@ func TestOpenAICompatibleAdapters_DisabledToolsAreFilteredAtConstruction(t *test
 	require.Len(t, NewQwenAdapter(NewQwenProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
 	require.Len(t, NewXiaomiAdapter(NewXiaomiProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
 	require.Len(t, NewMetaAdapter(NewMetaProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
+	require.Len(t, NewMoonshotAdapter(NewMoonshotProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
 }
 
 func TestDefaultBaseURLFallbacks(t *testing.T) {
@@ -447,6 +455,7 @@ func TestDefaultBaseURLFallbacks(t *testing.T) {
 	require.NotEmpty(t, DefaultQwenBaseURL)
 	require.NotEmpty(t, DefaultXiaomiBaseURL)
 	require.NotEmpty(t, DefaultMetaBaseURL)
+	require.NotEmpty(t, DefaultMoonshotBaseURL)
 	require.NotEmpty(t, DefaultLocalBaseURL)
 
 	// An empty baseURL argument must fall back to the provider's documented
@@ -456,6 +465,7 @@ func TestDefaultBaseURLFallbacks(t *testing.T) {
 	require.NotNil(t, NewQwenProvider("k", "", nil, nil))
 	require.NotNil(t, NewXiaomiProvider("k", "", nil, nil))
 	require.NotNil(t, NewMetaProvider("k", "", nil, nil))
+	require.NotNil(t, NewMoonshotProvider("k", "", nil, nil))
 	require.NotNil(t, NewLocalProvider("", nil, nil))
 }
 

@@ -11,7 +11,6 @@ import (
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
-	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/lib/pq"
 	"go.uber.org/zap"
 )
@@ -64,12 +63,8 @@ func NewClient(logger *zap.Logger) (*ent.Client, *sql.DB, error) {
 			{"host", dbHost}, {"port", dbPort}, {"user", dbUser},
 			{"password", dbPass}, {"dbname", dbName}, {"sslmode", sslMode},
 		})
-	case "mysql":
-		dbDriver = dialect.MySQL
-		dsn = fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?parseTime=true",
-			dbUser, dbPass, dbHost, dbPort, dbName)
 	default:
-		return nil, nil, fmt.Errorf("invalid database type: %q", dbType)
+		return nil, nil, fmt.Errorf("invalid database type: %q (only postgres is supported)", dbType)
 	}
 
 	// Create driver with MaxIdleConns and MaxOpenConns

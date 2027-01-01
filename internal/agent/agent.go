@@ -60,6 +60,8 @@ type Agent struct {
 	XiaomiProvider *provider.XiaomiProvider
 	// MetaProvider is non-nil when META_API_KEY is configured.
 	MetaProvider *provider.MetaProvider
+	// MoonshotProvider is non-nil when MOONSHOT_API_KEY is configured.
+	MoonshotProvider *provider.MoonshotProvider
 	// LocalProvider is non-nil when LLMBackend == "local"; talks to a real
 	// local OpenAI-compatible server (e.g. Ollama, LM Studio).
 	LocalProvider  *provider.LocalProvider
@@ -239,6 +241,8 @@ type AgentConfig struct {
 	XiaomiBaseURL string
 	// MetaBaseURL overrides Meta's OpenAI-compatible base URL; optional.
 	MetaBaseURL string
+	// MoonshotBaseURL overrides Moonshot's OpenAI-compatible base URL; optional.
+	MoonshotBaseURL string
 }
 
 // NewAgent creates a new agent wired to every provider this deployment can
@@ -371,6 +375,12 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		a.MetaProvider = provider.NewMetaProvider("", cfg.MetaBaseURL, tel, cfg.HTTPClient)
 	} else {
 		logger.Info("no Meta credential configured; Muse models will be unavailable")
+	}
+
+	if cfg.KeyResolver.Configured(models.ModelProviderMoonshot) {
+		a.MoonshotProvider = provider.NewMoonshotProvider("", cfg.MoonshotBaseURL, tel, cfg.HTTPClient)
+	} else {
+		logger.Info("no Moonshot credential configured; Kimi models will be unavailable")
 	}
 
 	a.imageGenerators = buildImageGenerators(cfg, a)

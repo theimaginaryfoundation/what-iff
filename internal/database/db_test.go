@@ -1,9 +1,11 @@
 package database
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lib/pq"
+	"go.uber.org/zap"
 )
 
 // The quoting rules are lib/pq's, so the result has to parse there too.
@@ -38,9 +40,18 @@ func TestDatabaseTypeDefaultsToPostgres(t *testing.T) {
 }
 
 func TestDatabaseTypeUsesConfiguredValue(t *testing.T) {
+	t.Setenv("DB_TYPE", "sqlite3")
+	if got := databaseType(); got != "sqlite3" {
+		t.Fatalf("databaseType() = %q, want sqlite3", got)
+	}
+}
+
+func TestNewClientRefusesAnotherDatabase(t *testing.T) {
+	t.Setenv("DB_PASSWORD", "secret")
 	t.Setenv("DB_TYPE", "mysql")
-	if got := databaseType(); got != "mysql" {
-		t.Fatalf("databaseType() = %q, want mysql", got)
+	_, _, err := NewClient(zap.NewNop())
+	if err == nil || !strings.Contains(err.Error(), `"mysql"`) || !strings.Contains(err.Error(), "postgres") {
+		t.Fatalf("NewClient() error = %v, want one that names mysql and the supported postgres", err)
 	}
 }
 

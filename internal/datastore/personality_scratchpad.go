@@ -42,40 +42,26 @@ func JoinScratchpadNote(current, note string) string {
 // onto ScratchpadHistory: a run of appended notes would otherwise push the last checkpoint
 // rewrites out of the ten-entry history.
 func (d *Datastore) AppendPersonalityScratchpad(ctx context.Context, userID, personalityID uuid.UUID, note string, maxChars int) (*models.Personality, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Personality, error) {
+		current, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityID)
+		if err != nil {
+			return nil, err
 		}
-	}()
 
-	current, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityID)
-	if err != nil {
-		return nil, rollbackWith(tx, d.logger, err)
-	}
+		updated := JoinScratchpadNote(current.Scratchpad, note)
+		if maxChars > 0 && utf8.RuneCountInString(updated) > maxChars {
+			return nil, ErrScratchpadFull
+		}
 
-	updated := JoinScratchpadNote(current.Scratchpad, note)
-	if maxChars > 0 && utf8.RuneCountInString(updated) > maxChars {
-		return nil, rollbackWith(tx, d.logger, ErrScratchpadFull)
-	}
-
-	saved, err := tx.Personality.UpdateOneID(personalityID).
-		SetScratchpad(updated).
-		Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
-		return nil, rollbackWith(tx, d.logger, err)
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-	return toPersonalityModel(saved), nil
+		saved, err := tx.Personality.UpdateOneID(personalityID).
+			SetScratchpad(updated).
+			Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
+			return nil, err
+		}
+		return toPersonalityModel(saved), nil
+	})
 }
 
 // RewritePersonalityScratchpad saves a checkpoint rewrite that was generated from base, the
@@ -85,37 +71,23 @@ func (d *Datastore) AppendPersonalityScratchpad(ctx context.Context, userID, per
 // trailing whitespace, which an append trims. A stored scratchpad that no longer starts with base
 // (replaced in the meantime) is overwritten, as UpdatePersonalityScratchpad would. Either way the previous version goes onto ScratchpadHistory.
 func (d *Datastore) RewritePersonalityScratchpad(ctx context.Context, userID, personalityID uuid.UUID, base, rewritten string) (*models.Personality, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Personality, error) {
+		current, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityID)
+		if err != nil {
+			return nil, err
 		}
-	}()
 
-	current, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityID)
-	if err != nil {
-		return nil, rollbackWith(tx, d.logger, err)
-	}
-
-	updated := rewrittenKeepingLateNotes(current.Scratchpad, base, rewritten)
-	saved, err := tx.Personality.UpdateOneID(personalityID).
-		SetScratchpad(updated).
-		SetScratchpadHistory(buildScratchpadHistory(current.Scratchpad, current.ScratchpadHistory)).
-		Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
-		return nil, rollbackWith(tx, d.logger, err)
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-	return toPersonalityModel(saved), nil
+		updated := rewrittenKeepingLateNotes(current.Scratchpad, base, rewritten)
+		saved, err := tx.Personality.UpdateOneID(personalityID).
+			SetScratchpad(updated).
+			SetScratchpadHistory(buildScratchpadHistory(current.Scratchpad, current.ScratchpadHistory)).
+			Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
+			return nil, err
+		}
+		return toPersonalityModel(saved), nil
+	})
 }
 
 // rewrittenKeepingLateNotes is rewritten plus whatever was appended to stored after base was read.

@@ -6,13 +6,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/memory"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
-	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -48,70 +46,55 @@ type memoryScopeTarget struct {
 // the audit row) must stay best-effort: it may fail without undoing the move, and it must not
 // depend on state the transaction could have rolled back.
 func (d *Datastore) MoveMemoryScope(ctx context.Context, userID, memoryID uuid.UUID, move models.MemoryScopeMove) (*models.Memory, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	existing, err := tx.Memory.Query().
-		Where(memory.ID(memoryID), memory.HasOwnerWith(user.ID(userID))).
-		WithChat(func(q *ent.ChatQuery) { q.WithPersonality() }).
-		Only(ctx)
-	if err != nil {
-		tx.Rollback()
+	var before, moved *ent.Memory
+	err := d.inTx(ctx, func(tx *ent.Tx) error {
+		var err error
+		before, err = tx.Memory.Query().
+			Where(memory.ID(memoryID), memory.HasOwnerWith(user.ID(userID))).
+			WithChat(func(q *ent.ChatQuery) { q.WithPersonality() }).
+			Only(ctx)
 		if ent.IsNotFound(err) {
-			return nil, ErrMemoryNotFound
+			return ErrMemoryNotFound
 		}
-		return nil, err
-	}
-
-	target, err := d.memoryScopeMoveTarget(ctx, tx, userID, existing, move)
+		if err != nil {
+			return err
+		}
+		target, err := d.memoryScopeMoveTarget(ctx, tx, userID, before, move)
+		if err != nil || target.matches(before) {
+			return err
+		}
+		moved, err = target.writeTx(ctx, tx, memoryID)
+		return err
+	})
 	if err != nil {
-		tx.Rollback()
 		return nil, err
 	}
-	if target.matches(existing) {
-		tx.Rollback()
-		return toMemoryModel(existing), nil
+	if moved == nil {
+		return toMemoryModel(before), nil
 	}
+	d.auditMemoryScopeMove(ctx, userID, before, moved)
+	return toMemoryModel(moved), nil
+}
 
+// writeTx puts the memory there and returns it as it is afterwards.
+func (t memoryScopeTarget) writeTx(ctx context.Context, tx *ent.Tx, memoryID uuid.UUID) (*ent.Memory, error) {
 	update := tx.Memory.UpdateOneID(memoryID).
-		SetScope(target.scope).
+		SetScope(t.scope).
 		SetUpdatedAt(time.Now())
-	if target.pinned != nil {
-		update.SetPinnedPersonalityID(*target.pinned)
+	if t.pinned != nil {
+		update.SetPinnedPersonalityID(*t.pinned)
 	} else {
 		update.ClearPinnedPersonalityID()
 	}
-	if target.chatID != nil {
-		update.SetChatID(*target.chatID)
+	if t.chatID != nil {
+		update.SetChatID(*t.chatID)
 	} else {
 		update.ClearChat()
 	}
-	if _, err := update.Save(ctx); err != nil {
-		tx.Rollback()
+	if err := update.Exec(ctx); err != nil {
 		return nil, err
 	}
-
-	moved, err := tx.Memory.Query().Where(memory.ID(memoryID)).WithChat().Only(ctx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	d.auditMemoryScopeMove(ctx, userID, existing, moved)
-	return toMemoryModel(moved), nil
+	return tx.Memory.Query().Where(memory.ID(memoryID)).WithChat().Only(ctx)
 }
 
 // memoryScopeMoveTarget validates move against the memory and resolves where it lands.
@@ -140,12 +123,8 @@ func (d *Datastore) memoryScopeMoveTarget(ctx context.Context, tx *ent.Tx, userI
 		if personalityID == nil || *personalityID == uuid.Nil {
 			return memoryScopeTarget{}, fmt.Errorf("%w: choose the personality to pin the memory to", ErrMemoryScopeMove)
 		}
-		owned, err := d.personalityOwnedByUser(ctx, tx, userID, *personalityID)
-		if err != nil {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, *personalityID); err != nil {
 			return memoryScopeTarget{}, err
-		}
-		if !owned {
-			return memoryScopeTarget{}, ErrPersonalityNotFound
 		}
 		return memoryScopeTarget{scope: memory.ScopeUser, chatID: origin, pinned: personalityID}, nil
 

@@ -84,7 +84,7 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 }
 
 // generateAssistantForMessageOpenAIChatCompletions drives a chat turn through an
-// OpenAI-compatible Chat Completions API (Mistral, DeepSeek, Qwen, Xiaomi MiMo, Meta).
+// OpenAI-compatible Chat Completions API (Mistral, DeepSeek, Qwen, Xiaomi MiMo, Meta, Moonshot).
 // Gemini uses a separate path for tool-call compatibility.
 func (a *Agent) generateAssistantForMessageOpenAIChatCompletions(ctx context.Context, userID uuid.UUID, chatJob *models.Job, chatMessage *models.ChatMessage, chatCtx *chatContext, modelContext *provider.ModelContext) (*models.ChatMessage, *provider.GenerateResponse, error) {
 	build := func(mc *provider.ModelContext) (provider.AgentAdapter, error) {
@@ -170,6 +170,13 @@ func (a *Agent) openAIChatCompletionsAdapter(chatCtx *chatContext, params openai
 		provider.ApplyMetaReasoning(&params, chatCtx.reasoningEffort)
 		applyTurnOutputCapChat(&params, chatCtx)
 		return provider.NewMetaAdapter(a.MetaProvider, params, functionTools, disabledTools), nil
+	case models.ModelProviderMoonshot:
+		if a.MoonshotProvider == nil {
+			return nil, providerNotConfigured("Moonshot model %q requested but MOONSHOT_API_KEY is not configured", chatCtx.model)
+		}
+		provider.ApplyMoonshotReasoning(&params, chatCtx.reasoningEffort)
+		applyTurnOutputCapChat(&params, chatCtx)
+		return provider.NewMoonshotAdapter(a.MoonshotProvider, params, functionTools, disabledTools), nil
 	default:
 		return nil, fmt.Errorf("unsupported OpenAI Chat Completions provider %q for model %q", chatCtx.modelProvider, chatCtx.model)
 	}

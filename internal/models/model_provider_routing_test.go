@@ -94,6 +94,7 @@ func TestUsesOpenAIChatCompletionsAPI(t *testing.T) {
 		{provider: "qwen", model: "qwen-plus", want: true},
 		{provider: "xiaomi", model: "mimo-v2.5-pro", want: true},
 		{provider: "meta", model: "muse-ember-1.1", want: true},
+		{provider: "moonshot", model: "kimi-k3", want: true},
 		{provider: "openai", model: "gpt-5.1", want: false},
 		{provider: "anthropic", model: "claude-sonnet-4-6", want: false},
 		{provider: "", model: "custom-model", want: false},

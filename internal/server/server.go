@@ -304,6 +304,7 @@ func (s *Server) setupRoutes() {
 		QwenBaseURL:        s.config.QwenBaseURL,
 		XiaomiBaseURL:      s.config.XiaomiBaseURL,
 		MetaBaseURL:        s.config.MetaBaseURL,
+		MoonshotBaseURL:    s.config.MoonshotBaseURL,
 
 		// A connection model's calls go to the address and with the key its
 		// connection holds, so they stay off the credential transport too.
@@ -634,6 +635,7 @@ func (s *Server) dependencyHosts() []telemetry.HTTPTransportOption {
 		telemetry.WithDependencyHost(s.config.QwenBaseURL, telemetry.DependencyQwen),
 		telemetry.WithDependencyHost(s.config.XiaomiBaseURL, telemetry.DependencyXiaomi),
 		telemetry.WithDependencyHost(s.config.MetaBaseURL, telemetry.DependencyMeta),
+		telemetry.WithDependencyHost(s.config.MoonshotBaseURL, telemetry.DependencyMoonshot),
 	}
 }
 
