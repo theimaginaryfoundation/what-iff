@@ -3,7 +3,6 @@ package personality
 import (
 	"errors"
 	"net/http"
-	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -40,7 +39,7 @@ func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	originalName := fileAttachment.Name
-	fileAttachment.Name = normalizeAttachmentName(originalName, strings.TrimSpace(r.FormValue("title")))
+	fileAttachment.Name = handlerutils.UploadName(originalName, strings.TrimSpace(r.FormValue("title")))
 	if description := strings.TrimSpace(r.FormValue("description")); description != "" {
 		fileAttachment.Description = &description
 	}
@@ -64,19 +63,4 @@ func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, createdAttachment)
-}
-
-func normalizeAttachmentName(originalName, providedTitle string) string {
-	if providedTitle == "" {
-		return originalName
-	}
-	title := strings.TrimSpace(filepath.Base(providedTitle))
-	if title == "" {
-		return originalName
-	}
-	originalExt := filepath.Ext(originalName)
-	if filepath.Ext(title) == "" && originalExt != "" {
-		return title + originalExt
-	}
-	return title
 }
