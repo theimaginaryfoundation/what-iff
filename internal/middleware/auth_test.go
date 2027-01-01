@@ -115,6 +115,25 @@ func TestAuthMiddlewareRefusesBadCredentials(t *testing.T) {
 	}
 }
 
+// A database that cannot be read says nothing about the session: answered as 401, it would have the
+// app and API clients drop a sign-in that is still good.
+func TestAuthMiddlewareKeepsTheSessionWhenTheAccountCannotBeRead(t *testing.T) {
+	client := newUserDB(t)
+	u := newUser(client, "user").SaveX(t.Context())
+	require.NoError(t, client.Close())
+
+	for name, mw := range map[string]func(http.Handler) http.Handler{
+		"required": AuthMiddleware(client, nil, zap.NewNop()),
+		"optional": OptionalAuthMiddleware(client, nil, zap.NewNop()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, reached := serve(mw, http.MethodGet, "/api/chat", bearer(t, u.ID))
+			assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			assert.Nil(t, reached, "the handler ran")
+		})
+	}
+}
+
 func TestAuthMiddlewarePutsTheUserInContext(t *testing.T) {
 	client := newUserDB(t)
 	admin := client.Role.Create().SetName("admin").SaveX(t.Context())
