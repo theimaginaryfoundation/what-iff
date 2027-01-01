@@ -146,6 +146,8 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   readonly galleryPersonalityQuery = signal('');
   readonly galleryPersonalityDropdownOpen = signal(false);
   readonly personalityCatalog = signal<readonly Personality[]>([]);
+  /** Whether the list has loaded once: until then an empty one does not mean there are none. */
+  private readonly personalityCatalogLoaded = signal(false);
   readonly newThread = output<void>();
   readonly generatePersonality = output<void>();
 
@@ -227,32 +229,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     return options.filter(option => option.label.toLowerCase().includes(query));
   });
 
-  readonly selectedPersonalityCards = computed(() => {
-    const byId = new Map(this.personalityCatalog().map(persona => [persona.id, persona]));
-    return this.selectedPersonalityIds()
-      .map(id => {
-        const personality = byId.get(id);
-        const label = personality?.name ?? 'Unknown personality';
-        return {
-          id,
-          label,
-          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: initials(label, 2),
-          placeholderColor: colorFromLabel(label),
-        };
-      })
-      .filter(
-        (
-          value,
-        ): value is {
-          id: string;
-          label: string;
-          coverUrl: string | null;
-          initials: string;
-          placeholderColor: string;
-        } => value !== null,
-      );
-  });
+  readonly selectedPersonalityCards = computed(() => this.personalityCards(this.selectedPersonalityIds()));
   readonly galleryFilteredPersonalityOptions = computed(() => {
     const selected = new Set(this.gallerySelectedPersonalityIds());
     const query = this.galleryPersonalityQuery().trim().toLowerCase();
@@ -260,32 +237,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     if (!query) return options;
     return options.filter(option => option.name.toLowerCase().includes(query));
   });
-  readonly gallerySelectedPersonalityCards = computed(() => {
-    const byId = new Map(this.personalityCatalog().map(persona => [persona.id, persona]));
-    return this.gallerySelectedPersonalityIds()
-      .map(id => {
-        const personality = byId.get(id);
-        if (!personality) return null;
-        return {
-          id,
-          label: personality.name,
-          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: initials(personality.name, 2),
-          placeholderColor: colorFromLabel(personality.name),
-        };
-      })
-      .filter(
-        (
-          value,
-        ): value is {
-          id: string;
-          label: string;
-          coverUrl: string | null;
-          initials: string;
-          placeholderColor: string;
-        } => value !== null,
-      );
-  });
+  readonly gallerySelectedPersonalityCards = computed(() => this.personalityCards(this.gallerySelectedPersonalityIds()));
   readonly galleryFilterMode = computed(() => this.galleryView.associationFilterMode());
   readonly gallerySelectedPersonalityIds = computed(() => this.galleryView.selectedPersonalityIds());
   readonly galleryGlobalDisabled = computed(() => this.galleryView.mode() === 'expressions');
@@ -300,32 +252,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     if (!query) return options;
     return options.filter(option => option.name.toLowerCase().includes(query));
   });
-  readonly modeSelectedPersonalityCards = computed(() => {
-    const byId = new Map(this.personalityCatalog().map(persona => [persona.id, persona]));
-    return this.modeSelectedPersonalityIds()
-      .map(id => {
-        const personality = byId.get(id);
-        if (!personality) return null;
-        return {
-          id,
-          label: personality.name,
-          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: initials(personality.name, 2),
-          placeholderColor: colorFromLabel(personality.name),
-        };
-      })
-      .filter(
-        (
-          value,
-        ): value is {
-          id: string;
-          label: string;
-          coverUrl: string | null;
-          initials: string;
-          placeholderColor: string;
-        } => value !== null,
-      );
-  });
+  readonly modeSelectedPersonalityCards = computed(() => this.personalityCards(this.modeSelectedPersonalityIds()));
   readonly memoryPersonalityQuery = signal('');
   readonly memoryPersonalityDropdownOpen = signal(false);
   readonly skillPersonalityQuery = signal('');
@@ -343,32 +270,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     if (!query) return options;
     return options.filter(option => option.name.toLowerCase().includes(query));
   });
-  readonly memorySelectedPersonalityCards = computed(() => {
-    const byId = new Map(this.personalityCatalog().map(persona => [persona.id, persona]));
-    return this.memorySelectedPersonalityIds()
-      .map(id => {
-        const personality = byId.get(id);
-        if (!personality) return null;
-        return {
-          id,
-          label: personality.name,
-          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: initials(personality.name, 2),
-          placeholderColor: colorFromLabel(personality.name),
-        };
-      })
-      .filter(
-        (
-          value,
-        ): value is {
-          id: string;
-          label: string;
-          coverUrl: string | null;
-          initials: string;
-          placeholderColor: string;
-        } => value !== null,
-      );
-  });
+  readonly memorySelectedPersonalityCards = computed(() => this.personalityCards(this.memorySelectedPersonalityIds()));
   readonly skillFilterMode = computed<'all' | 'global' | 'personality'>(() => {
     const filters = this.ritualView.filters();
     if (filters.globalOnly) return 'global';
@@ -391,32 +293,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     if (!query) return options;
     return options.filter(option => option.name.toLowerCase().includes(query));
   });
-  readonly skillSelectedPersonalityCards = computed(() => {
-    const byId = new Map(this.personalityCatalog().map(persona => [persona.id, persona]));
-    return this.skillSelectedPersonalityIds()
-      .map(id => {
-        const personality = byId.get(id);
-        if (!personality) return null;
-        return {
-          id,
-          label: personality.name,
-          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: initials(personality.name, 2),
-          placeholderColor: colorFromLabel(personality.name),
-        };
-      })
-      .filter(
-        (
-          value,
-        ): value is {
-          id: string;
-          label: string;
-          coverUrl: string | null;
-          initials: string;
-          placeholderColor: string;
-        } => value !== null,
-      );
-  });
+  readonly skillSelectedPersonalityCards = computed(() => this.personalityCards(this.skillSelectedPersonalityIds()));
 
   ngOnInit(): void {
     this.syncThreadListPersonalityFilter();
@@ -431,9 +308,32 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
         )
         .subscribe(results => {
           // A failed refresh keeps the last good list; only a failed first load leaves it empty.
-          if (results) this.personalityCatalog.set(results);
+          if (!results) return;
+          this.personalityCatalog.set(results);
+          this.personalityCatalogLoaded.set(true);
         }),
     );
+  }
+
+  /**
+   * The cards of the personalities a view is filtered by. One that is no longer in the list gets a card
+   * too: it still narrows the view, so there has to be a way to take it off. Nothing is known about any
+   * of them until the list loads.
+   */
+  private personalityCards(ids: readonly string[]) {
+    if (!this.personalityCatalogLoaded()) return [];
+    const byId = this.personalitiesById();
+    return ids.map(id => {
+      const personality = byId.get(id);
+      const label = personality?.name ?? 'Unknown personality';
+      return {
+        id,
+        label,
+        coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
+        initials: initials(label, 2),
+        placeholderColor: colorFromLabel(label),
+      };
+    });
   }
 
   ngOnDestroy(): void {

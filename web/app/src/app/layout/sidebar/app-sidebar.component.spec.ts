@@ -555,6 +555,57 @@ describe('AppSidebarComponent', () => {
     expect(currentCatalog(fixture)).toEqual(before);
   });
 
+  describe('a personality that no longer exists in a filter', () => {
+    const views = [
+      {
+        url: '/gallery',
+        pick: () => galleryViewStub.selectedPersonalityIds.set(['deleted']),
+        saved: () => galleryViewStub.setSelectedPersonalityIds,
+      },
+      {
+        url: '/mode',
+        pick: () => modeViewStub.selectedPersonalityIds.set(['deleted']),
+        saved: () => modeViewStub.setSelectedPersonalityIds,
+      },
+      {
+        url: '/memories',
+        pick: () => memoryViewStub.selectedPersonalityIds.set(['deleted']),
+        saved: () => memoryViewStub.setSelectedPersonalityIds,
+      },
+      {
+        url: '/skills',
+        pick: () => ritualViewStub.filters.update((filters: object) => ({ ...filters, personalityIds: ['deleted'] })),
+        saved: () => ritualViewStub.setFilters,
+      },
+    ];
+    const cards = (fixture: ReturnType<typeof create>): (string | undefined)[] =>
+      [...fixture.nativeElement.querySelectorAll('.app-sidebar__carousel-name')].map(name => name.textContent?.trim());
+
+    it.each(views)('$url shows it, so it can be taken off, also when none are left', view => {
+      routerUrlSpy.mockReturnValue(view.url);
+      view.pick();
+      for (const existing of [undefined, of([])]) {
+        if (existing) personalityService.listAllPersonalities.mockReturnValue(existing);
+        view.saved().mockClear();
+        const fixture = create();
+        expect(cards(fixture)).toEqual(['Unknown personality']);
+
+        fixture.nativeElement.querySelector('[aria-label="Remove Unknown personality from filter"]').click();
+
+        expect(view.saved()).toHaveBeenCalledTimes(1);
+        fixture.destroy();
+      }
+    });
+
+    it('is not guessed at before the personalities are loaded', () => {
+      routerUrlSpy.mockReturnValue('/memories');
+      memoryViewStub.selectedPersonalityIds.set(['ada']);
+      personalityService.listAllPersonalities.mockReturnValue(new Subject());
+
+      expect(cards(create())).toEqual([]);
+    });
+  });
+
   function currentCatalog(fixture: ReturnType<typeof create>) {
     return [...fixture.componentInstance.personalityCatalog()];
   }
