@@ -160,7 +160,7 @@ func TestApplyChatCompletionsReasoning(t *testing.T) {
 		{"moonshot medium", ApplyMoonshotReasoning, "kimi-k3", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "high"}, true},
 		{"moonshot high", ApplyMoonshotReasoning, "kimi-k3.1-pro", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "max"}, true},
 		{"moonshot flash medium", ApplyMoonshotReasoning, "kimi-k3.2-flash", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "medium"}, true},
-		{"moonshot flash high", ApplyMoonshotReasoning, "kimi-k3.2-flash", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "max"}, true},
+		{"moonshot flash high", ApplyMoonshotReasoning, "kimi-k3.2-flash", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "high"}, true},
 		{"mistral off", ApplyMistralReasoning, "mistral-large-4", models.ReasoningEffortOff, map[string]any{"reasoning_effort": "none"}, false},
 		{"meta unset", ApplyMetaReasoning, "muse-ember-1.1", "", map[string]any{"reasoning_effort": "low"}, true},
 		{"meta off", ApplyMetaReasoning, "muse-ember-1.1", models.ReasoningEffortOff, map[string]any{"reasoning_effort": "minimal"}, true},

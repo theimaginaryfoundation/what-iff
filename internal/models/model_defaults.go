@@ -452,6 +452,14 @@ var AvailableModels = []ModelConfig{
 		VisionSupport: true,
 		Provider:      ModelProviderMoonshot,
 	},
+	{
+		Name:          "kimi-k3.2-flash",
+		DisplayName:   "Kimi K3.2 Flash",
+		Description:   "Moonshot's fast, low-cost Kimi reasoning model for everyday work, with image understanding.",
+		ToolSupport:   true,
+		VisionSupport: true,
+		Provider:      ModelProviderMoonshot,
+	},
 }
 
 // GetDefaultModel returns the ModelConfig for the default model
