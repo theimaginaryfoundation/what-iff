@@ -234,6 +234,11 @@ func resolveSlackPost(ctx context.Context, store slackToolStore, chat *models.Ch
 			}
 		}
 	}
+	if len(match) == 0 {
+		match = looseChannelMatches(bindings, args.Channel, func(b models.SlackBinding) (string, string, string) {
+			return b.TeamName, b.ChannelName, b.ChannelID
+		})
+	}
 	switch len(match) {
 	case 0:
 		if chat.IsSandboxed() {

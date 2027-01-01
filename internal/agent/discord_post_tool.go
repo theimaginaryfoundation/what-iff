@@ -349,7 +349,9 @@ func resolveDiscordPost(ctx context.Context, store discordToolStore, chat *model
 		}
 	}
 	if len(match) == 0 {
-		match = looseChannelMatches(bindings, args.Channel)
+		match = looseChannelMatches(bindings, args.Channel, func(b models.DiscordBinding) (string, string, string) {
+			return b.GuildName, b.ChannelName, b.ChannelID
+		})
 	}
 	switch len(match) {
 	case 0:
@@ -372,26 +374,27 @@ func resolveDiscordPost(ctx context.Context, store discordToolStore, chat *model
 }
 
 // looseChannelMatches finds the channels args names once case, spacing, punctuation and
-// decoration are ignored, when no exact label matched (what-iff#353). Discord channel names are
+// decoration are left out, when nothing matched the name as it is written. Channel names are
 // often decorated ("🤖・agent-speakeasy") and people and models name them loosely ("Agent
-// Speakeasy"); both mean the same channel. A "Server/channel" name is compared with the
-// qualified label, a bare one with the channel's name. Nothing matches a name that has no
-// letters or digits.
-func looseChannelMatches(bindings []models.DiscordBinding, channel string) []int {
-	guild, name := "", channel
+// Speakeasy"); both mean the same channel. names gives a channel's group (the server, workspace or
+// community it is in), name and id. A "Group/channel" name is compared with both, a bare one with
+// the channel's name. Nothing matches a name that has no letters or digits.
+func looseChannelMatches[B any](bindings []B, channel string, names func(B) (group, name, id string)) []int {
+	group, name := "", channel
 	if i := strings.LastIndex(channel, "/"); i >= 0 {
-		guild, name = channel[:i], channel[i+1:]
+		group, name = channel[:i], channel[i+1:]
 	}
-	wantName, wantGuild := looseChannel(name), looseChannel(guild)
+	wantName, wantGroup := looseChannel(name), looseChannel(group)
 	if wantName == "" {
 		return nil
 	}
 	var match []int
 	for i, b := range bindings {
-		if looseChannel(b.ChannelName) != wantName && b.ChannelID != strings.TrimSpace(name) {
+		bGroup, bName, bID := names(b)
+		if looseChannel(bName) != wantName && bID != strings.TrimSpace(name) {
 			continue
 		}
-		if wantGuild != "" && looseChannel(b.GuildName) != wantGuild {
+		if wantGroup != "" && looseChannel(bGroup) != wantGroup {
 			continue
 		}
 		match = append(match, i)

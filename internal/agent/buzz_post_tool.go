@@ -234,6 +234,11 @@ func resolveBuzzPost(ctx context.Context, store buzzToolStore, chat *models.Chat
 			}
 		}
 	}
+	if len(match) == 0 {
+		match = looseChannelMatches(bindings, args.Channel, func(b models.BuzzBinding) (string, string, string) {
+			return b.CommunityName, b.ChannelName, b.ChannelID
+		})
+	}
 	switch len(match) {
 	case 0:
 		if chat.IsSandboxed() {
