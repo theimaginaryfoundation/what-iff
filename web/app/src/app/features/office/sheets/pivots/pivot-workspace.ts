@@ -350,10 +350,11 @@ export class PivotWorkspace {
     this.entries.update(list => list.filter(e => e.id !== id));
     if (!this.entries().some(e => e.cachePath === entry.cachePath)) {
       const records = this.recordsPath(entry.cachePath);
-      if (records) delete this.preserved.parts[records];
       delete this.preserved.parts[entry.cachePath];
       delete this.preserved.rels[entry.cachePath];
       this.preserved.pivotCaches = this.preserved.pivotCaches.filter(c => c.path !== entry.cachePath);
+      // Another cache can name the same records.
+      if (records && !this.preserved.pivotCaches.some(c => this.recordsPath(c.path) === records)) delete this.preserved.parts[records];
       this.caches.delete(entry.cachePath);
     }
   }
