@@ -14,7 +14,7 @@ type ForkChatParams struct {
 	// IncludeMessage keeps the branch-point message in the branch (continue after it). When false
 	// the branch ends just before it — used to re-ask a user turn differently ("what if I'd said…").
 	IncludeMessage bool
-	// Name overrides the generated "What if: <parent>" name when non-empty.
+	// Name overrides the generated "[fork]: <parent>" name (numbered from the second on) when non-empty.
 	Name string
 }
 
@@ -26,7 +26,8 @@ const (
 	// and copies only the messages after that checkpoint, so older turns are summarized, not copied.
 	ForkContextFromCheckpoint ForkContextSource = "checkpoint"
 	// ForkContextFromThreadStart: the parent had too few checkpoints before the branch point, so the
-	// branch copies every message from the start of the thread and has no summary.
+	// branch copies every message from the start of the thread and has no summary. A long copy (an
+	// import branched inside its summarized history) is summarized on the branch's first use.
 	ForkContextFromThreadStart ForkContextSource = "thread_start"
 )
 

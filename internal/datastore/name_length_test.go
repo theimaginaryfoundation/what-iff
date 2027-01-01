@@ -22,12 +22,12 @@ func TestNames_AreLimitedInCharacters(t *testing.T) {
 	f := seedForkThread(t, ds, 1)
 	ctx := context.Background()
 
-	// "What if: " and 66 three-byte characters are 207 bytes.
+	// "[fork]: " and 66 three-byte characters are 206 bytes.
 	name := strings.Repeat("漢", 66)
 	require.NoError(t, ds.dbClient.Chat.UpdateOneID(f.chatID).SetName(name).Exec(ctx))
 	res, err := ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[1], IncludeMessage: true})
 	require.NoError(t, err)
-	require.Equal(t, "What if: "+name, forkRow(t, ds, res.Chat.ID).Name)
+	require.Equal(t, "[fork]: "+name, forkRow(t, ds, res.Chat.ID).Name)
 
 	for field, tc := range map[string]struct {
 		validate func(string) error

@@ -94,19 +94,19 @@ type ChatRehydrationInfo struct {
 }
 
 // NeedsRehydration reports whether the chat is an imported one that still lacks its one-time
-// summary and is not already being summarized or done ("failed" qualifies, so it is retried), or
-// one that remote sync flagged stale (messages arrived past its summary; see settleRemoteSummary).
+// summary and is not already being summarized or done, or any chat flagged stale: it has more
+// messages past its summary, if it has one, than a reply reads (see settleRemoteSummary and
+// planPreLogFork). A "failed" run without a summary qualifies, so it is retried.
 func (i ChatRehydrationInfo) NeedsRehydration() bool {
-	if !i.Imported {
-		return false
-	}
-	if i.State == models.RehydrationStateStale {
+	switch i.State {
+	case models.RehydrationStateStale:
 		return true
+	case models.RehydrationStateFailed:
+		return !i.Summarized
+	case models.RehydrationStateNone:
+		return i.Imported && !i.Summarized
 	}
-	if i.Summarized {
-		return false
-	}
-	return i.State == models.RehydrationStateNone || i.State == models.RehydrationStateFailed
+	return false
 }
 
 // GetChatRehydrationInfo returns the rehydration state of a chat with whether it was imported and
@@ -130,10 +130,10 @@ func (d *Datastore) GetChatRehydrationInfo(ctx context.Context, userID, chatID u
 	}, nil
 }
 
-// ClaimChatRehydration atomically moves an imported thread that still needs its one-time summary
-// to "pending" and reports whether this caller won the claim. A thread qualifies when it was
-// imported (source set), has no checkpoint summary and is not already pending, processing or ready
-// ("failed" qualifies, so a later attempt retries), or when remote sync flagged it stale; unless
+// ClaimChatRehydration atomically moves a thread that needs summarizing (the same threads as
+// NeedsRehydration) to "pending" and reports whether this caller won the claim. A thread qualifies
+// when it was imported (source set), has no checkpoint summary and no state yet, when an earlier
+// attempt failed and left it without a summary, or when it is flagged stale; unless
 // includeArchived is set it must also be unarchived. The conditional update makes concurrent attempts (two tabs, a refetch on focus, a
 // turn racing an open) start the summary job exactly once.
 // Ownership is enforced in the WHERE clause; a chat that does not qualify is not an error.
@@ -142,14 +142,16 @@ func (d *Datastore) ClaimChatRehydration(ctx context.Context, userID, chatID uui
 		Where(
 			entchat.ID(chatID),
 			entchat.HasOwnerWith(user.ID(userID)),
-			entchat.SourceNotNil(),
-			entchat.SourceNEQ(""),
 			entchat.Or(
 				entchat.And(
 					entchat.Or(entchat.CheckpointSummaryIsNil(), entchat.CheckpointSummary("")),
 					entchat.Or(
-						entchat.RehydrationStateIsNil(),
-						entchat.RehydrationStateIn(models.RehydrationStateNone, models.RehydrationStateFailed),
+						entchat.RehydrationState(models.RehydrationStateFailed),
+						entchat.And(
+							entchat.SourceNotNil(),
+							entchat.SourceNEQ(""),
+							entchat.Or(entchat.RehydrationStateIsNil(), entchat.RehydrationState(models.RehydrationStateNone)),
+						),
 					),
 				),
 				entchat.RehydrationState(models.RehydrationStateStale),

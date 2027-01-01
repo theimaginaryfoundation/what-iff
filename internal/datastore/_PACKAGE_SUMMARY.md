@@ -32,7 +32,9 @@ A write that links a row to an id from a request checks first that the id is the
     It works on positions in the parent's live messages in thread order (`forkThreadOrder`), not timestamp comparisons.
     `planForkContext` picks the context: eligible checkpoints are compaction events with a written summary whose boundary reply is live and before the last copied message.
     The base is the second-to-last of them (`forkExtraCheckpointSegments`), so the branch copies from the start of the segment before the one it branches in; it gets the base's summary, and its window starts one microsecond after the base boundary.
-    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread): that is refused with `ErrForkHistoryNotLogged`.
+    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread, or a branch).
+    `planPreLogFork` then starts from the branch's own starting summary, the newest eligible checkpoint or the parent's current summary, whichever first covers only shared history, else copies from the start; a copy longer than a reply reads is flagged `stale`, so its first use summarizes it.
+    `nextForkName` names a branch "[fork]: <thread>", then "[fork 2]: <thread>", numbering a branch of a branch with the original's others.
     A sandboxed thread is refused with `ErrForkSandboxed`.
     `forkCheckpointCount` sets the counter so the branch's next checkpoint comes on the parent's cadence, counted from the newest eligible checkpoint.
     Copies settings (context depth, turn settings, voice autoplay), live messages and their tool calls; never superseded messages, attachments or context items.

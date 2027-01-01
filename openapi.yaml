@@ -8569,13 +8569,15 @@ paths:
         summary of everything older (`context_from: checkpoint`). For example, with checkpoints after
         messages 5 and 25, branching at 30 copies 6-30 on the summary of 0-5. With fewer than two
         checkpoints before the branch point it copies from the start of the thread with no summary
-        (`thread_start`). Copies thread settings (model, personality, mood, tools, tags, MCP servers,
+        (`thread_start`). A thread with a summary that no recorded checkpoint explains (an import, or a
+        branch) starts the branch from that summary when it covers only shared history; otherwise every
+        message up to the branch point is copied, and a long copy is summarized on the branch's first use
+        (`rehydration_state`). Copies thread settings (model, personality, mood, tools, tags, MCP servers,
         context depth, reasoning effort, agent loop, voice autoplay), each copied message's text,
         generation metadata and tool calls, and the thread memories from before the branch point.
         Superseded messages are never copied, and neither are attachments, context snapshots or
-        bookmarks. The parent is not modified. Sandboxed threads, and threads whose earlier history was
-        imported or summarized before checkpoints were recorded (until they have two recorded
-        checkpoints before the branch point), can't be branched (409).
+        bookmarks. The parent is not modified. Sandboxed threads can't be
+        branched (409).
       tags: [Chat Management]
       parameters:
         - name: id
@@ -8618,8 +8620,7 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: >-
-            The thread can't be branched: it is sandboxed, or its history before the branch point was
-            imported or summarized before checkpoints were recorded
+            The thread can't be branched because it is sandboxed
           content:
             application/json:
               schema:
@@ -14779,7 +14780,9 @@ components:
         name:
           type: string
           maxLength: 200
-          description: 'Optional branch name; defaults to "What if: <parent name>".'
+          description: >-
+            Optional branch name. Defaults to "[fork]: <parent name>", then "[fork 2]: <parent name>" and
+            so on. A branch of a branch is numbered with the original's other branches.
       required:
         - message_id
 
@@ -14802,7 +14805,7 @@ components:
           description: >-
             Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary
             and were not copied, so a client can say so. `thread_start`: every message from the start of
-            the thread was copied and there is no summary.
+            the thread was copied and there is no summary yet.
         copied_from_message_id:
           type: string
           format: uuid

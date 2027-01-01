@@ -21,7 +21,7 @@ type forkChatRequest struct {
 	// IncludeMessage keeps the branch-point message (default true). False ends the branch just
 	// before it, for re-asking a user turn differently.
 	IncludeMessage *bool `json:"include_message"`
-	// Name optionally overrides the generated "What if: <parent>" name.
+	// Name optionally overrides the generated "[fork]: <parent>" name.
 	Name string `json:"name"`
 }
 
@@ -90,10 +90,6 @@ func (h *Handler) ForkChat(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, datastore.ErrForkSandboxed):
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Sandboxed threads can't be branched yet", nil)
-		return
-	case errors.Is(err, datastore.ErrForkHistoryNotLogged):
-		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet,
-			"This thread can't be branched at this message: its earlier history was imported or summarized before checkpoints were recorded", nil)
 		return
 	case err != nil:
 		h.logger.Error("failed to fork chat",

@@ -51,7 +51,7 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
   The claim is atomic, so repeated opens start one job.
   The frontend's post-import picker reuses this path: selecting threads simply PATCHes `archived=false` on each, so no dedicated "prepare" endpoint exists.
 - **Thread branches (`fork.go`, ADR 0x063):** `POST /chat/{id}/fork` (`ForkChat`) creates a branch via `Store.ForkChat` and returns it with `copied_messages`, `copied_memories`, `context_from` (`checkpoint` / `thread_start`) and `copied_from_message_id`.
-  A sandboxed thread, or one whose history predates its checkpoint log, gets 409.
+  A sandboxed thread gets 409.
   `GET /chat/{id}/lineage` (`GetChatLineage`) returns the parent (flagged `deleted` when gone, and `earlier_messages_summarized` from `Store.BranchOmitsParentHistory`) and the direct branches.
 - **Resuming a running turn:** `GET /chat/{chatId}/active-job` (`GetActiveChatJob`) returns the turn job to follow in the chat (`datastore.FindActiveTurnJobForChat`), with its `job_type`, the `message_id` it answers, and for a scheduled run its `job_run` (ADR 0x040; a webhook background run or the welcome has none) (204 when idle).
   That is a user's turn (`chat_message`) or a scheduled job's or webhook's run (`agent_job_run`); a run keyed by the chat id answers no saved message, so it has no `message_id` (ADR 0x039).
