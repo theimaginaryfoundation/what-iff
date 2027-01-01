@@ -707,9 +707,13 @@ export class DiscordTabComponent implements OnInit {
     this.patchForm(bot.id, { guilds: [], channels: [], guildId: '', channelId: '', loading: true });
     // The persona's existing threads are an optional alternative to a new relay thread; a
     // failure to list them leaves the (safe) new-thread default.
-    this.chats
-      .listChatsPage(1, 50, { personality_id: bot.personality_id })
-      .subscribe({ next: page => this.patchForm(bot.id, { threads: page.results ?? [] }), error: () => undefined });
+    this.chats.listChatsPage(1, 50, { personality_id: bot.personality_id }).subscribe({
+      next: page => {
+        // The channel may be connected, and the form closed, by the time the threads arrive.
+        if (this.connectFor(bot.id)) this.patchForm(bot.id, { threads: page.results ?? [] });
+      },
+      error: () => undefined,
+    });
     try {
       const guilds = await firstValueFrom(this.discord.listGuilds(bot.id));
       this.patchForm(bot.id, { guilds, loading: false });
