@@ -189,7 +189,7 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 	if err != nil {
 		a.logger.Error("thread rehydration: failed to create job", zap.String("chat_id", chatID.String()), zap.Error(err))
 		// Release the claim so the next open retries; left pending, nothing would ever run it.
-		if serr := a.ds.SetChatRehydrationState(detachedCtx, userID, chatID, models.RehydrationStateFailed); serr != nil {
+		if serr := a.ds.FailChatRehydration(detachedCtx, userID, chatID); serr != nil {
 			a.logger.Error("thread rehydration: failed to mark failed after job error", zap.String("chat_id", chatID.String()), zap.Error(serr))
 		}
 		return false
@@ -392,7 +392,7 @@ func (a *Agent) completeRehydrationOfGoneChat(ctx context.Context, userID, chatI
 
 func (a *Agent) failRehydration(ctx context.Context, userID, chatID, jobID uuid.UUID, reason string) {
 	a.logger.Error("thread rehydration failed", zap.String("chat_id", chatID.String()), zap.String("reason", reason))
-	if err := a.ds.SetChatRehydrationState(ctx, userID, chatID, models.RehydrationStateFailed); err != nil {
+	if err := a.ds.FailChatRehydration(ctx, userID, chatID); err != nil {
 		a.logger.Error("thread rehydration: failed to mark failed", zap.String("chat_id", chatID.String()), zap.Error(err))
 	}
 	if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusFailed, reason); err != nil {

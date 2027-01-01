@@ -121,6 +121,29 @@ func TestReleaseDeadRehydrations_ReleasesOnlyDeadRuns(t *testing.T) {
 	}
 }
 
+// Whatever it was doing, a thread whose summary failed is claimed again by its next use.
+func TestFailChatRehydration(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+
+	for _, summary := range []string{"", "earlier summary"} {
+		chatID := rehydratingChat(t, ds, userID, models.RehydrationStateProcessing, summary, 0, 0)
+		require.NoError(t, ds.FailChatRehydration(ctx, userID, chatID))
+		info, err := ds.GetChatRehydrationInfo(ctx, userID, chatID)
+		require.NoError(t, err)
+		require.True(t, info.NeedsRehydration(), "summary %q", summary)
+		claimed, err := ds.ClaimChatRehydration(ctx, userID, chatID, false)
+		require.NoError(t, err)
+		require.True(t, claimed, "summary %q", summary)
+	}
+
+	done := rehydratingChat(t, ds, userID, models.RehydrationStateReady, "done", 0, 0)
+	require.NoError(t, ds.FailChatRehydration(ctx, userID, done))
+	require.Equal(t, models.RehydrationStateReady, ds.dbClient.Chat.GetX(ctx, done).RehydrationState)
+}
+
 func TestInterruptChatRehydration(t *testing.T) {
 	ds, cleanup := newFinalizeChatJobTestDatastore(t)
 	defer cleanup()

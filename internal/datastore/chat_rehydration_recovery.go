@@ -66,6 +66,15 @@ func (d *Datastore) InterruptChatRehydration(ctx context.Context, userID, chatID
 	})
 }
 
+// FailChatRehydration releases a chat whose summary could not be made, so its next use tries again. A
+// chat with no summary in flight is left alone.
+func (d *Datastore) FailChatRehydration(ctx context.Context, userID, chatID uuid.UUID) error {
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		_, err := releaseRehydratingChatTx(ctx, tx, userID, chatID)
+		return err
+	})
+}
+
 // ReleaseDeadRehydrations runs ReleaseDeadChatRehydration for every chat whose summary job, or whose
 // own row while it waits for a summary, has gone staleAfter without a write, and returns how many
 // chats it released. One that fails does not stop the others.
