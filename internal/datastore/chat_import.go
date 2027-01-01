@@ -181,6 +181,8 @@ func importConversationTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, con
 		Exist(ctx)
 	if err != nil && ctx.Err() != nil {
 		// Not this conversation's fault: the outer loop detects the cancellation and returns early.
+		// The context is asked, not the error, because a driver can report a query that was cut off as
+		// an error of its own ("interrupt", a closed connection) that is not context.Canceled.
 		return uuid.Nil, errImportCancelled
 	}
 	if err != nil {
