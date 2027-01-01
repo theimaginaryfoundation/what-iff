@@ -208,9 +208,14 @@ func TestPostgres_ParallelMemoryFoldsAllCount(t *testing.T) {
 	const folds = 8
 	errs := make([]error, folds)
 	runTogether(folds, func(i int) {
-		_, errs[i] = ds.PersistMemoryMergeGroup(ctx, userID, chatID, models.MemoryMergeGroupProposal{
-			CanonicalContent: "Likes tea", Scope: "User", Confidence: models.MemoryConfidenceMedium,
-		}, 2, &survivor.ID, nil, nil, uuid.Nil, nil, nil)
+		_, errs[i] = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+			ChatID: chatID,
+			Group: models.MemoryMergeGroupProposal{
+				CanonicalContent: "Likes tea", Scope: "User", Confidence: models.MemoryConfidenceMedium,
+			},
+			DuplicatesFolded: 2,
+			SurvivorMemoryID: &survivor.ID,
+		})
 	})
 	for _, err := range errs {
 		require.NoError(t, err)

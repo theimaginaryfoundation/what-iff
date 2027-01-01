@@ -450,25 +450,6 @@ func sandboxedCompactionLiveMemories(chatID uuid.UUID, live []*models.Memory) []
 	return own
 }
 
-// mergeOptions are the datastore options for a link group: a sandboxed chat's is confined to
-// memories that chat created (datastore.WithChatMemoriesOnly).
-func mergeOptions(sandboxed bool) []datastore.MergeGroupOption {
-	if sandboxed {
-		return []datastore.MergeGroupOption{datastore.WithChatMemoriesOnly()}
-	}
-	return nil
-}
-
-// foldMemberOptions is mergeOptions plus the new members' combined origin. A group with no new
-// member passes no origin, leaving the stored members' origins to decide the survivor's.
-func foldMemberOptions(fold memoryFoldPlan, sandboxed bool) []datastore.MergeGroupOption {
-	opts := mergeOptions(sandboxed)
-	if fold.NewOrigin != nil {
-		opts = append(opts, datastore.WithNewMemberOrigin(*fold.NewOrigin))
-	}
-	return opts
-}
-
 // applyMemoryCompactionPlan embeds where needed and writes fold/link plans to the datastore.
 // Decision logic (no-op guards, survivor selection, link eligibility) lives in planMemoryCompaction.
 // Plans treat Group as immutable — do not mutate fold.Group / link.Group before persistence.
@@ -508,20 +489,19 @@ func (a *Agent) applyMemoryCompactionPlan(
 		// adopt the canonical phrasing when embedding is set and the survivor is not starred);
 		// new-only groups (no survivor) create the row and attach it to compaction.created_memories
 		// with no merge event — collapsing brand-new extractions does not change existing agent state.
-		mem, err := a.ds.PersistMemoryMergeGroup(
-			ctx,
-			userID,
-			chatID,
-			fold.Group,
-			fold.DuplicatesFolded,
-			fold.SurvivorID,
-			fold.AbsorbIDs,
-			embedding,
-			activePersonalityID,
-			fold.SourceMembers,
-			compactionEventID,
-			foldMemberOptions(fold, sandboxed)...,
-		)
+		mem, err := a.ds.PersistMemoryMergeGroup(ctx, userID, datastore.MemoryMergeInput{
+			ChatID:              chatID,
+			Group:               fold.Group,
+			DuplicatesFolded:    fold.DuplicatesFolded,
+			SurvivorMemoryID:    fold.SurvivorID,
+			AbsorbMemoryIDs:     fold.AbsorbIDs,
+			Embedding:           embedding,
+			NewMemberOrigin:     fold.NewOrigin,
+			ActivePersonalityID: activePersonalityID,
+			SourceMembers:       fold.SourceMembers,
+			CompactionEventID:   compactionEventID,
+			ChatMemoriesOnly:    sandboxed,
+		})
 		if errors.Is(err, datastore.ErrMemoryNotFound) && len(fold.NewMembersAlone) > 0 {
 			// The survivor was archived after refreshStoredCandidates read it.
 			a.logger.Info("memory to fold into is gone; storing the new ones on their own")
@@ -570,19 +550,17 @@ func (a *Agent) applyMemoryCompactionPlan(
 			continue
 		}
 		// A new member left without a partner is stored too, as an ordinary memory.
-		if _, err := a.ds.PersistMemoryLinkGroup(
-			ctx,
-			userID,
-			chatID,
-			link.Scope,
-			link.Group.CanonicalContent,
-			link.ExistingIDs,
-			newMembers,
-			link.SourceMembers,
-			compactionEventID,
-			activePersonalityID,
-			mergeOptions(sandboxed)...,
-		); err != nil {
+		if _, err := a.ds.PersistMemoryLinkGroup(ctx, userID, datastore.MemoryLinkInput{
+			ChatID:              chatID,
+			Scope:               link.Scope,
+			Label:               link.Group.CanonicalContent,
+			ExistingMemberIDs:   link.ExistingIDs,
+			NewMembers:          newMembers,
+			ActivePersonalityID: activePersonalityID,
+			SourceMembers:       link.SourceMembers,
+			CompactionEventID:   compactionEventID,
+			ChatMemoriesOnly:    sandboxed,
+		}); err != nil {
 			a.logger.Error("failed to persist memory link group", zap.Error(err))
 			if len(newMembers) > 0 {
 				lost = append(lost, err)

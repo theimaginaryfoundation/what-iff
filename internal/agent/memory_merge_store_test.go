@@ -19,6 +19,7 @@ import (
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 )
@@ -129,6 +130,47 @@ func TestApplyMemoryCompactionPlan_StoresNewFactsWhenTheSurvivorIsGone(t *testin
 	require.Len(t, facts, 2)
 	require.Equal(t, []string{"Munich"}, facts[0].about)
 	require.Equal(t, []string{"Dana"}, facts[1].about)
+}
+
+// Whatever a sandboxed chat's plan says, its folds and links leave the account's memories alone and
+// what it stores stays in the chat. An ordinary chat's same plan reaches them.
+func TestApplyMemoryCompactionPlan_ConfinesASandboxedChat(t *testing.T) {
+	ctx := context.Background()
+	heard := models.MemoryOrigin{Provenance: models.MemoryProvenanceExternal, Speaker: "alice"}
+	for _, sandboxed := range []bool{true, false} {
+		f := newPagesFixture(t, "", nil)
+		folded := seedExtractionMemory(t, f.client, f.userID, "Lives in Berlin")
+		linked := seedExtractionMemory(t, f.client, f.userID, "Likes tea")
+		plan := planMemoryCompaction([]models.MemoryMergeGroupProposal{
+			mergeGroup(models.MemoryMergeRelationMerge, "Lives in Berlin", 0, 1),
+			mergeGroup(models.MemoryMergeRelationLink, "tastes", 2, 3),
+			mergeGroup(models.MemoryMergeRelationMerge, "Has a cat", 4),
+		}, []memoryMergeCandidate{
+			{Content: "Lives in Berlin", Scope: "User", Confidence: "high", MemoryID: &folded.ID},
+			{Content: "lives in berlin", Scope: "User", Confidence: "high", IsNew: true, Origin: heard},
+			{Content: "Likes tea", Scope: "User", Confidence: "high", MemoryID: &linked.ID},
+			{Content: "Likes cake", Scope: "User", Confidence: "high", IsNew: true, Origin: heard},
+			{Content: "Has a cat", Scope: "User", Confidence: "high", IsNew: true, Origin: heard},
+		})
+
+		_, err := f.a.applyMemoryCompactionPlan(ctx, f.userID, f.chat.ID, f.chat.PersonalityID, plan, nil, sandboxed)
+
+		foldedNow, linkedNow := f.client.Memory.GetX(ctx, folded.ID), f.client.Memory.GetX(ctx, linked.ID)
+		created := f.client.Memory.Query().Where(entmemory.Content("Has a cat")).OnlyX(ctx)
+		require.EqualValues(t, models.MemoryProvenanceExternal, created.Provenance, "a new memory keeps where it came from")
+		if sandboxed {
+			require.ErrorIs(t, err, datastore.ErrMemoryOutsideChat)
+			require.Equal(t, entmemory.ScopeChat, created.Scope)
+			require.Nil(t, foldedNow.ChainMetadata)
+			require.Nil(t, linkedNow.LinkGroupID)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, entmemory.ScopeUser, created.Scope)
+		require.NotNil(t, foldedNow.ChainMetadata)
+		require.EqualValues(t, models.MemoryProvenanceExternal, foldedNow.Provenance)
+		require.NotNil(t, linkedNow.LinkGroupID)
+	}
 }
 
 // The grouping model is asked to put each candidate in exactly one group. When it does not, every new

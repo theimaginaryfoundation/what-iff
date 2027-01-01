@@ -22,7 +22,7 @@ import (
 // Every write path of a turn takes its provenance from chatContext.memoryProvenance:
 // create_memory (createMemoryOrigin), checkpoint extraction and its merges and links
 // (compactMemoriesFromCheckpoint). A fold's survivor becomes external when any member is
-// (datastore.WithNewMemberOrigin, models.MergeOrigins).
+// (datastore.MemoryMergeInput.NewMemberOrigin, models.MergeOrigins).
 
 // memoryProvenanceForChat is the provenance memories written from chat get: external for a
 // relay thread (datastore.IsExternalRelayChat, sandboxed or not), user otherwise. A

@@ -277,11 +277,3 @@ func TestSandboxedCompactionLiveMemories_KeepsOnlyThisChatsMemories(t *testing.T
 	// A chat with no id keeps nothing (fail closed).
 	require.Empty(t, sandboxedCompactionLiveMemories(uuid.Nil, []*models.Memory{{ID: uuid.New()}}))
 }
-
-// A sandboxed chat's fold and link groups are confined to the chat in the datastore; an ordinary
-// chat's are not.
-func TestMergeOptions_AreOnlyForSandboxedChats(t *testing.T) {
-	t.Parallel()
-	require.Len(t, mergeOptions(true), 1)
-	require.Nil(t, mergeOptions(false))
-}

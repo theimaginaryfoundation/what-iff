@@ -88,8 +88,6 @@ func TestCompactionPlansCarryTheNewMembersOrigin(t *testing.T) {
 	require.NotNil(t, plan.Folds[0].NewOrigin)
 	assert.Equal(t, alice, *plan.Folds[0].NewOrigin, "the stored survivor's origin is the datastore's to combine")
 	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceExternal}, *plan.Folds[1].NewOrigin, "two speakers: none kept")
-	assert.Len(t, foldMemberOptions(plan.Folds[0], false), 1, "the new members' origin")
-	assert.Len(t, foldMemberOptions(plan.Folds[0], true), 2, "plus the chat-memories-only guard of a sandbox")
 
 	storedOnly := planFoldGroupForTest(t, candidates)
 	assert.Nil(t, storedOnly.NewOrigin, "a group without new members has no origin of its own")

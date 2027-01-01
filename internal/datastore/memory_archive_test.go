@@ -208,8 +208,14 @@ func TestArchiveMemory_FoldUndoReactivatingClearsTheArchive(t *testing.T) {
 	absorbed := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Drinks oolong", confidence: 0.6, embedding: foldTestVector(2)})
 
 	// 1. A fold absorbs the memory.
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes tea, especially oolong"), 3,
-		&survivorID, []uuid.UUID{absorbed}, foldTestVector(9), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            foldTestGroup("Likes tea, especially oolong"),
+		DuplicatesFolded: 3,
+		SurvivorMemoryID: &survivorID,
+		AbsorbMemoryIDs:  []uuid.UUID{absorbed},
+		Embedding:        foldTestVector(9),
+	})
 	require.NoError(t, err)
 	fold := foldTestEvent(t, ds, userID, survivorID)
 
