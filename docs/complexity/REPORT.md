@@ -1,6 +1,6 @@
 # Complexity report
 
-Generated 2026-12-29 from `9d4eedffbc35`.
+Generated 2027-01-01 from `d272ad3bf618`.
 Regenerate with `make complexity`; record a new point with
 `make complexity ARGS="--record"`.
 
@@ -8,24 +8,24 @@ Regenerate with `make complexity`; record a new point with
 
 | | Value | Since last point |
 |---|---|---|
-| Functions | 6,670 | +1,845 |
-| Cyclomatic complexity, mean | 5.14 | −0.08 |
-| Cognitive complexity, mean | 6.56 | −0.11 |
-| Functions over cyclomatic 30 | 48 | +12 |
-| Duplicated lines | 29.6% | −1.8 pt |
-| Go source lines | 196,639 | +50,328 |
+| Functions | 6,835 | +165 |
+| Cyclomatic complexity, mean | 5.10 | −0.05 |
+| Cognitive complexity, mean | 6.50 | −0.06 |
+| Functions over cyclomatic 30 | 47 | −1 |
+| Duplicated lines | 29.2% | −0.3 pt |
+| Go source lines | 199,465 | +2,826 |
 
 *Go source lines* counts every line of the measured files. The duplication
-percentage is over a smaller set — the 80,656 lines longer than 20 characters
+percentage is over a smaller set — the 81,710 lines longer than 20 characters
 that are not `//` comments — because a Go tree is full of `}` and
 `if err != nil {`, and counting those as duplicates would put the fraction
 near 1.0 in any repository and measure nothing.
 
 The two means are over different populations, so compare each to its own
 history and never to the other. `gocyclo` scores every function with a floor
-of 1, over all 6,670 of them.
+of 1, over all 6,835 of them.
 `gocognit` gives a straight-line function 0 and omits it, so its mean is over
-the 5,361 functions that branch at all.
+the 5,486 functions that branch at all.
 
 ## Worst functions
 
@@ -47,41 +47,41 @@ which is a different question from how bad it is.
 
 | Cognitive | Cyclomatic | Ratio | Listed | Function | Location |
 |---|---|---|---|---|---|
-| **113** | 57 | 1.98 | new | `(*Datastore).UpdateChat` ● | `internal/datastore/chat.go:887:1` |
-| **111** | 74 | 1.50 | new | `(*agentJobUpdater).update` ● | `internal/agent/update_agent_job_tool.go:122:1` |
-| **108** | 48 | 2.25 | new | `(*Handler).runAccountImport` ● | `internal/handlers/accountexport/import.go:193:1` |
-| **88** | 55 | 1.60 | new | `(*Agent).generateImageTool` ● | `internal/agent/generate_image_tool.go:143:1` |
-| **87** | 47 | 1.85 | new | `(*Datastore).AdminUpdateModel` ● | `internal/datastore/model.go:782:1` |
-| **87** | 57 | 1.53 | new | `(*Handler).UpdateAgentJob` ● | `internal/handlers/agentjob/update.go:43:1` |
-| **85** | 36 | 2.36 | new | `(*Datastore).ExportChat` | `internal/datastore/chatexport.go:26:1` |
-| **80** | 47 | 1.70 | new | `(*Datastore).CreateChat` ● | `internal/datastore/chat.go:125:1` |
-| **78** | 43 | 1.81 | new | `readComments` ● | `internal/officecomments/docx/parts.go:81:1` |
-| **77** | 66 | 1.17 | new | `(*Handler).UpdateMCPServer` ● | `internal/handlers/mcpserver/handler.go:471:1` |
-| **71** | 58 | 1.22 | new | `(*Service).runInbound` ● | `internal/discordrelay/inbound.go:20:1` |
-| **69** | 45 | 1.53 | new | `(*Datastore).CreateChatMessage` ● | `internal/datastore/chatmessage.go:302:1` |
-| **69** | 40 | 1.73 | new | `(*Datastore).UpdateRitual` | `internal/datastore/ritual.go:461:1` |
-| **68** | 39 | 1.74 | new | `main` | `cmd/buzz-rig/main.go:44:1` |
-| **68** | 42 | 1.62 | new | `New` | `internal/drawio/layout.go:63:1` |
+| **113** | 57 | 1.98 | 1mo | `(*Datastore).UpdateChat` ● | `internal/datastore/chat.go:888:1` |
+| **111** | 74 | 1.50 | 1mo | `(*agentJobUpdater).update` ● | `internal/agent/update_agent_job_tool.go:122:1` |
+| **108** | 48 | 2.25 | 1mo | `(*Handler).runAccountImport` ● | `internal/handlers/accountexport/import.go:193:1` |
+| **88** | 55 | 1.60 | 1mo | `(*Agent).generateImageTool` ● | `internal/agent/generate_image_tool.go:143:1` |
+| **87** | 47 | 1.85 | 1mo | `(*Datastore).AdminUpdateModel` ● | `internal/datastore/model.go:784:1` |
+| **87** | 57 | 1.53 | 1mo | `(*Handler).UpdateAgentJob` ● | `internal/handlers/agentjob/update.go:43:1` |
+| **85** | 36 | 2.36 | 1mo | `(*Datastore).ExportChat` | `internal/datastore/chatexport.go:26:1` |
+| **85** | 45 | 1.89 | 1mo | `readComments` ● | `internal/officecomments/docx/parts.go:84:1` |
+| **80** | 47 | 1.70 | 1mo | `(*Datastore).CreateChat` ● | `internal/datastore/chat.go:126:1` |
+| **79** | 68 | 1.16 | 1mo | `(*Handler).UpdateMCPServer` ● | `internal/handlers/mcpserver/handler.go:485:1` |
+| **71** | 58 | 1.22 | 1mo | `(*Service).runInbound` ● | `internal/discordrelay/inbound.go:20:1` |
+| **69** | 45 | 1.53 | 1mo | `(*Datastore).CreateChatMessage` ● | `internal/datastore/chatmessage.go:302:1` |
+| **68** | 39 | 1.74 | 1mo | `main` | `cmd/buzz-rig/main.go:44:1` |
+| **68** | 42 | 1.62 | 1mo | `New` | `internal/drawio/layout.go:63:1` |
+| **67** | 35 | 1.91 | new | `(*Datastore).persistImportedConversation` | `internal/datastore/chat_import.go:151:1` |
 
 ### By cyclomatic complexity
 
 | Cognitive | Cyclomatic | Ratio | Listed | Function | Location |
 |---|---|---|---|---|---|
-| 111 | **74** | 1.50 | new | `(*agentJobUpdater).update` ● | `internal/agent/update_agent_job_tool.go:122:1` |
-| 77 | **66** | 1.17 | new | `(*Handler).UpdateMCPServer` ● | `internal/handlers/mcpserver/handler.go:471:1` |
-| 71 | **58** | 1.22 | new | `(*Service).runInbound` ● | `internal/discordrelay/inbound.go:20:1` |
-| 113 | **57** | 1.98 | new | `(*Datastore).UpdateChat` ● | `internal/datastore/chat.go:887:1` |
-| 87 | **57** | 1.53 | new | `(*Handler).UpdateAgentJob` ● | `internal/handlers/agentjob/update.go:43:1` |
-| 88 | **55** | 1.60 | new | `(*Agent).generateImageTool` ● | `internal/agent/generate_image_tool.go:143:1` |
-| 57 | **48** | 1.19 | new | `init` | `cmd/api-server/main.go:65:1` |
-| 49 | **48** | 1.02 | new | `(*Manager).executeAgentJobWithOptions` | `internal/agentjobs/scheduler/job.go:291:1` |
-| 108 | **48** | 2.25 | new | `(*Handler).runAccountImport` ● | `internal/handlers/accountexport/import.go:193:1` |
-| 80 | **47** | 1.70 | new | `(*Datastore).CreateChat` ● | `internal/datastore/chat.go:125:1` |
-| 87 | **47** | 1.85 | new | `(*Datastore).AdminUpdateModel` ● | `internal/datastore/model.go:782:1` |
-| 69 | **45** | 1.53 | new | `(*Datastore).CreateChatMessage` ● | `internal/datastore/chatmessage.go:302:1` |
-| 54 | **45** | 1.20 | new | `(*Datastore).updateMemoryTx` | `internal/datastore/memory.go:566:1` |
-| 78 | **43** | 1.81 | new | `readComments` ● | `internal/officecomments/docx/parts.go:81:1` |
-| 54 | **43** | 1.26 | new | `NewConfig` | `internal/server/config.go:208:1` |
+| 111 | **74** | 1.50 | 1mo | `(*agentJobUpdater).update` ● | `internal/agent/update_agent_job_tool.go:122:1` |
+| 79 | **68** | 1.16 | 1mo | `(*Handler).UpdateMCPServer` ● | `internal/handlers/mcpserver/handler.go:485:1` |
+| 71 | **58** | 1.22 | 1mo | `(*Service).runInbound` ● | `internal/discordrelay/inbound.go:20:1` |
+| 113 | **57** | 1.98 | 1mo | `(*Datastore).UpdateChat` ● | `internal/datastore/chat.go:888:1` |
+| 87 | **57** | 1.53 | 1mo | `(*Handler).UpdateAgentJob` ● | `internal/handlers/agentjob/update.go:43:1` |
+| 88 | **55** | 1.60 | 1mo | `(*Agent).generateImageTool` ● | `internal/agent/generate_image_tool.go:143:1` |
+| 57 | **48** | 1.19 | 1mo | `init` | `cmd/api-server/main.go:65:1` |
+| 49 | **48** | 1.02 | 1mo | `(*Manager).executeAgentJobWithOptions` | `internal/agentjobs/scheduler/job.go:291:1` |
+| 108 | **48** | 2.25 | 1mo | `(*Handler).runAccountImport` ● | `internal/handlers/accountexport/import.go:193:1` |
+| 80 | **47** | 1.70 | 1mo | `(*Datastore).CreateChat` ● | `internal/datastore/chat.go:126:1` |
+| 87 | **47** | 1.85 | 1mo | `(*Datastore).AdminUpdateModel` ● | `internal/datastore/model.go:784:1` |
+| 69 | **45** | 1.53 | 1mo | `(*Datastore).CreateChatMessage` ● | `internal/datastore/chatmessage.go:302:1` |
+| 54 | **45** | 1.20 | 1mo | `(*Datastore).updateMemoryTx` | `internal/datastore/memory.go:566:1` |
+| 85 | **45** | 1.89 | 1mo | `readComments` ● | `internal/officecomments/docx/parts.go:84:1` |
+| 54 | **43** | 1.26 | 1mo | `NewConfig` | `internal/server/config.go:226:1` |
 
 ## The series
 
@@ -104,6 +104,7 @@ which is a different question from how bad it is.
 | 2026-10-31 | this repo | 3,425 | 5.18 | 6.67 | 28 | 33.6% | 108,535 |
 | 2026-11-30 | this repo | 4,825 | 5.22 | 6.67 | 36 | 31.4% | 146,311 |
 | 2026-12-29 | this repo | 6,670 | 5.14 | 6.56 | 48 | 29.6% | 196,639 |
+| 2027-01-01 | this repo | 6,835 | 5.10 | 6.50 | 47 | 29.2% | 199,465 |
 
 **† Not verifiable from this repository.** 12 early rows were measured from the
 private predecessor codebase this project was extracted from, before the

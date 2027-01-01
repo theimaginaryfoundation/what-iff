@@ -459,18 +459,45 @@
       "sourceLines": 196639,
       "comparedLines": 80656,
       "duplicated": 0.2956
+    },
+    {
+      "date": "2027-01-01",
+      "source": "this-repository",
+      "commit": "d272ad3bf61887d45f167116545a0918cccea3f9",
+      "commitDate": "2026-12-31",
+      "cyclomatic": {
+        "count": 6835,
+        "mean": 5.0973,
+        "p90": 11,
+        "p99": 27,
+        "max": 74,
+        "over15": 321,
+        "over30": 47
+      },
+      "cognitive": {
+        "count": 5486,
+        "mean": 6.5005,
+        "p90": 15,
+        "p99": 43,
+        "max": 113,
+        "over15": 541,
+        "over30": 138
+      },
+      "sourceLines": 199465,
+      "comparedLines": 81710,
+      "duplicated": 0.2923
     }
   ],
   "watchlist": {
     "datastore.(*Datastore).UpdateChat": {
       "pkg": "datastore",
       "func": "(*Datastore).UpdateChat",
-      "pos": "internal/datastore/chat.go:887:1",
+      "pos": "internal/datastore/chat.go:888:1",
       "cognitive": 113,
       "cyclomatic": 57,
       "ratio": 1.98,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "agent.(*agentJobUpdater).update": {
       "pkg": "agent",
@@ -480,7 +507,7 @@
       "cyclomatic": 74,
       "ratio": 1.5,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "accountexport.(*Handler).runAccountImport": {
       "pkg": "accountexport",
@@ -490,7 +517,7 @@
       "cyclomatic": 48,
       "ratio": 2.25,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "agent.(*Agent).generateImageTool": {
       "pkg": "agent",
@@ -500,17 +527,17 @@
       "cyclomatic": 55,
       "ratio": 1.6,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "datastore.(*Datastore).AdminUpdateModel": {
       "pkg": "datastore",
       "func": "(*Datastore).AdminUpdateModel",
-      "pos": "internal/datastore/model.go:782:1",
+      "pos": "internal/datastore/model.go:784:1",
       "cognitive": 87,
       "cyclomatic": 47,
       "ratio": 1.85,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "agentjob.(*Handler).UpdateAgentJob": {
       "pkg": "agentjob",
@@ -520,7 +547,7 @@
       "cyclomatic": 57,
       "ratio": 1.53,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "datastore.(*Datastore).ExportChat": {
       "pkg": "datastore",
@@ -530,37 +557,37 @@
       "cyclomatic": 36,
       "ratio": 2.36,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
-    },
-    "datastore.(*Datastore).CreateChat": {
-      "pkg": "datastore",
-      "func": "(*Datastore).CreateChat",
-      "pos": "internal/datastore/chat.go:125:1",
-      "cognitive": 80,
-      "cyclomatic": 47,
-      "ratio": 1.7,
-      "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "docx.readComments": {
       "pkg": "docx",
       "func": "readComments",
-      "pos": "internal/officecomments/docx/parts.go:81:1",
-      "cognitive": 78,
-      "cyclomatic": 43,
-      "ratio": 1.81,
+      "pos": "internal/officecomments/docx/parts.go:84:1",
+      "cognitive": 85,
+      "cyclomatic": 45,
+      "ratio": 1.89,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
+    },
+    "datastore.(*Datastore).CreateChat": {
+      "pkg": "datastore",
+      "func": "(*Datastore).CreateChat",
+      "pos": "internal/datastore/chat.go:126:1",
+      "cognitive": 80,
+      "cyclomatic": 47,
+      "ratio": 1.7,
+      "firstSeen": "2026-12-29",
+      "lastSeen": "2027-01-01"
     },
     "mcpserver.(*Handler).UpdateMCPServer": {
       "pkg": "mcpserver",
       "func": "(*Handler).UpdateMCPServer",
-      "pos": "internal/handlers/mcpserver/handler.go:471:1",
-      "cognitive": 77,
-      "cyclomatic": 66,
-      "ratio": 1.17,
+      "pos": "internal/handlers/mcpserver/handler.go:485:1",
+      "cognitive": 79,
+      "cyclomatic": 68,
+      "ratio": 1.16,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "discordrelay.(*Service).runInbound": {
       "pkg": "discordrelay",
@@ -570,7 +597,7 @@
       "cyclomatic": 58,
       "ratio": 1.22,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "datastore.(*Datastore).CreateChatMessage": {
       "pkg": "datastore",
@@ -580,17 +607,7 @@
       "cyclomatic": 45,
       "ratio": 1.53,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
-    },
-    "datastore.(*Datastore).UpdateRitual": {
-      "pkg": "datastore",
-      "func": "(*Datastore).UpdateRitual",
-      "pos": "internal/datastore/ritual.go:461:1",
-      "cognitive": 69,
-      "cyclomatic": 40,
-      "ratio": 1.73,
-      "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "main.main": {
       "pkg": "main",
@@ -600,7 +617,7 @@
       "cyclomatic": 39,
       "ratio": 1.74,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "drawio.New": {
       "pkg": "drawio",
@@ -610,7 +627,17 @@
       "cyclomatic": 42,
       "ratio": 1.62,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
+    },
+    "datastore.(*Datastore).persistImportedConversation": {
+      "pkg": "datastore",
+      "func": "(*Datastore).persistImportedConversation",
+      "pos": "internal/datastore/chat_import.go:151:1",
+      "cognitive": 67,
+      "cyclomatic": 35,
+      "ratio": 1.91,
+      "firstSeen": "2027-01-01",
+      "lastSeen": "2027-01-01"
     },
     "main.init": {
       "pkg": "main",
@@ -620,7 +647,7 @@
       "cyclomatic": 48,
       "ratio": 1.19,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "scheduler.(*Manager).executeAgentJobWithOptions": {
       "pkg": "scheduler",
@@ -630,7 +657,7 @@
       "cyclomatic": 48,
       "ratio": 1.02,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "datastore.(*Datastore).updateMemoryTx": {
       "pkg": "datastore",
@@ -640,15 +667,25 @@
       "cyclomatic": 45,
       "ratio": 1.2,
       "firstSeen": "2026-12-29",
-      "lastSeen": "2026-12-29"
+      "lastSeen": "2027-01-01"
     },
     "server.NewConfig": {
       "pkg": "server",
       "func": "NewConfig",
-      "pos": "internal/server/config.go:208:1",
+      "pos": "internal/server/config.go:226:1",
       "cognitive": 54,
       "cyclomatic": 43,
       "ratio": 1.26,
+      "firstSeen": "2026-12-29",
+      "lastSeen": "2027-01-01"
+    },
+    "datastore.(*Datastore).UpdateRitual": {
+      "pkg": "datastore",
+      "func": "(*Datastore).UpdateRitual",
+      "pos": "internal/datastore/ritual.go:461:1",
+      "cognitive": 69,
+      "cyclomatic": 40,
+      "ratio": 1.73,
       "firstSeen": "2026-12-29",
       "lastSeen": "2026-12-29"
     }
