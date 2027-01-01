@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import { Observable, catchError, throwError } from 'rxjs';
 import { environment } from '@environments/environment';
 import { apiErrorMessage } from '../utils/api-error.helpers';
@@ -136,13 +136,14 @@ export class MemoryService {
   }
 
   /**
-   * Export all memories as a ZIP archive download.
-   * Returns the raw blob; the caller is responsible for triggering the download.
+   * Export all memories as a ZIP archive. Returns the whole response, since its header holds the
+   * file name; the caller saves it.
    */
-  exportMemories(): Observable<Blob> {
+  exportMemories(): Observable<HttpResponse<Blob>> {
     return this.http
       .get(`${environment.apiUrl}/memory/export`, {
         responseType: 'blob',
+        observe: 'response',
       })
       .pipe(catchError(this.handleError));
   }

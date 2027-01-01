@@ -1,13 +1,14 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpHeaders, HttpResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { Router, ActivatedRoute } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { ProfileComponent } from './profile.component';
 import { AuthService } from '../../core/services/auth.service';
 import { ExternalAuthProvider, NoopExternalAuthProvider } from '../../core/auth/external-auth.provider';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { MemoryService } from '../../core/services/memory.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { UserResponse, UserPreferences } from '../../core/models/user.model';
@@ -1107,5 +1108,22 @@ describe('ProfileComponent', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(component.preferencesSuccessMessage()).toBe('Chat preferences updated successfully!');
     });
+  });
+
+  it('saves exported memories under the dated name the server gives the archive', () => {
+    const headers = new HttpHeaders({ 'Content-Disposition': 'attachment; filename="memories-20260102-030405.zip"' });
+    vi.spyOn(TestBed.inject(MemoryService), 'exportMemories').mockReturnValue(of(new HttpResponse({ body: new Blob(['zip']), headers })));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+
+    component.exportMemories();
+
+    expect(names).toEqual(['memories-20260102-030405.zip']);
+    expect(component.isExportingMemories()).toBe(false);
+    vi.restoreAllMocks();
   });
 });

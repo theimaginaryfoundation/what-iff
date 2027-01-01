@@ -1,4 +1,4 @@
-import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, HttpResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -353,16 +353,17 @@ describe('MemoryService', () => {
   });
 
   describe('exportMemories', () => {
-    it('GETs the export endpoint as a blob', () => {
-      let received: Blob | undefined;
-      service.exportMemories().subscribe(blob => (received = blob));
+    it('GETs the export endpoint as a blob, with the header that names the file', () => {
+      let received: HttpResponse<Blob> | undefined;
+      service.exportMemories().subscribe(response => (received = response));
 
       const req = httpMock.expectOne(`${environment.apiUrl}/memory/export`);
       expect(req.request.method).toBe('GET');
       expect(req.request.responseType).toBe('blob');
       const blob = new Blob(['zip-bytes']);
-      req.flush(blob);
-      expect(received).toBe(blob);
+      req.flush(blob, { headers: { 'Content-Disposition': 'attachment; filename="memories-20260101-000000.zip"' } });
+      expect(received?.body).toBe(blob);
+      expect(received?.headers.get('Content-Disposition')).toContain('memories-20260101-000000.zip');
     });
   });
 
