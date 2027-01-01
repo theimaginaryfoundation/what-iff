@@ -432,6 +432,17 @@ func TestErrSubagentToolsUnsupported_IsActionable(t *testing.T) {
 	require.ErrorContains(t, err, "tool-capable model")
 }
 
+// A connection's model is refused under its connection's name, whichever API the connection speaks.
+func TestSubagentToolSupport_NamesTheConnection(t *testing.T) {
+	t.Parallel()
+	for _, flavor := range []ConnectionFlavor{ConnectionFlavorAnthropic, ConnectionFlavorOpenAI} {
+		caps := subagentModelCapabilities{Provider: "custom", connection: &ConnectionEndpoint{Preset: "custom", Flavor: flavor}}
+		err := caps.checkToolSupport("my-model", make([]agenttools.FunctionToolSpec, 2))
+		require.ErrorContains(t, err, `custom model "my-model"`, string(flavor))
+		require.NoError(t, caps.checkToolSupport("my-model", nil), "nothing to refuse without tools")
+	}
+}
+
 // GLM always reasons, so a reply can use up its whole output cap on thinking: the sub-agent retries
 // once at a lower effort, as a chat turn does, and reports both calls for metering.
 func TestCallSubagentModel_ZAIRetriesAReplyCutOffBeforeAnyText(t *testing.T) {
