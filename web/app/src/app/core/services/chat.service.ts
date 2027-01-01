@@ -289,7 +289,7 @@ export class ChatService {
     const errorMessage = apiErrorMessage(error, 'An error occurred');
 
     console.error('Chat Service Error:', errorMessage);
-    return throwError(() => new Error(errorMessage));
+    return throwError(() => new Error(errorMessage, { cause: error }));
   }
 
   private cacheCreatedChat(chat: Chat): void {

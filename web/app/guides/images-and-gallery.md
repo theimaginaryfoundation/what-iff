@@ -22,7 +22,7 @@ Your personality decides these for each request, and you can steer any of them i
 
 ### <a id="provider"></a>Choosing the image provider
 
-If more than one image provider is available, you can choose which one makes your images in **Profile & Settings → Profile → Image generation → Image provider**. The options are **OpenAI (GPT Image)**, **Google (Gemini image)**, **Z.ai (GLM-Image)** and **Qwen (Qwen-Image)**. You can also switch it for a single thread from the **Generate Image** tool in the thread's **Tools** tab. Each provider has its own style and price, so it's worth trying a couple.
+If more than one image provider is available, you can choose which one makes your images in **Profile & Settings → Profile → Image generation → Image provider**. The options are **OpenAI (GPT Image)**, **Google (Gemini image)**, **Z.ai (GLM-Image)**, **Qwen (Qwen-Image)** and **Meta (Muse Image)**. You can also switch it for a single thread from the **Generate Image** tool in the thread's **Tools** tab. Each provider has its own style and price, so it's worth trying a couple.
 
 Portraits and expressions always use OpenAI, whatever you pick here.
 
@@ -32,7 +32,7 @@ To change an image you already have, ask in the same thread: "make the sky storm
 
 You can also hand it up to three reference images to work from, such as a photo of your dog, a colour palette, or a sketch of the layout you want. Attach them to your message (or type `/gallery` to pick from your Gallery) and say what each one is for.
 
-**Only OpenAI and Google can edit images.** If your provider is Z.ai or Qwen, your personality will tell you to switch providers first.
+**Only OpenAI and Google can edit images.** If your provider is Z.ai, Qwen or Meta, your personality will tell you to switch providers first.
 
 ### <a id="markup"></a>Show it what to change: Mark up
 
@@ -61,6 +61,7 @@ For a crop, a brightness tweak or a filter, open the image in the Gallery and ch
 - **Find things:** search by name, prompt or thread. Filter by **All**, **Images** or **Files**, by **Generated** or **Imported**, and by personality. Switch between **Grid** and **List**.
 - **Add things:** **Import file** adds an image, diagram or other file from your device.
 - **Open one** to rename it, download it full size, move it to a folder, start a new thread with it, add it to an existing thread, use it as an expression (**Assign as expression**), or delete it.
+- **Let your personality look:** ask it to open a picture from here ("look at garden-june.jpg from my Gallery"), in any thread that isn't sandboxed. See [Looking Things Up](memory-and-context.md#looking-back).
 - **Expression Manager**, the switch at the top, shows the expression images for each personality.
 
 **Deleting is permanent.** A deleted file can't be recovered, and threads that used it lose access to it.
@@ -89,6 +90,7 @@ Your image provider bills each image to your own key, at its own price for the m
 - Up to 3 reference images per edit, plus a painted area from Mark up.
 - Reference images must be PNG, JPEG or WebP, up to 20 MB each.
 - Uploads can be up to 30 MB. Large uploaded images are scaled down to 2048 pixels on the long side.
+- An image with a very large number of pixels is refused with "The image is too large to process". Ordinary camera and phone photos are fine. Make the image smaller, or, if it is a progressive JPEG (an export option in photo editors), save it as a standard one, and try again.
 
 ## Diagrams
 

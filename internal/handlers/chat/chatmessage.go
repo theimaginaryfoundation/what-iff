@@ -69,7 +69,7 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Parse request body
 	var req createChatMessageRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -321,7 +321,7 @@ func (h *Handler) SetChatMessageBookmark(w http.ResponseWriter, r *http.Request)
 	}
 
 	var req models.ChatMessageBookmarkRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

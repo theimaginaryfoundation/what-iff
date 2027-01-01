@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"strings"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -14,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/accountdeletion"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 // Account deletion storage (internal/accountdeletion owns the flow). The account_deletions row is
@@ -444,10 +444,8 @@ func (d *Datastore) FinishAccountDeletionPurge(ctx context.Context, id uuid.UUID
 // ErrAccountDeletionClaimLost: nothing was recorded, and that instance owns the row now.
 func (d *Datastore) FailAccountDeletionPurge(ctx context.Context, id uuid.UUID, owner, reason string, retryAt time.Time) error {
 	retryAt = retryAt.UTC()
-	if len(reason) > 1000 {
-		// Drop a character cut in half: Postgres refuses text that is not valid UTF-8.
-		reason = strings.ToValidUTF8(reason[:1000], "")
-	}
+	// The reason can quote another service's answer, and must not itself be what fails to save.
+	reason = utils.TruncateBytes(utils.StorableText(reason), 1000)
 	n, err := d.dbClient.AccountDeletion.Update().
 		Where(accountdeletion.ID(id), accountdeletion.ClaimedBy(owner)).
 		SetClaimedUntil(retryAt).

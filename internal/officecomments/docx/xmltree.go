@@ -3,7 +3,9 @@ package docx
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/officecomments"
@@ -48,6 +50,9 @@ func (n *node) attr(space, local string) (string, bool) {
 	return "", false
 }
 
+// contains reports whether x is written inside n.
+func (n *node) contains(x *node) bool { return n.start < x.start && x.end <= n.end }
+
 func (n *node) selfClosing() bool { return n.endStart == n.end }
 
 // walk visits n and its descendants in document order; enter returns false to skip a subtree,
@@ -76,6 +81,19 @@ func (n *node) all(space, local string) []*node {
 	return out
 }
 
+// topmost is all without the elements inside another with the name.
+func (n *node) topmost(space, local string) []*node {
+	var out []*node
+	n.walk(func(x *node) bool {
+		if x != n && x.is(space, local) {
+			out = append(out, x)
+			return false
+		}
+		return true
+	}, nil)
+	return out
+}
+
 // within reports whether n has an ancestor with the name.
 func (n *node) within(space, local string) bool {
 	for p := n.parent; p != nil; p = p.parent {
@@ -87,11 +105,14 @@ func (n *node) within(space, local string) bool {
 }
 
 // parseXML reads a part into a tree of its elements with their byte offsets.
-func parseXML(data []byte) (*node, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
+func parseXML(data []byte) (*node, error) { return parseInto(data, &officecomments.Nodes{}) }
+
+// parseInto is parseXML for a part whose tree is kept beside others counted on nodes.
+func parseInto(data []byte, nodes *officecomments.Nodes) (*node, error) {
+	dec := officecomments.NewDecoder(data)
 	doc := &node{}
 	cur := doc
-	depth := 0
+	texts := [][]byte{nil} // the text so far of each open element
 	for {
 		off := int(dec.InputOffset())
 		tok, err := dec.Token()
@@ -104,18 +125,20 @@ func parseXML(data []byte) (*node, error) {
 		end := int(dec.InputOffset())
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if depth++; depth > officecomments.MaxXMLDepth {
-				return nil, officecomments.ErrTooLarge
+			if err := nodes.Keep(len(t.Attr)); err != nil {
+				return nil, err
 			}
 			n := &node{space: t.Name.Space, local: t.Name.Local, attrs: t.Attr, parent: cur, start: off, startEnd: end}
 			cur.children = append(cur.children, n)
 			cur = n
+			texts = append(texts, nil)
 		case xml.EndElement:
-			depth--
+			cur.text = string(texts[len(texts)-1])
+			texts = texts[:len(texts)-1]
 			cur.endStart, cur.end = off, end
 			cur = cur.parent
 		case xml.CharData:
-			cur.text += string(t)
+			texts[len(texts)-1] = append(texts[len(texts)-1], t...)
 		}
 	}
 	if len(doc.children) == 0 {
@@ -139,12 +162,7 @@ type edit struct {
 // applyEdits applies edits that do not overlap; edits at the same place keep their order.
 func applyEdits(data []byte, edits []edit) []byte {
 	sorted := append([]edit(nil), edits...)
-	// Stable insertion sort by position: there are few edits.
-	for i := 1; i < len(sorted); i++ {
-		for j := i; j > 0 && sorted[j].from < sorted[j-1].from; j-- {
-			sorted[j], sorted[j-1] = sorted[j-1], sorted[j]
-		}
-	}
+	slices.SortStableFunc(sorted, func(a, b edit) int { return a.from - b.from })
 	var out bytes.Buffer
 	at := 0
 	for _, e := range sorted {
@@ -157,22 +175,25 @@ func applyEdits(data []byte, edits []edit) []byte {
 }
 
 // withNamespaces adds to a root element's start tag the declarations it lacks, as the browser does.
-func withNamespaces(data []byte, root *node, needed [][2]string) []edit {
-	tag := string(data[root.start:root.startEnd])
+// A root that uses one of the prefixes for something else cannot take the entries written with it.
+func withNamespaces(root *node, needed [][2]string) ([]edit, error) {
 	var add strings.Builder
 	for _, ns := range needed {
-		if !strings.Contains(tag, " xmlns:"+ns[0]+"=") {
+		switch space, ok := root.attr("xmlns", ns[0]); {
+		case !ok:
 			add.WriteString(` xmlns:` + ns[0] + `="` + ns[1] + `"`)
+		case space != ns[1]:
+			return nil, fmt.Errorf("%w: the prefix %s is taken", officecomments.ErrNotOffice, ns[0])
 		}
 	}
 	if add.Len() == 0 {
-		return nil
+		return nil, nil
 	}
 	at := root.startEnd - 1
 	if root.selfClosing() {
 		at--
 	}
-	return []edit{{at, at, add.String()}}
+	return []edit{{at, at, add.String()}}, nil
 }
 
 // appendChildren inserts xml as the root's last children, opening a self-closing root.

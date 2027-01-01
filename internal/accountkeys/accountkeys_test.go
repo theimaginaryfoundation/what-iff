@@ -22,6 +22,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/migrate"
 	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/reauth"
@@ -459,6 +460,8 @@ func TestRoutes_RejectBadInput(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	rec = serve(t, f, &f.alice, http.MethodPut, "/provider-keys/openai", `not json`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = serve(t, f, &f.alice, http.MethodPut, "/provider-keys/openai", keyBody(strings.Repeat("k", handlerutils.MaxJSONBodyBytes)))
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 }
 
 func TestRoutes_RequireAnAccount(t *testing.T) {

@@ -193,8 +193,11 @@ func (s *streamCall) answerServerRequest(ctx context.Context, msg serverMessage)
 		}
 		result, err := s.elicit(ctx, req)
 		if err != nil {
-			// The turn ended while the person was asked: tell the server, then stop reading.
-			_ = s.c.rpcRespond(context.WithoutCancel(ctx), s.server, msg.ID, ElicitationResult{Action: "cancel"}, nil, s.sessions)
+			// The turn ended while the person was asked: tell the server, then stop reading. The limit
+			// covers a token renewal too, so that the stop does not wait for one as well.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
+			defer cancel()
+			_ = s.c.rpcRespond(ctx, s.server, msg.ID, ElicitationResult{Action: "cancel"}, nil, s.sessions)
 			return err
 		}
 		return s.c.rpcRespond(ctx, s.server, msg.ID, result, nil, s.sessions)
@@ -218,6 +221,9 @@ func (s *streamCall) elicit(ctx context.Context, req ElicitationRequest) (Elicit
 	return s.handler.Elicit(ctx, s.server, s.toolName, req)
 }
 
+// answerTimeout bounds one POST of an answer to a server request.
+const answerTimeout = 15 * time.Second
+
 // rpcRespond POSTs our answer to a server request: a JSON-RPC response with the request's id.
 func (c *Client) rpcRespond(ctx context.Context, server *models.MCPServer, id json.RawMessage, result any, rpcErr *rpcError, sessions SessionState) error {
 	msg := map[string]any{"jsonrpc": "2.0", "id": id}
@@ -230,7 +236,27 @@ func (c *Client) rpcRespond(ctx context.Context, server *models.MCPServer, id js
 	if err != nil {
 		return err
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err = c.postResponse(ctx, server, payload, sessions)
+	if c.renewed(ctx, server, sessions, err) {
+		// The token ended while the person was answering. The tool is still waiting for the answer.
+		err = c.postResponse(ctx, server, payload, sessions)
+	}
+	// Neither is wrapped: the request that led here may have started a tool, and inSession would take
+	// this for a refusal of that request and send it again. The first is not even worded like one, since
+	// a connector's health is read from the text.
+	var refused *StatusError
+	switch {
+	case errors.As(err, &refused):
+		return fmt.Errorf("mcp server refused our answer to its request (status %d)", refused.Status)
+	case errors.Is(err, errAccessTokenRanOut):
+		return fmt.Errorf("could not answer the mcp server's request: %v", err)
+	}
+	return err
+}
+
+// postResponse makes one try at delivering an answer to a server request.
+func (c *Client) postResponse(ctx context.Context, server *models.MCPServer, payload []byte, sessions SessionState) error {
+	reqCtx, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
 	httpReq, err := c.newRPCRequest(reqCtx, server, payload, sessions)
 	if err != nil {
@@ -243,7 +269,7 @@ func (c *Client) rpcRespond(ctx context.Context, server *models.MCPServer, id js
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("mcp server refused our answer to its request (status %d)", resp.StatusCode)
+		return &StatusError{Method: "our answer", Status: resp.StatusCode}
 	}
 	return nil
 }
@@ -263,7 +289,7 @@ func (c *Client) newRPCRequest(ctx context.Context, server *models.MCPServer, pa
 	if v := getProtocolVersion(sessions, server); v != "" {
 		httpReq.Header.Set(protocolVersionHeader, v)
 	}
-	token, err := authHeaderForServer(server, time.Now().UTC())
+	token, err := authHeaderForServer(withTurnToken(server, sessions), time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}

@@ -159,9 +159,11 @@ func TestAdvancedLoop_StepLimitReturnsLatestReply(t *testing.T) {
 	var script []provider.MockScriptStep
 	script = append(script, provider.MockScriptStep{ToolUses: []provider.ToolUse{planUse(t, "p", models.PlanItem{Content: "a", Status: models.PlanItemPending})}})
 	for i := 0; i < 3; i++ {
+		// Each step does some work that succeeds (a call that only failed would count toward the
+		// stall guard), so the run reaches the step limit.
 		script = append(script,
 			provider.MockScriptStep{Text: fmt.Sprintf("reply %d", i)},
-			provider.MockScriptStep{ToolUses: []provider.ToolUse{unknownUse(fmt.Sprintf("u%d", i))}})
+			provider.MockScriptStep{ToolUses: []provider.ToolUse{planUse(t, fmt.Sprintf("p%d", i), models.PlanItem{Content: "a", Status: models.PlanItemPending})}})
 	}
 	script[len(script)-1] = provider.MockScriptStep{Text: "Done so far: a little. Still open: a."}
 	adapter := provider.NewMockAdapter(provider.MockAdapterConfig{Mode: provider.MockModeScripted, Script: script})

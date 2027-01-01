@@ -261,6 +261,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The request body is over 16 KiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -322,6 +331,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The request body is over 16 KiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -376,6 +394,15 @@ export interface paths {
                 };
                 /** @description Invalid refresh token */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The request body is over 16 KiB */
+                413: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -645,7 +672,10 @@ export interface paths {
         get?: never;
         /**
          * Update user password
-         * @description Updates the current user's password
+         * @description Updates the current user's password and ends the account's session, so earlier refresh tokens
+         *     stop working. The answer carries the tokens of a new session for the client that made the
+         *     change, which should replace the ones it holds. Access tokens already issued stay valid until
+         *     they expire.
          */
         put: {
             parameters: {
@@ -668,7 +698,10 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @example Password updated successfully */
-                            message?: string;
+                            message: string;
+                            /** @description Absent when a new session could not be started; sign in again */
+                            access_token?: string;
+                            refresh_token?: string;
                         };
                     };
                 };
@@ -4427,7 +4460,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or is a built-in name (user, admin, super_admin) in another case */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4581,7 +4614,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Role name already exists */
+                /** @description Role name already exists, or the change would rename a built-in role or give another role a built-in name */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -4646,6 +4679,15 @@ export interface paths {
                 };
                 /** @description Role not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Built-in roles (user, admin, super_admin) cannot be deleted */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5788,6 +5830,118 @@ export interface paths {
                 };
                 /** @description Onboarding cannot be restarted for this account */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get learning center progress
+         * @description The learning center lessons the account finished (ADR 0x068), and the credits each lesson still pays it. The lesson catalogue is part of the web app; the server does not know it.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The account's progress */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningProgress"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learning/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish a lesson
+         * @description Records that the account finished a lesson and pays the lesson's reward, if this deployment offers one. Safe to repeat: a lesson is recorded and paid once. If the reward could not be paid, the lesson is still recorded, `granted_credits` is 0, and repeating the call tries the reward again.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @example first-look */
+                        lesson_id: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The account's progress, with what this call paid */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningCompletion"];
+                    };
+                };
+                /** @description No lesson_id, a malformed one, or the account already finished 100 other lessons */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11618,6 +11772,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The import file is over 32 MiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Internal server error */
                 500: {
                     headers: {
@@ -14554,7 +14717,7 @@ export interface paths {
         };
         /**
          * MCP App view of a tool call
-         * @description Returns the MCP App (SEP-1865) view of a saved tool call whose MCP tool has one (ADR 0x042): the view's HTML, read from its connector with its Content-Security-Policy already inserted at the top, plus the tool's input and raw result. Render it in a sandboxed frame without allow-same-origin.
+         * @description Returns the MCP App (SEP-1865) view of a saved tool call whose MCP tool has one (ADR 0x042): the view's HTML, read from its connector with its Content-Security-Policy already inserted at the top, plus the tool's input and raw result. When the tool's result was an error (a form waiting to be sent, for one) and the view has since called its own tool successfully, the input and result are that call's (issue #761). Render it in a sandboxed frame without allow-same-origin.
          */
         get: {
             parameters: {
@@ -14625,7 +14788,7 @@ export interface paths {
         put?: never;
         /**
          * Run a tool for an MCP App view
-         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones.
+         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones. A successful call of the view's own tool (the one that opened it), made while that tool's saved result is an error, is saved as the input and result the view is sent when it opens again (issue #761); later calls are not saved.
          */
         post: {
             parameters: {
@@ -16265,7 +16428,7 @@ export interface paths {
         };
         /**
          * OAuth callback for connector authentication
-         * @description Handles the OAuth callback and redirects the browser back to the integrations view with status query params. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current.
+         * @description Public. Where the provider sends the browser back to. It connects nothing: it redirects to the web app's /connector-sign-in page with the parameters in the fragment (base64url of a MCPServerSignInAnswer), and that page finishes the sign-in with POST /mcp-servers/oauth/finish. A state that is unknown, used or expired redirects to the integrations view with an error in its query parameters.
          */
         get: {
             parameters: {
@@ -16283,7 +16446,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Redirect to integrations page with oauth_status query parameter. */
+                /** @description Redirect to the web app's sign-in page, or to the integrations page with an oauth_status=error query parameter. */
                 302: {
                     headers: {
                         [name: string]: unknown;
@@ -16294,6 +16457,85 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/oauth/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish connector OAuth authentication
+         * @description Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the account that started the sign-in can finish it, once and within ten minutes. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current. The sign-in is finished even if the caller's connection drops; asking again with the same answer then tells how it went.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MCPServerSignInAnswer"];
+                };
+            };
+            responses: {
+                /** @description The answer was taken; `success` says whether the connector is signed in now. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FinishMCPServerOAuthResponse"];
+                    };
+                };
+                /** @description Invalid body, or a sign-in that is unknown, expired, or was used without success. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Another account started this sign-in. Nothing was connected, and that account can still finish it. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An earlier request is still finishing this sign-in. Ask again in a few seconds. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -16434,6 +16676,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -16556,6 +16807,15 @@ export interface paths {
                 };
                 /** @description MCP server not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The connector's address was changed at the same time; nothing was saved */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -19419,6 +19679,21 @@ export interface components {
             name: string;
             starters?: components["schemas"]["OnboardingStarter"][];
         };
+        LearningProgress: {
+            /** @description Ids of the lessons the account finished, oldest first. */
+            completed: string[];
+            /** @description Credits each lesson still pays this account, by lesson id. Empty when nothing pays. */
+            rewards: {
+                [key: string]: number;
+            };
+        };
+        LearningCompletion: components["schemas"]["LearningProgress"] & {
+            /**
+             * Format: int64
+             * @description Credits this call paid; 0 when the lesson pays nothing or was already paid.
+             */
+            granted_credits: number;
+        };
         /** @description One of the user's files the agent of a chat may change (ADR 0x046) */
         FileEditGrant: {
             /**
@@ -19813,11 +20088,11 @@ export interface components {
         ReasoningSupport: "none" | "optional" | "toggle" | "always";
         /**
          * @description The vendor the generate_image tool and the image ritual call: OpenAI (GPT Image),
-         *     Google (Gemini image), z.ai (GLM-Image) or Qwen (Qwen-Image). Defaults to `openai`
+         *     Google (Gemini image), z.ai (GLM-Image), Qwen (Qwen-Image) or Meta (Muse Image). Defaults to `openai`
          *     for a user who never chose.
          * @enum {string}
          */
-        ImageGenerationProvider: "openai" | "google" | "zai" | "qwen";
+        ImageGenerationProvider: "openai" | "google" | "zai" | "qwen" | "meta";
         /**
          * @description The writable subset of user preferences.
          *
@@ -19920,7 +20195,7 @@ export interface components {
              * @description Provider backend used for this model: a built-in provider, or for a model from a provider connection, the preset the connection was made from.
              * @enum {string}
              */
-            provider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi" | "openrouter" | "ollama" | "lmstudio" | "custom";
+            provider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi" | "meta" | "moonshot" | "openrouter" | "ollama" | "lmstudio" | "custom";
             /** @description Whether the model supports tool/function calling */
             tool_support: boolean;
             /** @description Whether the model accepts image input. Images are stripped from the context sent to models without it. */
@@ -20239,7 +20514,7 @@ export interface components {
         Chat: {
             /** @description Whether this chat's replies are read aloud as they arrive, overriding its personality's default (ADR 0x052 §9); null follows the personality. Set on `/speech/chats/{id}/autoplay`. */
             voice_autoplay?: boolean | null;
-            /** @description The thread's own reasoning effort. Null when the thread sets none; each turn then uses its personality's, then the account default (none of those in a sandboxed thread). An active mode's value overrides the thread's for a turn (not in a sandboxed thread), and an agent job's overrides everything. */
+            /** @description The thread's own reasoning effort, which wins over an active mode's. Null when the thread sets none; each turn then uses the active mode's, then its personality's, then the account default (none of those in a sandboxed thread). An agent job's overrides everything. */
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description The thread's own agent loop, resolved like reasoning_effort. Null when the thread sets none. */
             agent_loop?: components["schemas"]["AgentLoop"] | null;
@@ -20504,6 +20779,11 @@ export interface components {
          *     - empty string: no change
          *     - non-empty string: update token
          *     - null: clear stored token
+         *
+         *     Saved secrets stay with their address. An update that changes `server_url` to another address (scheme,
+         *     host, port or path) is refused with 400 unless it sends `authentication` and every custom header's value
+         *     again, or clears them; one that changes `oauth_token_url` needs `oauth_client_secret` the same way.
+         *
          *     ritual_ids: omitted means do not change ritual links; present (including []) replaces the full set.
          */
         UpdateMCPServerRequest: {
@@ -20537,7 +20817,7 @@ export interface components {
             unattended_writes?: "allow" | "non_destructive" | "read_only";
             /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Omitting it keeps what is saved. */
             views_disabled?: boolean;
-            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. */
+            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. When server_url changes to another address, saved values are not kept. */
             custom_headers?: components["schemas"]["MCPCustomHeaderInput"][] | null;
             default_enabled?: boolean;
             /**
@@ -20560,7 +20840,8 @@ export interface components {
             auth_mode?: "header" | "oauth";
             /**
              * @description Optional authentication override for connection testing.
-             *     - omitted: for edits, fallback to stored token when connector_id is provided
+             *     - omitted: the stored token of connector_id's connector, only when server_url is that connector's
+             *       server; for another server the test is not run and `message` asks for the token
              *     - null: explicitly test without authentication
              *     - string: use provided value
              */
@@ -20613,6 +20894,25 @@ export interface components {
              * @enum {string}
              */
             registration: "manual" | "metadata_document" | "dynamic";
+        };
+        /** @description The query parameters of the provider's redirect to the callback. */
+        MCPServerSignInAnswer: {
+            state: string;
+            code?: string;
+            /** @description The authorization response's issuer (RFC 9207), when the provider sends one. */
+            iss?: string;
+            error?: string;
+            error_description?: string;
+        };
+        FinishMCPServerOAuthResponse: {
+            success: boolean;
+            /** @description What happened, for the person. */
+            message: string;
+            /**
+             * Format: uri
+             * @description Where the sign-in was started (redirect_after), with the result in oauth_* query parameters.
+             */
+            redirect_url: string;
         };
         MCPServerOAuthConfigResponse: {
             /**
@@ -20987,7 +21287,7 @@ export interface components {
          * @description A model provider.
          * @enum {string}
          */
-        ModelProvider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi";
+        ModelProvider: "openai" | "anthropic" | "zai" | "google" | "mistral" | "deepseek" | "qwen" | "xiaomi" | "meta" | "moonshot";
         ProviderAccess: {
             /**
              * @description Where provider keys come from. With `account`, the provider-key routes are served.
@@ -21673,7 +21973,11 @@ export interface components {
             tool_name?: string;
             /** @description True when the call ran on a turn nobody was watching (a job or a relay); its view may call only read-only tools. Absent otherwise. */
             unattended?: boolean;
-            /** @description The tool's raw CallToolResult (absent when it was too large to keep). */
+            /** @description The arguments of the view's own call of its tool that succeeded where the model's call had failed, such as a form's submit (issue #761). The view opens with these in place of the model's input. Absent until then. */
+            input?: {
+                [key: string]: unknown;
+            };
+            /** @description The tool's raw CallToolResult, or that of the view's call in input once there is one (absent when it was too large to keep). */
             result?: {
                 [key: string]: unknown;
             };
@@ -21699,7 +22003,9 @@ export interface components {
             html: string;
             csp: string;
             prefers_border?: boolean;
+            /** @description The arguments of the view's own call that finished the model's failed one, such as a form's submit, or else the model's. */
             tool_input: unknown;
+            /** @description The raw CallToolResult of the same call; absent when it was too large to keep. */
             tool_result?: unknown;
             /** @description The tool's MCP definition on its connector (absent when it no longer lists it), sent to the view as hostContext.toolInfo.tool. */
             tool?: {
@@ -22134,9 +22440,9 @@ export interface components {
             personality_ids?: string[];
             /** @description A JPEG thumbnail of the image, base64-encoded. */
             thumbnail_data?: string;
-            /** @description Overrides the thread's reasoning effort while the mood is active. Null leaves it alone. */
+            /** @description Reasoning effort for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone. */
             reasoning_effort: components["schemas"]["ReasoningEffort"] | null;
-            /** @description Overrides the thread's agent loop while the mood is active. Null leaves it alone. */
+            /** @description Agent loop for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone. */
             agent_loop: components["schemas"]["AgentLoop"] | null;
             /** Format: date-time */
             created_at: string;
@@ -22580,7 +22886,9 @@ export interface components {
             chat_id?: string;
             /** @default true */
             inbound_enabled: boolean;
+            /** @description Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
@@ -22599,7 +22907,9 @@ export interface components {
             /** Format: uuid */
             chat_id?: string;
             inbound_enabled?: boolean;
+            /** @description Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             channel_name?: string;
             guild_name?: string;
@@ -22954,7 +23264,9 @@ export interface components {
             chat_id?: string;
             /** @default true */
             inbound_enabled: boolean;
+            /** @description Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
@@ -22967,7 +23279,9 @@ export interface components {
             /** Format: uuid */
             chat_id?: string;
             inbound_enabled?: boolean;
+            /** @description Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400. */
             allow_user_ids?: string[];
+            /** @description Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400. */
             deny_user_ids?: string[];
             channel_name?: string;
             answer_agents?: boolean;

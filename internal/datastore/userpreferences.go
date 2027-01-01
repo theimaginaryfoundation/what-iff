@@ -67,55 +67,30 @@ func toUserPreferencesModel(e *ent.UserPreference) *models.UserPreferences {
 }
 
 func (d *Datastore) GetUserPreferences(ctx context.Context, userID uuid.UUID) (*models.UserPreferences, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.UserPreferences, error) {
+		prefs, err := loadUserPreferencesTx(ctx, tx, userID)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
+			return nil, err
 		}
-	}()
+		return toUserPreferencesModel(prefs), nil
+	})
+}
 
-	userPreferences, err := tx.UserPreference.Query().
+// loadUserPreferencesTx reads the user's row with every edge toUserPreferencesModel maps.
+func loadUserPreferencesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID) (*ent.UserPreference, error) {
+	return tx.UserPreference.Query().
 		Where(userpreference.HasUserWith(user.ID(userID))).
 		WithUser().
 		WithModel().
 		WithPersonality().
 		Only(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	err = tx.Commit()
-	if err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toUserPreferencesModel(userPreferences), nil
 }
 
 func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID, prefs models.UserPreferences) (*models.UserPreferences, error) {
-	var updated *models.UserPreferences
-	err := d.inTx(ctx, func(tx *ent.Tx) error {
-		var err error
-		updated, err = d.updateUserPreferencesTx(ctx, tx, userID, prefs)
-		return err
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.UserPreferences, error) {
+		return d.updateUserPreferencesTx(ctx, tx, userID, prefs)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return updated, nil
 }
 
 func (d *Datastore) updateUserPreferencesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, prefs models.UserPreferences) (*models.UserPreferences, error) {
@@ -160,7 +135,7 @@ func (d *Datastore) updateUserPreferencesTx(ctx context.Context, tx *ent.Tx, use
 			return nil, err
 		}
 		if stored.DefaultModel == nil || prefs.DefaultModelID != *stored.DefaultModel {
-			if err := d.assertUserCanUseModel(ctx, tx, userID, prefs.DefaultModelID); err != nil {
+			if err := assertUserCanUseModelTx(ctx, tx, userID, prefs.DefaultModelID); err != nil {
 				return nil, err
 			}
 			update.SetModelID(prefs.DefaultModelID).SetDefaultModel(prefs.DefaultModelID)
@@ -197,31 +172,12 @@ func (d *Datastore) updateUserPreferencesTx(ctx context.Context, tx *ent.Tx, use
 		update.SetFavoriteModelIds(prefs.FavoriteModelIDs)
 	}
 
-	// Absent ("") leaves the stored vendor alone, like theme. Unlike theme, an unknown
-	// value is refused rather than dropped: the caller is picking a vendor and should
-	// hear that the pick did not take.
-	//
-	// The default vendor over an unset (NULL) column also leaves it unset. Reads report
-	// NULL as the default, and every caller writes the whole record back, so without
-	// this a theme or favorites save stored "openai" for a user who never chose and
-	// pinned them to it if the default vendor ever changes (#347). An explicit pick of
-	// the default resolves the same as NULL today, so one rule covers both.
 	if prefs.ImageGenerationProvider != "" {
-		p := userpreference.ImageGenerationProvider(prefs.ImageGenerationProvider)
-		if err := userpreference.ImageGenerationProviderValidator(p); err != nil {
-			return nil, fmt.Errorf("%w: unknown image_generation_provider %q", ErrInvalidRequestBody, prefs.ImageGenerationProvider)
+		vendor, err := imageVendorToStore(prefs.ImageGenerationProvider, loadStored)
+		if err != nil {
+			return nil, err
 		}
-		keepUnset := false
-		if string(p) == string(models.DefaultImageGenerationProvider) {
-			stored, err := loadStored()
-			if err != nil {
-				return nil, err
-			}
-			keepUnset = stored.ImageGenerationProvider == nil
-		}
-		if !keepUnset {
-			update.SetImageGenerationProvider(p)
-		}
+		update.SetNillableImageGenerationProvider(vendor)
 	}
 
 	// Absent (nil) leaves the opt-in alone, like favorites.
@@ -245,18 +201,39 @@ func (d *Datastore) updateUserPreferencesTx(ctx context.Context, tx *ent.Tx, use
 		return nil, err
 	}
 
-	updatedPrefs, err := tx.UserPreference.Query().
-		Where(userpreference.HasUserWith(user.ID(userID))).
-		WithUser().
-		WithModel().
-		WithPersonality().
-		Only(ctx)
+	updatedPrefs, err := loadUserPreferencesTx(ctx, tx, userID)
 	if err != nil {
 		d.logger.Error(i18n.T("user_prefs.get_updated_failed"), zap.Error(err))
 		return nil, err
 	}
 
 	return toUserPreferencesModel(updatedPrefs), nil
+}
+
+// imageVendorToStore is what a save writes for the image vendor the caller sent, nil to leave the
+// column as it is. An unknown vendor is refused rather than dropped as an unknown theme is: the
+// caller is picking a vendor and should hear that the pick did not take.
+//
+// The default vendor over an unset (NULL) column leaves it unset. Reads report NULL as the default,
+// and every caller writes the whole record back, so without this a theme or favorites save stored
+// "openai" for a user who never chose and pinned them to it if the default vendor ever changes
+// (#347). An explicit pick of the default resolves the same as NULL today, so one rule covers both.
+func imageVendorToStore(vendor string, loadStored func() (*ent.UserPreference, error)) (*userpreference.ImageGenerationProvider, error) {
+	p := userpreference.ImageGenerationProvider(vendor)
+	if err := userpreference.ImageGenerationProviderValidator(p); err != nil {
+		return nil, fmt.Errorf("%w: unknown image_generation_provider %q", ErrInvalidRequestBody, vendor)
+	}
+	if string(p) != string(models.DefaultImageGenerationProvider) {
+		return &p, nil
+	}
+	stored, err := loadStored()
+	if err != nil {
+		return nil, err
+	}
+	if stored.ImageGenerationProvider == nil {
+		return nil, nil
+	}
+	return &p, nil
 }
 
 // SetDefaultPersonality makes personalityID the user's default personality and writes nothing

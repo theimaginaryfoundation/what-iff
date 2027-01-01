@@ -42,6 +42,9 @@ func (Format) List(data []byte) ([]officecomments.Thread, error) {
 				Where:    fmt.Sprintf("sheet %s, cell %s", s.name, cellA1(th.row, th.col)),
 				Resolved: th.root.done,
 			}
+			if err := b.p.budget.Place(t); err != nil {
+				return nil, err
+			}
 			for _, c := range th.comments {
 				id, name := b.author(c.personID)
 				t.Comments = append(t.Comments, officecomments.Comment{ID: c.id, AuthorID: id, AuthorName: name, CreatedAt: parseDate(c.dT), Text: c.text})

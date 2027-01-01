@@ -18,7 +18,7 @@ WhatIff is a Go REST API, an Angular single-page app and a PostgreSQL database:
                     └─────────────────┘
 ```
 
-- **Model providers:** OpenAI, Anthropic, Google (Gemini), Z.ai (GLM), Mistral, DeepSeek, Qwen and Xiaomi are built in; OpenRouter, Ollama, LM Studio and custom servers can be added. By default each account adds its own keys in the app ([ADR 0x027](docs/adr/0x027-provider-connections.md)).
+- **Model providers:** OpenAI, Anthropic, Google (Gemini), Z.ai (GLM), Mistral, DeepSeek, Qwen, Xiaomi and Moonshot (Kimi) are built in; OpenRouter, Ollama, LM Studio and custom servers can be added. By default each account adds its own keys in the app ([ADR 0x027](docs/adr/0x027-provider-connections.md)).
 - **Files:** an S3 bucket, or a local directory when none is configured.
 - **Authentication:** JWT access and refresh tokens.
 
@@ -165,7 +165,7 @@ Images and files the assistant makes are saved to the object store as attachment
 
 ## 🔒 Security
 
-- **Sign-in:** `POST /api/user/login` returns an access token (2 hours) and a refresh token (14 days), signed with `JWT_SECRET` and `JWT_REFRESH_SECRET`. `POST /api/user/refresh` exchanges the refresh token for a new pair. A build can link an external identity provider in front (`auth.ExternalAuthenticatorProvider`).
+- **Sign-in:** `POST /api/user/login` returns an access token (2 hours) and a refresh token (14 days), signed with `JWT_SECRET` and `JWT_REFRESH_SECRET`. `POST /api/user/refresh` exchanges the refresh token for a new pair. Changing the password ends the session: earlier refresh tokens stop working. A build can link an external identity provider in front (`auth.ExternalAuthenticatorProvider`).
 - **Ownership:** datastore queries filter by the signed-in user. A record that belongs to someone else is answered the same way as one that does not exist.
 - **Secrets at rest:** passwords are bcrypt hashes. Provider keys, connector tokens and relay tokens are encrypted with `TOKEN_ENCRYPTION_SECRET`.
 - **Startup checks:** the server refuses to start when any of those three secrets is missing, too short or a known placeholder.

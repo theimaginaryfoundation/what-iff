@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 // GeneratedImage is one image produced by an ImageGenerator.
@@ -46,6 +48,7 @@ var ImageGenerationProviders = []models.ModelProvider{
 	models.ModelProviderGoogle,
 	models.ModelProviderZAI,
 	models.ModelProviderQwen,
+	models.ModelProviderMeta,
 }
 
 // IsImageGenerationProvider reports whether p has an ImageGenerator.
@@ -113,6 +116,8 @@ type imageHTTPClient struct {
 	client *http.Client
 	// retryDelays overrides defaultImageRetryDelays and defaultDownloadRetryDelays (tests).
 	retryDelays []time.Duration
+	// maxRetryAfter replaces maxImageRetryAfter for a vendor that asks for longer waits.
+	maxRetryAfter time.Duration
 }
 
 func (c imageHTTPClient) httpClient() *http.Client {
@@ -128,7 +133,7 @@ func (c imageHTTPClient) httpClient() *http.Client {
 // to four at once, so a short backoff turns most 429s into images.
 var defaultImageRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second}
 
-// maxImageRetryAfter caps a server-requested Retry-After.
+// maxImageRetryAfter caps a server-requested Retry-After, unless the client sets maxRetryAfter.
 const maxImageRetryAfter = 15 * time.Second
 
 // imageResponse is one raw answer from an image endpoint.
@@ -145,6 +150,18 @@ func (c imageHTTPClient) delays() []time.Duration {
 		return c.retryDelays
 	}
 	return defaultImageRetryDelays
+}
+
+// retryWait is the wait before a retry: what the server asked for, up to the client's cap, or else
+// the default backoff.
+func (c imageHTTPClient) retryWait(backoff, retryAfter time.Duration) time.Duration {
+	if retryAfter <= 0 {
+		return backoff
+	}
+	if c.maxRetryAfter > 0 {
+		return min(retryAfter, c.maxRetryAfter)
+	}
+	return min(retryAfter, maxImageRetryAfter)
 }
 
 // postJSON POSTs body to endpoint and decodes a 2xx response into out,
@@ -174,11 +191,7 @@ func (c imageHTTPClient) postJSON(ctx context.Context, endpoint string, headers 
 		if !retryable || attempt >= len(delays) {
 			return apiErr
 		}
-		wait := delays[attempt]
-		if resp.retryAfter > 0 {
-			wait = min(resp.retryAfter, maxImageRetryAfter)
-		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(c.retryWait(delays[attempt], resp.retryAfter))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -216,8 +229,8 @@ func (c imageHTTPClient) postOnce(ctx context.Context, endpoint string, headers 
 // download fetches a result image and returns it base64-encoded with its
 // sniffed MIME type. Result URLs are pre-signed object-store links on the
 // vendor's CDN. The URL comes from the vendor's response, so only https is
-// followed: a plain-http or other-scheme link is refused rather than fetched
-// through the provider client.
+// followed, redirects included: a plain-http or other-scheme link is refused
+// rather than fetched through the provider client.
 func (c imageHTTPClient) download(ctx context.Context, rawURL string) (GeneratedImage, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Scheme != "https" || u.Host == "" {
@@ -260,13 +273,28 @@ func downloadRetryable(status int) bool {
 	return status == http.StatusNotFound || status == http.StatusTooManyRequests || status >= 500
 }
 
+// httpsRedirects is an http.Client CheckRedirect that follows a redirect only to
+// https, at most 10 times. Another host is fine: a vendor's file link may move
+// to its CDN.
+func httpsRedirects(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return errors.New("refusing a redirect to a non-https URL")
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
 // downloadOnce fetches the image once, returning the HTTP status (0 when no response arrived).
 func (c imageHTTPClient) downloadOnce(ctx context.Context, rawURL string) (GeneratedImage, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return GeneratedImage{}, 0, fmt.Errorf("build image download: %w", err)
 	}
-	resp, err := c.httpClient().Do(req)
+	client := *c.httpClient()
+	client.CheckRedirect = httpsRedirects
+	resp, err := client.Do(req)
 	if err != nil {
 		return GeneratedImage{}, 0, fmt.Errorf("download image: %w", err)
 	}
@@ -303,7 +331,7 @@ type imageAPIError struct {
 func (e *imageAPIError) Error() string {
 	body := strings.TrimSpace(e.Body)
 	if len(body) > 500 {
-		body = body[:500] + "…"
+		body = utils.TruncateBytes(body, 500) + "…"
 	}
 	return fmt.Sprintf("image API returned status %d: %s", e.Status, body)
 }

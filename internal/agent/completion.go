@@ -58,11 +58,15 @@ func (e *CompletionCallError) Unwrap() error { return e.Err }
 func (e *CompletionCallError) ProviderMessage() string { return e.text }
 
 // Complete makes one completion and records its usage. Errors: models.ErrInvalidCompletionRequest,
+// datastore.ErrAccountPendingDeletion (the account is scheduled for deletion),
 // ErrTurnModelUnavailable (a model the account may not use, or not a chat model),
 // ErrCompletionModelUnreachable, planlimits.ErrModelNotInPlan, ErrQuotaExceeded (the meter refused), *CompletionCallError (the
 // provider failed), or an internal error.
 func (a *Agent) Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error) {
 	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	if err := a.refuseLockedAccount(ctx, req.UserID); err != nil {
 		return nil, err
 	}
 	source := req.Source
@@ -172,6 +176,16 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 		out = provider.CompletionFromClaude(msg)
 	case t.connection != nil, models.UsesOpenAIChatCompletionsAPI(t.provider, t.name):
 		params := provider.CompletionChatParams(t.name, req)
+		// Meta refuses a request that sets stop, and Moonshot one with a long stop sequence, so the
+		// reply is cut here instead.
+		cutStops := false
+		switch {
+		case t.connection != nil:
+		case models.IsMetaModel(t.provider, t.name):
+			params.Stop, cutStops = openai.ChatCompletionNewParamsStopUnion{}, true
+		case models.IsMoonshotModel(t.provider, t.name):
+			cutStops = provider.DropLongMoonshotStops(&params)
+		}
 		var adapter provider.AgentAdapter
 		if t.connection == nil && models.IsGeminiModel(t.provider, t.name) {
 			if a.GeminiProvider == nil {
@@ -194,6 +208,9 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 			return nil, errors.New("completion returned no response")
 		}
 		out = provider.CompletionFromGenerate(adapter, resp)
+		if cutStops {
+			cutCompletionAtStop(&out, req.Stop)
+		}
 	case t.usesResponsesAPI():
 		if a.OpenAIProvider == nil {
 			return nil, t.completionClientError(providerNotConfigured("OpenAI model %q requested but no OpenAI provider is configured", t.name))
@@ -209,14 +226,19 @@ func (a *Agent) completeOn(ctx context.Context, t utilityTarget, req models.Comp
 		}
 		out = provider.CompletionFromResponses(resp)
 		// The Responses API takes no stop sequences, so the reply is cut here.
-		if text, cut := provider.CutAtStop(out.Text, req.Stop); cut {
-			out.Text = text
-			out.FinishReason = models.CompletionFinishStop
-		}
+		cutCompletionAtStop(&out, req.Stop)
 	default:
 		return nil, fmt.Errorf("%w: model %q has no API for completions", ErrCompletionModelUnreachable, t.name)
 	}
 	return &out, nil
+}
+
+// cutCompletionAtStop applies the stop sequences to a reply whose API was not sent them all.
+func cutCompletionAtStop(out *models.Completion, stops []string) {
+	if text, cut := provider.CutAtStop(out.Text, stops); cut {
+		out.Text = text
+		out.FinishReason = models.CompletionFinishStop
+	}
 }
 
 // completionClientError is a failure to pick a completion's client: the provider not set up

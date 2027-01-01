@@ -74,6 +74,10 @@ func TestProviderForModel(t *testing.T) {
 		{provider: "deepseek", model: "deepseek-chat", want: ModelProviderDeepSeek},
 		{provider: "qwen", model: "qwen-plus", want: ModelProviderQwen},
 		{provider: "xiaomi", model: "mimo-v2.5-pro", want: ModelProviderXiaomi},
+		{provider: "meta", model: "muse-spark-1.1", want: ModelProviderMeta},
+		{provider: "", model: "muse-ember-1.1", want: ModelProviderMeta},
+		{provider: "moonshot", model: "kimi-k3.1-pro", want: ModelProviderMoonshot},
+		{provider: "", model: "kimi-k3", want: ModelProviderMoonshot},
 		{provider: "", model: "custom-admin-model", want: ""},
 	}
 
@@ -117,6 +121,8 @@ func TestIsExperimentalProvider(t *testing.T) {
 		{provider: "deepseek", want: false},
 		{provider: "qwen", want: false},
 		{provider: "xiaomi", want: false},
+		{provider: "meta", want: false},
+		{provider: "moonshot", want: false},
 		{provider: "openai", want: false},
 		{provider: "anthropic", want: false},
 		{provider: "", want: false},

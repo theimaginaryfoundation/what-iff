@@ -83,6 +83,25 @@ describe('PersonalityAttachmentsListComponent', () => {
     fixture.detectChanges();
   }
 
+  it.each(['a.jsonl', 'a.tsv', 'a.yaml', 'a.yml', 'a.jsx', 'a.tsx', 'a.mjs', 'a.mts', 'a.scss', 'a.sass', 'a.ipynb', 'a.md'])(
+    'takes %s',
+    async name => {
+      upload.mockReturnValueOnce(of(attachment({ id: 'doc-2', name })));
+      await choose(new File(['x'], name));
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(fixture.componentInstance.errorMessage()).toBeNull();
+    },
+  );
+
+  it.each(['a.png', 'a.jpg', 'a.jpeg', 'a.gif', 'a.webp', 'a.zip', 'a.tar', 'a.tgz', 'a.csv', 'a.xml'])(
+    'refuses %s, which is not reference reading',
+    async name => {
+      await choose(new File(['x'], name));
+      expect(upload).not.toHaveBeenCalled();
+      expect(fixture.componentInstance.errorMessage()).toContain('is not supported');
+    },
+  );
+
   it('takes diagrams, and says why one could not be added, with Retry and Discard', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     // Other types are refused before anything is uploaded; the diagram types below are taken.

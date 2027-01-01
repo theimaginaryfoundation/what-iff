@@ -48,7 +48,7 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 
 	// Kept raw to tell an omitted field from a cleared one.
 	var req models.Personality
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(handlerutils.JSONBody(w, r))
 	if err == nil {
 		err = json.Unmarshal(body, &req)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -194,22 +195,32 @@ func (d *Datastore) MoveGalleryFolder(ctx context.Context, userID uuid.UUID, fro
 		return 0, ErrFolderIntoItself
 	}
 
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (int, error) {
+		// Worked out before the files move, while it still shows which of the folders are new.
+		rebind, err := shareRootsAfterMoveTx(ctx, tx, userID, from, to)
+		if err != nil {
+			return 0, err
 		}
-	}()
+		moved, err := moveFilesUnderTx(ctx, tx, userID, from, to)
+		if err != nil {
+			return 0, err
+		}
+		for link, dest := range rebind {
+			if err := tx.ShareLink.UpdateOne(link).SetRootFolder(dest).Exec(ctx); err != nil {
+				return 0, err
+			}
+		}
+		return moved, nil
+	})
+}
 
-	// A web app shared from the folder, or one inside it, is bound to where it moves (ADR 0x051 §7),
-	// but only where that folder is new: moved into a folder that already holds files, it would
-	// widen the share to them, so such a link keeps the folder it had, which is now gone, and
-	// answers 410 until it is shared anew. Not to the top level either: a share's bound is a
-	// folder, and its page there is a single file. Worked out before the files move.
+// shareRootsAfterMoveTx returns the shared web apps that follow a folder move, with the folder each is
+// bound to afterwards. A web app shared from the folder, or one inside it, is bound to where it moves
+// (ADR 0x051 §7), but only where that folder is new: moved into a folder that already holds files, it
+// would widen the share to them, so such a link keeps the folder it had, which is then gone, and
+// answers 410 until it is shared anew. Not to the top level either: a share's bound is a folder, and
+// its page there is a single file.
+func shareRootsAfterMoveTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, from, to string) (map[*ent.ShareLink]string, error) {
 	links, err := tx.ShareLink.Query().
 		Where(
 			sharelink.HasFileAttachmentWith(entfileattachment.HasOwnerWith(user.ID(userID))),
@@ -217,14 +228,11 @@ func (d *Datastore) MoveGalleryFolder(ctx context.Context, userID uuid.UUID, fro
 		).
 		All(ctx)
 	if err != nil {
-		return 0, rollbackWith(tx, d.logger, err)
+		return nil, err
 	}
 	rebind := make(map[*ent.ShareLink]string, len(links))
 	for _, link := range links {
-		dest := to + link.RootFolder[len(from):]
-		if to == "" && dest != "" {
-			dest = dest[1:]
-		}
+		dest := movedFolder(link.RootFolder, from, to)
 		if dest == "" {
 			continue
 		}
@@ -232,60 +240,51 @@ func (d *Datastore) MoveGalleryFolder(ctx context.Context, userID uuid.UUID, fro
 		// are under site already).
 		occupied, err := tx.FileAttachment.Query().
 			Where(galleryMutableFiles(userID, models.GalleryKindAll)...).
-			Where(
-				entfileattachment.Or(entfileattachment.FolderEQ(dest), entfileattachment.FolderHasPrefix(dest+"/")),
-				entfileattachment.Not(entfileattachment.Or(entfileattachment.FolderEQ(from), entfileattachment.FolderHasPrefix(from+"/"))),
-			).
+			Where(inFolder(dest), entfileattachment.Not(inFolder(from))).
 			Exist(ctx)
 		if err != nil {
-			return 0, rollbackWith(tx, d.logger, err)
+			return nil, err
 		}
 		if !occupied {
 			rebind[link] = dest
 		}
 	}
+	return rebind, nil
+}
 
+func moveFilesUnderTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, from, to string) (int, error) {
 	total := 0
-	for pass := 0; pass < maxFolderMovePasses; pass++ {
+	for range maxFolderMovePasses {
 		folders, err := tx.FileAttachment.Query().
 			Where(galleryMutableFiles(userID, models.GalleryKindAll)...).
-			Where(entfileattachment.Or(
-				entfileattachment.FolderEQ(from),
-				entfileattachment.FolderHasPrefix(from+"/"),
-			)).
+			Where(inFolder(from)).
 			GroupBy(entfileattachment.FieldFolder).
 			Strings(ctx)
 		if err != nil {
-			return 0, rollbackWith(tx, d.logger, err)
+			return 0, err
 		}
 		if len(folders) == 0 {
 			break
 		}
 		for _, folder := range folders {
-			dest := to + folder[len(from):] // from's tail ("" or "/sub/path") rides along
-			if to == "" && dest != "" {
-				dest = dest[1:] // moving up to the top level: drop the separator
-			}
-			n, err := tx.FileAttachment.Update().
+			moved, err := tx.FileAttachment.Update().
 				Where(galleryMutableFiles(userID, models.GalleryKindAll)...).
 				Where(entfileattachment.FolderEQ(folder)).
-				SetFolder(dest).
+				SetFolder(movedFolder(folder, from, to)).
 				Save(ctx)
 			if err != nil {
-				return 0, rollbackWith(tx, d.logger, err)
+				return 0, err
 			}
-			total += n
+			total += moved
 		}
-	}
-	for link, dest := range rebind {
-		if err := tx.ShareLink.UpdateOne(link).SetRootFolder(dest).Exec(ctx); err != nil {
-			return 0, rollbackWith(tx, d.logger, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
 	}
 	return total, nil
+}
+
+// movedFolder is where folder, which is from or beneath it, ends up when from moves to to: what
+// follows from in its path rides along, without a leading slash at the top level.
+func movedFolder(folder, from, to string) string {
+	return strings.TrimPrefix(to+folder[len(from):], "/")
 }
 
 // rollbackWith rolls tx back and returns err, logging (not masking) a failed rollback.

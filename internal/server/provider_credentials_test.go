@@ -82,11 +82,12 @@ func TestProviderEndpoints_GeminiNativeFollowsConfiguredBaseURL(t *testing.T) {
 func TestImageGenerationProviders_ListsOnlyConfiguredVendorsInOrder(t *testing.T) {
 	t.Parallel()
 	resolver := providerkeys.NewDeploymentResolver(map[appmodels.ModelProvider]string{
+		appmodels.ModelProviderMeta:     "m",
 		appmodels.ModelProviderQwen:     "q",
 		appmodels.ModelProviderOpenAI:   "o",
 		appmodels.ModelProviderDeepSeek: "d", // no image API
 	})
-	require.Equal(t, []string{"openai", "qwen"}, imageGenerationProviders(context.Background(), resolver))
+	require.Equal(t, []string{"openai", "qwen", "meta"}, imageGenerationProviders(context.Background(), resolver))
 }
 
 // Every rule names its provider, including path-scoped ones, so a request with
@@ -100,4 +101,40 @@ func TestCredentialRulesNameTheirProvider(t *testing.T) {
 		require.Equal(t, endpoints[i].provider, r.Provider, r.BaseURL)
 		require.NotEmpty(t, r.Provider, r.BaseURL)
 	}
+}
+
+// META_API_KEY reaches Meta's host only, as a bearer token, at the default address or META_BASE_URL.
+func TestProviderEndpoints_Meta(t *testing.T) {
+	find := func(cfg *Config) providerEndpoint {
+		for _, e := range cfg.providerEndpoints() {
+			if e.provider == appmodels.ModelProviderMeta {
+				return e
+			}
+		}
+		t.Fatal("no Meta endpoint")
+		return providerEndpoint{}
+	}
+	got := find(&Config{})
+	require.Equal(t, "https://api.meta.ai/v1", got.baseURL)
+	require.Equal(t, provider.BearerAuthorization, got.style)
+	require.Equal(t, "https://proxy.example/v1", find(&Config{MetaBaseURL: "https://proxy.example/v1"}).baseURL)
+	require.Equal(t, "k", (&Config{MetaKey: "k"}).configuredProviderKeys()[appmodels.ModelProviderMeta])
+}
+
+// MOONSHOT_API_KEY reaches Moonshot's host only, as a bearer token, at the default address or MOONSHOT_BASE_URL.
+func TestProviderEndpoints_Moonshot(t *testing.T) {
+	find := func(cfg *Config) providerEndpoint {
+		for _, e := range cfg.providerEndpoints() {
+			if e.provider == appmodels.ModelProviderMoonshot {
+				return e
+			}
+		}
+		t.Fatal("no Moonshot endpoint")
+		return providerEndpoint{}
+	}
+	got := find(&Config{})
+	require.Equal(t, "https://api.moonshot.ai/v1", got.baseURL)
+	require.Equal(t, provider.BearerAuthorization, got.style)
+	require.Equal(t, "https://proxy.example/v1", find(&Config{MoonshotBaseURL: "https://proxy.example/v1"}).baseURL)
+	require.Equal(t, "k", (&Config{MoonshotKey: "k"}).configuredProviderKeys()[appmodels.ModelProviderMoonshot])
 }

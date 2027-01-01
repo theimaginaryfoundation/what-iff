@@ -60,6 +60,9 @@ type Config struct {
 	// guard a deployment needs before letting accounts choose a provider's
 	// address; a server on this computer or network is then unreachable.
 	ProviderConnectionsPublicOnly bool
+	// ProviderConnectionsPublicOnlyErr is set when PROVIDER_CONNECTIONS_PUBLIC_ONLY is neither on nor
+	// off; the server refuses to start rather than run without a guard its operator asked for.
+	ProviderConnectionsPublicOnlyErr error
 	// LLMRequestTimeout, LLMStreamTimeout and LLMStreamIdleTimeout bound each HTTP attempt
 	// of a provider SDK call (LLM_REQUEST_TIMEOUT, LLM_STREAM_TIMEOUT,
 	// LLM_STREAM_IDLE_TIMEOUT; Go durations, 0 disables). Defaults and their rationale are
@@ -89,6 +92,10 @@ type Config struct {
 	QwenBaseURL     string
 	XiaomiKey       string
 	XiaomiBaseURL   string
+	MetaKey         string
+	MetaBaseURL     string
+	MoonshotKey     string
+	MoonshotBaseURL string
 	// First-party web search (ADR 0x021). An empty key leaves the tools off.
 	ParallelAPIKey           string
 	ParallelSearchMode       string
@@ -205,6 +212,19 @@ func parseMockLLMConfig() (backend, mode string, fixedResponses []string, stream
 	return backend, mode, fixedResponses, streamDelay
 }
 
+// guardSwitch reads the setting of a protection that is off unless asked for. Unset is off; a value
+// that says neither on nor off is an error, so a misspelt one can't leave the protection off unnoticed.
+func guardSwitch(value string) (bool, error) {
+	switch v := strings.ToLower(strings.TrimSpace(value)); v {
+	case "", "false", "0", "off", "no":
+		return false, nil
+	case "true", "1", "on", "yes":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%q is neither true nor false", v)
+	}
+}
+
 func NewConfig() *Config {
 	port := os.Getenv("SERVER_PORT")
 	if port == "" {
@@ -245,7 +265,7 @@ func NewConfig() *Config {
 	if localServerHost == "" {
 		localServerHost = "localhost"
 	}
-	providerConnectionsPublicOnly := strings.TrimSpace(os.Getenv("PROVIDER_CONNECTIONS_PUBLIC_ONLY")) == "true"
+	providerConnectionsPublicOnly, providerConnectionsPublicOnlyErr := guardSwitch(os.Getenv("PROVIDER_CONNECTIONS_PUBLIC_ONLY"))
 
 	openAIKey := os.Getenv("OPENAI_API_KEY")
 	anthropicKey := os.Getenv("ANTHROPIC_API_KEY")
@@ -261,6 +281,10 @@ func NewConfig() *Config {
 	qwenBaseURL := strings.TrimSpace(os.Getenv("QWEN_BASE_URL"))
 	xiaomiKey := os.Getenv("XIAOMI_API_KEY")
 	xiaomiBaseURL := strings.TrimSpace(os.Getenv("XIAOMI_BASE_URL"))
+	metaKey := os.Getenv("META_API_KEY")
+	metaBaseURL := strings.TrimSpace(os.Getenv("META_BASE_URL"))
+	moonshotKey := os.Getenv("MOONSHOT_API_KEY")
+	moonshotBaseURL := strings.TrimSpace(os.Getenv("MOONSHOT_BASE_URL"))
 	parallelAPIKey := strings.TrimSpace(os.Getenv("PARALLEL_API_KEY"))
 	parallelSearchMode := strings.TrimSpace(os.Getenv("PARALLEL_SEARCH_MODE"))
 	tokenEncryptionSecret := strings.TrimSpace(os.Getenv("TOKEN_ENCRYPTION_SECRET"))
@@ -401,6 +425,7 @@ func NewConfig() *Config {
 		LocalLLMModel:                       localLLMModel,
 		LocalServerHost:                     localServerHost,
 		ProviderConnectionsPublicOnly:       providerConnectionsPublicOnly,
+		ProviderConnectionsPublicOnlyErr:    providerConnectionsPublicOnlyErr,
 		LLMRequestTimeout:                   durationEnv("LLM_REQUEST_TIMEOUT", callTimeouts.Request),
 		LLMStreamTimeout:                    durationEnv("LLM_STREAM_TIMEOUT", callTimeouts.Stream),
 		LLMStreamIdleTimeout:                durationEnv("LLM_STREAM_IDLE_TIMEOUT", callTimeouts.StreamIdle),
@@ -422,6 +447,10 @@ func NewConfig() *Config {
 		QwenBaseURL:                         qwenBaseURL,
 		XiaomiKey:                           xiaomiKey,
 		XiaomiBaseURL:                       xiaomiBaseURL,
+		MetaKey:                             metaKey,
+		MetaBaseURL:                         metaBaseURL,
+		MoonshotKey:                         moonshotKey,
+		MoonshotBaseURL:                     moonshotBaseURL,
 		ParallelAPIKey:                      parallelAPIKey,
 		ParallelSearchMode:                  parallelSearchMode,
 		TokenEncryptionSecret:               tokenEncryptionSecret,

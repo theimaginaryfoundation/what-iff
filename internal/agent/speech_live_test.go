@@ -2,14 +2,19 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -350,4 +355,132 @@ func TestSweepSpeech_DeletesATurnTrackNeverTiedToAReply(t *testing.T) {
 	f.a.sweepSpeechOnce(tr.ctx)
 	_, err = f.a.ds.GetSpeechTrack(tr.ctx, f.alice, trackID)
 	require.Error(t, err)
+}
+
+// fullDisk is a file store that takes nothing.
+type fullDisk struct{ *memFiles }
+
+func (fullDisk) UploadFile(context.Context, string, []byte, string) error {
+	return errors.New("no space left on device")
+}
+
+// unreadableMeter cannot decide a check.
+type unreadableMeter struct{ metering.NoopMeter }
+
+func (unreadableMeter) Check(context.Context, uuid.UUID, string, string) metering.Decision {
+	return metering.Decision{Err: errors.New("connection refused")}
+}
+
+// refusedCalls is a connection whose server can't be reached.
+type refusedCalls struct{}
+
+func (refusedCalls) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("no route to host")
+}
+
+// The person hears nothing more and sees only that the track failed, so the log has to say why.
+func TestLiveSpeech_LogsWhyATrackFailed(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		breakIt           func(t *testing.T, f *speechFixture)
+		code, msg, reason string
+	}{
+		"the meter can't be read": {
+			func(_ *testing.T, f *speechFixture) { f.a.meter = unreadableMeter{} },
+			"internal_error", "couldn't check the quota for live speech", "connection refused",
+		},
+		"the voice's server can't be reached": {
+			func(_ *testing.T, f *speechFixture) { f.a.connectionClient = &http.Client{Transport: refusedCalls{}} },
+			"provider_error", "live speech synthesis failed", "no route to host",
+		},
+		"the audio can't be kept": {
+			func(_ *testing.T, f *speechFixture) { f.a.fileStore = fullDisk{f.files} },
+			"storage_error", "couldn't store live speech", "no space left on device",
+		},
+		"the segment can't be saved": {
+			func(t *testing.T, f *speechFixture) {
+				_, err := f.db.Exec(`CREATE TRIGGER no_segments BEFORE INSERT ON speech_segments BEGIN SELECT RAISE(FAIL, 'table is read-only'); END`)
+				require.NoError(t, err)
+			},
+			"internal_error", "couldn't add a segment of live speech", "table is read-only",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSpeechFixture(t, "unused", 0)
+			f.autoplayOn(t)
+			core, logs := observer.New(zap.WarnLevel)
+			f.a.logger = zap.New(core)
+			tt.breakIt(t, f)
+			tr := f.startTurn(t)
+			track, _, err := f.a.ClaimSpeech(tr.ctx, f.alice, *tr.job.SpeechTrackID)
+			require.NoError(t, err)
+			tr.write(longRound(12))
+			done := f.waitTrack(t, track.ID)
+			require.Equal(t, models.SpeechTrackFailed, done.Status)
+			require.Equal(t, tt.code, done.ErrorCode)
+
+			warned := logs.FilterField(zap.String("track_id", track.ID.String())).All()
+			require.Len(t, warned, 1)
+			require.Equal(t, tt.msg, warned[0].Message)
+			require.Contains(t, warned[0].ContextMap()["error"], tt.reason)
+			tr.finish(t)
+		})
+	}
+}
+
+// cancelledMeter and cancelledDisk have the work cancelled under them, as a shutdown or a lost lease
+// does.
+type cancelledMeter struct {
+	metering.NoopMeter
+	cancel context.CancelFunc
+}
+
+func (m cancelledMeter) Check(ctx context.Context, _ uuid.UUID, _, _ string) metering.Decision {
+	m.cancel()
+	<-ctx.Done()
+	return metering.Decision{Err: ctx.Err()}
+}
+
+type cancelledDisk struct {
+	*memFiles
+	cancel context.CancelFunc
+}
+
+func (d cancelledDisk) UploadFile(ctx context.Context, _ string, _ []byte, _ string) error {
+	d.cancel()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// Another worker carries on from cancelled work, so the log doesn't blame the meter or the storage.
+func TestLiveSpeech_CancelledWorkIsNotLoggedAsAFailure(t *testing.T) {
+	t.Parallel()
+	for name, cancelDuring := range map[string]func(f *speechFixture, cancel context.CancelFunc){
+		"the quota check": func(f *speechFixture, cancel context.CancelFunc) { f.a.meter = cancelledMeter{cancel: cancel} },
+		"the upload":      func(f *speechFixture, cancel context.CancelFunc) { f.a.fileStore = cancelledDisk{f.files, cancel} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSpeechFixture(t, "unused", 0)
+			f.autoplayOn(t)
+			core, logs := observer.New(zap.WarnLevel)
+			f.a.logger = zap.New(core)
+			life, shutDown := context.WithCancel(context.Background())
+			defer shutDown()
+			f.a.lifecycleCtx = life
+			cancelDuring(f, shutDown)
+			tr := f.startTurn(t)
+			track, _, err := f.a.ClaimSpeech(tr.ctx, f.alice, *tr.job.SpeechTrackID)
+			require.NoError(t, err)
+			tr.write(longRound(12))
+			<-tr.live.done
+			require.Error(t, life.Err(), "the work got as far as what cancels it")
+
+			require.Empty(t, logs.FilterField(zap.String("track_id", track.ID.String())).All())
+			stored, err := f.a.ds.GetSpeechTrack(tr.ctx, f.alice, track.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.SpeechTrackOpen, stored.Status)
+		})
+	}
 }

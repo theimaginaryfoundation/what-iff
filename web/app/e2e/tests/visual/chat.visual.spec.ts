@@ -35,6 +35,8 @@ test(
     // nondeterministic outside the mock backend.
     await expect(chatPage.composerInput).toBeVisible();
     await expect(chatPage.lastAssistantBubble).toHaveCount(0);
+    // Shown once the account's progress has loaded.
+    await expect(page.getByTestId('tour-invite')).toBeVisible();
 
     await expect(page).toHaveScreenshot('chat-composer-empty.png', {
       animations: 'disabled',

@@ -152,8 +152,14 @@ func TestPersistMemoryMergeGroup_FoldSameCanonicalKeepsSurvivor(t *testing.T) {
 	survivorID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Prefers dark mode", confidence: 0.6, embedding: foldTestVector(1)})
 	absorbedID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "prefers DARK mode", confidence: 0.6, embedding: foldTestVector(2)})
 
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("  prefers   dark MODE "), 2,
-		&survivorID, []uuid.UUID{absorbedID}, foldTestVector(9), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            foldTestGroup("  prefers   dark MODE "),
+		DuplicatesFolded: 2,
+		SurvivorMemoryID: &survivorID,
+		AbsorbMemoryIDs:  []uuid.UUID{absorbedID},
+		Embedding:        foldTestVector(9),
+	})
 	require.NoError(t, err)
 
 	got := foldTestState(t, ds, survivorID)
@@ -187,8 +193,14 @@ func TestPersistMemoryMergeGroup_FoldRewritesSurvivorAndUndoRestores(t *testing.
 			before := foldTestState(t, ds, survivorID)
 
 			canonical := "Likes tea, especially oolong in the morning"
-			mem, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup(canonical), 2,
-				&survivorID, []uuid.UUID{absorbedID}, foldTestVector(9), uuid.Nil, nil, nil)
+			mem, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+				ChatID:           chatID,
+				Group:            foldTestGroup(canonical),
+				DuplicatesFolded: 2,
+				SurvivorMemoryID: &survivorID,
+				AbsorbMemoryIDs:  []uuid.UUID{absorbedID},
+				Embedding:        foldTestVector(9),
+			})
 			require.NoError(t, err)
 			require.Equal(t, canonical, mem.Content)
 
@@ -227,8 +239,14 @@ func TestPersistMemoryMergeGroup_FoldDoesNotRewriteStarredSurvivor(t *testing.T)
 	absorbedID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Has a cat", confidence: 0.6, embedding: foldTestVector(2)})
 
 	canonical := "The user has a cat named Biscuit"
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup(canonical), 2,
-		&survivorID, []uuid.UUID{absorbedID}, foldTestVector(9), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            foldTestGroup(canonical),
+		DuplicatesFolded: 2,
+		SurvivorMemoryID: &survivorID,
+		AbsorbMemoryIDs:  []uuid.UUID{absorbedID},
+		Embedding:        foldTestVector(9),
+	})
 	require.NoError(t, err)
 
 	got := foldTestState(t, ds, survivorID)
@@ -268,8 +286,14 @@ func TestUndoFoldLive_RestoresSurvivorAndAllAbsorbedMemories(t *testing.T) {
 		before[id] = foldTestState(t, ds, id)
 	}
 
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Runs on weekends (Saturdays) and is training for a 10k"), 3,
-		&survivorID, []uuid.UUID{absorbedA, absorbedB}, foldTestVector(9), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            foldTestGroup("Runs on weekends (Saturdays) and is training for a 10k"),
+		DuplicatesFolded: 3,
+		SurvivorMemoryID: &survivorID,
+		AbsorbMemoryIDs:  []uuid.UUID{absorbedA, absorbedB},
+		Embedding:        foldTestVector(9),
+	})
 	require.NoError(t, err)
 
 	for _, id := range []uuid.UUID{absorbedA, absorbedB} {
@@ -306,8 +330,14 @@ func TestUndoFoldLive_KeepsSurvivorEditMadeAfterTheFold(t *testing.T) {
 	beforeA := foldTestState(t, ds, absorbedA)
 	beforeB := foldTestState(t, ds, absorbedB)
 
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes tea, especially oolong and green tea"), 3,
-		&survivorID, []uuid.UUID{absorbedA, absorbedB}, foldTestVector(9), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            foldTestGroup("Likes tea, especially oolong and green tea"),
+		DuplicatesFolded: 3,
+		SurvivorMemoryID: &survivorID,
+		AbsorbMemoryIDs:  []uuid.UUID{absorbedA, absorbedB},
+		Embedding:        foldTestVector(9),
+	})
 	require.NoError(t, err)
 	event := foldTestEvent(t, ds, userID, survivorID)
 	require.True(t, event.Snapshot.ContentRewritten)
@@ -430,7 +460,7 @@ func TestFoldAndUndo_LockTheGroupInIDOrderFirst(t *testing.T) {
 	}
 
 	expectLock()
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, uuid.New(), foldTestGroup("canonical"), 2, &survivorID, []uuid.UUID{absorbedID}, nil, uuid.Nil, nil, nil)
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: uuid.New(), Group: foldTestGroup("canonical"), DuplicatesFolded: 2, SurvivorMemoryID: &survivorID, AbsorbMemoryIDs: []uuid.UUID{absorbedID}})
 	require.ErrorIs(t, err, stop)
 
 	for name, event := range map[string]*ent.MemoryMergeEvent{
@@ -469,8 +499,14 @@ func TestPersistMemoryMergeGroup_FoldRefusesASurvivorWithDuplicateEmbeddings(t *
 	absorbedID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Drinks oolong most mornings", confidence: 0.6, embedding: foldTestVector(2)})
 	insertDuplicateFoldTestEmbedding(t, ds, survivorID)
 
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes tea, especially oolong in the morning"), 2,
-		&survivorID, []uuid.UUID{absorbedID}, foldTestVector(9), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            foldTestGroup("Likes tea, especially oolong in the morning"),
+		DuplicatesFolded: 2,
+		SurvivorMemoryID: &survivorID,
+		AbsorbMemoryIDs:  []uuid.UUID{absorbedID},
+		Embedding:        foldTestVector(9),
+	})
 
 	require.ErrorIs(t, err, errDuplicateMemoryEmbedding)
 	require.Equal(t, "Likes tea", foldTestStateIgnoringEmbeddings(t, ds, survivorID).Content)
@@ -493,8 +529,14 @@ func TestUndoFoldLive_RefusesASurvivorWithDuplicateEmbeddings(t *testing.T) {
 	survivorID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: 0.6, embedding: foldTestVector(1)})
 	absorbedID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Drinks oolong most mornings", confidence: 0.6, embedding: foldTestVector(2)})
 	canonical := "Likes tea, especially oolong in the morning"
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup(canonical), 2,
-		&survivorID, []uuid.UUID{absorbedID}, foldTestVector(9), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            foldTestGroup(canonical),
+		DuplicatesFolded: 2,
+		SurvivorMemoryID: &survivorID,
+		AbsorbMemoryIDs:  []uuid.UUID{absorbedID},
+		Embedding:        foldTestVector(9),
+	})
 	require.NoError(t, err)
 	event := foldTestEvent(t, ds, userID, survivorID)
 	insertDuplicateFoldTestEmbedding(t, ds, survivorID)
@@ -532,7 +574,7 @@ func TestPersistMemoryMergeGroup_FoldConfidence(t *testing.T) {
 			group := foldTestGroup("Likes tea")
 			group.Confidence, group.ConfidenceLowered = tc.group, tc.lowered
 
-			_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, group, 2, &survivorID, []uuid.UUID{absorbedID}, nil, uuid.Nil, nil, nil)
+			_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: group, DuplicatesFolded: 2, SurvivorMemoryID: &survivorID, AbsorbMemoryIDs: []uuid.UUID{absorbedID}})
 			require.NoError(t, err)
 			require.InDelta(t, tc.want, foldTestState(t, ds, survivorID).Confidence, 1e-9)
 
@@ -550,7 +592,7 @@ func TestUndoFoldLive_DoesNotRestoreAnUnsetConfidence(t *testing.T) {
 	ctx := context.Background()
 	survivorID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: 0})
 
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes tea"), 2, &survivorID, nil, nil, uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Likes tea"), DuplicatesFolded: 2, SurvivorMemoryID: &survivorID})
 	require.NoError(t, err)
 	event := foldTestEvent(t, ds, userID, survivorID)
 	require.Zero(t, event.Snapshot.PriorConfidence)
@@ -594,7 +636,7 @@ func TestPersistMemoryMergeGroup_DowngradeOfAnUnrepairedZero(t *testing.T) {
 	group := foldTestGroup("Likes tea")
 	group.Confidence, group.ConfidenceLowered = models.MemoryConfidenceLow, true
 
-	_, err := ds.PersistMemoryMergeGroup(context.Background(), userID, chatID, group, 2, &survivorID, []uuid.UUID{absorbedID}, nil, uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(context.Background(), userID, MemoryMergeInput{ChatID: chatID, Group: group, DuplicatesFolded: 2, SurvivorMemoryID: &survivorID, AbsorbMemoryIDs: []uuid.UUID{absorbedID}})
 	require.NoError(t, err)
 	require.InDelta(t, models.MemoryConfidenceLow.Float(), foldTestState(t, ds, survivorID).Confidence, 1e-9)
 }

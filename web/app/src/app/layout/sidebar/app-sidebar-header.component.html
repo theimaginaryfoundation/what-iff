@@ -4,6 +4,16 @@
     <span class="app-sidebar-header__brand" aria-label="WhatIff">WhatIff</span>
   }
   <div class="app-sidebar-header__actions">
+    <a
+      routerLink="/learn"
+      class="app-sidebar-header__learn"
+      aria-label="Learning center"
+      uiTooltip="Learning center"
+      placement="right"
+      data-testid="open-learning-center"
+    >
+      <ui-graduation-cap-icon [size]="15" />
+    </a>
     <button
       type="button"
       class="app-sidebar-header__help-trigger"

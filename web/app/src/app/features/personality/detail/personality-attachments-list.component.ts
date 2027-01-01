@@ -13,37 +13,11 @@ import { FileAttachmentService } from '../../../core/services/file-attachment.se
 import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
+import { ALLOWED_UPLOAD_EXTENSIONS } from '../../chat/chat.constants';
 
-const SUPPORTED_FILE_TYPES = [
-  '.c',
-  '.cpp',
-  '.cs',
-  '.css',
-  '.doc',
-  '.docx',
-  '.go',
-  '.html',
-  '.ipynb',
-  '.java',
-  '.js',
-  '.json',
-  '.md',
-  '.pdf',
-  '.php',
-  '.pptx',
-  '.py',
-  '.rb',
-  '.sh',
-  '.tex',
-  '.ts',
-  '.txt',
-  '.xlsx',
-  // Diagrams (ADR 0x048, 0x049); a Visio drawing is uploaded as a .drawio.
-  '.mmd',
-  '.mermaid',
-  '.drawio',
-  '.vsdx',
-];
+/** Uploads the API takes that are not reference reading: pictures, archives and data that file search does not index. */
+const NOT_REFERENCE_TYPES = new Set<string>(['.csv', '.gif', '.jpeg', '.jpg', '.png', '.tar', '.tgz', '.webp', '.xml', '.zip']);
+const SUPPORTED_FILE_TYPES: readonly string[] = ALLOWED_UPLOAD_EXTENSIONS.filter(ext => !NOT_REFERENCE_TYPES.has(ext));
 const MAX_FILES = 40;
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 

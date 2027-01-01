@@ -61,6 +61,13 @@ export interface UpdatePasswordRequest {
   new_password: string;
 }
 
+/** A password change ends the account's session; the tokens, when present, are a new one for this browser. */
+export interface UpdatePasswordResponse {
+  message: string;
+  access_token?: string;
+  refresh_token?: string;
+}
+
 export interface UsageStats {
   chats: number;
   messages: number;
@@ -119,7 +126,7 @@ export interface UserPreferencesUpdateRequest extends Omit<UserPreferences, 'rea
   agent_loop?: AgentLoopUpdate | null;
 }
 
-export type ImageGenerationProvider = 'openai' | 'google' | 'zai' | 'qwen';
+export type ImageGenerationProvider = 'openai' | 'google' | 'zai' | 'qwen' | 'meta';
 
 /** Display names for the image vendors, naming the model each one uses. */
 export const IMAGE_GENERATION_PROVIDER_LABELS: Record<ImageGenerationProvider, string> = {
@@ -127,6 +134,7 @@ export const IMAGE_GENERATION_PROVIDER_LABELS: Record<ImageGenerationProvider, s
   google: 'Google (Gemini image)',
   zai: 'Z.ai (GLM-Image)',
   qwen: 'Qwen (Qwen-Image)',
+  meta: 'Meta (Muse Image)',
 };
 
 /** The API's answer to a browser timezone report (ADR 0x054). */

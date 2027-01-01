@@ -327,8 +327,15 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 		}
 
 		if capped {
-			// The inner round cap ended the step mid-work: that is progress, not a stall.
-			r.stalls = 0
+			// The inner round cap ended the step mid-work: that is progress, not a stall, unless
+			// every call in the step failed. A model retrying a call that cannot work would
+			// otherwise fill step after step until a limit (what-iff#763).
+			if stepMadeProgress(calls) {
+				r.stalls = 0
+			} else if r.stalls++; r.stalls >= advancedMaxStalls {
+				r.end(models.AgentRunEndStalled)
+				return r.finish(ctx)
+			}
 		} else {
 			// The person sent a follow-up while the model was answering (ADR 0x042): that answer
 			// becomes a working note and the run goes on with their message, whatever the plan
@@ -350,7 +357,7 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 			if r.hooks.transcript != nil {
 				r.lastCall = r.hooks.transcript.currentCall()
 			}
-			if end := r.judgeAnswer(len(calls) > 0, planBefore); end != "" {
+			if end := r.judgeAnswer(stepMadeProgress(calls), planBefore); end != "" {
 				r.end(end)
 				return res, nil
 			}
@@ -369,13 +376,14 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 }
 
 // judgeAnswer decides, once the model has answered without asking for tools, whether the run is
-// done (no open plan item) or stalled (advancedMaxStalls nudges in a row with no tool call and no
-// plan change). madeToolCalls reports whether the step called any tool.
-func (r *advancedRun) judgeAnswer(madeToolCalls bool, planBefore int) models.AgentRunEnd {
+// done (no open plan item) or stalled (advancedMaxStalls nudges in a row with no tool call that
+// worked and no plan change). madeProgress reports whether any of the step's tool calls succeeded
+// (stepMadeProgress): calls that all failed are not work.
+func (r *advancedRun) judgeAnswer(madeProgress bool, planBefore int) models.AgentRunEnd {
 	if len(openPlanItems(r.chatCtx.plan)) == 0 {
 		return models.AgentRunEndDone
 	}
-	if !madeToolCalls && r.chatCtx.planVersion == planBefore {
+	if !madeProgress && r.chatCtx.planVersion == planBefore {
 		r.stalls++
 	} else {
 		r.stalls = 0

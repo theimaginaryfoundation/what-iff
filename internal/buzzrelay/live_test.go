@@ -155,7 +155,7 @@ func TestLiveMentionArrivesAndReplyThreads(t *testing.T) {
 	s := c.Open(ctx, SessionConfig{
 		Endpoint: ep, Signer: agent, Logger: zap.NewNop(),
 		Subs: map[string]Filter{"ch": {"kinds": []int{KindStreamMessage}, "#h": []string{channel}}},
-		OnEvent: func(sub string, ev nostr.Event) {
+		OnEvent: func(_ context.Context, sub string, ev nostr.Event) {
 			mu.Lock()
 			defer mu.Unlock()
 			if sub == "ch" {

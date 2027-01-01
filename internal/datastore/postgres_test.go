@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -207,9 +208,14 @@ func TestPostgres_ParallelMemoryFoldsAllCount(t *testing.T) {
 	const folds = 8
 	errs := make([]error, folds)
 	runTogether(folds, func(i int) {
-		_, errs[i] = ds.PersistMemoryMergeGroup(ctx, userID, chatID, models.MemoryMergeGroupProposal{
-			CanonicalContent: "Likes tea", Scope: "User", Confidence: models.MemoryConfidenceMedium,
-		}, 2, &survivor.ID, nil, nil, uuid.Nil, nil, nil)
+		_, errs[i] = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+			ChatID: chatID,
+			Group: models.MemoryMergeGroupProposal{
+				CanonicalContent: "Likes tea", Scope: "User", Confidence: models.MemoryConfidenceMedium,
+			},
+			DuplicatesFolded: 2,
+			SurvivorMemoryID: &survivor.ID,
+		})
 	})
 	for _, err := range errs {
 		require.NoError(t, err)
@@ -264,4 +270,66 @@ func TestPostgres_ParallelAcceptsKeepOnePersonality(t *testing.T) {
 			require.ErrorIs(t, err, ErrFlowAlreadyAccepted)
 		}
 	}
+}
+
+// A view's call of its own tool and its model context are saved by separate requests into the same
+// column, so they can arrive together; neither may write back an App read before the other was
+// saved (issue #761).
+func TestPostgres_AViewsCallAndModelContextBothStay(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	chat, err := ds.dbClient.Chat.Create().SetName("view").SetOwnerID(userID).Save(ctx)
+	require.NoError(t, err)
+	msg, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "", Origin: models.MessageOriginAssistant})
+	require.NoError(t, err)
+
+	for round := range 10 {
+		app := &models.ToolCallApp{ServerID: uuid.New(), ResourceURI: "ui://github/issue-write", ToolName: "issue_write", Result: json.RawMessage(`{"isError":true}`)}
+		tc, err := ds.dbClient.ToolCall.Create().SetChatMessageID(msg.ID).SetToolName("mcp__gh__issue_write").SetApp(app).Save(ctx)
+		require.NoError(t, err)
+
+		// Several submits race too: one call stays, its input with its own result.
+		const n = 8
+		errs := make([]error, n)
+		runTogether(n, func(i int) {
+			if i%2 == 0 {
+				errs[i] = ds.SetToolCallAppCall(ctx, userID, chat.ID, tc.ID, json.RawMessage(fmt.Sprintf(`{"call":%d}`, i)), json.RawMessage(fmt.Sprintf(`{"content":[],"structuredContent":{"call":%d}}`, i)))
+			} else {
+				errs[i] = ds.SetToolCallAppModelContext(ctx, userID, chat.ID, tc.ID, json.RawMessage(fmt.Sprintf(`{"structuredContent":{"update":%d}}`, i)))
+			}
+		})
+		for _, err := range errs {
+			require.NoError(t, err)
+		}
+		saved, err := ds.GetChatToolCall(ctx, userID, chat.ID, tc.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, saved.App.Input, "round %d: a model context undid the call", round)
+		var call struct {
+			Call int `json:"call"`
+		}
+		require.NoError(t, json.Unmarshal(saved.App.Input, &call))
+		require.JSONEq(t, fmt.Sprintf(`{"content":[],"structuredContent":{"call":%d}}`, call.Call), string(saved.App.Result), "round %d: the input and result are not one call's", round)
+		require.NotEmpty(t, saved.App.ModelContext, "round %d: the call undid a model context", round)
+	}
+}
+
+// The row lock of the update is what makes the others wait, then see a sign-in that was taken.
+func TestPostgres_ConsumeMCPOAuthSession_RequestsAtTheSameTime(t *testing.T) {
+	ds := newPostgresTestDatastore(t)
+	userID, _, start := addMCPOAuthConnector(t, ds)
+	start("state", time.Now().Add(time.Minute))
+	errs := make([]error, 8)
+	runTogether(len(errs), func(i int) {
+		_, _, errs[i] = ds.ConsumeMCPOAuthSession(context.Background(), userID, "state")
+	})
+	taken := 0
+	for _, err := range errs {
+		if err == nil {
+			taken++
+			continue
+		}
+		require.ErrorIs(t, err, ErrMCPOAuthSessionConsumed)
+	}
+	require.Equal(t, 1, taken)
 }

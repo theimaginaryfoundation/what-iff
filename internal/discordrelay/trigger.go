@@ -129,15 +129,16 @@ const minNameRunes = 2
 
 // NamedBy reports whether m names the bot: one of names, as a whole word in any capitals ("hey
 // vix," names Vix; "vixen" does not). Text and names are compared case-folded and in Unicode
-// NFC, so "ΟΔΥΣΣΕΥΣ" names "Οδυσσευς" and a decomposed "zoë" names "Zoë". A custom emoji
-// (<:vix:123>) is not a name. Like Triggered, the bot's own messages and webhooks never count.
+// NFC, so "ΟΔΥΣΣΕΥΣ" names "Οδυσσευς" and a decomposed "zoë" names "Zoë". Only the author's
+// own words count (ownWords): a name in a custom emoji, a link, code or a quote is not someone
+// talking to the bot. Like Triggered, the bot's own messages and webhooks never count.
 // Whether a name starts a turn is the binding's choice (answer_name), checked by the caller;
 // without the Message Content intent an untagged message has no text, so nothing matches.
 func NamedBy(m InboundMessage, botUserID string, names []string) bool {
 	if botUserID == "" || m.WebhookID != "" || m.AuthorID == botUserID || strings.TrimSpace(m.Content) == "" {
 		return false
 	}
-	content := foldForNames(customEmoji.ReplaceAllString(m.Content, " "))
+	content := foldForNames(ownWords(m.Content, true))
 	for _, name := range names {
 		name = foldForNames(strings.TrimSpace(name))
 		if utf8.RuneCountInString(name) < minNameRunes {
@@ -158,9 +159,113 @@ func NamedBy(m InboundMessage, botUserID string, names []string) bool {
 	return false
 }
 
-// customEmoji is a Discord custom emoji in message text (<:name:id>, animated <a:name:id>),
-// whose name is not someone saying the bot's name.
-var customEmoji = regexp.MustCompile(`<a?:[^:>\s]+:\d+>`)
+// ownWords is message text without what its author pasted or quoted, for NamedBy: code blocks,
+// inline code, quoted lines, links and custom emoji. It reads the text once from left to right, as
+// Discord reads a typed message, so whichever of these pieces starts first wins: three backticks
+// inside inline code open no block, and a backtick on a quoted line pairs with none outside the
+// quote. (Bold, italics and spoilers are not read, so a backtick inside one of them may pair
+// differently than on Discord.) lineStart says content starts a line: a message does, the text
+// of a masked link does not.
+//   - At the start of a line, after any spaces, "> " quotes the line and ">>> " the rest of the
+//     message.
+//   - A code block runs from ``` to the next ``` past its language name and leading line breaks
+//     (codeBlock), wherever in a line either one is.
+//   - Otherwise a run of backticks opens inline code, closed by the next run of the same length
+//     (codeSpan), on one line or across several. A run that closes nothing is tried again one
+//     backtick shorter, as Discord does, and backticks that close nothing are plain text.
+//   - A masked link ([ask Vix](https://…)) loses its address and keeps its text, which its author
+//     wrote, read the same way, so code, a link or an emoji in it still goes. A web address (also
+//     inside <…>, which only hides its preview) and a custom emoji go.
+//   - A backslash before a backtick, <, [ or another backslash makes it plain text.
+//
+// Each piece taken out leaves a mark (taken) that is not a space, so the words either side stay
+// apart.
+func ownWords(content string, lineStart bool) string {
+	var b strings.Builder
+	for i := 0; i < len(content); {
+		rest := content[i:]
+		if (i == 0 && lineStart) || (i > 0 && content[i-1] == '\n') {
+			line := strings.TrimLeft(rest, " ")
+			if strings.HasPrefix(line, ">>> ") {
+				b.WriteString(taken)
+				break
+			}
+			if strings.HasPrefix(line, "> ") {
+				// The quote ends at the line break, which stays, so the next line starts a line.
+				end := strings.IndexByte(rest, '\n')
+				if end < 0 {
+					end = len(rest)
+				}
+				b.WriteString(taken)
+				i += end
+				continue
+			}
+		}
+		// n is how many bytes of rest this step reads; pasted says they are taken out.
+		n, pasted := 1, false
+		switch rest[0] {
+		case '`':
+			if block := codeBlock.FindString(rest); block != "" {
+				n, pasted = len(block), true
+			} else if span, closed := codeSpan(rest); closed {
+				n, pasted = span, true
+			}
+		case '\\':
+			if len(rest) > 1 && strings.IndexByte("`<[\\", rest[1]) >= 0 {
+				n = 2
+			}
+		case '<':
+			if piece := customEmoji.FindString(rest); piece != "" {
+				n, pasted = len(piece), true
+			} else if piece := autoLink.FindString(rest); piece != "" {
+				n, pasted = len(piece), true
+			}
+		case '[':
+			if link := maskedLink.FindStringSubmatch(rest); link != nil {
+				b.WriteString(ownWords(link[1], false))
+				n, pasted = len(link[0]), true
+			}
+		case 'h', 'H':
+			if piece := webLink.FindString(rest); piece != "" {
+				n, pasted = len(piece), true
+			}
+		}
+		if pasted {
+			b.WriteString(taken)
+		} else {
+			b.WriteString(rest[:n])
+		}
+		i += n
+	}
+	return b.String()
+}
+
+// taken is what ownWords leaves where it took something out: neither a space nor part of a word.
+const taken = "\x00"
+
+// codeBlock is a Discord code block at the start of the text, in Discord's own pattern: ```, an
+// optional language name and line breaks, at least one character, and the next ```. Go picks the
+// match Discord's backtracking picks, so in ```, a line break and ```, the block runs on to a
+// later ``` if there is one.
+var codeBlock = regexp.MustCompile("(?s)^```(?:[a-z0-9-]+?\n+)?\n*.+?\n*```")
+
+// customEmoji is a Discord custom emoji at the start of the text (<:name:id>, animated
+// <a:name:id>), whose name is not someone saying the bot's name.
+var customEmoji = regexp.MustCompile(`^<a?:[^:>\s]+:\d+>`)
+
+// autoLink is an address in <…> at the start of the text, which Discord shows as a link without
+// its preview. Neither part may hold a space, a line break or another < or >, so a message of many
+// <s is read in one pass, not once from each of them.
+var autoLink = regexp.MustCompile(`^<[^:\s<>]+:/[^\s<>]+>`)
+
+// maskedLink is a masked link at the start of the text: its text in [ ] on one line (group 1),
+// then a web address in ( ), which may hold one level of parentheses of its own and sit in <…>.
+var maskedLink = regexp.MustCompile(`^\[([^\[\]\n]*)\]\(\s*<?(?i:https?://)(?:\([^()\s]*\)|[^\s()<>])+>?\s*\)`)
+
+// webLink is a web address at the start of the text, which Discord shows as a link: it runs to a
+// space or <, and a trailing . , : ; " ' ) or ] is not part of it. Its path or host is not someone
+// saying the bot's name.
+var webLink = regexp.MustCompile(`(?i)^https?://[^\s<]+[^<.,:;"')\]\s]`)
 
 // foldForNames puts s in the form NamedBy compares: Unicode NFC, case-folded. A Caser is not
 // safe to share between goroutines, so each call makes its own.

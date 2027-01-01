@@ -1,6 +1,7 @@
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
+import { AuthService } from '../../../core/services/auth.service';
 import { PersonalityWelcomeComponent } from './personality-welcome.component';
 
 describe('PersonalityWelcomeComponent', () => {
@@ -10,7 +11,7 @@ describe('PersonalityWelcomeComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [PersonalityWelcomeComponent],
-      providers: [provideZonelessChangeDetection()],
+      providers: [provideZonelessChangeDetection(), { provide: AuthService, useValue: { currentUser: signal(null) } }],
     }).compileComponents();
     fixture = TestBed.createComponent(PersonalityWelcomeComponent);
     host = fixture.nativeElement as HTMLElement;

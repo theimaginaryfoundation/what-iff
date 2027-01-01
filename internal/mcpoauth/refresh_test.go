@@ -243,7 +243,7 @@ func TestRefreshDueConnectors_LeavesTheRestToTheNextSweepAfterAWhile(t *testing.
 type brokenLocker struct{}
 
 func (brokenLocker) TryAcquireSchedulerLeaderLock(context.Context, int64) (datastore.SchedulerLeaderLock, bool, error) {
-	return nil, false, errors.New("this database has no advisory locks")
+	return nil, false, datastore.ErrNoAdvisoryLocks
 }
 
 func TestSweep_RefreshesWithoutALockWhereThereIsNone(t *testing.T) {
@@ -287,7 +287,7 @@ func TestTokenFailuresAreLogged(t *testing.T) {
 			svc := New(store, loopbackHTTPClient(), zap.New(core), Config{})
 			logs.TakeAll()
 
-			_, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "code-secret"})
+			_, err := svc.FinishSignIn(context.Background(), server.UserID, SignInAnswer{State: "state", Code: "code-secret"})
 			require.NoError(t, err)
 			svc.RefreshDueConnectors(context.Background(), time.Hour, 3)
 

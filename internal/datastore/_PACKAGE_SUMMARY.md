@@ -19,7 +19,8 @@ A write that links a row to an id from a request checks first that the id is the
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
     The claims and the read of their messages share one transaction, so a failed claim leaves every follow-up queued.
-  - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.
+  - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context` and `SetToolCallAppCall` sets its `input` and `result` (a view's own call, issue #761) unless a call is already saved, so of two submits sent together the first stays.
+    Both change the App in one transaction holding its row (`lockRowForUpdate`), so the two, sent by separate requests, never undo each other.
   - Chat & messages: `chat.go`, `chatmessage.go`, `chat_checkpoint_claim.go` (one checkpoint at a time per chat), `chatexport.go`.
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
   - Thread activity in a time window: `chat_activity.go`, behind `find_context`'s digest.
@@ -57,6 +58,8 @@ A write that links a row to an id from a request checks first that the id is the
       A row with no owner (the schema requires one, so the owner edge was not loaded) is counted in `Failed` and never run as an account.
       Rows that fail to embed are logged by ID and passed over, so they cannot stall the rows behind them; when a whole page fails, a probe input decides between bad input (skip) and an unavailable provider (stop).
     `memory_merge.go`'s `ListMemoryMergeEvents` takes a `models.MemoryMergeEventFilters` (query/survivor-memory/date-range/exclude-reverted) for both the merge-audit HTTP endpoint and `find_context`'s `mode=lifecycle_events`.
+  - `DeleteChat` deletes the rows that name the chat without a foreign key itself (`deleteUnlinkedChatRows`: loaded skills and tools, agent prompts).
+    The compaction log is kept.
   - Files: `fileattachment.go`, `fileattachment_folders.go`, `filechunk.go` (chunk storage + search).
     `filecomments.go` (ADR 0x045): `GetFileCommentSet` and `PutFileCommentSet` keep a text file's comment set (threads as JSON, the baseline text and the `s3_key` it was), owner-scoped, with a revision check (`ErrFileCommentsRevision`).
       A file and its chat copies share one set, kept on the original: `CommentFileID` resolves a row to its `original_id`, or, for a row made before that link existed, to the earliest non-context-only row on the same object, and stores the link it inferred.
@@ -120,11 +123,15 @@ A write that links a row to an id from a request checks first that the id is the
   - Usage: `usagestats.go`.
     There are no quota or billing tables or types here; `internal/metering` is the seam a build with usage limits plugs into.
   - Users & access: `user.go`, `userpreferences.go`, `role.go`.
+  - Writes that need a transaction go through `inTx`, or `inTxResult` when they return what they saved (`tx.go`); a new write should not open one by hand.
+  - Ownership checks for ids from a request: `ownership.go`.
   - MCP: `mcpserver.go`; changing an `invalid` connector's address, sign-in, key or headers makes it `active` again, so the next turn tries it (`connectionChanged`).
     Custom header values are encrypted one by one like the auth token, and one that cannot be decrypted is dropped with an `ErrorMessage` (`mcpserver_headers.go`, ADR 0x061).
   - MCP step-up: `MarkMCPServerNeedsMoreAccess` saves the scopes to ask for with the `needs_more_access` status (and, the first time, the sign-in baseline); `SaveMCPServerOAuthTokens` clears it on a sign-in (`AuthenticatedAt` set), records the scopes that sign-in asked for (`oauth_signin_scopes`), and keeps the status through a token refresh, which carries the old scopes.
     A save or failure that names the sign-in it worked with (`MCPOAuthSignIn`) changes nothing (`ErrMCPOAuthTokensReplaced`) once the connector holds another one, and `ListOAuthMCPServersDueForRefresh` leaves out connectors that wait for a later retry (`oauth_refresh_retry_at`).
     `MarkMCPServerOAuthExpiring` and a transient `MarkMCPServerOAuthRefreshFailure` leave `needs_more_access` alone (a terminal failure still sets `invalid`), so the refresh sweep can't clear it.
+  - MCP sign-in sessions (`mcp_oauth.go`): `ConsumeMCPOAuthSession` hands a session out once, by a conditional update, and only to the user who started it; another user's try leaves it usable.
+    `UpdateMCPServer` ends a connector's open sessions when it moves to another server or OAuth client.
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.
     `DeleteChat` removes them itself, since the table has no foreign key to cascade.
     `RetainChatLoadedTools` prunes every row of a chat to a kept set in one transaction (the checkpoint's unload step), and `ChatToolNamesUsedSince` (`toolcall.go`) lists the tools a chat's messages called since a time.
@@ -155,6 +162,12 @@ A write that links a row to an id from a request checks first that the id is the
     Tools return whatever text they like, so `setToolCallFields` cleans it for Postgres (`utils.StorableText`, `utils.StorableJSON`: NUL characters, invalid UTF-8) on every save.
     A message's calls get increasing `created_at` values, so that column gives the order they were made in.
     When a message's tool calls cannot be saved, `CreateChatMessage` saves the message without them.
+- **Sign-in matches a whole username or email, ignoring case** (`userByPassword`), and the password decides when more than one account matches, so no account's name can keep another from signing in.
+  Registration and email changes refuse a username or email that already signs in to another account, in either field (`signsInAs`), so only older accounts, or two registered at the same moment, can share one.
+  Registration and email changes refuse a username or email another account has in any case; the database's unique indexes are still case-sensitive, because installs may already hold such rows.
+- **A local session is one stored refresh token id** (`newSession`): sign-in and refresh return a token pair only once its id is saved, and only while the account still has the password it was read with.
+  `RefreshUserToken` answers `ErrInvalidCredentials` for any token that cannot be used, including one from before the account moved to an identity provider.
+  `UpdateUserPassword` clears the stored id with the hash, so a password change ends the session; `StartUserSession` gives the client that made the change a new one.
 - **`CheckUserPassword`** reports whether a password is the account's current one (false for identity-provider accounts); it backs `reauth`'s default confirmation.
 - **`errors.go`:** Sentinel errors for handlers and agent.
 - **DB metrics** (`dbmetrics.go`): **`InstrumentEntClient`** adds an ent interceptor and hook that record `db.client.operation.duration` for every query and mutation, with `db.collection.name` = snake_case entity (`chat_message`) and `db.operation.name` = `query`/`create`/`update`/`delete`.
@@ -188,6 +201,8 @@ A write that links a row to an id from a request checks first that the id is the
 - **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
   `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).
   A claim with no starter after `onboardingClaimTimeout` is `Abandoned`, and `RestartOnboarding` accepts it.
+- **Lesson completions** (`lesson_completions.go`, ADR 0x068): one row per account and learning center lesson.
+  `AddLessonCompletion` is a single insert that leaves an existing row alone (the unique index decides), so two calls at once record the lesson once; `ListLessonCompletions` returns the ids oldest first.
 - **Mark all read:** `MarkAllChatMessagesRead` flips every unread assistant message in the user's own chats (archived included) to read in one scoped UPDATE, so it either clears everything or nothing.
   Other users' chats are excluded by the owner predicate, not by a pre-check.
 - **Message pagination:** `ListChatMessages` is newest-first and offset-paginated for the chat UI's initial page.
@@ -230,6 +245,7 @@ A write that links a row to an id from a request checks first that the id is the
 - **Job backlog gauges:** `job_backlog.go`'s `JobBacklog` groups unfinished jobs by type and status (one grouped count on the indexed `status` column, plus one oldest-row read per group), and `RegisterJobBacklogGauges` samples it into `whatiff.jobs.backlog` and `whatiff.jobs.oldest_age` once per metrics export.
   Every API instance reports the same database-wide values, so dashboards take the max across instances, not the sum.
 - **Scheduler lock:** `scheduler_lock.go` supports single active scheduler instance in multi-replica deployments (see `internal/server` config flags).
+  `ErrNoAdvisoryLocks` tells a database without such locks from a try that failed, after which someone else may hold the lock.
 - **Chat list search/favorites/tags:** `chat.go` persists chat `tags` and `is_favorite`; tags are normalized/validated via shared model helpers.
   `ListChats` search matches chat **name**, **checkpoint_summary**, and individual **tags** (JSON array) with case-insensitive substring predicates.
   Favorite-count checks are a **best-effort UI guard** (non-locking count check, not a strict datastore invariant under races).
@@ -383,10 +399,10 @@ A write that links a row to an id from a request checks first that the id is the
   `memoryOfChat` (`memory_chat_scope.go`) is the one predicate for "the chat's own memories": created in it AND Chat- or Summary-scoped; `MemoryIDsCreatedInChat`, `ensureMemoriesCreatedInChatTx` and the `OnlyChatID` merge-event filter all use it, so a User-scoped memory that merely came from the chat is outside the sandbox.
   `ListFileAttachmentsInChatScope` returns a conversation's uploads (plus a personality's documents when a personality id is given); a sandboxed chat passes none, so it sees only its own uploads.
   The account export (`whatiff_context_scope`, omitted for `account`), account backup and conversation import carry the chat's `context_scope`; absent reads as `account`.
-  `WithChatMemoriesOnly` confines `PersistMemoryMergeGroup` and `PersistMemoryLinkGroup` to memories the asking chat created (`ErrMemoryOutsideChat`, nothing written) and makes anything they create Chat-scoped.
+  `ChatMemoriesOnly` (on `MemoryMergeInput` and `MemoryLinkInput`) confines `PersistMemoryMergeGroup` and `PersistMemoryLinkGroup` to memories the asking chat created (`ErrMemoryOutsideChat`, nothing written) and makes anything they create Chat-scoped.
   `ErrMemoryIDPrefixAmbiguous` lets a sandboxed chat treat an ambiguous id prefix like a missing memory.
 - **Memory provenance:** every memory row has `provenance` (`user` or `external`) and an optional `source_speaker` and `source_platform` (Discord, Buzz or Slack).
-  `CreateMemory`, `createMergedMemory` (with `CollapsedExtractedMemory.Provenance` / `Speaker` / `Platform`), `PersistMemoryLinkGroup` (`LinkGroupNewMember.Origin`) and `PersistMemoryMergeGroup` (`WithNewMemberOrigin`) write it.
+  `CreateMemory`, `PersistMemoryLinkGroup` (`LinkGroupNewMember.Origin`) and `PersistMemoryMergeGroup` (`MemoryMergeInput.NewMemberOrigin`) write it.
   A fold's survivor is external when any member is and keeps a speaker, or a platform, only when all agree (`models.MergeOrigins`); the undo snapshot records `PriorProvenance` / `PriorSourceSpeaker` / `PriorSourcePlatform` and undo restores them unless the user relabelled the memory since.
   `UpsertChatSummaryMemory` marks a relay thread's summary (Discord, Buzz or Slack) external, and it stays so; it records the chat's platform (`relayPlatformsForChat`, `models.SoleRelayPlatform`) when it first becomes external, keeps it while the chat is bound on that one alone or unbound, and clears it for good once the chat is bound on another.
   `ListMemories` filters by `MemoryFilters.Provenance`, `UpdateMemory` accepts a provenance patch (the owner confirming a memory), and memory export/import carry the provenance, speaker and platform (the `user` default is not written).
@@ -461,6 +477,7 @@ A write that links a row to an id from a request checks first that the id is the
 - `job_telemetry_test.go` — job enqueue and age-at-status labels (no double count on a repeated status), cancel-without-worker, and the backlog query feeding its gauges.
 - `dbmetrics_test.go` — ent instrumentation on the sqlite harness: collections, operation names, bulk create as one sample, eager loads folded, NotFound handling, transactions.
 - `agentjob_schedule_reactivate_test.go` — terminal-state → active when rescheduling with a next run.
+- `lesson_completions_test.go` — a repeated or concurrent completion keeps the first row, order, and per-account scope.
 - `userpreferences_test.go` — favorites mapping plus the nil-vs-empty write rule.
   The write assertions capture the SQL Ent emits and filter to `UPDATE` statements, because "was this column written at all" is the behaviour under test and the re-read that follows names every column regardless.
 

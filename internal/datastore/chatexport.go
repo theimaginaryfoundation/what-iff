@@ -23,53 +23,28 @@ import (
 //
 // This method is designed to be memory and bandwidth efficient by streaming messages
 // directly to the ZIP file without loading everything into memory.
-func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w io.Writer) (err error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Query chat with authorization check
-	entChat, err := tx.Chat.Query().
-		Where(
-			entchat.ID(chatID),
-			entchat.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		WithOwner().
-		WithModel().
-		WithPersonality().
-		Only(ctx)
-
-	if err != nil {
+func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w io.Writer) error {
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		chat, err := tx.Chat.Query().
+			Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
+			WithOwner().
+			WithModel().
+			WithPersonality().
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			d.logger.Error(i18n.T2("chatexport.chat_not_found_or_unauthorized", "ChatID", chatID.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return ErrChatNotFound
 		}
-
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
+			return err
 		}
-		return err
-	}
+		return d.writeChatZipTx(ctx, tx, chat, w)
+	})
+}
 
-	// Create ZIP writer - defer close to ensure ZIP is properly finalized even on error
-	// This gives users a valid (but potentially incomplete) ZIP file rather than corrupted data
+func (d *Datastore) writeChatZipTx(ctx context.Context, tx *ent.Tx, chat *ent.Chat, w io.Writer) (err error) {
+	// Closed even on an error: the user then gets a valid, if incomplete, ZIP rather than corrupted data.
 	zipWriter := zip.NewWriter(w)
 	defer func() {
 		if closeErr := zipWriter.Close(); closeErr != nil {
@@ -81,177 +56,87 @@ func (d *Datastore) ExportChat(ctx context.Context, userID, chatID uuid.UUID, w 
 		}
 	}()
 
-	// Write chat.json
 	chatExport := models.ChatExport{
-		ID:              entChat.ID,
-		Name:            entChat.Name,
-		LastMessageTime: entChat.LastMessageTime,
-		CreatedAt:       entChat.CreatedAt,
-		UpdatedAt:       entChat.UpdatedAt,
+		ID:              chat.ID,
+		Name:            chat.Name,
+		LastMessageTime: chat.LastMessageTime,
+		CreatedAt:       chat.CreatedAt,
+		UpdatedAt:       chat.UpdatedAt,
 	}
-
-	if entChat.Edges.Model != nil {
-		chatExport.ModelName = entChat.Edges.Model.Name
+	if chat.Edges.Model != nil {
+		chatExport.ModelName = chat.Edges.Model.Name
 	}
-
-	if entChat.Edges.Personality != nil {
-		chatExport.PersonalityName = entChat.Edges.Personality.Name
+	if chat.Edges.Personality != nil {
+		chatExport.PersonalityName = chat.Edges.Personality.Name
 	}
-
 	chatFile, err := zipWriter.Create("chat.json")
 	if err != nil {
 		d.logger.Error(i18n.T("chatexport.chat_json_create_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return err
 	}
-
 	if err := json.NewEncoder(chatFile).Encode(chatExport); err != nil {
 		d.logger.Error(i18n.T("chatexport.chat_json_encode_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return err
 	}
 
-	// Write messages.jsonl
 	messagesFile, err := zipWriter.Create("messages.jsonl")
 	if err != nil {
 		d.logger.Error(i18n.T("chatexport.messages_jsonl_create_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return err
 	}
+	return d.writeChatMessagesTx(ctx, tx, chat.ID, json.NewEncoder(messagesFile))
+}
 
-	// Stream messages in batches to avoid loading everything into memory
+// writeChatMessagesTx writes the transcript, oldest first, a batch at a time so a long chat is never
+// held in memory.
+func (d *Datastore) writeChatMessagesTx(ctx context.Context, tx *ent.Tx, chatID uuid.UUID, out *json.Encoder) error {
 	const batchSize = 100
-	encoder := json.NewEncoder(messagesFile)
 	var last *ent.ChatMessage
-
-	// Pre-allocate reusable structures to minimize allocations in the loop
-	var messageExport models.ChatMessageExport
-	var attachmentNames []string
-	var ritualNames []string
-	var toolCallNames []string
-
 	for {
-		// Query messages in batches, each starting after the last message of the one before.
+		// Past versions (superseded messages) are not part of the transcript.
 		query := tx.ChatMessage.Query().
-			Where(
-				chatmessage.HasChatWith(
-					entchat.ID(chatID),
-				),
-				// Past versions (superseded messages) are not part of the transcript.
-				chatmessage.SupersededAtIsNil(),
-			)
+			Where(chatmessage.HasChatWith(entchat.ID(chatID)), chatmessage.SupersededAtIsNil())
 		if last != nil {
 			query = query.Where(afterInTranscript(last))
 		}
-		entMessages, err := query.
+		messages, err := query.
 			WithFileAttachments().
 			WithRituals().
 			WithToolCalls().
 			Order(transcriptOrder()...).
 			Limit(batchSize).
 			All(ctx)
-
 		if err != nil {
 			d.logger.Error(i18n.T1("query.failed", "Entity", "chat messages"), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return err
 		}
-
-		// No more messages to process
-		if len(entMessages) == 0 {
-			break
-		}
-
-		// Convert and write each message to JSONL
-		for _, entMessage := range entMessages {
-			// Reuse the message export struct, updating its fields
-			messageExport.Message = entMessage.Message
-			messageExport.Origin = models.MessageOrigin(entMessage.Origin)
-			messageExport.SentAt = entMessage.SentAt
-			messageExport.Attachments = nil // Reset to nil to avoid including previous message's data
-			messageExport.Rituals = nil     // Reset to nil to avoid including previous message's data
-			messageExport.ToolCalls = nil   // Reset to nil to avoid including previous message's data
-
-			// Add attachment filenames - reuse slice to minimize allocations
-			numAttachments := len(entMessage.Edges.FileAttachments)
-			if numAttachments > 0 {
-				// Grow slice only if needed
-				if cap(attachmentNames) < numAttachments {
-					attachmentNames = make([]string, numAttachments)
-				} else {
-					attachmentNames = attachmentNames[:numAttachments]
-				}
-				for i, attachment := range entMessage.Edges.FileAttachments {
-					attachmentNames[i] = attachment.Name
-				}
-				messageExport.Attachments = attachmentNames
-			}
-
-			// Add ritual names - reuse slice to minimize allocations
-			numRituals := len(entMessage.Edges.Rituals)
-			if numRituals > 0 {
-				// Grow slice only if needed
-				if cap(ritualNames) < numRituals {
-					ritualNames = make([]string, numRituals)
-				} else {
-					ritualNames = ritualNames[:numRituals]
-				}
-				for i, ritual := range entMessage.Edges.Rituals {
-					ritualNames[i] = ritual.Name
-				}
-				messageExport.Rituals = ritualNames
-			}
-
-			// Add tool call names - reuse slice to minimize allocations
-			numToolCalls := len(entMessage.Edges.ToolCalls)
-			if numToolCalls > 0 {
-				// Grow slice only if needed
-				if cap(toolCallNames) < numToolCalls {
-					toolCallNames = make([]string, numToolCalls)
-				} else {
-					toolCallNames = toolCallNames[:numToolCalls]
-				}
-				for i, toolCall := range entMessage.Edges.ToolCalls {
-					toolCallNames[i] = toolCall.ToolName
-				}
-				messageExport.ToolCalls = toolCallNames
-			}
-
-			// Write message as a single JSON line
-			// Safe to reuse messageExport because Encode serializes immediately
-			// and doesn't hold references after the call completes
-			if err := encoder.Encode(&messageExport); err != nil {
+		for _, message := range messages {
+			if err := out.Encode(toChatMessageExport(message)); err != nil {
 				d.logger.Error(i18n.T("chatexport.message_encode_failed"), zap.Error(err))
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
 				return err
 			}
 		}
-
-		// Move to next batch
-		last = entMessages[len(entMessages)-1]
-
-		// If we got fewer than batchSize, we're done
-		if len(entMessages) < batchSize {
-			break
+		if len(messages) < batchSize {
+			return nil
 		}
+		last = messages[len(messages)-1]
 	}
+}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
+func toChatMessageExport(message *ent.ChatMessage) models.ChatMessageExport {
+	export := models.ChatMessageExport{
+		Message: message.Message,
+		Origin:  models.MessageOrigin(message.Origin),
+		SentAt:  message.SentAt,
 	}
-
-	// ZIP writer will be closed by defer, ensuring proper finalization even on error
-	return nil
+	for _, attachment := range message.Edges.FileAttachments {
+		export.Attachments = append(export.Attachments, attachment.Name)
+	}
+	for _, skill := range message.Edges.Rituals {
+		export.Rituals = append(export.Rituals, skill.Name)
+	}
+	for _, call := range message.Edges.ToolCalls {
+		export.ToolCalls = append(export.ToolCalls, call.ToolName)
+	}
+	return export
 }

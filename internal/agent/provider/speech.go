@@ -15,6 +15,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 // Speech synthesis and transcription (ADR 0x052 §3).
@@ -148,7 +149,7 @@ func (h speechHTTP) speechError(what string, err error) error {
 	if errors.As(err, &apiErr) {
 		body := strings.TrimSpace(apiErr.Body)
 		if len(body) > 300 {
-			body = body[:300] + "…"
+			body = utils.TruncateBytes(body, 300) + "…"
 		}
 		return fmt.Errorf("%s %s: status %d: %s", h.provider.DisplayName(), what, apiErr.Status, body)
 	}

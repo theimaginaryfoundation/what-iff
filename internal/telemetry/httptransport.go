@@ -21,6 +21,8 @@ var defaultDependencyHosts = map[string]string{
 	"dashscope-intl.aliyuncs.com":       DependencyQwen,
 	"dashscope.aliyuncs.com":            DependencyQwen,
 	"api.xiaomimimo.com":                DependencyXiaomi,
+	"api.meta.ai":                       DependencyMeta,
+	"api.moonshot.ai":                   DependencyMoonshot,
 	"api.parallel.ai":                   DependencyParallel,
 }
 

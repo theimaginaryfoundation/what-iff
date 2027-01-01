@@ -54,32 +54,10 @@ func toJobModel(e *ent.Job) *models.Job {
 
 // CreateJob creates a new background job for a user
 func (d *Datastore) CreateJob(ctx context.Context, userID uuid.UUID, jobModel models.Job) (*models.Job, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
+	entJob, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.Job, error) {
+		return d.insertJobTx(ctx, tx, userID, jobModel)
+	})
 	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	entJob, err := d.insertJobTx(ctx, tx, userID, jobModel)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, err
 	}
 
@@ -122,16 +100,7 @@ func (d *Datastore) insertJobTx(ctx context.Context, tx *ent.Tx, userID uuid.UUI
 		return nil, err
 	}
 
-	// Load the owner relationship
-	entJob, err = tx.Job.Query().
-		Where(job.ID(entJob.ID)).
-		WithOwner().
-		Only(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("job.owner_load_failed"), zap.Error(err))
-		return nil, err
-	}
-	return entJob, nil
+	return d.loadJobWithOwnerTx(ctx, tx, entJob.ID)
 }
 
 // recordJobStatusChange records how old a job was when it moved to a new status
@@ -160,23 +129,8 @@ func (d *Datastore) loadOwnedJobStatusTx(ctx context.Context, tx *ent.Tx, userID
 
 // ListJobs returns a paginated list of jobs filtered by the provided criteria
 func (d *Datastore) ListJobs(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.JobFilters) (*models.PaginatedResponse, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
 	// Build query with user authorization
-	query := tx.Job.Query().
+	query := d.dbClient.Job.Query().
 		Where(
 			job.HasOwnerWith(
 				user.ID(userID),
@@ -201,9 +155,6 @@ func (d *Datastore) ListJobs(ctx context.Context, userID uuid.UUID, pageNum, pag
 	totalCount, err := query.Count(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("count.failed", "Entity", "jobs"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
@@ -225,9 +176,6 @@ func (d *Datastore) ListJobs(ctx context.Context, userID uuid.UUID, pageNum, pag
 	entJobs, err := query.All(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
@@ -237,12 +185,6 @@ func (d *Datastore) ListJobs(ctx context.Context, userID uuid.UUID, pageNum, pag
 		jobModels[i] = toJobModel(entJob)
 	}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
 	return &models.PaginatedResponse{
 		Results:    jobModels,
 		TotalCount: totalCount,
@@ -250,7 +192,6 @@ func (d *Datastore) ListJobs(ctx context.Context, userID uuid.UUID, pageNum, pag
 	}, nil
 }
 
-// GetJob retrieves a single job by ID
 // jobReadColumns are the job columns the API returns: every column except an Advanced run's
 // internal draft (draft_agent_run, ADR 0x026), which can be large and is only read by the
 // finalize paths, inside their own transactions.
@@ -264,25 +205,11 @@ var jobReadColumns = func() []string {
 	return cols
 }()
 
+// GetJob retrieves one of the user's jobs by ID.
 func (d *Datastore) GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
 	// Query job with authorization check. The client polls this every second while a turn
 	// runs, so it reads only what the API returns (jobReadColumns).
-	entJob, err := tx.Job.Query().
+	entJob, err := d.dbClient.Job.Query().
 		Where(
 			job.ID(id),
 			job.HasOwnerWith(
@@ -296,22 +223,10 @@ func (d *Datastore) GetJob(ctx context.Context, userID, id uuid.UUID) (*models.J
 	if err != nil {
 		if ent.IsNotFound(err) {
 			d.logger.Error(i18n.T2("job.not_found_or_unauthorized", "JobID", id.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return nil, ErrJobNotFound
 		}
 
 		d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, err
 	}
 
@@ -320,174 +235,81 @@ func (d *Datastore) GetJob(ctx context.Context, userID, id uuid.UUID) (*models.J
 
 // UpdateJob updates an existing job
 func (d *Datastore) UpdateJob(ctx context.Context, userID uuid.UUID, jobModel models.Job) (*models.Job, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.changeOwnedJob(ctx, userID, jobModel.ID, func(update *ent.JobUpdateOne) {
+		update.
+			SetJobType(jobModel.JobType).
+			SetReference(jobModel.Reference).
+			SetStatus(job.Status(jobModel.Status))
+		setJobError(update, jobModel.Error)
+		if jobModel.ErrorCode != "" {
+			update.SetErrorCode(jobModel.ErrorCode)
+		} else {
+			update.ClearErrorCode()
 		}
-	}()
-
-	// Check the job exists and belongs to the user, keeping its status to spot a change.
-	prevStatus, err := d.loadOwnedJobStatusTx(ctx, tx, userID, jobModel.ID)
-	if errors.Is(err, ErrJobNotFound) {
-		d.logger.Error(i18n.T2("job.not_found_or_unauthorized", "JobID", jobModel.ID.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if jobModel.ResultID != nil {
+			update.SetResultID(*jobModel.ResultID)
+		} else {
+			update.ClearResultID()
 		}
-		return nil, ErrJobNotFound
-	}
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Preserve draft_deltas unless explicitly set by caller.
+		if len(jobModel.DraftDeltas) > 0 {
+			update.SetDraftDeltas(jobModel.DraftDeltas)
 		}
-		return nil, err
-	}
-
-	// Update job
-	jobUpdate := tx.Job.UpdateOneID(jobModel.ID).
-		SetJobType(jobModel.JobType).
-		SetReference(jobModel.Reference).
-		SetStatus(job.Status(jobModel.Status))
-
-	if jobModel.Error != "" {
-		jobUpdate.SetError(jobModel.Error)
-	} else {
-		jobUpdate.ClearError()
-	}
-	if jobModel.ErrorCode != "" {
-		jobUpdate.SetErrorCode(jobModel.ErrorCode)
-	} else {
-		jobUpdate.ClearErrorCode()
-	}
-
-	if jobModel.ResultID != nil {
-		jobUpdate.SetNillableResultID(jobModel.ResultID)
-	} else {
-		jobUpdate.ClearResultID()
-	}
-
-	// Preserve draft_deltas unless explicitly set by caller.
-	if len(jobModel.DraftDeltas) > 0 {
-		jobUpdate.SetDraftDeltas(jobModel.DraftDeltas)
-	}
-
-	entJob, err := jobUpdate.Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Load the owner relationship
-	entJob, err = tx.Job.Query().
-		Where(job.ID(entJob.ID)).
-		WithOwner().
-		Only(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T("job.owner_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	d.recordJobStatusChange(ctx, entJob.JobType, entJob.CreatedAt, prevStatus, entJob.Status)
-	return toJobModel(entJob), nil
+	})
 }
 
-// UpdateJobStatus updates just the status of a job
+// UpdateJobStatus updates just the status of a job and its error, which an empty errorMsg clears.
 func (d *Datastore) UpdateJobStatus(ctx context.Context, userID, id uuid.UUID, status models.JobStatus, errorMsg string) (*models.Job, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
+	return d.changeOwnedJob(ctx, userID, id, func(update *ent.JobUpdateOne) {
+		update.SetStatus(job.Status(status))
+		setJobError(update, errorMsg)
+	})
+}
 
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
+// SetJobResult completes a job with the id of what it produced.
+func (d *Datastore) SetJobResult(ctx context.Context, userID, id uuid.UUID, resultID uuid.UUID) (*models.Job, error) {
+	return d.changeOwnedJob(ctx, userID, id, func(update *ent.JobUpdateOne) {
+		update.SetResultID(resultID).SetStatus(job.StatusComplete)
+	})
+}
 
-	// Check the job exists and belongs to the user, keeping its status to spot a change.
-	prevStatus, err := d.loadOwnedJobStatusTx(ctx, tx, userID, id)
-	if errors.Is(err, ErrJobNotFound) {
-		d.logger.Error(i18n.T2("job.not_found_or_unauthorized", "JobID", id.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrJobNotFound
-	}
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Update job status
-	jobUpdate := tx.Job.UpdateOneID(id).
-		SetStatus(job.Status(status))
-
-	if errorMsg != "" {
-		jobUpdate.SetError(errorMsg)
+func setJobError(update *ent.JobUpdateOne, message string) {
+	if message != "" {
+		update.SetError(message)
 	} else {
-		jobUpdate.ClearError()
+		update.ClearError()
 	}
+}
 
-	entJob, err := jobUpdate.Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "job status"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+// changeOwnedJob writes what set puts on the update to one of the user's jobs and returns the job.
+// Once that is committed it records a change of status in the metrics.
+func (d *Datastore) changeOwnedJob(ctx context.Context, userID, id uuid.UUID, set func(*ent.JobUpdateOne)) (*models.Job, error) {
+	var before job.Status
+	changed, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.Job, error) {
+		var err error
+		before, err = d.loadOwnedJobStatusTx(ctx, tx, userID, id)
+		if errors.Is(err, ErrJobNotFound) {
+			d.logger.Error(i18n.T2("job.not_found_or_unauthorized", "JobID", id.String(), "UserID", userID.String()))
+			return nil, err
 		}
-		return nil, err
-	}
-
-	// Load the owner relationship
-	entJob, err = tx.Job.Query().
-		Where(job.ID(entJob.ID)).
-		WithOwner().
-		Only(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T("job.owner_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
+			return nil, err
 		}
+
+		update := tx.Job.UpdateOneID(id)
+		set(update)
+		if err := update.Exec(ctx); err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "job"), zap.Error(err))
+			return nil, err
+		}
+		return d.loadJobWithOwnerTx(ctx, tx, id)
+	})
+	if err != nil {
 		return nil, err
 	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	d.recordJobStatusChange(ctx, entJob.JobType, entJob.CreatedAt, prevStatus, entJob.Status)
-	return toJobModel(entJob), nil
+	d.recordJobStatusChange(ctx, changed.JobType, changed.CreatedAt, before, changed.Status)
+	return toJobModel(changed), nil
 }
 
 // FailInterruptedJobs marks non-terminal (pending/processing) jobs of the given types, not updated
@@ -651,105 +473,66 @@ func (d *Datastore) finalizeChatJobWithPartial(
 	if terminalStatus != job.StatusCancelled && terminalStatus != job.StatusFailed {
 		return nil, nil, fmt.Errorf("unsupported partial-response terminal status %q", terminalStatus)
 	}
-	tx, err := d.dbClient.Tx(ctx)
+
+	var before *ent.Job
+	var resultID *uuid.UUID
+	after, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.Job, error) {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
+			return nil, err
+		}
+		var err error
+		if before, err = d.loadOwnedJobTx(ctx, tx, userID, jobID); err != nil {
+			return nil, err
+		}
+		// The partial reply is settled with its turn (settlePartialReplyTx) under the turn's user
+		// message lock, taken first, before this writes the chat row: the lock order SupersedeTurn and
+		// RegenerateTurn take too (see chatmessage_supersede.go).
+		if _, err := lockTurnOfRunTx(ctx, tx, userID, chatID, before); err != nil {
+			return nil, err
+		}
+		// Read again under the job's own lock: the worker may have settled its reply, or a Stop ended
+		// the job, before the locks were held. Nothing changes the row from here to the commit.
+		if before, err = d.loadOwnedJobTx(ctx, tx, userID, jobID, lockRowForUpdate); err != nil {
+			return nil, err
+		}
+		if end.openDraftOnly {
+			if before.DraftAgentRun == nil || before.ResultID != nil || before.Status == job.StatusComplete {
+				return nil, errNoOpenDraft
+			}
+			if before.Status == job.StatusCancelled || before.Status == job.StatusFailed {
+				terminalStatus = before.Status
+			}
+		}
+
+		// A job already ended this way may still hold a draft that no message took (Stop handled by
+		// another instance, MarkChatJobCancelled): it still becomes the partial here.
+		alreadyEnded := before.Status == terminalStatus
+		if alreadyEnded {
+			resultID, err = d.finalizeTerminalPartialIdempotentTx(ctx, tx, before, chatID,
+				generationModel, generationPersonality, generationMoodID)
+		} else {
+			resultID, err = d.consumeJobDraftToMessageTx(ctx, tx, before, chatID, terminalStatus,
+				generationModel, generationPersonality, generationMoodID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := settlePartialReplyTx(ctx, tx, userID, chatID, before, resultID); err != nil {
+			return nil, err
+		}
+		if !alreadyEnded {
+			if err := d.updateJobToTerminalTx(ctx, tx, userID, jobID, resultID, terminalStatus, end.message, end.code); err != nil {
+				return nil, err
+			}
+		}
+		return d.loadJobWithOwnerTx(ctx, tx, jobID)
+	})
 	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	if err := d.ensureOwnedChatExistsTx(ctx, tx, userID, chatID); err != nil {
-		d.rollbackTx(tx)
 		return nil, nil, err
 	}
 
-	entJob, err := d.loadOwnedJobTx(ctx, tx, userID, jobID)
-	if err != nil {
-		d.rollbackTx(tx)
-		return nil, nil, err
-	}
-	// The partial reply is settled with its turn (settlePartialReplyTx) under the turn's user
-	// message lock, taken first, before this writes the chat row: the lock order SupersedeTurn and
-	// RegenerateTurn take too (see chatmessage_supersede.go).
-	if _, err := lockTurnOfRunTx(ctx, tx, userID, chatID, entJob); err != nil {
-		d.rollbackTx(tx)
-		return nil, nil, err
-	}
-	// Read again under the job's own lock: the worker may have settled its reply, or a Stop ended
-	// the job, before the locks were held. Nothing changes the row from here to the commit.
-	entJob, err = d.loadOwnedJobTx(ctx, tx, userID, jobID, lockRowForUpdate)
-	if err != nil {
-		d.rollbackTx(tx)
-		return nil, nil, err
-	}
-	if end.openDraftOnly {
-		if entJob.DraftAgentRun == nil || entJob.ResultID != nil || entJob.Status == job.StatusComplete {
-			d.rollbackTx(tx)
-			return nil, nil, errNoOpenDraft
-		}
-		if entJob.Status == job.StatusCancelled || entJob.Status == job.StatusFailed {
-			terminalStatus = entJob.Status
-		}
-	}
-
-	// Phase 1: idempotency fast-path for already-terminal jobs. A draft that no message took yet
-	// (Stop handled by another instance, MarkChatJobCancelled) still becomes the partial here.
-	if entJob.Status == terminalStatus {
-		resultID, iErr := d.finalizeTerminalPartialIdempotentTx(ctx, tx, entJob, chatID, generationModel, generationPersonality, generationMoodID)
-		if iErr == nil {
-			iErr = settlePartialReplyTx(ctx, tx, userID, chatID, entJob, resultID)
-		}
-		if iErr != nil {
-			d.rollbackTx(tx)
-			return nil, nil, iErr
-		}
-		updatedJob, qErr := d.loadJobWithOwnerTx(ctx, tx, jobID)
-		if qErr != nil {
-			d.rollbackTx(tx)
-			return nil, nil, qErr
-		}
-		if err := tx.Commit(); err != nil {
-			d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-			return nil, nil, err
-		}
-		return toJobModel(updatedJob), resultID, nil
-	}
-
-	// Phase 2: turn the job's current draft into a partial assistant message (if any).
-	resultID, err := d.consumeJobDraftToMessageTx(ctx, tx, entJob, chatID, terminalStatus,
-		generationModel, generationPersonality, generationMoodID)
-	if err == nil {
-		err = settlePartialReplyTx(ctx, tx, userID, chatID, entJob, resultID)
-	}
-	if err != nil {
-		d.rollbackTx(tx)
-		return nil, nil, err
-	}
-
-	// Phase 3: mark job terminal + clear deltas.
-	if err := d.updateJobToTerminalTx(ctx, tx, userID, jobID, resultID, terminalStatus, end.message, end.code); err != nil {
-		d.rollbackTx(tx)
-		return nil, nil, err
-	}
-
-	updatedJob, err := d.loadJobWithOwnerTx(ctx, tx, jobID)
-	if err != nil {
-		d.rollbackTx(tx)
-		return nil, nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, nil, err
-	}
-
-	d.recordJobStatusChange(ctx, entJob.JobType, entJob.CreatedAt, entJob.Status, terminalStatus)
-	return toJobModel(updatedJob), resultID, nil
+	d.recordJobStatusChange(ctx, before.JobType, before.CreatedAt, before.Status, terminalStatus)
+	return toJobModel(after), resultID, nil
 }
 
 // settlePartialReplyTx is SettleTurnReply for the partial reply a stopped or failed turn run
@@ -947,152 +730,50 @@ func (d *Datastore) updateJobToTerminalTx(
 	return err
 }
 
+// loadJobWithOwnerTx reads a job back with its owner, which toJobModel needs.
 func (d *Datastore) loadJobWithOwnerTx(ctx context.Context, tx *ent.Tx, jobID uuid.UUID) (*ent.Job, error) {
-	return tx.Job.Query().
+	entJob, err := tx.Job.Query().
 		Where(job.ID(jobID)).
 		WithOwner().
 		Only(ctx)
-}
-
-func (d *Datastore) rollbackTx(tx *ent.Tx) {
-	if rerr := tx.Rollback(); rerr != nil {
-		d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-	}
-}
-
-// SetJobResult sets the result ID for a completed job
-func (d *Datastore) SetJobResult(ctx context.Context, userID, id uuid.UUID, resultID uuid.UUID) (*models.Job, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Check the job exists and belongs to the user, keeping its status to spot a change.
-	prevStatus, err := d.loadOwnedJobStatusTx(ctx, tx, userID, id)
-	if errors.Is(err, ErrJobNotFound) {
-		d.logger.Error(i18n.T2("job.not_found_or_unauthorized", "JobID", id.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrJobNotFound
-	}
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Update job result and set status to complete
-	resultIDPtr := &resultID
-	entJob, err := tx.Job.UpdateOneID(id).
-		SetNillableResultID(resultIDPtr).
-		SetStatus(job.StatusComplete).
-		Save(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T("job.set_result_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Load the owner relationship
-	entJob, err = tx.Job.Query().
-		Where(job.ID(entJob.ID)).
-		WithOwner().
-		Only(ctx)
-
 	if err != nil {
 		d.logger.Error(i18n.T("job.owner_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
 	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	d.recordJobStatusChange(ctx, entJob.JobType, entJob.CreatedAt, prevStatus, entJob.Status)
-	return toJobModel(entJob), nil
+	return entJob, err
 }
 
 // DeleteJob deletes a job by ID
 func (d *Datastore) DeleteJob(ctx context.Context, userID, id uuid.UUID) error {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		// Check if job exists and belongs to the user
+		exists, err := tx.Job.Query().
+			Where(
+				job.ID(id),
+				job.HasOwnerWith(
+					user.ID(userID),
+				),
+			).
+			Exist(ctx)
 
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
+			return err
 		}
-	}()
 
-	// Check if job exists and belongs to the user
-	exists, err := tx.Job.Query().
-		Where(
-			job.ID(id),
-			job.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if !exists {
+			d.logger.Error(i18n.T2("job.not_found_or_unauthorized", "JobID", id.String(), "UserID", userID.String()))
+			return ErrJobNotFound
 		}
-		return err
-	}
 
-	if !exists {
-		d.logger.Error(i18n.T2("job.not_found_or_unauthorized", "JobID", id.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Delete job
+		err = tx.Job.DeleteOneID(id).Exec(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("delete.failed", "Entity", "job"), zap.Error(err))
+			return err
 		}
-		return ErrJobNotFound
-	}
 
-	// Delete job
-	err = tx.Job.DeleteOneID(id).Exec(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("delete.failed", "Entity", "job"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
-	}
-
-	return nil
+		return nil
+	})
 }
 
 // PersonalityMediaJobStaleAfter is how long an unfinished personality background job may go without

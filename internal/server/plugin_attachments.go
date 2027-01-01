@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/filechunker"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
@@ -113,7 +114,7 @@ func pluginAttachmentError(err error) error {
 	switch {
 	case errors.Is(err, handlerutils.ErrUnsupportedFileType):
 		return fmt.Errorf("%w: %v", plugins.ErrAttachmentUnsupported, err)
-	case errors.Is(err, handlerutils.ErrFileTooLarge):
+	case errors.Is(err, handlerutils.ErrFileTooLarge), errors.Is(err, imageutil.ErrTooLarge):
 		return fmt.Errorf("%w: %v", plugins.ErrAttachmentTooLarge, err)
 	}
 	return err

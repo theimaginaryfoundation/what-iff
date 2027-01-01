@@ -14,9 +14,6 @@ var (
 )
 
 const (
-	// xlsxMaxColumns is how many columns of a sheet are read; the format allows 16,384, and one
-	// value in the last of them would make every row that long.
-	xlsxMaxColumns = 256
 	// xlsxMaxBlankRows is the longest run of empty rows written as empty lines.
 	xlsxMaxBlankRows = 3
 )
@@ -94,6 +91,9 @@ func (r *xlsxReader) readWorkbook(part string) ([]xlsxSheet, error) {
 				r.date = date1904
 			}
 		case "sheet":
+			if err := r.x.room(len(sheets)); err != nil {
+				return err
+			}
 			state := attr(e, "state")
 			sheets = append(sheets, xlsxSheet{name: attr(e, "name"), relID: relID(e), hidden: state != "" && state != "visible"})
 		}
@@ -110,11 +110,17 @@ func (r *xlsxReader) readStyles() error {
 		start: func(e xml.StartElement) error {
 			switch e.Name.Local {
 			case "numFmt":
+				if err := r.x.room(len(custom)); err != nil {
+					return err
+				}
 				custom[attr(e, "numFmtId")] = parseNumberFormat(attr(e, "formatCode"))
 			case "cellXfs":
 				inCells = true
 			case "xf":
 				if inCells {
+					if err := r.x.room(len(r.formats)); err != nil {
+						return err
+					}
 					id := attr(e, "numFmtId")
 					f, ok := custom[id]
 					if !ok {
@@ -152,7 +158,7 @@ func (r *xlsxReader) readShared() error {
 		},
 		text: func(t []byte) {
 			if inText {
-				b.Write(t)
+				r.x.gather(&b, t)
 			}
 		},
 		end: func(local string) error {
@@ -184,6 +190,7 @@ var errSheetFull = errors.New("sheet limit reached")
 func (r *xlsxReader) sheet(part string, room int) error {
 	var (
 		row               []string
+		rowBytes          int // of the texts in row
 		rowNumber, column int
 		lastWritten       int
 		kind, style       string
@@ -200,7 +207,7 @@ func (r *xlsxReader) sheet(part string, room int) error {
 				if n := atoi(attr(e, "r")); n > rowNumber {
 					rowNumber = n
 				}
-				row, column = row[:0], 0
+				row, rowBytes, column = row[:0], 0, 0
 			case "c":
 				if n := columnOf(attr(e, "r")); n > 0 {
 					column = n
@@ -223,7 +230,7 @@ func (r *xlsxReader) sheet(part string, room int) error {
 		},
 		text: func(t []byte) {
 			if into != nil {
-				into.Write(t)
+				r.x.gather(into, t)
 			}
 		},
 		end: func(local string) error {
@@ -238,14 +245,19 @@ func (r *xlsxReader) sheet(part string, room int) error {
 				if text == "" {
 					return nil
 				}
-				if column > xlsxMaxColumns {
+				if column > maxColumns {
 					cut = true
 					return nil
 				}
 				for len(row) < column {
 					row = append(row, "")
 				}
+				rowBytes += len(text) - len(row[column-1])
 				row[column-1] = text
+				// Checked before the row is put together: its cells can all be one long shared text.
+				if r.x.out.b.Len()+rowBytes > stop {
+					return errSheetFull
+				}
 			case "row":
 				text := tsvRow(row)
 				if text == "" {
@@ -274,7 +286,7 @@ func (r *xlsxReader) sheet(part string, room int) error {
 	}
 	if cut {
 		r.x.out.truncated = true
-		return r.x.out.line(fmt.Sprintf("[This sheet has more than %d columns; the rest are not shown.]", xlsxMaxColumns))
+		return r.x.out.line(fmt.Sprintf("[This sheet has more than %d columns; the rest are not shown.]", maxColumns))
 	}
 	return nil
 }

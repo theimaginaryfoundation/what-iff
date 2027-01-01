@@ -150,6 +150,22 @@ export interface StartMCPServerOAuthResponse {
   authorization_url: string;
 }
 
+/** The provider's answer to a sign-in, as the callback passes it to the sign-in page. */
+export interface MCPServerSignInAnswer {
+  state: string;
+  code?: string;
+  iss?: string;
+  error?: string;
+  error_description?: string;
+}
+
+export interface FinishMCPServerOAuthResponse {
+  success: boolean;
+  message: string;
+  /** Where the sign-in was started, with its result in oauth_* query parameters. */
+  redirect_url: string;
+}
+
 export interface MCPServerOAuthConfigResponse {
   /** The redirect_uri this server sends to OAuth providers; differs per deployment. */
   redirect_uri: string;

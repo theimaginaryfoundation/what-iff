@@ -24,6 +24,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestDiscordgoDialer_AClosedSessionDoesNotReconnect(t *testing.T) {
 	t.Parallel()
 	var connections atomic.Int32
+	heartbeats := make(chan struct{}, 2) // one per connection; the next is 45 seconds away
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 		if err != nil {
@@ -34,8 +35,12 @@ func TestDiscordgoDialer_AClosedSessionDoesNotReconnect(t *testing.T) {
 		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"op":10,"d":{"heartbeat_interval":45000}}`))
 		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"op":0,"s":1,"t":"READY","d":{"session_id":"s","user":{"id":"1"}}}`))
 		for {
-			if _, _, err := ws.ReadMessage(); err != nil {
+			_, msg, err := ws.ReadMessage()
+			if err != nil {
 				return
+			}
+			if strings.Contains(string(msg), `"op":1,`) {
+				heartbeats <- struct{}{}
 			}
 		}
 	}))
@@ -53,10 +58,14 @@ func TestDiscordgoDialer_AClosedSessionDoesNotReconnect(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, connections.Load())
 
+	// Each close waits for the connection's first heartbeat: one still being sent makes discordgo
+	// reconnect by itself, and its log line reads the session without a lock.
+	<-heartbeats
 	// A dropped connection still comes back: this is what discordgo's reconnect does.
 	require.NoError(t, session.Close())
 	require.NoError(t, session.Open())
 	require.EqualValues(t, 2, connections.Load())
+	<-heartbeats
 
 	require.NoError(t, conn.Close())
 	require.ErrorIs(t, session.Open(), discordgo.ErrWSAlreadyOpen, "the error that ends discordgo's reconnect loop")

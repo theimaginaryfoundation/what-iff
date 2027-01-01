@@ -14,6 +14,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **Image edits (`image_edit.go`, ADR 0x047):** `ImageEditor` is an optional `ImageGenerator` interface for generations conditioned on input images, each with an `ImageRole`, plus an optional white-on-black mask for the base image.
   `editInstructions` tells the model what each input is (markup is instructions, never drawn).
   OpenAI sends every image to the edit endpoint with the mask turned into its alpha form (`alphaMaskPNG`); Gemini, which has no mask parameter, gets a guide image with the area tinted magenta (`maskGuidePNG`).
+  A mask is refused for a base of more than 16 megapixels, because it is stretched to the base's size.
   `PrepareEdit` checks a request and builds that vendor's form of the mask once; `EditImage` takes the prepared request, so a request for several images decodes and encodes the mask once, and a bad mask is caught before the caller bills it.
   z.ai and Qwen do not edit yet.
 - **Utility requests** (`utility.go`, `utility_params.go`): `UtilityRequest` describes a background call in provider-neutral terms: role, instructions, an optional conversation (`Context`, or a stored `PreviousResponseID`), `History` turns typed by `UtilityMessageRole` (user or developer), and last `Input`, the user turn that asks for the work, with an optional image; plus an optional JSON `UtilitySchema`, output cap, safety id and `UtilityServiceTier` (default, priority or flex; the type is `models.UtilityServiceTier`, and the agent sets it from the role's choice, not the call site).
@@ -42,7 +43,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   The turn then fails with a length-limit error that names the tool, even when the reply has text, unless the same reply also finished other tool calls: those run and the model continues.
   Native Anthropic sets no thinking/effort param, so reasoning stays off there.
 - **Gemini (OpenAI Chat Completions compatible):** Gemini models (`provider = "google"`) use a **separate** `GeminiProvider` + `GeminiAdapter` + `BuildGeminiParams`/`renderGeminiMessages` built on the openai-go **Chat Completions** API (not the Responses API), pointed at `DefaultGeminiBaseURL`.
-  **`BuildOpenAIChatCompletionParams`** / `renderGeminiMessages` are also shared by Mistral, DeepSeek, Qwen, and Xiaomi.
+  **`BuildOpenAIChatCompletionParams`** / `renderGeminiMessages` are also shared by Mistral, DeepSeek, Qwen, Xiaomi, Meta, and Moonshot.
   The agent renders from a **`PrepareForTextOnly`** clone on every provider path when the model row's **`vision_support`** is false (see `visionRenderContext` in `internal/agent`).
   `renderGeminiMessages` maps developer-ish segments (`SegmentKindToolResult`, `SegmentKindAttachmentContext`, mood, skills, skills index and developer context) to **user** messages; expression portrait, final user turns and history turns support multimodal `RawBytes` when vision is enabled.
   Images a reply had, and images a tool produced (`appendChatCompletionToolImages`, after all of the round's tool messages), go in a captioned user message, because assistant and tool messages take only text here.
@@ -88,9 +89,12 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **Unified iteration:** `AgentAdapter` + `ToolUse` / `ToolResult` for the multi-round agent loop.
 - **Reasoning effort (ADR 0x026, `reasoning_effort.go`):** maps a selected effort onto each request: `ApplyOpenAIReasoning` (`reasoning.effort`, `none`/`minimal` for off, summaries otherwise), `ApplyClaudeReasoning` (adaptive thinking with summarized display and `output_config.effort`; a thinking budget on Haiku 4.5; disabled for off; it reports whether thinking blocks must be replayed, which `ClaudeAdapter.SetReplayThinking` does) and `ZAIReasoningEffortFor` (low/high/max; no selection keeps `ZAIReasoningEffort`).
   With an effort on, the output cap is raised to `ReasoningMaxOutputTokens`.
-  Chat Completions providers: `ApplyGeminiReasoning`, `ApplyQwenReasoning`, `ApplyDeepSeekReasoning`, `ApplyMistralReasoning`; provider-specific fields go through `mergeChatExtraFields` so settings never overwrite each other.
-- **`reasoningChatAdapter` (`reasoning_chat_adapter.go`):** the shared adapter core for DeepSeek, Qwen and Mistral.
+  Chat Completions providers: `ApplyGeminiReasoning`, `ApplyQwenReasoning`, `ApplyDeepSeekReasoning`, `ApplyMistralReasoning`, `ApplyMetaReasoning`, `ApplyMoonshotReasoning`; provider-specific fields go through `mergeChatExtraFields` so settings never overwrite each other.
+  Meta and Moonshot are the exceptions to "nothing selected, nothing sent": Muse and Kimi K3 models always get an effort (`low` when none is selected) and the raised cap, since Muse Ember and Kimi K3 left alone reason at `max`.
+- **`reasoningChatAdapter` (`reasoning_chat_adapter.go`):** the shared adapter core for DeepSeek, Qwen, Mistral, Meta and Moonshot.
+  `MoonshotAdapter` also marks its tools `strict: false`, since Moonshot is strict unless told otherwise and connector schemas may fall outside its JSON Schema subset; `DropLongMoonshotStops` leaves out stop sequences over its 32-byte limit.
   It captures reasoning (`reasoning_content`, streamed through the `onReasoningDelta` hook), streams it live, and replays it on the assistant turn it belongs to through an `assistantReasoningReplay` (`reasoning_content` for DeepSeek/Qwen; DeepSeek returns 400 on a tool round without it).
+  Meta returns `reasoning_content` empty, so Muse turns show no thinking.
   Mistral's reasoning models send content as typed chunks: `mistral_content.go` parses them (`chatCompletionStreamHooks.parseContent`, which rebuilds the final content from parsed text) and replays thinking as a chunk (`mistralChunkReplay`).
   Mistral refuses a user message directly after a tool message, so `mistralMessageOrder` puts a short assistant message between them on every request.
 - **OpenAI reasoning summaries** need a verified organization: `OPENAI_REASONING_SUMMARIES=off` stops requesting them, and an OpenAI refusal for that reason turns them off for the process and resends (`OpenAIAdapter.send`).
@@ -135,9 +139,10 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 | `OpenAIAdapter` / `ClaudeAdapter` | Implements `AgentAdapter` for `agentloop`. |
 | `ClaudeFunctionTool` | Converts provider-neutral function specs into Anthropic tool params; selection stays in `internal/agent`. |
 | `ImageGenerator` / `GeneratedImage` | Vendor-neutral text-to-image: `GenerateImage(ctx, prompt, quality, aspect)` returns base64 plus the image's real MIME type (Gemini answers JPEG). |
-| `OpenAIProvider.ImageGenerator` / `GeminiImageGenerator` / `ZAIImageGenerator` / `QwenImageGenerator` | One adapter per vendor in `ImageGenerationProviders` (OpenAI first, the default).
+| `OpenAIProvider.ImageGenerator` / `GeminiImageGenerator` / `ZAIImageGenerator` / `QwenImageGenerator` / `MetaImageGenerator` | One adapter per vendor in `ImageGenerationProviders` (OpenAI first, the default).
   OpenAI wraps the Images API path; Gemini calls native `generateContent` (`GeminiNativeBaseURL`); z.ai (`ZAIPaaSBaseURL`) and Qwen (`QwenNativeBaseURL`, DashScope sync) answer with a URL that is downloaded at once (https only) because it expires.
-  Each maps quality/aspect to its own sizes, retries 429/503 with a short backoff (`defaultImageRetryDelays`), and turns its vendor's content refusal into a `SafetyViolationError`. |
+  Meta calls `images/generations` on the Meta Model API (Muse Image 2 is not on Chat Completions) and gets base64 PNG back.
+  Each maps quality/aspect to its own sizes, retries 429/503 with a short backoff (`defaultImageRetryDelays`; a `Retry-After` is honoured up to 15 seconds, or a minute for Meta), and turns its vendor's content refusal into a `SafetyViolationError`. |
 | `BuildOpenAITools` | Merges function tools; image tool when model supports it. |
 | `NewOpenAIProvider` / `NewClaudeProvider` | SDK clients; optional `*telemetry.Telemetry` (metrics + logger). All provider constructors take an optional `*http.Client` (nil = SDK default) so mock mode can inject the deny transport. |
 | `MockAdapter` / `NewMockAdapter` | In-process `AgentAdapter` fake for `LLM_BACKEND=mock` (echo/fixed/scripted modes, whitespace-preserving word-delta streaming, ctx cancellation). Built per request. |
@@ -149,7 +154,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 ## Dependencies
 
 - **Inbound:** `internal/agent` (message handling, loops), `internal/agentjobs/schedule` (schedule parsing via `UtilityCaller`).
-- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/openaierr`, `internal/netguard` (the public-only client for provider audio links), `go.uber.org/zap`.
+- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/openaierr`, `internal/netguard` (the public-only client for provider audio links), `internal/utils` (short error texts), `go.uber.org/zap`.
 
 ## Mock directives
 
@@ -217,7 +222,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   Full reasoning is on `streamChatCompletion`.
 - **Chat Completions streaming usage is last-chunk, not summed.**
   `openai.ChatCompletionAccumulator` sums `chunk.Usage` across every chunk (`cc.Usage.X += chunk.Usage.X`), which is correct for OpenAI (usage only in the final chunk) but wrong for Gemini's OpenAI-compat streaming, which repeats a full **cumulative** usage block on **every** SSE chunk — summing multiplies prompt tokens by the chunk count (an 80k prompt reported as ~300k once the reply is long).
-  `streamChatCompletion` therefore captures the usage from the **last chunk that carries any** (`chunkCarriesUsage`) and overwrites `acc.ChatCompletion.Usage` with it before returning, so `chatCompletionTokenUsage` (telemetry + `GenerateResponse.InputTokens`) reports the true totals for every OpenAI-compatible provider (Gemini, Mistral, DeepSeek, Qwen, Xiaomi).
+  `streamChatCompletion` therefore captures the usage from the **last chunk that carries any** (`chunkCarriesUsage`) and overwrites `acc.ChatCompletion.Usage` with it before returning, so `chatCompletionTokenUsage` (telemetry + `GenerateResponse.InputTokens`) reports the true totals for every OpenAI-compatible provider (Gemini, Mistral, DeepSeek, Qwen, Xiaomi, Meta, Moonshot).
   Pinned by `TestStreamChatCompletion_DoesNotSumRepeatedUsage`.
 - **Subagent call path:** Delegated `run_subagent` calls are labeled `call_path=subagent` so telemetry can separate orchestrator traffic from normal chat turns and scheduled jobs.
 - **No sampling knobs:** requests never set `temperature`/`top_p`/`top_k` (see the architecture summary), and there is no temperature constant to reach for.

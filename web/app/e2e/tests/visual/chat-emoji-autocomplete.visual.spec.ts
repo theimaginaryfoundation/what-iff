@@ -39,6 +39,8 @@ test(
     await personalityDetailPage.useInNewChat();
     await expect(page).toHaveURL(/\/chat\/[^/]+$/);
     await expect(chatPage.composerInput).toBeVisible();
+    // A new account's invitation to the tour is pinned by chat.visual.spec.ts.
+    await page.getByTestId('tour-invite-dismiss').click();
 
     // `:fox` is a deliberately narrow query: the resolver returns a small,
     // stable suggestion set, so the popup's height is fixed rather than

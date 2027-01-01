@@ -41,7 +41,7 @@ func (g *gateway) dial(ctx context.Context, app models.SlackAppCredentials) (rel
 		Timing:   g.timing,
 		OnEvent: func(cb slackrelay.EventCallback) {
 			// Off the read loop: the relay reads the database and may call Slack.
-			go g.events.HandleEvent(ctx, app, cb)
+			relaykit.Go(log, "a Slack event", func() { g.events.HandleEvent(ctx, app, cb) })
 		},
 		OnState: func(st slackrelay.SocketState, detail string) {
 			status, lastError := models.SlackAppActive, detail

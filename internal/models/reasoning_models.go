@@ -309,6 +309,63 @@ func xiaomiNativeEffort(n string) ReasoningEffort {
 	return ReasoningEffortMedium
 }
 
+// --- Meta (dev.meta.ai/docs/reasoning) ---
+
+// metaAlwaysThinking are the Muse chat families, which take reasoning_effort (minimal to max) and
+// reject "none". Meta's image, video and voice models are not listed.
+var metaAlwaysThinking = []string{"muse-ember", "muse-spark", "muse-wonder"}
+
+func metaReasoningSupport(n string) ReasoningSupport {
+	if hasPrefix(n, metaAlwaysThinking) {
+		return ReasoningSupportAlways
+	}
+	return ReasoningSupportNone
+}
+
+// metaNativeEffort is the effort sent when none is selected (provider.ApplyMetaReasoning), rather
+// than Meta's own default (max on Ember, high on Spark), which no request here ever runs at.
+func metaNativeEffort(n string) ReasoningEffort {
+	if metaReasoningSupport(n) == ReasoningSupportNone {
+		return ReasoningEffortOff
+	}
+	return ReasoningEffortLow
+}
+
+// --- Moonshot Kimi (platform.kimi.ai/docs/guide/use-reasoning-effort) ---
+
+// moonshotAlwaysThinking are the Kimi families that always reason and take reasoning_effort. The
+// K2 models and moonshot-v1 take a different control (thinking) or none, and are being retired.
+var moonshotAlwaysThinking = []string{"kimi-k3"}
+
+// moonshotMediumEffort are the Kimi K3 models that take a medium effort; the rest take only low,
+// high and max.
+var moonshotMediumEffort = []string{"kimi-k3.2-flash"}
+
+func moonshotReasoningSupport(n string) ReasoningSupport {
+	if hasPrefix(n, moonshotAlwaysThinking) {
+		return ReasoningSupportAlways
+	}
+	return ReasoningSupportNone
+}
+
+// moonshotNativeEffort is the effort sent when none is selected (provider.ApplyMoonshotReasoning),
+// rather than Moonshot's own default (max), which no request here runs at unasked.
+func moonshotNativeEffort(n string) ReasoningEffort {
+	if moonshotReasoningSupport(n) == ReasoningSupportNone {
+		return ReasoningEffortOff
+	}
+	return ReasoningEffortLow
+}
+
+// MoonshotAlwaysReasons reports whether a Moonshot model always reasons, so that a request with no
+// effort would run at its default, max.
+func MoonshotAlwaysReasons(name string) bool {
+	return moonshotReasoningSupport(name) == ReasoningSupportAlways
+}
+
+// MoonshotTakesMediumEffort reports whether a Moonshot model takes reasoning_effort medium.
+func MoonshotTakesMediumEffort(name string) bool { return hasPrefix(name, moonshotMediumEffort) }
+
 // --- helpers ---
 
 func normalizeModelName(name string) string { return strings.ToLower(strings.TrimSpace(name)) }

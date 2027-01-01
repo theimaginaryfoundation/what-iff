@@ -11,10 +11,13 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entchatmcptoolstate "github.com/theimaginaryfoundation/what-iff/ent/chatmcptoolstate"
+	entoauth "github.com/theimaginaryfoundation/what-iff/ent/mcpoauthsession"
 	entmcp "github.com/theimaginaryfoundation/what-iff/ent/mcpserver"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/ritual"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -30,88 +33,47 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		userID = e.Edges.Owner.ID
 	}
 
-	decryptedToken := ""
+	// The first secret that cannot be read is the one the person is told about.
 	errorMessage := ""
-	if strings.TrimSpace(e.AuthToken) != "" {
-		token, err := d.decryptTokenForRead(e.AuthToken)
-		if err != nil {
-			// Never return ciphertext as a usable auth token.
-			decryptedToken = ""
-			errorMessage = "Authentication token decryption failed. Please re-enter and save the token."
-			if d.logger != nil {
-				d.logger.Error("failed to decrypt mcp auth token",
-					zap.String("mcp_server_id", e.ID.String()),
-					zap.Error(err))
-			}
-		} else {
-			decryptedToken = token
+	unreadable := func(message string) {
+		if errorMessage == "" {
+			errorMessage = message
 		}
 	}
-	customHeaders, headersOK := d.decryptCustomHeaders(e.ID.String(), e.CustomHeaders)
-	if !headersOK && errorMessage == "" {
-		errorMessage = "A custom header could not be decrypted. Please re-enter it and save."
+	authToken, ok := d.decryptMCPSecret(e.ID, "auth token", e.AuthToken)
+	if !ok {
+		unreadable("Authentication token decryption failed. Please re-enter and save the token.")
 	}
-	decryptedOAuthClientSecret := ""
-	if strings.TrimSpace(e.OauthClientSecret) != "" {
-		secret, err := d.decryptTokenForRead(e.OauthClientSecret)
-		if err != nil {
-			if errorMessage == "" {
-				errorMessage = "OAuth client secret decryption failed. Please re-enter and save credentials."
-			}
-			if d.logger != nil {
-				d.logger.Error("failed to decrypt mcp oauth client secret",
-					zap.String("mcp_server_id", e.ID.String()),
-					zap.Error(err))
-			}
-		} else {
-			decryptedOAuthClientSecret = secret
-		}
+	customHeaders, ok := d.decryptCustomHeaders(e.ID.String(), e.CustomHeaders)
+	if !ok {
+		unreadable("A custom header could not be decrypted. Please re-enter it and save.")
 	}
-	decryptedOAuthAccessToken := ""
-	if strings.TrimSpace(e.OauthAccessToken) != "" {
-		token, err := d.decryptTokenForRead(e.OauthAccessToken)
-		if err != nil {
-			if errorMessage == "" {
-				errorMessage = "OAuth access token decryption failed. Please reauthenticate connector."
-			}
-			if d.logger != nil {
-				d.logger.Error("failed to decrypt mcp oauth access token",
-					zap.String("mcp_server_id", e.ID.String()),
-					zap.Error(err))
-			}
-		} else {
-			decryptedOAuthAccessToken = token
-		}
+	oauthClientSecret, ok := d.decryptMCPSecret(e.ID, "oauth client secret", e.OauthClientSecret)
+	if !ok {
+		unreadable("OAuth client secret decryption failed. Please re-enter and save credentials.")
 	}
-	decryptedOAuthRefreshToken := ""
-	if strings.TrimSpace(e.OauthRefreshToken) != "" {
-		token, err := d.decryptTokenForRead(e.OauthRefreshToken)
-		if err != nil {
-			if errorMessage == "" {
-				errorMessage = "OAuth refresh token decryption failed. Please reauthenticate connector."
-			}
-			if d.logger != nil {
-				d.logger.Error("failed to decrypt mcp oauth refresh token",
-					zap.String("mcp_server_id", e.ID.String()),
-					zap.Error(err))
-			}
-		} else {
-			decryptedOAuthRefreshToken = token
-		}
+	oauthAccessToken, ok := d.decryptMCPSecret(e.ID, "oauth access token", e.OauthAccessToken)
+	if !ok {
+		unreadable("OAuth access token decryption failed. Please reauthenticate connector.")
+	}
+	oauthRefreshToken, ok := d.decryptMCPSecret(e.ID, "oauth refresh token", e.OauthRefreshToken)
+	if !ok {
+		unreadable("OAuth refresh token decryption failed. Please reauthenticate connector.")
 	}
 
 	m := &models.MCPServer{
+		SavedFor:                   connectorAddresses(e),
 		ID:                         e.ID,
 		UserID:                     userID,
 		Name:                       e.Name,
 		Description:                e.Description,
 		ServerURL:                  e.ServerURL,
 		AuthMode:                   strings.TrimSpace(e.AuthMode),
-		AuthToken:                  decryptedToken,
+		AuthToken:                  authToken,
 		OAuthAuthURL:               strings.TrimSpace(e.OauthAuthURL),
 		OAuthTokenURL:              strings.TrimSpace(e.OauthTokenURL),
 		OAuthClientID:              strings.TrimSpace(e.OauthClientID),
-		OAuthClientSecret:          decryptedOAuthClientSecret,
+		OAuthClientSecret:          oauthClientSecret,
 		OAuthScopes:                e.OauthScopes,
 		OAuthSignInScopes:          e.OauthSigninScopes,
 		OAuthPKCEPolicy:            strings.TrimSpace(e.OauthPkcePolicy),
@@ -120,14 +82,15 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		OAuthIssParamSupported:     e.OauthIssParamSupported,
 		OAuthClientRegistration:    e.OauthClientRegistration,
 		OAuthTokenAuthMethod:       e.OauthTokenAuthMethod,
-		OAuthAccessToken:           decryptedOAuthAccessToken,
-		OAuthRefreshToken:          decryptedOAuthRefreshToken,
+		OAuthAccessToken:           oauthAccessToken,
+		OAuthRefreshToken:          oauthRefreshToken,
 		OAuthAccessTokenExpiresAt:  e.OauthAccessTokenExpiresAt,
 		OAuthRefreshTokenExpiresAt: e.OauthRefreshTokenExpiresAt,
 		OAuthAuthenticatedAt:       e.OauthAuthenticatedAt,
 		OAuthLastRefreshAt:         e.OauthLastRefreshAt,
 		OAuthRefreshFailCount:      e.OauthRefreshFailCount,
 		OAuthRefreshRetries:        e.OauthRefreshRetries,
+		OAuthRefreshRetryAt:        e.OauthRefreshRetryAt,
 		OAuthHasAccessToken:        strings.TrimSpace(e.OauthAccessToken) != "",
 		OAuthHasRefreshToken:       strings.TrimSpace(e.OauthRefreshToken) != "",
 		Status:                     strings.TrimSpace(e.Status),
@@ -164,139 +127,106 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 	return m
 }
 
+// toMCPServerModels converts a list of connectors, keeping its order.
+func (d *Datastore) toMCPServerModels(servers []*ent.MCPServer) []*models.MCPServer {
+	out := make([]*models.MCPServer, 0, len(servers))
+	for _, srv := range servers {
+		out = append(out, d.toMCPServerModel(srv))
+	}
+	return out
+}
+
+// decryptMCPSecret returns one stored secret of a connector in plaintext. One that cannot be read
+// comes back empty with ok false, never as ciphertext a caller could send. name is for the log.
+func (d *Datastore) decryptMCPSecret(serverID uuid.UUID, name, ciphertext string) (plaintext string, ok bool) {
+	plaintext, err := d.decryptTokenForRead(ciphertext)
+	if err != nil {
+		if d.logger != nil {
+			d.logger.Error("failed to decrypt mcp "+name,
+				zap.String("mcp_server_id", serverID.String()),
+				zap.Error(err))
+		}
+		return "", false
+	}
+	return plaintext, true
+}
+
 func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, server models.MCPServer) (*models.MCPServer, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	userExists, err := tx.User.Query().Where(user.ID(userID)).Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query user", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
-	if !userExists {
-		tx.Rollback()
-		return nil, ErrUnauthorized
-	}
-
-	create := tx.MCPServer.Create().
-		SetName(server.Name).
-		SetDescription(server.Description).
-		SetServerURL(server.ServerURL).
-		SetAuthMode(strings.TrimSpace(server.AuthMode)).
-		SetStatus(models.MCPServerStatusActive).
-		SetDefaultEnabled(server.DefaultEnabled).
-		SetAgentCanEnable(server.AgentCanEnable).
-		SetOwnerID(userID)
-
-	if len(server.FixedArguments) > 0 {
-		create.SetFixedArguments(server.FixedArguments)
-	}
-	if err := d.setConnectorSettings(create.Mutation(), &server); err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-
-	if strings.TrimSpace(server.AuthMode) == "" {
-		create.SetAuthMode(models.MCPServerAuthModeHeader)
-	}
-
-	if strings.TrimSpace(server.AuthToken) != "" {
-		encryptedToken, err := d.encryptTokenForWrite(server.AuthToken)
-		if err != nil {
-			d.logger.Error("failed to encrypt mcp auth token", zap.Error(err))
-			tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.MCPServer, error) {
+		if err := d.ensureUserExistsTx(ctx, tx, userID); err != nil {
 			return nil, err
 		}
-		create.SetAuthToken(encryptedToken)
-	}
-	if s := strings.TrimSpace(server.OAuthAuthURL); s != "" {
-		create.SetOauthAuthURL(s)
-	}
-	if s := strings.TrimSpace(server.OAuthTokenURL); s != "" {
-		create.SetOauthTokenURL(s)
-	}
-	if s := strings.TrimSpace(server.OAuthClientID); s != "" {
-		create.SetOauthClientID(s)
-	}
-	if len(server.OAuthScopes) > 0 {
-		create.SetOauthScopes(server.OAuthScopes)
-	}
-	if s := strings.TrimSpace(server.OAuthPKCEPolicy); s != "" {
-		create.SetOauthPkcePolicy(s)
-	}
-	create.SetOauthResource(strings.TrimSpace(server.OAuthResource)).
-		SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
-		SetOauthIssParamSupported(server.OAuthIssParamSupported).
-		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
-		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod))
-	if s := strings.TrimSpace(server.OAuthClientSecret); s != "" {
-		encryptedSecret, err := d.encryptTokenForWrite(s)
-		if err != nil {
-			d.logger.Error("failed to encrypt mcp oauth client secret", zap.Error(err))
-			tx.Rollback()
+
+		create := tx.MCPServer.Create().
+			SetName(server.Name).
+			SetDescription(server.Description).
+			SetServerURL(server.ServerURL).
+			SetAuthMode(strings.TrimSpace(server.AuthMode)).
+			SetStatus(models.MCPServerStatusActive).
+			SetDefaultEnabled(server.DefaultEnabled).
+			SetAgentCanEnable(server.AgentCanEnable).
+			SetOwnerID(userID)
+
+		if len(server.FixedArguments) > 0 {
+			create.SetFixedArguments(server.FixedArguments)
+		}
+		if err := d.setConnectorSettings(create.Mutation(), &server); err != nil {
 			return nil, err
 		}
-		create.SetOauthClientSecret(encryptedSecret)
-	}
 
-	entServer, err := create.Save(ctx)
-	if err != nil {
-		d.logger.Error("failed to create mcp server", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
+		if strings.TrimSpace(server.AuthMode) == "" {
+			create.SetAuthMode(models.MCPServerAuthModeHeader)
+		}
 
-	entServer, err = tx.MCPServer.Query().
-		Where(entmcp.ID(entServer.ID)).
-		WithOwner().
-		WithRituals().
-		Only(ctx)
-	if err != nil {
-		d.logger.Error("failed to load mcp server owner", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
+		if strings.TrimSpace(server.AuthToken) != "" {
+			encryptedToken, err := d.encryptTokenForWrite(server.AuthToken)
+			if err != nil {
+				d.logger.Error("failed to encrypt mcp auth token", zap.Error(err))
+				return nil, err
+			}
+			create.SetAuthToken(encryptedToken)
+		}
+		if s := strings.TrimSpace(server.OAuthAuthURL); s != "" {
+			create.SetOauthAuthURL(s)
+		}
+		if s := strings.TrimSpace(server.OAuthTokenURL); s != "" {
+			create.SetOauthTokenURL(s)
+		}
+		if s := strings.TrimSpace(server.OAuthClientID); s != "" {
+			create.SetOauthClientID(s)
+		}
+		if len(server.OAuthScopes) > 0 {
+			create.SetOauthScopes(server.OAuthScopes)
+		}
+		if s := strings.TrimSpace(server.OAuthPKCEPolicy); s != "" {
+			create.SetOauthPkcePolicy(s)
+		}
+		create.SetOauthResource(strings.TrimSpace(server.OAuthResource)).
+			SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
+			SetOauthIssParamSupported(server.OAuthIssParamSupported).
+			SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
+			SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod))
+		if s := strings.TrimSpace(server.OAuthClientSecret); s != "" {
+			encryptedSecret, err := d.encryptTokenForWrite(s)
+			if err != nil {
+				d.logger.Error("failed to encrypt mcp oauth client secret", zap.Error(err))
+				return nil, err
+			}
+			create.SetOauthClientSecret(encryptedSecret)
+		}
 
-	model := d.toMCPServerModel(entServer)
-	if model != nil && strings.TrimSpace(model.ErrorMessage) != "" {
-		d.logger.Error("mcp server create failed token verification",
-			zap.String("mcp_server_id", entServer.ID.String()),
-			zap.String("error_message", model.ErrorMessage))
-		tx.Rollback()
-		return nil, fmt.Errorf("failed to verify mcp server token after create: %w", ErrInternalDatastore)
-	}
+		entServer, err := create.Save(ctx)
+		if err != nil {
+			d.logger.Error("failed to create mcp server", zap.Error(err))
+			return nil, err
+		}
 
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return nil, err
-	}
-	return model, nil
+		return d.savedMCPServerTx(ctx, tx, entServer.ID, "create")
+	})
 }
 
 func (d *Datastore) GetMCPServer(ctx context.Context, userID, id uuid.UUID) (*models.MCPServer, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	entServer, err := tx.MCPServer.Query().
+	entServer, err := d.dbClient.MCPServer.Query().
 		Where(
 			entmcp.ID(id),
 			entmcp.HasOwnerWith(user.ID(userID)),
@@ -306,39 +236,26 @@ func (d *Datastore) GetMCPServer(ctx context.Context, userID, id uuid.UUID) (*mo
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
-			tx.Rollback()
 			return nil, ErrMCPServerNotFound
 		}
 		d.logger.Error("failed to get mcp server", zap.Error(err))
-		tx.Rollback()
 		return nil, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return nil, err
-	}
 	return d.toMCPServerModel(entServer), nil
 }
 
 func (d *Datastore) ListMCPServers(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.MCPServerFilters) (*models.PaginatedResponse, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	query := tx.MCPServer.Query().
+	query := d.dbClient.MCPServer.Query().
 		Where(entmcp.HasOwnerWith(user.ID(userID))).
 		WithOwner().
 		WithRituals()
 
+	return d.pageMCPServers(ctx, query, pageNum, pageSize, filters)
+}
+
+// pageMCPServers narrows query by the filters and returns one page of it, newest first.
+func (d *Datastore) pageMCPServers(ctx context.Context, query *ent.MCPServerQuery, pageNum, pageSize int, filters models.MCPServerFilters) (*models.PaginatedResponse, error) {
 	if filters.Query != nil && strings.TrimSpace(*filters.Query) != "" {
 		q := strings.TrimSpace(*filters.Query)
 		query = query.Where(entmcp.Or(
@@ -350,99 +267,29 @@ func (d *Datastore) ListMCPServers(ctx context.Context, userID uuid.UUID, pageNu
 	totalCount, err := query.Count(ctx)
 	if err != nil {
 		d.logger.Error("failed to count mcp servers", zap.Error(err))
-		tx.Rollback()
 		return nil, err
 	}
 
-	if pageNum < 1 {
-		pageNum = 1
-	}
-	if pageSize < 1 {
-		pageSize = 10
-	}
-
-	offset := (pageNum - 1) * pageSize
+	page := utils.NormalizePagination(pageNum, pageSize)
 	servers, err := query.
-		Offset(offset).
-		Limit(pageSize).
+		Offset(page.Offset).
+		Limit(page.PageSize).
 		Order(ent.Desc(entmcp.FieldCreatedAt)).
 		All(ctx)
 	if err != nil {
 		d.logger.Error("failed to list mcp servers", zap.Error(err))
-		tx.Rollback()
 		return nil, err
 	}
 
 	results := make([]any, len(servers))
-	for i := range servers {
-		results[i] = d.toMCPServerModel(servers[i])
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return nil, err
+	for i, srv := range servers {
+		results[i] = d.toMCPServerModel(srv)
 	}
 	return &models.PaginatedResponse{
 		Results:    results,
 		TotalCount: totalCount,
-		Page:       pageNum,
+		Page:       page.Page,
 	}, nil
-}
-
-func (d *Datastore) validateUserOwnsRitualIDs(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ritualIDs []uuid.UUID) error {
-	if len(ritualIDs) == 0 {
-		return nil
-	}
-	seen := make(map[uuid.UUID]struct{}, len(ritualIDs))
-	unique := make([]uuid.UUID, 0, len(ritualIDs))
-	for _, id := range ritualIDs {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		unique = append(unique, id)
-	}
-	n, err := tx.Ritual.Query().
-		Where(
-			ritual.IDIn(unique...),
-			ritual.HasOwnerWith(user.ID(userID)),
-		).
-		Count(ctx)
-	if err != nil {
-		return err
-	}
-	if n != len(unique) {
-		return ErrInvalidRequestBody
-	}
-	return nil
-}
-
-func (d *Datastore) validateUserOwnsMCPServerIDs(ctx context.Context, tx *ent.Tx, userID uuid.UUID, mcpServerIDs []uuid.UUID) error {
-	if len(mcpServerIDs) == 0 {
-		return nil
-	}
-	seen := make(map[uuid.UUID]struct{}, len(mcpServerIDs))
-	unique := make([]uuid.UUID, 0, len(mcpServerIDs))
-	for _, id := range mcpServerIDs {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		unique = append(unique, id)
-	}
-	n, err := tx.MCPServer.Query().
-		Where(
-			entmcp.IDIn(unique...),
-			entmcp.HasOwnerWith(user.ID(userID)),
-		).
-		Count(ctx)
-	if err != nil {
-		return err
-	}
-	if n != len(unique) {
-		return ErrInvalidRequestBody
-	}
-	return nil
 }
 
 // UpdateMCPServer updates user-editable MCP server configuration owned by the user.
@@ -450,200 +297,194 @@ func (d *Datastore) validateUserOwnsMCPServerIDs(ctx context.Context, tx *ent.Tx
 // and OAuth token-specific methods for those fields.
 // Auth token update semantics are controlled via authTokenUpdate.
 // ritualIDsUpdate: nil means do not change ritual links; non-nil replaces the set (empty clears).
+// server is an edited copy of what the store returned. ErrMCPServerMoved refuses one read before the
+// connector got another address.
 func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, server models.MCPServer, authTokenUpdate models.MCPServerAuthTokenUpdate, oauthSecretUpdate models.MCPOAuthSecretUpdate, ritualIDsUpdate *[]uuid.UUID) (*models.MCPServer, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.MCPServer, error) {
+		current, err := tx.MCPServer.Query().
+			Where(
+				entmcp.ID(server.ID),
+				entmcp.HasOwnerWith(user.ID(userID)),
+			).
+			Modify(lockRowForUpdate). // tokens saved meanwhile would belong to the connector as it was
+			Only(ctx)
+		if ent.IsNotFound(err) {
+			return nil, ErrMCPServerNotFound
 		}
-	}()
+		if err != nil {
+			d.logger.Error("failed to query mcp server", zap.Error(err))
+			return nil, err
+		}
+		if connectorAddresses(current) != server.SavedFor {
+			// Every column is written from the copy, but the secrets it leaves alone are the row's: they
+			// were saved for the address the connector has now, not for the one in the copy.
+			return nil, ErrMCPServerMoved
+		}
 
-	current, err := tx.MCPServer.Query().
-		Where(
-			entmcp.ID(server.ID),
-			entmcp.HasOwnerWith(user.ID(userID)),
-		).
-		Only(ctx)
-	if ent.IsNotFound(err) {
-		tx.Rollback()
-		return nil, ErrMCPServerNotFound
-	}
-	if err != nil {
-		d.logger.Error("failed to query mcp server", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
+		update := tx.MCPServer.UpdateOneID(server.ID).
+			SetName(server.Name).
+			SetDescription(server.Description).
+			SetServerURL(server.ServerURL).
+			SetAuthMode(strings.TrimSpace(server.AuthMode)).
+			SetOauthAuthURL(strings.TrimSpace(server.OAuthAuthURL)).
+			SetOauthTokenURL(strings.TrimSpace(server.OAuthTokenURL)).
+			SetOauthClientID(strings.TrimSpace(server.OAuthClientID)).
+			SetOauthScopes(server.OAuthScopes).
+			SetOauthPkcePolicy(strings.TrimSpace(server.OAuthPKCEPolicy)).
+			SetOauthResource(strings.TrimSpace(server.OAuthResource)).
+			SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
+			SetOauthIssParamSupported(server.OAuthIssParamSupported).
+			SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
+			SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod)).
+			SetDefaultEnabled(server.DefaultEnabled).
+			SetAgentCanEnable(server.AgentCanEnable)
 
-	update := tx.MCPServer.UpdateOneID(server.ID).
-		SetName(server.Name).
-		SetDescription(server.Description).
-		SetServerURL(server.ServerURL).
-		SetAuthMode(strings.TrimSpace(server.AuthMode)).
-		SetOauthAuthURL(strings.TrimSpace(server.OAuthAuthURL)).
-		SetOauthTokenURL(strings.TrimSpace(server.OAuthTokenURL)).
-		SetOauthClientID(strings.TrimSpace(server.OAuthClientID)).
-		SetOauthScopes(server.OAuthScopes).
-		SetOauthPkcePolicy(strings.TrimSpace(server.OAuthPKCEPolicy)).
-		SetOauthResource(strings.TrimSpace(server.OAuthResource)).
-		SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
-		SetOauthIssParamSupported(server.OAuthIssParamSupported).
-		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
-		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod)).
-		SetDefaultEnabled(server.DefaultEnabled).
-		SetAgentCanEnable(server.AgentCanEnable)
+		if len(server.FixedArguments) > 0 {
+			update.SetFixedArguments(server.FixedArguments)
+		} else {
+			update.ClearFixedArguments()
+		}
+		if err := d.setConnectorSettings(update.Mutation(), &server); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(server.AuthMode) == "" {
+			update.SetAuthMode(models.MCPServerAuthModeHeader)
+		}
+		if strings.TrimSpace(server.OAuthPKCEPolicy) == "" {
+			update.SetOauthPkcePolicy(models.MCPServerPKCESupported)
+		}
+		if oauthClientChanged(current, server) {
+			forgetOAuthTokens(update)
+			if err := endUnfinishedSignInsTx(ctx, tx, server.ID); err != nil {
+				d.logger.Error("failed to end a sign-in of a changed mcp server", zap.Error(err))
+				return nil, err
+			}
+		}
+		if current.Status == models.MCPServerStatusInvalid && d.connectionChanged(current, server, authTokenUpdate, oauthSecretUpdate) {
+			// The old way to connect was refused for good, which says nothing about the new one. An
+			// invalid connector is never tried again by itself, so without this the correction has no
+			// effect.
+			update.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
+		}
 
-	if len(server.FixedArguments) > 0 {
-		update.SetFixedArguments(server.FixedArguments)
-	} else {
-		update.ClearFixedArguments()
-	}
-	if err := d.setConnectorSettings(update.Mutation(), &server); err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if strings.TrimSpace(server.AuthMode) == "" {
-		update.SetAuthMode(models.MCPServerAuthModeHeader)
-	}
-	if strings.TrimSpace(server.OAuthPKCEPolicy) == "" {
-		update.SetOauthPkcePolicy(models.MCPServerPKCESupported)
-	}
-	if oauthClientChanged(current, server) {
-		// Tokens belong to one client at one authorization server: another client, or another
-		// server's tokens, must not be sent on (MCP authorization, client registration). The
-		// connector authenticates again.
-		update.ClearOauthAccessToken().ClearOauthRefreshToken().
-			ClearOauthAccessTokenExpiresAt().ClearOauthRefreshTokenExpiresAt().
-			ClearOauthAuthenticatedAt().SetOauthRefreshFailCount(0).
-			SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
-	}
-	if current.Status == models.MCPServerStatusInvalid && d.connectionChanged(current, server, authTokenUpdate, oauthSecretUpdate) {
-		// The old way to connect was refused for good, which says nothing about the new one. An
-		// invalid connector is never tried again by itself, so without this the correction has no
-		// effect.
-		update.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
-	}
+		if err := d.setMCPServerSecrets(update, authTokenUpdate, oauthSecretUpdate); err != nil {
+			return nil, err
+		}
 
-	if authTokenUpdate.Provided {
-		if authTokenUpdate.Clear {
+		entServer, err := update.Save(ctx)
+		if err != nil {
+			d.logger.Error("failed to update mcp server", zap.Error(err))
+			return nil, err
+		}
+
+		if ritualIDsUpdate != nil {
+			if err := d.replaceMCPServerRitualsTx(ctx, tx, userID, entServer.ID, *ritualIDsUpdate); err != nil {
+				return nil, err
+			}
+		}
+
+		return d.savedMCPServerTx(ctx, tx, entServer.ID, "update")
+	})
+}
+
+// forgetOAuthTokens drops the connector's sign-in, so the person authenticates again. Tokens belong to
+// one client at one authorization server: another client, or another server's tokens, must not be
+// sent on (MCP authorization, client registration).
+func forgetOAuthTokens(update *ent.MCPServerUpdateOne) {
+	update.ClearOauthAccessToken().ClearOauthRefreshToken().
+		ClearOauthAccessTokenExpiresAt().ClearOauthRefreshTokenExpiresAt().
+		ClearOauthAuthenticatedAt().SetOauthRefreshFailCount(0).
+		SetOauthRefreshRetries(0).ClearOauthRefreshRetryAt()
+}
+
+// endUnfinishedSignInsTx ends the sign-ins under way at a connector that moved: their answers are not
+// for the new client or server. The sessions are deleted, as one marked consumed is one whose tokens
+// may still arrive.
+func endUnfinishedSignInsTx(ctx context.Context, tx *ent.Tx, serverID uuid.UUID) error {
+	_, err := tx.MCPOAuthSession.Delete().
+		Where(entoauth.HasMcpServerWith(entmcp.ID(serverID)), entoauth.ConsumedAtIsNil()).
+		Exec(ctx)
+	return err
+}
+
+// setMCPServerSecrets writes the auth token and OAuth client secret, encrypted, as their updates say:
+// kept, cleared or replaced.
+func (d *Datastore) setMCPServerSecrets(update *ent.MCPServerUpdateOne, authToken models.MCPServerAuthTokenUpdate, oauthSecret models.MCPOAuthSecretUpdate) error {
+	if authToken.Provided {
+		if authToken.Clear {
 			update.ClearAuthToken()
-		} else if token := strings.TrimSpace(authTokenUpdate.Value); token != "" {
+		} else if token := strings.TrimSpace(authToken.Value); token != "" {
 			encryptedToken, err := d.encryptTokenForWrite(token)
 			if err != nil {
 				d.logger.Error("failed to encrypt mcp auth token for update", zap.Error(err))
-				tx.Rollback()
-				return nil, err
+				return err
 			}
 			update.SetAuthToken(encryptedToken)
 		}
 	}
-	if oauthSecretUpdate.Provided {
-		if oauthSecretUpdate.Clear {
+	if oauthSecret.Provided {
+		if oauthSecret.Clear {
 			update.ClearOauthClientSecret()
-		} else if secret := strings.TrimSpace(oauthSecretUpdate.Value); secret != "" {
+		} else if secret := strings.TrimSpace(oauthSecret.Value); secret != "" {
 			encryptedSecret, err := d.encryptTokenForWrite(secret)
 			if err != nil {
 				d.logger.Error("failed to encrypt mcp oauth client secret for update", zap.Error(err))
-				tx.Rollback()
-				return nil, err
+				return err
 			}
 			update.SetOauthClientSecret(encryptedSecret)
 		}
 	}
-	entServer, err := update.Save(ctx)
-	if err != nil {
-		d.logger.Error("failed to update mcp server", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
+	return nil
+}
 
-	if ritualIDsUpdate != nil {
-		if err := d.validateUserOwnsRitualIDs(ctx, tx, userID, *ritualIDsUpdate); err != nil {
-			tx.Rollback()
-			return nil, err
-		}
-		edgeUpd := tx.MCPServer.UpdateOneID(entServer.ID).ClearRituals()
-		if len(*ritualIDsUpdate) > 0 {
-			edgeUpd = edgeUpd.AddRitualIDs((*ritualIDsUpdate)...)
-		}
-		if _, err := edgeUpd.Save(ctx); err != nil {
-			d.logger.Error("failed to update mcp server ritual edges", zap.Error(err))
-			tx.Rollback()
-			return nil, err
-		}
+// replaceMCPServerRitualsTx links the connector to exactly these skills, which must be the user's.
+func (d *Datastore) replaceMCPServerRitualsTx(ctx context.Context, tx *ent.Tx, userID, serverID uuid.UUID, ritualIDs []uuid.UUID) error {
+	if err := d.validateUserOwnsRitualIDs(ctx, tx, userID, ritualIDs); err != nil {
+		return err
 	}
+	if err := tx.MCPServer.UpdateOneID(serverID).ClearRituals().AddRitualIDs(ritualIDs...).Exec(ctx); err != nil {
+		d.logger.Error("failed to update mcp server ritual edges", zap.Error(err))
+		return err
+	}
+	return nil
+}
 
-	entServer, err = tx.MCPServer.Query().
-		Where(entmcp.ID(entServer.ID)).
+// savedMCPServerTx reads a connector back after a write, checking that its secrets can be read again:
+// a write that stored one nobody can decrypt must not be committed. write is "create" or "update".
+func (d *Datastore) savedMCPServerTx(ctx context.Context, tx *ent.Tx, id uuid.UUID, write string) (*models.MCPServer, error) {
+	entServer, err := tx.MCPServer.Query().
+		Where(entmcp.ID(id)).
 		WithOwner().
 		WithRituals().
 		Only(ctx)
 	if err != nil {
 		d.logger.Error("failed to load mcp server owner", zap.Error(err))
-		tx.Rollback()
 		return nil, err
 	}
 
 	model := d.toMCPServerModel(entServer)
-	if model != nil && strings.TrimSpace(model.ErrorMessage) != "" {
-		d.logger.Error("mcp server update failed token verification",
-			zap.String("mcp_server_id", entServer.ID.String()),
+	if strings.TrimSpace(model.ErrorMessage) != "" {
+		d.logger.Error("mcp server "+write+" failed token verification",
+			zap.String("mcp_server_id", id.String()),
 			zap.String("error_message", model.ErrorMessage))
-		tx.Rollback()
-		return nil, fmt.Errorf("failed to verify mcp server token after update: %w", ErrInternalDatastore)
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return nil, err
+		return nil, fmt.Errorf("failed to verify mcp server token after %s: %w", write, ErrInternalDatastore)
 	}
 	return model, nil
 }
 
 func (d *Datastore) DeleteMCPServer(ctx context.Context, userID, id uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := d.ensureUserOwnsMCPServer(ctx, tx, userID, id); err != nil {
+			return err
 		}
-	}()
 
-	exists, err := tx.MCPServer.Query().
-		Where(
-			entmcp.ID(id),
-			entmcp.HasOwnerWith(user.ID(userID)),
-		).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query mcp server", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-	if !exists {
-		tx.Rollback()
-		return ErrMCPServerNotFound
-	}
+		if err := tx.MCPServer.DeleteOneID(id).Exec(ctx); err != nil {
+			d.logger.Error("failed to delete mcp server", zap.Error(err))
+			return err
+		}
 
-	if err := tx.MCPServer.DeleteOneID(id).Exec(ctx); err != nil {
-		d.logger.Error("failed to delete mcp server", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 func (d *Datastore) ListDefaultEnabledMCPServers(ctx context.Context, userID uuid.UUID) ([]*models.MCPServer, error) {
@@ -660,40 +501,15 @@ func (d *Datastore) ListDefaultEnabledMCPServers(ctx context.Context, userID uui
 		return nil, err
 	}
 
-	out := make([]*models.MCPServer, 0, len(servers))
-	for _, srv := range servers {
-		out = append(out, d.toMCPServerModel(srv))
-	}
-	return out, nil
+	return d.toMCPServerModels(servers), nil
 }
 
 func (d *Datastore) ListChatMCPServers(ctx context.Context, userID, chatID uuid.UUID) ([]*models.MCPServer, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
+	if err := d.ensureUserOwnsChat(ctx, d.dbClient.Chat, userID, chatID); err != nil {
 		return nil, err
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
 
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query chat", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return nil, ErrChatNotFound
-	}
-
-	servers, err := tx.MCPServer.Query().
+	servers, err := d.dbClient.MCPServer.Query().
 		Where(
 			entmcp.HasOwnerWith(user.ID(userID)),
 			entmcp.HasChatsWith(entchat.ID(chatID)),
@@ -703,20 +519,9 @@ func (d *Datastore) ListChatMCPServers(ctx context.Context, userID, chatID uuid.
 		All(ctx)
 	if err != nil {
 		d.logger.Error("failed to list chat mcp servers", zap.Error(err))
-		tx.Rollback()
 		return nil, err
 	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return nil, err
-	}
-
-	out := make([]*models.MCPServer, 0, len(servers))
-	for _, srv := range servers {
-		out = append(out, d.toMCPServerModel(srv))
-	}
-	return out, nil
+	return d.toMCPServerModels(servers), nil
 }
 
 func (d *Datastore) ListRitualMCPServers(ctx context.Context, userID uuid.UUID, ritualIDs []uuid.UUID) ([]*models.MCPServer, error) {
@@ -736,94 +541,22 @@ func (d *Datastore) ListRitualMCPServers(ctx context.Context, userID uuid.UUID, 
 		return nil, err
 	}
 
-	out := make([]*models.MCPServer, 0, len(servers))
-	for _, srv := range servers {
-		out = append(out, d.toMCPServerModel(srv))
-	}
-	return out, nil
+	return d.toMCPServerModels(servers), nil
 }
 
 func (d *Datastore) ListAvailableChatMCPServers(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.MCPServerFilters) (*models.PaginatedResponse, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
+	if err := d.ensureUserOwnsChat(ctx, d.dbClient.Chat, userID, chatID); err != nil {
 		return nil, err
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
 
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query chat", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return nil, ErrChatNotFound
-	}
-
-	query := tx.MCPServer.Query().
+	query := d.dbClient.MCPServer.Query().
 		Where(
 			entmcp.HasOwnerWith(user.ID(userID)),
 			entmcp.Not(entmcp.HasChatsWith(entchat.ID(chatID))),
 		).
 		WithOwner()
 
-	if filters.Query != nil && strings.TrimSpace(*filters.Query) != "" {
-		q := strings.TrimSpace(*filters.Query)
-		query = query.Where(entmcp.Or(
-			entmcp.NameContainsFold(q),
-			entmcp.DescriptionContainsFold(q),
-		))
-	}
-
-	totalCount, err := query.Count(ctx)
-	if err != nil {
-		d.logger.Error("failed to count available chat mcp servers", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
-
-	if pageNum < 1 {
-		pageNum = 1
-	}
-	if pageSize < 1 {
-		pageSize = 10
-	}
-
-	offset := (pageNum - 1) * pageSize
-	servers, err := query.
-		Offset(offset).
-		Limit(pageSize).
-		Order(ent.Desc(entmcp.FieldCreatedAt)).
-		All(ctx)
-	if err != nil {
-		d.logger.Error("failed to list available chat mcp servers", zap.Error(err))
-		tx.Rollback()
-		return nil, err
-	}
-
-	results := make([]any, len(servers))
-	for i := range servers {
-		results[i] = d.toMCPServerModel(servers[i])
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return nil, err
-	}
-	return &models.PaginatedResponse{
-		Results:    results,
-		TotalCount: totalCount,
-		Page:       pageNum,
-	}, nil
+	return d.pageMCPServers(ctx, query, pageNum, pageSize, filters)
 }
 
 func (d *Datastore) encryptTokenForWrite(plaintext string) (string, error) {
@@ -857,117 +590,50 @@ func (d *Datastore) decryptTokenForRead(ciphertext string) (string, error) {
 }
 
 func (d *Datastore) AddMCPServerToChat(ctx context.Context, userID, chatID, mcpServerID uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
+			return err
 		}
-	}()
 
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query chat", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return ErrChatNotFound
-	}
+		if err := d.ensureUserOwnsMCPServer(ctx, tx, userID, mcpServerID); err != nil {
+			return err
+		}
 
-	serverExists, err := tx.MCPServer.Query().
-		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query mcp server", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-	if !serverExists {
-		tx.Rollback()
-		return ErrMCPServerNotFound
-	}
+		if _, err := tx.Chat.UpdateOneID(chatID).AddMcpServerIDs(mcpServerID).Save(ctx); err != nil {
+			d.logger.Error("failed to add mcp server to chat", zap.Error(err))
+			return err
+		}
 
-	if _, err := tx.Chat.UpdateOneID(chatID).AddMcpServerIDs(mcpServerID).Save(ctx); err != nil {
-		d.logger.Error("failed to add mcp server to chat", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 func (d *Datastore) RemoveMCPServerFromChat(ctx context.Context, userID, chatID, mcpServerID uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
+			return err
 		}
-	}()
 
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query chat", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return ErrChatNotFound
-	}
+		if err := d.ensureUserOwnsMCPServer(ctx, tx, userID, mcpServerID); err != nil {
+			return err
+		}
 
-	serverExists, err := tx.MCPServer.Query().
-		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query mcp server", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-	if !serverExists {
-		tx.Rollback()
-		return ErrMCPServerNotFound
-	}
+		if _, err := tx.Chat.UpdateOneID(chatID).RemoveMcpServerIDs(mcpServerID).Save(ctx); err != nil {
+			d.logger.Error("failed to remove mcp server from chat", zap.Error(err))
+			return err
+		}
+		if _, err := tx.ChatMCPToolState.Delete().
+			Where(
+				entchatmcptoolstate.ChatIDEQ(chatID),
+				entchatmcptoolstate.McpServerIDEQ(mcpServerID),
+			).
+			Exec(ctx); err != nil {
+			d.logger.Error("failed to clear chat mcp tool state", zap.Error(err))
+			return err
+		}
 
-	if _, err := tx.Chat.UpdateOneID(chatID).RemoveMcpServerIDs(mcpServerID).Save(ctx); err != nil {
-		d.logger.Error("failed to remove mcp server from chat", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-	if _, err := tx.ChatMCPToolState.Delete().
-		Where(
-			entchatmcptoolstate.ChatIDEQ(chatID),
-			entchatmcptoolstate.McpServerIDEQ(mcpServerID),
-		).
-		Exec(ctx); err != nil {
-		d.logger.Error("failed to clear chat mcp tool state", zap.Error(err))
-		tx.Rollback()
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 // ListChatMCPLoadedTools returns loaded MCP full tool names grouped by connector for one chat.
@@ -1018,42 +684,12 @@ func (d *Datastore) SetChatLoadedBuiltinTools(ctx context.Context, userID, chatI
 // listChatToolStateRows returns every loaded-tool row of a chat the user owns: one per MCP
 // connector, plus the built-in tools' row.
 func (d *Datastore) listChatToolStateRows(ctx context.Context, userID, chatID uuid.UUID) ([]*ent.ChatMCPToolState, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
+	if err := d.ensureUserOwnsChat(ctx, d.dbClient.Chat, userID, chatID); err != nil {
 		return nil, err
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return nil, ErrChatNotFound
-	}
-
-	rows, err := tx.ChatMCPToolState.Query().
+	return d.dbClient.ChatMCPToolState.Query().
 		Where(entchatmcptoolstate.ChatIDEQ(chatID)).
 		All(ctx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 // SetChatMCPLoadedTools replaces the loaded MCP tool set for one chat+connector. The connector
@@ -1070,91 +706,38 @@ func (d *Datastore) SetChatMCPLoadedTools(ctx context.Context, userID, chatID, m
 // (which must belong to the user too) or, for builtinToolStateKey, the built-in tools'. tools is
 // already normalized; empty deletes the row.
 func (d *Datastore) setChatToolStateRow(ctx context.Context, userID, chatID, mcpServerID uuid.UUID, tools []string) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return ErrChatNotFound
-	}
-
-	if mcpServerID != builtinToolStateKey {
-		serverOwned, err := tx.MCPServer.Query().
-			Where(
-				entmcp.ID(mcpServerID),
-				entmcp.HasOwnerWith(user.ID(userID)),
-			).
-			Exist(ctx)
-		if err != nil {
-			tx.Rollback()
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
 			return err
 		}
-		if !serverOwned {
-			tx.Rollback()
-			return ErrMCPServerNotFound
-		}
-	}
 
-	if len(tools) == 0 {
-		if _, err := tx.ChatMCPToolState.Delete().
-			Where(
-				entchatmcptoolstate.ChatIDEQ(chatID),
-				entchatmcptoolstate.McpServerIDEQ(mcpServerID),
-			).
-			Exec(ctx); err != nil {
-			tx.Rollback()
+		if mcpServerID != builtinToolStateKey {
+			if err := d.ensureUserOwnsMCPServer(ctx, tx, userID, mcpServerID); err != nil {
+				return err
+			}
+		}
+
+		ofConnector := []predicate.ChatMCPToolState{
+			entchatmcptoolstate.ChatIDEQ(chatID),
+			entchatmcptoolstate.McpServerIDEQ(mcpServerID),
+		}
+		if len(tools) == 0 {
+			_, err := tx.ChatMCPToolState.Delete().Where(ofConnector...).Exec(ctx)
 			return err
 		}
-	} else {
-		existing, err := tx.ChatMCPToolState.Query().
-			Where(
-				entchatmcptoolstate.ChatIDEQ(chatID),
-				entchatmcptoolstate.McpServerIDEQ(mcpServerID),
-			).
-			Only(ctx)
-		if err != nil && !ent.IsNotFound(err) {
-			tx.Rollback()
-			return err
-		}
+		existing, err := tx.ChatMCPToolState.Query().Where(ofConnector...).Only(ctx)
 		if ent.IsNotFound(err) {
-			if _, err := tx.ChatMCPToolState.Create().
+			return tx.ChatMCPToolState.Create().
 				SetChatID(chatID).
 				SetMcpServerID(mcpServerID).
 				SetLoadedTools(tools).
-				Save(ctx); err != nil {
-				tx.Rollback()
-				return err
-			}
-		} else {
-			if _, err := tx.ChatMCPToolState.UpdateOneID(existing.ID).
-				SetLoadedTools(tools).
-				Save(ctx); err != nil {
-				tx.Rollback()
-				return err
-			}
+				Exec(ctx)
 		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return nil
+		if err != nil {
+			return err
+		}
+		return tx.ChatMCPToolState.UpdateOneID(existing.ID).SetLoadedTools(tools).Exec(ctx)
+	})
 }
 
 func (d *Datastore) ClearChatMCPLoadedTools(ctx context.Context, userID, chatID, mcpServerID uuid.UUID) error {
@@ -1165,138 +748,80 @@ func (d *Datastore) ClearChatMCPLoadedTools(ctx context.Context, userID, chatID,
 // every connector's row and the built-in tools' row, in one transaction. It returns the names it
 // unloaded, sorted.
 func (d *Datastore) RetainChatLoadedTools(ctx context.Context, userID, chatID uuid.UUID, keep map[string]struct{}) ([]string, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return nil, ErrChatNotFound
-	}
-	rows, err := tx.ChatMCPToolState.Query().
-		Where(entchatmcptoolstate.ChatIDEQ(chatID)).
-		All(ctx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-
-	var unloaded []string
-	for _, row := range rows {
-		var kept []string
-		for _, name := range row.LoadedTools {
-			if _, ok := keep[name]; ok {
-				kept = append(kept, name)
-			} else {
-				unloaded = append(unloaded, name)
-			}
-		}
-		if len(kept) == len(row.LoadedTools) {
-			continue
-		}
-		if len(kept) == 0 {
-			err = tx.ChatMCPToolState.DeleteOneID(row.ID).Exec(ctx)
-		} else {
-			err = tx.ChatMCPToolState.UpdateOneID(row.ID).SetLoadedTools(kept).Exec(ctx)
-		}
-		if err != nil {
-			tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) ([]string, error) {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
 			return nil, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	sort.Strings(unloaded)
-	return unloaded, nil
+		rows, err := tx.ChatMCPToolState.Query().
+			Where(entchatmcptoolstate.ChatIDEQ(chatID)).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		var unloaded []string
+		for _, row := range rows {
+			var kept []string
+			for _, name := range row.LoadedTools {
+				if _, ok := keep[name]; ok {
+					kept = append(kept, name)
+				} else {
+					unloaded = append(unloaded, name)
+				}
+			}
+			if len(kept) == len(row.LoadedTools) {
+				continue
+			}
+			if len(kept) == 0 {
+				err = tx.ChatMCPToolState.DeleteOneID(row.ID).Exec(ctx)
+			} else {
+				err = tx.ChatMCPToolState.UpdateOneID(row.ID).SetLoadedTools(kept).Exec(ctx)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		sort.Strings(unloaded)
+		return unloaded, nil
+	})
 }
 
 // ClearAllChatMCPLoadedTools clears every loaded tool of a chat: all connectors' and the built-in
 // tools'.
 func (d *Datastore) ClearAllChatMCPLoadedTools(ctx context.Context, userID, chatID uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
+			return err
 		}
-	}()
 
-	chatExists, err := tx.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-	if !chatExists {
-		tx.Rollback()
-		return ErrChatNotFound
-	}
-
-	if _, err := tx.ChatMCPToolState.Delete().
-		Where(entchatmcptoolstate.ChatIDEQ(chatID)).
-		Exec(ctx); err != nil {
-		tx.Rollback()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return nil
+		if _, err := tx.ChatMCPToolState.Delete().
+			Where(entchatmcptoolstate.ChatIDEQ(chatID)).
+			Exec(ctx); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
-func normalizeLoadedMCPToolNames(fullToolNames []string) []string {
-	if len(fullToolNames) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(fullToolNames))
-	out := make([]string, 0, len(fullToolNames))
-	for _, name := range fullToolNames {
-		n := strings.TrimSpace(name)
-		if n == "" || !strings.HasPrefix(n, "mcp__") {
-			continue
-		}
-		if _, ok := seen[n]; ok {
-			continue
-		}
-		seen[n] = struct{}{}
-		out = append(out, n)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	sort.Strings(out)
-	return slices.Clip(out)
+// normalizeLoadedMCPToolNames keeps the names of connector tools ("mcp__" and up), tidied.
+func normalizeLoadedMCPToolNames(names []string) []string {
+	return normalizeLoadedToolNames(names, func(name string) bool { return strings.HasPrefix(name, "mcp__") })
 }
 
-// normalizeLoadedBuiltinToolNames trims, de-duplicates and sorts built-in tool names. MCP names
-// never belong in the built-in row.
+// normalizeLoadedBuiltinToolNames keeps the names of built-in tools, tidied. MCP names never belong
+// in the built-in row.
 func normalizeLoadedBuiltinToolNames(names []string) []string {
+	return normalizeLoadedToolNames(names, func(name string) bool { return !strings.HasPrefix(name, "mcp__") })
+}
+
+// normalizeLoadedToolNames trims, de-duplicates and sorts the names belongs accepts; nil when there
+// are none.
+func normalizeLoadedToolNames(names []string, belongs func(string) bool) []string {
 	seen := make(map[string]struct{}, len(names))
 	out := make([]string, 0, len(names))
 	for _, name := range names {
 		n := strings.TrimSpace(name)
-		if n == "" || strings.HasPrefix(n, "mcp__") {
+		if n == "" || !belongs(n) {
 			continue
 		}
 		if _, ok := seen[n]; ok {
@@ -1315,59 +840,31 @@ func normalizeLoadedBuiltinToolNames(names []string) []string {
 // UpdateMCPServerRuntimeState updates runtime health metadata for one user-owned connector.
 // Empty status defaults to active; zero-value pointers clear corresponding timestamps.
 func (d *Datastore) UpdateMCPServerRuntimeState(ctx context.Context, userID, mcpServerID uuid.UUID, status, reason string, toolCount int, checkedAt, healthyAt *time.Time) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := d.ensureUserOwnsMCPServer(ctx, tx, userID, mcpServerID); err != nil {
+			return err
 		}
-	}()
 
-	exists, err := tx.MCPServer.Query().
-		Where(
-			entmcp.ID(mcpServerID),
-			entmcp.HasOwnerWith(user.ID(userID)),
-		).
-		Exist(ctx)
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-	if !exists {
-		tx.Rollback()
-		return ErrMCPServerNotFound
-	}
-
-	nextStatus := strings.TrimSpace(status)
-	if nextStatus == "" {
-		nextStatus = models.MCPServerStatusActive
-	}
-	upd := tx.MCPServer.UpdateOneID(mcpServerID).
-		SetStatus(nextStatus).
-		SetStatusReason(strings.TrimSpace(reason)).
-		SetToolCount(max(toolCount, 0))
-	if checkedAt != nil {
-		upd.SetLastCheckedAt(*checkedAt)
-	} else {
-		upd.ClearLastCheckedAt()
-	}
-	if healthyAt != nil {
-		upd.SetLastHealthyAt(*healthyAt)
-	} else {
-		upd.ClearLastHealthyAt()
-	}
-	if _, err := upd.Save(ctx); err != nil {
-		tx.Rollback()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return nil
+		nextStatus := strings.TrimSpace(status)
+		if nextStatus == "" {
+			nextStatus = models.MCPServerStatusActive
+		}
+		upd := tx.MCPServer.UpdateOneID(mcpServerID).
+			SetStatus(nextStatus).
+			SetStatusReason(strings.TrimSpace(reason)).
+			SetToolCount(max(toolCount, 0))
+		if checkedAt != nil {
+			upd.SetLastCheckedAt(*checkedAt)
+		} else {
+			upd.ClearLastCheckedAt()
+		}
+		if healthyAt != nil {
+			upd.SetLastHealthyAt(*healthyAt)
+		} else {
+			upd.ClearLastHealthyAt()
+		}
+		return upd.Exec(ctx)
+	})
 }
 
 // connectionChanged reports whether an update changes where the connector connects or what it signs
@@ -1378,6 +875,10 @@ func (d *Datastore) connectionChanged(current *ent.MCPServer, next models.MCPSer
 		strings.TrimSpace(current.AuthMode) != strings.TrimSpace(next.AuthMode) ||
 		oauthClientChanged(current, next) ||
 		!slices.Equal(headers, next.CustomHeaders)
+}
+
+func connectorAddresses(e *ent.MCPServer) models.MCPServerAddresses {
+	return models.MCPServerAddresses{ServerURL: e.ServerURL, OAuthTokenURL: e.OauthTokenURL}
 }
 
 // oauthClientChanged reports whether an update moves the connector to another OAuth client,

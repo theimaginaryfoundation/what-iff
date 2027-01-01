@@ -10,6 +10,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -287,7 +288,7 @@ func truncateLogString(s string, maxLen int) string {
 	if maxLen <= 0 || len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "…(truncated)"
+	return utils.TruncateBytes(s, maxLen) + "…(truncated)"
 }
 
 // summarizeGeminiMessages returns a compact JSON snapshot of the tail of the outbound

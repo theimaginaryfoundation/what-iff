@@ -32,7 +32,7 @@ export function moodSkillsChipText(mood: Mood): string {
 }
 
 export function mcpServerCountLabel(count: number): string {
-  return `${count} MCP ${count === 1 ? 'server' : 'servers'}`;
+  return `${count} ${count === 1 ? 'connector' : 'connectors'}`;
 }
 
 export function moodJobsChipText(): string {
@@ -41,18 +41,6 @@ export function moodJobsChipText(): string {
 
 export function toolSilencedCountLabel(count: number): string {
   return `${count} silenced`;
-}
-
-export function initialsForName(name: string): string {
-  return (
-    name
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map(part => part[0]?.toUpperCase() ?? '')
-      .join('') || '?'
-  );
 }
 
 export function filterAssociationOptions(personalities: Personality[], mood: Mood, query: string): Personality[] {

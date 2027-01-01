@@ -26,8 +26,10 @@ import (
 
 type Store interface {
 	GetMCPServer(ctx context.Context, userID, id uuid.UUID) (*models.MCPServer, error)
-	CreateMCPOAuthSession(ctx context.Context, userID, mcpServerID uuid.UUID, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
-	ConsumeMCPOAuthSessionByState(ctx context.Context, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
+	CreateMCPOAuthSession(ctx context.Context, userID uuid.UUID, connector models.MCPServer, state, codeVerifier, redirectAfter string, expiresAt time.Time) (*models.MCPOAuthSession, error)
+	MCPOAuthSessionRedirect(ctx context.Context, state string) (string, error)
+	ConsumeMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
+	TakenMCPOAuthSession(ctx context.Context, userID uuid.UUID, state string) (*models.MCPOAuthSession, *models.MCPServer, error)
 	SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpServerID uuid.UUID, set models.MCPOAuthTokenSet) error
 	MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID, mcpServerID uuid.UUID, failure models.MCPOAuthRefreshFailure) error
 	ListOAuthMCPServersDueForRefresh(ctx context.Context, before time.Time, limit int) ([]*models.MCPServer, error)
@@ -47,6 +49,11 @@ type Service struct {
 	allowLocalhost    bool
 	clientMetadataURL string
 	clientName        string
+	// refreshing, locks and lockSlots keep a connector's refreshes apart; see lockConnector.
+	refreshing  *connectorGuard
+	locks       Locker
+	lockSlots   chan struct{}
+	maxFailures int
 }
 
 type Config struct {
@@ -60,6 +67,11 @@ type Config struct {
 	ClientMetadataURL string
 	// ClientName is the app's name in that document and in dynamic registrations.
 	ClientName string
+	// Locks keeps other app instances from refreshing a connector at the same time as this one. Nil
+	// is for a deployment with a single instance.
+	Locks Locker
+	// MaxRefreshFailures is how many refusals in a row end a sign-in. Zero means 3.
+	MaxRefreshFailures int
 	// AllowLocalhost lets discovery reach MCP and sign-in servers on loopback (local development),
 	// as MCP_ALLOW_LOCALHOST_CONNECTIONS does for connection tests.
 	AllowLocalhost bool
@@ -130,6 +142,10 @@ func New(store Store, client *http.Client, logger *zap.Logger, cfg Config) *Serv
 		allowLocalhost:      cfg.AllowLocalhost,
 		clientMetadataURL:   clientMetadataURLFor(cfg.ClientMetadataURL, redirectURL),
 		clientName:          clientName,
+		refreshing:          newConnectorGuard(),
+		locks:               cfg.Locks,
+		lockSlots:           make(chan struct{}, maxLocksHeld),
+		maxFailures:         refreshFailuresAllowed(cfg.MaxRefreshFailures),
 	}
 }
 
@@ -176,7 +192,7 @@ func (s *Service) StartAuth(ctx context.Context, userID, connectorID uuid.UUID, 
 		}
 		challenge = pkceS256Challenge(codeVerifier)
 	}
-	if _, err := s.store.CreateMCPOAuthSession(ctx, userID, connectorID, state, codeVerifier, normalizedRedirectAfter, time.Now().UTC().Add(10*time.Minute)); err != nil {
+	if _, err := s.store.CreateMCPOAuthSession(ctx, userID, *server, state, codeVerifier, normalizedRedirectAfter, time.Now().UTC().Add(10*time.Minute)); err != nil {
 		return "", err
 	}
 
@@ -200,56 +216,100 @@ func (s *Service) StartAuth(ctx context.Context, userID, connectorID uuid.UUID, 
 	return authURL.String(), nil
 }
 
-// CallbackParams are the query parameters of a provider's redirect back to the callback.
-type CallbackParams struct {
-	State, Code, Error, ErrorDescription string
+// SignInAnswer is the provider's answer to a sign-in: the query parameters of its redirect back to
+// the callback.
+type SignInAnswer struct {
+	State            string `json:"state"`
+	Code             string `json:"code,omitempty"`
+	Error            string `json:"error,omitempty"`
+	ErrorDescription string `json:"error_description,omitempty"`
 	// Iss is the RFC 9207 issuer of the authorization response, when the provider sends one.
-	Iss string
+	Iss string `json:"iss,omitempty"`
 }
 
-// CallbackResult is where to send the person after the callback, and what happened.
-type CallbackResult struct {
+// signInPagePath is the web app's page that finishes a sign-in (features/connector-sign-in).
+const signInPagePath = "/connector-sign-in"
+
+// SignInPageURL is where the callback sends the browser: to the web app's sign-in page, with the
+// provider's answer in the fragment, which no server and no Referer header gets to see. The answer is
+// one base64url value, so nothing that rewrites the address can change a character of the code.
+//
+// The callback changes nothing and saves nothing. Its request carries no account, and the state only
+// says who started the sign-in, not who approved it: a person can be sent a link to a sign-in that
+// someone else started. So the page asks FinishSignIn, signed in, and that compares the two.
+//
+// A state that is unknown, used or too old gets the page for that with an error in it.
+func (s *Service) SignInPageURL(ctx context.Context, a SignInAnswer) (string, error) {
+	redirectAfter, err := s.store.MCPOAuthSessionRedirect(ctx, a.State)
+	if err != nil {
+		return withOAuthResult(s.postAuthRedirectURL, false, "OAuth session is invalid or expired. Start authentication again.", uuid.Nil), err
+	}
+	answer, err := json.Marshal(a)
+	if err != nil {
+		return "", fmt.Errorf("encode the sign-in answer: %w", err)
+	}
+	// The address is always this page, whatever address the sign-in was started with: only its
+	// origin is limited (normalizeOptionalRedirect), and the answer is not for any other page.
+	return redirectOrigin(s.chooseRedirect(redirectAfter)) + signInPagePath + "#" + base64.RawURLEncoding.EncodeToString(answer), nil
+}
+
+// SignInResult is where to send the person after a sign-in, and what happened.
+type SignInResult struct {
 	RedirectURL string
 	Message     string
 	Success     bool
-	// UserID and ConnectorID are the connector that authenticated, when Success.
-	UserID, ConnectorID uuid.UUID
+	// ConnectorID is the connector that authenticated, when Success.
+	ConnectorID uuid.UUID
 }
 
-func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (CallbackResult, error) {
+// FinishSignInLimit is how long finishing a sign-in may take. The HTTP client gives the provider less.
+const FinishSignInLimit = 30 * time.Second
+
+// ErrSignInUnderWay means an earlier request is finishing this sign-in, so how it ends isn't known yet.
+var ErrSignInUnderWay = errors.New("this sign-in is still being finished")
+
+// FinishSignIn takes the provider's answer to the sign-in userID started, and gets and stores the
+// connector's tokens. It returns an error when there is no such sign-in to finish, or when someone
+// else started it (datastore.ErrMCPOAuthSessionOtherUser); the code is then not used.
+//
+// It does not stop with ctx: the code works once, so tokens that a dropped connection left unsaved
+// could not be asked for again. Whoever asks a second time learns how the first request went.
+func (s *Service) FinishSignIn(ctx context.Context, userID uuid.UUID, a SignInAnswer) (SignInResult, error) {
 	// msg may carry the provider's own words. They are cleaned here and nowhere before: cleaning
 	// text twice drops what only looks like a tag once it is decoded.
-	fail := func(redirect string, connectorID uuid.UUID, msg string) CallbackResult {
-		return CallbackResult{RedirectURL: withOAuthResult(redirect, false, msg, connectorID), Message: sanitizeProviderError(msg)}
+	fail := func(redirect string, connectorID uuid.UUID, msg string) SignInResult {
+		return SignInResult{RedirectURL: withOAuthResult(redirect, false, msg, connectorID), Message: sanitizeProviderError(msg)}
 	}
-	if strings.TrimSpace(p.State) == "" {
-		return fail(s.postAuthRedirectURL, uuid.Nil, "Missing OAuth state."), nil
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), FinishSignInLimit)
+	defer cancel()
+	session, server, err := s.store.ConsumeMCPOAuthSession(ctx, userID, a.State)
+	if errors.Is(err, datastore.ErrMCPOAuthSessionConsumed) {
+		return s.takenSignIn(ctx, userID, a.State)
 	}
-	session, server, err := s.store.ConsumeMCPOAuthSessionByState(ctx, p.State)
 	if err != nil {
-		return fail(s.postAuthRedirectURL, uuid.Nil, "OAuth session is invalid or expired. Start authentication again."), err
+		return SignInResult{}, err
 	}
 	redirect := s.chooseRedirect(session.RedirectAfter)
 	if issuer := strings.TrimSpace(server.OAuthIssuer); issuer != "" {
 		// RFC 9207 (MCP authorization): an answer naming another issuer is not acted on, nor is its
 		// error shown; one with no issuer from a server that always sends it is refused too.
-		iss := strings.TrimSpace(p.Iss)
+		iss := strings.TrimSpace(a.Iss)
 		if (iss != "" && iss != issuer) || (iss == "" && server.OAuthIssParamSupported) {
 			return fail(redirect, server.ID, "The sign-in answer didn't come from this connector's sign-in server. Start authentication again."), nil
 		}
 	}
-	if strings.TrimSpace(p.Error) != "" {
+	if strings.TrimSpace(a.Error) != "" {
 		msg := "OAuth provider declined authentication."
-		if sanitizeProviderError(p.ErrorDescription) != "" {
-			msg = "OAuth provider declined authentication: " + p.ErrorDescription
+		if sanitizeProviderError(a.ErrorDescription) != "" {
+			msg = "OAuth provider declined authentication: " + a.ErrorDescription
 		}
 		return fail(redirect, server.ID, msg), nil
 	}
-	if strings.TrimSpace(p.Code) == "" {
+	if strings.TrimSpace(a.Code) == "" {
 		return fail(redirect, server.ID, "Missing OAuth code from provider callback."), nil
 	}
 
-	tokenRes, err := s.exchangeAuthorizationCode(ctx, server, p.Code, session.CodeVerifier)
+	tokenRes, err := s.exchangeAuthorizationCode(ctx, server, a.Code, session.CodeVerifier)
 	log := s.logger.With(zap.String("server_id", session.MCPServerID.String()), zap.String("user_id", session.UserID.String()))
 	if err != nil {
 		log.Warn("mcp oauth code exchange failed", zap.Error(err))
@@ -271,6 +331,7 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 		RefreshToken:    tokenRes.RefreshToken,
 		AuthenticatedAt: &now,
 		LastRefreshAt:   &now,
+		IssuedFor:       server,
 	}
 	if tokenRes.ExpiresIn > 0 {
 		expiresAt := now.Add(time.Duration(tokenRes.ExpiresIn) * time.Second)
@@ -280,26 +341,46 @@ func (s *Service) HandleCallback(ctx context.Context, p CallbackParams) (Callbac
 	if errors.Is(err, datastore.ErrMCPServerNotFound) {
 		return fail(redirect, server.ID, "This connector was deleted, so there is nothing to sign in to."), nil
 	}
+	if errors.Is(err, datastore.ErrMCPOAuthTokensReplaced) {
+		return fail(redirect, server.ID, "This connector was changed during the sign-in. Start authentication again."), nil
+	}
 	if err != nil {
 		log.Error("failed to save mcp oauth tokens after a sign-in", zap.Error(err))
 		return fail(redirect, server.ID, "Failed to persist OAuth tokens."), nil
 	}
+	return s.signedIn(session), nil
+}
+
+func (s *Service) signedIn(session *models.MCPOAuthSession) SignInResult {
 	msg := "Connector authentication completed."
-	return CallbackResult{
-		RedirectURL: withOAuthResult(redirect, true, msg, server.ID),
+	return SignInResult{
+		RedirectURL: withOAuthResult(s.chooseRedirect(session.RedirectAfter), true, msg, session.MCPServerID),
 		Message:     msg,
 		Success:     true,
-		UserID:      session.UserID,
 		ConnectorID: session.MCPServerID,
-	}, nil
+	}
+}
+
+// takenSignIn answers a request to finish a sign-in that an earlier one took, from whether the
+// connector was signed in since.
+func (s *Service) takenSignIn(ctx context.Context, userID uuid.UUID, state string) (SignInResult, error) {
+	session, server, err := s.store.TakenMCPOAuthSession(ctx, userID, state)
+	if err != nil {
+		return SignInResult{}, err
+	}
+	switch {
+	case server.OAuthHasAccessToken && server.OAuthAuthenticatedAt != nil && !server.OAuthAuthenticatedAt.Before(*session.ConsumedAt):
+		return s.signedIn(session), nil
+	case time.Since(*session.ConsumedAt) < FinishSignInLimit:
+		return SignInResult{}, ErrSignInUnderWay
+	}
+	return SignInResult{}, datastore.ErrMCPOAuthSessionConsumed
 }
 
 // RefreshDueConnectors gets new access tokens for the connectors whose tokens run out within
 // horizon, or whose last refresh failed.
 func (s *Service) RefreshDueConnectors(ctx context.Context, horizon time.Duration, maxFailures int) {
-	if maxFailures <= 0 {
-		maxFailures = 3
-	}
+	maxFailures = refreshFailuresAllowed(maxFailures)
 	before := time.Now().UTC().Add(horizon)
 	started := time.Now()
 	servers, err := s.store.ListOAuthMCPServersDueForRefresh(ctx, before, 100)
@@ -315,6 +396,14 @@ func (s *Service) RefreshDueConnectors(ctx context.Context, horizon time.Duratio
 			s.refreshConnector(ctx, server, maxFailures)
 		}
 	}
+}
+
+// refreshFailuresAllowed is a configured number of refusals, or the default.
+func refreshFailuresAllowed(configured int) int {
+	if configured <= 0 {
+		return 3
+	}
+	return configured
 }
 
 // maxSweepTime is when a sweep starts no more refreshes. The next one takes the rest, so a sign-in
@@ -360,12 +449,15 @@ func refreshFailure(server *models.MCPServer, err error, maxFailures int) models
 	return failure
 }
 
-// refreshConnector gets a new access token for a connector from the sweep's list. Once started it does
-// not stop with ctx: the provider may already have ended the old refresh token, and then the answer
-// is all that is left of the sign-in. The HTTP client's timeout limits how long that takes.
+// refreshConnector gets a new access token for a connector from the sweep's list.
 func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer, maxFailures int) {
-	ctx = context.WithoutCancel(ctx)
-	log := s.logger.With(zap.String("server_id", listed.ID.String()), zap.String("user_id", listed.UserID.String()))
+	log := s.connectorLog(listed)
+	unlock, err := s.lockConnector(ctx, listed.ID)
+	if err != nil {
+		log.Info("left a connector's oauth refresh to the next sweep", zap.Error(err))
+		return
+	}
+	defer unlock()
 	// The connectors before this one may have taken minutes, enough for the person to sign in again.
 	server, err := s.store.GetMCPServer(ctx, listed.UserID, listed.ID)
 	if err != nil {
@@ -374,9 +466,30 @@ func (s *Service) refreshConnector(ctx context.Context, listed *models.MCPServer
 		}
 		return
 	}
-	if !server.OAuthSignIn().Same(listed.OAuthSignIn()) {
+	if !server.OAuthSignIn().Same(listed.OAuthSignIn()) || refreshedSince(listed, server) {
 		return
 	}
+	s.refreshTokens(ctx, server, maxFailures)
+}
+
+// refreshedSince reports whether another refresh of listed was made, with or without success, before it
+// was read again as server. After a failure the next try has to wait for the next sweep.
+func refreshedSince(listed, server *models.MCPServer) bool {
+	return server.OAuthAccessToken != listed.OAuthAccessToken ||
+		server.OAuthRefreshFailCount != listed.OAuthRefreshFailCount || server.OAuthRefreshRetries != listed.OAuthRefreshRetries
+}
+
+func (s *Service) connectorLog(server *models.MCPServer) *zap.Logger {
+	return s.logger.With(zap.String("server_id", server.ID.String()), zap.String("user_id", server.UserID.String()))
+}
+
+// refreshTokens asks the sign-in server for new tokens for server, as it is saved now, and saves them
+// or records the failure. The caller holds the connector's lock. Once started it does not stop with
+// ctx: the provider may already have ended the old refresh token, and then the answer is all that is
+// left of the sign-in. The HTTP client's timeout limits how long that takes.
+func (s *Service) refreshTokens(ctx context.Context, server *models.MCPServer, maxFailures int) {
+	ctx = context.WithoutCancel(ctx)
+	log := s.connectorLog(server)
 	if server.OAuthAccessTokenExpiresAt != nil && time.Until(*server.OAuthAccessTokenExpiresAt) <= 10*time.Minute {
 		_ = s.store.MarkMCPServerOAuthExpiring(ctx, server.UserID, server.ID, "OAuth access token is nearing expiration.")
 	}

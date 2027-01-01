@@ -26,7 +26,9 @@ type fakeProvider struct {
 	runtimeErr     error
 	created        *models.MCPServer
 	updated        *models.MCPServer
+	tokenUpdate    models.MCPServerAuthTokenUpdate
 	secretUpdate   models.MCPOAuthSecretUpdate
+	updateErr      error
 }
 
 type runtimeUpdateCall struct {
@@ -49,11 +51,14 @@ func (f *fakeProvider) GetMCPServer(ctx context.Context, userID, id uuid.UUID) (
 	}
 	return nil, datastore.ErrMCPServerNotFound
 }
-func (f *fakeProvider) ListMCPServers(context.Context, uuid.UUID, int, int, models.MCPServerFilters) (*models.PaginatedResponse, error) {
-	return nil, nil
+func (f *fakeProvider) ListMCPServers(_ context.Context, _ uuid.UUID, _, _ int, _ models.MCPServerFilters) (*models.PaginatedResponse, error) {
+	return &models.PaginatedResponse{Results: []any{}}, nil
 }
-func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, _ models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
-	f.updated, f.secretUpdate = &server, secret
+func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, token models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
+	f.updated, f.tokenUpdate, f.secretUpdate = &server, token, secret
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
 	return &server, nil
 }
 func (f *fakeProvider) UpdateMCPServerRuntimeState(_ context.Context, userID, mcpServerID uuid.UUID, status, reason string, toolCount int, checkedAt, healthyAt *time.Time) error {
@@ -83,25 +88,24 @@ type fakeOAuthService struct {
 	callback     string
 	startURL     string
 	startErr     error
-	callbackURL  string
-	callbackMsg  string
-	callbackPass bool
-	callbackErr  error
 	lastStartID  uuid.UUID
 	lastUserID   uuid.UUID
 	lastRedirect string
 
-	lastCallback        mcpoauth.CallbackParams
-	callbackUserID      uuid.UUID
-	callbackConnectorID uuid.UUID
-	discovery           *mcpoauth.Discovery
-	discoverErr         error
-	plan                string
-	registration        mcpoauth.Registration
-	lastDiscoverURL     string
-	lastAutoClientID    string
-	lastAutoPrevious    *models.MCPServer
-	metadataDoc         any
+	lastAnswer       mcpoauth.SignInAnswer
+	pageURL          string
+	pageErr          error
+	finish           mcpoauth.SignInResult
+	finishErr        error
+	finished         int
+	discovery        *mcpoauth.Discovery
+	discoverErr      error
+	plan             string
+	registration     mcpoauth.Registration
+	lastDiscoverURL  string
+	lastAutoClientID string
+	lastAutoPrevious *models.MCPServer
+	metadataDoc      any
 }
 
 func (f *fakeOAuthService) StartAuth(_ context.Context, userID, connectorID uuid.UUID, redirectAfter string) (string, error) {
@@ -114,12 +118,15 @@ func (f *fakeOAuthService) StartAuth(_ context.Context, userID, connectorID uuid
 	return f.startURL, nil
 }
 
-func (f *fakeOAuthService) HandleCallback(_ context.Context, p mcpoauth.CallbackParams) (mcpoauth.CallbackResult, error) {
-	f.lastCallback = p
-	if f.callbackErr != nil {
-		return mcpoauth.CallbackResult{RedirectURL: f.callbackURL, Message: f.callbackMsg, Success: f.callbackPass}, f.callbackErr
-	}
-	return mcpoauth.CallbackResult{RedirectURL: f.callbackURL, Message: "ok", Success: true, UserID: f.callbackUserID, ConnectorID: f.callbackConnectorID}, nil
+func (f *fakeOAuthService) SignInPageURL(_ context.Context, a mcpoauth.SignInAnswer) (string, error) {
+	f.lastAnswer = a
+	return f.pageURL, f.pageErr
+}
+
+func (f *fakeOAuthService) FinishSignIn(_ context.Context, userID uuid.UUID, a mcpoauth.SignInAnswer) (mcpoauth.SignInResult, error) {
+	f.lastUserID, f.lastAnswer = userID, a
+	f.finished++
+	return f.finish, f.finishErr
 }
 
 func (f *fakeOAuthService) Discover(_ context.Context, serverURL string) (*mcpoauth.Discovery, error) {
@@ -176,23 +183,21 @@ func newAuthedRequest(t *testing.T, method, target string, body []byte) *http.Re
 }
 
 func newRouter(provider Provider, prober ConnectionProber) *mux.Router {
-	r := mux.NewRouter()
-	NewHandler(provider, prober, nil, zap.NewNop(), Config{}).RegisterRoutes(r)
-	return r
+	return newRouterWithConfig(provider, prober, Config{})
 }
 
+// newRouterWithConfig looks no host up in the real DNS, so the tests also run without a network.
 func newRouterWithConfig(provider Provider, prober ConnectionProber, cfg Config) *mux.Router {
+	if cfg.ResolveHostIPs == nil {
+		cfg.ResolveHostIPs = publicDNS
+	}
 	r := mux.NewRouter()
 	NewHandler(provider, prober, nil, zap.NewNop(), cfg).RegisterRoutes(r)
 	return r
 }
 
 func newRouterWithOAuth(provider Provider, prober ConnectionProber, oauth OAuthService) *mux.Router {
-	r := mux.NewRouter()
-	h := NewHandler(provider, prober, oauth, zap.NewNop(), Config{})
-	h.RegisterRoutes(r)
-	h.RegisterPublicRoutes(r)
-	return r
+	return oauthRouter(provider, prober, oauth)
 }
 
 func TestTestMCPServerConnection_Success(t *testing.T) {
@@ -219,34 +224,49 @@ func TestTestMCPServerConnection_Success(t *testing.T) {
 	require.Equal(t, 3, resp.ToolCount)
 }
 
-func TestTestMCPServerConnection_UsesStoredTokenWhenAuthOmitted(t *testing.T) {
+func TestTestMCPServerConnection_SavedTokenIsForTheSavedAddress(t *testing.T) {
 	t.Parallel()
 
 	connectorID := uuid.New()
-	prober := &fakeProber{toolCount: 2}
 	provider := &fakeProvider{
 		getFn: func(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.MCPServer, error) {
 			require.Equal(t, connectorID, id)
-			return &models.MCPServer{
-				ID:        connectorID,
-				ServerURL: "https://saved.example/mcp",
-				AuthToken: "saved-token",
-			}, nil
+			return &models.MCPServer{ID: connectorID, ServerURL: "https://8.8.4.4/mcp", AuthToken: "saved-token"}, nil
 		},
 	}
+	for _, tc := range []struct {
+		name, serverURL, authentication string
+		// token is what reaches the server; tested is whether anything does.
+		token  string
+		tested bool
+	}{
+		{"the saved address, no token sent", "https://8.8.4.4/mcp", "", "saved-token", true},
+		{"the saved address, written differently", "HTTPS://8.8.4.4/mcp/", "", "saved-token", true},
+		{"another address, no token sent", "https://8.8.8.8/mcp", "", "", false},
+		{"another path, no token sent", "https://8.8.4.4/other", "", "", false},
+		{"another port, no token sent", "https://8.8.4.4:8443/mcp", "", "", false},
+		{"another address with its own token", "https://8.8.8.8/mcp", `,"authentication":"new-token"`, "new-token", true},
+		{"another address without a token", "https://8.8.8.8/mcp", `,"authentication":null`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prober := &fakeProber{toolCount: 2}
+			rr := httptest.NewRecorder()
+			newRouter(provider, prober).ServeHTTP(rr, newAuthedRequest(t, http.MethodPost, "/mcp-servers/test-connection",
+				[]byte(`{"server_url":"`+tc.serverURL+`","connector_id":"`+connectorID.String()+`"`+tc.authentication+`}`)))
 
-	router := newRouter(provider, prober)
-	req := newAuthedRequest(t, http.MethodPost, "/mcp-servers/test-connection", []byte(`{
-		"server_url":"https://8.8.8.8/mcp",
-		"connector_id":"`+connectorID.String()+`"
-	}`))
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, req)
-
-	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.NotNil(t, prober.last)
-	require.Equal(t, "saved-token", prober.last.AuthToken)
-	require.Equal(t, "https://8.8.8.8/mcp", prober.last.ServerURL)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			var resp testMCPServerConnectionResponse
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+			require.Equal(t, tc.tested, resp.Pass)
+			if !tc.tested {
+				require.Zero(t, prober.calls)
+				require.Contains(t, resp.Message, "Enter its token again")
+				return
+			}
+			require.Equal(t, tc.token, prober.last.AuthToken)
+			require.Equal(t, tc.serverURL, prober.last.ServerURL)
+		})
+	}
 }
 
 func TestTestMCPServerConnection_ExplicitNullAuthClearsSavedToken(t *testing.T) {
@@ -518,44 +538,6 @@ func TestGetMCPServerOAuthConfig(t *testing.T) {
 	rr = httptest.NewRecorder()
 	router.ServeHTTP(rr, unauthed)
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
-}
-
-func TestHandleMCPServerOAuthCallbackRedirects(t *testing.T) {
-	t.Parallel()
-	oauth := &fakeOAuthService{callbackURL: "http://localhost:4200/integrations?oauth_status=success"}
-	router := newRouterWithOAuth(&fakeProvider{}, &fakeProber{}, oauth)
-	req := httptest.NewRequest(http.MethodGet, "/mcp-servers/oauth/callback?state=abc&code=xyz", nil)
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusFound, rr.Code)
-	require.Equal(t, oauth.callbackURL, rr.Header().Get("Location"))
-}
-
-func TestHandleMCPServerOAuthCallback_KnownErrorWithRedirectStillRedirects(t *testing.T) {
-	t.Parallel()
-	oauth := &fakeOAuthService{
-		callbackURL:  "http://localhost:4200/integrations?oauth_status=error&oauth_message=bad_state",
-		callbackErr:  datastore.ErrMCPOAuthSessionExpired,
-		callbackPass: false,
-	}
-	router := newRouterWithOAuth(&fakeProvider{}, &fakeProber{}, oauth)
-	req := httptest.NewRequest(http.MethodGet, "/mcp-servers/oauth/callback?state=abc", nil)
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusFound, rr.Code)
-	require.Equal(t, oauth.callbackURL, rr.Header().Get("Location"))
-}
-
-func TestHandleMCPServerOAuthCallback_KnownErrorWithoutRedirectReturnsBadRequest(t *testing.T) {
-	t.Parallel()
-	oauth := &fakeOAuthService{
-		callbackErr: datastore.ErrMCPOAuthSessionExpired,
-	}
-	router := newRouterWithOAuth(&fakeProvider{}, &fakeProber{}, oauth)
-	req := httptest.NewRequest(http.MethodGet, "/mcp-servers/oauth/callback?state=abc", nil)
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusBadRequest, rr.Code)
 }
 
 func TestSavingMCPServerValidatesURLs(t *testing.T) {

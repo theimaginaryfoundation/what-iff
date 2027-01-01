@@ -167,6 +167,7 @@ func (s *Service) setDefaults() {
 	// A thread's mentions batch together, and so do the channel's top-level ones (root "").
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + ThreadOf(w.ev).Root }
 	s.turns.Run = s.runInbound
+	s.turns.Logger = s.Logger
 	s.turns.Left = s.expectNotice
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
@@ -232,7 +233,7 @@ func (s *Service) HandleEvent(ctx context.Context, bindingID uuid.UUID, ev nostr
 		zap.String("binding_id", bindingID.String()), zap.String("event_id", ev.ID))
 	// Never to an agent: a notice it answers would feed the flood.
 	if !agent && s.busy.Due(bindingID) {
-		go s.notice(context.WithoutCancel(ctx), *target, ev, NoticeBusy)
+		relaykit.Go(s.Logger, "a Buzz notice", func() { s.notice(context.WithoutCancel(ctx), *target, ev, NoticeBusy) })
 	}
 }
 

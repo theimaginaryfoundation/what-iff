@@ -2,10 +2,11 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FileAttachment } from '../../../../core/models/file-attachment.model';
+import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { FileAttachmentService } from '../../../../core/services/file-attachment.service';
 import { DiagramPictures } from '../../../diagrams/diagram-pictures.service';
 import { FileWorkspaceService } from '../../../file-workspace/file-workspace.service';
@@ -47,6 +48,16 @@ describe('MessageImageAttachmentsComponent with diagrams', () => {
     expect(pictures.picture).toHaveBeenCalledWith(diagram);
     (fixture.nativeElement.querySelector('.message-images__preview') as HTMLButtonElement).click();
     expect(workspace.requestOpen).toHaveBeenCalledWith('d-1');
+  });
+
+  it('says so when the diagram cannot be downloaded', () => {
+    const { fixture, files } = setUp();
+    files.downloadFileAttachment.mockReturnValue(throwError(() => new Error('offline')));
+    const alert = vi.spyOn(TestBed.inject(ConfirmationService), 'alert').mockResolvedValue();
+
+    (fixture.nativeElement.querySelector('.message-images__download') as HTMLButtonElement).click();
+
+    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ title: 'Download failed' }));
   });
 
   it('downloads the diagram file itself, not its picture', async () => {

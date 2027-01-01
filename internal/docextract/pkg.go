@@ -210,6 +210,9 @@ func (p *pkg) rels(part string) (map[string]rel, error) {
 		} else {
 			target = path.Join(dir, target)
 		}
+		if err := p.x.room(len(out)); err != nil {
+			return err
+		}
 		out[attr(e, "Id")] = rel{kind: path.Base(attr(e, "Type")), target: target}
 		return nil
 	}})

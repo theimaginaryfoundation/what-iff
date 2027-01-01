@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/stcard"
@@ -188,4 +190,16 @@ func TestExportCharacterCard_RestoresOmittedFields(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &card))
 	require.Equal(t, "The original scenario.", card.Data["scenario"])
+}
+
+func TestToPNGRefusesACoverWithTooManyPixels(t *testing.T) {
+	var cover bytes.Buffer
+	require.NoError(t, gif.Encode(&cover, image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.Black, color.White}), nil))
+	_, err := toPNG(cover.Bytes())
+	require.NoError(t, err)
+
+	wide := cover.Bytes()
+	copy(wide[6:10], []byte{0xFF, 0xFF, 0xFF, 0xFF}) // the size in the file's header
+	_, err = toPNG(wide)
+	require.ErrorIs(t, err, imageutil.ErrTooLarge)
 }

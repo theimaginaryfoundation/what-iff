@@ -6,14 +6,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	entsandboxscratchpad "github.com/theimaginaryfoundation/what-iff/ent/sandboxscratchpad"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
-	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -65,25 +63,9 @@ func (d *Datastore) GetSandboxScratchpad(ctx context.Context, userID, chatID, pe
 // chat must still be sandboxed (ErrChatNotSandboxed otherwise, say after it left the sandbox while
 // a checkpoint ran) and both it and the personality must be userID's.
 func (d *Datastore) UpdateSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, content string) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-	if err := upsertSandboxScratchpadTx(ctx, tx, userID, chatID, personalityID, content); err != nil {
-		return rollbackWith(tx, d.logger, err)
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
-	}
-	return nil
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		return upsertSandboxScratchpadTx(ctx, tx, userID, chatID, personalityID, content)
+	})
 }
 
 // upsertSandboxScratchpadTx checks ownership and the sandbox inside tx, then writes the row.
@@ -178,36 +160,23 @@ func (d *Datastore) RewriteChatScratchpad(ctx context.Context, userID uuid.UUID,
 // inSandboxScratchpadTx reads the sandbox scratchpad under the chat lock, saves next(stored), and
 // returns it. An error from next rolls back without saving.
 func (d *Datastore) inSandboxScratchpadTx(ctx context.Context, userID, chatID, personalityID uuid.UUID, next func(stored string) (string, error)) (string, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return "", err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (string, error) {
+		if err := lockSandboxChatTx(ctx, tx, userID, chatID, personalityID); err != nil {
+			return "", err
 		}
-	}()
-	if err := lockSandboxChatTx(ctx, tx, userID, chatID, personalityID); err != nil {
-		return "", rollbackWith(tx, d.logger, err)
-	}
-	stored, err := sandboxScratchpadTx(ctx, tx, chatID, personalityID)
-	if err != nil {
-		return "", rollbackWith(tx, d.logger, err)
-	}
-	updated, err := next(stored)
-	if err != nil {
-		return "", rollbackWith(tx, d.logger, err)
-	}
-	if err := writeSandboxScratchpadTx(ctx, tx, userID, chatID, personalityID, updated); err != nil {
-		return "", rollbackWith(tx, d.logger, err)
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return "", err
-	}
-	return updated, nil
+		stored, err := sandboxScratchpadTx(ctx, tx, chatID, personalityID)
+		if err != nil {
+			return "", err
+		}
+		updated, err := next(stored)
+		if err != nil {
+			return "", err
+		}
+		if err := writeSandboxScratchpadTx(ctx, tx, userID, chatID, personalityID, updated); err != nil {
+			return "", err
+		}
+		return updated, nil
+	})
 }
 
 // UpdateChatScratchpad saves the scratchpad chat reads: its sandbox scratchpad when chat is

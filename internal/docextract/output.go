@@ -13,6 +13,10 @@ var errFull = errors.New("output limit reached")
 // broken at a space, because the tools that page through a file do so by whole lines.
 const maxLineBytes = 8000
 
+// maxColumns is how many columns of a table or sheet are read. Word and PowerPoint allow far fewer;
+// Excel allows 16,384, and one value in the last of them would make every row that long.
+const maxColumns = 256
+
 // output collects the extracted text up to a limit.
 type output struct {
 	b         strings.Builder

@@ -147,6 +147,12 @@ func TestSpeech_FailuresNameTheProvider(t *testing.T) {
 	require.ErrorContains(t, err, "no such voice")
 }
 
+func TestSpeech_FailuresKeepCharactersWhole(t *testing.T) {
+	h := speechHTTP{provider: models.ModelProviderQwen}
+	err := h.speechError("speech", &imageAPIError{Status: http.StatusBadRequest, Body: strings.Repeat("a", 299) + "界 and more"})
+	require.EqualError(t, err, models.ModelProviderQwen.DisplayName()+" speech: status 400: "+strings.Repeat("a", 299)+"…")
+}
+
 func TestMistral_Synthesize(t *testing.T) {
 	fake := &fakeProvider{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

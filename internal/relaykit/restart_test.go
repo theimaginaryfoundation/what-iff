@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestAClosedQueueGivesBackWhatWaitsAndTakesNoMore(t *testing.T) {
@@ -354,6 +355,84 @@ func TestRecoveryTakesATurnsMessagesTogetherAndEnds(t *testing.T) {
 	}.Run(t.Context(), make(chan struct{}))
 	assert.Equal(t, [][]leftover{links, links}, posts)
 }
+
+// One message that can't be dealt with does not keep the others from their answer, nor the server
+// from stopping in order.
+func TestRecoveryGoesOnAfterAMessageThatPanics(t *testing.T) {
+	at, bad, good, reply := time.Now().Add(-time.Hour), uuid.New(), uuid.New(), uuid.New()
+	posted := 0
+	stopping := &Stopping{}
+	Recovery[leftover]{
+		Unanswered: func(context.Context, time.Time) ([]leftover, error) {
+			return []leftover{{"bad", &bad, at}, {"good", &good, at}}, nil
+		},
+		Of: func(l leftover) (*uuid.UUID, time.Time, bool) { return l.turn, l.at, false },
+		Job: func(context.Context, uuid.UUID) (*models.Job, error) {
+			return &models.Job{Status: models.JobStatusComplete, ResultID: &reply}, nil
+		},
+		Post: func(_ context.Context, from []leftover, _ *models.Job, _ uuid.UUID) bool {
+			if from[0].name == "bad" {
+				panic("oh")
+			}
+			posted++
+			return true
+		},
+		Stopping: stopping, Logger: zap.NewNop(), RecoveryTiming: RecoveryTiming{Every: 5 * time.Millisecond, Stale: 20 * time.Millisecond},
+	}.Run(t.Context(), make(chan struct{}))
+	assert.Equal(t, 1, posted)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopping.Drain(ctx, func(context.Context) {})
+	assert.NoError(t, ctx.Err(), "nothing is left running")
+}
+
+func TestRecoveryGoesOnAfterANoticeThatPanics(t *testing.T) {
+	at, bad, good := time.Now().Add(-time.Hour), uuid.New(), uuid.New()
+	told := 0
+	stopping := &Stopping{}
+	Recovery[leftover]{
+		Unanswered: func(context.Context, time.Time) ([]leftover, error) {
+			return []leftover{{"good", &good, at}, {"bad", &bad, at}}, nil
+		},
+		Of: func(l leftover) (*uuid.UUID, time.Time, bool) { return l.turn, l.at, false },
+		Job: func(context.Context, uuid.UUID) (*models.Job, error) {
+			return &models.Job{Status: models.JobStatusFailed}, nil
+		},
+		Tell: func(_ context.Context, from []leftover, _ *Told) {
+			if from[0].name == "bad" {
+				panic("oh")
+			}
+			told++
+		},
+		Stopping: stopping, Logger: zap.NewNop(), RecoveryTiming: RecoveryTiming{Every: 5 * time.Millisecond, Stale: 20 * time.Millisecond},
+	}.Run(t.Context(), make(chan struct{}))
+	assert.Positive(t, told)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopping.Drain(ctx, func(context.Context) {})
+	assert.NoError(t, ctx.Err(), "nothing is left running")
+}
+
+func TestAPanicWhenLeadingBeginsLeavesTheConnectionsOpen(t *testing.T) {
+	core, logs := observer.New(zap.ErrorLevel)
+	s := &Supervisor[uuid.UUID]{
+		Name: "test", Locker: SingleInstanceLocker{}, Logger: zap.New(core),
+		List:        func(context.Context) ([]uuid.UUID, error) { return []uuid.UUID{{1}}, nil },
+		Key:         func(id uuid.UUID) uuid.UUID { return id },
+		Fingerprint: func(uuid.UUID) string { return "" },
+		Dial:        func(context.Context, uuid.UUID) (Conn, error) { return idleConn{}, nil },
+		OnLead:      func(context.Context, <-chan struct{}) { panic("oh") },
+	}
+	go s.Run(t.Context())
+	require.Eventually(t, func() bool { return logs.Len() == 1 && len(s.Connected()) == 1 }, time.Second, time.Millisecond)
+	s.Stop(t.Context())
+}
+
+type idleConn struct{}
+
+func (idleConn) Close() error { return nil }
 
 // tellDuring runs each of others while the notice for "one" is being posted, and reports which
 // messages the next server would still find.

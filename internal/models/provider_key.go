@@ -12,6 +12,8 @@ var ModelProviders = []ModelProvider{
 	ModelProviderDeepSeek,
 	ModelProviderQwen,
 	ModelProviderXiaomi,
+	ModelProviderMeta,
+	ModelProviderMoonshot,
 }
 
 // Known reports whether p is one of ModelProviders.
@@ -34,6 +36,8 @@ var providerNames = map[ModelProvider]string{
 	ModelProviderDeepSeek:  "DeepSeek",
 	ModelProviderQwen:      "Qwen",
 	ModelProviderXiaomi:    "Xiaomi MiMo",
+	ModelProviderMeta:      "Meta",
+	ModelProviderMoonshot:  "Moonshot AI",
 }
 
 // DisplayName is the name a person would know p by, or p itself when it is not

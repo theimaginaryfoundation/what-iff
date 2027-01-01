@@ -2,6 +2,7 @@ package pptx
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,7 +26,8 @@ func (Format) Add(data []byte, at officecomments.Anchor, first officecomments.Co
 	if err != nil {
 		return nil, "", err
 	}
-	if at.Slide < 0 || at.Slide > len(d.slides) || (at.Quote == "" && at.Slide == 0) {
+	on := slices.IndexFunc(d.slides, func(sl *slide) bool { return sl.num == at.Slide })
+	if on < 0 && (at.Slide != 0 || at.Quote == "") {
 		return nil, "", officecomments.ErrBadAnchor
 	}
 	if !isGUID(first.ID) {
@@ -40,7 +42,7 @@ func (Format) Add(data []byte, at officecomments.Anchor, first officecomments.Co
 		}
 		sl = target.slide
 	} else {
-		sl = d.slides[at.Slide-1]
+		sl = d.slides[on]
 	}
 	before := d.slideThreads(sl)
 	// A slide whose comments change has its legacy comments written in the modern form.
@@ -89,41 +91,47 @@ type match struct {
 }
 
 func (d *deck) findQuote(at officecomments.Anchor) (*match, error) {
-	slides := d.slides
-	if at.Slide > 0 {
-		slides = d.slides[at.Slide-1 : at.Slide]
+	// Occurrences are counted up to the one asked for or, when none is, the second.
+	enough := at.Occurrence
+	if enough == 0 {
+		enough = 2
 	}
-	var found []match
-	for _, sl := range slides {
+	found := 0
+	var last *match
+	for _, sl := range d.slides {
+		if at.Slide > 0 && sl.num != at.Slide {
+			continue
+		}
 		root, _ := d.p.xml(sl.path)
 		if root == nil {
 			continue
 		}
 		for _, sh := range shapes(root) {
-			if sh.txBody == nil {
+			if sh.txBody == nil || found >= enough {
 				continue
 			}
 			text := sh.text()
-			for from := 0; ; {
+			start := -1
+			for from := 0; found < enough; found++ {
 				i := strings.Index(text[from:], at.Quote)
 				if i < 0 {
 					break
 				}
-				start := from + i
-				found = append(found, match{slide: sl, shapeID: sh.id, cp: utf16Len(text[:start]), length: utf16Len(at.Quote)})
+				start = from + i
 				from = start + len(at.Quote)
+			}
+			if start >= 0 {
+				last = &match{slide: sl, shapeID: sh.id, cp: utf16Len(text[:start]), length: utf16Len(at.Quote)}
 			}
 		}
 	}
 	switch {
-	case at.Occurrence > 0 && at.Occurrence <= len(found):
-		return &found[at.Occurrence-1], nil
-	case at.Occurrence > 0 || len(found) == 0:
+	case found == 0 || found < at.Occurrence:
 		return nil, officecomments.ErrQuoteNotFound
-	case len(found) > 1:
+	case at.Occurrence == 0 && found > 1:
 		return nil, officecomments.ErrQuoteAmbiguous
 	}
-	return &found[0], nil
+	return last, nil
 }
 
 // shapeMoniker is the moniker naming a shape on the slide (ac:spMk and its kin): its id and its
@@ -176,7 +184,7 @@ func (d *deck) modernize(sl *slide, id string) *thread {
 	}
 	var old []thread
 	for _, t := range d.slideThreads(sl) {
-		if t.cm == nil {
+		if t.legacy {
 			old = append(old, t)
 		}
 	}
@@ -186,15 +194,15 @@ func (d *deck) modernize(sl *slide, id string) *thread {
 		var b strings.Builder
 		for _, t := range old {
 			// The replies' authors come first, as the browser names them.
-			replies := ""
+			var replies strings.Builder
 			if len(t.Comments) > 1 {
-				replies = "<" + p188 + ":replyLst>"
+				replies.WriteString("<" + p188 + ":replyLst>")
 				for _, c := range t.Comments[1:] {
-					replies += d.commentXML(p188, a, "reply", c, "")
+					replies.WriteString(d.commentXML(p188, a, "reply", c, ""))
 				}
-				replies += "</" + p188 + ":replyLst>"
+				replies.WriteString("</" + p188 + ":replyLst>")
 			}
-			b.WriteString(d.commentXML(p188, a, "cm", t.Comments[0], sldMk+posXML(p188, t.pos[0], t.pos[1])+replies))
+			b.WriteString(d.commentXML(p188, a, "cm", t.Comments[0], sldMk+posXML(p188, t.pos[0], t.pos[1])+replies.String()))
 		}
 		return b.String()
 	}, nil)

@@ -8,6 +8,7 @@ import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
 import { provideMarkdown } from 'ngx-markdown';
 
+import { AuthService } from '../../core/services/auth.service';
 import { ChatPageComponent } from './chat-page.component';
 import { ChatComposerComponent } from './components/chat-composer/chat-composer.component';
 import { MessageListComponent } from './components/message-list/message-list.component';
@@ -215,6 +216,7 @@ describe('ChatPageComponent', () => {
       imports: [ChatPageComponent],
       providers: [
         provideZonelessChangeDetection(),
+        { provide: AuthService, useValue: { currentUser: signal(null) } },
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         provideMarkdown(),
@@ -1055,6 +1057,27 @@ describe('ChatPageComponent', () => {
     fixture.detectChanges();
 
     expect(router.navigate).toHaveBeenCalledWith(['/chat', 'last-chat'], { replaceUrl: true });
+  });
+
+  it('starts from the thread list when the last active chat is gone', async () => {
+    chatService.getLastChatId.mockReturnValue('deleted');
+    chatService.getChat.mockReturnValue(throwError(() => new Error('Not found', { cause: { status: 404 } })));
+    // A page of its own: going from /chat to the thread makes a new one.
+    params$.next(convertToParamMap({ id: 'deleted' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(chatService.clearLastChatId).toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true });
+  });
+
+  it('says so when a chat opened by its own link is gone', async () => {
+    chatService.getChat.mockReturnValue(throwError(() => new Error('Chat not found', { cause: { status: 404 } })));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(router.navigate).not.toHaveBeenCalledWith(['/chat'], expect.anything());
+    expect(fixture.nativeElement.textContent).toContain('Chat not found');
   });
 
   describe('intro chat for a new account', () => {

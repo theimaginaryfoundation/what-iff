@@ -32,7 +32,7 @@ func (h *Handler) MoveMemoryScope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var move models.MemoryScopeMove
-	if err := json.NewDecoder(r.Body).Decode(&move); err != nil {
+	if err := json.NewDecoder(handlerutils.JSONBody(w, r)).Decode(&move); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

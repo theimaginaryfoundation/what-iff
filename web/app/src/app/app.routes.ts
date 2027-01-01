@@ -8,6 +8,7 @@ import { AppLayoutComponent } from './layout/app-layout.component';
 import { privateChildRoutes } from './extensions/private-routes';
 import { authChildRoutes } from './extensions/auth-routes';
 import { unsavedWorkspaceGuard } from './features/file-workspace/unsaved-workspace.guard';
+import { leaveSampleSpaceGuard } from './features/learning/leave-sample-space.guard';
 
 export const routes: Routes = [
   {
@@ -39,6 +40,12 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
   },
+  {
+    // Where a connector's provider sends people back to. No guard: the tab may have no session, and
+    // the page then finishes the sign-in through the tab it was started in.
+    path: 'connector-sign-in',
+    loadComponent: () => import('./features/connector-sign-in/connector-sign-in-page.component').then(m => m.ConnectorSignInPageComponent),
+  },
   // Dev builds only: opens the real app over sample data (see features/dev-preview).
   ...(isDevMode()
     ? [
@@ -59,6 +66,12 @@ export const routes: Routes = [
         path: '',
         redirectTo: 'chat/latest',
         pathMatch: 'full',
+      },
+      {
+        // The learning center (ADR 0x068): tours over sample data.
+        path: 'learn',
+        canActivate: [leaveSampleSpaceGuard],
+        loadComponent: () => import('./features/learning/learn-page/learn-page.component').then(m => m.LearnPageComponent),
       },
       {
         path: 'dashboard',

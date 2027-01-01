@@ -616,6 +616,12 @@ func TestAuthHeaderForServer(t *testing.T) {
 	})
 }
 
+func TestTruncateForErrorKeepsCharactersWhole(t *testing.T) {
+	require.Equal(t, "a界", truncateForError("a界", 4))
+	require.Equal(t, "a...(truncated)", truncateForError("a界", 3))
+	require.Equal(t, "a界", truncateForError("a界", 0), "no limit")
+}
+
 func TestDiscoverTools_ErrorWhenAllEligibleConnectorsFail(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)

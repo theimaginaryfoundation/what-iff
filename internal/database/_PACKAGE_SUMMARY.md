@@ -9,9 +9,9 @@
 - Connection string assembly from environment (`DB_HOST`, `DB_PASSWORD`, etc.).
   `DB_PASSWORD` always comes from the process environment — in deployed environments ECS injects it from Secrets Manager via the task definition's `secrets` block (the old in-process `DB_SECRET_ARN` fetch path was removed).
 - **`NewClient`:** Returns `*ent.Client` and `*sql.DB` for health checks (see `db.go`).
+  PostgreSQL is the only supported database: any other `DB_TYPE` is an error.
 - **`RegisterPoolMetrics`** (`poolmetrics.go`): samples `sql.DBStats` at each metrics export as `db.client.connection.count` (`db.client.connection.state` = `idle`/`used`) plus cumulative pool waits and wait time.
   Called once from `internal/server`; a rising wait count means `MaxOpenConns` (100) is too low.
-- Driver imports: PostgreSQL (and MySQL driver may be present for tooling compatibility — verify `db.go`).
 - **`BackfillRitualLinks`** (`ritual_links.go`): after the schema migration, moves mode and job skill links from the one-to-many columns ent used to keep on `rituals` (`mood_rituals`, `agent_job_rituals`) into the join tables of the same name (ADR 0x035 §11).
   Per column, in one transaction, it copies the links whose mode or job still exists and then clears the column.
   A non-destructive migration keeps the columns but drops their foreign keys, so a value left behind would point at a deleted mode or bring back a removed link on the next boot.
@@ -61,6 +61,7 @@
 ## Testing
 
 - *(Typically integration-tested via app startup; add focused tests if connection logic grows.)*
+- `db_test.go` — quoting in the connection string, the default database type, and the refusal of another one.
 - `concurrent_indexes_test.go` — the DDL and what is left to the migration, that the memory list indexes lead with the owner column, and the non-PostgreSQL no-op.
 - `foreign_keys_test.go` — every foreign key into `mcp_servers` cascades on delete, so a server with OAuth sessions can be deleted.
 - `poolmetrics_test.go` — pool gauges against an in-memory sqlite `*sql.DB`.

@@ -120,6 +120,9 @@ func (d *docxReader) readStyles() error {
 		},
 		end: func(local string) error {
 			if local == "style" && id != "" {
+				if err := d.x.room(len(d.styles)); err != nil {
+					return err
+				}
 				d.styles[id] = s
 			}
 			return nil
@@ -158,7 +161,7 @@ func (d *docxReader) story(part, note string) error {
 		end:   d.end,
 		text: func(b []byte) {
 			if d.inText && !d.hidden && len(d.paragraphs) > 0 {
-				d.top().b.Write(b)
+				d.x.gather(&d.top().b, b)
 			}
 		},
 	})
@@ -256,8 +259,12 @@ func (d *docxReader) end(local string) error {
 	t := d.tables[len(d.tables)-1]
 	switch local {
 	case "tc":
-		t.row = append(t.row, oneLine(t.cell.String()))
-		for ; t.span > 1; t.span-- {
+		if text := oneLine(t.cell.String()); len(t.row) < maxColumns {
+			t.row = append(t.row, text)
+		} else if text != "" {
+			d.x.out.truncated = true
+		}
+		for ; t.span > 1 && len(t.row) < maxColumns; t.span-- {
 			t.row = append(t.row, "")
 		}
 		t.cell.Reset()

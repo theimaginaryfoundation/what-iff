@@ -142,6 +142,17 @@ describe('AppLayoutComponent', () => {
     expect(host.querySelector('app-command-palette')).not.toBeNull();
   });
 
+  it('knows it is on the learning center when the page is loaded there', async () => {
+    // The first navigation is over before the layout exists.
+    await TestBed.inject(Router).navigateByUrl('/learn');
+    const fixture = TestBed.createComponent(AppLayoutComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.onLearningCenter()).toBe(true);
+
+    await TestBed.inject(Router).navigateByUrl('/memories');
+    expect(fixture.componentInstance.onLearningCenter()).toBe(false);
+  });
+
   it('shows right panel only on /chat routes', async () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => fakeMediaQueryList(query, true));
     const fixture = TestBed.createComponent(AppLayoutComponent);

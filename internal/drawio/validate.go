@@ -94,18 +94,45 @@ func (d *doc) validate() []Problem {
 			}
 		}
 		// A parent chain that loops would hang the editor.
+		loops := p.loopingParents()
 		for _, c := range p.cells {
-			steps, at := 0, c
-			for at != nil && at.parent != "" && steps <= len(p.cells) {
-				at = p.byID[at.parent]
-				steps++
-			}
-			if steps > len(p.cells) {
+			if loops[c] {
 				bad(c.id, "the cell's parents loop")
 			}
 		}
 	}
 	return out
+}
+
+// loopingParents are the cells whose chain of parents never ends. Each cell's answer is worked out
+// once and reused by the cells in it, so a deep diagram costs no more than a flat one.
+func (p *page) loopingParents() map[*cell]bool {
+	loops := make(map[*cell]bool, len(p.cells))
+	for _, c := range p.cells {
+		var chain []*cell
+		onChain := map[*cell]bool{}
+		at, loop := c, false
+		for at != nil {
+			if known, ok := loops[at]; ok {
+				loop = known
+				break
+			}
+			if onChain[at] {
+				loop = true
+				break
+			}
+			onChain[at] = true
+			chain = append(chain, at)
+			if at.parent == "" {
+				break
+			}
+			at = p.byID[at.parent]
+		}
+		for _, x := range chain {
+			loops[x] = loop
+		}
+	}
+	return loops
 }
 
 // maxListedProblems is how many problems an InvalidError's message spells out; the rest are

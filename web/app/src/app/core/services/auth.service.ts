@@ -1,7 +1,7 @@
 import { Injectable, inject, signal, Injector } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { Observable, BehaviorSubject, throwError, firstValueFrom } from 'rxjs';
+import { Observable, BehaviorSubject, of, throwError, firstValueFrom } from 'rxjs';
 import { tap, catchError, finalize, shareReplay } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ExternalAuthProvider, ExternalSessionTokens } from '../auth/external-auth.provider';
@@ -14,6 +14,7 @@ import {
   RefreshTokenResponse,
   UpdateUserRequest,
   UpdatePasswordRequest,
+  UpdatePasswordResponse,
   UsageStats,
   UsagePeriod,
 } from '../models/user.model';
@@ -21,6 +22,7 @@ import { ConfirmationService } from './confirmation.service';
 import { LoggerService } from './logger.service';
 import { UnsavedChangesService } from './unsaved-changes.service';
 import { ThemeService, THEME_STORAGE_KEY } from './theme.service';
+import { ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY } from './account-export.service';
 import { CurrentTimezoneService } from './current-timezone.service';
 import { getPasswordPolicyDescription } from '../utils/password-policy';
 import { apiErrorMessage } from '../utils/api-error.helpers';
@@ -70,10 +72,10 @@ export class AuthService {
   private static readonly PASSWORD_POLICY_MESSAGE = getPasswordPolicyDescription(environment.passwordPolicy);
   private static readonly NEW_PASSWORD_REQUIRED = 'NEW_PASSWORD_REQUIRED';
 
+  /** The refresh request under way, if any: see refreshToken. */
   private refreshInFlight: Observable<RefreshTokenResponse> | null = null;
-  /** Counts the sessions that ended, so a late answer can tell whether its own is still open. */
+  /** Counts the sessions that ended on this page, so a late answer can tell whether its own is still open. */
   private endedSessions = 0;
-
   private currentUserSubject = new BehaviorSubject<UserResponse | null>(null);
   public currentUser$ = this.currentUserSubject.asObservable();
 
@@ -113,8 +115,7 @@ export class AuthService {
   private verifySession(): void {
     // The user may sign out, or in again, before the answer: it then says nothing about the session
     // that is open by now. A rejected refresh has signed out already, too.
-    const endedBefore = this.endedSessions;
-    const sessionIsOver = () => this.endedSessions !== endedBefore;
+    const sessionIsOver = this.watchSession();
     this.http.get<UserResponse>(`${this.apiUrl}/profile`).subscribe({
       next: user => {
         if (!sessionIsOver()) this.setAuthState(user);
@@ -130,6 +131,15 @@ export class AuthService {
         }
       },
     });
+  }
+
+  /**
+   * Call as a request starts. The answer can come after its session ended, and must not sign anyone in
+   * then; the returned function says whether that happened.
+   */
+  private watchSession(): () => boolean {
+    const endedBefore = this.endedSessions;
+    return () => this.endedSessions !== endedBefore;
   }
 
   private endSession(): void {
@@ -195,19 +205,32 @@ export class AuthService {
     }
 
     // The user may sign out, or in again, before the answer: it then belongs to a session that is over.
-    const sessionIsCurrent = () => this.getRefreshToken() === refreshToken;
+    const sessionEnded = this.watchSession();
+    const sessionIsOver = () => sessionEnded() || !this.getRefreshToken();
+    // A password change replaces the pair of the same session, and that newer pair is the one to use.
+    const newerRefreshToken = () => {
+      const current = this.getRefreshToken();
+      return current !== refreshToken ? current : null;
+    };
     const refreshData: RefreshTokenRequest = { refresh_token: refreshToken };
     this.refreshInFlight = this.http.post<RefreshTokenResponse>(`${this.apiUrl}/refresh`, refreshData).pipe(
       tap(response => {
-        if (!sessionIsCurrent()) {
+        if (sessionIsOver()) {
           throw new Error('The session ended during the refresh');
         }
-        this.storeTokens(response.access_token, response.refresh_token);
+        if (!newerRefreshToken()) {
+          this.storeTokens(response.access_token, response.refresh_token);
+        }
       }),
       catchError(error => {
-        if (isRejectedRefresh(error) && sessionIsCurrent()) {
-          this.logout();
+        if (!isRejectedRefresh(error) || sessionIsOver()) {
+          return throwError(() => error);
         }
+        const newer = newerRefreshToken();
+        if (newer) {
+          return of({ access_token: this.getAccessToken() ?? '', refresh_token: newer });
+        }
+        this.logout();
         return throwError(() => error);
       }),
       finalize(() => (this.refreshInFlight = null)),
@@ -221,16 +244,25 @@ export class AuthService {
   }
 
   updateProfile(updateData: UpdateUserRequest): Observable<UserResponse> {
+    const sessionIsOver = this.watchSession();
     return this.http.put<UserResponse>(`${this.apiUrl}/profile`, updateData).pipe(
       tap(user => {
-        this.setAuthState(user);
+        if (!sessionIsOver()) this.setAuthState(user);
       }),
       catchError(error => this.handleError(error)),
     );
   }
 
-  updatePassword(passwordData: UpdatePasswordRequest): Observable<{ message: string }> {
-    return this.http.put<{ message: string }>(`${this.apiUrl}/password`, passwordData).pipe(catchError(error => this.handleError(error)));
+  updatePassword(passwordData: UpdatePasswordRequest): Observable<UpdatePasswordResponse> {
+    const sessionIsOver = this.watchSession();
+    return this.http.put<UpdatePasswordResponse>(`${this.apiUrl}/password`, passwordData).pipe(
+      tap(response => {
+        if (!sessionIsOver() && response.access_token && response.refresh_token) {
+          this.storeTokens(response.access_token, response.refresh_token);
+        }
+      }),
+      catchError(error => this.handleError(error)),
+    );
   }
 
   deleteAccount(): Observable<{ message: string }> {
@@ -526,6 +558,14 @@ export class AuthService {
   // Legacy JWT Authentication Methods (for parallel auth during transition)
   // =============================================================================
 
+  /**
+   * Whether a session ended since this page was loaded. Services all over the app keep what they
+   * loaded for that account, so the next sign-in starts on a freshly loaded page (see authGuard).
+   */
+  needsFreshPage(): boolean {
+    return this.endedSessions > 0;
+  }
+
   getAccessToken(): string | null {
     return sessionStorage.getItem('access_token');
   }
@@ -571,6 +611,7 @@ export class AuthService {
     sessionStorage.removeItem('access_token');
     sessionStorage.removeItem('refresh_token');
     sessionStorage.removeItem('external_access_token');
+    sessionStorage.removeItem(ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY);
   }
 
   private persistExternalTokens(tokens: ExternalSessionTokens | null | undefined, context: string): void {

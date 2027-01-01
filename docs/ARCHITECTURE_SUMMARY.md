@@ -68,6 +68,8 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
 - Angular SPA in `web/app/`.
 - Talks to the REST API defined in `openapi.yaml`, handles auth, chat, memories, personalities, rituals, file uploads, and job tracking.
 - **New-account onboarding (ADR 0x057):** a new account is marked `pending` after it is committed (`internal/onboarding`, a datastore `OnUserProvisioned` hook) when the deployment has a starter catalogue. The app's setup guard sends such an account to `/welcome` (`features/welcome`), where it picks a category and a starter personality; `POST /onboarding/choose` installs it, seeds its scratchpad with the category's activities and makes it the default, and the app then opens the first thread with it, showing that starter's chips (`features/chat/intro`). The catalogue is data: built in (`internal/onboarding/catalogue/`), a JSON file, or a build-linked source (`onboarding.SetCatalogueSource`), and an option can name a personality a build-registered installer provides (`onboarding.RegisterInstaller`). With `ONBOARDING_CATALOGUE` unset and no source linked, new accounts keep the create-your-first-personality wizard, so the open-source build is unchanged by default.
+- **Learning center progress ([ADR 0x068](adr/0x068-learning-center.md)):** the web app holds the catalogue of short lessons; the server (`internal/learning`, `GET /learning`, `POST /learning/complete`) only remembers which lesson ids an account finished (`lesson_completions`).
+  A build may link a rewarder that pays credits for them (`learning.SetRewarder`); the open-source build links none, so lessons pay nothing.
 - **User guides:** the guides live in `web/app/guides/` as Markdown, next to the code they describe, and ship inside the app at `/guides` (`features/guides/`).
   `scripts/guides/build.mjs` renders them into `public/assets/guides` before every build and fails on a dead link, heading or screenshot, including links from the app's own code (`guidePath()`).
   The route sits outside the app layout and its sign-in guard, because guides open in a new tab and tokens live in `sessionStorage`, which a new tab does not share.
@@ -81,19 +83,21 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
 
   Run `npm install` first if `openapi-typescript` is missing; it arrived with the e2e restructure, so a `node_modules` from before then will not have it.
 - Served by nginx (`web/app/nginx.conf`) with a deliberate split cache policy: `index.html` is `no-cache` and the content-hashed `*.js`/`*.css` are `immutable`. The entry point names the hashed bundles, so letting it be cached keeps browsers on a previous deploy's JavaScript — deploys and local rebuilds then appear to have no effect.
+  Both images send security headers from an include file, repeated in every nginx location that sets a header of its own: `nginx-headers.conf` for the app (no sniffing, a short referrer, framing by itself only) and `nginx-headers.share.conf` for the share site (ADR 0x051 §5).
+  A deployment that serves the static build from a CDN sets the same headers there.
 
  ### Backend
  - Go API server rooted at `cmd/api-server/main.go` (HTTP server with graceful shutdown).
  - `internal/server/` configures the router, middleware (tracing, metrics, CORS, auth), and route-to-handler wiring.
  - Clean architecture: HTTP handlers ➜ agent/business logic ➜ datastore/Ent ➜ PostgreSQL.
-- Model providers (OpenAI, Anthropic, Gemini, Z.ai, Mistral, DeepSeek, Qwen, Xiaomi, and connections an account adds) for chat, web search and image generation; memory and attachment retrieval use the app's own pgvector-backed tools.
+- Model providers (OpenAI, Anthropic, Gemini, Z.ai, Mistral, DeepSeek, Qwen, Xiaomi, Moonshot, and connections an account adds) for chat, web search and image generation; memory and attachment retrieval use the app's own pgvector-backed tools.
 
  ## Data Layer
  - PostgreSQL 16 + `pgvector`.
  - Schemas defined via Ent (`ent/schema`); generated ORM lives in `ent/`.
 - Key entities: `User`, `Chat` (includes **`archived`**: default lists exclude archived threads; `GET /chat?archived=true` returns the archive only, `&source=openai|anthropic` narrows to imported threads; imported threads also carry **`source`**, **`import_hash`** for dedup, **`checkpoint_summary`**/**`last_checkpoint_at`** window pointer, and **`rehydration_state`** (`pending`/`processing`/`ready`/`failed`) driving lazy summarization), `ChatMessage` (includes JSON **`additional_context`** for per-turn context rehydration, e.g. prefetched memories; optional **`last_error_message`** on user rows when a `chat_message` job fails, cleared on successful delivery), `Memory`, `Embedding`, `Personality` (with an optional 1:1 `PersonalityCard` holding an imported SillyTavern card's verbatim `data`, kept out of hot-path reads), `Ritual`, `Model`, `FileAttachment`, `Job`, `ToolCall`, `UserPreference`, **`AuditLog`** (append-only operational trail: admin model changes, quota bucket consume/refill, account backup import, and user-facing memory/account portability).
 - **Reasoning effort and agent loop (ADR 0x026):** `UserPreference`, `Personality`, `Mood`, `Chat` and `AgentJob` carry nullable `reasoning_effort` (`off`/`low`/`medium`/`high`) and `agent_loop` (`standard`/`advanced`); not set means today's behaviour.
-  A chat is seeded from its personality, then the account default, when it is created and is thread-local after (like its model); for a turn, an agent job's value wins, then the active mode's, then the chat's.
+  A chat is seeded from its personality, then the account default, when it is created and is thread-local after (like its model); for a turn, an agent job's value wins, then the chat's own, then the active mode's (what-iff#764).
   A model's `reasoning_support` is derived from its provider and name, not stored.
 - **Thread branches (ADR 0x063):** a branch of a thread records **`forked_from_chat_id`**/**`forked_from_message_id`** as plain columns, not edges, so it outlives its parent.
   `datastore.ForkChat` is the one fork implementation; it does not copy the whole thread.

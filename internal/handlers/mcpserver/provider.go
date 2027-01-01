@@ -20,7 +20,11 @@ type Provider interface {
 
 type OAuthService interface {
 	StartAuth(ctx context.Context, userID, connectorID uuid.UUID, redirectAfter string) (string, error)
-	HandleCallback(ctx context.Context, p mcpoauth.CallbackParams) (mcpoauth.CallbackResult, error)
+	// SignInPageURL is where the callback sends the browser, with the provider's answer.
+	SignInPageURL(ctx context.Context, a mcpoauth.SignInAnswer) (string, error)
+	// FinishSignIn exchanges the answer to a sign-in that userID started, and stores the tokens. Asked
+	// again, it says how that went, or mcpoauth.ErrSignInUnderWay.
+	FinishSignIn(ctx context.Context, userID uuid.UUID, a mcpoauth.SignInAnswer) (mcpoauth.SignInResult, error)
 	// CallbackURL is the redirect_uri sent to OAuth providers. Users register it
 	// with the provider, so the UI shows it; it differs per deployment.
 	CallbackURL() string

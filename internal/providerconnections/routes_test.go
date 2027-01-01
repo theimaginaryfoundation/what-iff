@@ -22,6 +22,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/reauth"
@@ -248,6 +249,20 @@ func TestCreate_RejectsBadInputBeforeCallingOut(t *testing.T) {
 	}
 	require.Empty(t, s.requests)
 	require.Empty(t, f.openai.requests)
+}
+
+func TestRoutes_RefuseAnOversizedBody(t *testing.T) {
+	f := newFixture(t)
+	conn := addLocal(t, f)
+	path := "/provider-connections/" + conn.ID.String()
+	long := strings.Repeat("a", handlerutils.MaxJSONBodyBytes)
+
+	rec := f.call(t, f.alice, http.MethodPost, "/provider-connections", map[string]string{"preset": long})
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	rec = f.call(t, f.alice, http.MethodPatch, path, map[string]string{"name": long})
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	rec = f.enableModels(t, f.alice, conn.ID, ModelChoice{ID: long, Enabled: true})
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 }
 
 func TestCreate_NeedsTheOwnersPassword(t *testing.T) {

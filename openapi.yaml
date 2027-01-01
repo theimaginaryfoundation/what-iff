@@ -12,6 +12,10 @@ info:
     ## Rate Limiting
     API requests may be rate-limited to ensure fair usage.
 
+    ## Request size
+    Keep a JSON request body under 8 MiB; some endpoints take less (registering, signing in and
+    refreshing a token take up to 16 KiB). A body over an endpoint's limit is normally answered with 413.
+
   contact:
     name: API Support
     email: support@example.com
@@ -170,6 +174,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/login:
     post:
@@ -202,6 +212,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /user/refresh:
     post:
@@ -230,6 +246,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Invalid refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: The request body is over 16 KiB
           content:
             application/json:
               schema:
@@ -378,7 +400,11 @@ paths:
   /user/password:
     put:
       summary: Update user password
-      description: Updates the current user's password
+      description: |
+        Updates the current user's password and ends the account's session, so earlier refresh tokens
+        stop working. The answer carries the tokens of a new session for the client that made the
+        change, which should replace the ones it holds. Access tokens already issued stay valid until
+        they expire.
       tags: [User Management]
       requestBody:
         required: true
@@ -393,10 +419,16 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [message]
                 properties:
                   message:
                     type: string
                     example: "Password updated successfully"
+                  access_token:
+                    type: string
+                    description: Absent when a new session could not be started; sign in again
+                  refresh_token:
+                    type: string
         '400':
           description: Invalid request data
           content:
@@ -2532,7 +2564,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or is a built-in name (user, admin, super_admin) in another case
           content:
             application/json:
               schema:
@@ -2637,7 +2669,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Role name already exists
+          description: Role name already exists, or the change would rename a built-in role or give another role a built-in name
           content:
             application/json:
               schema:
@@ -2680,6 +2712,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Built-in roles (user, admin, super_admin) cannot be deleted
           content:
             application/json:
               schema:
@@ -3373,6 +3411,71 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: Onboarding cannot be restarted for this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /learning:
+    get:
+      summary: Get learning center progress
+      description: >-
+        The learning center lessons the account finished (ADR 0x068), and the credits each lesson
+        still pays it. The lesson catalogue is part of the web app; the server does not know it.
+      tags: [Learning]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The account's progress
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LearningProgress'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /learning/complete:
+    post:
+      summary: Finish a lesson
+      description: >-
+        Records that the account finished a lesson and pays the lesson's reward, if this deployment
+        offers one. Safe to repeat: a lesson is recorded and paid once. If the reward could not be
+        paid, the lesson is still recorded, `granted_credits` is 0, and repeating the call tries the
+        reward again.
+      tags: [Learning]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lesson_id]
+              properties:
+                lesson_id:
+                  type: string
+                  pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+                  maxLength: 64
+                  example: first-look
+      responses:
+        '200':
+          description: The account's progress, with what this call paid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LearningCompletion'
+        '400':
+          description: No lesson_id, a malformed one, or the account already finished 100 other lessons
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
           content:
             application/json:
               schema:
@@ -7372,6 +7475,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: The import file is over 32 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: Internal server error
           content:
@@ -9586,7 +9695,9 @@ paths:
       description: >-
         Returns the MCP App (SEP-1865) view of a saved tool call whose MCP tool has one (ADR 0x042):
         the view's HTML, read from its connector with its Content-Security-Policy already inserted
-        at the top, plus the tool's input and raw result. Render it in a sandboxed frame without
+        at the top, plus the tool's input and raw result. When the tool's result was an error (a
+        form waiting to be sent, for one) and the view has since called its own tool successfully,
+        the input and result are that call's (issue #761). Render it in a sandboxed frame without
         allow-same-origin.
       tags: [Chat Messages]
       parameters:
@@ -9634,7 +9745,9 @@ paths:
         Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the
         CallToolResult as the server sent it. Only tools the connector lists as visible to apps
         may be called, and a view saved on a turn nobody was watching (a job or a relay) may call
-        only read-only ones.
+        only read-only ones. A successful call of the view's own tool (the one that opened it),
+        made while that tool's saved result is an error, is saved as the input and result the view
+        is sent when it opens again (issue #761); later calls are not saved.
       tags: [Chat Messages]
       parameters:
         - name: chatId
@@ -10869,10 +10982,12 @@ paths:
     get:
       summary: OAuth callback for connector authentication
       description: >-
-        Handles the OAuth callback and redirects the browser back to the integrations view with status query
-        params. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On
-        success the connector's tools are listed, so its tool count and status are current.
+        Public. Where the provider sends the browser back to. It connects nothing: it redirects to the web app's
+        /connector-sign-in page with the parameters in the fragment (base64url of a MCPServerSignInAnswer), and
+        that page finishes the sign-in with POST /mcp-servers/oauth/finish. A state that is unknown, used or
+        expired redirects to the integrations view with an error in its query parameters.
       tags: [MCP Integrations]
+      security: []
       parameters:
         - name: state
           in: query
@@ -10897,7 +11012,55 @@ paths:
             type: string
       responses:
         '302':
-          description: Redirect to integrations page with oauth_status query parameter.
+          description: Redirect to the web app's sign-in page, or to the integrations page with an oauth_status=error query parameter.
+
+  /mcp-servers/oauth/finish:
+    post:
+      summary: Finish connector OAuth authentication
+      description: >-
+        Takes the provider's answer to a sign-in, exchanges its code and stores the connector's tokens. Only the
+        account that started the sign-in can finish it, once and within ten minutes. A connector set up
+        automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools
+        are listed, so its tool count and status are current. The sign-in is finished even if the caller's
+        connection drops; asking again with the same answer then tells how it went.
+      tags: [MCP Integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MCPServerSignInAnswer'
+      responses:
+        '200':
+          description: The answer was taken; `success` says whether the connector is signed in now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinishMCPServerOAuthResponse'
+        '400':
+          description: Invalid body, or a sign-in that is unknown, expired, or was used without success.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Another account started this sign-in. Nothing was connected, and that account can still finish it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: An earlier request is still finishing this sign-in. Ask again in a few seconds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /mcp-servers/{id}:
     get:
@@ -10993,6 +11156,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: The connector's address was changed at the same time; nothing was saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       summary: Partially update MCP server configuration
       description: |
@@ -11038,6 +11207,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: MCP server not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The connector's address was changed at the same time; nothing was saved
           content:
             application/json:
               schema:
@@ -13285,6 +13460,32 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/OnboardingStarter'
+    LearningProgress:
+      type: object
+      required: [completed, rewards]
+      properties:
+        completed:
+          type: array
+          description: Ids of the lessons the account finished, oldest first.
+          items:
+            type: string
+        rewards:
+          type: object
+          description: >-
+            Credits each lesson still pays this account, by lesson id. Empty when nothing pays.
+          additionalProperties:
+            type: integer
+            format: int64
+    LearningCompletion:
+      allOf:
+        - $ref: '#/components/schemas/LearningProgress'
+        - type: object
+          required: [granted_credits]
+          properties:
+            granted_credits:
+              type: integer
+              format: int64
+              description: Credits this call paid; 0 when the lesson pays nothing or was already paid.
     FileEditGrant:
       type: object
       description: One of the user's files the agent of a chat may change (ADR 0x046)
@@ -13800,10 +14001,10 @@ components:
 
     ImageGenerationProvider:
       type: string
-      enum: [openai, google, zai, qwen]
+      enum: [openai, google, zai, qwen, meta]
       description: |
         The vendor the generate_image tool and the image ritual call: OpenAI (GPT Image),
-        Google (Gemini image), z.ai (GLM-Image) or Qwen (Qwen-Image). Defaults to `openai`
+        Google (Gemini image), z.ai (GLM-Image), Qwen (Qwen-Image) or Meta (Muse Image). Defaults to `openai`
         for a user who never chose.
 
     UserPreferencesUpdateRequest:
@@ -13906,7 +14107,7 @@ components:
           description: Description of the model's capabilities
         provider:
           type: string
-          enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, openrouter, ollama, lmstudio, custom]
+          enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, meta, moonshot, openrouter, ollama, lmstudio, custom]
           description: >-
             Provider backend used for this model: a built-in provider, or for a model
             from a provider connection, the preset the connection was made from.
@@ -14469,7 +14670,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/ReasoningEffort'
           nullable: true
-          description: The thread's own reasoning effort. Null when the thread sets none; each turn then uses its personality's, then the account default (none of those in a sandboxed thread). An active mode's value overrides the thread's for a turn (not in a sandboxed thread), and an agent job's overrides everything.
+          description: The thread's own reasoning effort, which wins over an active mode's. Null when the thread sets none; each turn then uses the active mode's, then its personality's, then the account default (none of those in a sandboxed thread). An agent job's overrides everything.
         agent_loop:
           allOf:
             - $ref: '#/components/schemas/AgentLoop'
@@ -14955,6 +15156,11 @@ components:
         - empty string: no change
         - non-empty string: update token
         - null: clear stored token
+
+        Saved secrets stay with their address. An update that changes `server_url` to another address (scheme,
+        host, port or path) is refused with 400 unless it sends `authentication` and every custom header's value
+        again, or clears them; one that changes `oauth_token_url` needs `oauth_client_secret` the same way.
+
         ritual_ids: omitted means do not change ritual links; present (including []) replaces the full set.
       properties:
         name:
@@ -15023,7 +15229,7 @@ components:
             Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent
             without a value keeps the value saved under that name, so a client can resend the list without knowing
             any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps
-            what is saved.
+            what is saved. When server_url changes to another address, saved values are not kept.
         default_enabled:
           type: boolean
         agent_can_enable:
@@ -15063,7 +15269,8 @@ components:
           nullable: true
           description: |
             Optional authentication override for connection testing.
-            - omitted: for edits, fallback to stored token when connector_id is provided
+            - omitted: the stored token of connector_id's connector, only when server_url is that connector's
+              server; for another server the test is not run and `message` asks for the token
             - null: explicitly test without authentication
             - string: use provided value
         connector_id:
@@ -15161,6 +15368,37 @@ components:
         - client_id_metadata_document_supported
         - iss_parameter_supported
         - registration
+
+    MCPServerSignInAnswer:
+      type: object
+      description: The query parameters of the provider's redirect to the callback.
+      properties:
+        state:
+          type: string
+        code:
+          type: string
+        iss:
+          type: string
+          description: The authorization response's issuer (RFC 9207), when the provider sends one.
+        error:
+          type: string
+        error_description:
+          type: string
+      required: [state]
+
+    FinishMCPServerOAuthResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+          description: What happened, for the person.
+        redirect_url:
+          type: string
+          format: uri
+          description: Where the sign-in was started (redirect_after), with the result in oauth_* query parameters.
+      required: [success, message, redirect_url]
 
     MCPServerOAuthConfigResponse:
       type: object
@@ -15840,7 +16078,7 @@ components:
     ModelProvider:
       type: string
       description: A model provider.
-      enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi]
+      enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, meta, moonshot]
     ProviderAccess:
       type: object
       required: [keys_from, providers, connections, custom_addresses]
@@ -17013,10 +17251,19 @@ components:
           description: >-
             True when the call ran on a turn nobody was watching (a job or a relay); its view may call
             only read-only tools. Absent otherwise.
+        input:
+          type: object
+          additionalProperties: true
+          description: >-
+            The arguments of the view's own call of its tool that succeeded where the model's call
+            had failed, such as a form's submit (issue #761). The view opens with these in place of
+            the model's input. Absent until then.
         result:
           type: object
           additionalProperties: true
-          description: The tool's raw CallToolResult (absent when it was too large to keep).
+          description: >-
+            The tool's raw CallToolResult, or that of the view's call in input once there is one
+            (absent when it was too large to keep).
         model_context:
           $ref: '#/components/schemas/MCPAppModelContext'
     MCPAppModelContext:
@@ -17051,8 +17298,10 @@ components:
           type: string
         prefers_border:
           type: boolean
-        tool_input: {}
-        tool_result: {}
+        tool_input:
+          description: The arguments of the view's own call that finished the model's failed one, such as a form's submit, or else the model's.
+        tool_result:
+          description: The raw CallToolResult of the same call; absent when it was too large to keep.
         tool:
           type: object
           description: The tool's MCP definition on its connector (absent when it no longer lists it), sent to the view as hostContext.toolInfo.tool.
@@ -17819,12 +18068,12 @@ components:
           allOf:
             - $ref: '#/components/schemas/ReasoningEffort'
           nullable: true
-          description: Overrides the thread's reasoning effort while the mood is active. Null leaves it alone.
+          description: Reasoning effort for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone.
         agent_loop:
           allOf:
             - $ref: '#/components/schemas/AgentLoop'
           nullable: true
-          description: Overrides the thread's agent loop while the mood is active. Null leaves it alone.
+          description: Agent loop for turns while the mood is active, in a thread that sets none of its own. Null leaves it alone.
         created_at:
           type: string
           format: date-time
@@ -18501,10 +18750,12 @@ components:
           type: array
           items:
             type: string
+          description: Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         answer_agents:
           type: boolean
           default: false
@@ -18539,10 +18790,12 @@ components:
           type: array
           items:
             type: string
+          description: Discord user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Discord user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         channel_name:
           type: string
         guild_name:
@@ -19184,10 +19437,12 @@ components:
           type: array
           items:
             type: string
+          description: Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         answer_agents:
           type: boolean
           default: false
@@ -19211,10 +19466,12 @@ components:
           type: array
           items:
             type: string
+          description: Slack user ids that may start a turn; empty means anyone not denied. An entry that is not an id is a 400.
         deny_user_ids:
           type: array
           items:
             type: string
+          description: Slack user ids that may never start one; deny always wins. An entry that is not an id is a 400.
         channel_name:
           type: string
         answer_agents:
@@ -20296,6 +20553,8 @@ components:
 tags:
   - name: Onboarding
     description: New accounts choose a starter personality to begin with (ADR 0x057)
+  - name: Learning
+    description: The learning center lessons an account finished, and their rewards (ADR 0x068)
   - name: System
     description: System health and status endpoints
   - name: Share Links

@@ -423,7 +423,7 @@ test-ci: $(ENT_SENTINEL) ## Run the hermetic CI suite (mock mode, dummy keys, ra
 	@mkdir -p coverage
 	@ENV=test LLM_BACKEND=mock OPENAI_API_KEY=dummy-ci-key \
 		ANTHROPIC_API_KEY= ZAI_API_KEY= GEMINI_API_KEY= MISTRAL_API_KEY= \
-		DEEPSEEK_API_KEY= QWEN_API_KEY= XIAOMI_API_KEY= \
+		DEEPSEEK_API_KEY= QWEN_API_KEY= XIAOMI_API_KEY= META_API_KEY= MOONSHOT_API_KEY= \
 		go test -race \
 			-coverprofile=coverage/go-unit.out -covermode=atomic \
 			-coverpkg=./cmd/...,./internal/...,./ent/schema/... \
@@ -538,3 +538,37 @@ ci-local: ## Run the PR CI checks locally (ARGS="--e2e --only go,frontend ...");
 .PHONY: ci-local-post
 ci-local-post: ## Run the PR CI checks locally and post/update the report as a sticky PR comment (ARGS="--pr N")
 	@./scripts/ci-local.sh --post $(ARGS)
+
+# =============================================================================
+# Complexity report (scripts/complexity/README.md)
+#
+# Deliberately not wired into pre-commit or any CI gate. This measures where
+# the code is hard to work in; it does not decide whether a change is allowed.
+# A complexity threshold that can fail a build gets routed around within a
+# week, and the route around it is worse code than the thing it rejected.
+#
+# No node_modules dependency: the tooling is stdlib-only ESM, so it runs in a
+# fresh clone in about two seconds. The two Go analysers it shells out to are
+# AST-only (they parse, they do not build), which is what lets the backfill
+# measure historical revisions without resolving their dependencies.
+# =============================================================================
+
+.PHONY: complexity
+complexity: ## Rank the hardest-to-read Go functions (ARGS="--record" to update the committed report)
+	@node scripts/complexity/cli.mjs $(ARGS)
+
+# Flags must go through ARGS: `make complexity --record` asks make to build a
+# target called `--record`. ARGS="--prior <path>" re-measures the predecessor
+# rows; without it they are carried forward from the committed series rather
+# than dropped.
+.PHONY: complexity-backfill
+complexity-backfill: ## Rebuild docs/complexity/history.json from git history (never checks anything out)
+	@node scripts/complexity/cli.mjs --backfill $(ARGS)
+
+.PHONY: complexity-tools
+complexity-tools: ## Install the pinned AST analysers the complexity report needs
+	@node scripts/complexity/cli.mjs --install-tools
+
+.PHONY: complexity-test
+complexity-test: ## Test the complexity tooling (node --test, no deps, no Go toolchain)
+	@node --test "scripts/complexity/tests/*.test.mjs"

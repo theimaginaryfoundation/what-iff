@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -78,10 +79,6 @@ type agentMoodCreation struct {
 // and retains schema defaults. Agent creation requires a trusted model and loop,
 // checks the skill limit and connector policy, and attaches only to an owned personality.
 func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest, agent *agentMoodCreation) (*models.Mood, error) {
-	var personalityID uuid.UUID
-	if agent != nil {
-		personalityID = agent.personalityID
-	}
 	// Preserve the existing manual API errors; classify unexpected agent storage failures.
 	storageError := func(phase AgentConfigurationStoragePhase, err error) error {
 		if agent != nil {
@@ -94,98 +91,23 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
 		return nil, storageError(AgentConfigurationPhaseBegin, err)
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
+	defer d.rollbackAgentConfiguration(tx)
 
-	if len(req.ImageIDs) > 0 {
-		count, countErr := tx.FileAttachment.Query().
-			Where(
-				entfileattachment.IDIn(req.ImageIDs...),
-				entfileattachment.HasOwnerWith(entuser.ID(userID)),
-				entfileattachment.FileTypeHasPrefix("image/"),
-			).
-			Count(ctx)
-		if countErr != nil {
-			tx.Rollback()
-			return nil, countErr
-		}
-		if count != len(req.ImageIDs) {
-			tx.Rollback()
-			return nil, ErrFileAttachmentNotFound
-		}
+	if err := ensureUserOwnsImages(ctx, tx, userID, req.ImageIDs); err != nil {
+		return nil, err
 	}
-
-	if agent == nil && len(req.RitualIDs) > 0 {
-		count, countErr := tx.Ritual.Query().
-			Where(
-				entritual.IDIn(req.RitualIDs...),
-				entritual.HasOwnerWith(entuser.ID(userID)),
-			).
-			Count(ctx)
-		if countErr != nil {
-			tx.Rollback()
-			return nil, countErr
-		}
-		if count != len(req.RitualIDs) {
-			tx.Rollback()
-			return nil, ErrRitualNotFound
-		}
-	}
-
-	if agent != nil {
-		// The person approved the mode with these skills, connectors included.
-		if err := checkAgentModeSkills(ctx, tx, userID, req.RitualIDs, nil, true); err != nil {
-			tx.Rollback()
+	if agent == nil {
+		if err := ensureUserOwnsRituals(ctx, tx, userID, req.RitualIDs); err != nil {
 			return nil, err
 		}
-	}
-	if personalityID != uuid.Nil {
-		owned, err := tx.Personality.Query().Where(entpersonality.ID(personalityID), entpersonality.HasUserWith(entuser.ID(userID))).Exist(ctx)
-		if err != nil || !owned {
-			tx.Rollback()
-			if err != nil {
-				return nil, agentConfigurationStorageError(AgentConfigurationPhaseLookup, err)
-			}
-			return nil, ErrPersonalityNotFound
-		}
-	}
-	create := tx.Mood.Create().
-		SetName(req.Name).
-		SetDescription(req.Description).
-		SetPromptSnippet(req.PromptSnippet).
-		SetOwnerID(userID).
-		SetNillableReasoningEffort(entEffort[entmood.ReasoningEffort](req.ReasoningEffort)).
-		SetNillableAgentLoop(entLoop[entmood.AgentLoop](req.AgentLoop))
-
-	// An agent's mode takes only the model the person approved, never the request's. Empty means
-	// Auto and keeps the schema's default.
-	model := req.RecommendedModel
-	if agent != nil {
-		model = agent.model
-	}
-	if model != "" {
-		create.SetRecommendedModel(model)
-	}
-	if len(req.ImageIDs) > 0 {
-		create.AddImageIDs(req.ImageIDs...)
-	}
-	if len(req.RitualIDs) > 0 {
-		create.AddRitualIDs(req.RitualIDs...)
+	} else if err := checkAgentMoodLinksTx(ctx, tx, userID, req, agent); err != nil {
+		return nil, err
 	}
 
-	if personalityID != uuid.Nil {
-		create.AddPersonalityIDs(personalityID)
-	}
-	created, err := create.Save(ctx)
+	created, err := newMoodCreate(tx, userID, req, agent).Save(ctx)
 	if err != nil {
-		tx.Rollback()
 		return nil, storageError(AgentConfigurationPhaseWrite, err)
 	}
-
 	result, err := tx.Mood.Query().
 		Where(entmood.ID(created.ID)).
 		WithPersonalities().
@@ -193,7 +115,6 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		WithRituals().
 		Only(ctx)
 	if err != nil {
-		tx.Rollback()
 		return nil, storageError(AgentConfigurationPhaseReadback, err)
 	}
 
@@ -201,6 +122,48 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		return nil, storageError(AgentConfigurationPhaseCommit, err)
 	}
 	return toMoodModel(result), nil
+}
+
+// checkAgentMoodLinksTx checks what an agent's mode links to: its skills, connectors included since
+// the person approved the mode with them, and the personality it is attached to.
+func checkAgentMoodLinksTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, req models.CreateMoodRequest, agent *agentMoodCreation) error {
+	if err := checkAgentModeSkills(ctx, tx, userID, req.RitualIDs, nil, true); err != nil {
+		return err
+	}
+	if agent.personalityID == uuid.Nil {
+		return nil
+	}
+	err := ensureUserOwnsPersonality(ctx, tx, userID, agent.personalityID)
+	if err != nil && !errors.Is(err, ErrPersonalityNotFound) {
+		return agentConfigurationStorageError(AgentConfigurationPhaseLookup, err)
+	}
+	return err
+}
+
+// newMoodCreate sets every column and link a new mood starts with. An agent's mode takes only the
+// model the person approved, never the request's; empty means Auto and keeps the schema's default.
+func newMoodCreate(tx *ent.Tx, userID uuid.UUID, req models.CreateMoodRequest, agent *agentMoodCreation) *ent.MoodCreate {
+	create := tx.Mood.Create().
+		SetName(req.Name).
+		SetDescription(req.Description).
+		SetPromptSnippet(req.PromptSnippet).
+		SetOwnerID(userID).
+		SetNillableReasoningEffort(entEffort[entmood.ReasoningEffort](req.ReasoningEffort)).
+		SetNillableAgentLoop(entLoop[entmood.AgentLoop](req.AgentLoop)).
+		AddImageIDs(req.ImageIDs...).
+		AddRitualIDs(req.RitualIDs...)
+
+	model := req.RecommendedModel
+	if agent != nil {
+		model = agent.model
+		if agent.personalityID != uuid.Nil {
+			create.AddPersonalityIDs(agent.personalityID)
+		}
+	}
+	if model != "" {
+		create.SetRecommendedModel(model)
+	}
+	return create
 }
 
 // GetMood returns a mood by ID, verifying ownership.
@@ -271,98 +234,50 @@ func (d *Datastore) ListMoods(ctx context.Context, userID uuid.UUID, pageNum, pa
 // UpdateMood updates a mood's fields and (optionally) its image/ritual associations.
 // ThumbnailData is updated separately via SetMoodThumbnail.
 func (d *Datastore) UpdateMood(ctx context.Context, userID, id uuid.UUID, req models.UpdateMoodRequest) (*models.Mood, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Mood, error) {
+		if err := ensureUserOwnsMood(ctx, tx.Mood, userID, id); err != nil {
+			return nil, err
 		}
-	}()
-
-	exists, err := tx.Mood.Query().
-		Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-	if !exists {
-		tx.Rollback()
-		return nil, ErrMoodNotFound
-	}
-
-	if req.ImageIDs != nil && len(*req.ImageIDs) > 0 {
-		count, countErr := tx.FileAttachment.Query().
-			Where(
-				entfileattachment.IDIn(*req.ImageIDs...),
-				entfileattachment.HasOwnerWith(entuser.ID(userID)),
-				entfileattachment.FileTypeHasPrefix("image/"),
-			).
-			Count(ctx)
-		if countErr != nil {
-			tx.Rollback()
-			return nil, countErr
+		if req.ImageIDs != nil {
+			if err := ensureUserOwnsImages(ctx, tx, userID, *req.ImageIDs); err != nil {
+				return nil, err
+			}
 		}
-		if count != len(*req.ImageIDs) {
-			tx.Rollback()
-			return nil, ErrFileAttachmentNotFound
+		if req.RitualIDs != nil {
+			if err := ensureUserOwnsRituals(ctx, tx, userID, *req.RitualIDs); err != nil {
+				return nil, err
+			}
 		}
-	}
 
-	if req.RitualIDs != nil && len(*req.RitualIDs) > 0 {
-		count, countErr := tx.Ritual.Query().
-			Where(
-				entritual.IDIn(*req.RitualIDs...),
-				entritual.HasOwnerWith(entuser.ID(userID)),
-			).
-			Count(ctx)
-		if countErr != nil {
-			tx.Rollback()
-			return nil, countErr
+		update := tx.Mood.UpdateOneID(id).
+			SetName(req.Name).
+			SetDescription(req.Description).
+			SetPromptSnippet(req.PromptSnippet).
+			SetRecommendedModel(req.RecommendedModel)
+		applyTurnSettings[entmood.ReasoningEffort, entmood.AgentLoop](update, req.TurnSettingValues)
+
+		if req.ImageIDs != nil {
+			update.ClearImages().AddImageIDs(*req.ImageIDs...)
 		}
-		if count != len(*req.RitualIDs) {
-			tx.Rollback()
-			return nil, ErrRitualNotFound
+		if req.RitualIDs != nil {
+			update.ClearRituals().AddRitualIDs(*req.RitualIDs...)
 		}
-	}
 
-	update := tx.Mood.UpdateOneID(id).
-		SetName(req.Name).
-		SetDescription(req.Description).
-		SetPromptSnippet(req.PromptSnippet).
-		SetRecommendedModel(req.RecommendedModel)
-	applyTurnSettings[entmood.ReasoningEffort, entmood.AgentLoop](update, req.TurnSettingValues)
+		if _, err := update.Save(ctx); err != nil {
+			return nil, err
+		}
 
-	if req.ImageIDs != nil {
-		update.ClearImages().AddImageIDs(*req.ImageIDs...)
-	}
-	if req.RitualIDs != nil {
-		update.ClearRituals().AddRitualIDs(*req.RitualIDs...)
-	}
+		result, err := tx.Mood.Query().
+			Where(entmood.ID(id)).
+			WithImages().
+			WithRituals().
+			Only(ctx)
+		if err != nil {
+			return nil, err
+		}
 
-	if _, err := update.Save(ctx); err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-
-	result, err := tx.Mood.Query().
-		Where(entmood.ID(id)).
-		WithImages().
-		WithRituals().
-		Only(ctx)
-	if err != nil {
-		tx.Rollback()
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toMoodModel(result), nil
+		return toMoodModel(result), nil
+	})
 }
 
 // SetMoodThumbnail stores a JPEG thumbnail on the mood record (generated size is handler-defined).
@@ -370,73 +285,48 @@ func (d *Datastore) SetMoodThumbnail(ctx context.Context, id uuid.UUID, jpegData
 	return d.dbClient.Mood.UpdateOneID(id).SetThumbnailData(jpegData).Exec(ctx)
 }
 
-// DeleteMood removes a mood. Any personality default_mood FK pointing to this mood
-// is cleared first to avoid FK constraint failures.
+// DeleteMood removes a mood.
 func (d *Datastore) DeleteMood(ctx context.Context, userID, id uuid.UUID) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := ensureUserOwnsMood(ctx, tx.Mood, userID, id); err != nil {
+			return err
 		}
-	}()
-
-	exists, err := tx.Mood.Query().
-		Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		tx.Rollback()
-		return err
-	}
-	if !exists {
-		tx.Rollback()
-		return ErrMoodNotFound
-	}
-
-	if err := tx.Mood.DeleteOneID(id).Exec(ctx); err != nil {
-		tx.Rollback()
-		return err
-	}
-
-	return tx.Commit()
+		return tx.Mood.DeleteOneID(id).Exec(ctx)
+	})
 }
 
 // SetMoodPersonalities replaces all personality associations for a mood.
 // The personality list is synced from the mood side via the M2M join table.
 func (d *Datastore) SetMoodPersonalities(ctx context.Context, userID, moodID uuid.UUID, personalityIDs []uuid.UUID) error {
-	// Verify mood ownership.
-	exists, err := d.dbClient.Mood.Query().
+	if err := ensureUserOwnsMood(ctx, d.dbClient.Mood, userID, moodID); err != nil {
+		return err
+	}
+	if len(personalityIDs) > 0 {
+		owned, err := d.dbClient.Personality.Query().
+			Where(entpersonality.IDIn(personalityIDs...), entpersonality.HasUserWith(entuser.ID(userID))).
+			Count(ctx)
+		if err != nil {
+			return err
+		}
+		if owned != len(personalityIDs) {
+			return ErrPersonalityNotFound
+		}
+	}
+	return d.dbClient.Mood.UpdateOneID(moodID).ClearPersonalities().AddPersonalityIDs(personalityIDs...).Exec(ctx)
+}
+
+// ensureUserOwnsMood returns ErrMoodNotFound unless the mood is the user's.
+func ensureUserOwnsMood(ctx context.Context, moods *ent.MoodClient, userID, moodID uuid.UUID) error {
+	owned, err := moods.Query().
 		Where(entmood.ID(moodID), entmood.HasOwnerWith(entuser.ID(userID))).
 		Exist(ctx)
 	if err != nil {
 		return err
 	}
-	if !exists {
+	if !owned {
 		return ErrMoodNotFound
 	}
-	if len(personalityIDs) > 0 {
-		count, countErr := d.dbClient.Personality.Query().
-			Where(
-				entpersonality.IDIn(personalityIDs...),
-				entpersonality.HasUserWith(entuser.ID(userID)),
-			).
-			Count(ctx)
-		if countErr != nil {
-			return countErr
-		}
-		if count != len(personalityIDs) {
-			return ErrPersonalityNotFound
-		}
-	}
-
-	update := d.dbClient.Mood.UpdateOneID(moodID).ClearPersonalities()
-	if len(personalityIDs) > 0 {
-		update.AddPersonalityIDs(personalityIDs...)
-	}
-	return update.Exec(ctx)
+	return nil
 }
 
 // GetMoodsForPersonality returns all moods attached to a personality, with full details

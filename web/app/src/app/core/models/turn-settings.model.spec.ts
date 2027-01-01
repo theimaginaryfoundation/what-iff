@@ -61,16 +61,16 @@ describe('parseReasoningEffort / parseAgentLoop', () => {
 });
 
 describe('resolveEffectiveTurnSettings', () => {
-  it('uses the mode value over the thread value, per setting', () => {
+  it("uses the thread's own value over the mode's, and the mode's where the thread sets none (what-iff#764)", () => {
     const resolved = resolveEffectiveTurnSettings({
-      thread: { reasoning_effort: 'low', agent_loop: 'advanced' },
-      mode: { reasoning_effort: 'high', agent_loop: null },
+      thread: { reasoning_effort: null, agent_loop: 'standard' },
+      mode: { reasoning_effort: 'high', agent_loop: 'advanced' },
     });
     expect(resolved.reasoningEffort).toEqual({ value: 'high', source: 'mode' });
-    expect(resolved.agentLoop).toEqual({ value: 'advanced', source: 'thread' });
+    expect(resolved.agentLoop).toEqual({ value: 'standard', source: 'thread' });
   });
 
-  it('follows job → mode → thread → personality → account, per setting', () => {
+  it('follows job → thread → mode → personality → account, per setting', () => {
     const levels = {
       job: { reasoning_effort: 'off' as const },
       mode: { agent_loop: 'advanced' as const },
@@ -80,6 +80,10 @@ describe('resolveEffectiveTurnSettings', () => {
     };
     expect(resolveEffectiveTurnSettings(levels)).toEqual({
       reasoningEffort: { value: 'off', source: 'job' },
+      agentLoop: { value: 'standard', source: 'thread' },
+    });
+    expect(resolveEffectiveTurnSettings({ ...levels, job: null, thread: { reasoning_effort: 'low' } })).toEqual({
+      reasoningEffort: { value: 'low', source: 'thread' },
       agentLoop: { value: 'advanced', source: 'mode' },
     });
     expect(resolveEffectiveTurnSettings({ ...levels, job: null, mode: null })).toEqual({

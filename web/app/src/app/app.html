@@ -1,2 +1,7 @@
 <router-outlet></router-outlet>
 <app-confirmation-modal></app-confirmation-modal>
+@if (sampleSpace) {
+  @defer (on immediate) {
+    <app-tour-guide />
+  }
+}

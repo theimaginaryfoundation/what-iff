@@ -33,6 +33,9 @@ func buildImageGenerators(cfg AgentConfig, a *Agent) map[models.ModelProvider]pr
 	if configured(models.ModelProviderQwen) {
 		gens[models.ModelProviderQwen] = provider.NewQwenImageGenerator(cfg.HTTPClient, provider.QwenNativeBaseURL(cfg.QwenBaseURL), a.telemetry)
 	}
+	if configured(models.ModelProviderMeta) {
+		gens[models.ModelProviderMeta] = provider.NewMetaImageGenerator(cfg.HTTPClient, cfg.MetaBaseURL, a.telemetry)
+	}
 	return gens
 }
 
@@ -140,6 +143,8 @@ func imageSafetyProvider(p models.ModelProvider) models.SafetyViolationProvider 
 		return models.SafetyViolationProviderZAI
 	case models.ModelProviderQwen:
 		return models.SafetyViolationProviderQwen
+	case models.ModelProviderMeta:
+		return models.SafetyViolationProviderMeta
 	default:
 		return models.SafetyViolationProviderOpenAI
 	}

@@ -225,13 +225,19 @@ func TestCompactionEventRecordsCreatedMemories(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, models.MemoryMergeGroupProposal{
-		MemberIndices:    []int{0},
-		Relation:         models.MemoryMergeRelationMerge,
-		CanonicalContent: "User prefers dark mode",
-		Scope:            "User",
-		Confidence:       models.MemoryConfidenceMedium,
-	}, 1, nil, nil, testEmbeddingVector(), uuid.Nil, nil, &ev.ID)
+	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID: chatID,
+		Group: models.MemoryMergeGroupProposal{
+			MemberIndices:    []int{0},
+			Relation:         models.MemoryMergeRelationMerge,
+			CanonicalContent: "User prefers dark mode",
+			Scope:            "User",
+			Confidence:       models.MemoryConfidenceMedium,
+		},
+		DuplicatesFolded:  1,
+		Embedding:         testEmbeddingVector(),
+		CompactionEventID: &ev.ID,
+	})
 	require.NoError(t, err)
 	require.NotNil(t, mem)
 
@@ -307,13 +313,19 @@ func TestCompactionEventDeleteNullsMergeEventFK(t *testing.T) {
 	require.NoError(t, err)
 
 	survivorID := survivor.ID
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, models.MemoryMergeGroupProposal{
-		MemberIndices:    []int{0, 1},
-		Relation:         models.MemoryMergeRelationMerge,
-		CanonicalContent: "User prefers dark mode",
-		Scope:            "User",
-		Confidence:       models.MemoryConfidenceMedium,
-	}, 2, &survivorID, nil, nil, uuid.Nil, nil, &ev.ID)
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID: chatID,
+		Group: models.MemoryMergeGroupProposal{
+			MemberIndices:    []int{0, 1},
+			Relation:         models.MemoryMergeRelationMerge,
+			CanonicalContent: "User prefers dark mode",
+			Scope:            "User",
+			Confidence:       models.MemoryConfidenceMedium,
+		},
+		DuplicatesFolded:  2,
+		SurvivorMemoryID:  &survivorID,
+		CompactionEventID: &ev.ID,
+	})
 	require.NoError(t, err)
 
 	loaded, err := ds.GetCompactionEvent(ctx, userID, ev.ID)
