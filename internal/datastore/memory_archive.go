@@ -32,77 +32,60 @@ func (d *Datastore) ArchiveMemory(ctx context.Context, userID, memoryID uuid.UUI
 		return nil, fmt.Errorf("%w: the reason is longer than %d characters", ErrMemoryNotArchivable, models.MaxMemoryArchiveReasonRunes)
 	}
 
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	query := tx.Memory.Query().Where(memory.ID(memoryID), memory.HasOwnerWith(user.ID(userID)))
-	query.Modify(lockRowsForUpdate)
-	mem, err := query.Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.MemoryMergeEvent, error) {
+		mem, err := tx.Memory.Query().
+			Where(memory.ID(memoryID), memory.HasOwnerWith(user.ID(userID))).
+			Modify(lockRowsForUpdate).
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			return nil, ErrMemoryNotFound
 		}
-		return nil, err
-	}
-	if why := memoryNotArchivableReason(mem); why != "" {
-		_ = tx.Rollback()
-		return nil, fmt.Errorf("%w: %s", ErrMemoryNotArchivable, why)
-	}
+		if err != nil {
+			return nil, err
+		}
+		if why := memoryNotArchivableReason(mem); why != "" {
+			return nil, fmt.Errorf("%w: %s", ErrMemoryNotArchivable, why)
+		}
 
-	now := time.Now().UTC()
-	if _, err := tx.Memory.UpdateOneID(mem.ID).
-		SetStatus(memory.StatusInactive).
-		SetArchivedAt(now).
-		SetNillableArchivedByPersonalityID(archival.PersonalityID).
-		SetNillableArchivedByChatID(archival.ChatID).
-		SetUpdatedAt(now).
-		Save(ctx); err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
+		now := time.Now().UTC()
+		if err := tx.Memory.UpdateOneID(mem.ID).
+			SetStatus(memory.StatusInactive).
+			SetArchivedAt(now).
+			SetNillableArchivedByPersonalityID(archival.PersonalityID).
+			SetNillableArchivedByChatID(archival.ChatID).
+			SetUpdatedAt(now).
+			Exec(ctx); err != nil {
+			return nil, err
+		}
 
-	id := mem.ID
-	event, err := tx.MemoryMergeEvent.Create().
-		SetUserID(userID).
-		SetSurvivorMemoryID(mem.ID).
-		SetMergeType(entmerge.MergeTypeArchive).
-		SetContent(mem.Content).
-		SetDuplicatesFolded(0).
-		SetSourceMembers([]entschema.MemoryMergeSourceMember{{
-			Content:    mem.Content,
-			Scope:      string(mem.Scope),
-			Confidence: string(models.MemoryConfidenceFromFloat(mem.Confidence)),
-			MemoryID:   &id,
-		}}).
-		SetSnapshot(&entschema.MemoryMergeUndoSnapshot{
-			Version: entschema.MemoryMergeUndoSnapshotVersion,
-			Archival: &entschema.MemoryArchivalSnapshot{
-				PersonalityID: archival.PersonalityID,
-				ChatID:        archival.ChatID,
-				Reason:        reason,
-			},
-		}).
-		SetCreatedAt(now).
-		SetUpdatedAt(now).
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toMemoryMergeEventModel(event), nil
+		event, err := tx.MemoryMergeEvent.Create().
+			SetUserID(userID).
+			SetSurvivorMemoryID(mem.ID).
+			SetMergeType(entmerge.MergeTypeArchive).
+			SetContent(mem.Content).
+			SetDuplicatesFolded(0).
+			SetSourceMembers([]entschema.MemoryMergeSourceMember{{
+				Content:    mem.Content,
+				Scope:      string(mem.Scope),
+				Confidence: string(models.MemoryConfidenceFromFloat(mem.Confidence)),
+				MemoryID:   &mem.ID,
+			}}).
+			SetSnapshot(&entschema.MemoryMergeUndoSnapshot{
+				Version: entschema.MemoryMergeUndoSnapshotVersion,
+				Archival: &entschema.MemoryArchivalSnapshot{
+					PersonalityID: archival.PersonalityID,
+					ChatID:        archival.ChatID,
+					Reason:        reason,
+				},
+			}).
+			SetCreatedAt(now).
+			SetUpdatedAt(now).
+			Save(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return toMemoryMergeEventModel(event), nil
+	})
 }
 
 // memoryNotArchivableReason is why mem cannot be archived by an agent, or "" when it can.
