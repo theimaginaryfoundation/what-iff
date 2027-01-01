@@ -36,6 +36,7 @@ import { personalityCoverUrl } from '../../features/personality/helpers/cover-im
 import { thumbnailCircleToCirclePreviewTransform } from '../../shared/ui/avatar/avatar-thumbnail.helpers';
 import { personalityAccent, personalityAccentSurface } from '../../features/personality/helpers/personality-vm.helpers';
 import { AvatarComponent } from '../../shared/ui/avatar/avatar.component';
+import { initials } from '../../shared/ui/helpers/initials.helpers';
 import { PersonaAccentScopeComponent } from '../../features/personality/picker/persona-accent-scope.component';
 import { serializeFilters } from '../../features/memory/helpers/memory-filter.helpers';
 import { AppSidebarHeaderComponent } from './app-sidebar-header.component';
@@ -236,7 +237,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
           id,
           label,
           coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: toInitials(label),
+          initials: initials(label, 2),
           placeholderColor: colorFromLabel(label),
         };
       })
@@ -269,7 +270,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
           id,
           label: personality.name,
           coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: toInitials(personality.name),
+          initials: initials(personality.name, 2),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
@@ -309,7 +310,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
           id,
           label: personality.name,
           coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: toInitials(personality.name),
+          initials: initials(personality.name, 2),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
@@ -352,7 +353,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
           id,
           label: personality.name,
           coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: toInitials(personality.name),
+          initials: initials(personality.name, 2),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
@@ -400,7 +401,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
           id,
           label: personality.name,
           coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
-          initials: toInitials(personality.name),
+          initials: initials(personality.name, 2),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
@@ -963,11 +964,6 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   personalityForFilter(personalityId: string): Personality | null {
     return this.personalitiesById().get(personalityId) ?? null;
   }
-}
-
-function toInitials(label: string): string {
-  const parts = label.trim().split(/\s+/).filter(Boolean).slice(0, 2);
-  return parts.map(part => part[0]?.toUpperCase() ?? '').join('') || '?';
 }
 
 function colorFromLabel(label: string): string {

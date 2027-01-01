@@ -3,7 +3,6 @@ import { Personality } from '../../../core/models/personality.model';
 import {
   filterAssociationOptions,
   filterMoodsBySelectedPersonalities,
-  initialsForName,
   mcpServerCountLabel,
   moodJobsChipText,
   moodSkillsChipText,
@@ -67,11 +66,6 @@ describe('mode-vm helpers', () => {
     expect(mcpServerCountLabel(1)).toBe('1 connector');
     expect(moodJobsChipText()).toBe('Jobs on');
     expect(toolSilencedCountLabel(3)).toBe('3 silenced');
-  });
-
-  it('creates initials with fallback', () => {
-    expect(initialsForName('Ada Lovelace')).toBe('AL');
-    expect(initialsForName('  ')).toBe('?');
   });
 
   it('filters association options by selected and query', () => {
