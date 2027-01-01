@@ -13093,7 +13093,7 @@ export interface paths {
         put?: never;
         /**
          * Branch a chat ("What if…")
-         * @description Creates a new thread that shares this thread's history up to `message_id` and then diverges (ADR 0x063). Checkpoints split a thread into segments; the branch copies, word for word, the live messages from the start of the segment before the one it branches in, and starts from the summary of everything older (`context_from: checkpoint`). For example, with checkpoints after messages 5 and 25, branching at 30 copies 6-30 on the summary of 0-5. With fewer than two checkpoints before the branch point it copies from the start of the thread with no summary (`thread_start`). Copies thread settings (model, personality, mood, tools, tags, MCP servers, context depth, reasoning effort, agent loop, voice autoplay), each copied message's text, generation metadata and tool calls, and the thread memories from before the branch point. Superseded messages are never copied, and neither are attachments, context snapshots or bookmarks. The parent is not modified. Sandboxed threads, and threads whose earlier history was imported or summarized before checkpoints were recorded (until they have two recorded checkpoints before the branch point), can't be branched (409).
+         * @description Creates a new thread that shares this thread's history up to `message_id` and then diverges (ADR 0x063). Checkpoints split a thread into segments; the branch copies, word for word, the live messages from the start of the segment before the one it branches in, and starts from the summary of everything older (`context_from: checkpoint`). For example, with checkpoints after messages 5 and 25, branching at 30 copies 6-30 on the summary of 0-5. With fewer than two checkpoints before the branch point it copies from the start of the thread with no summary (`thread_start`). A thread with a summary that no recorded checkpoint explains (an import, or a branch) starts the branch from that summary when it covers only shared history; otherwise every message up to the branch point is copied, and a long copy is summarized on the branch's first use (`rehydration_state`). Copies thread settings (model, personality, mood, tools, tags, MCP servers, context depth, reasoning effort, agent loop, voice autoplay), each copied message's text, generation metadata and tool calls, and the thread memories from before the branch point. Superseded messages are never copied, and neither are attachments, context snapshots or bookmarks. The parent is not modified. Sandboxed threads can't be branched (409).
          */
         post: {
             parameters: {
@@ -13147,7 +13147,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The thread can't be branched: it is sandboxed, or its history before the branch point was imported or summarized before checkpoints were recorded */
+                /** @description The thread can't be branched because it is sandboxed */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -13182,7 +13182,7 @@ export interface paths {
         };
         /**
          * Get a chat's branch lineage
-         * @description Returns where this thread was branched from (`parent`, null for original threads; `deleted` when the parent no longer exists; `earlier_messages_summarized` when the branch left out the parent's earliest messages) and the branches taken directly off it (newest first), so the UI can show a "branched from" banner and per-message branch markers.
+         * @description Returns where this thread was branched from (`parent`, null for original threads; `deleted` when the parent no longer exists; `earlier_messages_summarized` when the branch left out the parent's earliest messages, with `earlier_messages_cursor` to list them) and the branches taken directly off it (newest first), so the UI can show a "branched from" banner and per-message branch markers.
          */
         get: {
             parameters: {
@@ -14460,6 +14460,120 @@ export interface paths {
                 };
                 /** @description Chat message not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The deployment's content moderation refused the message (`content_blocked`); no run was started. `details` is ContentBlockedDetails. */
+                451: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Content moderation could not run and the deployment refuses turns it cannot check (`moderation_unavailable`). */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{chatId}/chat-message/{messageId}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Re-run the latest reply
+         * @description Answers the chat's latest user message again. The reply it had is superseded: kept as a past version, but no longer listed in the chat or sent to the model. `messageId` is the user message, not the reply. What the old reply already did (memories, files, tool calls, usage) is not undone. To answer a message whose run failed, use `/retry`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The new run was started; follow `job_id` */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatMessageResponse"];
+                    };
+                };
+                /** @description Invalid ids or not a user message */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The model is not on the account's plan (`model_not_in_plan`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat message not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not the chat's latest turn, or a turn is still running in the chat */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -20572,7 +20686,7 @@ export interface components {
              * @default true
              */
             include_message: boolean;
-            /** @description Optional branch name; defaults to "What if: <parent name>". */
+            /** @description Optional branch name. Defaults to "[fork]: <parent name>", then "[fork 2]: <parent name>" and so on. A branch of a branch is numbered with the original's other branches. */
             name?: string;
         };
         ForkChatResponse: {
@@ -20582,7 +20696,7 @@ export interface components {
             /** @description How many of the parent's thread memories the branch got its own copies of (the live ones from before the branch point). */
             copied_memories: number;
             /**
-             * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary.
+             * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary yet.
              * @enum {string}
              */
             context_from: "checkpoint" | "thread_start";
@@ -20614,6 +20728,8 @@ export interface components {
                 deleted: boolean;
                 /** @description True when this branch did not copy the parent's earliest messages: they reach it only through its summary. False when the parent was deleted. */
                 earlier_messages_summarized: boolean;
+                /** @description Lists those messages: pass it as `cursor` to the parent's `GET /chat/{chatId}/chat-message` to read on above this branch's first message. Absent when there are none. */
+                earlier_messages_cursor?: string;
             } | null;
             branches: components["schemas"]["ChatBranchSummary"][];
         };

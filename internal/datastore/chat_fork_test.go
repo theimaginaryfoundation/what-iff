@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -502,7 +503,7 @@ func TestForkChat_IgnoresOtherUsersCheckpoints(t *testing.T) {
 	require.Empty(t, forkRow(t, ds, res.Chat.ID).CheckpointSummary)
 }
 
-func TestBranchOmitsParentHistory(t *testing.T) {
+func TestBranchEarlierHistoryCursor(t *testing.T) {
 	t.Parallel()
 	ds, cleanup := newChatForkTestDatastore(t)
 	defer cleanup()
@@ -518,20 +519,29 @@ func TestBranchOmitsParentHistory(t *testing.T) {
 	empty, err := ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[0]})
 	require.NoError(t, err)
 
-	omits, err := ds.BranchOmitsParentHistory(ctx, f.userID, fromStart.Chat.ID, f.chatID)
-	require.NoError(t, err)
-	require.False(t, omits)
-	omits, err = ds.BranchOmitsParentHistory(ctx, f.userID, fromCheckpoint.Chat.ID, f.chatID)
-	require.NoError(t, err)
-	require.True(t, omits)
-	omits, err = ds.BranchOmitsParentHistory(ctx, f.userID, empty.Chat.ID, f.chatID)
-	require.NoError(t, err)
-	require.False(t, omits)
-
+	cursorAbove := func(userID, branchID uuid.UUID) string {
+		cursor, err := ds.BranchEarlierHistoryCursor(ctx, userID, branchID, f.chatID)
+		require.NoError(t, err)
+		return cursor
+	}
+	require.Empty(t, cursorAbove(f.userID, fromStart.Chat.ID))
+	require.Empty(t, cursorAbove(f.userID, empty.Chat.ID))
 	other := createAgentJobTestUser(t, ds)
-	omits, err = ds.BranchOmitsParentHistory(ctx, other, fromCheckpoint.Chat.ID, f.chatID)
+	require.Empty(t, cursorAbove(other, fromCheckpoint.Chat.ID), "another account learns nothing")
+
+	// The cursor lists exactly the parent's messages before the first copied one, newest first.
+	sentAt, id, err := models.DecodeMessageCursor(cursorAbove(f.userID, fromCheckpoint.Chat.ID))
 	require.NoError(t, err)
-	require.False(t, omits, "another account learns nothing")
+	before, ok := newMessageCursor(sentAt, id)
+	require.True(t, ok, "the message list takes this cursor")
+	parentMessages := ds.dbClient.ChatMessage.Query().Where(chatmessage.HasChatWith(entchat.ID(f.chatID)))
+	above, err := pageMessages(parentMessages, messagePage{Size: 50, From: before}).IDs(ctx)
+	require.NoError(t, err)
+	first := slices.Index(f.messageIDs, *fromCheckpoint.CopiedFromMessageID)
+	want := slices.Clone(f.messageIDs[:first])
+	slices.Reverse(want)
+	require.NotEmpty(t, want)
+	require.Equal(t, want, above)
 }
 
 func TestListChatBranchesAndGetChatName(t *testing.T) {

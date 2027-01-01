@@ -69,6 +69,9 @@ type ChatLineageParent struct {
 	// messages: they reach the branch's model only through its summary. False when the parent is
 	// gone (it can no longer be checked).
 	EarlierMessagesSummarized bool `json:"earlier_messages_summarized"`
+	// EarlierMessagesCursor lists those messages: pass it as cursor to the parent's message list to
+	// carry on reading above the branch's first message. Empty when there are none.
+	EarlierMessagesCursor string `json:"earlier_messages_cursor,omitempty"`
 }
 
 // ChatLineage is a thread's place in its branch tree: where it came from and what branched off it.

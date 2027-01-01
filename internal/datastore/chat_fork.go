@@ -511,11 +511,11 @@ func (d *Datastore) GetChatName(ctx context.Context, userID, chatID uuid.UUID) (
 	return row.Name, nil
 }
 
-// BranchOmitsParentHistory reports whether a branch left out the start of its parent's history:
-// the parent still has a live message sent before the branch's earliest message (copies keep their
-// sent_at). That is the checkpoint path of ForkChat, where those turns are in the branch's summary
-// only. False when the branch has no messages or either thread is not the user's.
-func (d *Datastore) BranchOmitsParentHistory(ctx context.Context, userID, branchID, parentID uuid.UUID) (bool, error) {
+// BranchEarlierHistoryCursor is where the parent's history carries on above a branch: a cursor for
+// ListChatMessagesBefore on the parent that starts at its newest live message sent before the
+// branch's earliest (copies keep their times). Empty when the branch left nothing out, has no
+// messages, or either thread is not the user's.
+func (d *Datastore) BranchEarlierHistoryCursor(ctx context.Context, userID, branchID, parentID uuid.UUID) (string, error) {
 	first, err := d.dbClient.ChatMessage.Query().
 		Where(
 			chatmessage.HasChatWith(entchat.ID(branchID), entchat.HasOwnerWith(user.ID(userID))),
@@ -525,16 +525,26 @@ func (d *Datastore) BranchOmitsParentHistory(ctx context.Context, userID, branch
 		Select(chatmessage.FieldSentAt).
 		First(ctx)
 	if ent.IsNotFound(err) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return d.dbClient.ChatMessage.Query().
+	newest, err := d.dbClient.ChatMessage.Query().
 		Where(
 			chatmessage.HasChatWith(entchat.ID(parentID), entchat.HasOwnerWith(user.ID(userID))),
 			chatmessage.SupersededAtIsNil(),
 			chatmessage.SentAtLT(first.SentAt),
 		).
-		Exist(ctx)
+		Order(ent.Desc(chatmessage.FieldSentAt)).
+		Select(chatmessage.FieldSentAt).
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	// A cursor lists what comes before it; the highest id keeps every message sent at that time.
+	return models.EncodeMessageCursor(newest.SentAt, uuid.Max), nil
 }

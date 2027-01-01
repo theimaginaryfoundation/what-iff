@@ -195,6 +195,64 @@ func (h *Handler) RetryChatMessage(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, resp)
 }
 
+// RegenerateChatMessage POST /chat/{chatId}/chat-message/{messageId}/regenerate — answer the chat's
+// latest turn again. messageId is its user message; the reply it had is superseded (kept, but out of
+// the thread) and a new run is started.
+func (h *Handler) RegenerateChatMessage(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserIDFromContext(r.Context())
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
+		return
+	}
+	vars := mux.Vars(r)
+	chatID, err := uuid.Parse(vars["chatId"])
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid chat ID", err)
+		return
+	}
+	messageID, err := uuid.Parse(vars["messageId"])
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid message ID", err)
+		return
+	}
+	if h.messageAgent == nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Message agent not configured", nil)
+		return
+	}
+	// RegenerateTurn finds the chat from the message, so the path's chat is checked here.
+	msg, err := h.ds.GetChatMessage(r.Context(), userID, messageID)
+	if err == nil && msg.ChatID != chatID {
+		err = datastore.ErrChatMessageNotFound
+	}
+	var resp *models.ChatMessageResponse
+	if err == nil {
+		resp, err = h.messageAgent.RegenerateTurn(metering.WithTurnSource(r.Context(), metering.TurnSourceApp), messageID, nil)
+	}
+	if err != nil {
+		h.respondRegenerateError(w, err)
+		return
+	}
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusAccepted, resp)
+}
+
+func (h *Handler) respondRegenerateError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, datastore.ErrChatMessageNotFound):
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat message not found in this chat", err)
+	case errors.Is(err, agent.ErrTurnNotUserMessage):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Only a user message's reply can be re-run", err)
+	case errors.Is(err, agent.ErrTurnNotLatest), errors.Is(err, agent.ErrTurnSuperseded):
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Only the latest reply in a thread can be re-run", err)
+	case errors.Is(err, agent.ErrTurnRunning):
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "This thread is still working on a reply", err)
+	case handlerutils.RespondIfAccountRefused(w, h.logger, err),
+		handlerutils.RespondIfPlanLimited(w, h.logger, err),
+		handlerutils.RespondIfModerationRefused(w, h.logger, err):
+	default:
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to re-run the reply", err)
+	}
+}
+
 // GetActiveChatMessageJob GET /chat/{chatId}/chat-message/{messageId}/active-job — non-terminal job for resume after refresh.
 func (h *Handler) GetActiveChatMessageJob(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())

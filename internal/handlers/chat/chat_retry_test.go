@@ -23,6 +23,8 @@ type retryAgentStub struct {
 	resp       *models.ChatMessageResponse
 	err        error
 	turnSource string
+	// regenerated lists the messages RegenerateTurn was called for.
+	regenerated []uuid.UUID
 }
 
 func (r *retryAgentStub) HandleUserMessage(ctx context.Context, request models.ChatMessage) (*models.ChatMessageResponse, error) {
@@ -31,6 +33,12 @@ func (r *retryAgentStub) HandleUserMessage(ctx context.Context, request models.C
 
 func (r *retryAgentStub) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid.UUID) (*models.ChatMessageResponse, error) {
 	r.turnSource = metering.TurnSourceFromContext(ctx)
+	return r.resp, r.err
+}
+
+func (r *retryAgentStub) RegenerateTurn(ctx context.Context, userMessageID uuid.UUID, opts *models.TurnOptions) (*models.ChatMessageResponse, error) {
+	r.turnSource = metering.TurnSourceFromContext(ctx)
+	r.regenerated = append(r.regenerated, userMessageID)
 	return r.resp, r.err
 }
 
@@ -234,4 +242,62 @@ func TestRetryChatMessage_ModerationRefusalIs451(t *testing.T) {
 	var body models.ErrorResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
 	require.Equal(t, models.ErrCodeContentBlocked, body.Code)
+}
+
+func TestRegenerateChatMessage(t *testing.T) {
+	t.Parallel()
+
+	chatID, msgID := uuid.New(), uuid.New()
+	// serve posts to the message's regenerate route in pathChat, for a message that lives in chatID.
+	serve := func(pathChat uuid.UUID, a *retryAgentStub) *httptest.ResponseRecorder {
+		h := &Handler{
+			ds:           &retryStoreStub{msg: &models.ChatMessage{ID: msgID, ChatID: chatID, Origin: models.MessageOriginUser}},
+			logger:       zap.NewNop(),
+			messageAgent: a,
+		}
+		router := mux.NewRouter()
+		h.RegisterRoutes(router)
+		req := httptest.NewRequest(http.MethodPost, "/chat/"+pathChat.String()+"/chat-message/"+msgID.String()+"/regenerate", nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	t.Run("starts a run and returns its job", func(t *testing.T) {
+		t.Parallel()
+		a := &retryAgentStub{resp: &models.ChatMessageResponse{ID: msgID, JobID: "job-1", Type: agent.JobTypeChatMessage}}
+		w := serve(chatID, a)
+		require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+		var body models.ChatMessageResponse
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+		require.Equal(t, "job-1", body.JobID)
+		require.Equal(t, []uuid.UUID{msgID}, a.regenerated)
+		require.Equal(t, metering.TurnSourceApp, a.turnSource)
+	})
+
+	t.Run("a message of another chat is 404 and nothing is taken back", func(t *testing.T) {
+		t.Parallel()
+		a := &retryAgentStub{}
+		require.Equal(t, http.StatusNotFound, serve(uuid.New(), a).Code)
+		require.Empty(t, a.regenerated)
+	})
+
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"gone":               {datastore.ErrChatMessageNotFound, http.StatusNotFound},
+		"a reply":            {agent.ErrTurnNotUserMessage, http.StatusBadRequest},
+		"not the latest":     {agent.ErrTurnNotLatest, http.StatusConflict},
+		"taken back":         {agent.ErrTurnSuperseded, http.StatusConflict},
+		"still running":      {agent.ErrTurnRunning, http.StatusConflict},
+		"refused by content": {&models.ContentBlockedError{Stage: models.ModerationStageInput}, http.StatusUnavailableForLegalReasons},
+		"anything else":      {errors.New("db down"), http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, serve(chatID, &retryAgentStub{err: tc.err}).Code)
+		})
+	}
 }

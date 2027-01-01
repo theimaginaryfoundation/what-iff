@@ -151,13 +151,14 @@ func (h *Handler) GetChatLineage(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 			parent.Name = name
-			omits, err := h.ds.BranchOmitsParentHistory(r.Context(), userID, chatID, *chat.ForkedFromChatID)
+			cursor, err := h.ds.BranchEarlierHistoryCursor(r.Context(), userID, chatID, *chat.ForkedFromChatID)
 			if err != nil {
 				h.logger.Error("chat lineage: failed to compare with parent", zap.String("chat_id", chatID.String()), zap.Error(err))
 				handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to load chat lineage", err)
 				return
 			}
-			parent.EarlierMessagesSummarized = omits
+			parent.EarlierMessagesSummarized = cursor != ""
+			parent.EarlierMessagesCursor = cursor
 		}
 		lineage.Parent = parent
 	}
