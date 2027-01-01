@@ -112,181 +112,129 @@ func toUserModel(u *ent.User) *models.UserResponse {
 
 // CreateUser creates a new user in the database
 func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterRequest) (*models.UserResponse, *models.TokenPair, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, nil, err
-	}
-
-	// Rollback handling
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	var tokens *models.TokenPair
+	u, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.User, error) {
+		// Check if username already exists
+		exists, err := tx.User.Query().Where(signsInAs(userReq.Username)).Exist(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T("user.username_check_failed"), zap.Error(err))
+			return nil, err
 		}
-	}()
 
-	// Check if username already exists
-	exists, err := tx.User.Query().Where(signsInAs(userReq.Username)).Exist(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("user.username_check_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if exists {
+			return nil, ErrUsernameExists
 		}
-		return nil, nil, err
-	}
 
-	if exists {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Check if email already exists
+		exists, err = tx.User.Query().Where(signsInAs(userReq.Email)).Exist(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T("user.email_check_failed"), zap.Error(err))
+			return nil, err
 		}
-		return nil, nil, ErrUsernameExists
-	}
 
-	// Check if email already exists
-	exists, err = tx.User.Query().Where(signsInAs(userReq.Email)).Exist(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("user.email_check_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if exists {
+			return nil, ErrEmailExists
 		}
-		return nil, nil, err
-	}
 
-	if exists {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Hash the password
+		passwordHash, err := auth.HashPassword(userReq.Password)
+		if err != nil {
+			d.logger.Error(i18n.T("user.password_hash_failed"), zap.Error(err))
+			return nil, err
 		}
-		return nil, nil, ErrEmailExists
-	}
 
-	// Hash the password
-	passwordHash, err := auth.HashPassword(userReq.Password)
-	if err != nil {
-		d.logger.Error(i18n.T("user.password_hash_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Get default role ID
+		defaultRoleID, err := d.getDefaultRoleID(ctx, tx)
+		if err != nil {
+			d.logger.Error(i18n.T("user.default_role_failed"), zap.Error(err))
+			return nil, err
 		}
-		return nil, nil, err
-	}
 
-	// Get default role ID
-	defaultRoleID, err := d.getDefaultRoleID(ctx, tx)
-	if err != nil {
-		d.logger.Error(i18n.T("user.default_role_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Create the user
+		userBuilder := tx.User.Create().
+			SetUsername(userReq.Username).
+			SetEmail(userReq.Email).
+			SetPasswordHash(passwordHash).
+			SetFirstName(userReq.FirstName).
+			SetLastName(userReq.LastName).
+			AddRoleIDs(defaultRoleID)
+
+		// Set terms acceptance timestamp if terms were accepted
+		if userReq.TermsAccepted {
+			userBuilder = userBuilder.SetTermsAcceptedAt(time.Now())
 		}
-		return nil, nil, err
-	}
 
-	// Create the user
-	userBuilder := tx.User.Create().
-		SetUsername(userReq.Username).
-		SetEmail(userReq.Email).
-		SetPasswordHash(passwordHash).
-		SetFirstName(userReq.FirstName).
-		SetLastName(userReq.LastName).
-		AddRoleIDs(defaultRoleID)
+		u, err := userBuilder.Save(ctx)
 
-	// Set terms acceptance timestamp if terms were accepted
-	if userReq.TermsAccepted {
-		userBuilder = userBuilder.SetTermsAcceptedAt(time.Now())
-	}
-
-	u, err := userBuilder.Save(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("create.failed", "Entity", "user"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err != nil {
+			d.logger.Error(i18n.T1("create.failed", "Entity", "user"), zap.Error(err))
+			return nil, err
 		}
-		return nil, nil, err
-	}
 
-	// Load user with role for response
-	u, err = tx.User.Query().
-		Where(user.ID(u.ID)).
-		WithRoles().
-		Only(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("user.load_with_role_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Load user with role for response
+		u, err = tx.User.Query().
+			Where(user.ID(u.ID)).
+			WithRoles().
+			Only(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T("user.load_with_role_failed"), zap.Error(err))
+			return nil, err
 		}
-		return nil, nil, err
-	}
 
-	// No catalog means no default yet: the account gets one when it enables a model.
-	defaultModel, err := resolveDefaultModelTx(ctx, tx)
-	if ent.IsNotFound(err) {
-		defaultModel, err = nil, nil
-	}
-	if err != nil {
-		d.logger.Error(i18n.T1("user.default_model_failed", "Model", getDefaultModelName()), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// No catalog means no default yet: the account gets one when it enables a model.
+		defaultModel, err := resolveDefaultModelTx(ctx, tx)
+		if ent.IsNotFound(err) {
+			defaultModel, err = nil, nil
 		}
-		return nil, nil, err
-	}
-
-	// Create user preferences
-	prefsCreate := tx.UserPreference.Create().
-		SetUserID(u.ID).
-		SetTheme(defaultTheme)
-	if defaultModel != nil {
-		prefsCreate.SetModelID(defaultModel.ID)
-	}
-	_, err = prefsCreate.Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("create.failed", "Entity", "user preferences"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err != nil {
+			d.logger.Error(i18n.T1("user.default_model_failed", "Model", getDefaultModelName()), zap.Error(err))
+			return nil, err
 		}
-		return nil, nil, err
-	}
 
-	// Run any linked per-user creation hook inside the transaction (nil in the
-	// open-source build, so account creation has no extra side effects).
-	if userCreatedTxHook != nil {
-		if err := userCreatedTxHook(ctx, tx, u.ID); err != nil {
-			d.logger.Error(i18n.T1("create.failed", "Entity", "user setup"), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Create user preferences
+		prefsCreate := tx.UserPreference.Create().
+			SetUserID(u.ID).
+			SetTheme(defaultTheme)
+		if defaultModel != nil {
+			prefsCreate.SetModelID(defaultModel.ID)
+		}
+		_, err = prefsCreate.Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("create.failed", "Entity", "user preferences"), zap.Error(err))
+			return nil, err
+		}
+
+		// Run any linked per-user creation hook inside the transaction (nil in the
+		// open-source build, so account creation has no extra side effects).
+		if userCreatedTxHook != nil {
+			if err := userCreatedTxHook(ctx, tx, u.ID); err != nil {
+				d.logger.Error(i18n.T1("create.failed", "Entity", "user setup"), zap.Error(err))
+				return nil, err
 			}
-			return nil, nil, err
 		}
-	}
 
-	// Generate tokens
-	tokenPair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
+		// Generate tokens
+		pair, refreshTokenID, err := auth.GenerateTokenPair(u.ID)
+		if err != nil {
+			d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
+			return nil, err
+		}
+
+		// Update last login time and refresh token ID
+		_, err = tx.User.UpdateOneID(u.ID).
+			SetLastLogin(time.Now()).
+			SetRefreshTokenID(refreshTokenID).
+			SetUpdatedAt(time.Now()).
+			Save(ctx)
+
+		if err != nil {
+			d.logger.Error(i18n.T("user.last_login_update_failed"), zap.Error(err))
+			return nil, err
+		}
+		tokens = &models.TokenPair{AccessToken: pair.AccessToken, RefreshToken: pair.RefreshToken}
+		return u, nil
+	})
 	if err != nil {
-		d.logger.Error(i18n.T("user.token_generate_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, nil, err
-	}
-
-	// Update last login time and refresh token ID
-	_, err = tx.User.UpdateOneID(u.ID).
-		SetLastLogin(time.Now()).
-		SetRefreshTokenID(refreshTokenID).
-		SetUpdatedAt(time.Now()).
-		Save(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T("user.last_login_update_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, nil, err
 	}
 
@@ -294,10 +242,7 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 	// fails the signup.
 	d.RunUserProvisionedHooks(ctx, u.ID)
 
-	return toUserModel(u), &models.TokenPair{
-		AccessToken:  tokenPair.AccessToken,
-		RefreshToken: tokenPair.RefreshToken,
-	}, nil
+	return toUserModel(u), tokens, nil
 }
 
 func getDefaultModelName() string {
@@ -440,24 +385,13 @@ func (d *Datastore) SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UU
 		return models.CurrentTimezoneReport{}, err
 	}
 
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return models.CurrentTimezoneReport{}, err
-	}
-	report, err := setUserCurrentTimezoneTx(ctx, tx, userID, tz, reportedAt, time.Now().UTC())
-	if err != nil {
-		_ = tx.Rollback()
-		if !errors.Is(err, ErrUserNotFound) {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (models.CurrentTimezoneReport, error) {
+		report, err := setUserCurrentTimezoneTx(ctx, tx, userID, tz, reportedAt, time.Now().UTC())
+		if err != nil && !errors.Is(err, ErrUserNotFound) {
 			d.logger.Error(i18n.T1("update.failed", "Entity", "user current timezone"), zap.Error(err))
 		}
-		return models.CurrentTimezoneReport{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return models.CurrentTimezoneReport{}, err
-	}
-	return report, nil
+		return report, err
+	})
 }
 
 func setUserCurrentTimezoneTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, tz string, reportedAt, now time.Time) (models.CurrentTimezoneReport, error) {
