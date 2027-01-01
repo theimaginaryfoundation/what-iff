@@ -20088,11 +20088,11 @@ export interface components {
         ReasoningSupport: "none" | "optional" | "toggle" | "always";
         /**
          * @description The vendor the generate_image tool and the image ritual call: OpenAI (GPT Image),
-         *     Google (Gemini image), z.ai (GLM-Image) or Qwen (Qwen-Image). Defaults to `openai`
+         *     Google (Gemini image), z.ai (GLM-Image), Qwen (Qwen-Image) or Meta (Muse Image). Defaults to `openai`
          *     for a user who never chose.
          * @enum {string}
          */
-        ImageGenerationProvider: "openai" | "google" | "zai" | "qwen";
+        ImageGenerationProvider: "openai" | "google" | "zai" | "qwen" | "meta";
         /**
          * @description The writable subset of user preferences.
          *

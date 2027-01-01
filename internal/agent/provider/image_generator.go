@@ -48,6 +48,7 @@ var ImageGenerationProviders = []models.ModelProvider{
 	models.ModelProviderGoogle,
 	models.ModelProviderZAI,
 	models.ModelProviderQwen,
+	models.ModelProviderMeta,
 }
 
 // IsImageGenerationProvider reports whether p has an ImageGenerator.
@@ -115,6 +116,8 @@ type imageHTTPClient struct {
 	client *http.Client
 	// retryDelays overrides defaultImageRetryDelays and defaultDownloadRetryDelays (tests).
 	retryDelays []time.Duration
+	// maxRetryAfter replaces maxImageRetryAfter for a vendor that asks for longer waits.
+	maxRetryAfter time.Duration
 }
 
 func (c imageHTTPClient) httpClient() *http.Client {
@@ -130,7 +133,7 @@ func (c imageHTTPClient) httpClient() *http.Client {
 // to four at once, so a short backoff turns most 429s into images.
 var defaultImageRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second}
 
-// maxImageRetryAfter caps a server-requested Retry-After.
+// maxImageRetryAfter caps a server-requested Retry-After, unless the client sets maxRetryAfter.
 const maxImageRetryAfter = 15 * time.Second
 
 // imageResponse is one raw answer from an image endpoint.
@@ -147,6 +150,18 @@ func (c imageHTTPClient) delays() []time.Duration {
 		return c.retryDelays
 	}
 	return defaultImageRetryDelays
+}
+
+// retryWait is the wait before a retry: what the server asked for, up to the client's cap, or else
+// the default backoff.
+func (c imageHTTPClient) retryWait(backoff, retryAfter time.Duration) time.Duration {
+	if retryAfter <= 0 {
+		return backoff
+	}
+	if c.maxRetryAfter > 0 {
+		return min(retryAfter, c.maxRetryAfter)
+	}
+	return min(retryAfter, maxImageRetryAfter)
 }
 
 // postJSON POSTs body to endpoint and decodes a 2xx response into out,
@@ -176,11 +191,7 @@ func (c imageHTTPClient) postJSON(ctx context.Context, endpoint string, headers 
 		if !retryable || attempt >= len(delays) {
 			return apiErr
 		}
-		wait := delays[attempt]
-		if resp.retryAfter > 0 {
-			wait = min(resp.retryAfter, maxImageRetryAfter)
-		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(c.retryWait(delays[attempt], resp.retryAfter))
 		select {
 		case <-ctx.Done():
 			timer.Stop()

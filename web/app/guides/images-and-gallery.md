@@ -22,7 +22,7 @@ Your personality decides these for each request, and you can steer any of them i
 
 ### <a id="provider"></a>Choosing the image provider
 
-If more than one image provider is available, you can choose which one makes your images in **Profile & Settings → Profile → Image generation → Image provider**. The options are **OpenAI (GPT Image)**, **Google (Gemini image)**, **Z.ai (GLM-Image)** and **Qwen (Qwen-Image)**. You can also switch it for a single thread from the **Generate Image** tool in the thread's **Tools** tab. Each provider has its own style and price, so it's worth trying a couple.
+If more than one image provider is available, you can choose which one makes your images in **Profile & Settings → Profile → Image generation → Image provider**. The options are **OpenAI (GPT Image)**, **Google (Gemini image)**, **Z.ai (GLM-Image)**, **Qwen (Qwen-Image)** and **Meta (Muse Image)**. You can also switch it for a single thread from the **Generate Image** tool in the thread's **Tools** tab. Each provider has its own style and price, so it's worth trying a couple.
 
 Portraits and expressions always use OpenAI, whatever you pick here.
 
@@ -32,7 +32,7 @@ To change an image you already have, ask in the same thread: "make the sky storm
 
 You can also hand it up to three reference images to work from, such as a photo of your dog, a colour palette, or a sketch of the layout you want. Attach them to your message (or type `/gallery` to pick from your Gallery) and say what each one is for.
 
-**Only OpenAI and Google can edit images.** If your provider is Z.ai or Qwen, your personality will tell you to switch providers first.
+**Only OpenAI and Google can edit images.** If your provider is Z.ai, Qwen or Meta, your personality will tell you to switch providers first.
 
 ### <a id="markup"></a>Show it what to change: Mark up
 
