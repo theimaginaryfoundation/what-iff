@@ -111,6 +111,7 @@ func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID,
 	case errors.Is(err, errChatAlreadyImported):
 		result.Skipped++
 	case errors.Is(err, errImportCancelled):
+		// Nothing to record: ImportChats sees the cancellation and returns it.
 	default:
 		step := "saving the conversation" // the transaction could not start or commit
 		if failed := (*importStepError)(nil); errors.As(err, &failed) {
