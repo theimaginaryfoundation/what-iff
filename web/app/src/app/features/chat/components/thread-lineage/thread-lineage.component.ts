@@ -14,12 +14,12 @@ import { ThreadLineage } from '../../thread-actions';
     @if (lineage().parent; as parent) {
       <nav class="lineage" aria-label="Forked thread">
         <ui-fork-icon [size]="13" />
-        <span>
+        <span class="lineage__text">
           Forked from
           @if (parent.deleted) {
             a deleted thread
           } @else {
-            <a [routerLink]="['/chat', parent.id]">{{ parent.name }}</a>
+            <a [routerLink]="['/chat', parent.id]" [title]="parent.name">{{ parent.name }}</a>
           }
         </span>
       </nav>
@@ -35,9 +35,14 @@ import { ThreadLineage } from '../../thread-actions';
       gap: 0.5rem;
       padding: 0.375rem 1rem;
     }
+    .lineage__text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     a {
       color: var(--color-accent);
-      overflow-wrap: anywhere;
       text-decoration: underline;
     }
   `,

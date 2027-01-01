@@ -60,6 +60,7 @@ import {
   needsJobRunPlaceholder,
   needsPendingAssistantPlaceholder,
   pendingAssistantPlaceholderMessage,
+  withForkDividers,
 } from './helpers/message-grouping.helpers';
 import { ChatSessionService } from './chat-session.service';
 import { isChatSendFailed, isChatSendSucceeded } from './chat-send-result';
@@ -214,7 +215,11 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
   readonly groups = computed(() => {
     const messages = this.session.messages();
-    let grouped = groupMessages(messages);
+    const thread = this.session.thread();
+    let grouped =
+      thread && this.threadLineage()?.parent
+        ? withForkDividers(messages, { chatId: thread.id, createdAt: thread.created_at })
+        : groupMessages(messages);
     grouped = withExpressionRuns(
       grouped,
       this.expressionRuns.runs(),

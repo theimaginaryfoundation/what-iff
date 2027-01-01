@@ -6,7 +6,8 @@ import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../chat.constants';
 import { toolCallsOutsideAgentRun } from './agent-run.helpers';
 import type { ExpressionRunItem } from './expression-runs.helpers';
 
-export type GroupedItem = MessageGroupItem | ToolCallGroupItem | ModelChangeDividerItem | SystemMessageItem | ExpressionRunItem;
+export type GroupedItem =
+  MessageGroupItem | ToolCallGroupItem | ModelChangeDividerItem | ForkDividerItem | SystemMessageItem | ExpressionRunItem;
 
 export interface MessageGroupItem {
   readonly kind: 'message-group';
@@ -30,6 +31,14 @@ export interface ModelChangeDividerItem {
   readonly kind: 'model-change-divider';
   readonly model: string;
   readonly previousModel?: string;
+  readonly messageId: string;
+}
+
+/** A fork's two joins; see `withForkDividers`. */
+export interface ForkDividerItem {
+  readonly kind: 'fork-divider';
+  /** `forked`: new messages start below. `original`: the messages above were not copied. */
+  readonly join: 'forked' | 'original';
   readonly messageId: string;
 }
 
@@ -101,6 +110,36 @@ export function groupMessages(messages: readonly ChatMessage[]): GroupedItem[] {
   }
 
   return groups;
+}
+
+/**
+ * Marks a fork's two joins in its history:
+ * - where it was forked: before the first message sent after the fork was made (the copies keep
+ *   their times), or after the last one while nothing has been sent;
+ * - where its copies start, when the thread it came from continues above them. Those messages
+ *   belong to the other thread, so their `chat_id` is that thread's.
+ */
+export function withForkDividers(
+  messages: readonly ChatMessage[],
+  fork: { readonly chatId: string; readonly createdAt: string },
+  group: (messages: readonly ChatMessage[]) => GroupedItem[] = groupMessages,
+): GroupedItem[] {
+  const firstOwn = messages.findIndex(m => m.chat_id === fork.chatId);
+  if (firstOwn < 0) return group(messages);
+  const made = Date.parse(fork.createdAt);
+  const firstNew = messages.findIndex((m, i) => i >= firstOwn && Date.parse(m.sent_at) > made);
+  const forkedAt = firstNew < 0 ? messages.length : firstNew;
+  const divider = (join: ForkDividerItem['join'], at: number): ForkDividerItem => ({
+    kind: 'fork-divider',
+    join,
+    messageId: messages[Math.min(at, messages.length - 1)].id,
+  });
+  return [
+    ...(firstOwn > 0 ? [...group(messages.slice(0, firstOwn)), divider('original', firstOwn)] : []),
+    ...group(messages.slice(firstOwn, forkedAt)),
+    divider('forked', forkedAt),
+    ...group(messages.slice(forkedAt)),
+  ];
 }
 
 function isSystemMessage(message: ChatMessage): boolean {

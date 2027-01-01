@@ -129,14 +129,13 @@ function respond(req: HttpRequest<unknown>): unknown {
       return { job_id, job_type: 'chat_message', status: 'processing', message_id: pending.userMessageId };
     }
     if (child === 'chat-message') {
-      const message = thread.messages.find(m => m.id === childId);
+      const message = threads.flatMap(t => t.messages).find(m => m.id === childId);
       if (leaf === 'bookmark' && message) {
         message.bookmarked = req.method === 'DELETE' ? false : body['bookmarked'] !== false;
         save(threads);
         return message;
       }
-      // Newest first, as the API returns them.
-      if (read && !childId) return page([...thread.messages].reverse());
+      if (read && !childId) return messagePage(withOriginalHistory(thread, threads), url.searchParams);
       if (req.method === 'POST' && !childId) {
         const sent = sampleTurn(thread, String(body['message'] ?? ''));
         save(threads);
@@ -182,13 +181,46 @@ function deliverReruns(threads: PreviewThread[]): boolean {
   return delivered;
 }
 
-/** "Fork - Name", then "Fork 2 - Name": a fork of a fork keeps the original's name. */
+/** The longest thread name the API takes. */
+const MAX_NAME = 200;
+
+/** "[fork]: Name", then "[fork 2]: Name": a fork of a fork keeps the original's name. */
 function forkName(source: string, threads: PreviewThread[]): string {
-  const original = source.replace(/^Fork( \d+)? - /, '');
+  const original = source.replace(/^(\[fork( \d+)?\]: )+/, '');
   const taken = new Set(threads.map(t => t.chat.name));
-  let name = `Fork - ${original}`;
-  for (let n = 2; taken.has(name); n++) name = `Fork ${n} - ${original}`;
-  return name;
+  const named = (n: number) => [...`[fork${n > 1 ? ` ${n}` : ''}]: ${original}`].slice(0, MAX_NAME).join('');
+  let n = 1;
+  while (taken.has(named(n))) n++;
+  return named(n);
+}
+
+/**
+ * Where a fork's copies start: after the second-to-last checkpoint before the chosen reply, as the
+ * API picks it (ADR 0x063). The fork has anything older as a summary.
+ */
+function copyStart(messages: readonly ChatMessage[], end: number): number {
+  const checkpoints = messages.flatMap((m, i) => (m.checkpoint_completed_at && i < end - 1 ? [i] : []));
+  return checkpoints.length > 1 ? checkpoints[checkpoints.length - 2] + 1 : 0;
+}
+
+/**
+ * A thread's messages, oldest first, carrying on above a fork's first copy into the thread it came
+ * from while that still exists. Those keep their own `chat_id`.
+ */
+function withOriginalHistory(thread: PreviewThread, threads: PreviewThread[]): ChatMessage[] {
+  const parent = threads.find(t => t.chat.id === thread.forkedFrom);
+  const first = thread.messages[0];
+  if (!parent || !first) return thread.messages;
+  return [...withOriginalHistory(parent, threads).filter(m => m.sent_at < first.sent_at), ...thread.messages];
+}
+
+/** One page of a thread, newest first, with a cursor while older messages are left. */
+function messagePage(messages: readonly ChatMessage[], params: URLSearchParams) {
+  const newestFirst = [...messages].reverse();
+  const start = newestFirst.findIndex(m => m.id === params.get('cursor')) + 1;
+  const results = newestFirst.slice(start, start + Number(params.get('limit') ?? 50));
+  const more = start + results.length < newestFirst.length;
+  return { ...page(results), total_count: messages.length, next_cursor: more ? results.at(-1)?.id : undefined };
 }
 
 /** Adds the person's message and a sample reply to a thread, answering as the send endpoint does. */
@@ -213,8 +245,8 @@ function sampleTurn(thread: PreviewThread, text: string) {
 
 /**
  * Fork and Re-run over the sample data. Both reload, so every part of the screen reads the change.
- * A fork copies through the chosen reply into a new thread and leaves bookmarks behind, as the API
- * does (ADR 0x063). The name is ours, sent as the API's `name`: forks are numbered, never stacked.
+ * A fork copies up to the chosen reply into a new thread, from `copyStart`, and leaves bookmarks
+ * behind, as the API does (ADR 0x063). Forks are numbered, never stacked.
  */
 const previewThreadActions: ThreadActions = {
   fork(message: ChatMessage): void {
@@ -230,9 +262,12 @@ const previewThreadActions: ThreadActions = {
         id,
         name: forkName(source.chat.name, threads),
         is_favorite: false,
+        created_at: new Date().toISOString(),
         last_message_time: new Date().toISOString(),
       },
-      messages: source.messages.slice(0, end).map(m => ({ ...m, id: crypto.randomUUID(), chat_id: id, bookmarked: false })),
+      messages: source.messages
+        .slice(copyStart(source.messages, end), end)
+        .map(m => ({ ...m, id: crypto.randomUUID(), chat_id: id, bookmarked: false })),
     });
     save(threads);
     location.assign(`/chat/${id}`);

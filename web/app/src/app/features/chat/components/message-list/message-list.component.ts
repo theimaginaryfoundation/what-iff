@@ -16,7 +16,7 @@ import {
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ToolCall } from '../../../../core/models/toolcall.model';
-import { GroupedItem } from '../../helpers/message-grouping.helpers';
+import { ForkDividerItem, GroupedItem } from '../../helpers/message-grouping.helpers';
 import { MessageGroupComponent } from '../message-group/message-group.component';
 import { ToolCallGroupComponent } from '../tool-call-group/tool-call-group.component';
 import { ExpressionCandidatesCardComponent } from '../expression-candidates-card/expression-candidates-card.component';
@@ -87,6 +87,13 @@ interface AssistantVisual {
                     item.previousModel ? 'Model changed from ' + item.previousModel + ' to ' + item.model : 'Model changed to ' + item.model
                   }}
                 </span>
+                <span class="message-list__divider-line" aria-hidden="true"></span>
+              </div>
+            }
+            @case ('fork-divider') {
+              <div class="message-list__divider" role="separator" [attr.aria-label]="forkDividerText(item)">
+                <span class="message-list__divider-line" aria-hidden="true"></span>
+                <span class="message-list__divider-pill message-list__divider-pill--fork">{{ forkDividerText(item) }}</span>
                 <span class="message-list__divider-line" aria-hidden="true"></span>
               </div>
             }
@@ -171,6 +178,13 @@ interface AssistantVisual {
         font-size: 0.6875rem;
         padding: 0.25rem 0.625rem;
         white-space: nowrap;
+      }
+
+      .message-list__divider-pill--fork {
+        max-width: 85%;
+        overflow-wrap: anywhere;
+        text-align: center;
+        white-space: normal;
       }
 
       .message-list__scroll,
@@ -542,8 +556,13 @@ export class MessageListComponent {
     if (item.kind === 'message-group') return `messages-${item.messages[0]?.id ?? index}`;
     if (item.kind === 'tool-call-group') return `tools-${item.message.id}`;
     if (item.kind === 'model-change-divider') return `model-${item.messageId}`;
+    if (item.kind === 'fork-divider') return `fork-${item.join}`;
     if (item.kind === 'expression-run') return item.toolCall.id;
     return `system-${item.message.id}`;
+  }
+
+  forkDividerText(item: ForkDividerItem): string {
+    return item.join === 'forked' ? 'Forked here' : 'Messages above are in the original thread. This fork has them as a summary.';
   }
 
   assistantVisualFor(item: GroupedItem): AssistantVisual | null {

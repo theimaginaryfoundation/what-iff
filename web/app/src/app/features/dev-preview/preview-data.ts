@@ -105,6 +105,30 @@ const EXPRESSIONS = ['curious', 'thoughtful', 'warm', 'focused', 'playful'];
 
 export const FIRST_THREAD_ID = threadId(1);
 
+/** Long enough for three checkpoints, so a fork of it starts from a summary. */
+const LONG_THREAD_TURNS: readonly (readonly [user: string, assistant: string])[] = [
+  ['I want to bake sourdough. What do I need?', 'Flour, water, salt and time. A kitchen scale helps more than any gadget.'],
+  ['How do I make a starter?', 'Mix 50g whole wheat flour with 50g water. Each day, throw half away and feed it the same again.'],
+  [
+    'Day three and it smells like feet.',
+    'That is normal. The early bacteria are dying off. Keep feeding it and the smell turns sour and pleasant.',
+  ],
+  ['Day seven. It doubles in five hours!', 'It is ready. Use it at its highest point, before it starts to sink.'],
+  ['Give me a simple first recipe.', '500g bread flour, 350g water, 100g starter, 10g salt. Mix, fold, rest, shape, chill, bake.'],
+  ['What does folding do?', 'It builds strength without kneading. Stretch one side up and over, turn the bowl, repeat four times.'],
+  ['How long is the first rise?', 'Four to six hours at 24°C. Go by the dough, not the clock: look for about half again in size.'],
+  ['My kitchen is 19°C.', 'Then allow eight hours or more, or leave the bowl in the oven with only the light on.'],
+  ['It came out flat.', 'Most likely it rose too long before shaping. Stop earlier next time, while the dough still springs back.'],
+  ['Second loaf has a great ear!', 'Well done. That comes from good surface tension and a confident, shallow cut.'],
+  ['The inside is a little gummy.', 'Bake five minutes longer with the lid off, and let it cool for two hours before cutting.'],
+  ['Can I add olives?', 'Yes, about 100g, well drained. Add them at the second fold so they do not tear the dough.'],
+  ['What about rye?', 'Start with one part in five. Rye holds more water and gives a denser, tangier loaf.'],
+  [
+    'Plan next weekend’s bake for me.',
+    '**Saturday:** feed at 8:00, mix at 13:00, shape at 20:00, chill overnight.\n\n**Sunday:** bake at 9:00.',
+  ],
+];
+
 export function createPreviewThreads(): PreviewThread[] {
   return [
     buildThread(
@@ -170,6 +194,7 @@ export function createPreviewThreads(): PreviewThread[] {
       ['The second one.', '**The Lamp in Daylight** it is. Want me to outline the middle section next?'],
     ]),
     buildToolThread(threadId(4), 'Tool calls: trip research', 13),
+    buildThread(threadId(5), 'Learning to bake sourdough', 12, { tags: ['cooking'] }, LONG_THREAD_TURNS),
   ];
 }
 
@@ -213,9 +238,16 @@ function addExpressionReasons(messages: ChatMessage[]): void {
 
 /**
  * Sample checkpoints, one per state of the chat's checkpoint marker: a full one, one that stopped part
- * way, and (in CHECKPOINT_MESSAGES only) one with no record.
+ * way, and (in CHECKPOINT_MESSAGES only) ones with no record.
  */
-const CHECKPOINT_MESSAGES = [`${threadId(1)}-6`, `${threadId(2)}-4`, `${threadId(3)}-4`];
+const CHECKPOINT_MESSAGES = [
+  `${threadId(1)}-6`,
+  `${threadId(2)}-4`,
+  `${threadId(3)}-4`,
+  `${threadId(5)}-8`,
+  `${threadId(5)}-16`,
+  `${threadId(5)}-24`,
+];
 
 function markCheckpoints(messages: ChatMessage[]): void {
   for (const m of messages) if (CHECKPOINT_MESSAGES.includes(m.id)) m.checkpoint_completed_at = m.sent_at;

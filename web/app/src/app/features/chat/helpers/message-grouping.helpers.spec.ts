@@ -7,8 +7,42 @@ import {
   needsJobRunPlaceholder,
   needsPendingAssistantPlaceholder,
   pendingAssistantPlaceholderMessage,
+  withForkDividers,
 } from './message-grouping.helpers';
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../chat.constants';
+
+describe('withForkDividers', () => {
+  const fork = { chatId: 'fork', createdAt: '2026-12-20T12:00:00Z' };
+  const sent = (id: string, chat_id: string, day: number) => message(id, 'User', { chat_id, sent_at: `2026-12-${day}T09:00:00Z` });
+  const shape = (messages: ChatMessage[]) =>
+    withForkDividers(messages, fork).map(g => {
+      if (g.kind === 'fork-divider') return `${g.join}:${g.messageId}`;
+      return g.kind === 'message-group' ? g.messages.map(m => m.id).join(',') : g.kind;
+    });
+
+  it('marks where the fork was made, between the copies and what was sent after', () => {
+    expect(shape([sent('c1', 'fork', 10), sent('c2', 'fork', 11), sent('n1', 'fork', 21)])).toEqual(['c1,c2', 'forked:n1', 'n1']);
+  });
+
+  it('marks it at the end while nothing has been sent', () => {
+    expect(shape([sent('c1', 'fork', 10)])).toEqual(['c1', 'forked:c1']);
+  });
+
+  it('also marks where the other thread’s messages end', () => {
+    expect(shape([sent('p1', 'original', 8), sent('p2', 'parent', 9), sent('c1', 'fork', 10), sent('n1', 'fork', 21)])).toEqual([
+      'p1,p2',
+      'original:c1',
+      'c1',
+      'forked:n1',
+      'n1',
+    ]);
+  });
+
+  it('marks nothing until the thread’s own messages are loaded', () => {
+    expect(shape([])).toEqual([]);
+    expect(shape([sent('p1', 'parent', 8)])).toEqual(['p1']);
+  });
+});
 
 describe('groupMessages', () => {
   it('returns an empty list for no messages', () => {
