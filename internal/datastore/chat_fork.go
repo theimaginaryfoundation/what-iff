@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,9 +43,8 @@ const maxForkNameLength = 200
 // Context (ADR 0x063): a branch does not copy the whole thread. It starts from one of the parent's
 // checkpoint summaries and copies only the messages after it (see planForkContext), so the model
 // sees the previous segment of shared history verbatim and everything older as summary. The range
-// is picked by position in the thread, not by comparing timestamps. Refused: a sandboxed thread
-// (ErrForkSandboxed) and a thread whose history was summarized before its checkpoint log began and
-// that has too few logged checkpoints to start from (ErrForkHistoryNotLogged).
+// is picked by position in the thread, not by comparing timestamps. Any thread can be branched at any
+// of its live messages, except a sandboxed one (ErrForkSandboxed).
 //
 // Copied: settings (model, personality, mood, tools, tags, MCP servers, context depth, turn
 // settings, voice autoplay) and live message text and
@@ -134,14 +135,18 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 
 	plan, err := d.planForkContext(ctx, tx, userID, parent, order, last)
 	if err != nil {
-		if !errors.Is(err, ErrForkHistoryNotLogged) {
-			d.logger.Error("chat fork: failed to plan branch context", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
-		}
+		d.logger.Error("chat fork: failed to plan branch context", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
 		return nil, err
 	}
 	msgs, err := loadForkCopies(ctx, tx, order, plan)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
+		return nil, err
+	}
+
+	name, err := forkName(ctx, tx, userID, params.Name, parent.Name)
+	if err != nil {
+		d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
 		return nil, err
 	}
 
@@ -152,7 +157,7 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 
 	create := tx.Chat.Create().
 		SetOwnerID(userID).
-		SetName(forkChatName(params.Name, parent.Name)).
+		SetName(name).
 		SetLastMessageTime(lastMessageTime).
 		SetIsAutoMood(parent.IsAutoMood).
 		SetNillableContextDepth(parent.ContextDepth).
@@ -185,6 +190,9 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 	create.SetCheckpointUserMessageCount(forkCheckpointCount(order, plan))
 	if plan.source == models.ForkContextFromCheckpoint {
 		create.SetCheckpointSummary(plan.summary).SetLastCheckpointAt(*plan.lastCheckpointAt)
+	}
+	if plan.needsSummary {
+		create.SetRehydrationState(models.RehydrationStateStale)
 	}
 
 	branch, err := create.Save(ctx)
@@ -385,20 +393,75 @@ func copyForkMessage(c *ent.ChatMessageCreate, m *ent.ChatMessage, chatID uuid.U
 	}
 }
 
-// forkChatName returns the caller's name, or "What if: <parent>" trimmed to a safe length.
-func forkChatName(requested, parentName string) string {
-	name := strings.TrimSpace(requested)
-	if name == "" {
-		base := strings.TrimSpace(parentName)
-		if base == "" {
-			base = "Untitled thread"
+// forkNamePrefix matches the prefix of a generated branch name: "[fork]: " or "[fork 2]: ".
+var forkNamePrefix = regexp.MustCompile(`^\[fork(?: (\d+))?\]: `)
+
+// forkName returns the caller's name for a branch, or the next free generated one: "[fork]: <thread>",
+// then "[fork 2]: <thread>" and so on. A branch of a branch is numbered with the other branches of
+// the original name rather than nesting the prefix.
+func forkName(ctx context.Context, tx *ent.Tx, userID uuid.UUID, requested, parentName string) (string, error) {
+	if name := strings.TrimSpace(requested); name != "" {
+		return truncateRunes(name, maxForkNameLength), nil
+	}
+	taken, err := tx.Chat.Query().
+		Where(entchat.HasOwnerWith(user.ID(userID)), entchat.NameHasPrefix("[fork")).
+		Select(entchat.FieldName).
+		Strings(ctx)
+	if err != nil {
+		return "", err
+	}
+	return nextForkName(parentName, taken), nil
+}
+
+// nextForkName numbers a branch of parentName one past the highest-numbered name in taken.
+func nextForkName(parentName string, taken []string) string {
+	base := strings.TrimSpace(parentName)
+	for forkNamePrefix.MatchString(base) {
+		base = strings.TrimSpace(base[len(forkNamePrefix.FindString(base)):])
+	}
+	if base == "" {
+		base = "Untitled thread"
+	}
+	highest := 0
+	for _, name := range taken {
+		// A name cut to length only matches its own number's cut, so compare whole names.
+		if n := forkNumber(name); n > highest && numberedForkName(base, n) == name {
+			highest = n
 		}
-		name = "What if: " + base
 	}
-	if r := []rune(name); len(r) > maxForkNameLength {
-		name = string(r[:maxForkNameLength])
+	return numberedForkName(base, highest+1)
+}
+
+// forkNumber is the number in a generated branch name; 0 for any other name.
+func forkNumber(name string) int {
+	m := forkNamePrefix.FindStringSubmatch(name)
+	switch {
+	case m == nil:
+		return 0
+	case m[1] == "":
+		return 1
 	}
-	return name
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func numberedForkName(base string, n int) string {
+	prefix := "[fork]: "
+	if n > 1 {
+		prefix = fmt.Sprintf("[fork %d]: ", n)
+	}
+	return truncateRunes(prefix+base, maxForkNameLength)
+}
+
+// truncateRunes cuts s to at most n characters.
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // ListChatBranches returns the user's threads branched directly from chatID, newest first.

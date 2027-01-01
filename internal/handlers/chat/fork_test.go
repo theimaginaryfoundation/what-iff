@@ -37,7 +37,7 @@ func TestForkChat_CreatesBranchWithDefaults(t *testing.T) {
 		forkChatFn: func(_ context.Context, _ uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
 			got = params
 			return &models.ForkChatResult{
-				Chat:                &models.Chat{ID: branchID, Name: "What if: Plans"},
+				Chat:                &models.Chat{ID: branchID, Name: "[fork]: Plans"},
 				CopiedMessages:      4,
 				ContextFrom:         models.ForkContextFromCheckpoint,
 				CopiedFromMessageID: &firstCopiedID,
@@ -101,7 +101,6 @@ func TestForkChat_Errors(t *testing.T) {
 		{"chat missing", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrChatNotFound, http.StatusNotFound},
 		{"message missing", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkMessageNotFound, http.StatusNotFound},
 		{"sandboxed", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkSandboxed, http.StatusConflict},
-		{"history before the log", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkHistoryNotLogged, http.StatusConflict},
 		{"db error", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, errors.New("boom"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {
@@ -135,7 +134,7 @@ func TestGetChatLineage_BranchWithParentAndChildren(t *testing.T) {
 		},
 		listChatBranchesFn: func(_ context.Context, _, id uuid.UUID) ([]models.ChatBranchSummary, error) {
 			require.Equal(t, chatID, id)
-			return []models.ChatBranchSummary{{ID: childID, Name: "What if: deeper"}}, nil
+			return []models.ChatBranchSummary{{ID: childID, Name: "[fork]: deeper"}}, nil
 		},
 		branchOmitsFn: func(_ context.Context, _, branch, parent uuid.UUID) (bool, error) {
 			require.Equal(t, chatID, branch)

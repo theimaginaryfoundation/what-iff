@@ -95,12 +95,21 @@ The branch's counter is the number of copied replies at or before the newest eli
 Its count since the last checkpoint is then the parent's at the branch point (the replies after that checkpoint), so its next checkpoint comes on the parent's cadence instead of on the first turn after forking, which a zero counter would cause.
 A branch without a summary is held to the first-checkpoint threshold, as any thread without one is.
 
-### 6. Threads that cannot be branched
+### 6. Threads without two logged checkpoints
 
-- **History summarized before the checkpoint log.** Imported and rehydrated threads, and threads from before the compaction log, can have a summary the log does not explain.
-  Copying them "from the start" would replay history that was only ever summarized, and making it right would need a background re-summary before the branch could be used.
-  Branching imported or legacy threads is not worth that much new work, so `ForkChat` refuses these (`ErrForkHistoryNotLogged`, HTTP 409) when there is no base.
+Any thread with messages can be branched at any of them, apart from a sandboxed one.
+
+- **History summarized before the checkpoint log.** Imported and rehydrated threads, threads from before the compaction log, and branches themselves, can have a summary the log does not explain.
   Once such a thread has two logged checkpoints before the branch point it branches by the normal rule, since those summaries already include the older history.
+  Until then `planPreLogFork` uses the first of these summaries that covers only history the branch shares:
+  1. The summary the thread itself started from, when it is a branch: it covers only what came before the thread's first message, so every message up to the branch point is copied on top of it.
+  2. The newest eligible checkpoint's. There is no extra segment, since where that segment starts was never recorded.
+  3. The thread's current summary, when the branch point is in its live window.
+
+  If none fits (an import never opened, or a branch point inside the part that was summarized as a whole), the branch copies every message from the start.
+  When that is more than a reply reads (50 messages), the branch is flagged `rehydration_state = stale` and summarized on its first use, by the same job that summarizes an import, which a first turn waits for.
+  That job does not mine the branch for memories, as it does an import: the thread it came from already was.
+  An earlier version of this ADR refused these threads (HTTP 409); that also refused a branch of any long thread's branch, which people ran into at once.
 - **Sandboxed threads.** A sandbox holds one thread today, and a branch of a sandboxed thread should end up in the same sandbox, not in a copy of it.
   So branching a sandboxed thread is refused (`ErrForkSandboxed`, HTTP 409) until sandboxes can hold more than one thread; then the branch joins its parent's sandbox.
 
@@ -134,5 +143,5 @@ Known limits: a memory created before the branch point but merged or edited late
 
 - A branch of a long thread is small and is ready at once: no background summary, no wait on its first turn.
 - The branch's first checkpoint re-reads the extra segment, which the parent already mined for memories at its own checkpoint; with the parent's thread memories copied, extraction finds those facts already saved and merges rather than duplicating them.
-- The rule depends on the compaction log; pruning old events can only make more threads unbranchable (section 6), never leak history.
+- The rule depends on the compaction log; pruning old events would make more branches fall back to section 6, and would need `forkStartingSummary` to know that the oldest event is no longer the first.
 - Follow-ups: the app UI (branch actions, lineage banner, branch markers, scrolling back from a branch into its parent, and the delete warning in section 2), branching sandboxed threads into the same sandbox once sandboxes hold several threads, copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.

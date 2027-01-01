@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,7 +180,7 @@ func TestForkChat_CopiesPrefixThroughAssistantMessage(t *testing.T) {
 
 	branch := res.Chat
 	require.NotEqual(t, f.chatID, branch.ID)
-	require.Equal(t, "What if: Trip plans", branch.Name)
+	require.Equal(t, "[fork]: Trip plans", branch.Name)
 	require.Equal(t, f.modelID, branch.ModelID)
 	require.Equal(t, f.personalityID, branch.PersonalityID)
 	require.Equal(t, []string{"travel"}, branch.Tags)
@@ -466,66 +467,6 @@ func TestForkChat_RefusesSandboxedThreads(t *testing.T) {
 	require.Equal(t, 1, n, "no branch is created")
 }
 
-// A thread whose summary its checkpoint log does not explain (an import, a rehydrated or an older
-// thread) cannot be copied "from the start" without replaying summarized history, so it is refused
-// until it has two logged checkpoints before the branch point.
-func TestForkChat_RefusesHistoryBeforeTheCheckpointLog(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	t.Run("summary with no checkpoint events", func(t *testing.T) {
-		t.Parallel()
-		ds, cleanup := newChatForkTestDatastore(t)
-		defer cleanup()
-		f := seedForkThread(t, ds, 4)
-		_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).
-			SetCheckpointSummary("They chose Lisbon.").
-			SetCheckpointUserMessageCount(1).
-			SetLastCheckpointAt(f.sentAt(2)).
-			Save(ctx)
-		require.NoError(t, err)
-		_, err = ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[5], IncludeMessage: true})
-		require.ErrorIs(t, err, ErrForkHistoryNotLogged)
-	})
-
-	t.Run("unsummarized import", func(t *testing.T) {
-		t.Parallel()
-		ds, cleanup := newChatForkTestDatastore(t)
-		defer cleanup()
-		f := seedForkThread(t, ds, 4)
-		_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).SetSource("openai").Save(ctx)
-		require.NoError(t, err)
-		_, err = ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[5], IncludeMessage: true})
-		require.ErrorIs(t, err, ErrForkHistoryNotLogged)
-	})
-
-	t.Run("log starts from a summary, then two checkpoints make it branchable", func(t *testing.T) {
-		t.Parallel()
-		ds, cleanup := newChatForkTestDatastore(t)
-		defer cleanup()
-		f := seedForkThread(t, ds, 6)
-		_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).
-			SetCheckpointSummary(summaryFor(7)).
-			SetCheckpointUserMessageCount(4).
-			SetLastCheckpointAt(f.sentAt(7).Add(time.Microsecond)).
-			SetSource("openai").
-			Save(ctx)
-		require.NoError(t, err)
-		addForkCheckpoint(t, ds, f, 7, "summary from before the log", summaryFor(7), f.base.Add(time.Hour))
-
-		_, err = ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[9], IncludeMessage: true})
-		require.ErrorIs(t, err, ErrForkHistoryNotLogged)
-
-		// With two eligible checkpoints the log is enough, even for an imported thread.
-		addForkCheckpoint(t, ds, f, 9, summaryFor(7), summaryFor(9), f.base.Add(time.Hour+time.Minute))
-		res, err := ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[11], IncludeMessage: true})
-		require.NoError(t, err)
-		require.Equal(t, models.ForkContextFromCheckpoint, res.ContextFrom)
-		require.Equal(t, f.messageIDs[8], *res.CopiedFromMessageID)
-		require.Equal(t, summaryFor(7), forkRow(t, ds, res.Chat.ID).CheckpointSummary)
-	})
-}
-
 func TestForkChat_NotFoundCases(t *testing.T) {
 	t.Parallel()
 	ds, cleanup := newChatForkTestDatastore(t)
@@ -642,11 +583,48 @@ func firstMessageID(t *testing.T, ds *Datastore, chatID uuid.UUID) uuid.UUID {
 	return id
 }
 
-func TestForkChatName(t *testing.T) {
+func TestNextForkName(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "What if: Trip plans", forkChatName("", "Trip plans"))
-	require.Equal(t, "What if: Untitled thread", forkChatName("  ", " "))
-	require.Equal(t, "Custom", forkChatName("  Custom ", "Trip plans"))
-	long := forkChatName("", string(make([]rune, 300)))
-	require.LessOrEqual(t, len([]rune(long)), maxForkNameLength)
+	long := strings.Repeat("漢", maxForkNameLength)
+	for name, tc := range map[string]struct {
+		parent string
+		taken  []string
+		want   string
+	}{
+		"first":                         {"Trip plans", nil, "[fork]: Trip plans"},
+		"second":                        {"Trip plans", []string{"[fork]: Trip plans"}, "[fork 2]: Trip plans"},
+		"past the highest, not the gap": {"Trip plans", []string{"[fork 4]: Trip plans", "[fork]: Trip plans"}, "[fork 5]: Trip plans"},
+		"a branch of a branch":          {"[fork]: Trip plans", []string{"[fork]: Trip plans"}, "[fork 2]: Trip plans"},
+		"a nested prefix":               {"[fork]: [fork 2]: Trip plans", nil, "[fork]: Trip plans"},
+		"other threads' branches":       {"Trip plans", []string{"[fork]: Trip plans B", "[fork 9]: Lisbon", "[forked] Trip plans"}, "[fork]: Trip plans"},
+		"no name":                       {" ", nil, "[fork]: Untitled thread"},
+		"a name of its own":             {"[forks] are fun", nil, "[fork]: [forks] are fun"},
+		"cut to length":                 {long, nil, "[fork]: " + strings.Repeat("漢", maxForkNameLength-8)},
+		"cut to length, second":         {long, []string{"[fork]: " + strings.Repeat("漢", maxForkNameLength-8)}, "[fork 2]: " + strings.Repeat("漢", maxForkNameLength-10)},
+		"an absurd number":              {"Trip plans", []string{"[fork 99999999999999999999]: Trip plans"}, "[fork]: Trip plans"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, nextForkName(tc.parent, tc.taken))
+		})
+	}
+}
+
+// Names are numbered against the user's threads; a name the caller gives is kept as it is.
+func TestForkChat_NumbersGeneratedNames(t *testing.T) {
+	t.Parallel()
+	ds, cleanup := newChatForkTestDatastore(t)
+	defer cleanup()
+	f := seedForkThread(t, ds, 2)
+	fork := func(chatID, messageID uuid.UUID, name string) *models.Chat {
+		t.Helper()
+		res, err := ds.ForkChat(context.Background(), f.userID, models.ForkChatParams{ParentChatID: chatID, MessageID: messageID, IncludeMessage: true, Name: name})
+		require.NoError(t, err)
+		return res.Chat
+	}
+	first := fork(f.chatID, f.messageIDs[3], "")
+	require.Equal(t, "[fork]: Trip plans", first.Name)
+	require.Equal(t, "Lisbon instead", fork(f.chatID, f.messageIDs[3], " Lisbon instead ").Name)
+	require.Equal(t, "[fork 2]: Trip plans", fork(f.chatID, f.messageIDs[1], "").Name)
+	require.Equal(t, "[fork 3]: Trip plans", fork(first.ID, firstMessageID(t, ds, first.ID), "").Name)
 }
