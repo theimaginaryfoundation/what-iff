@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
@@ -15,6 +16,10 @@ import (
 
 // MetaImageModel is the Muse Image model the image tool uses.
 const MetaImageModel = "muse-image-2.0"
+
+// metaMaxRetryAfter is the wait Meta asks for when traffic to a model grows too fast. Retrying sooner
+// only gets another 429.
+const metaMaxRetryAfter = time.Minute
 
 // MetaImageGenerator calls the Meta Model API's images/generations. Muse Image 2 is not
 // on Chat Completions, so it cannot go through MetaAdapter; it answers with base64 only.
@@ -32,7 +37,7 @@ func NewMetaImageGenerator(client *http.Client, baseURL string, tel *telemetry.T
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = DefaultMetaBaseURL
 	}
-	return &MetaImageGenerator{imageHTTPClient: imageHTTPClient{client: client}, baseURL: baseURL, model: MetaImageModel, tel: tel}
+	return &MetaImageGenerator{imageHTTPClient: imageHTTPClient{client: client, maxRetryAfter: metaMaxRetryAfter}, baseURL: baseURL, model: MetaImageModel, tel: tel}
 }
 
 func (g *MetaImageGenerator) Provider() models.ModelProvider { return models.ModelProviderMeta }

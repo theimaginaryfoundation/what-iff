@@ -280,6 +280,14 @@ func TestMetaImageGenerator(t *testing.T) {
 		}
 	})
 
+	t.Run("waits the full minute Meta asks for when throttled", func(t *testing.T) {
+		g := NewMetaImageGenerator(nil, "", nil)
+		require.Equal(t, time.Minute, g.retryWait(time.Second, time.Minute))
+		require.Equal(t, time.Minute, g.retryWait(time.Second, time.Hour))
+		require.Equal(t, time.Second, g.retryWait(time.Second, 0))
+		require.Equal(t, maxImageRetryAfter, imageHTTPClient{}.retryWait(time.Second, time.Minute), "other vendors keep the shared cap")
+	})
+
 	t.Run("an empty base URL is Meta's API", func(t *testing.T) {
 		require.Equal(t, DefaultMetaBaseURL, NewMetaImageGenerator(nil, "", nil).baseURL)
 	})
