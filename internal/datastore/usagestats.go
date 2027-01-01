@@ -15,137 +15,72 @@ import (
 	"go.uber.org/zap"
 )
 
+// GetUsageStats counts the user's chats and messages, and the tokens of those messages, between two
+// times. Archived chats are left out.
 func (d *Datastore) GetUsageStats(ctx context.Context, startDate, endDate time.Time, userID uuid.UUID) (*models.UsageStats, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.UsageStats, error) {
+		chatCount, err := tx.Chat.Query().
+			Where(
+				chat.HasOwnerWith(user.ID(userID)),
+				chat.Archived(false),
+				chat.HasMessagesWith(
+					chatmessage.SentAtGTE(startDate),
+					chatmessage.SentAtLTE(endDate),
+				),
+			).
+			Count(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("count.failed", "Entity", "chats"), zap.Error(err))
+			return nil, err
 		}
-	}()
 
-	// Count distinct chats for the user within the date range
-	chatCount, err := tx.Chat.Query().
-		Where(
-			chat.HasOwnerWith(
-				user.ID(userID),
-			),
-			chat.Archived(false),
-			chat.HasMessagesWith(
+		messages := tx.ChatMessage.Query().
+			Where(
+				chatmessage.HasChatWith(
+					chat.HasOwnerWith(user.ID(userID)),
+					chat.Archived(false),
+				),
 				chatmessage.SentAtGTE(startDate),
 				chatmessage.SentAtLTE(endDate),
-			),
-		).
-		Count(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "chats"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			)
+		messageCount, err := messages.Clone().Count(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("count.failed", "Entity", "messages"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
 
-	// Count total messages for the user within the date range
-	messageCount, err := tx.ChatMessage.Query().
-		Where(
-			chatmessage.HasChatWith(
-				chat.HasOwnerWith(
-					user.ID(userID),
-				),
-				chat.Archived(false),
-			),
-			chatmessage.SentAtGTE(startDate),
-			chatmessage.SentAtLTE(endDate),
-		).
-		Count(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "messages"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// What the user wrote went into the model; what the assistant wrote came out of it.
+		inputTokens, err := sumMessageTokens(ctx, messages.Clone(), chatmessage.OriginUser)
+		if err != nil {
+			d.logger.Error(i18n.T("usagestats.input_tokens_failed"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
+		outputTokens, err := sumMessageTokens(ctx, messages.Clone(), chatmessage.OriginAssistant)
+		if err != nil {
+			d.logger.Error(i18n.T("usagestats.output_tokens_failed"), zap.Error(err))
+			return nil, err
+		}
 
-	// Sum input tokens (User messages) using SQL aggregation
-	var inputTokenResult []struct {
+		return &models.UsageStats{
+			Chats:        int64(chatCount),
+			Messages:     int64(messageCount),
+			InputTokens:  inputTokens,
+			OutputTokens: outputTokens,
+		}, nil
+	})
+}
+
+// sumMessageTokens adds up the stored token counts of the messages from one origin.
+func sumMessageTokens(ctx context.Context, messages *ent.ChatMessageQuery, origin chatmessage.Origin) (int64, error) {
+	var result []struct {
 		Sum int64
 	}
-	err = tx.ChatMessage.Query().
-		Where(
-			chatmessage.HasChatWith(
-				chat.HasOwnerWith(
-					user.ID(userID),
-				),
-				chat.Archived(false),
-			),
-			chatmessage.SentAtGTE(startDate),
-			chatmessage.SentAtLTE(endDate),
-			chatmessage.OriginEQ(chatmessage.OriginUser),
-			chatmessage.TokensNotNil(),
-		).
+	err := messages.
+		Where(chatmessage.OriginEQ(origin), chatmessage.TokensNotNil()).
 		Aggregate(ent.Sum(chatmessage.FieldTokens)).
-		Scan(ctx, &inputTokenResult)
-	if err != nil {
-		d.logger.Error(i18n.T("usagestats.input_tokens_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
+		Scan(ctx, &result)
+	if err != nil || len(result) == 0 {
+		return 0, err
 	}
-
-	var inputTokenSum int64
-	if len(inputTokenResult) > 0 {
-		inputTokenSum = inputTokenResult[0].Sum
-	}
-
-	// Sum output tokens (Assistant messages) using SQL aggregation
-	var outputTokenResult []struct {
-		Sum int64
-	}
-	err = tx.ChatMessage.Query().
-		Where(
-			chatmessage.HasChatWith(
-				chat.HasOwnerWith(
-					user.ID(userID),
-				),
-				chat.Archived(false),
-			),
-			chatmessage.SentAtGTE(startDate),
-			chatmessage.SentAtLTE(endDate),
-			chatmessage.OriginEQ(chatmessage.OriginAssistant),
-			chatmessage.TokensNotNil(),
-		).
-		Aggregate(ent.Sum(chatmessage.FieldTokens)).
-		Scan(ctx, &outputTokenResult)
-	if err != nil {
-		d.logger.Error(i18n.T("usagestats.output_tokens_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	var outputTokenSum int64
-	if len(outputTokenResult) > 0 {
-		outputTokenSum = outputTokenResult[0].Sum
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return &models.UsageStats{
-		Chats:        int64(chatCount),
-		Messages:     int64(messageCount),
-		InputTokens:  inputTokenSum,
-		OutputTokens: outputTokenSum,
-	}, nil
+	return result[0].Sum, nil
 }
