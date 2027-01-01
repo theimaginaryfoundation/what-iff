@@ -161,6 +161,17 @@ export function escapeXml(text: string): string {
   return xmlSafe(text).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch] as string);
 }
 
+/** A .rels part. Each format keeps the declaration its own application writes, line break included. */
+export function relsXml(
+  rels: readonly (Omit<Relationship, 'external'> & { external?: boolean })[],
+  declaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+): string {
+  const entries = rels
+    .map(r => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escapeXml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`)
+    .join('');
+  return `${declaration}<Relationships xmlns="${NS.rel}">${entries}</Relationships>`;
+}
+
 /** Direct children with the given namespace and local name. */
 export function children(parent: Element | null | undefined, ns: string, localName: string): Element[] {
   if (!parent) return [];

@@ -8,6 +8,7 @@ import {
   escapeXml,
   parseXml,
   relsPathFor,
+  relsXml,
   resolveTarget,
   serializeXml,
 } from '../shared/ooxml';
@@ -371,13 +372,6 @@ function allocator(rels: Relationship[]): () => string {
   };
 }
 
-function relsXml(rels: Relationship[]): string {
-  const entries = rels
-    .map(r => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escapeXml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`)
-    .join('');
-  return `${XML_HEAD}<Relationships xmlns="${NS.rel}">${entries}</Relationships>`;
-}
-
 function addExtensions(xml: string, rootName: string, exts: string): string {
   if (!exts) return xml;
   if (/<extLst\b[^>]*\/>/.test(xml)) return xml.replace(/<extLst\b[^>]*\/>/, () => `<extLst>${exts}</extLst>`);
@@ -520,7 +514,7 @@ async function patchSheet(
   xml = await placeFrames(pkg, sheetPath, xml, rels, nextId, preserved.edits?.anchors[name] ?? [], contentOverrides);
   if (!/xmlns:r=/.test(xml.slice(0, 800))) xml = xml.replace('<worksheet ', `<worksheet xmlns:r="${NS.r}" `);
   pkg.put(sheetPath, xml);
-  pkg.put(relsPathFor(sheetPath), relsXml(rels));
+  pkg.put(relsPathFor(sheetPath), relsXml(rels, XML_HEAD));
 }
 
 /** Adds new slicer frames to the sheet's drawing, making one when the sheet has none. */
@@ -595,5 +589,5 @@ async function patchWorkbook(pkg: OoxmlPackage, preserved: SlicerPreserved, wbXm
     );
   if (!/xmlns:r=/.test(wbXml.slice(0, 800))) wbXml = wbXml.replace('<workbook ', `<workbook xmlns:r="${NS.r}" `);
   pkg.put(WORKBOOK_PATH, wbXml);
-  pkg.put(relsPathFor(WORKBOOK_PATH), relsXml(wbRels));
+  pkg.put(relsPathFor(WORKBOOK_PATH), relsXml(wbRels, XML_HEAD));
 }

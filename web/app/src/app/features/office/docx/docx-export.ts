@@ -11,6 +11,7 @@ import {
   pxToEighths,
   pxToEmu,
   pxToTwips,
+  relsXml,
 } from '../shared/ooxml';
 import { paragraphSegments, sdtTags, withRunExtras } from './docx-revisions';
 import { notesPartXml, wordNoteIds } from './docx-notes';
@@ -196,23 +197,20 @@ class DocxWriter {
       if (!this.source?.hasOverride(`/${path}`)) this.overrides.push({ partName: `/${path}`, contentType: part.contentType });
     }
     if (this.source) {
-      pkg.put(`${dirOf(mainPath)}_rels/${baseOf(mainPath)}.rels`, relsXml(docRels));
+      pkg.put(`${dirOf(mainPath)}_rels/${baseOf(mainPath)}.rels`, relsXml(docRels.entries));
       pkg.put('[Content_Types].xml', this.source.contentTypesXml(this.defaults, this.overrides));
       return;
     }
     pkg.put('word/styles.xml', stylesXml(this.styles, this.doc.documentStyle.textStyle, this.doc.documentStyle.defaultParagraphStyle));
     pkg.put('word/settings.xml', this.settingsXml());
-    pkg.put('word/_rels/document.xml.rels', relsXml(docRels));
+    pkg.put('word/_rels/document.xml.rels', relsXml(docRels.entries));
     pkg.put(
       '_rels/.rels',
-      relsXml({
-        entries: [
-          { id: 'rId1', type: REL_TYPE.officeDocument, target: 'word/document.xml' },
-          { id: 'rId2', type: REL_TYPE.coreProperties, target: 'docProps/core.xml' },
-          { id: 'rId3', type: REL_TYPE.extendedProperties, target: 'docProps/app.xml' },
-        ],
-        next: 4,
-      }),
+      relsXml([
+        { id: 'rId1', type: REL_TYPE.officeDocument, target: 'word/document.xml' },
+        { id: 'rId2', type: REL_TYPE.coreProperties, target: 'docProps/core.xml' },
+        { id: 'rId3', type: REL_TYPE.extendedProperties, target: 'docProps/app.xml' },
+      ]),
     );
     pkg.put('docProps/core.xml', coreXml(this.doc.title ?? ''));
     pkg.put(
@@ -321,7 +319,7 @@ class DocxWriter {
         return { wordId: this.noteWordIds.get(noteId) ?? '1', xml };
       });
       pkg.put(path, notesPartXml(kind, stories, NAMESPACES));
-      if (partRels.entries.length) pkg.put(`${dirOf(path)}_rels/${baseOf(path)}.rels`, relsXml(partRels));
+      if (partRels.entries.length) pkg.put(`${dirOf(path)}_rels/${baseOf(path)}.rels`, relsXml(partRels.entries));
       addRel(docRels, relType, relativeTo(mainPath, path));
       const contentType = `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}s+xml`;
       if (!this.source?.hasOverride(`/${path}`)) this.overrides.push({ partName: `/${path}`, contentType });
@@ -357,7 +355,7 @@ class DocxWriter {
     const tag = kind === 'header' ? 'w:hdr' : 'w:ftr';
     const root = rootNamespaces(this.preloadedXml.get(path));
     pkg.put(path, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${tag} ${root}>${xml}</${tag}>`);
-    if (partRels.entries.length) pkg.put(`${dirOf(path)}_rels/${baseOf(path)}.rels`, relsXml(partRels));
+    if (partRels.entries.length) pkg.put(`${dirOf(path)}_rels/${baseOf(path)}.rels`, relsXml(partRels.entries));
     if (!this.source?.hasOverride(`/${path}`))
       this.overrides.push({
         partName: `/${path}`,
@@ -1257,13 +1255,6 @@ function cellBorderXml(name: string, b: DocTableCellBorder | undefined): string 
 
 function override(partName: string, contentType: string): string {
   return `<Override PartName="${partName}" ContentType="${contentType}"/>`;
-}
-
-function relsXml(rels: PartRels): string {
-  const entries = rels.entries
-    .map(r => `<Relationship Id="${r.id}" Type="${r.type}" Target="${escapeXml(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`)
-    .join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}">${entries}</Relationships>`;
 }
 
 function coreXml(title: string): string {

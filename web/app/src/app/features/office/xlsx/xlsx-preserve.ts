@@ -8,6 +8,7 @@ import {
   children,
   parseXml,
   relsPathFor,
+  relsXml,
   resolveTarget,
   serializeXml,
 } from '../shared/ooxml';
@@ -625,16 +626,6 @@ export function relative(fromPart: string, toPart: string): string {
   let i = 0;
   while (i < fromDir.length && i < to.length - 1 && fromDir[i] === to[i]) i++;
   return [...Array(fromDir.length - i).fill('..'), ...to.slice(i)].join('/');
-}
-
-export function relsXml(rels: Relationship[]): string {
-  const entries = rels
-    .map(
-      r =>
-        `<Relationship Id="${r.id}" Type="${r.type}" Target="${r.target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"${r.external ? ' TargetMode="External"' : ''}/>`,
-    )
-    .join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}">${entries}</Relationships>`;
 }
 
 /** Inserts `fragment` before the first of `laterElements` present in `xml`, else before the root's closing tag. */

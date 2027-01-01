@@ -1,5 +1,5 @@
 import { FidelityCollector } from '../shared/fidelity';
-import { NS, OoxmlPackage, Relationship, attr, children, relsPathFor, resolveTarget } from '../shared/ooxml';
+import { NS, OoxmlPackage, Relationship, attr, children, relsPathFor, relsXml, resolveTarget } from '../shared/ooxml';
 import {
   RESOURCE_CONDITIONAL_FORMATTING,
   RESOURCE_DATA_VALIDATION,
@@ -184,16 +184,6 @@ function addOverride(types: string, part: string, contentType: string): string {
   return types.includes(`PartName="/${part}"`)
     ? types
     : types.replace('</Types>', `<Override PartName="/${part}" ContentType="${contentType}"/></Types>`);
-}
-
-function relsXml(rels: Relationship[]): string {
-  const entries = rels
-    .map(
-      r =>
-        `<Relationship Id="${r.id}" Type="${r.type}" Target="${r.target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"${r.external ? ' TargetMode="External"' : ''}/>`,
-    )
-    .join('');
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}">${entries}</Relationships>`;
 }
 
 function nextRelId(rels: Relationship[]): string {

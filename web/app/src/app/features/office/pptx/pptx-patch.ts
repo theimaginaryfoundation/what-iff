@@ -12,6 +12,7 @@ import {
   parseDataUrl,
   parseXml,
   relsPathFor,
+  relsXml,
   resolveTarget,
   serializeXml,
 } from '../shared/ooxml';
@@ -192,13 +193,7 @@ class Package {
   }
 
   putRels(partPath: string, rels: Relationship[]): void {
-    const entries = rels
-      .map(
-        r =>
-          `<Relationship Id="${r.id}" Type="${r.type}" Target="${r.target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"${r.external ? ' TargetMode="External"' : ''}/>`,
-      )
-      .join('');
-    this.parts.set(relsPathFor(partPath), `${XML_DECLARATION}<Relationships xmlns="${NS.rel}">${entries}</Relationships>`);
+    this.parts.set(relsPathFor(partPath), relsXml(rels, XML_DECLARATION));
   }
 
   remove(path: string): void {
