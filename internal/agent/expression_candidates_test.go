@@ -160,7 +160,7 @@ func TestEnqueueExpressionCandidatesJob_ActiveJobBlocks(t *testing.T) {
 			AddRow(activeID.String(), time.Now(), time.Now(), JobTypeExpressionGrid, "processing", pid.String(), uid.String()))
 	mock.ExpectQuery("SELECT .* FROM `users`").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uid.String()))
-	mock.ExpectRollback()
+	mock.ExpectCommit() // of nothing: no job row was written
 
 	ctx := context.WithValue(context.Background(), middleware.UserIDKey, uid)
 	job, err := newTestAgent(ds).EnqueueExpressionCandidatesJob(ctx, uid, pid, ExpressionGridKeys, &refID)

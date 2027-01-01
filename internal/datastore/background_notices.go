@@ -47,15 +47,9 @@ func (ds *Datastore) SettleBackgroundNotices(ctx context.Context, userID, chatID
 // recordBackgroundNotice upserts one step's notice in a transaction of its own, so reading the
 // existing notice and writing it back can't interleave with another write.
 func (ds *Datastore) recordBackgroundNotice(ctx context.Context, userID, chatID uuid.UUID, n models.BackgroundNotice) error {
-	tx, err := ds.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	if err := upsertBackgroundNoticeTx(ctx, tx, userID, chatID, n); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
+	return ds.inTx(ctx, func(tx *ent.Tx) error {
+		return upsertBackgroundNoticeTx(ctx, tx, userID, chatID, n)
+	})
 }
 
 // upsertBackgroundNoticeTx creates a step's notice, counts it again, or replaces its cause.

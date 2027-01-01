@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,6 +29,9 @@ const (
 	agentJobRunPruneEvery = 10 * time.Minute
 )
 
+// errNoAgentJobRunLeft ends ReserveAgentJobRun's transaction when the user's window is full.
+var errNoAgentJobRunLeft = errors.New("no agent job run left in the window")
+
 // ReserveAgentJobRun logs a run and returns its id, unless the user already started limit runs in
 // the window that ends at the run's start; then nothing is logged and the id is uuid.Nil. used is
 // that window without this run.
@@ -39,31 +43,32 @@ func (d *Datastore) ReserveAgentJobRun(ctx context.Context, run models.AgentJobR
 	if err != nil {
 		return uuid.Nil, used, fmt.Errorf("reserve agent job run: %w", err)
 	}
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return uuid.Nil, used, fmt.Errorf("reserve agent job run: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-
-	if err := lockUserScopeTx(ctx, tx, dialectName, "agent_job_runs", run.UserID); err != nil {
-		return uuid.Nil, used, fmt.Errorf("lock the user's agent job runs: %w", err)
-	}
-	used, err = agentJobRunsSince(ctx, tx.AgentJobRun, run.UserID, run.StartedAt.Add(-window))
-	if err != nil {
-		return uuid.Nil, used, err
-	}
-	if used.Count() >= limit {
+	id, err = inTxResult(ctx, d, func(tx *ent.Tx) (uuid.UUID, error) {
+		if err := lockUserScopeTx(ctx, tx, dialectName, "agent_job_runs", run.UserID); err != nil {
+			return uuid.Nil, fmt.Errorf("lock the user's agent job runs: %w", err)
+		}
+		var err error
+		used, err = agentJobRunsSince(ctx, tx.AgentJobRun, run.UserID, run.StartedAt.Add(-window))
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if used.Count() >= limit {
+			return uuid.Nil, errNoAgentJobRunLeft
+		}
+		row, err := createAgentJobRun(ctx, tx.AgentJobRun, run)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		return row.ID, nil
+	})
+	if errors.Is(err, errNoAgentJobRunLeft) {
 		return uuid.Nil, used, nil
 	}
-	row, err := createAgentJobRun(ctx, tx.AgentJobRun, run)
 	if err != nil {
-		return uuid.Nil, used, err
-	}
-	if err := tx.Commit(); err != nil {
 		return uuid.Nil, used, fmt.Errorf("reserve agent job run: %w", err)
 	}
 	d.pruneAgentJobRuns(ctx, run.StartedAt)
-	return row.ID, used, nil
+	return id, used, nil
 }
 
 // lockUserScopeTx holds, until tx ends, a lock on scope for one user, so that a check and the insert

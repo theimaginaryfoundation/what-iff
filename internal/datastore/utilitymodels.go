@@ -88,18 +88,9 @@ func (ds *Datastore) SetUtilityModel(ctx context.Context, userID uuid.UUID, s mo
 }
 
 func (ds *Datastore) setUtilityModel(ctx context.Context, userID uuid.UUID, s models.UtilityModelSetting) error {
-	tx, err := ds.dbClient.Tx(ctx)
-	if err != nil {
-		return fmt.Errorf("begin utility model setting: %w", err)
-	}
-	if err := setUtilityModelTx(ctx, tx, userID, s); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit utility model setting: %w", err)
-	}
-	return nil
+	return ds.inTx(ctx, func(tx *ent.Tx) error {
+		return setUtilityModelTx(ctx, tx, userID, s)
+	})
 }
 
 func setUtilityModelTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, s models.UtilityModelSetting) error {
@@ -172,44 +163,42 @@ func (ds *Datastore) ClearUtilityModel(ctx context.Context, scope models.Utility
 // clears it when modelID is nil. The model must be a chat model the account can use, or
 // ErrModelNotFound; a personality that isn't the account's is ErrPersonalityNotFound.
 func (ds *Datastore) SetPersonalityBackgroundModel(ctx context.Context, userID, personalityID uuid.UUID, modelID *uuid.UUID) (*models.Personality, error) {
-	tx, err := ds.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin personality background model: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	owned, err := tx.Personality.Query().
-		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read personality for background model: %w", err)
-	}
-	if !owned {
-		return nil, ErrPersonalityNotFound
-	}
-	if modelID != nil {
-		if *modelID == uuid.Nil {
-			return nil, ErrModelNotFound
+	err := ds.inTx(ctx, func(tx *ent.Tx) error {
+		owned, err := tx.Personality.Query().
+			Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
+			Exist(ctx)
+		if err != nil {
+			return fmt.Errorf("read personality for background model: %w", err)
 		}
-		if err := assertUserCanUseModelOfKindTx(ctx, tx, userID, *modelID, models.ModelKindChat); err != nil {
-			return nil, err
+		if !owned {
+			return ErrPersonalityNotFound
 		}
-	}
-	update := tx.Personality.Update().
-		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID)))
-	if modelID != nil {
-		update.SetBackgroundModelID(*modelID)
-	} else {
-		update.ClearBackgroundModelID()
-	}
-	n, err := update.Save(ctx)
+		if modelID != nil {
+			if *modelID == uuid.Nil {
+				return ErrModelNotFound
+			}
+			if err := assertUserCanUseModelOfKindTx(ctx, tx, userID, *modelID, models.ModelKindChat); err != nil {
+				return err
+			}
+		}
+		update := tx.Personality.Update().
+			Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID)))
+		if modelID != nil {
+			update.SetBackgroundModelID(*modelID)
+		} else {
+			update.ClearBackgroundModelID()
+		}
+		n, err := update.Save(ctx)
+		if err != nil {
+			return fmt.Errorf("save personality background model: %w", err)
+		}
+		if n == 0 {
+			return ErrPersonalityNotFound
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("save personality background model: %w", err)
-	}
-	if n == 0 {
-		return nil, ErrPersonalityNotFound
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit personality background model: %w", err)
+		return nil, err
 	}
 	return ds.GetPersonality(ctx, userID, personalityID)
 }
