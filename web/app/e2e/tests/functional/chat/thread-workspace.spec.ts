@@ -252,10 +252,11 @@ test('a personality change made via the composer sticks after a reload', async (
 test('a picked model does not leak into a different thread', async ({ chatPage, threadListPanel, seed, userWithPersonality }) => {
   const [threadA, threadB] = await seed.threads(2);
 
-  // A fresh account may already have an account-level default model attached to a new
-  // thread, so the picker's baseline isn't necessarily the "Model" placeholder — read it
-  // rather than assume it, and pick something else so the switch is actually observable.
+  // A new thread gets the account's default model. Read which one it is rather than assume
+  // it, and pick something else so the switch is actually observable. The picker says
+  // "Model" until the model list has loaded, so wait for the name first.
   await chatPage.navigateTo(threadA.id as string);
+  await expect(chatPage.modelPickerTrigger).not.toHaveText('Model');
   const defaultModel = (await chatPage.modelPickerTrigger.innerText()).trim();
 
   const pickedModel = await chatPage.selectModelOtherThan(defaultModel);
