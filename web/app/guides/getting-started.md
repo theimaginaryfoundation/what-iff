@@ -95,6 +95,13 @@ Building this habit early prevents the common "everything pinned in the left rai
 ![Thread Manager with search, tags, and archive controls](images/getting-started/getting-started-8.png)
 *Use the Thread Manager when you need search and organization beyond recent threads.*
 
+### Try another direction
+
+Two options sit in the **…** menu under a reply. On a phone, tap the reply to see it.
+
+- **Fork thread from here** starts a new thread from that point and leaves the original as it was. The fork's name starts with "[fork]:", and a link under its title goes back to the original. In the original, a marker under the message links to the fork. A fork of a long thread starts from a summary plus the recent messages, and you can still scroll up to read the rest from the original. Sandboxed threads can't be forked.
+- **Re-run** replaces the latest reply with a new one. You can't get the old reply back in the app, so fork first if you want to keep it. Anything the old reply already did, such as saving a memory or editing a file, stays done.
+
 ## 4) See what the model is working with
 
 WhatIff exposes most of the context behind each reply, so you can inspect what the model saw instead of guessing why it responded a certain way.

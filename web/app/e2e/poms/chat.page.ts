@@ -7,7 +7,10 @@ export class ChatPage {
     this.personalityNameButton = this.page.getByRole('button', {
       name: /^Change personality/,
     });
-    this.lastAssistantBubble = this.page.locator('article.bubble[aria-label="Assistant message"]').last();
+    this.assistantBubbles = this.page.locator('article.bubble[aria-label="Assistant message"]');
+    this.lastAssistantBubble = this.assistantBubbles.last();
+    this.forkedFrom = this.page.getByRole('navigation', { name: 'Forked from' });
+    this.forksMadeHere = this.page.getByRole('group', { name: 'Threads forked here' });
     this.lastAssistantBody = this.lastAssistantBubble.locator('.bubble__body');
     this.lastAssistantContextAction = this.lastAssistantBubble.getByRole('button', { name: 'Context' });
     this.renameButton = this.page.locator('button.chat-page__thread-name-trigger');
@@ -89,6 +92,37 @@ export class ChatPage {
    * flakes in `toHaveScreenshot`.
    */
   readonly personalityNameButton: Locator;
+
+  readonly assistantBubbles: Locator;
+
+  /** On a fork: the line under the title that links to the thread it came from. */
+  readonly forkedFrom: Locator;
+
+  /** In the original thread: the links to the forks made at a message. */
+  readonly forksMadeHere: Locator;
+
+  /** Forks the thread from a reply; the app then opens the fork. */
+  async forkFrom(reply: Locator): Promise<void> {
+    await this.chooseFromMore(reply, 'Fork thread from here');
+  }
+
+  async rerunLastReply(): Promise<void> {
+    await this.chooseFromMore(this.lastAssistantBubble, 'Re-run');
+  }
+
+  private async chooseFromMore(reply: Locator, action: string): Promise<void> {
+    await this.revealMessageActions(reply);
+    await reply.getByRole('button', { name: 'More options' }).click();
+    await reply.getByRole('button', { name: action }).click();
+  }
+
+  /** The ids of the replies shown, oldest first. */
+  async assistantMessageIds(): Promise<string[]> {
+    return this.page
+      .locator('[data-message-id]')
+      .filter({ has: this.assistantBubbles })
+      .evaluateAll(rows => rows.map(row => row.getAttribute('data-message-id') ?? ''));
+  }
 
   /** The most recent assistant bubble; empty until a reply streams in. */
   readonly lastAssistantBubble: Locator;

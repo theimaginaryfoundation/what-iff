@@ -46,6 +46,7 @@ describe('ChatSessionService — returning to a thread with a running turn', () 
           useValue: {
             getChat: vi.fn((id: string) => of(chatFor(id))),
             setLastChatId: vi.fn(),
+            getLineage: () => of({ parent: null, branches: [] }),
             markChatRead: vi.fn(() => of({ updated_count: 0 })),
             patchChat: vi.fn(),
           },

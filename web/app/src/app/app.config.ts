@@ -6,7 +6,7 @@ import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
 import { routes } from './app.routes';
 import { latexMathExtension } from './core/utils/latex-math.helpers';
 import { mermaidExtension } from './core/utils/mermaid.helpers';
-import { previewInterceptor, previewProviders } from './features/dev-preview/preview-backend';
+import { previewInterceptor } from './features/dev-preview/preview-backend';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { accountLockInterceptor } from './core/interceptors/account-lock.interceptor';
 import { extraHttpInterceptors } from './extensions/http-interceptors';
@@ -44,7 +44,6 @@ export const appConfig: ApplicationConfig = {
         { provide: MARKED_EXTENSIONS, useFactory: mermaidExtension, multi: true },
       ],
     }),
-    ...(isDevMode() ? previewProviders : []),
     ...externalAuthProviders,
     ...sampleSpaceProviders,
     ...chatSendGateProviders,

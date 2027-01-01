@@ -1,5 +1,6 @@
 import { ChatMessage, JobRun } from '../../../core/models/message.model';
 import { ChatTurnAdvancedProgress, ChatTurnToolCall } from '../../../core/models/job.model';
+import { ThreadBranch } from '../../../core/models/chat.model';
 import { ToolCall, ToolCallView } from '../../../core/models/toolcall.model';
 
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../chat.constants';
@@ -7,7 +8,7 @@ import { toolCallsOutsideAgentRun } from './agent-run.helpers';
 import type { ExpressionRunItem } from './expression-runs.helpers';
 
 export type GroupedItem =
-  MessageGroupItem | ToolCallGroupItem | ModelChangeDividerItem | ForkDividerItem | SystemMessageItem | ExpressionRunItem;
+  MessageGroupItem | ToolCallGroupItem | ModelChangeDividerItem | ForkDividerItem | ForkLinksItem | SystemMessageItem | ExpressionRunItem;
 
 export interface MessageGroupItem {
   readonly kind: 'message-group';
@@ -39,7 +40,14 @@ export interface ForkDividerItem {
   readonly kind: 'fork-divider';
   /** `forked`: new messages start below. `original`: the messages above were not copied. */
   readonly join: 'forked' | 'original';
+}
+
+/** In a thread others were forked from: the forks made at the message above. */
+export interface ForkLinksItem {
+  readonly kind: 'fork-links';
   readonly messageId: string;
+  /** Oldest first. */
+  readonly forks: readonly ThreadBranch[];
 }
 
 export interface SystemMessageItem {
@@ -120,26 +128,64 @@ export function groupMessages(messages: readonly ChatMessage[]): GroupedItem[] {
  *   belong to the other thread, so their `chat_id` is that thread's.
  */
 export function withForkDividers(
+  groups: readonly GroupedItem[],
   messages: readonly ChatMessage[],
   fork: { readonly chatId: string; readonly createdAt: string },
-  group: (messages: readonly ChatMessage[]) => GroupedItem[] = groupMessages,
-): GroupedItem[] {
+): readonly GroupedItem[] {
   const firstOwn = messages.findIndex(m => m.chat_id === fork.chatId);
-  if (firstOwn < 0) return group(messages);
+  if (firstOwn < 0) return groups;
   const made = Date.parse(fork.createdAt);
   const firstNew = messages.findIndex((m, i) => i >= firstOwn && Date.parse(m.sent_at) > made);
-  const forkedAt = firstNew < 0 ? messages.length : firstNew;
-  const divider = (join: ForkDividerItem['join'], at: number): ForkDividerItem => ({
-    kind: 'fork-divider',
-    join,
-    messageId: messages[Math.min(at, messages.length - 1)].id,
-  });
-  return [
-    ...(firstOwn > 0 ? [...group(messages.slice(0, firstOwn)), divider('original', firstOwn)] : []),
-    ...group(messages.slice(firstOwn, forkedAt)),
-    divider('forked', forkedAt),
-    ...group(messages.slice(forkedAt)),
-  ];
+  const lastCopy = messages.at(firstNew < 0 ? -1 : firstNew - 1);
+  const marked = firstOwn > 0 ? insertAfter(groups, messages[firstOwn - 1].id, { kind: 'fork-divider', join: 'original' }) : groups;
+  // A fork made before the first message has no copies, and starts where it was forked.
+  return firstNew === 0
+    ? [{ kind: 'fork-divider', join: 'forked' }, ...marked]
+    : insertAfter(marked, lastCopy!.id, { kind: 'fork-divider', join: 'forked' });
+}
+
+/** Puts links to the threads forked off this one under the messages they were forked from. */
+export function withForkLinks(groups: readonly GroupedItem[], branches: readonly ThreadBranch[]): readonly GroupedItem[] {
+  const byMessage = new Map<string, ThreadBranch[]>();
+  for (const branch of branches) {
+    const messageId = branch.forked_from_message_id;
+    // They come newest first.
+    if (messageId) byMessage.set(messageId, [branch, ...(byMessage.get(messageId) ?? [])]);
+  }
+  let marked = groups;
+  for (const [messageId, forks] of byMessage) marked = insertAfter(marked, messageId, { kind: 'fork-links', messageId, forks });
+  return marked;
+}
+
+/** Inserts an item under a message, splitting the group it is in. Unchanged when it is not loaded. */
+function insertAfter(groups: readonly GroupedItem[], messageId: string, item: GroupedItem): readonly GroupedItem[] {
+  // A reply's tool calls and its text are two items; the later one ends the message.
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const group = groups[i];
+    if (group.kind === 'message-group') {
+      const at = group.messages.findIndex(m => m.id === messageId) + 1;
+      if (at === 0) continue;
+      const rest = group.messages.slice(at);
+      const split = rest.length ? [{ ...group, messages: group.messages.slice(0, at) }, item, { ...group, messages: rest }] : [group, item];
+      return [...groups.slice(0, i), ...split, ...groups.slice(i + 1)];
+    }
+    if ((group.kind === 'tool-call-group' || group.kind === 'system-message') && group.message.id === messageId) {
+      return [...groups.slice(0, i + 1), item, ...groups.slice(i + 1)];
+    }
+  }
+  return groups;
+}
+
+/**
+ * The latest turn, when its reply can be run again: one reply right after the message it answers.
+ * Not a scheduled job's, and not one that took in a follow-up sent while it ran (ADR 0x042): the
+ * server would answer the follow-up alone and keep this reply.
+ */
+export function rerunnableTurn(messages: readonly ChatMessage[]): { asked: ChatMessage; reply: ChatMessage } | null {
+  const [before, asked, reply] = [messages.at(-3), messages.at(-2), messages.at(-1)];
+  if (reply?.origin !== 'Assistant' || reply.job_run || asked?.origin !== 'User') return null;
+  const followUp = before?.origin === 'User' && !before.last_error_message;
+  return followUp ? null : { asked, reply };
 }
 
 function isSystemMessage(message: ChatMessage): boolean {

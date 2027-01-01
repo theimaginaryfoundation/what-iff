@@ -4,7 +4,15 @@ import { Observable, BehaviorSubject, throwError, of } from 'rxjs';
 import { catchError, tap, map, concatMap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { clearRecentOpenedThreadIds } from '../../features/chat/helpers/thread-list.helpers';
-import { Chat, ChatContext, ChatFilters, CreateChatRequest, PatchChatContextRequest, PatchChatRequest } from '../models/chat.model';
+import {
+  Chat,
+  ChatContext,
+  ChatFilters,
+  CreateChatRequest,
+  PatchChatContextRequest,
+  PatchChatRequest,
+  ThreadLineage,
+} from '../models/chat.model';
 import { ChatMessageResponse } from '../models/message.model';
 import { PaginatedResponse } from '../models/common.model';
 import { Job } from '../models/job.model';
@@ -128,6 +136,19 @@ export class ChatService {
    */
   rehydrateChat(chatId: string): Observable<Chat> {
     return this.http.post<Chat>(`${this.apiUrl}/${chatId}/rehydrate`, {}).pipe(catchError(this.handleError));
+  }
+
+  /** Makes a new thread that carries on from `messageId` in this one (ADR 0x063). */
+  forkChat(chatId: string, messageId: string): Observable<Chat> {
+    return this.http.post<{ chat: Chat }>(`${this.apiUrl}/${chatId}/fork`, { message_id: messageId }).pipe(
+      map(response => response.chat),
+      tap(chat => this.cacheCreatedChat(chat)),
+      catchError(err => this.handleError(err)),
+    );
+  }
+
+  getLineage(chatId: string): Observable<ThreadLineage> {
+    return this.http.get<ThreadLineage>(`${this.apiUrl}/${chatId}/lineage`).pipe(catchError(this.handleError));
   }
 
   getChatContext(chatId: string): Observable<ChatContext> {

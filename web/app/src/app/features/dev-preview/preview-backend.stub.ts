@@ -1,5 +1,4 @@
 import { HttpInterceptorFn } from '@angular/common/http';
-import { Provider } from '@angular/core';
 
 /**
  * What `preview-backend.ts` is replaced with in production and Docker builds (`fileReplacements` in
@@ -9,4 +8,3 @@ import { Provider } from '@angular/core';
 export const isUiPreview = (): boolean => false;
 export const startUiPreview = (): void => undefined;
 export const previewInterceptor: HttpInterceptorFn = (req, next) => next(req);
-export const previewProviders: Provider[] = [];

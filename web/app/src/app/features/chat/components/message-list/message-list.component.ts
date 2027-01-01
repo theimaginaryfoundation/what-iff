@@ -14,6 +14,9 @@ import {
   viewChild,
 } from '@angular/core';
 
+import { RouterLink } from '@angular/router';
+
+import { ForkIconComponent } from '../../../../shared/ui/icons/icons';
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ToolCall } from '../../../../core/models/toolcall.model';
 import { ForkDividerItem, GroupedItem } from '../../helpers/message-grouping.helpers';
@@ -36,7 +39,7 @@ interface AssistantVisual {
 @Component({
   selector: 'app-message-list',
   standalone: true,
-  imports: [ExpressionCandidatesCardComponent, MessageGroupComponent, ToolCallGroupComponent],
+  imports: [ExpressionCandidatesCardComponent, ForkIconComponent, MessageGroupComponent, RouterLink, ToolCallGroupComponent],
   template: `
     <section
       #scrollContainer
@@ -65,7 +68,7 @@ interface AssistantVisual {
                 (toggleBookmark)="toggleBookmark.emit($event)"
                 (retryUserMessage)="retryUserMessage.emit($event)"
                 (openToolCall)="openToolCallDetail.emit($event)"
-                [threadActions]="threadActions()"
+                [canFork]="canFork()"
                 [rerunMessageId]="rerunMessageId()"
                 (fork)="fork.emit($event)"
                 (rerun)="rerun.emit($event)"
@@ -93,7 +96,27 @@ interface AssistantVisual {
             @case ('fork-divider') {
               <div class="message-list__divider" role="separator" [attr.aria-label]="forkDividerText(item)">
                 <span class="message-list__divider-line" aria-hidden="true"></span>
-                <span class="message-list__divider-pill message-list__divider-pill--fork">{{ forkDividerText(item) }}</span>
+                <span class="message-list__divider-pill message-list__divider-pill--fork">
+                  <ui-fork-icon [size]="12" />
+                  <span>{{ forkDividerText(item) }}</span>
+                </span>
+                <span class="message-list__divider-line" aria-hidden="true"></span>
+              </div>
+            }
+            @case ('fork-links') {
+              <div class="message-list__divider" role="group" aria-label="Threads forked here">
+                <span class="message-list__divider-line" aria-hidden="true"></span>
+                <span class="message-list__divider-pill message-list__divider-pill--fork">
+                  <ui-fork-icon [size]="12" />
+                  <span>
+                    Forked here:
+                    @for (fork of item.forks; track fork.id) {
+                      <a class="message-list__fork-link" [routerLink]="['/chat', fork.id]" [title]="fork.name">{{ fork.name }}</a>{{
+                        $last ? '' : ', '
+                      }}
+                    }
+                  </span>
+                </span>
                 <span class="message-list__divider-line" aria-hidden="true"></span>
               </div>
             }
@@ -181,10 +204,22 @@ interface AssistantVisual {
       }
 
       .message-list__divider-pill--fork {
+        align-items: center;
+        display: inline-flex;
+        gap: 0.375rem;
         max-width: 85%;
         overflow-wrap: anywhere;
         text-align: center;
         white-space: normal;
+      }
+
+      .message-list__divider-pill--fork ui-fork-icon {
+        flex: none;
+      }
+
+      .message-list__fork-link {
+        color: var(--color-accent);
+        text-decoration: underline;
       }
 
       .message-list__scroll,
@@ -245,7 +280,7 @@ export class MessageListComponent {
   readonly toggleBookmark = output<ChatMessage>();
   readonly openToolCallDetail = output<ToolCall>();
   readonly retryUserMessage = output<ChatMessage>();
-  readonly threadActions = input(false);
+  readonly canFork = input(false);
   readonly rerunMessageId = input<string | null>(null);
   readonly fork = output<ChatMessage>();
   readonly rerun = output<ChatMessage>();
@@ -557,6 +592,7 @@ export class MessageListComponent {
     if (item.kind === 'tool-call-group') return `tools-${item.message.id}`;
     if (item.kind === 'model-change-divider') return `model-${item.messageId}`;
     if (item.kind === 'fork-divider') return `fork-${item.join}`;
+    if (item.kind === 'fork-links') return `forks-${item.messageId}`;
     if (item.kind === 'expression-run') return item.toolCall.id;
     return `system-${item.message.id}`;
   }

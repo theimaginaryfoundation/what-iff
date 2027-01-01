@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { ForkIconComponent } from '../../../../shared/ui/icons/icons';
-import { ThreadLineage } from '../../thread-actions';
+import { ThreadLineage } from '../../../../core/models/chat.model';
 
 /** One line under the title, on a fork: the thread it was forked from. */
 @Component({
@@ -12,10 +12,10 @@ import { ThreadLineage } from '../../thread-actions';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (lineage().parent; as parent) {
-      <nav class="lineage" aria-label="Forked thread">
+      <nav class="lineage" aria-label="Forked from">
         <ui-fork-icon [size]="13" />
         <span class="lineage__text">
-          Forked from
+          From
           @if (parent.deleted) {
             a deleted thread
           } @else {

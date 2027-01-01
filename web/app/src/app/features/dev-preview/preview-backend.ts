@@ -1,10 +1,9 @@
 import { HttpInterceptorFn, HttpRequest, HttpResponse } from '@angular/common/http';
-import { Provider } from '@angular/core';
 import { of } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
+import { Chat, ThreadLineage } from '../../core/models/chat.model';
 import { ChatMessage } from '../../core/models/message.model';
-import { THREAD_ACTIONS, ThreadActions, ThreadLineage } from '../chat/thread-actions';
 import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads, previewCheckpoints } from './preview-data';
 
 /**
@@ -135,13 +134,24 @@ function respond(req: HttpRequest<unknown>): unknown {
         save(threads);
         return message;
       }
-      if (read && !childId) return messagePage(withOriginalHistory(thread, threads), url.searchParams);
+      if (leaf === 'regenerate') {
+        const started = rerun(thread, childId);
+        save(threads);
+        return started;
+      }
+      if (read && !childId) return messagePage(thread.messages, url.searchParams);
       if (req.method === 'POST' && !childId) {
         const sent = sampleTurn(thread, String(body['message'] ?? ''));
         save(threads);
         return sent;
       }
       return {};
+    }
+    if (child === 'lineage') return lineage(thread, threads);
+    if (child === 'fork') {
+      const chat = fork(thread, String(body['message_id']), threads);
+      save(threads);
+      return { chat };
     }
     if (child === 'bookmarks') {
       return thread.messages
@@ -162,23 +172,26 @@ export const previewInterceptor: HttpInterceptorFn = (req, next) => {
 
 /** Adds the replies of re-runs whose time is up. */
 function deliverReruns(threads: PreviewThread[]): boolean {
-  let delivered = false;
-  for (const thread of threads) {
-    const pending = thread.pending;
-    if (!pending || Date.now() < pending.readyAt) continue;
-    thread.messages.push({
-      id: pending.replyId,
-      chat_id: thread.chat.id,
-      origin: 'Assistant',
-      read_status: 'read',
-      sent_at: new Date().toISOString(),
-      message: `Sample re-run reply (attempt ${pending.attempt}). Nothing was sent to a model.`,
-      generation_model: PREVIEW_MODELS[0].name,
-    });
-    delete thread.pending;
-    delivered = true;
-  }
-  return delivered;
+  const due = threads.filter(t => t.pending && Date.now() >= t.pending.readyAt);
+  due.forEach(deliverRerun);
+  return due.length > 0;
+}
+
+function deliverRerun(thread: PreviewThread): void {
+  const pending = thread.pending;
+  if (!pending) return;
+  const at = new Date().toISOString();
+  thread.messages.push({
+    id: pending.replyId,
+    chat_id: thread.chat.id,
+    origin: 'Assistant',
+    read_status: 'read',
+    sent_at: at,
+    message: `Sample re-run reply (attempt ${pending.attempt}). Nothing was sent to a model.`,
+    generation_model: PREVIEW_MODELS[0].name,
+  });
+  thread.chat.last_message_time = at;
+  delete thread.pending;
 }
 
 /** The longest thread name the API takes. */
@@ -203,15 +216,23 @@ function copyStart(messages: readonly ChatMessage[], end: number): number {
   return checkpoints.length > 1 ? checkpoints[checkpoints.length - 2] + 1 : 0;
 }
 
-/**
- * A thread's messages, oldest first, carrying on above a fork's first copy into the thread it came
- * from while that still exists. Those keep their own `chat_id`.
- */
-function withOriginalHistory(thread: PreviewThread, threads: PreviewThread[]): ChatMessage[] {
+/** Where a fork's first message was copied from: what the original has before it lists from here. */
+function lineage(thread: PreviewThread, threads: PreviewThread[]): ThreadLineage {
   const parent = threads.find(t => t.chat.id === thread.forkedFrom);
-  const first = thread.messages[0];
-  if (!parent || !first) return thread.messages;
-  return [...withOriginalHistory(parent, threads).filter(m => m.sent_at < first.sent_at), ...thread.messages];
+  const first = parent?.messages.findIndex(m => m.sent_at === thread.messages[0]?.sent_at) ?? -1;
+  return {
+    parent: thread.forkedFrom
+      ? {
+          id: thread.forkedFrom,
+          name: parent?.chat.name,
+          deleted: !parent,
+          earlier_messages_cursor: first > 0 ? parent?.messages[first].id : undefined,
+        }
+      : null,
+    branches: threads
+      .filter(t => t.forkedFrom === thread.chat.id)
+      .map(t => ({ id: t.chat.id, name: t.chat.name, forked_from_message_id: t.forkedFromMessage })),
+  };
 }
 
 /** One page of a thread, newest first, with a cursor while older messages are left. */
@@ -229,6 +250,8 @@ function sampleTurn(thread: PreviewThread, text: string) {
   const base = { chat_id: thread.chat.id, read_status: 'read', sent_at: at } as const;
   const userId = crypto.randomUUID();
   const replyId = crypto.randomUUID();
+  // A re-run still under way finishes first, so its reply does not land below this turn.
+  deliverRerun(thread);
   thread.messages.push(
     { ...base, id: userId, origin: 'User', message: text },
     {
@@ -244,55 +267,37 @@ function sampleTurn(thread: PreviewThread, text: string) {
 }
 
 /**
- * Fork and Re-run over the sample data. Both reload, so every part of the screen reads the change.
- * A fork copies up to the chosen reply into a new thread, from `copyStart`, and leaves bookmarks
+ * Copies a thread up to the chosen reply into a new one, from `copyStart`, and leaves bookmarks
  * behind, as the API does (ADR 0x063). Forks are numbered, never stacked.
  */
-const previewThreadActions: ThreadActions = {
-  fork(message: ChatMessage): void {
-    const threads = load();
-    const source = threads.find(t => t.chat.id === message.chat_id);
-    if (!source) return;
-    const id = crypto.randomUUID();
-    const end = source.messages.findIndex(m => m.id === message.id) + 1;
-    threads.unshift({
-      forkedFrom: source.chat.id,
-      chat: {
-        ...source.chat,
-        id,
-        name: forkName(source.chat.name, threads),
-        is_favorite: false,
-        created_at: new Date().toISOString(),
-        last_message_time: new Date().toISOString(),
-      },
-      messages: source.messages
-        .slice(copyStart(source.messages, end), end)
-        .map(m => ({ ...m, id: crypto.randomUUID(), chat_id: id, bookmarked: false })),
-    });
-    save(threads);
-    location.assign(`/chat/${id}`);
-  },
-  lineage(chatId: string): ThreadLineage {
-    const threads = load();
-    const from = threads.find(t => t.chat.id === chatId)?.forkedFrom;
-    const parent = threads.find(t => t.chat.id === from);
-    return {
-      parent: from ? { id: from, name: parent?.chat.name ?? '', deleted: !parent } : null,
-    };
-  },
-  /** Only the latest reply. The old one goes, and the new one arrives a few seconds later. */
-  rerun(message: ChatMessage): void {
-    const threads = load();
-    const thread = threads.find(t => t.chat.id === message.chat_id);
-    const latest = thread?.messages.at(-1);
-    const asked = thread?.messages.filter(m => m.origin === 'User').at(-1);
-    if (!thread || !asked || latest?.id !== message.id || thread.pending) return;
-    const attempt = Number(/attempt (\d+)/.exec(latest.message)?.[1] ?? 1) + 1;
-    thread.messages.pop();
-    thread.pending = { userMessageId: asked.id, replyId: crypto.randomUUID(), attempt, readyAt: Date.now() + RERUN_MS };
-    save(threads);
-    location.assign(`/chat/${thread.chat.id}`);
-  },
-};
+function fork(source: PreviewThread, messageId: string, threads: PreviewThread[]): Chat {
+  const id = crypto.randomUUID();
+  const at = new Date().toISOString();
+  const end = source.messages.findIndex(m => m.id === messageId) + 1;
+  const chat = {
+    ...source.chat,
+    id,
+    name: forkName(source.chat.name, threads),
+    is_favorite: false,
+    created_at: at,
+    last_message_time: at,
+  };
+  threads.unshift({
+    forkedFrom: source.chat.id,
+    forkedFromMessage: messageId,
+    chat,
+    messages: source.messages
+      .slice(copyStart(source.messages, end), end)
+      .map(m => ({ ...m, id: crypto.randomUUID(), chat_id: id, bookmarked: false })),
+  });
+  return chat;
+}
 
-export const previewProviders: Provider[] = isUiPreview() ? [{ provide: THREAD_ACTIONS, useValue: previewThreadActions }] : [];
+/** Takes the latest reply out of a thread; the new one arrives a few seconds later. */
+function rerun(thread: PreviewThread, userMessageId: string) {
+  const replaced = thread.messages.pop();
+  const attempt = Number(/attempt (\d+)/.exec(replaced?.message ?? '')?.[1] ?? 1) + 1;
+  const replyId = crypto.randomUUID();
+  thread.pending = { userMessageId, replyId, attempt, readyAt: Date.now() + RERUN_MS };
+  return { id: userMessageId, job_id: `${JOB_PREFIX}${replyId}`, type: 'chat_message' };
+}

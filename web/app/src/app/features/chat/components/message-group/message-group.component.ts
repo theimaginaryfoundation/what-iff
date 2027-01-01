@@ -59,7 +59,7 @@ let nextCheckpointPanelId = 0;
             (showContext)="showContext.emit($event)"
             (toggleBookmark)="toggleBookmark.emit($event)"
             (openToolCall)="openToolCall.emit($event)"
-            [threadActions]="threadActions()"
+            [canFork]="canFork()"
             [rerunMessageId]="rerunMessageId()"
             (fork)="fork.emit($event)"
             (rerun)="rerun.emit($event)"
@@ -340,7 +340,7 @@ export class MessageGroupComponent {
   readonly toggleBookmark = output<ChatMessage>();
   readonly retryUserMessage = output<ChatMessage>();
   readonly openToolCall = output<ToolCall>();
-  readonly threadActions = input(false);
+  readonly canFork = input(false);
   readonly rerunMessageId = input<string | null>(null);
   readonly fork = output<ChatMessage>();
   readonly rerun = output<ChatMessage>();

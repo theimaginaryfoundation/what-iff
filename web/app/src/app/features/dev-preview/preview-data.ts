@@ -23,6 +23,8 @@ export interface PreviewThread {
   pending?: { userMessageId: string; replyId: string; attempt: number; readyAt: number };
   /** Id of the thread this one was forked from. */
   forkedFrom?: string;
+  /** The message in that thread it was forked at. */
+  forkedFromMessage?: string;
   chat: Chat;
   messages: ChatMessage[];
 }

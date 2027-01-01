@@ -15,7 +15,7 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs/operators';
-import { Subscription } from 'rxjs';
+import { Subscription, firstValueFrom } from 'rxjs';
 import { take } from 'rxjs/operators';
 
 import { ChatService } from '../../core/services/chat.service';
@@ -40,7 +40,6 @@ import { ToolCall } from '../../core/models/toolcall.model';
 import { ChatComposerComponent, GalleryPick } from './components/chat-composer/chat-composer.component';
 import { MessageListComponent } from './components/message-list/message-list.component';
 import { AgentPromptCardComponent } from './components/agent-prompt-card/agent-prompt-card.component';
-import { THREAD_ACTIONS } from './thread-actions';
 import { ThreadLineageComponent } from './components/thread-lineage/thread-lineage.component';
 import { ThreadBookmarksComponent } from './components/thread-bookmarks/thread-bookmarks.component';
 import { MessageService } from '../../core/services/message.service';
@@ -60,7 +59,9 @@ import {
   needsJobRunPlaceholder,
   needsPendingAssistantPlaceholder,
   pendingAssistantPlaceholderMessage,
+  GroupedItem,
   withForkDividers,
+  withForkLinks,
 } from './helpers/message-grouping.helpers';
 import { ChatSessionService } from './chat-session.service';
 import { isChatSendFailed, isChatSendSucceeded } from './chat-send-result';
@@ -218,12 +219,12 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly groups = computed(() => {
     const messages = this.session.messages();
     const thread = this.session.thread();
-    let grouped =
-      thread && this.threadLineage()?.parent
-        ? withForkDividers(messages, { chatId: thread.id, createdAt: thread.created_at })
-        : groupMessages(messages);
-    grouped = withExpressionRuns(
-      grouped,
+    const lineage = this.session.lineage();
+    let marked: readonly GroupedItem[] = groupMessages(messages);
+    if (thread && lineage?.parent) marked = withForkDividers(marked, messages, { chatId: thread.id, createdAt: thread.created_at });
+    if (lineage?.branches?.length) marked = withForkLinks(marked, lineage.branches);
+    let grouped = withExpressionRuns(
+      marked,
       this.expressionRuns.runs(),
       expressionJobIdsShown(messages, this.session.liveToolCalls()),
       messages[0]?.sent_at ?? null,
@@ -261,17 +262,11 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly loadedToolCalls = computed(() => this.session.messages().flatMap(message => message.tool_calls ?? []));
   /** Complete bookmark list for the active thread (for the navigator), loaded from the API. */
   readonly bookmarks = signal<MessageBookmark[]>([]);
-  /** Fork and Re-run, where something can carry them out; see `THREAD_ACTIONS`. */
-  readonly threadActions = inject(THREAD_ACTIONS, { optional: true });
-  readonly threadLineage = computed(() => {
-    const id = this.session.thread()?.id;
-    return id ? (this.threadActions?.lineage?.(id) ?? null) : null;
-  });
-  /** Only the latest turn can be run again, and only once its reply has finished. */
-  readonly rerunMessageId = computed(() => {
-    const latest = this.session.messages().at(-1);
-    return latest?.origin === 'Assistant' && !this.session.isGenerating() ? latest.id : null;
-  });
+  /** A sandbox holds one thread, so a sandboxed thread cannot be forked (ADR 0x063). */
+  readonly canFork = computed(() => !!this.session.thread() && !isSandboxed(this.session.thread()));
+  /** Not offered while sending is blocked: the reply would go, and nothing could replace it. */
+  readonly rerunMessageId = computed(() => (this.sendGate.blocked() ? null : (this.session.rerunnableReply()?.id ?? null)));
+  private forking = false;
   private readonly messageList = viewChild(MessageListComponent);
   /** Most recent assistant message that captured a Context X-ray, or null. */
   readonly latestContextMessage = computed(() => {
@@ -857,6 +852,24 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     void this.threadList.refresh();
   }
 
+  /** Opens a new thread that carries on from a message. In a fork, the message may be the original's. */
+  async forkFrom(message: ChatMessage): Promise<void> {
+    if (this.forking) return;
+    this.forking = true;
+    try {
+      const chat = await firstValueFrom(this.chatService.forkChat(message.chat_id, message.id));
+      // The person may have left the chat page meanwhile; the fork is in their thread list.
+      if (this.pageDestroyed) return;
+      this.threadList.setActiveThreadId(chat.id);
+      await this.router.navigate(['/chat', chat.id]);
+      void this.threadList.refresh();
+    } catch (error) {
+      this.session.reportError(error instanceof Error ? error.message : 'Could not fork the thread');
+    } finally {
+      this.forking = false;
+    }
+  }
+
   /** A brand-new account with a starter guide lands in a thread with it instead of an empty page. */
   private async openIntroChatIfNew(): Promise<void> {
     const chat = await this.introChat.openIntroChat();
@@ -1141,7 +1154,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     if (!chatId) return;
     const next = !message.bookmarked;
     this.subscriptions.add(
-      this.messageService.setBookmark(chatId, message.id, next).subscribe({
+      // Scrolled back past a fork's start, the message is the original thread's.
+      this.messageService.setBookmark(message.chat_id, message.id, next).subscribe({
         next: () => this.refreshBookmarks(chatId),
         error: () => this.refreshBookmarks(chatId),
       }),

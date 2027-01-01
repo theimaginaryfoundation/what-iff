@@ -48,6 +48,8 @@ describe('ChatPageComponent', () => {
     MockedObject<ChatService>,
     | 'createChat'
     | 'createWelcomeMessage'
+    | 'forkChat'
+    | 'getLineage'
     | 'getChat'
     | 'getChatContext'
     | 'getLastChatId'
@@ -98,6 +100,8 @@ describe('ChatPageComponent', () => {
     chatService = {
       createChat: vi.fn().mockName('ChatService.createChat'),
       createWelcomeMessage: vi.fn().mockName('ChatService.createWelcomeMessage'),
+      forkChat: vi.fn().mockName('ChatService.forkChat'),
+      getLineage: vi.fn().mockName('ChatService.getLineage'),
       getChat: vi.fn().mockName('ChatService.getChat'),
       getChatContext: vi.fn().mockName('ChatService.getChatContext'),
       getLastChatId: vi.fn().mockName('ChatService.getLastChatId'),
@@ -197,6 +201,7 @@ describe('ChatPageComponent', () => {
     );
     chatService.exportChat.mockReturnValue(of(void 0));
     chatService.markChatRead.mockReturnValue(of({ updated_count: 0 }));
+    chatService.getLineage.mockReturnValue(of({ parent: null, branches: [] }));
     chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
     messageService.markAssistantMessagesRead.mockImplementation(() => {});
     messageService.listMessages.mockReturnValue(of({ results: [], page: 1, total_count: 0 }));
@@ -253,6 +258,38 @@ describe('ChatPageComponent', () => {
     // panel open or persist tab choice for chat-1 in localStorage.
     TestBed.inject(RightPanelService).setVisible(false);
     TestBed.inject(ContextPanelService).closeMobile();
+  });
+
+  describe('forking', () => {
+    const original: ChatMessage = { id: 'm1', chat_id: 'original', origin: 'Assistant', message: 'Hi', sent_at: '2026-01-01T00:00:00Z' };
+
+    it('forks the thread the message is in, and opens the fork once', async () => {
+      const made$ = new Subject<Chat>();
+      chatService.forkChat.mockReturnValue(made$);
+      fixture.detectChanges();
+      const first = fixture.componentInstance.forkFrom(original);
+      await fixture.componentInstance.forkFrom(original);
+      made$.next({ ...chat, id: 'fork-1' });
+      made$.complete();
+      await first;
+      expect(chatService.forkChat.mock.calls).toEqual([['original', 'm1']]);
+      expect(router.navigate).toHaveBeenCalledWith(['/chat', 'fork-1']);
+    });
+
+    it('says why a fork failed, and can be tried again', async () => {
+      chatService.forkChat.mockReturnValue(throwError(() => new Error('No longer there')));
+      fixture.detectChanges();
+      await fixture.componentInstance.forkFrom(original);
+      expect(fixture.componentInstance.session.error()).toBe('No longer there');
+      await fixture.componentInstance.forkFrom(original);
+      expect(chatService.forkChat).toHaveBeenCalledTimes(2);
+    });
+
+    it('is not offered in a sandboxed thread', () => {
+      chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox' }));
+      fixture.detectChanges();
+      expect(fixture.componentInstance.canFork()).toBe(false);
+    });
   });
 
   it('loads active chat from the route id', () => {

@@ -170,17 +170,17 @@ export function formatFullStamp(iso: string): string {
                     }
                   </dl>
                 }
-                @if (threadActions()) {
+                @if (canFork()) {
                   <button type="button" class="more__item bubble__fork" (click)="onFork()">
                     <ui-fork-icon [size]="14" />
                     <span>Fork thread from here</span>
                   </button>
-                  @if (canRerun()) {
-                    <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
-                      <ui-refresh-icon [size]="14" />
-                      <span>Re-run</span>
-                    </button>
-                  }
+                }
+                @if (canRerun()) {
+                  <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
+                    <ui-refresh-icon [size]="14" />
+                    <span>Re-run</span>
+                  </button>
                 }
               </div>
             </div>
@@ -360,8 +360,8 @@ export class MessageActionsComponent {
   readonly model = input<string | null>(null);
   readonly mode = input<string | null>(null);
   readonly showContextAction = input(false);
-  /** Fork and re-run. Off unless the host can carry them out. */
-  readonly threadActions = input(false);
+  /** Offers Fork. Off where the thread cannot be forked. */
+  readonly canFork = input(false);
   /** True on the one reply that can be run again: the latest turn's, once it has finished. */
   readonly canRerun = input(false);
 

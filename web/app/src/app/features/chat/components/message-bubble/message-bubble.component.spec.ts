@@ -373,7 +373,7 @@ describe('MessageBubbleComponent', () => {
 
   it('shows an agent reply date in the row and keeps model, fork and re-run in the More options menu', () => {
     fixture.componentRef.setInput('message', { ...message('Assistant'), generation_model: 'claude-sonnet' });
-    fixture.componentRef.setInput('threadActions', true);
+    fixture.componentRef.setInput('canFork', true);
     fixture.componentRef.setInput('rerunMessageId', message('Assistant').id);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.bubble__meta .bubble__stamp')).toBeTruthy();
@@ -390,7 +390,7 @@ describe('MessageBubbleComponent', () => {
 
   it('offers re-run only on the reply that can be run again', () => {
     fixture.componentRef.setInput('message', message('Assistant'));
-    fixture.componentRef.setInput('threadActions', true);
+    fixture.componentRef.setInput('canFork', true);
     fixture.componentRef.setInput('rerunMessageId', 'a-newer-reply');
     fixture.detectChanges();
     (fixture.nativeElement.querySelector('[aria-label="More options"]') as HTMLButtonElement).click();
@@ -405,7 +405,7 @@ describe('MessageBubbleComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeNull();
 
-    fixture.componentRef.setInput('threadActions', true);
+    fixture.componentRef.setInput('canFork', true);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeNull(); // in the menu, which is closed
     (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();

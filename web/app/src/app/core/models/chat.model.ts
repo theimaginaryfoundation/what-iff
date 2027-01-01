@@ -64,6 +64,28 @@ export interface Chat {
   updated_at: string;
 }
 
+/** A thread's place among its forks (`GET /chat/{id}/lineage`). */
+export interface ThreadLineage {
+  /** The thread it was forked from; null for a thread that is not a fork. */
+  parent: {
+    id: string;
+    /** Absent when the thread was deleted, which still makes this one a fork. */
+    name?: string;
+    deleted: boolean;
+    /** Lists that thread's messages from before this one's first; absent when there are none. */
+    earlier_messages_cursor?: string;
+  } | null;
+  /** The threads forked off it, newest first. */
+  branches: ThreadBranch[];
+}
+
+export interface ThreadBranch {
+  id: string;
+  name: string;
+  /** The message in this thread it was forked from. */
+  forked_from_message_id?: string;
+}
+
 export interface ChatFilters {
   name?: string;
   search?: string;

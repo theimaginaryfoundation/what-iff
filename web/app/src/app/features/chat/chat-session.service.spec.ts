@@ -1,4 +1,5 @@
 import type { MockedObject } from 'vitest';
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
@@ -11,13 +12,17 @@ import { ChatStreamingService } from '../../core/services/chat-streaming.service
 import { DraftMessageService } from '../../core/services/draft-message.service';
 import { JobService } from '../../core/services/job.service';
 import { MessageService } from '../../core/services/message.service';
-import { Chat } from '../../core/models/chat.model';
+import { Chat, ThreadLineage } from '../../core/models/chat.model';
+import { Job } from '../../core/models/job.model';
 import { ChatMessage } from '../../core/models/message.model';
 import { ChatSendGate } from './services/chat-send-gate';
 import { CHAT_JOB_POLL_INTERVAL_MS, CHAT_PENDING_ASSISTANT_MESSAGE_ID, MESSAGE_JUMP_PAGE_SIZE } from './chat.constants';
 
 describe('ChatSessionService', () => {
-  type ChatServiceMock = Pick<MockedObject<ChatService>, 'createChat' | 'getChat' | 'patchChat' | 'setLastChatId' | 'markChatRead'>;
+  type ChatServiceMock = Pick<
+    MockedObject<ChatService>,
+    'createChat' | 'getChat' | 'patchChat' | 'setLastChatId' | 'markChatRead' | 'getLineage'
+  >;
   type ThreadListServiceMock = Pick<MockedObject<ThreadListService>, 'clearUnreadForThread' | 'applyChatUpdate'>;
   type MessageServiceMock = Pick<
     MockedObject<MessageService>,
@@ -26,6 +31,9 @@ describe('ChatSessionService', () => {
     | 'reconcileLatestPage'
     | 'sendMessage'
     | 'retryUserMessage'
+    | 'regenerateReply'
+    | 'removeMessageById'
+    | 'listOriginalMessages'
     | 'setCurrentChatId'
     | 'markAssistantMessagesRead'
     | 'getMessage'
@@ -89,6 +97,7 @@ describe('ChatSessionService', () => {
       patchChat: vi.fn().mockName('ChatService.patchChat'),
       setLastChatId: vi.fn().mockName('ChatService.setLastChatId'),
       markChatRead: vi.fn().mockName('ChatService.markChatRead'),
+      getLineage: vi.fn().mockName('ChatService.getLineage'),
     } as unknown as ChatServiceMock;
     threadList = {
       clearUnreadForThread: vi.fn().mockName('ThreadListService.clearUnreadForThread'),
@@ -101,6 +110,9 @@ describe('ChatSessionService', () => {
       reconcileLatestPage: vi.fn().mockName('MessageService.reconcileLatestPage'),
       sendMessage: vi.fn().mockName('MessageService.sendMessage'),
       retryUserMessage: vi.fn().mockName('MessageService.retryUserMessage'),
+      regenerateReply: vi.fn().mockName('MessageService.regenerateReply'),
+      removeMessageById: vi.fn().mockName('MessageService.removeMessageById'),
+      listOriginalMessages: vi.fn().mockName('MessageService.listOriginalMessages'),
       setCurrentChatId: vi.fn().mockName('MessageService.setCurrentChatId'),
       markAssistantMessagesRead: vi.fn().mockName('MessageService.markAssistantMessagesRead'),
       getMessage: vi.fn().mockName('MessageService.getMessage'),
@@ -151,6 +163,7 @@ describe('ChatSessionService', () => {
     chatService.patchChat.mockReturnValue(of(chat));
     chatService.createChat.mockReturnValue(of(chat));
     chatService.markChatRead.mockReturnValue(of({ updated_count: 0 }));
+    chatService.getLineage.mockReturnValue(of({ parent: null, branches: [] }));
     messageService.listMessages.mockReturnValue(of({ results: [], page: 1, total_count: 0 }));
     messageService.reconcileLatestPage.mockReturnValue(of({ appended: 0, gap: false }));
     messageService.sendMessage.mockReturnValue(of({ id: 'user-msg', job_id: 'job-1', type: 'chat_message' }));
@@ -1068,6 +1081,110 @@ describe('ChatSessionService', () => {
     messageService.listMessages.mockReturnValueOnce(of({ results: [], page: 1, total_count: 100 }));
     service.setActive('chat-2');
     expect(service.hasMoreOlderMessages()).toBe(false);
+  });
+
+  describe('scrolling back past the start of a fork', () => {
+    const page = (next_cursor?: string) => of({ results: [], page: 1, total_count: 0, next_cursor });
+    const forkOf = (id: string, earlier_messages_cursor?: string) =>
+      of({ parent: { id, name: id, deleted: false, earlier_messages_cursor }, branches: [] });
+
+    it('carries on into the thread it came from, and into the one before that', () => {
+      chatService.getLineage.mockImplementation(id =>
+        id === 'chat-1'
+          ? forkOf('parent', 'p-start')
+          : id === 'parent'
+            ? forkOf('original', 'o-start')
+            : of({ parent: null, branches: [] }),
+      );
+      messageService.listMessages.mockReturnValueOnce(page('own-2')).mockReturnValueOnce(page());
+      messageService.listOriginalMessages.mockReturnValueOnce(page('p-2')).mockReturnValueOnce(page()).mockReturnValueOnce(page());
+
+      service.setActive('chat-1');
+      while (service.hasMoreOlderMessages()) service.loadOlderMessages();
+
+      expect(messageService.listMessages).toHaveBeenCalledTimes(2);
+      expect(messageService.listOriginalMessages.mock.calls.map(([, id, , cursor]) => `${id}:${cursor}`)).toEqual([
+        'parent:p-start',
+        'parent:p-2',
+        'original:o-start',
+      ]);
+      expect(service.loadingOlderMessages()).toBe(false);
+    });
+
+    it('offers it once the lineage arrives, and not after the thread was left', () => {
+      const lineage$ = new Subject<ThreadLineage>();
+      chatService.getLineage.mockReturnValueOnce(lineage$);
+      service.setActive('chat-1');
+      expect(service.hasMoreOlderMessages()).toBe(false);
+      lineage$.next({ parent: { id: 'parent', deleted: false, earlier_messages_cursor: 'p-start' }, branches: [] });
+      expect(service.hasMoreOlderMessages()).toBe(true);
+
+      const late$ = new Subject<ThreadLineage>();
+      chatService.getLineage.mockReturnValueOnce(late$);
+      service.setActive('chat-2');
+      service.setActive('chat-3');
+      late$.next({ parent: { id: 'parent', deleted: false, earlier_messages_cursor: 'p-start' }, branches: [] });
+      expect(service.hasMoreOlderMessages()).toBe(false);
+      expect(service.lineage()?.parent).toBeNull();
+    });
+
+    it('does not look for one of the fork’s own messages in the original', async () => {
+      chatService.getLineage.mockReturnValue(forkOf('parent', 'p-start'));
+      service.setActive('chat-1');
+      expect(await service.loadOlderMessagesUntil('gone')).toBe(false);
+      expect(messageService.listOriginalMessages).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('re-running the latest reply', () => {
+    const asked = message('asked', 'User');
+    const reply = message('reply', 'Assistant');
+    beforeEach(() => {
+      messageService.removeMessageById.mockImplementation(id => messages$.next(messages$.value.filter(m => m.id !== id)));
+      messageService.addMessageToList.mockImplementation(m => messages$.next([...messages$.value, m]));
+      service.setActive('chat-1');
+      messages$.next([asked, reply]);
+    });
+
+    it('takes the old reply out and follows the new run', async () => {
+      const run$ = new Subject<Job>();
+      jobService.pollJob.mockReturnValue(run$);
+      messageService.regenerateReply.mockReturnValue(of({ id: 'asked', job_id: 'job-9', type: 'chat_message' }));
+      expect(service.rerunnableReply()?.id).toBe('reply');
+
+      await service.rerunReply(reply);
+
+      expect(messageService.regenerateReply).toHaveBeenCalledWith('chat-1', 'asked');
+      expect(messages$.value).toEqual([asked]);
+      expect(jobService.pollJob).toHaveBeenCalledWith('job-9', 'chat-1', CHAT_JOB_POLL_INTERVAL_MS);
+      expect(streamingService.startStreaming).not.toHaveBeenCalled();
+      expect(service.rerunnableReply()).toBeNull();
+
+      messages$.next([asked, message('new-reply', 'Assistant')]);
+      expect(streamingService.startStreaming).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-reply' }));
+    });
+
+    it('puts the old reply back, without typing it out again, when the request fails', async () => {
+      messageService.regenerateReply.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+      await service.rerunReply(reply);
+      expect(messages$.value).toEqual([asked, reply]);
+      expect(service.error()).toBe('Could not re-run the reply');
+      expect(service.isGenerating()).toBe(false);
+      expect(streamingService.startStreaming).not.toHaveBeenCalled();
+    });
+
+    it('shows the thread as it is now when it moved on elsewhere', async () => {
+      messageService.regenerateReply.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+      messageService.listMessages.mockClear();
+      await service.rerunReply(reply);
+      expect(messageService.listMessages).toHaveBeenCalledOnce();
+      expect(messageService.addMessageToList).not.toHaveBeenCalled();
+    });
+
+    it('leaves any other message alone', async () => {
+      await service.rerunReply(asked);
+      expect(messageService.regenerateReply).not.toHaveBeenCalled();
+    });
   });
 
   it('restores draft and error state when send fails', async () => {

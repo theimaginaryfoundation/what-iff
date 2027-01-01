@@ -28,9 +28,8 @@ Summaries are cumulative, so each one covers the whole thread up to its boundary
 `POST /chat/{id}/fork` calls it, and any other surface that branches a thread should call it too rather than copy messages itself.
 Remote sync's own fork of a diverged mirror (`forkRemoteMirror`) records the same lineage.
 
-This change is backend only: the API, the datastore and lineage.
 The first users are tenant services (a tenant fork route builds on `ForkChat`).
-The app's branch UI comes later, wired into UX work that is in progress, so forking can be tested through the API before people use it in the app.
+The app came second and calls branches forks: **Fork thread from here** in a reply's menu, a "From" link under the fork's title, and a marker where the fork was made, which in the original thread links to the fork.
 
 ### 2. Lineage, and deleting a parent
 
@@ -40,10 +39,11 @@ Lineage is two plain nullable columns on `Chat`, `forked_from_chat_id` and `fork
 A branch owns everything it was given: its copied messages, its summary text and its copied memories.
 Deleting the parent removes none of that, so the branch keeps working and can scroll back through every turn it copied.
 The turns before the copied segment are not in the branch; it has them as summary only.
-While the parent exists, a client can still show them: scrolling back past the start of a branch can continue into the parent's messages before the branch point (lineage gives the parent and `forked_from_message_id`), seamlessly or as a link back to the original.
+While the parent exists, a client can still show them by carrying on into the parent's messages when someone scrolls back past the start of a branch, which the app does.
+Lineage gives the parent and, when it has turns the branch did not copy, an `earlier_messages_cursor` for listing the parent's messages from just before the first copied one.
 Deleting the parent takes those turns with it, since they only ever existed in the parent.
 So a client that deletes a thread with branches (lineage lists them) should warn that branches will lose those older turns, and offer archiving instead, which keeps them.
-The delete API itself does not change (no confirmation flag): the warning and the scroll-back belong to the UI follow-up, and the API already gives a client what it needs.
+The delete API itself does not change (no confirmation flag): the warning belongs to the client, and lineage already gives it what it needs. The app does not show one yet.
 
 ### 3. The context rule: from the start of the previous segment
 
@@ -144,4 +144,4 @@ Known limits: a memory created before the branch point but merged or edited late
 - A branch of a long thread is small and is ready at once: no background summary, no wait on its first turn.
 - The branch's first checkpoint re-reads the extra segment, which the parent already mined for memories at its own checkpoint; with the parent's thread memories copied, extraction finds those facts already saved and merges rather than duplicating them.
 - The rule depends on the compaction log; pruning old events would make more branches fall back to section 6, and would need `forkStartingSummary` to know that the oldest event is no longer the first.
-- Follow-ups: the app UI (branch actions, lineage banner, branch markers, scrolling back from a branch into its parent, and the delete warning in section 2), branching sandboxed threads into the same sandbox once sandboxes hold several threads, copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.
+- Follow-ups: the delete warning in section 2, branching sandboxed threads into the same sandbox once sandboxes hold several threads, copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.

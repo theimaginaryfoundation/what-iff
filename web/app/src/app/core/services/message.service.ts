@@ -93,19 +93,37 @@ export class MessageService {
           // Replace message list on the initial (newest) page
           this.messagesSubject.next(response.results.reverse()); // Reverse to show newest at bottom
         } else {
-          // Prepend older messages for infinite scroll up. Dedup by id: keeps rendering stable
-          // even if a batch overlaps what we already have (legacy offset pages could; keyset
-          // cursor batches don't), since duplicate ids would break `track message.id`.
-          const currentMessages = this.messagesSubject.getValue();
-          const known = new Set(currentMessages.map(m => m.id));
-          const older = response.results.reverse().filter(m => !known.has(m.id));
-          if (older.length > 0) {
-            this.messagesSubject.next([...older, ...currentMessages]);
-          }
+          this.prependOlder(response.results);
         }
       }),
       catchError(this.handleError),
     );
+  }
+
+  /**
+   * A page of the thread a fork came from, put above the fork's own messages (ADR 0x063). `cursor`
+   * is the lineage's `earlier_messages_cursor`, then each page's `next_cursor`.
+   */
+  listOriginalMessages(chatId: string, originalId: string, limit: number, cursor: string): Observable<PaginatedResponse<ChatMessage>> {
+    const params = { limit: limit.toString(), include_total: 'false', cursor };
+    return this.http.get<PaginatedResponse<ChatMessage>>(`${this.apiUrl}/${originalId}/chat-message`, { params }).pipe(
+      tap(response => {
+        if (this.isShownChat(chatId)) this.prependOlder(response.results);
+      }),
+      catchError(this.handleError),
+    );
+  }
+
+  /**
+   * Prepends an older page (newest first) for infinite scroll up. Dedup by id: keeps rendering
+   * stable even if a batch overlaps what we already have (legacy offset pages could; keyset cursor
+   * batches don't), since duplicate ids would break `track message.id`.
+   */
+  private prependOlder(newestFirst: readonly ChatMessage[]): void {
+    const currentMessages = this.messagesSubject.getValue();
+    const known = new Set(currentMessages.map(m => m.id));
+    const older = [...newestFirst].reverse().filter(m => !known.has(m.id));
+    if (older.length > 0) this.messagesSubject.next([...older, ...currentMessages]);
   }
 
   /**
@@ -114,10 +132,11 @@ export class MessageService {
    * arrived while away — without dropping older loaded pages or moving scroll. Returns how many
    * new messages were appended and whether a gap was detected (more than a page arrived while
    * away, so the loaded tail no longer overlaps the newest page — the caller decides whether a
-   * full reload is worthwhile).
+   * full reload is worthwhile). A reply the page no longer has was re-run elsewhere, and goes.
    */
   reconcileLatestPage(chatId: string, limit: number = 50): Observable<{ appended: number; gap: boolean }> {
     const params = { page: '1', limit: limit.toString(), include_total: 'false' };
+    const shownBefore = new Set(this.messagesSubject.getValue().map(m => m.id));
     return this.http.get<PaginatedResponse<ChatMessage>>(`${this.apiUrl}/${chatId}/chat-message`, { params }).pipe(
       map(response => {
         if (!this.isShownChat(chatId)) return { appended: 0, gap: false };
@@ -136,7 +155,11 @@ export class MessageService {
         const freshById = new Map(fresh.map(m => [m.id, m]));
         // A server reconciliation is newer than a pending optimistic bookmark update.
         fresh.forEach(message => this.bookmarkOperations.delete(message.id));
-        const merged = current.map(m => freshById.get(m.id) ?? m);
+        // From here down the page has everything the chat still lists, bar what arrived since it was asked for.
+        const pageStart = current.findIndex(m => freshById.has(m.id));
+        const replaced = (m: ChatMessage, i: number) =>
+          i > pageStart && m.origin === 'Assistant' && shownBefore.has(m.id) && !freshById.has(m.id);
+        const merged = current.filter((m, i) => !replaced(m, i)).map(m => freshById.get(m.id) ?? m);
         const appended = fresh.filter(m => !known.has(m.id));
         this.messagesSubject.next(appended.length > 0 ? [...merged, ...appended] : merged);
         return { appended: appended.length, gap: false };
@@ -281,6 +304,16 @@ export class MessageService {
     );
   }
 
+  /**
+   * Answers the chat's latest user message again. The reply it had is no longer part of the chat
+   * once this is accepted; the caller takes it out of the list.
+   */
+  regenerateReply(chatId: string, userMessageId: string): Observable<ChatMessageResponse> {
+    return this.http
+      .post<ChatMessageResponse>(`${this.apiUrl}/${chatId}/chat-message/${userMessageId}/regenerate`, {})
+      .pipe(catchError(this.handleError));
+  }
+
   addMessageToList(message: ChatMessage): void {
     // Only add message if it belongs to the currently active chat
     if (this.currentChatId && message.chat_id !== this.currentChatId) {
@@ -310,7 +343,7 @@ export class MessageService {
     this.messagesSubject.next(next);
   }
 
-  private removeMessageById(id: string): void {
+  removeMessageById(id: string): void {
     const currentMessages = this.messagesSubject.getValue();
     const next = currentMessages.filter(message => message.id !== id);
     if (next.length === currentMessages.length) return;
