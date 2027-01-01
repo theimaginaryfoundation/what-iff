@@ -16,6 +16,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
@@ -399,6 +400,29 @@ func TestTurnEnding_PanicInABackgroundMessage(t *testing.T) {
 	require.Equal(t, models.JobStatusComplete, job.Status, "its reply was already saved")
 	require.Empty(t, job.Error)
 	require.Len(t, f.replies(t), 1)
+}
+
+// A Stop that lands before a background run has begun ends its job: left pending, the job would hold up
+// the thread's next turns.
+func TestTurnEnding_ABackgroundMessageStoppedBeforeItBegins(t *testing.T) {
+	f := newTurnEndings(t)
+	f.client.Job.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if update, ok := m.(*ent.JobMutation); ok && m.Op().Is(ent.OpUpdateOne) {
+				if status, _ := update.Status(); status == entjob.StatusProcessing {
+					id, _ := update.ID()
+					_ = f.a.cancelRunningJob(f.userID, id)
+				}
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	ctx := context.WithValue(context.Background(), middleware.UserIDKey, f.userID)
+	started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, "hello", nil, nil, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return isTerminalJobStatus(f.job(t, started.ID).Status) }, 5*time.Second, 20*time.Millisecond)
+	require.Equal(t, models.JobStatusCancelled, f.job(t, started.ID).Status)
+	require.Empty(t, f.replies(t))
 }
 
 // A background run that works in steps and panics part-way keeps the steps it finished as a partial
