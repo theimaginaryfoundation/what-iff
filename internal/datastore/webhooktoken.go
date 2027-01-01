@@ -79,62 +79,32 @@ func (d *Datastore) CreateWebhookToken(ctx context.Context, userID uuid.UUID, na
 	}
 	tokenHash := hashWebhookToken(rawSecret)
 
-	tx, err := d.dbClient.Tx(ctx)
+	entToken, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.WebhookToken, error) {
+		userExists, err := tx.User.Query().Where(user.ID(userID)).Exist(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !userExists {
+			return nil, ErrUnauthorized
+		}
+		created, err := tx.WebhookToken.Create().
+			SetName(name).
+			SetTokenHash(tokenHash).
+			SetStatus(webhooktoken.StatusActive).
+			SetScopes(models.WebhookScopeStrings(scopes)).
+			SetOwnerID(userID).
+			Save(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return tx.WebhookToken.Query().
+			Where(webhooktoken.ID(created.ID)).
+			WithOwner().
+			Only(ctx)
+	})
 	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
 		return nil, "", err
 	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	userExists, err := tx.User.Query().Where(user.ID(userID)).Exist(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error("failed to rollback transaction", zap.Error(rerr))
-		}
-		return nil, "", err
-	}
-	if !userExists {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error("failed to rollback transaction", zap.Error(rerr))
-		}
-		return nil, "", ErrUnauthorized
-	}
-
-	entToken, err := tx.WebhookToken.Create().
-		SetName(name).
-		SetTokenHash(tokenHash).
-		SetStatus(webhooktoken.StatusActive).
-		SetScopes(models.WebhookScopeStrings(scopes)).
-		SetOwnerID(userID).
-		Save(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error("failed to rollback transaction", zap.Error(rerr))
-		}
-		return nil, "", err
-	}
-
-	entToken, err = tx.WebhookToken.Query().
-		Where(webhooktoken.ID(entToken.ID)).
-		WithOwner().
-		Only(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error("failed to rollback transaction", zap.Error(rerr))
-		}
-		return nil, "", err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, "", err
-	}
-
 	return toWebhookTokenModel(entToken), rawSecret, nil
 }
 
