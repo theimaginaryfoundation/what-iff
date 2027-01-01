@@ -11,136 +11,82 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/personalityexpression"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
-	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
 
 // ListPersonalityExpressions returns all expression slots for a user-owned personality.
 func (d *Datastore) ListPersonalityExpressions(ctx context.Context, userID, personalityID uuid.UUID) ([]models.PersonalityExpression, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) ([]models.PersonalityExpression, error) {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, personalityID); err != nil {
+			return nil, err
 		}
-	}()
 
-	if err := ensureUserOwnsPersonality(ctx, tx, userID, personalityID); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		entExpressions, err := tx.PersonalityExpression.Query().
+			Where(personalityexpression.HasPersonalityWith(personality.ID(personalityID))).
+			WithImage().
+			Order(ent.Asc(personalityexpression.FieldExpressionKey)).
+			All(ctx)
+		if err != nil {
+			d.logger.Error("failed to list personality expressions", zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
 
-	entExpressions, err := tx.PersonalityExpression.Query().
-		Where(personalityexpression.HasPersonalityWith(personality.ID(personalityID))).
-		WithImage().
-		Order(ent.Asc(personalityexpression.FieldExpressionKey)).
-		All(ctx)
-	if err != nil {
-		d.logger.Error("failed to list personality expressions", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toPersonalityExpressionModels(entExpressions), nil
+		return toPersonalityExpressionModels(entExpressions), nil
+	})
 }
 
 // UpsertPersonalityExpression creates or updates a user-defined expression slot.
 func (d *Datastore) UpsertPersonalityExpression(ctx context.Context, userID, personalityID uuid.UUID, key string, req models.UpdatePersonalityExpressionRequest) (*models.PersonalityExpression, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	if err := ensureUserOwnsPersonality(ctx, tx, userID, personalityID); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if req.ImageSet && req.ImageID != nil {
-		if err := ensureUserOwnsImage(ctx, tx, userID, *req.ImageID); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.PersonalityExpression, error) {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, personalityID); err != nil {
 			return nil, err
 		}
-	}
 
-	entExpression, err := tx.PersonalityExpression.Query().
-		Where(
-			personalityexpression.ExpressionKey(key),
-			personalityexpression.HasPersonalityWith(personality.ID(personalityID)),
-		).
-		Only(ctx)
-	if err != nil && !ent.IsNotFound(err) {
-		d.logger.Error("failed to query personality expression", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if req.ImageSet && req.ImageID != nil {
+			if err := ensureUserOwnsImage(ctx, tx, userID, *req.ImageID); err != nil {
+				return nil, err
+			}
 		}
-		return nil, err
-	}
 
-	if ent.IsNotFound(err) {
-		create := tx.PersonalityExpression.Create().
-			SetExpressionKey(key).
-			SetPersonalityID(personalityID)
-		applyPersonalityExpressionCreate(create, req)
-		entExpression, err = create.Save(ctx)
-	} else {
-		update := tx.PersonalityExpression.UpdateOneID(entExpression.ID)
-		applyPersonalityExpressionUpdate(update, req)
-		entExpression, err = update.Save(ctx)
-	}
-	if err != nil {
-		d.logger.Error("failed to save personality expression", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		entExpression, err := tx.PersonalityExpression.Query().
+			Where(
+				personalityexpression.ExpressionKey(key),
+				personalityexpression.HasPersonalityWith(personality.ID(personalityID)),
+			).
+			Only(ctx)
+		if err != nil && !ent.IsNotFound(err) {
+			d.logger.Error("failed to query personality expression", zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
 
-	entExpression, err = tx.PersonalityExpression.Query().
-		Where(personalityexpression.ID(entExpression.ID)).
-		WithImage().
-		Only(ctx)
-	if err != nil {
-		d.logger.Error("failed to reload personality expression", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if ent.IsNotFound(err) {
+			create := tx.PersonalityExpression.Create().
+				SetExpressionKey(key).
+				SetPersonalityID(personalityID)
+			applyPersonalityExpressionCreate(create, req)
+			entExpression, err = create.Save(ctx)
+		} else {
+			update := tx.PersonalityExpression.UpdateOneID(entExpression.ID)
+			applyPersonalityExpressionUpdate(update, req)
+			entExpression, err = update.Save(ctx)
 		}
-		return nil, err
-	}
+		if err != nil {
+			d.logger.Error("failed to save personality expression", zap.Error(err))
+			return nil, err
+		}
 
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
+		entExpression, err = tx.PersonalityExpression.Query().
+			Where(personalityexpression.ID(entExpression.ID)).
+			WithImage().
+			Only(ctx)
+		if err != nil {
+			d.logger.Error("failed to reload personality expression", zap.Error(err))
+			return nil, err
+		}
 
-	return toPersonalityExpressionModel(entExpression), nil
+		return toPersonalityExpressionModel(entExpression), nil
+	})
 }
 
 // DeletePersonalityExpression removes an expression slot from a user-owned personality.
@@ -148,45 +94,24 @@ func (d *Datastore) DeletePersonalityExpression(ctx context.Context, userID, per
 	if strings.EqualFold(strings.TrimSpace(key), "thinking") {
 		return ErrPersonalityExpressionNotDeletable
 	}
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, personalityID); err != nil {
+			return err
 		}
-	}()
 
-	if err := ensureUserOwnsPersonality(ctx, tx, userID, personalityID); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		_, err := tx.PersonalityExpression.Delete().
+			Where(
+				personalityexpression.ExpressionKey(key),
+				personalityexpression.HasPersonalityWith(personality.ID(personalityID)),
+			).
+			Exec(ctx)
+		if err != nil {
+			d.logger.Error("failed to delete personality expression", zap.Error(err))
+			return err
 		}
-		return err
-	}
 
-	_, err = tx.PersonalityExpression.Delete().
-		Where(
-			personalityexpression.ExpressionKey(key),
-			personalityexpression.HasPersonalityWith(personality.ID(personalityID)),
-		).
-		Exec(ctx)
-	if err != nil {
-		d.logger.Error("failed to delete personality expression", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 // ownedBy limits an eager-loaded personality to the user's own, for a link that is about to be

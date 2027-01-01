@@ -140,207 +140,120 @@ func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, per
 // or nil for none. personalityModel's own are not read: a client sets them only through
 // SetPersonalityVoice and SetPersonalityBackgroundModel.
 func (d *Datastore) createPersonality(ctx context.Context, userID uuid.UUID, personalityModel models.Personality, voice *models.PersonalityVoice, backgroundModelID *uuid.UUID) (*models.Personality, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Check if user exists
-	userExists, err := tx.User.Query().
-		Where(user.ID(userID)).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "user"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if !userExists {
-		d.logger.Error(i18n.T1("user.not_found", "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrUnauthorized
-	}
-
-	if personalityModel.CoverImageID != nil {
-		if err := ensureUserOwnsImage(ctx, tx, userID, *personalityModel.CoverImageID); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Personality, error) {
+		// Check if user exists
+		if err := d.ensureUserExistsTx(ctx, tx, userID); err != nil {
 			return nil, err
 		}
-	}
 
-	// Create personality
-	create := tx.Personality.Create().
-		SetName(personalityModel.Name).
-		SetSystemPrompt(personalityModel.SystemPrompt).
-		SetScratchpad(personalityModel.Scratchpad).
-		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
-		SetAutoPinMemories(personalityModel.AutoPinMemories).
-		SetUserID(userID).
-		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
-		SetNillableReasoningEffort(entEffort[personality.ReasoningEffort](personalityModel.ReasoningEffort)).
-		SetNillableAgentLoop(entLoop[personality.AgentLoop](personalityModel.AgentLoop)).
-		SetNillableContextDepth(entContextDepth[personality.ContextDepth](personalityModel.ContextDepth)).
-		SetNillableBackgroundModelID(backgroundModelID)
-	if personalityModel.ImageStyle != "" { // otherwise the schema default
-		create = create.SetImageStyle(personalityModel.ImageStyle)
-	}
-	if personalityModel.CoverImageID != nil {
-		create = create.SetCoverImageID(*personalityModel.CoverImageID)
-	}
-	if personalityModel.AccentColor != nil {
-		create = create.SetAccentColor(*personalityModel.AccentColor)
-	}
-	if personalityModel.ThumbnailCircle != nil {
-		create = create.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{
-			CX: personalityModel.ThumbnailCircle.CX,
-			CY: personalityModel.ThumbnailCircle.CY,
-			R:  personalityModel.ThumbnailCircle.R,
-		})
-	}
-	if voice != nil {
-		create = create.SetVoiceModelID(voice.ModelID).SetVoice(voice.Voice).SetVoiceStyle(voice.Style).SetVoiceAutoplay(voice.Autoplay)
-	}
-
-	entPersonality, err := create.Save(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("create.failed", "Entity", "personality"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if card := personalityModel.CharacterCard; card != nil {
-		if _, err := tx.PersonalityCard.Create().
-			SetData(card.Data).
-			SetOmittedFields(card.OmittedFields).
-			SetPersonalityID(entPersonality.ID).
-			Save(ctx); err != nil {
-			d.logger.Error(i18n.T1("create.failed", "Entity", "personality card"), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if personalityModel.CoverImageID != nil {
+			if err := ensureUserOwnsImage(ctx, tx, userID, *personalityModel.CoverImageID); err != nil {
+				return nil, err
 			}
-			return nil, err
 		}
-	}
 
-	if personalityModel.CoverImageID != nil {
-		entPersonality, err = tx.Personality.Query().
-			Where(personality.ID(entPersonality.ID)).
-			WithCoverImage().
-			Only(ctx)
+		// Create personality
+		create := tx.Personality.Create().
+			SetName(personalityModel.Name).
+			SetSystemPrompt(personalityModel.SystemPrompt).
+			SetScratchpad(personalityModel.Scratchpad).
+			SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
+			SetAutoPinMemories(personalityModel.AutoPinMemories).
+			SetUserID(userID).
+			SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
+			SetNillableReasoningEffort(entEffort[personality.ReasoningEffort](personalityModel.ReasoningEffort)).
+			SetNillableAgentLoop(entLoop[personality.AgentLoop](personalityModel.AgentLoop)).
+			SetNillableContextDepth(entContextDepth[personality.ContextDepth](personalityModel.ContextDepth)).
+			SetNillableBackgroundModelID(backgroundModelID)
+		if personalityModel.ImageStyle != "" { // otherwise the schema default
+			create = create.SetImageStyle(personalityModel.ImageStyle)
+		}
+		if personalityModel.CoverImageID != nil {
+			create = create.SetCoverImageID(*personalityModel.CoverImageID)
+		}
+		if personalityModel.AccentColor != nil {
+			create = create.SetAccentColor(*personalityModel.AccentColor)
+		}
+		if personalityModel.ThumbnailCircle != nil {
+			create = create.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{
+				CX: personalityModel.ThumbnailCircle.CX,
+				CY: personalityModel.ThumbnailCircle.CY,
+				R:  personalityModel.ThumbnailCircle.R,
+			})
+		}
+		if voice != nil {
+			create = create.SetVoiceModelID(voice.ModelID).SetVoice(voice.Voice).SetVoiceStyle(voice.Style).SetVoiceAutoplay(voice.Autoplay)
+		}
+
+		entPersonality, err := create.Save(ctx)
+
 		if err != nil {
-			d.logger.Error("failed to reload personality with cover image", zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+			d.logger.Error(i18n.T1("create.failed", "Entity", "personality"), zap.Error(err))
 			return nil, err
 		}
-	}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
+		if card := personalityModel.CharacterCard; card != nil {
+			if _, err := tx.PersonalityCard.Create().
+				SetData(card.Data).
+				SetOmittedFields(card.OmittedFields).
+				SetPersonalityID(entPersonality.ID).
+				Save(ctx); err != nil {
+				d.logger.Error(i18n.T1("create.failed", "Entity", "personality card"), zap.Error(err))
+				return nil, err
+			}
+		}
 
-	return toPersonalityModel(entPersonality), nil
+		if personalityModel.CoverImageID != nil {
+			entPersonality, err = tx.Personality.Query().
+				Where(personality.ID(entPersonality.ID)).
+				WithCoverImage().
+				Only(ctx)
+			if err != nil {
+				d.logger.Error("failed to reload personality with cover image", zap.Error(err))
+				return nil, err
+			}
+		}
+
+		return toPersonalityModel(entPersonality), nil
+	})
 }
 
 // GetPersonality retrieves a personality from the datastore by ID
 func (d *Datastore) GetPersonality(ctx context.Context, userID, id uuid.UUID) (*models.Personality, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Personality, error) {
+		// Query personality with authorization check; load attached moods and cover image.
+		entPersonality, err := tx.Personality.Query().
+			Where(
+				personality.ID(id),
+				personality.HasUserWith(
+					user.ID(userID),
+				),
+			).
+			WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
+			WithCoverImage().
+			WithExpressions(func(q *ent.PersonalityExpressionQuery) {
+				q.WithImage()
+			}).
+			Only(ctx)
 
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Query personality with authorization check; load attached moods and cover image.
-	entPersonality, err := tx.Personality.Query().
-		Where(
-			personality.ID(id),
-			personality.HasUserWith(
-				user.ID(userID),
-			),
-		).
-		WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
-		WithCoverImage().
-		WithExpressions(func(q *ent.PersonalityExpressionQuery) {
-			q.WithImage()
-		}).
-		Only(ctx)
-
-	if err != nil {
-		if ent.IsNotFound(err) {
-			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", id.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err != nil {
+			if ent.IsNotFound(err) {
+				d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", id.String(), "UserID", userID.String()))
+				return nil, ErrPersonalityNotFound
 			}
-			return nil, ErrPersonalityNotFound
+
+			d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
+			return nil, err
 		}
 
-		d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toPersonalityModel(entPersonality), nil
+		return toPersonalityModel(entPersonality), nil
+	})
 }
 
 // ListPersonalities returns a paginated list of personalities for a user that match optional filter criteria
 func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.PersonalityFilters) (*models.PaginatedResponse, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
 	// Build query with user authorization
-	query := tx.Personality.Query().
+	query := d.dbClient.Personality.Query().
 		Where(
 			personality.HasUserWith(
 				user.ID(userID),
@@ -377,9 +290,6 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 	totalCount, err := query.Count(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("count.failed", "Entity", "personalities"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
@@ -408,9 +318,6 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 	entPersonalities, err := query.All(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("list.failed", "Entity", "personalities"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
@@ -418,12 +325,9 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 	for i, entPersonality := range entPersonalities {
 		personalityIDs[i] = entPersonality.ID
 	}
-	statsByPersonalityID, err := d.personalityUsageStats(ctx, tx.Chat, userID, personalityIDs)
+	statsByPersonalityID, err := d.personalityUsageStats(ctx, d.dbClient.Chat, userID, personalityIDs)
 	if err != nil {
 		d.logger.Error("failed to query personality usage stats", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
 		return nil, err
 	}
 
@@ -435,12 +339,6 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 			personalityModel.Stats = statsByPersonalityID[entPersonality.ID]
 		}
 		personalityModels[i] = personalityModel
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
 	}
 
 	return &models.PaginatedResponse{
@@ -529,74 +427,39 @@ func personalityLastUsedAt(entChat *ent.Chat) time.Time {
 
 // UpdatePersonality updates an existing personality
 func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, personalityModel models.Personality) (*models.Personality, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
-	if err != nil {
-		if errors.Is(err, ErrPersonalityNotFound) {
-			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
-		}
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if personalityModel.CoverImageID != nil {
-		if err := ensureUserOwnsImage(ctx, tx, userID, *personalityModel.CoverImageID); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Personality, error) {
+		currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
+		if err != nil {
+			if errors.Is(err, ErrPersonalityNotFound) {
+				d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
 			}
 			return nil, err
 		}
-	}
 
-	update := applyPersonalityPut(tx.Personality.UpdateOneID(personalityModel.ID), currentPersonality, personalityModel)
-
-	entPersonality, err := update.Save(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if personalityModel.CoverImageID != nil {
+			if err := ensureUserOwnsImage(ctx, tx, userID, *personalityModel.CoverImageID); err != nil {
+				return nil, err
+			}
 		}
-		return nil, err
-	}
 
-	// Reload to get the cover image edge populated for the response.
-	entPersonality, err = tx.Personality.Query().
-		Where(personality.ID(entPersonality.ID)).
-		WithCoverImage().
-		WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
-		Only(ctx)
-	if err != nil {
-		d.logger.Error("failed to reload personality with cover image", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		entPersonality, err := applyPersonalityPut(tx.Personality.UpdateOneID(personalityModel.ID), currentPersonality, personalityModel).Save(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toPersonalityModel(entPersonality), nil
+		// Reload to get the cover image edge populated for the response.
+		entPersonality, err = tx.Personality.Query().
+			Where(personality.ID(entPersonality.ID)).
+			WithCoverImage().
+			WithMoods(func(q *ent.MoodQuery) { q.Select(mood.FieldID) }).
+			Only(ctx)
+		if err != nil {
+			d.logger.Error("failed to reload personality with cover image", zap.Error(err))
+			return nil, err
+		}
+		return toPersonalityModel(entPersonality), nil
+	})
 }
 
 // applyPersonalityPut sets everything a personality PUT replaces, for both update paths
@@ -652,133 +515,74 @@ func applyPersonalityPut(update *ent.PersonalityUpdateOne, current *ent.Personal
 
 // UpdatePersonalityScratchpad updates the scratchpad of a personality
 func (d *Datastore) UpdatePersonalityScratchpad(ctx context.Context, userID uuid.UUID, personalityModel models.Personality) (*models.Personality, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Personality, error) {
+		currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
+		if err != nil {
+			if errors.Is(err, ErrPersonalityNotFound) {
+				d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
+			}
+			return nil, err
 		}
-	}()
 
-	currentPersonality, err := d.lockOwnedPersonalityTx(ctx, tx, userID, personalityModel.ID)
-	if err != nil {
-		if errors.Is(err, ErrPersonalityNotFound) {
-			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", personalityModel.ID.String(), "UserID", userID.String()))
+		history := buildScratchpadHistory(currentPersonality.Scratchpad, currentPersonality.ScratchpadHistory)
+
+		entPersonality, err := tx.Personality.UpdateOneID(personalityModel.ID).
+			SetScratchpad(personalityModel.Scratchpad).
+			SetScratchpadHistory(history).
+			Save(ctx)
+
+		if err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
+			return nil, err
 		}
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
 
-	history := buildScratchpadHistory(currentPersonality.Scratchpad, currentPersonality.ScratchpadHistory)
-
-	entPersonality, err := tx.Personality.UpdateOneID(personalityModel.ID).
-		SetScratchpad(personalityModel.Scratchpad).
-		SetScratchpadHistory(history).
-		Save(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toPersonalityModel(entPersonality), nil
+		return toPersonalityModel(entPersonality), nil
+	})
 }
 
 // DeletePersonality deletes a personality by ID
 func (d *Datastore) DeletePersonality(ctx context.Context, userID, id uuid.UUID) error {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		// Check if personality exists and belongs to the user
+		exists, err := tx.Personality.Query().
+			Where(
+				personality.ID(id),
+				personality.HasUserWith(
+					user.ID(userID),
+				),
+			).
+			Exist(ctx)
 
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
+			return err
 		}
-	}()
 
-	// Check if personality exists and belongs to the user
-	exists, err := tx.Personality.Query().
-		Where(
-			personality.ID(id),
-			personality.HasUserWith(
-				user.ID(userID),
-			),
-		).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "personality"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if !exists {
+			d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", id.String(), "UserID", userID.String()))
+			return ErrPersonalityNotFound
 		}
-		return err
-	}
 
-	if !exists {
-		d.logger.Error(i18n.T2("personality.not_found_or_unauthorized", "PersonalityID", id.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// The cascade removes the personality's files and their comment sets: hand those to copies elsewhere.
+		if err := handOverCopiesOf(ctx, tx, userID, entfileattachment.HasPersonalityWith(personality.ID(id))); err != nil {
+			d.logger.Error("failed to hand a personality's files' comments to their copies", zap.Error(err))
+			return err
 		}
-		return ErrPersonalityNotFound
-	}
 
-	// The cascade removes the personality's files and their comment sets: hand those to copies elsewhere.
-	if err := handOverCopiesOf(ctx, tx, userID, entfileattachment.HasPersonalityWith(personality.ID(id))); err != nil {
-		d.logger.Error("failed to hand a personality's files' comments to their copies", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err := stopRelaysOf(ctx, tx, userID, id); err != nil {
+			d.logger.Error("failed to stop a personality's chat connections", zap.Error(err))
+			return err
 		}
-		return err
-	}
 
-	if err := stopRelaysOf(ctx, tx, userID, id); err != nil {
-		d.logger.Error("failed to stop a personality's chat connections", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		// Delete personality
+		err = tx.Personality.DeleteOneID(id).Exec(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("delete.failed", "Entity", "personality"), zap.Error(err))
+			return err
 		}
-		return err
-	}
 
-	// Delete personality
-	err = tx.Personality.DeleteOneID(id).Exec(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("delete.failed", "Entity", "personality"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
-	}
-
-	return nil
+		return nil
+	})
 }
 
 // SetPersonalityMoods replaces the full set of moods attached to a personality.
