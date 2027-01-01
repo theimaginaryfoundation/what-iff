@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 
 import { PersonalityService } from '../../core/services/personality.service';
@@ -550,6 +551,7 @@ export class DiscordTabComponent implements OnInit {
   private readonly personalities = inject(PersonalityService);
   private readonly confirm = inject(ConfirmationService);
   private readonly chats = inject(ChatService);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly unrestrictedWarning = UNRESTRICTED_WARNING;
   readonly maxListenDailyChecks = MAX_LISTEN_DAILY_CHECKS;
@@ -707,13 +709,16 @@ export class DiscordTabComponent implements OnInit {
     this.patchForm(bot.id, { guilds: [], channels: [], guildId: '', channelId: '', loading: true });
     // The persona's existing threads are an optional alternative to a new relay thread; a
     // failure to list them leaves the (safe) new-thread default.
-    this.chats.listChatsPage(1, 50, { personality_id: bot.personality_id }).subscribe({
-      next: page => {
-        // The channel may be connected, and the form closed, by the time the threads arrive.
-        if (this.connectFor(bot.id)) this.patchForm(bot.id, { threads: page.results ?? [] });
-      },
-      error: () => undefined,
-    });
+    this.chats
+      .listChatsPage(1, 50, { personality_id: bot.personality_id })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: page => {
+          // The channel may be connected, and the form closed, by the time the threads arrive.
+          if (this.connectFor(bot.id)) this.patchForm(bot.id, { threads: page.results ?? [] });
+        },
+        error: () => undefined,
+      });
     try {
       const guilds = await firstValueFrom(this.discord.listGuilds(bot.id));
       this.patchForm(bot.id, { guilds, loading: false });
