@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -211,14 +212,7 @@ func trimChatMessageLastError(s string) string {
 // the code.
 func (d *Datastore) SetChatMessageLastError(ctx context.Context, userID, messageID uuid.UUID, msg *string, code string) error {
 	upd := d.dbClient.ChatMessage.Update().
-		Where(
-			chatmessage.ID(messageID),
-			chatmessage.HasChatWith(
-				entchat.HasOwnerWith(
-					user.ID(userID),
-				),
-			),
-		)
+		Where(ownedMessage(userID, messageID))
 	t := ""
 	if msg != nil {
 		t = trimChatMessageLastError(*msg)
@@ -298,62 +292,82 @@ func (d *Datastore) createContextItemsBulk(ctx context.Context, tx *ent.Tx, msgI
 	return nil
 }
 
+// errToolCallsNotSaved is why CreateChatMessage gives up on a message's tool calls.
+var errToolCallsNotSaved = errors.New("tool calls not saved")
+
 // CreateChatMessage persists a new chat message to the datastore
 func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
+	created, err := inTxResult(ctx, d, func(tx *ent.Tx) (*models.ChatMessage, error) {
+		return d.createChatMessageTx(ctx, tx, userID, chatMessage)
+	})
+	if errors.Is(err, errToolCallsNotSaved) {
+		// A reply is worth keeping without its tool calls. Postgres refuses everything after a
+		// failed statement, so that transaction is over: save the message again on its own.
+		chatMessage.ToolCalls = nil
+		return d.CreateChatMessage(ctx, userID, chatMessage)
+	}
+	return created, err
+}
+
+func (d *Datastore) createChatMessageTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error) {
+	if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatMessage.ChatID); err != nil {
 		return nil, err
 	}
 
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	create := newChatMessageCreate(tx, chatMessage)
+	if ids := attachmentIDs(chatMessage.Attachments); len(ids) > 0 {
+		if err := ensureUserOwnsFiles(ctx, tx, userID, ids); err != nil {
+			return nil, err
 		}
-	}()
-
-	// Check if chat exists and belongs to the user
-	chatExists, err := tx.Chat.Query().
-		Where(
-			entchat.ID(chatMessage.ChatID),
-			entchat.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		Exist(ctx)
-
+		create.AddFileAttachmentIDs(ids...)
+	}
+	if len(chatMessage.Rituals) > 0 {
+		ritualIDs := make([]uuid.UUID, len(chatMessage.Rituals))
+		for i, ritual := range chatMessage.Rituals {
+			ritualIDs[i] = ritual.ID
+		}
+		if err := d.validateUserOwnsRitualIDs(ctx, tx, userID, ritualIDs); err != nil {
+			return nil, err
+		}
+		create.AddRitualIDs(ritualIDs...)
+	}
+	saved, err := create.Save(ctx)
 	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
+		d.logger.Error(i18n.T1("create.failed", "Entity", "chat message"), zap.Error(err))
 		return nil, err
 	}
 
-	if !chatExists {
-		d.logger.Error(i18n.T2("chat.not_found_or_unauthorized", "ChatID", chatMessage.ChatID.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrChatNotFound
+	if err := tx.Chat.UpdateOneID(chatMessage.ChatID).SetLastMessageTime(saved.SentAt).Exec(ctx); err != nil {
+		d.logger.Error(i18n.T("chat.message.last_message_time_failed"), zap.Error(err))
+		return nil, err
 	}
+	if len(chatMessage.ToolCalls) > 0 {
+		if err := d.createToolCallsBulk(ctx, tx, saved.ID, chatMessage.ToolCalls); err != nil {
+			d.logger.Error(i18n.T2("chat.message.tool_calls_create_failed", "ChatMessageID", saved.ID.String(), "ToolCallCount", len(chatMessage.ToolCalls)), zap.Error(err))
+			return nil, errToolCallsNotSaved
+		}
+	}
+	if err := d.createContextItemsBulk(ctx, tx, saved.ID, chatMessage.AdditionalContext, "create"); err != nil {
+		return nil, err
+	}
+	return d.savedChatMessageTx(ctx, tx, saved.ID)
+}
 
-	// Create chat message
+// newChatMessageCreate sets the columns a new message starts with. A reply starts unread and
+// anything else read.
+func newChatMessageCreate(tx *ent.Tx, chatMessage models.ChatMessage) *ent.ChatMessageCreate {
 	create := tx.ChatMessage.Create().
 		SetMessage(chatMessage.Message).
 		SetOrigin(chatmessage.Origin(chatMessage.Origin)).
 		SetChatID(chatMessage.ChatID).
-		SetTokens(chatMessage.Tokens)
-
+		SetTokens(chatMessage.Tokens).
+		SetReadStatus(chatmessage.ReadStatusRead)
 	if chatMessage.Origin == models.MessageOriginAssistant {
 		create.SetReadStatus(chatmessage.ReadStatusUnread)
-	} else {
-		create.SetReadStatus(chatmessage.ReadStatusRead)
 	}
-
+	if !chatMessage.SentAt.IsZero() {
+		create.SetSentAt(chatMessage.SentAt)
+	}
 	if chatMessage.ResponseID != nil {
 		create.SetResponseID(*chatMessage.ResponseID)
 	}
@@ -390,200 +404,23 @@ func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, cha
 			create.SetModelReasoning(r)
 		}
 	}
-
-	if !chatMessage.SentAt.IsZero() {
-		create.SetSentAt(chatMessage.SentAt)
-	}
-
-	if len(chatMessage.Attachments) > 0 {
-		attachmentIDs := make([]uuid.UUID, 0, len(chatMessage.Attachments))
-		for _, attachment := range chatMessage.Attachments {
-			if attachment == nil || attachment.ID == uuid.Nil {
-				continue
-			}
-			attachmentIDs = append(attachmentIDs, attachment.ID)
-		}
-		if len(attachmentIDs) > 0 {
-			if err := ensureUserOwnsFiles(ctx, tx, userID, attachmentIDs); err != nil {
-				if rerr := tx.Rollback(); rerr != nil {
-					d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-				}
-				return nil, err
-			}
-			create.AddFileAttachmentIDs(attachmentIDs...)
-		}
-	}
-
-	if len(chatMessage.Rituals) > 0 {
-		ritualIDs := make([]uuid.UUID, len(chatMessage.Rituals))
-		for i, ritual := range chatMessage.Rituals {
-			ritualIDs[i] = ritual.ID
-		}
-		if err := d.validateUserOwnsRitualIDs(ctx, tx, userID, ritualIDs); err != nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, err
-		}
-		create.AddRitualIDs(ritualIDs...)
-	}
-
-	entChatMessage, err := create.Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("create.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Update chat's last_message_time
-	_, err = tx.Chat.UpdateOneID(chatMessage.ChatID).
-		SetLastMessageTime(entChatMessage.SentAt).
-		Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("chat.message.last_message_time_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Create tool calls in bulk if provided
-	if len(chatMessage.ToolCalls) > 0 {
-		err = d.createToolCallsBulk(ctx, tx, entChatMessage.ID, chatMessage.ToolCalls)
-		if err != nil {
-			// A reply is worth keeping without its tool calls. Postgres refuses everything after a
-			// failed statement, so this transaction is over: save the message again on its own.
-			d.logger.Error(i18n.T2("chat.message.tool_calls_create_failed", "ChatMessageID", entChatMessage.ID.String(), "ToolCallCount", len(chatMessage.ToolCalls)), zap.Error(err))
-			d.rollbackTx(tx)
-			chatMessage.ToolCalls = nil
-			return d.CreateChatMessage(ctx, userID, chatMessage)
-		}
-	}
-
-	// Create context items in bulk if provided
-	if err := d.createContextItemsBulk(ctx, tx, entChatMessage.ID, chatMessage.AdditionalContext, "create"); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Load chat relationships needed for model conversion
-	entChatMessage, err = tx.ChatMessage.Query().
-		Where(chatmessage.ID(entChatMessage.ID)).
-		WithChat().
-		WithFileAttachments().
-		WithRituals().
-		WithToolCalls().
-		WithContextItems().
-		WithGenerationMood().
-		WithGenerationExpression(func(q *ent.PersonalityExpressionQuery) {
-			q.WithImage()
-		}).
-		Only(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T("chat.message.relationship_load_failed"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return toChatMessageModel(entChatMessage), nil
+	return create
 }
 
-func (d *Datastore) UpdateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+func attachmentIDs(attachments []*models.FileAttachment) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(attachments))
+	for _, attachment := range attachments {
+		if attachment != nil && attachment.ID != uuid.Nil {
+			ids = append(ids, attachment.ID)
 		}
-	}()
-
-	// Check if chat message exists and belongs to the user
-	exists, err := tx.ChatMessage.Query().
-		Where(
-			chatmessage.ID(chatMessage.ID),
-			chatmessage.HasChatWith(
-				entchat.HasOwnerWith(
-					user.ID(userID),
-				),
-			),
-		).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
 	}
+	return ids
+}
 
-	if !exists {
-		d.logger.Error(i18n.T2("chat.message.not_found_or_unauthorized", "ChatMessageID", chatMessage.ID.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrChatMessageNotFound
-	}
-
-	// Update chat message scalar fields
-	update := tx.ChatMessage.UpdateOneID(chatMessage.ID).
-		SetTokens(chatMessage.Tokens)
-
-	if chatMessage.ResponseID != nil {
-		update.SetResponseID(*chatMessage.ResponseID)
-	}
-
-	if _, err := update.Save(ctx); err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Replace context items: delete existing rows then insert the new set.
-	if _, err := tx.ChatMessageContextItem.Delete().
-		Where(chatmessagecontextitem.HasChatMessageWith(chatmessage.ID(chatMessage.ID))).
-		Exec(ctx); err != nil {
-		d.logger.Error("failed to clear context items for chat message update",
-			zap.String("chat_message_id", chatMessage.ID.String()),
-			zap.Error(err),
-		)
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	if err := d.createContextItemsBulk(ctx, tx, chatMessage.ID, chatMessage.AdditionalContext, "update"); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	// Reload the full message so callers receive the updated state (same eager-load set as CreateChatMessage / GetChatMessage).
-	entChatMessage, err := tx.ChatMessage.Query().
-		Where(chatmessage.ID(chatMessage.ID)).
+// withChatMessageEdges loads everything toChatMessageModel shows with a message, so a message looks
+// the same whichever call returned it.
+func withChatMessageEdges(query *ent.ChatMessageQuery) *ent.ChatMessageQuery {
+	return query.
 		WithChat().
 		WithFileAttachments().
 		WithRituals().
@@ -592,85 +429,87 @@ func (d *Datastore) UpdateChatMessage(ctx context.Context, userID uuid.UUID, cha
 		WithGenerationMood().
 		WithGenerationExpression(func(q *ent.PersonalityExpressionQuery) {
 			q.WithImage()
-		}).
-		Only(ctx)
+		})
+}
+
+// savedChatMessageTx reads back a message this transaction wrote.
+func (d *Datastore) savedChatMessageTx(ctx context.Context, tx *ent.Tx, id uuid.UUID) (*models.ChatMessage, error) {
+	row, err := withChatMessageEdges(tx.ChatMessage.Query().Where(chatmessage.ID(id))).Only(ctx)
 	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		d.logger.Error(i18n.T("chat.message.relationship_load_failed"), zap.Error(err))
+		return nil, err
+	}
+	return toChatMessageModel(row), nil
+}
+
+// UpdateChatMessage saves a message's token count, response id and context items, which replace the
+// ones it had.
+func (d *Datastore) UpdateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error) {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.ChatMessage, error) {
+		exists, err := tx.ChatMessage.Query().Where(ownedMessage(userID, chatMessage.ID)).Exist(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
+		if !exists {
+			d.logger.Error(i18n.T2("chat.message.not_found_or_unauthorized", "ChatMessageID", chatMessage.ID.String(), "UserID", userID.String()))
+			return nil, ErrChatMessageNotFound
+		}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
+		update := tx.ChatMessage.UpdateOneID(chatMessage.ID).
+			SetTokens(chatMessage.Tokens).
+			SetNillableResponseID(chatMessage.ResponseID)
+		if err := update.Exec(ctx); err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "chat message"), zap.Error(err))
+			return nil, err
+		}
 
-	return toChatMessageModel(entChatMessage), nil
+		if _, err := tx.ChatMessageContextItem.Delete().
+			Where(chatmessagecontextitem.HasChatMessageWith(chatmessage.ID(chatMessage.ID))).
+			Exec(ctx); err != nil {
+			d.logger.Error("failed to clear context items for chat message update",
+				zap.String("chat_message_id", chatMessage.ID.String()),
+				zap.Error(err),
+			)
+			return nil, err
+		}
+		if err := d.createContextItemsBulk(ctx, tx, chatMessage.ID, chatMessage.AdditionalContext, "update"); err != nil {
+			return nil, err
+		}
+		return d.savedChatMessageTx(ctx, tx, chatMessage.ID)
+	})
+}
+
+// ownedMessage matches one message in a chat of the user's.
+func ownedMessage(userID, messageID uuid.UUID) predicate.ChatMessage {
+	return chatmessage.And(
+		chatmessage.ID(messageID),
+		chatmessage.HasChatWith(entchat.HasOwnerWith(user.ID(userID))),
+	)
 }
 
 // MarkChatMessagesRead marks all unread assistant messages in a chat as read.
 func (d *Datastore) MarkChatMessagesRead(ctx context.Context, userID, chatID uuid.UUID) (int, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return 0, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (int, error) {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
+			return 0, err
 		}
-	}()
-
-	chatExists, err := tx.Chat.Query().
-		Where(
-			entchat.ID(chatID),
-			entchat.HasOwnerWith(user.ID(userID)),
-		).
-		Exist(ctx)
-	if err != nil {
-		d.logger.Error("failed to query chat", zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error("failed to rollback transaction", zap.Error(rerr))
+		updated, err := tx.ChatMessage.Update().
+			Where(
+				chatmessage.HasChatWith(entchat.ID(chatID)),
+				chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)),
+				chatmessage.ReadStatusEQ(chatmessage.ReadStatusUnread),
+			).
+			SetReadStatus(chatmessage.ReadStatusRead).
+			Save(ctx)
+		if err != nil {
+			d.logger.Error("failed to mark chat messages read",
+				zap.Error(err),
+				zap.String("chat_id", chatID.String()),
+				zap.String("user_id", userID.String()))
 		}
-		return 0, err
-	}
-	if !chatExists {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error("failed to rollback transaction", zap.Error(rerr))
-		}
-		return 0, ErrChatNotFound
-	}
-
-	updated, err := tx.ChatMessage.Update().
-		Where(
-			chatmessage.HasChatWith(entchat.ID(chatID)),
-			chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)),
-			chatmessage.ReadStatusEQ(chatmessage.ReadStatusUnread),
-		).
-		SetReadStatus(chatmessage.ReadStatusRead).
-		Save(ctx)
-	if err != nil {
-		d.logger.Error("failed to mark chat messages read",
-			zap.Error(err),
-			zap.String("chat_id", chatID.String()),
-			zap.String("user_id", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error("failed to rollback transaction", zap.Error(rerr))
-		}
-		return 0, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
-		return 0, err
-	}
-
-	return updated, nil
+		return updated, err
+	})
 }
 
 // MarkAllChatMessagesRead marks every unread assistant message in every chat
@@ -696,71 +535,51 @@ func (d *Datastore) MarkAllChatMessagesRead(ctx context.Context, userID uuid.UUI
 
 // GetChatMessage retrieves a chat message from the datastore by ID
 func (d *Datastore) GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Query chat message with authorization check
-	entChatMessage, err := tx.ChatMessage.Query().
-		Where(
-			chatmessage.ID(id),
-			chatmessage.HasChatWith(
-				entchat.HasOwnerWith(
-					user.ID(userID),
-				),
-			),
-		).
-		WithChat().
-		WithFileAttachments().
-		WithRituals().
-		WithToolCalls().
-		WithContextItems().
-		WithGenerationMood().
-		WithGenerationExpression(func(q *ent.PersonalityExpressionQuery) {
-			q.WithImage()
-		}).
-		Only(ctx)
-
-	if err != nil {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.ChatMessage, error) {
+		row, err := withChatMessageEdges(tx.ChatMessage.Query().Where(ownedMessage(userID, id))).Only(ctx)
 		if ent.IsNotFound(err) {
 			d.logger.Error(i18n.T2("chat.message.not_found_or_unauthorized", "ChatMessageID", id.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return nil, ErrChatMessageNotFound
 		}
-
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
+		return toChatMessageModel(row), nil
+	})
+}
 
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
+// messageCursor is a place in a chat between two messages. The id tells messages sent at the same
+// moment apart, as imported ones often are.
+type messageCursor struct {
+	SentAt time.Time
+	ID     uuid.UUID
+}
 
-	return toChatMessageModel(entChatMessage), nil
+// newMessageCursor returns nil for the zero values, which mean the end the page starts from. Only one
+// of the two is a mistake.
+func newMessageCursor(sentAt time.Time, id uuid.UUID) (cursor *messageCursor, ok bool) {
+	if sentAt.IsZero() != (id == uuid.Nil) {
+		return nil, false
+	}
+	if id == uuid.Nil {
+		return nil, true
+	}
+	return &messageCursor{SentAt: sentAt, ID: id}, true
+}
+
+// messagePage is which of a chat's messages to list: oldest first after From when Chronological,
+// otherwise newest first before From. Number counts pages of Size from there.
+type messagePage struct {
+	Number, Size  int
+	Chronological bool
+	From          *messageCursor // nil starts at the chat's oldest or newest message
 }
 
 // ListChatMessages returns a newest-first, offset-paginated list of chat messages for a specific
 // chat. It backs the chat UI, which displays the newest messages first while loading history.
 func (d *Datastore) ListChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
-	return d.listChatMessages(ctx, userID, chatID, pageNum, pageSize, time.Time{}, uuid.Nil, false, time.Time{}, uuid.Nil, filters)
+	return d.listChatMessages(ctx, userID, chatID, messagePage{Number: pageNum, Size: pageSize}, filters)
 }
 
 // ListChatMessagesBefore returns the descending (newest-first) page of messages strictly older
@@ -769,202 +588,127 @@ func (d *Datastore) ListChatMessages(ctx context.Context, userID, chatID uuid.UU
 // that page-number pagination couples to a fixed page size. The response's NextCursor continues
 // the walk. Passing zero cursor values fetches the newest page (same as page 1).
 func (d *Datastore) ListChatMessagesBefore(ctx context.Context, userID, chatID uuid.UUID, beforeSentAt time.Time, beforeID uuid.UUID, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
-	if beforeSentAt.IsZero() != (beforeID == uuid.Nil) {
+	before, ok := newMessageCursor(beforeSentAt, beforeID)
+	if !ok {
 		return nil, fmt.Errorf("message cursor requires both sent time and message ID")
 	}
-	return d.listChatMessages(ctx, userID, chatID, 1, clampMessagePageSize(pageSize), time.Time{}, uuid.Nil, false, beforeSentAt, beforeID, filters)
+	return d.listChatMessages(ctx, userID, chatID, messagePage{Number: 1, Size: clampMessagePageSize(pageSize), From: before}, filters)
 }
 
 // ListChatMessagesAfter returns the next chronological page after (afterSentAt, afterID).
 // Passing zero values fetches the beginning of the conversation. The (sent_at, id) cursor gives
 // imports and live threads a stable ordering even when multiple messages share a timestamp.
 func (d *Datastore) ListChatMessagesAfter(ctx context.Context, userID, chatID uuid.UUID, afterSentAt time.Time, afterID uuid.UUID, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
-	if afterSentAt.IsZero() != (afterID == uuid.Nil) {
+	after, ok := newMessageCursor(afterSentAt, afterID)
+	if !ok {
 		return nil, fmt.Errorf("chronological message cursor requires both sent time and message ID")
 	}
 	if pageSize > maxChronologicalMessagePageSize {
 		return nil, fmt.Errorf("chronological message page size must not exceed %d", maxChronologicalMessagePageSize)
 	}
-	return d.listChatMessages(ctx, userID, chatID, 1, pageSize, afterSentAt, afterID, true, time.Time{}, uuid.Nil, filters)
+	return d.listChatMessages(ctx, userID, chatID, messagePage{Number: 1, Size: pageSize, Chronological: true, From: after}, filters)
 }
 
 // listChatMessages shares authorization, filters, and exact totals for the two message views.
-// chronological pages are strictly ascending by (sent_at, id) after their keyset position; the UI
-// view is descending and offset-paginated. Descending pages fetch one row past pageSize so
-// NextCursor is set only when older rows remain, which lets a caller that sets
-// filters.SkipTotal page without counting the whole chat.
-func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, afterSentAt time.Time, afterID uuid.UUID, chronological bool, beforeSentAt time.Time, beforeID uuid.UUID, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+// Newest-first pages fetch one row past the page size so NextCursor is set only when older rows
+// remain, which lets a caller that sets filters.SkipTotal page without counting the whole chat.
+func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UUID, page messagePage, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.PaginatedResponse, error) {
+		page.Number = max(page.Number, 1)
+		if page.Size < 1 {
+			page.Size = defaultMessagePageSize
 		}
-	}()
 
-	// Check if chat exists and belongs to the user
-	chatExists, err := tx.Chat.Query().
-		Where(
-			entchat.ID(chatID),
-			entchat.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
+			return nil, err
 		}
-		return nil, err
-	}
+		query := withChatMessageEdges(tx.ChatMessage.Query()).
+			Where(chatmessage.HasChatWith(entchat.ID(chatID))).
+			Where(chatMessageFilters(filters)...)
 
-	if !chatExists {
-		d.logger.Error(i18n.T2("chat.not_found_or_unauthorized", "ChatID", chatID.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		totalCount := 0
+		if !filters.SkipTotal {
+			var err error
+			if totalCount, err = query.Count(ctx); err != nil {
+				d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
+				return nil, err
+			}
 		}
-		return nil, ErrChatNotFound
-	}
 
-	// Build query with authorization
-	query := tx.ChatMessage.Query().
-		Where(
-			chatmessage.HasChatWith(
-				entchat.ID(chatID),
-			),
-		).
-		WithChat().
-		WithFileAttachments().
-		WithRituals().
-		WithToolCalls().
-		WithContextItems().
-		WithGenerationMood().
-		WithGenerationExpression(func(q *ent.PersonalityExpressionQuery) {
-			q.WithImage()
-		})
+		rows, err := pageMessages(query, page).All(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
+			return nil, err
+		}
+		var nextCursor string
+		if !page.Chronological && len(rows) > page.Size {
+			rows = rows[:page.Size]
+			oldest := rows[len(rows)-1]
+			nextCursor = models.EncodeMessageCursor(oldest.SentAt, oldest.ID)
+		}
 
+		results := make([]any, len(rows))
+		for i, row := range rows {
+			results[i] = toChatMessageModel(row)
+		}
+		return &models.PaginatedResponse{
+			Results:    results,
+			TotalCount: totalCount,
+			Page:       page.Number,
+			NextCursor: nextCursor,
+		}, nil
+	})
+}
+
+func chatMessageFilters(filters models.ChatMessageFilters) []predicate.ChatMessage {
+	var where []predicate.ChatMessage
 	// A superseded message is a past version: hidden unless the caller asks for it. This is the
 	// one listing the model's history (and carry-over), the message routes and find_context's
 	// thread reads all go through.
 	if !filters.IncludeSuperseded {
-		query = query.Where(chatmessage.SupersededAtIsNil())
+		where = append(where, chatmessage.SupersededAtIsNil())
 	}
-
-	// Apply filters if provided
 	if filters.Origin != nil {
-		query = query.Where(chatmessage.OriginEQ(chatmessage.Origin(*filters.Origin)))
+		where = append(where, chatmessage.OriginEQ(chatmessage.Origin(*filters.Origin)))
 	}
-
 	if filters.Query != nil {
-		query = query.Where(chatmessage.MessageContainsFold(*filters.Query))
+		where = append(where, chatmessage.MessageContainsFold(*filters.Query))
 	}
-
 	if filters.MinDate != nil {
-		query = query.Where(chatmessage.SentAtGTE(*filters.MinDate))
+		where = append(where, chatmessage.SentAtGTE(*filters.MinDate))
 	}
-
 	if filters.MaxDate != nil {
-		query = query.Where(chatmessage.SentAtLTE(*filters.MaxDate))
+		where = append(where, chatmessage.SentAtLTE(*filters.MaxDate))
 	}
+	return where
+}
 
-	// Get total count
-	totalCount := 0
-	if !filters.SkipTotal {
-		totalCount, err = query.Count(ctx)
-		if err != nil {
-			d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, err
-		}
-	}
-
-	// Apply pagination. Chronological retrieval uses keyset pagination so an insertion before a
-	// later offset cannot duplicate or skip messages while an agent walks a thread.
-	if pageSize < 1 {
-		pageSize = 10
-	}
-
-	if chronological {
-		if !afterSentAt.IsZero() {
+// pageMessages orders and bounds the query. A cursor rather than an offset lets the batch size vary,
+// and a message inserted earlier in the thread cannot make a walk skip or repeat one.
+func pageMessages(query *ent.ChatMessageQuery, page messagePage) *ent.ChatMessageQuery {
+	from := page.From
+	if page.Chronological {
+		if from != nil {
 			query = query.Where(chatmessage.Or(
-				chatmessage.SentAtGT(afterSentAt),
-				chatmessage.And(chatmessage.SentAtEQ(afterSentAt), chatmessage.IDGT(afterID)),
+				chatmessage.SentAtGT(from.SentAt),
+				chatmessage.And(chatmessage.SentAtEQ(from.SentAt), chatmessage.IDGT(from.ID)),
 			))
 		}
-		query = query.
-			Limit(pageSize).
-			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID))
-	} else {
-		query = query.Order(ent.Desc(chatmessage.FieldSentAt), ent.Desc(chatmessage.FieldID))
-		if !beforeSentAt.IsZero() {
-			// Keyset ("before") pagination: strictly older than the cursor, newest-first. Decoupled
-			// from a fixed page size, so callers can vary the batch size (e.g. a large
-			// jump-to-bookmark fetch) without the offset math page-number pagination requires.
-			query = query.Where(chatmessage.Or(
-				chatmessage.SentAtLT(beforeSentAt),
-				chatmessage.And(chatmessage.SentAtEQ(beforeSentAt), chatmessage.IDLT(beforeID)),
-			)).Limit(pageSize + 1)
-		} else {
-			if pageNum < 1 {
-				pageNum = 1
-			}
-			offset := (pageNum - 1) * pageSize
-			query = query.Offset(offset).Limit(pageSize + 1)
-		}
+		return query.
+			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID)).
+			Limit(page.Size)
 	}
 
-	// Execute query
-	entChatMessages, err := query.All(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
+	query = query.
+		Order(ent.Desc(chatmessage.FieldSentAt), ent.Desc(chatmessage.FieldID)).
+		Limit(page.Size + 1)
+	if from == nil {
+		return query.Offset((page.Number - 1) * page.Size)
 	}
-	// Descending pages fetched one extra row to learn whether older rows remain.
-	hasOlder := !chronological && len(entChatMessages) > pageSize
-	if hasOlder {
-		entChatMessages = entChatMessages[:pageSize]
-	}
-
-	// Convert to model types
-	chatMessageModels := make([]any, len(entChatMessages))
-	for i, entChatMessage := range entChatMessages {
-		chatMessageModels[i] = toChatMessageModel(entChatMessage)
-	}
-
-	// The descending UI view exposes a keyset cursor for continuing older: the (sent_at, id) of
-	// the oldest row in this batch. Empty when nothing older is left to fetch.
-	var nextCursor string
-	if hasOlder {
-		oldest := entChatMessages[len(entChatMessages)-1]
-		nextCursor = models.EncodeMessageCursor(oldest.SentAt, oldest.ID)
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	return &models.PaginatedResponse{
-		Results:    chatMessageModels,
-		TotalCount: totalCount,
-		Page:       pageNum,
-		NextCursor: nextCursor,
-	}, nil
+	return query.Where(chatmessage.Or(
+		chatmessage.SentAtLT(from.SentAt),
+		chatmessage.And(chatmessage.SentAtEQ(from.SentAt), chatmessage.IDLT(from.ID)),
+	))
 }
 
 // FirstChatMessageSentAtSince returns the sent_at of the earliest message in chatID (owned by
@@ -995,260 +739,130 @@ func (d *Datastore) FirstChatMessageSentAtSince(ctx context.Context, userID, cha
 
 // GetChatMessageCount returns the count of messages in a chat, optionally filtered by origin
 func (d *Datastore) GetChatMessageCount(ctx context.Context, userID, chatID uuid.UUID, originFilter models.MessageOriginFilter) (int, error) {
-	return d.countChatMessages(ctx, userID, chatID, originFilter, false)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (int, error) {
+		query, err := d.messagesByOriginTx(ctx, tx, userID, chatID, originFilter)
+		if err != nil {
+			return 0, err
+		}
+		n, err := query.Count(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
+		}
+		return n, err
+	})
 }
 
 // ChatHasMessages reports whether a chat has any message matching originFilter. It stops at the
 // first match, where GetChatMessageCount reads every message in the chat.
 func (d *Datastore) ChatHasMessages(ctx context.Context, userID, chatID uuid.UUID, originFilter models.MessageOriginFilter) (bool, error) {
-	n, err := d.countChatMessages(ctx, userID, chatID, originFilter, true)
-	return n > 0, err
+	return inTxResult(ctx, d, func(tx *ent.Tx) (bool, error) {
+		query, err := d.messagesByOriginTx(ctx, tx, userID, chatID, originFilter)
+		if err != nil {
+			return false, err
+		}
+		exists, err := query.Exist(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
+		}
+		return exists, err
+	})
 }
 
-// countChatMessages backs GetChatMessageCount and ChatHasMessages. With existOnly it returns 1
-// or 0 from an EXISTS query instead of counting.
-func (d *Datastore) countChatMessages(ctx context.Context, userID, chatID uuid.UUID, originFilter models.MessageOriginFilter, existOnly bool) (int, error) {
-	// Default to ALL if empty
-	if originFilter == "" {
-		originFilter = models.MessageOriginFilterAll
-	}
-
-	// Validate origin filter
-	if originFilter != models.MessageOriginFilterAll &&
-		originFilter != models.MessageOriginFilterUser &&
-		originFilter != models.MessageOriginFilterAssistant {
-		d.logger.Error(i18n.T1("chat.message.origin_filter.invalid", "OriginFilter", string(originFilter)))
-		return 0, ErrInvalidMessageOriginFilter
-	}
-
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return 0, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Check if chat exists and belongs to the user
-	chatExists, err := tx.Chat.Query().
-		Where(
-			entchat.ID(chatID),
-			entchat.HasOwnerWith(
-				user.ID(userID),
-			),
-		).
-		Exist(ctx)
-
-	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return 0, err
-	}
-
-	if !chatExists {
-		d.logger.Error(i18n.T2("chat.not_found_or_unauthorized", "ChatID", chatID.String(), "UserID", userID.String()))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return 0, ErrChatNotFound
-	}
-
-	// Build query for counting messages. A superseded message is not counted: it is out of the
-	// conversation. So when a chat's only turn was taken back, ChatHasMessages reports no user
-	// message and the next turn gets the first message's user-name line again, which is right:
-	// the superseded message that carried it is no longer replayed into the model's context.
+// messagesByOriginTx selects the messages of one of the user's chats; an empty filter means all.
+//
+// A superseded message is left out: it is out of the conversation. So when a chat's only turn was
+// taken back, ChatHasMessages reports no user message and the next turn gets the first message's
+// user-name line again, which is right: the superseded message that carried it is no longer replayed
+// into the model's context.
+func (d *Datastore) messagesByOriginTx(ctx context.Context, tx *ent.Tx, userID, chatID uuid.UUID, originFilter models.MessageOriginFilter) (*ent.ChatMessageQuery, error) {
 	query := tx.ChatMessage.Query().
-		Where(
-			chatmessage.HasChatWith(
-				entchat.ID(chatID),
-			),
-			chatmessage.SupersededAtIsNil(),
-		)
-
-	// Apply origin filter if not ALL
-	if originFilter == models.MessageOriginFilterUser {
-		query = query.Where(chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginUser)))
-	} else if originFilter == models.MessageOriginFilterAssistant {
-		query = query.Where(chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)))
+		Where(chatmessage.HasChatWith(entchat.ID(chatID)), chatmessage.SupersededAtIsNil())
+	switch originFilter {
+	case "", models.MessageOriginFilterAll:
+	case models.MessageOriginFilterUser:
+		query.Where(chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginUser)))
+	case models.MessageOriginFilterAssistant:
+		query.Where(chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)))
+	default:
+		d.logger.Error(i18n.T1("chat.message.origin_filter.invalid", "OriginFilter", string(originFilter)))
+		return nil, ErrInvalidMessageOriginFilter
 	}
-
-	// Get count
-	var count int
-	if existOnly {
-		var exists bool
-		exists, err = query.Exist(ctx)
-		if exists {
-			count = 1
-		}
-	} else {
-		count, err = query.Count(ctx)
+	if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return 0, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return 0, err
-	}
-
-	return count, nil
+	return query, nil
 }
 
 // UpdateChatMessageGenerationExpression sets or clears the personality expression chosen for an assistant message
 // and optionally persists classifier reasoning (trimmed; empty string clears).
 func (d *Datastore) UpdateChatMessageGenerationExpression(ctx context.Context, userID, messageID uuid.UUID, expressionID *uuid.UUID, reasoning string) (*models.ChatMessage, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	cm, err := tx.ChatMessage.Query().
-		Where(
-			chatmessage.ID(messageID),
-			chatmessage.HasChatWith(
-				entchat.HasOwnerWith(
-					user.ID(userID),
-				),
-			),
-			chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)),
-		).
-		WithChat(func(cq *ent.ChatQuery) {
-			cq.WithPersonality()
-		}).
-		Only(ctx)
-	if err != nil {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.ChatMessage, error) {
+		message, err := tx.ChatMessage.Query().
+			Where(ownedMessage(userID, messageID), chatmessage.OriginEQ(chatmessage.OriginAssistant)).
+			WithChat(func(cq *ent.ChatQuery) {
+				cq.WithPersonality()
+			}).
+			Only(ctx)
 		if ent.IsNotFound(err) {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
 			return nil, ErrChatMessageNotFound
 		}
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if expressionID != nil && *expressionID != uuid.Nil {
-		var chatPersonalityID uuid.UUID
-		if cm.Edges.Chat != nil && cm.Edges.Chat.Edges.Personality != nil {
-			chatPersonalityID = cm.Edges.Chat.Edges.Personality.ID
-		}
-		if chatPersonalityID == uuid.Nil {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrGenerationExpressionPersonalityMismatch
-		}
-		ok, err := tx.PersonalityExpression.Query().
-			Where(
-				personalityexpression.ID(*expressionID),
-				personalityexpression.HasPersonalityWith(
-					personality.And(
-						personality.ID(chatPersonalityID),
-						personality.HasUserWith(user.ID(userID)),
-					),
-				),
-			).
-			Exist(ctx)
 		if err != nil {
-			d.logger.Error(i18n.T1("query.failed", "Entity", "personality expression"), zap.Error(err))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
+			d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
 			return nil, err
 		}
-		if !ok {
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrGenerationExpressionPersonalityMismatch
-		}
-	}
 
-	upd := tx.ChatMessage.UpdateOneID(messageID)
-	if expressionID == nil || *expressionID == uuid.Nil {
-		upd.ClearGenerationExpression()
-		upd.ClearGenerationExpressionReasoning()
-	} else {
-		upd.SetGenerationExpressionID(*expressionID)
-		if r := trimGenerationExpressionReasoning(reasoning); r != "" {
-			upd.SetGenerationExpressionReasoning(r)
+		update := tx.ChatMessage.UpdateOneID(messageID)
+		if expressionID == nil || *expressionID == uuid.Nil {
+			update.ClearGenerationExpression().ClearGenerationExpressionReasoning()
 		} else {
-			upd.ClearGenerationExpressionReasoning()
+			if err := d.ensureExpressionOfChatTx(ctx, tx, userID, message.Edges.Chat, *expressionID); err != nil {
+				return nil, err
+			}
+			update.SetGenerationExpressionID(*expressionID)
+			if r := trimGenerationExpressionReasoning(reasoning); r != "" {
+				update.SetGenerationExpressionReasoning(r)
+			} else {
+				update.ClearGenerationExpressionReasoning()
+			}
 		}
-	}
-
-	if _, err := upd.Save(ctx); err != nil {
-		d.logger.Error(i18n.T1("update.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err := update.Exec(ctx); err != nil {
+			d.logger.Error(i18n.T1("update.failed", "Entity", "chat message"), zap.Error(err))
+			return nil, err
 		}
-		return nil, err
-	}
+		return d.savedChatMessageTx(ctx, tx, messageID)
+	})
+}
 
-	entChatMessage, err := tx.ChatMessage.Query().
-		Where(chatmessage.ID(messageID)).
-		WithChat().
-		WithFileAttachments().
-		WithRituals().
-		WithToolCalls().
-		WithContextItems().
-		WithGenerationMood().
-		WithGenerationExpression(func(q *ent.PersonalityExpressionQuery) {
-			q.WithImage()
-		}).
-		Only(ctx)
+// ensureExpressionOfChatTx returns ErrGenerationExpressionPersonalityMismatch unless the expression
+// is one of the personality the chat has now.
+func (d *Datastore) ensureExpressionOfChatTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, chat *ent.Chat, expressionID uuid.UUID) error {
+	if chat == nil || chat.Edges.Personality == nil {
+		return ErrGenerationExpressionPersonalityMismatch
+	}
+	ok, err := tx.PersonalityExpression.Query().
+		Where(
+			personalityexpression.ID(expressionID),
+			personalityexpression.HasPersonalityWith(
+				personality.ID(chat.Edges.Personality.ID),
+				personality.HasUserWith(user.ID(userID)),
+			),
+		).
+		Exist(ctx)
 	if err != nil {
-		d.logger.Error(i18n.T1("query.failed", "Entity", "chat message"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
+		d.logger.Error(i18n.T1("query.failed", "Entity", "personality expression"), zap.Error(err))
+		return err
 	}
-
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
+	if !ok {
+		return ErrGenerationExpressionPersonalityMismatch
 	}
-
-	return toChatMessageModel(entChatMessage), nil
+	return nil
 }
 
 // SetChatMessageBookmarked toggles the bookmark flag on a chat message the user owns and
 // returns the updated message. Either origin (user or assistant) may be bookmarked.
 func (d *Datastore) SetChatMessageBookmarked(ctx context.Context, userID, messageID uuid.UUID, bookmarked bool) (*models.ChatMessage, error) {
 	n, err := d.dbClient.ChatMessage.Update().
-		Where(
-			chatmessage.ID(messageID),
-			chatmessage.HasChatWith(
-				entchat.HasOwnerWith(user.ID(userID)),
-			),
-		).
+		Where(ownedMessage(userID, messageID)).
 		SetBookmarked(bookmarked).
 		Save(ctx)
 	if err != nil {
@@ -1333,13 +947,7 @@ func (d *Datastore) ListChatMessageBookmarksPage(ctx context.Context, userID, ch
 // SetChatMessageCheckpointCompletedAt records a successful scratchpad/memory/summary checkpoint on an assistant message.
 func (d *Datastore) SetChatMessageCheckpointCompletedAt(ctx context.Context, userID, messageID uuid.UUID, completedAt time.Time) error {
 	n, err := d.dbClient.ChatMessage.Update().
-		Where(
-			chatmessage.ID(messageID),
-			chatmessage.OriginEQ(chatmessage.OriginAssistant),
-			chatmessage.HasChatWith(
-				entchat.HasOwnerWith(user.ID(userID)),
-			),
-		).
+		Where(ownedMessage(userID, messageID), chatmessage.OriginEQ(chatmessage.OriginAssistant)).
 		SetCheckpointCompletedAt(completedAt.UTC()).
 		Save(ctx)
 	if err != nil {
@@ -1359,13 +967,7 @@ func (d *Datastore) SetChatMessageContextBreakdown(ctx context.Context, userID, 
 		return nil
 	}
 	n, err := d.dbClient.ChatMessage.Update().
-		Where(
-			chatmessage.ID(messageID),
-			chatmessage.OriginEQ(chatmessage.OriginAssistant),
-			chatmessage.HasChatWith(
-				entchat.HasOwnerWith(user.ID(userID)),
-			),
-		).
+		Where(ownedMessage(userID, messageID), chatmessage.OriginEQ(chatmessage.OriginAssistant)).
 		SetContextBreakdown(breakdown).
 		Save(ctx)
 	if err != nil {
