@@ -14,7 +14,7 @@ import (
 )
 
 // QwenImageModel is the Qwen-Image model the image tool uses.
-const QwenImageModel = "qwen-image-2.0"
+const QwenImageModel = "qwen-image-3.5"
 
 // QwenNativeBaseURL is the DashScope native API root on the same host as the
 // configured compatible-mode base URL, so a China-region QWEN_BASE_URL moves
