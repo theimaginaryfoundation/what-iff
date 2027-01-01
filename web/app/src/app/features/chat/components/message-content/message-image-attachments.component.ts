@@ -4,11 +4,12 @@ import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core
 
 import { FileAttachment } from '../../../../core/models/file-attachment.model';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
+import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { FileAttachmentService } from '../../../../core/services/file-attachment.service';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
-import { saveBlobAsFile } from '../../../../core/utils/download.helpers';
 import { DiagramPictures } from '../../../diagrams/diagram-pictures.service';
 import { FileWorkspaceService } from '../../../file-workspace/file-workspace.service';
+import { saveAttachment } from '../../helpers/attachment-download.helpers';
 import { ImageIconComponent } from '../../../../shared/ui/icons/icons';
 
 @Component({
@@ -150,6 +151,7 @@ export class MessageImageAttachmentsComponent {
   private readonly imageGallery = inject(ImageGalleryService);
   private readonly workspace = inject(FileWorkspaceService);
   private readonly files = inject(FileAttachmentService);
+  private readonly confirmations = inject(ConfirmationService);
   readonly diagramPictures = inject(DiagramPictures);
 
   previewUrl(attachment: FileAttachment): string {
@@ -163,13 +165,11 @@ export class MessageImageAttachmentsComponent {
 
   download(attachment: FileAttachment): void {
     if (this.kind() === 'diagram') {
-      this.files
-        .downloadFileAttachment(attachment.id)
-        .subscribe(blob => saveBlobAsFile(blob, attachment.name || `diagram-${attachment.id}.drawio`));
+      const fileName = attachment.name || `diagram-${attachment.id}.drawio`;
+      saveAttachment(this.files.downloadFileAttachment(attachment.id), fileName, this.confirmations);
       return;
     }
-    this.http
-      .get(this.imageGallery.getImageUrl(attachment.id, 'full'), { responseType: 'blob' })
-      .subscribe(blob => saveBlobAsFile(blob, attachment.name || `image-${attachment.id}`));
+    const image$ = this.http.get(this.imageGallery.getImageUrl(attachment.id, 'full'), { responseType: 'blob' });
+    saveAttachment(image$, attachment.name || `image-${attachment.id}`, this.confirmations);
   }
 }
