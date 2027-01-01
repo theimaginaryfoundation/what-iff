@@ -31,9 +31,12 @@ describe('loadAllPages', () => {
     expect(fetchPage).toHaveBeenCalledTimes(2);
   });
 
-  it('stops at the page limit if the list never ends', async () => {
+  it('stops at the page limit, and says so, if the list never ends', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const fetchPage = vi.fn((page: number) => of({ results: rows(page * 100, page * 100 + 100), total_count: 1e9, page }));
     expect(await firstValueFrom(loadAllPages(fetchPage))).toHaveLength(2000);
+    expect(warn).toHaveBeenCalledWith('Loaded 2000 of 1000000000 rows; the rest are left out');
+    warn.mockRestore();
   });
 
   it('fails as a whole when a later page fails', async () => {
