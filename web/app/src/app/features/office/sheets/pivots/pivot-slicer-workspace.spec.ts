@@ -450,6 +450,27 @@ describe('pivots and slicers, opened and saved', () => {
     expect(((await after.pkg.text('xl/workbook.xml')) ?? '').match(/<pivotCache /g)).toHaveLength(1);
   });
 
+  it('removes the records of a pivot whose file names them from the package root', async () => {
+    const ctx = await open();
+    const records = 'xl/pivotCache/pivotCacheRecords1.xml';
+    const [link] = ctx.preserved.rels['xl/pivotCache/pivotCacheDefinition1.xml'];
+    link.target = `/${records}`;
+    expect(Object.keys(ctx.preserved.parts)).toContain(records);
+    ctx.pivots.remove(ctx.pivots.entries()[0].id);
+    expect(Object.keys(ctx.preserved.parts)).not.toContain(records);
+  });
+
+  it('keeps the records of a removed pivot while another cache uses them', async () => {
+    const ctx = await open();
+    const records = 'xl/pivotCache/pivotCacheRecords1.xml';
+    const other = 'xl/pivotCache/pivotCacheDefinition9.xml';
+    const [link] = ctx.preserved.rels['xl/pivotCache/pivotCacheDefinition1.xml'];
+    ctx.preserved.pivotCaches.push({ cacheId: '99', path: other });
+    ctx.preserved.rels[other] = [{ ...link, target: `/${records}` }];
+    ctx.pivots.remove(ctx.pivots.entries()[0].id);
+    expect(Object.keys(ctx.preserved.parts)).toContain(records);
+  });
+
   it('leaves a new pivot without fields out of the file, says so, and writes it once it has some', async () => {
     const ctx = await open();
     const made = ctx.pivots.create(
