@@ -143,64 +143,49 @@ func (d *Datastore) SetMemoryEmbedding(ctx context.Context, memoryID uuid.UUID, 
 		return false, fmt.Errorf("%w: embedding vector is empty", ErrInvalidRequestBody)
 	}
 
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return false, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	// Lock the row so the content check and the write are atomic with respect
-	// to a concurrent content edit: without it, under READ COMMITTED an edit
-	// could commit between the check and the insert and leave the new text
-	// with the old text's vector.
-	current, err := tx.Memory.Query().
-		Where(memory.ID(memoryID)).
-		Modify(lockRowForUpdate).
-		Only(ctx)
-	if err != nil {
-		tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) (bool, error) {
+		// Lock the row so the content check and the write are atomic with respect
+		// to a concurrent content edit: without it, under READ COMMITTED an edit
+		// could commit between the check and the insert and leave the new text
+		// with the old text's vector.
+		current, err := tx.Memory.Query().
+			Where(memory.ID(memoryID)).
+			Modify(lockRowForUpdate).
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			return false, nil
 		}
-		return false, err
-	}
-	if current.Scope == memory.ScopeSummary || current.Content != content {
-		tx.Rollback()
-		return false, nil
-	}
+		if err != nil {
+			return false, err
+		}
+		if current.Scope == memory.ScopeSummary || current.Content != content {
+			return false, nil
+		}
 
-	if _, err := tx.Embedding.Delete().Where(embedding.HasMemoryWith(memory.ID(memoryID))).Exec(ctx); err != nil {
-		d.logger.Error(i18n.T1("delete.failed", "Entity", "embedding"), zap.Error(err))
-		tx.Rollback()
-		return false, err
-	}
-	// Key the row by the memory ID, as import does: concurrent writers for the
-	// same memory (a save racing the startup backfill, or two instances
-	// backfilling) then conflict on the primary key and upsert instead of
-	// leaving duplicate rows, without relying on a unique embedding_memory
-	// constraint that older databases may lack.
-	if err := tx.Embedding.Create().
+		if _, err := tx.Embedding.Delete().Where(embedding.HasMemoryWith(memory.ID(memoryID))).Exec(ctx); err != nil {
+			d.logger.Error(i18n.T1("delete.failed", "Entity", "embedding"), zap.Error(err))
+			return false, err
+		}
+		if err := upsertEmbeddingByMemoryIDTx(ctx, tx, memoryID, vec); err != nil {
+			d.logger.Error(i18n.T1("create.failed", "Entity", "embedding"), zap.Error(err))
+			return false, err
+		}
+		return true, nil
+	})
+}
+
+// upsertEmbeddingByMemoryIDTx keys the row by the memory ID, as import does: concurrent writers for
+// the same memory (a save racing the startup backfill, or two instances backfilling) then conflict on
+// the primary key and upsert instead of leaving duplicate rows, without relying on a unique
+// embedding_memory constraint that older databases may lack.
+func upsertEmbeddingByMemoryIDTx(ctx context.Context, tx *ent.Tx, memoryID uuid.UUID, vector []float32) error {
+	return tx.Embedding.Create().
 		SetID(memoryID).
-		SetEmbedding(pgvector.NewVector(vec)).
+		SetEmbedding(pgvector.NewVector(vector)).
 		SetMemoryID(memoryID).
 		OnConflictColumns(embedding.FieldID).
 		UpdateNewValues().
-		Exec(ctx); err != nil {
-		d.logger.Error(i18n.T1("create.failed", "Entity", "embedding"), zap.Error(err))
-		tx.Rollback()
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return false, err
-	}
-	return true, nil
+		Exec(ctx)
 }
 
 // MemoryEmbeddingBackfillStats summarises one BackfillMemoryEmbeddings run.
