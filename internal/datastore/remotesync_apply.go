@@ -43,19 +43,9 @@ const remoteSyncCatchUpAfter = 50
 // batch is oldest first. When the thread has no link yet it must be the whole remote history,
 // since a new mirror is created from it and an adopted thread is aligned against it.
 func (d *Datastore) ApplyRemoteSyncThread(ctx context.Context, userID uuid.UUID, thread models.RemoteSyncThread, batch []models.RemoteSyncMessage) (*models.RemoteSyncApplyResult, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("start remote sync apply: %w", err)
-	}
-	res, err := d.applyRemoteSyncThread(ctx, tx, userID, thread, batch)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit remote sync apply: %w", err)
-	}
-	return res, nil
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.RemoteSyncApplyResult, error) {
+		return d.applyRemoteSyncThread(ctx, tx, userID, thread, batch)
+	})
 }
 
 func (d *Datastore) applyRemoteSyncThread(ctx context.Context, tx *ent.Tx, userID uuid.UUID, thread models.RemoteSyncThread, batch []models.RemoteSyncMessage) (*models.RemoteSyncApplyResult, error) {

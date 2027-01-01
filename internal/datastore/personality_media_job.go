@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
@@ -18,28 +19,25 @@ func (d *Datastore) CreatePersonalityMediaJob(ctx context.Context, userID uuid.U
 	if err != nil {
 		return nil, nil, err
 	}
-	tx, err := d.dbClient.Tx(ctx)
+	row, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.Job, error) {
+		if err := lockUserScopeTx(ctx, tx, dialectName, "personality_media_job", userID); err != nil {
+			return nil, fmt.Errorf("lock the user's personality media slot: %w", err)
+		}
+		running, err := activePersonalityMediaJob(ctx, tx.Job, userID)
+		if err != nil {
+			return nil, fmt.Errorf("find active personality media job: %w", err)
+		}
+		if running != nil {
+			active = running
+			return nil, nil
+		}
+		return d.insertJobTx(ctx, tx, userID, jobModel)
+	})
 	if err != nil {
 		return nil, nil, err
-	}
-	defer func() { _ = tx.Rollback() }() // a no-op once committed
-
-	if err := lockUserScopeTx(ctx, tx, dialectName, "personality_media_job", userID); err != nil {
-		return nil, nil, fmt.Errorf("lock the user's personality media slot: %w", err)
-	}
-	active, err = activePersonalityMediaJob(ctx, tx.Job, userID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("find active personality media job: %w", err)
 	}
 	if active != nil {
 		return nil, active, nil
-	}
-	row, err := d.insertJobTx(ctx, tx, userID, jobModel)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, nil, err
 	}
 	d.metrics.Add(ctx, telemetry.JobsEnqueued, 1, telemetry.AttrJobType.String(row.JobType))
 	return toJobModel(row), nil, nil
