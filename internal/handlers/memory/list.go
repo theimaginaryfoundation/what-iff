@@ -55,7 +55,13 @@ func (h *Handler) ListMemories(w http.ResponseWriter, r *http.Request) {
 
 	if level != "" {
 		levelValue := models.MemoryLevel(level)
-		filters.Level = &levelValue
+		switch levelValue {
+		case models.MemoryLevelGlobal, models.MemoryLevelPersonality, models.MemoryLevelThread, models.MemoryLevelSummary:
+			filters.Level = &levelValue
+		default:
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid level value", nil)
+			return
+		}
 	}
 
 	if memoryType != "" {
