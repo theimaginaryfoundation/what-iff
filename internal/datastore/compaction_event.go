@@ -93,71 +93,53 @@ func (d *Datastore) getOrCreateCheckpointSnapshotTx(
 // memories and metadata. The new summary is unknown at this point and is attached later via
 // SetCompactionEventNewSummary. Returns the event so its ID can be threaded into the merge events.
 func (d *Datastore) CreateCompactionEvent(ctx context.Context, userID uuid.UUID, input models.CompactionEventInput) (*models.CompactionEvent, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	chatID := input.ChatID
-
-	oldSummary, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindSummary, &chatID, nil, input.OldSummary)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-
-	create := tx.CompactionEvent.Create().
-		SetUserID(userID).
-		SetChatID(chatID).
-		SetNillablePersonalityID(input.PersonalityID).
-		SetNillableAssistantMessageID(input.AssistantMessageID).
-		SetProvider(input.Provider).
-		SetReason(input.Reason).
-		SetOldSummaryID(oldSummary.ID).
-		SetLoadedMemories(toEntLoadedMemories(input.LoadedMemories)).
-		SetLoadedContext(toEntLoadedContext(input.LoadedContext))
-
-	// Scratchpad snapshots only exist when the checkpoint had a personality to update. A sandboxed
-	// chat's scratchpad is its own, so its snapshots carry the chat as well as the personality
-	// (a personality's own scratchpad snapshots have no chat).
-	if input.HasScratchpad && input.PersonalityID != nil {
-		var scratchpadChatID *uuid.UUID
-		if input.SandboxScratchpad {
-			scratchpadChatID = &chatID
-		}
-		oldScratch, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, scratchpadChatID, input.PersonalityID, input.OldScratchpad)
+	event, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.CompactionEvent, error) {
+		oldSummary, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindSummary, &input.ChatID, nil, input.OldSummary)
 		if err != nil {
-			_ = tx.Rollback()
 			return nil, err
 		}
-		newScratch, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, scratchpadChatID, input.PersonalityID, input.NewScratchpad)
-		if err != nil {
-			_ = tx.Rollback()
-			return nil, err
+		create := tx.CompactionEvent.Create().
+			SetUserID(userID).
+			SetChatID(input.ChatID).
+			SetNillablePersonalityID(input.PersonalityID).
+			SetNillableAssistantMessageID(input.AssistantMessageID).
+			SetProvider(input.Provider).
+			SetReason(input.Reason).
+			SetOldSummaryID(oldSummary.ID).
+			SetLoadedMemories(toEntLoadedMemories(input.LoadedMemories)).
+			SetLoadedContext(toEntLoadedContext(input.LoadedContext))
+		// Scratchpad snapshots only exist when the checkpoint had a personality to update.
+		if input.HasScratchpad && input.PersonalityID != nil {
+			if err := d.addScratchpadSnapshotsTx(ctx, tx, create, userID, input); err != nil {
+				return nil, err
+			}
 		}
-		create = create.SetOldScratchpadID(oldScratch.ID).SetNewScratchpadID(newScratch.ID)
-	}
-
-	event, err := create.Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
-	full, err := d.loadCompactionEvent(ctx, userID, event.ID)
+		return create.Save(ctx)
+	})
 	if err != nil {
 		return nil, err
 	}
-	return full, nil
+	return d.loadCompactionEvent(ctx, userID, event.ID)
+}
+
+// addScratchpadSnapshotsTx records the scratchpad before and after the checkpoint on the event
+// being created. A sandboxed chat's scratchpad is its own, so its snapshots carry the chat as well
+// as the personality (a personality's own scratchpad snapshots have no chat).
+func (d *Datastore) addScratchpadSnapshotsTx(ctx context.Context, tx *ent.Tx, create *ent.CompactionEventCreate, userID uuid.UUID, input models.CompactionEventInput) error {
+	var scratchpadChatID *uuid.UUID
+	if input.SandboxScratchpad {
+		scratchpadChatID = &input.ChatID
+	}
+	before, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, scratchpadChatID, input.PersonalityID, input.OldScratchpad)
+	if err != nil {
+		return err
+	}
+	after, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, scratchpadChatID, input.PersonalityID, input.NewScratchpad)
+	if err != nil {
+		return err
+	}
+	create.SetOldScratchpadID(before.ID).SetNewScratchpadID(after.ID)
+	return nil
 }
 
 // AppendCompactionEventCreatedMemories appends newly created memory snapshots onto a compaction
@@ -167,24 +149,13 @@ func (d *Datastore) AppendCompactionEventCreatedMemories(ctx context.Context, us
 	if len(memories) == 0 {
 		return nil
 	}
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
+	err := d.inTx(ctx, func(tx *ent.Tx) error {
+		return d.appendCompactionEventCreatedMemoriesTx(ctx, tx, userID, eventID, memories)
+	})
+	if errors.Is(err, ErrCompactionEventNotFound) {
+		return nil
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-	if err := d.appendCompactionEventCreatedMemoriesTx(ctx, tx, userID, eventID, memories); err != nil {
-		_ = tx.Rollback()
-		if errors.Is(err, ErrCompactionEventNotFound) {
-			return nil
-		}
-		return err
-	}
-	return tx.Commit()
+	return err
 }
 
 // SetCompactionEventExtractionLog writes a checkpoint's extraction self-notes log (ADR 0x058) onto
@@ -229,38 +200,22 @@ func (d *Datastore) appendCompactionEventCreatedMemoriesTx(ctx context.Context, 
 
 // SetCompactionEventNewSummary attaches the post-checkpoint summary snapshot to an existing event.
 func (d *Datastore) SetCompactionEventNewSummary(ctx context.Context, userID, eventID uuid.UUID, newSummary string) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	event, err := tx.CompactionEvent.Query().
-		Where(entcompaction.ID(eventID), entcompaction.UserID(userID)).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		event, err := tx.CompactionEvent.Query().
+			Where(entcompaction.ID(eventID), entcompaction.UserID(userID)).
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			return ErrCompactionEventNotFound
 		}
-		return err
-	}
-
-	snap, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindSummary, &event.ChatID, nil, newSummary)
-	if err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	if _, err := tx.CompactionEvent.UpdateOneID(event.ID).SetNewSummaryID(snap.ID).Save(ctx); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
+		if err != nil {
+			return err
+		}
+		snap, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindSummary, &event.ChatID, nil, newSummary)
+		if err != nil {
+			return err
+		}
+		return tx.CompactionEvent.UpdateOneID(event.ID).SetNewSummaryID(snap.ID).Exec(ctx)
+	})
 }
 
 func (d *Datastore) loadCompactionEvent(ctx context.Context, userID, eventID uuid.UUID) (*models.CompactionEvent, error) {
@@ -397,82 +352,55 @@ func (d *Datastore) populateCompactionEventChatNames(ctx context.Context, userID
 // that also names a chat, that sandboxed chat's own scratchpad. Snapshot rows are never
 // mutated or deleted — reverting only rewrites the live value.
 func (d *Datastore) RevertCheckpointSnapshot(ctx context.Context, userID, snapshotID uuid.UUID) (*models.CheckpointSnapshot, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	snap, err := tx.CheckpointSnapshot.Query().
-		Where(entsnap.ID(snapshotID), entsnap.UserID(userID)).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
+	snap, err := inTxResult(ctx, d, func(tx *ent.Tx) (*ent.CheckpointSnapshot, error) {
+		snap, err := tx.CheckpointSnapshot.Query().
+			Where(entsnap.ID(snapshotID), entsnap.UserID(userID)).
+			Only(ctx)
 		if ent.IsNotFound(err) {
 			return nil, ErrCheckpointSnapshotNotFound
 		}
+		if err != nil {
+			return nil, err
+		}
+		return snap, restoreSnapshotTx(ctx, tx, userID, snap)
+	})
+	if err != nil {
 		return nil, err
 	}
+	return toCheckpointSnapshotModel(snap), nil
+}
 
-	switch snap.Kind {
-	case entsnap.KindSummary:
-		if snap.ChatID == nil {
-			_ = tx.Rollback()
-			return nil, ErrCheckpointSnapshotOwnerMissing
-		}
+// restoreSnapshotTx writes the snapshot's content over the live summary or scratchpad it is of.
+func restoreSnapshotTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, snap *ent.CheckpointSnapshot) error {
+	switch {
+	case snap.Kind == entsnap.KindSummary && snap.ChatID != nil:
 		updated, err := tx.Chat.Update().
 			Where(entchat.ID(*snap.ChatID), entchat.HasOwnerWith(user.ID(userID))).
 			SetCheckpointSummary(snap.Content).
 			Save(ctx)
-		if err != nil {
-			_ = tx.Rollback()
-			return nil, err
+		if err == nil && updated == 0 {
+			return ErrChatNotFound
 		}
-		if updated == 0 {
-			_ = tx.Rollback()
-			return nil, ErrChatNotFound
-		}
-	case entsnap.KindScratchpad:
-		if snap.PersonalityID == nil {
-			_ = tx.Rollback()
-			return nil, ErrCheckpointSnapshotOwnerMissing
-		}
-		if snap.ChatID != nil {
-			// A sandboxed chat's own scratchpad. It goes back to that sandbox only: a chat that has
-			// since left the sandbox refuses (ErrChatNotSandboxed) rather than taking it into the
-			// personality's scratchpad.
-			if err := upsertSandboxScratchpadTx(ctx, tx, userID, *snap.ChatID, *snap.PersonalityID, snap.Content); err != nil {
-				_ = tx.Rollback()
-				return nil, err
-			}
-			break
-		}
+		return err
+	case snap.Kind == entsnap.KindScratchpad && snap.PersonalityID != nil && snap.ChatID != nil:
+		// A sandboxed chat's own scratchpad. It goes back to that sandbox only: a chat that has
+		// since left the sandbox refuses (ErrChatNotSandboxed) rather than taking it into the
+		// personality's scratchpad.
+		return upsertSandboxScratchpadTx(ctx, tx, userID, *snap.ChatID, *snap.PersonalityID, snap.Content)
+	case snap.Kind == entsnap.KindScratchpad && snap.PersonalityID != nil:
 		updated, err := tx.Personality.Update().
 			Where(entpersonality.ID(*snap.PersonalityID), entpersonality.HasUserWith(user.ID(userID))).
 			SetScratchpad(snap.Content).
 			Save(ctx)
-		if err != nil {
-			_ = tx.Rollback()
-			return nil, err
+		if err == nil && updated == 0 {
+			return ErrPersonalityNotFound
 		}
-		if updated == 0 {
-			_ = tx.Rollback()
-			return nil, ErrPersonalityNotFound
-		}
+		return err
+	case snap.Kind == entsnap.KindSummary, snap.Kind == entsnap.KindScratchpad:
+		return ErrCheckpointSnapshotOwnerMissing
 	default:
-		_ = tx.Rollback()
-		return nil, fmt.Errorf("unsupported snapshot kind: %s", snap.Kind)
+		return fmt.Errorf("unsupported snapshot kind: %s", snap.Kind)
 	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toCheckpointSnapshotModel(snap), nil
 }
 
 func toEntLoadedMemories(memories []models.CompactionLoadedMemory) []entschema.CompactionLoadedMemory {

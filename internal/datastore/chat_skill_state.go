@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
@@ -23,23 +22,9 @@ import (
 // and keeps the row, so every row is a skill the agent used in the thread. Only load_skill writes
 // here; message, mode and job activations are active for their turn alone.
 
-// chatOwnedBy reports whether chatID belongs to userID, as ErrChatNotFound when it does not.
-func (d *Datastore) chatOwnedBy(ctx context.Context, client *ent.Client, userID, chatID uuid.UUID) error {
-	exists, err := client.Chat.Query().
-		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return ErrChatNotFound
-	}
-	return nil
-}
-
 // ListChatLoadedSkillIDs returns the ritual ids loaded in the chat, oldest load first.
 func (d *Datastore) ListChatLoadedSkillIDs(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error) {
-	if err := d.chatOwnedBy(ctx, d.dbClient, userID, chatID); err != nil {
+	if err := d.ensureUserOwnsChat(ctx, d.dbClient.Chat, userID, chatID); err != nil {
 		return nil, err
 	}
 	rows, err := d.dbClient.ChatSkillState.Query().
@@ -59,7 +44,7 @@ func (d *Datastore) ListChatLoadedSkillIDs(ctx context.Context, userID, chatID u
 // ListChatSkillIDsEverLoaded returns the ritual ids the agent has loaded in the chat at any time,
 // loaded now or since unloaded, for the index's "used earlier in this thread" marks.
 func (d *Datastore) ListChatSkillIDsEverLoaded(ctx context.Context, userID, chatID uuid.UUID) (map[uuid.UUID]struct{}, error) {
-	if err := d.chatOwnedBy(ctx, d.dbClient, userID, chatID); err != nil {
+	if err := d.ensureUserOwnsChat(ctx, d.dbClient.Chat, userID, chatID); err != nil {
 		return nil, err
 	}
 	rows, err := d.dbClient.ChatSkillState.Query().
@@ -82,58 +67,43 @@ func (d *Datastore) AddChatLoadedSkills(ctx context.Context, userID, chatID uuid
 	if len(ritualIDs) == 0 {
 		return nil, nil
 	}
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-	if err := d.chatOwnedBy(ctx, tx.Client(), userID, chatID); err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-	existing, err := tx.ChatSkillState.Query().
-		Where(entchatskillstate.ChatID(chatID), entchatskillstate.RitualIDIn(ritualIDs...)).
-		All(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-	have := make(map[uuid.UUID]*ent.ChatSkillState, len(existing))
-	for _, row := range existing {
-		have[row.RitualID] = row
-	}
-	var added []uuid.UUID
-	seen := map[uuid.UUID]struct{}{}
-	for _, id := range ritualIDs {
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		row, ok := have[id]
-		switch {
-		case ok && row.UnloadedAt == nil:
-			continue // already loaded
-		case ok:
-			err = tx.ChatSkillState.UpdateOneID(row.ID).ClearUnloadedAt().SetLoadedAt(time.Now()).Exec(ctx)
-		default:
-			err = tx.ChatSkillState.Create().SetChatID(chatID).SetRitualID(id).Exec(ctx)
-		}
-		if err != nil {
-			_ = tx.Rollback()
+	return inTxResult(ctx, d, func(tx *ent.Tx) ([]uuid.UUID, error) {
+		if err := d.ensureUserOwnsChat(ctx, tx.Chat, userID, chatID); err != nil {
 			return nil, err
 		}
-		added = append(added, id)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return added, nil
+		existing, err := tx.ChatSkillState.Query().
+			Where(entchatskillstate.ChatID(chatID), entchatskillstate.RitualIDIn(ritualIDs...)).
+			All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		have := make(map[uuid.UUID]*ent.ChatSkillState, len(existing))
+		for _, row := range existing {
+			have[row.RitualID] = row
+		}
+		var added []uuid.UUID
+		seen := map[uuid.UUID]struct{}{}
+		for _, id := range ritualIDs {
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			row, ok := have[id]
+			switch {
+			case ok && row.UnloadedAt == nil:
+				continue // already loaded
+			case ok:
+				err = tx.ChatSkillState.UpdateOneID(row.ID).ClearUnloadedAt().SetLoadedAt(time.Now()).Exec(ctx)
+			default:
+				err = tx.ChatSkillState.Create().SetChatID(chatID).SetRitualID(id).Exec(ctx)
+			}
+			if err != nil {
+				return nil, err
+			}
+			added = append(added, id)
+		}
+		return added, nil
+	})
 }
 
 // RemoveChatLoadedSkills forgets ritualIDs as loaded in the chat and returns the ones that were
@@ -142,7 +112,7 @@ func (d *Datastore) RemoveChatLoadedSkills(ctx context.Context, userID, chatID u
 	if len(ritualIDs) == 0 {
 		return nil, nil
 	}
-	if err := d.chatOwnedBy(ctx, d.dbClient, userID, chatID); err != nil {
+	if err := d.ensureUserOwnsChat(ctx, d.dbClient.Chat, userID, chatID); err != nil {
 		return nil, err
 	}
 	rows, err := d.dbClient.ChatSkillState.Query().
@@ -177,7 +147,7 @@ func (d *Datastore) markChatSkillsUnloaded(ctx context.Context, rowIDs []uuid.UU
 // RetainChatLoadedSkills unloads every loaded skill of the chat not in keep and returns the
 // unloaded ritual ids; the checkpoint's skill step.
 func (d *Datastore) RetainChatLoadedSkills(ctx context.Context, userID, chatID uuid.UUID, keep map[uuid.UUID]struct{}) ([]uuid.UUID, error) {
-	if err := d.chatOwnedBy(ctx, d.dbClient, userID, chatID); err != nil {
+	if err := d.ensureUserOwnsChat(ctx, d.dbClient.Chat, userID, chatID); err != nil {
 		return nil, err
 	}
 	rows, err := d.dbClient.ChatSkillState.Query().

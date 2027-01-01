@@ -42,34 +42,29 @@ var (
 // otherwise models.ErrInvalidPersonalityVoice. A personality that isn't the account's
 // is ErrPersonalityNotFound.
 func (d *Datastore) SetPersonalityVoice(ctx context.Context, userID, personalityID uuid.UUID, voice *models.PersonalityVoice) (*models.Personality, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	owned, err := tx.Personality.Query().
-		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !owned {
-		return nil, ErrPersonalityNotFound
-	}
-	update := tx.Personality.UpdateOneID(personalityID)
-	if voice == nil {
-		update.ClearVoiceModelID().SetVoice("").SetVoiceStyle("").SetVoiceAutoplay(false)
-	} else {
-		v, err := checkedPersonalityVoiceTx(ctx, tx, userID, *voice)
+	err := d.inTx(ctx, func(tx *ent.Tx) error {
+		owned, err := tx.Personality.Query().
+			Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID))).
+			Exist(ctx)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		update.SetVoiceModelID(v.ModelID).SetVoice(v.Voice).SetVoiceStyle(v.Style).SetVoiceAutoplay(v.Autoplay)
-	}
-	if _, err := update.Save(ctx); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
+		if !owned {
+			return ErrPersonalityNotFound
+		}
+		update := tx.Personality.UpdateOneID(personalityID)
+		if voice == nil {
+			update.ClearVoiceModelID().SetVoice("").SetVoiceStyle("").SetVoiceAutoplay(false)
+		} else {
+			v, err := checkedPersonalityVoiceTx(ctx, tx, userID, *voice)
+			if err != nil {
+				return err
+			}
+			update.SetVoiceModelID(v.ModelID).SetVoice(v.Voice).SetVoiceStyle(v.Style).SetVoiceAutoplay(v.Autoplay)
+		}
+		return update.Exec(ctx)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return d.GetPersonality(ctx, userID, personalityID)
@@ -224,65 +219,59 @@ func (d *Datastore) RenewSpeechWorker(ctx context.Context, trackID, token uuid.U
 // ErrSpeechLeaseLost when it no longer does, ErrSpeechSegmentExists when the track
 // already has the segment (so it isn't billed twice).
 func (d *Datastore) AddSpeechSegment(ctx context.Context, trackID, token uuid.UUID, s models.SpeechSegment) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	// Touching the row proves the lease and holds it until the segment is in.
-	n, err := tx.SpeechTrack.Update().Where(heldBy(trackID, token)).SetUpdatedAt(time.Now()).Save(ctx)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrSpeechLeaseLost
-	}
-	exists, err := tx.SpeechSegment.Query().Where(speechsegment.TrackID(trackID), speechsegment.Seq(s.Seq)).Exist(ctx)
-	if err != nil {
-		return err
-	}
-	if exists {
-		return ErrSpeechSegmentExists
-	}
-	if err := tx.SpeechSegment.Create().
-		SetTrackID(trackID).SetSeq(s.Seq).SetText(s.Text).SetFileKey(s.FileKey).
-		SetFormat(string(s.Format)).SetDurationMs(s.DurationMS).SetSizeBytes(s.SizeBytes).
-		Exec(ctx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.inTx(ctx, func(tx *ent.Tx) error {
+		// Touching the row proves the lease and holds it until the segment is in.
+		n, err := tx.SpeechTrack.Update().Where(heldBy(trackID, token)).SetUpdatedAt(time.Now()).Save(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrSpeechLeaseLost
+		}
+		exists, err := tx.SpeechSegment.Query().Where(speechsegment.TrackID(trackID), speechsegment.Seq(s.Seq)).Exist(ctx)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return ErrSpeechSegmentExists
+		}
+		if err := tx.SpeechSegment.Create().
+			SetTrackID(trackID).SetSeq(s.Seq).SetText(s.Text).SetFileKey(s.FileKey).
+			SetFormat(string(s.Format)).SetDurationMs(s.DurationMS).SetSizeBytes(s.SizeBytes).
+			Exec(ctx); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // WithdrawSpeechSegments deletes a track's segments from seq on, for the worker holding
 // it, returning their files for the caller to delete: segments that no longer match
 // what the reply says.
 func (d *Datastore) WithdrawSpeechSegments(ctx context.Context, trackID, token uuid.UUID, fromSeq int) ([]string, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	n, err := tx.SpeechTrack.Update().Where(heldBy(trackID, token)).SetUpdatedAt(time.Now()).Save(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return nil, ErrSpeechLeaseLost
-	}
-	segs, err := tx.SpeechSegment.Query().
-		Where(speechsegment.TrackID(trackID), speechsegment.SeqGTE(fromSeq)).All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	keys := make([]string, 0, len(segs))
-	for _, s := range segs {
-		keys = append(keys, s.FileKey)
-	}
-	if _, err := tx.SpeechSegment.Delete().
-		Where(speechsegment.TrackID(trackID), speechsegment.SeqGTE(fromSeq)).Exec(ctx); err != nil {
-		return nil, err
-	}
-	return keys, tx.Commit()
+	return inTxResult(ctx, d, func(tx *ent.Tx) ([]string, error) {
+		n, err := tx.SpeechTrack.Update().Where(heldBy(trackID, token)).SetUpdatedAt(time.Now()).Save(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, ErrSpeechLeaseLost
+		}
+		segs, err := tx.SpeechSegment.Query().
+			Where(speechsegment.TrackID(trackID), speechsegment.SeqGTE(fromSeq)).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		keys := make([]string, 0, len(segs))
+		for _, s := range segs {
+			keys = append(keys, s.FileKey)
+		}
+		if _, err := tx.SpeechSegment.Delete().
+			Where(speechsegment.TrackID(trackID), speechsegment.SeqGTE(fromSeq)).Exec(ctx); err != nil {
+			return nil, err
+		}
+		return keys, nil
+	})
 }
 
 // FinishSpeechTrack ends a track's synthesis, releasing the lease. A worker names its
@@ -387,31 +376,34 @@ func (d *Datastore) SweepableSpeechTracks(ctx context.Context, cutoff time.Time,
 // is still sweepable: one played since it was listed is kept. It returns the files of
 // the segments it deleted, for the caller to delete after, and whether it deleted it.
 func (d *Datastore) SweepSpeechTrack(ctx context.Context, trackID uuid.UUID, cutoff time.Time) ([]string, bool, error) {
-	tx, err := d.dbClient.Tx(ctx)
+	swept := false
+	files, err := inTxResult(ctx, d, func(tx *ent.Tx) ([]string, error) {
+		// Locks the row against a Listen marking it played until the delete commits.
+		n, err := tx.SpeechTrack.Update().Where(speechtrack.ID(trackID), sweepable(cutoff)).SetUpdatedAt(time.Now()).Save(ctx)
+		if err != nil || n == 0 {
+			return nil, err
+		}
+		segs, err := tx.SpeechSegment.Query().Where(speechsegment.TrackID(trackID)).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		keys := make([]string, 0, len(segs))
+		for _, s := range segs {
+			keys = append(keys, s.FileKey)
+		}
+		if _, err := tx.SpeechSegment.Delete().Where(speechsegment.TrackID(trackID)).Exec(ctx); err != nil {
+			return nil, err
+		}
+		if err := tx.SpeechTrack.DeleteOneID(trackID).Exec(ctx); err != nil {
+			return nil, err
+		}
+		swept = true
+		return keys, nil
+	})
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	// Locks the row against a Listen marking it played until the delete commits.
-	n, err := tx.SpeechTrack.Update().Where(speechtrack.ID(trackID), sweepable(cutoff)).SetUpdatedAt(time.Now()).Save(ctx)
-	if err != nil || n == 0 {
-		return nil, false, err
-	}
-	segs, err := tx.SpeechSegment.Query().Where(speechsegment.TrackID(trackID)).All(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	keys := make([]string, 0, len(segs))
-	for _, s := range segs {
-		keys = append(keys, s.FileKey)
-	}
-	if _, err := tx.SpeechSegment.Delete().Where(speechsegment.TrackID(trackID)).Exec(ctx); err != nil {
-		return nil, false, err
-	}
-	if err := tx.SpeechTrack.DeleteOneID(trackID).Exec(ctx); err != nil {
-		return nil, false, err
-	}
-	return keys, true, tx.Commit()
+	return files, swept, nil
 }
 
 // DeleteSpeechTrack deletes a track and its segments' rows; its files are the
