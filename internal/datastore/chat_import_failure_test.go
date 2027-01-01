@@ -80,6 +80,10 @@ func TestImportChats_StopsWhenCancelled(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, %d after it", step, len(rest)), func(t *testing.T) {
 				ds, cleanup := newTestDatastore(t, createGeneratedTestSchema)
 				defer cleanup()
+				// A cancelled query closes its connection, and an in-memory database goes with the last one.
+				keep, err := ds.sqlDB.Conn(context.Background())
+				require.NoError(t, err)
+				defer func() { _ = keep.Close() }()
 				userID := uuid.New()
 				createTestUser(t, ds, userID)
 				ctx, cancel := context.WithCancel(context.Background())
