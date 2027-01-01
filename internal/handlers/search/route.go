@@ -6,15 +6,13 @@ import "github.com/google/uuid"
 // `web/app/src/app/app.routes.ts` (singular nouns) so the client
 // can navigate verbatim without a server-route -> client-route mapping layer.
 //
-// Images currently lack detail routes (the gallery is a single page). Phase 8
-// (`/image-gallery/:id`) will introduce them; until then we route to the
-// listing page.
+// Images have no page of their own, so they lead to the gallery.
 const (
 	routeChat        = "/chat"
 	routePersonality = "/personality/"
 	routeRitual      = "/ritual/"
 	routeMemory      = "/memory/"
-	routeGallery     = "/image-gallery"
+	routeGallery     = "/gallery"
 )
 
 // routeFor returns the SPA route the client should navigate to when the user

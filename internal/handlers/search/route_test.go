@@ -20,7 +20,7 @@ func TestRouteFor_KnownTypes(t *testing.T) {
 		{TypePersonality, "/personality/" + id.String()},
 		{TypeRitual, "/ritual/" + id.String()},
 		{TypeMemory, "/memory/" + id.String()},
-		{TypeImage, "/image-gallery"},
+		{TypeImage, "/gallery"},
 	}
 
 	for _, tc := range tests {
