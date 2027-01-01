@@ -64,50 +64,24 @@ func (d *Datastore) CreateFileChunks(ctx context.Context, fileAttachmentID uuid.
 		return ErrAlreadyChunked
 	}
 
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
+	var insertErr error
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
+		if insertErr = d.insertFileChunks(ctx, tx, fileAttachmentID, chunks); insertErr != nil {
+			return insertErr
 		}
-	}()
-
-	if err := d.insertFileChunks(ctx, tx, fileAttachmentID, chunks); err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		if err := tx.FileAttachment.UpdateOneID(fileAttachmentID).
+			SetChunkStatus(fileattachment.ChunkStatusChunked).
+			Exec(ctx); err != nil {
+			d.logger.Error(i18n.T1("filechunk.status_update_failed", "FileAttachmentID", fileAttachmentID.String()), zap.Error(err))
+			return err
 		}
-		// Mark the file attachment as failed
+		return nil
+	})
+	if insertErr != nil {
+		// Once the transaction is rolled back, so that the mark outlives it.
 		d.updateChunkStatus(ctx, fileAttachmentID, fileattachment.ChunkStatusFailed)
-		return err
 	}
-
-	// Update chunk_status to "chunked" on success
-	_, err = tx.FileAttachment.UpdateOneID(fileAttachmentID).
-		SetChunkStatus(fileattachment.ChunkStatusChunked).
-		Save(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("filechunk.status_update_failed", "FileAttachmentID", fileAttachmentID.String()), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return err
-	}
-
-	// Commit transaction
-	err = tx.Commit()
-	if err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return err
-	}
-
-	return nil
+	return err
 }
 
 func (d *Datastore) insertFileChunks(ctx context.Context, tx *ent.Tx, fileAttachmentID uuid.UUID, chunks []FileChunkInput) error {
@@ -144,39 +118,26 @@ func (d *Datastore) ReplaceFileChunks(ctx context.Context, fileAttachmentID uuid
 }
 
 func (d *Datastore) setFileChunks(ctx context.Context, fileAttachmentID uuid.UUID, s3Key string, status fileattachment.ChunkStatus, chunks []FileChunkInput) (bool, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return false, err
-	}
-	rollback := func(err error) (bool, error) {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+	return inTxResult(ctx, d, func(tx *ent.Tx) (bool, error) {
+		// The update comes first because it locks the row: a save or another indexing run waits here
+		// until this one is done.
+		n, err := tx.FileAttachment.Update().
+			Where(fileattachment.ID(fileAttachmentID), fileattachment.S3Key(s3Key)).
+			SetChunkStatus(status).
+			Save(ctx)
+		if err != nil || n == 0 {
+			return false, err
 		}
-		return false, err
-	}
-	// The update comes first because it locks the row: a save or another indexing run waits here
-	// until this one is done.
-	n, err := tx.FileAttachment.Update().
-		Where(fileattachment.ID(fileAttachmentID), fileattachment.S3Key(s3Key)).
-		SetChunkStatus(status).
-		Save(ctx)
-	if err != nil || n == 0 {
-		return rollback(err)
-	}
-	if _, err := tx.FileChunk.Delete().
-		Where(filechunk.HasFileAttachmentWith(fileattachment.ID(fileAttachmentID))).
-		Exec(ctx); err != nil {
-		return rollback(err)
-	}
-	if err := d.insertFileChunks(ctx, tx, fileAttachmentID, chunks); err != nil {
-		return rollback(err)
-	}
-	if err := tx.Commit(); err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return false, err
-	}
-	return true, nil
+		if _, err := tx.FileChunk.Delete().
+			Where(filechunk.HasFileAttachmentWith(fileattachment.ID(fileAttachmentID))).
+			Exec(ctx); err != nil {
+			return false, err
+		}
+		if err := d.insertFileChunks(ctx, tx, fileAttachmentID, chunks); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
 }
 
 // updateChunkStatus updates the chunk_status of a file attachment outside of a transaction.

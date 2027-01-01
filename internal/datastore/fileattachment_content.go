@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
-	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
@@ -51,68 +51,61 @@ type SwapFileObjectOptions struct {
 // that commits always names them. None means the row changed under the caller (or is gone, or opts
 // exclude it), and the caller should drop newKey and re-read.
 func (d *Datastore) SwapFileObject(ctx context.Context, userID, id uuid.UUID, oldKey, newKey string, opts SwapFileObjectOptions) ([]*models.FileAttachment, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	rollback := func(err error) ([]*models.FileAttachment, error) {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	now := time.Now()
-	primary := tx.FileAttachment.Update().
-		Where(
-			entfileattachment.ID(id),
-			entfileattachment.HasOwnerWith(user.ID(userID)),
-			entfileattachment.S3Key(oldKey),
-		)
-	if opts.AgentOnly {
-		primary.Where(entfileattachment.OriginEQ(entfileattachment.OriginAgent))
-	}
-	if opts.ExpectVersion != nil {
-		primary.Where(entfileattachment.ContentVersion(*opts.ExpectVersion))
-	}
-	n, err := applySwap(primary, newKey, now, opts).Save(ctx)
-	if err != nil {
-		d.logger.Error("failed to swap a file's object", zap.Error(err))
-		return rollback(err)
-	}
-	if n != 1 {
-		return rollback(nil)
-	}
-	if opts.MoveSharedRows && strings.TrimSpace(oldKey) != "" {
-		shared := tx.FileAttachment.Update().
+	return inTxResult(ctx, d, func(tx *ent.Tx) ([]*models.FileAttachment, error) {
+		now := time.Now()
+		primary := tx.FileAttachment.Update().
 			Where(
-				entfileattachment.IDNEQ(id),
+				entfileattachment.ID(id),
 				entfileattachment.HasOwnerWith(user.ID(userID)),
 				entfileattachment.S3Key(oldKey),
-				entfileattachment.ContextOnly(false),
 			)
-		if _, err := applySwap(shared, newKey, now, opts).Save(ctx); err != nil {
-			d.logger.Error("failed to move a file's shared rows", zap.Error(err))
-			return rollback(err)
+		if opts.AgentOnly {
+			primary.Where(entfileattachment.OriginEQ(entfileattachment.OriginAgent))
 		}
-	}
-	// newKey was unused until now, so the rows on it are the ones just moved.
-	rows, err := tx.FileAttachment.Query().
-		Where(entfileattachment.HasOwnerWith(user.ID(userID)), entfileattachment.S3Key(newKey)).
-		WithOwner().
-		All(ctx)
-	if err != nil {
-		d.logger.Error("failed to read the rows of a swapped file", zap.Error(err))
-		return rollback(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	moved := make([]*models.FileAttachment, 0, len(rows))
-	for _, row := range rows {
-		moved = append(moved, toFileAttachmentModel(row))
-	}
-	return moved, nil
+		if opts.ExpectVersion != nil {
+			primary.Where(entfileattachment.ContentVersion(*opts.ExpectVersion))
+		}
+		swapped, err := applySwap(primary, newKey, now, opts).Save(ctx)
+		if err != nil {
+			d.logger.Error("failed to swap a file's object", zap.Error(err))
+			return nil, err
+		}
+		if swapped == 0 {
+			return nil, nil
+		}
+		if opts.MoveSharedRows && strings.TrimSpace(oldKey) != "" {
+			shared := tx.FileAttachment.Update().Where(sharesObject(userID, id, oldKey))
+			if _, err := applySwap(shared, newKey, now, opts).Save(ctx); err != nil {
+				d.logger.Error("failed to move a file's shared rows", zap.Error(err))
+				return nil, err
+			}
+		}
+		// newKey was unused until now, so the rows on it are the ones just moved.
+		rows, err := tx.FileAttachment.Query().
+			Where(entfileattachment.HasOwnerWith(user.ID(userID)), entfileattachment.S3Key(newKey)).
+			WithOwner().
+			All(ctx)
+		if err != nil {
+			d.logger.Error("failed to read the rows of a swapped file", zap.Error(err))
+			return nil, err
+		}
+		moved := make([]*models.FileAttachment, 0, len(rows))
+		for _, row := range rows {
+			moved = append(moved, toFileAttachmentModel(row))
+		}
+		return moved, nil
+	})
+}
+
+// sharesObject matches the user's other rows on the file's stored object: its chat-reuse copies, which
+// are the same file. Context-only rows are what a reply saw, so they stay as they were.
+func sharesObject(userID, id uuid.UUID, s3Key string) predicate.FileAttachment {
+	return entfileattachment.And(
+		entfileattachment.IDNEQ(id),
+		entfileattachment.HasOwnerWith(user.ID(userID)),
+		entfileattachment.S3Key(s3Key),
+		entfileattachment.ContextOnly(false),
+	)
 }
 
 func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts SwapFileObjectOptions) *ent.FileAttachmentUpdate {
@@ -133,91 +126,83 @@ func applySwap(u *ent.FileAttachmentUpdate, newKey string, now time.Time, opts S
 // file stays an image or stays a non-image, file_type follows it. The chat copies that share the
 // stored object are renamed with it. The object key never changes.
 func (d *Datastore) UpdateFileAttachmentName(ctx context.Context, userID, id uuid.UUID, name string) (*models.FileAttachment, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	rollback := func(err error) (*models.FileAttachment, error) {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	row, err := tx.FileAttachment.Query().
-		Where(entfileattachment.ID(id), entfileattachment.HasOwnerWith(user.ID(userID)), entfileattachment.ContextOnly(false)).
-		Only(ctx)
-	if err != nil {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.FileAttachment, error) {
+		row, err := tx.FileAttachment.Query().
+			Where(entfileattachment.ID(id), entfileattachment.HasOwnerWith(user.ID(userID)), entfileattachment.ContextOnly(false)).
+			Only(ctx)
 		if ent.IsNotFound(err) {
-			return rollback(ErrFileAttachmentNotFound)
+			return nil, ErrFileAttachmentNotFound
 		}
-		return rollback(err)
-	}
-	if row.Origin == entfileattachment.OriginSkill {
-		return rollback(ErrSkillFileImmutable)
-	}
-	norm, err := models.NormalizeFileName(name, row.Name)
-	if err != nil {
-		return rollback(err)
-	}
-	if norm != row.Name {
-		taken, err := tx.FileAttachment.Query().
-			Where(galleryFiles(userID, models.GalleryKindAll)...).
-			Where(
-				entfileattachment.IDNEQ(id),
-				entfileattachment.FolderEQ(row.Folder),
-				entfileattachment.NameEqualFold(norm),
-			).
-			Exist(ctx)
 		if err != nil {
-			return rollback(err)
+			return nil, err
 		}
-		if taken {
-			return rollback(ErrFileAttachmentPathTaken)
+		if row.Origin == entfileattachment.OriginSkill {
+			return nil, ErrSkillFileImmutable
 		}
-	}
-	fileType := renamedFileType(row.Name, norm, row.FileType)
-	if norm != row.Name || fileType != row.FileType {
-		if _, err := tx.FileAttachment.Update().
-			Where(entfileattachment.ID(id)).
-			SetName(norm).SetFileType(fileType).
-			Save(ctx); err != nil {
-			return rollback(err)
+		newName, err := models.NormalizeFileName(name, row.Name)
+		if err != nil {
+			return nil, err
 		}
-		if k := strings.TrimSpace(row.S3Key); k != "" {
-			if _, err := tx.FileAttachment.Update().
-				Where(
-					entfileattachment.IDNEQ(id),
-					entfileattachment.HasOwnerWith(user.ID(userID)),
-					entfileattachment.S3Key(k),
-					entfileattachment.ContextOnly(false),
-				).
-				SetName(norm).SetFileType(fileType).
-				Save(ctx); err != nil {
-				return rollback(err)
+		if newName != row.Name {
+			if err := ensurePathFreeTx(ctx, tx, userID, row, newName); err != nil {
+				return nil, err
 			}
 		}
-	}
+		if err := renameFileAndCopiesTx(ctx, tx, userID, row, newName); err != nil {
+			return nil, err
+		}
 
-	result, err := tx.FileAttachment.Query().
-		Where(entfileattachment.ID(id)).
-		WithOwner().
-		WithChatMessage(func(q *ent.ChatMessageQuery) { q.WithChat() }).
-		Only(ctx)
+		renamed, err := tx.FileAttachment.Query().
+			Where(entfileattachment.ID(id)).
+			WithOwner().
+			WithChatMessage(func(q *ent.ChatMessageQuery) { q.WithChat() }).
+			Only(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return toFileAttachmentModel(renamed), nil
+	})
+}
+
+// ensurePathFreeTx returns ErrFileAttachmentPathTaken when another gallery file in the file's folder
+// has the name.
+func ensurePathFreeTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, file *ent.FileAttachment, name string) error {
+	taken, err := tx.FileAttachment.Query().
+		Where(galleryFiles(userID, models.GalleryKindAll)...).
+		Where(
+			entfileattachment.IDNEQ(file.ID),
+			entfileattachment.FolderEQ(file.Folder),
+			entfileattachment.NameEqualFold(name),
+		).
+		Exist(ctx)
 	if err != nil {
-		return rollback(err)
+		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	if taken {
+		return ErrFileAttachmentPathTaken
 	}
-	return toFileAttachmentModel(result), nil
+	return nil
+}
+
+func renameFileAndCopiesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, file *ent.FileAttachment, name string) error {
+	fileType := renamedFileType(file.Name, name, file.FileType)
+	if name == file.Name && fileType == file.FileType {
+		return nil
+	}
+	if err := tx.FileAttachment.Update().
+		Where(entfileattachment.ID(file.ID)).
+		SetName(name).SetFileType(fileType).
+		Exec(ctx); err != nil {
+		return err
+	}
+	key := strings.TrimSpace(file.S3Key)
+	if key == "" {
+		return nil
+	}
+	return tx.FileAttachment.Update().
+		Where(sharesObject(userID, file.ID, key)).
+		SetName(name).SetFileType(fileType).
+		Exec(ctx)
 }
 
 // renamedFileType returns the MIME type a file has after being renamed from oldName to newName:
