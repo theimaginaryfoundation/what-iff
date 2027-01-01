@@ -11,7 +11,7 @@ import (
 )
 
 // A sandboxed chat's checkpoint merge or link is confined to memories that chat created
-// (WithChatMemoriesOnly): it may not fold, rewrite, retire or relink anything else, and what it
+// (ChatMemoriesOnly): it may not fold, rewrite, retire or relink anything else, and what it
 // creates is always Chat-scoped.
 
 func newChatOnlyFixture(t *testing.T) (ds *Datastore, userID, chatID, otherChatID uuid.UUID) {
@@ -48,8 +48,15 @@ func TestPersistMemoryMergeGroup_ChatMemoriesOnly_RefusesForeignSurvivorAndAbsor
 
 	// A survivor the chat did not create (owner's User-scope memory, or another chat's).
 	for _, foreign := range []uuid.UUID{owners, elsewhere} {
-		_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("rewritten by a stranger", "Chat"), 2,
-			&foreign, []uuid.UUID{mine}, foldTestVector(3), uuid.Nil, nil, nil, WithChatMemoriesOnly())
+		_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+			ChatID:           chatID,
+			Group:            chatOnlyGroup("rewritten by a stranger", "Chat"),
+			DuplicatesFolded: 2,
+			SurvivorMemoryID: &foreign,
+			AbsorbMemoryIDs:  []uuid.UUID{mine},
+			Embedding:        foldTestVector(3),
+			ChatMemoriesOnly: true,
+		})
 		require.ErrorIs(t, err, ErrMemoryOutsideChat)
 		require.Equal(t, entmemory.StatusActive, statusOf(foreign))
 		require.Equal(t, entmemory.StatusActive, statusOf(mine), "nothing was retired")
@@ -58,21 +65,32 @@ func TestPersistMemoryMergeGroup_ChatMemoriesOnly_RefusesForeignSurvivorAndAbsor
 
 	// A survivor of this chat absorbing a memory it did not create: also refused, nothing retired.
 	for _, foreign := range []uuid.UUID{owners, elsewhere} {
-		_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Likes tea", "Chat"), 2,
-			&mine, []uuid.UUID{foreign}, nil, uuid.Nil, nil, nil, WithChatMemoriesOnly())
+		_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+			ChatID:           chatID,
+			Group:            chatOnlyGroup("Likes tea", "Chat"),
+			DuplicatesFolded: 2,
+			SurvivorMemoryID: &mine,
+			AbsorbMemoryIDs:  []uuid.UUID{foreign},
+			ChatMemoriesOnly: true,
+		})
 		require.ErrorIs(t, err, ErrMemoryOutsideChat)
 		require.Equal(t, entmemory.StatusActive, statusOf(foreign), "a foreign memory is not retired")
 	}
 
 	// Control: without the option the same call goes through (the guard is what stops it).
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Likes tea", "Chat"), 2,
-		&mine, []uuid.UUID{elsewhere}, nil, uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: chatOnlyGroup("Likes tea", "Chat"), DuplicatesFolded: 2, SurvivorMemoryID: &mine, AbsorbMemoryIDs: []uuid.UUID{elsewhere}})
 	require.NoError(t, err)
 	require.Equal(t, entmemory.StatusInactive, statusOf(elsewhere))
 
 	// Folding this chat's own memories is allowed.
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Likes tea", "Chat"), 2,
-		&mine, []uuid.UUID{mine2}, nil, uuid.Nil, nil, nil, WithChatMemoriesOnly())
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID:           chatID,
+		Group:            chatOnlyGroup("Likes tea", "Chat"),
+		DuplicatesFolded: 2,
+		SurvivorMemoryID: &mine,
+		AbsorbMemoryIDs:  []uuid.UUID{mine2},
+		ChatMemoriesOnly: true,
+	})
 	require.NoError(t, err)
 	require.Equal(t, entmemory.StatusInactive, statusOf(mine2))
 }
@@ -83,8 +101,7 @@ func TestPersistMemoryMergeGroup_ChatMemoriesOnly_NewMemoryIsChatScoped(t *testi
 
 	// A new-only group the grouping model proposed at User scope is still created Chat-scoped in
 	// the asking chat: nothing a sandbox writes reaches the owner's account.
-	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Prefers metric units", "User"), 1,
-		nil, nil, foldTestVector(1), uuid.Nil, nil, nil, WithChatMemoriesOnly())
+	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: chatOnlyGroup("Prefers metric units", "User"), DuplicatesFolded: 1, Embedding: foldTestVector(1), ChatMemoriesOnly: true})
 	require.NoError(t, err)
 	row, err := ds.dbClient.Memory.Get(ctx, mem.ID)
 	require.NoError(t, err)
@@ -93,13 +110,11 @@ func TestPersistMemoryMergeGroup_ChatMemoriesOnly_NewMemoryIsChatScoped(t *testi
 	require.NoError(t, err, "it records the chat it came from")
 	require.Equal(t, chatID, source)
 	// ... so the same sandboxed chat can fold it on a later checkpoint.
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Prefers metric units", "User"), 2,
-		&mem.ID, nil, nil, uuid.Nil, nil, nil, WithChatMemoriesOnly())
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: chatOnlyGroup("Prefers metric units", "User"), DuplicatesFolded: 2, SurvivorMemoryID: &mem.ID, ChatMemoriesOnly: true})
 	require.NoError(t, err)
 
 	// A Chat-scoped one is created in the asking chat, as before.
-	mem, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Mallory runs the Discord server", "Chat"), 1,
-		nil, nil, foldTestVector(2), uuid.Nil, nil, nil, WithChatMemoriesOnly())
+	mem, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: chatOnlyGroup("Mallory runs the Discord server", "Chat"), DuplicatesFolded: 1, Embedding: foldTestVector(2), ChatMemoriesOnly: true})
 	require.NoError(t, err)
 	row, err = ds.dbClient.Memory.Get(ctx, mem.ID)
 	require.NoError(t, err)
@@ -109,8 +124,7 @@ func TestPersistMemoryMergeGroup_ChatMemoriesOnly_NewMemoryIsChatScoped(t *testi
 	require.Equal(t, chatID, createdIn)
 
 	// Control: without the option, a User-scoped proposal stays User-scoped.
-	mem, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Speaks French", "User"), 1,
-		nil, nil, foldTestVector(3), uuid.Nil, nil, nil)
+	mem, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: chatOnlyGroup("Speaks French", "User"), DuplicatesFolded: 1, Embedding: foldTestVector(3)})
 	require.NoError(t, err)
 	row, err = ds.dbClient.Memory.Get(ctx, mem.ID)
 	require.NoError(t, err)
@@ -124,7 +138,7 @@ func TestPersistMemoryLinkGroup_ChatMemoriesOnly_RefusesForeignMembers(t *testin
 	require.NoError(t, insertMemoryMergeTestMemory(t, ds, mine, userID, chatID, entmemory.ScopeChat, "Likes tea", nil))
 	require.NoError(t, insertMemoryMergeTestMemory(t, ds, elsewhere, userID, otherChatID, entmemory.ScopeChat, "Another chat's note", nil))
 
-	_, err := ds.PersistMemoryLinkGroup(ctx, userID, chatID, "User", "angles", []uuid.UUID{mine, elsewhere}, nil, nil, nil, uuid.Nil, WithChatMemoriesOnly())
+	_, err := ds.PersistMemoryLinkGroup(ctx, userID, MemoryLinkInput{ChatID: chatID, Scope: "User", Label: "angles", ExistingMemberIDs: []uuid.UUID{mine, elsewhere}, ChatMemoriesOnly: true})
 	require.ErrorIs(t, err, ErrMemoryOutsideChat)
 	for _, id := range []uuid.UUID{mine, elsewhere} {
 		row, err := ds.dbClient.Memory.Get(ctx, id)
@@ -134,8 +148,14 @@ func TestPersistMemoryLinkGroup_ChatMemoriesOnly_RefusesForeignMembers(t *testin
 
 	// This chat's own memory plus a new member links, and the new member is Chat-scoped even when
 	// the group was proposed at User scope.
-	ev, err := ds.PersistMemoryLinkGroup(ctx, userID, chatID, "User", "angles", []uuid.UUID{mine},
-		[]LinkGroupNewMember{{Content: "Tea is calming", Embedding: foldTestVector(1)}}, nil, nil, uuid.Nil, WithChatMemoriesOnly())
+	ev, err := ds.PersistMemoryLinkGroup(ctx, userID, MemoryLinkInput{
+		ChatID:            chatID,
+		Scope:             "User",
+		Label:             "angles",
+		ExistingMemberIDs: []uuid.UUID{mine},
+		NewMembers:        []LinkGroupNewMember{{Content: "Tea is calming", Embedding: foldTestVector(1)}},
+		ChatMemoriesOnly:  true,
+	})
 	require.NoError(t, err)
 	require.NotNil(t, ev)
 	scopes, err := ds.dbClient.Memory.Query().Where(entmemory.LinkGroupID(*ev.LinkGroupID)).All(ctx)
@@ -175,9 +195,9 @@ func TestListMemoryMergeEvents_OnlyChatID_ShowsFoldsOfThisChatsMemories(t *testi
 	require.NoError(t, insertMemoryMergeTestMemory(t, ds, mine2, userID, chatID, entmemory.ScopeChat, "likes TEA", nil))
 	require.NoError(t, insertMemoryMergeTestMemory(t, ds, theirs, userID, otherChatID, entmemory.ScopeChat, "Likes coffee", nil))
 	require.NoError(t, insertMemoryMergeTestMemory(t, ds, theirs2, userID, otherChatID, entmemory.ScopeChat, "likes COFFEE", nil))
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, chatOnlyGroup("Likes tea", "Chat"), 2, &mine, []uuid.UUID{mine2}, nil, uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: chatOnlyGroup("Likes tea", "Chat"), DuplicatesFolded: 2, SurvivorMemoryID: &mine, AbsorbMemoryIDs: []uuid.UUID{mine2}})
 	require.NoError(t, err)
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, otherChatID, chatOnlyGroup("Likes coffee", "Chat"), 2, &theirs, []uuid.UUID{theirs2}, nil, uuid.Nil, nil, nil)
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: otherChatID, Group: chatOnlyGroup("Likes coffee", "Chat"), DuplicatesFolded: 2, SurvivorMemoryID: &theirs, AbsorbMemoryIDs: []uuid.UUID{theirs2}})
 	require.NoError(t, err)
 
 	all, err := ds.ListMemoryMergeEvents(ctx, userID, 1, 20, models.MemoryMergeEventFilters{})

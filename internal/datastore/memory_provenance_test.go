@@ -318,7 +318,7 @@ func TestPersistMemoryMergeGroup_ExternalIfAnyMemberAndSpeakerOnlyWhenAllAgree(t
 	own := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: 0.6})
 	heard := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "likes tea", confidence: 0.6})
 	setOrigin(t, ds, heard, ext("alice"))
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes tea"), 2, &own, []uuid.UUID{heard}, nil, uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Likes tea"), DuplicatesFolded: 2, SurvivorMemoryID: &own, AbsorbMemoryIDs: []uuid.UUID{heard}})
 	require.NoError(t, err)
 	require.Equal(t, models.MemoryOrigin{Provenance: pExternal}, originOf(t, ds, own))
 	event := foldTestEvent(t, ds, userID, own)
@@ -330,14 +330,12 @@ func TestPersistMemoryMergeGroup_ExternalIfAnyMemberAndSpeakerOnlyWhenAllAgree(t
 	// An external survivor keeps its speaker when the new member names the same one.
 	a := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Has a cat", confidence: 0.6})
 	setOrigin(t, ds, a, ext("alice"))
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Has a cat"), 2, &a, nil, nil, uuid.Nil, nil, nil,
-		WithNewMemberOrigin(ext("Alice")))
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Has a cat"), DuplicatesFolded: 2, SurvivorMemoryID: &a, NewMemberOrigin: new(ext("Alice"))})
 	require.NoError(t, err)
 	require.Equal(t, ext("alice"), originOf(t, ds, a))
 
 	// ... and loses it when another speaker says the same thing; undo restores it.
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Has a cat"), 2, &a, nil, nil, uuid.Nil, nil, nil,
-		WithNewMemberOrigin(ext("bob")))
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Has a cat"), DuplicatesFolded: 2, SurvivorMemoryID: &a, NewMemberOrigin: new(ext("bob"))})
 	require.NoError(t, err)
 	require.Equal(t, models.MemoryOrigin{Provenance: pExternal}, originOf(t, ds, a))
 	events, err := ds.dbClient.MemoryMergeEvent.Query().All(ctx)
@@ -349,15 +347,13 @@ func TestPersistMemoryMergeGroup_ExternalIfAnyMemberAndSpeakerOnlyWhenAllAgree(t
 
 	// A user fold of user memories leaves the origin alone (no snapshot noise).
 	b := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Runs", confidence: 0.6})
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Runs"), 2, &b, nil, nil, uuid.Nil, nil, nil,
-		WithNewMemberOrigin(models.MemoryOrigin{Provenance: pUser}))
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Runs"), DuplicatesFolded: 2, SurvivorMemoryID: &b, NewMemberOrigin: &models.MemoryOrigin{Provenance: pUser}})
 	require.NoError(t, err)
 	require.Equal(t, models.MemoryOrigin{Provenance: pUser}, originOf(t, ds, b))
 	require.False(t, foldTestEvent(t, ds, userID, b).Snapshot.OriginChanged)
 
 	// A new-only group is created with the new members' origin.
-	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Plays chess"), 1, nil, nil, foldTestVector(1), uuid.Nil, nil, nil,
-		WithNewMemberOrigin(ext("carol")))
+	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Plays chess"), DuplicatesFolded: 1, Embedding: foldTestVector(1), NewMemberOrigin: new(ext("carol"))})
 	require.NoError(t, err)
 	require.Equal(t, ext("carol"), originOf(t, ds, mem.ID))
 	require.Equal(t, pExternal, mem.Provenance)
@@ -370,14 +366,12 @@ func TestPersistMemoryMergeGroup_KeepsAPlatformOnlyWhenAllAgree(t *testing.T) {
 	// Two people on one platform: the speaker goes, the platform stays.
 	a := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Has a dog", confidence: 0.6})
 	setOrigin(t, ds, a, extOn("alice", "Slack"))
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Has a dog"), 2, &a, nil, nil, uuid.Nil, nil, nil,
-		WithNewMemberOrigin(extOn("bob", "Slack")))
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Has a dog"), DuplicatesFolded: 2, SurvivorMemoryID: &a, NewMemberOrigin: new(extOn("bob", "Slack"))})
 	require.NoError(t, err)
 	require.Equal(t, models.MemoryOrigin{Provenance: pExternal, Platform: "Slack"}, originOf(t, ds, a))
 
 	// Another platform says it too: the platform goes, and undo brings it back.
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Has a dog"), 2, &a, nil, nil, uuid.Nil, nil, nil,
-		WithNewMemberOrigin(extOn("carol", "Discord")))
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Has a dog"), DuplicatesFolded: 2, SurvivorMemoryID: &a, NewMemberOrigin: new(extOn("carol", "Discord"))})
 	require.NoError(t, err)
 	require.Equal(t, models.MemoryOrigin{Provenance: pExternal}, originOf(t, ds, a))
 	events, err := ds.dbClient.MemoryMergeEvent.Query().Order(ent.Asc(memorymergeevent.FieldCreatedAt)).All(ctx)
@@ -387,8 +381,7 @@ func TestPersistMemoryMergeGroup_KeepsAPlatformOnlyWhenAllAgree(t *testing.T) {
 	require.Equal(t, models.MemoryOrigin{Provenance: pExternal, Platform: "Slack"}, originOf(t, ds, a))
 
 	// A new-only group is created with the new members' platform.
-	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Plays go"), 1, nil, nil, foldTestVector(1), uuid.Nil, nil, nil,
-		WithNewMemberOrigin(extOn("dave", "Buzz")))
+	mem, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Plays go"), DuplicatesFolded: 1, Embedding: foldTestVector(1), NewMemberOrigin: new(extOn("dave", "Buzz"))})
 	require.NoError(t, err)
 	require.Equal(t, extOn("dave", "Buzz"), originOf(t, ds, mem.ID))
 }
@@ -398,8 +391,7 @@ func TestUndoFold_KeepsAProvenanceTheUserSetSinceTheFold(t *testing.T) {
 	ctx := context.Background()
 	own := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes jazz", confidence: 0.6})
 	setOrigin(t, ds, own, ext("alice"))
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes jazz"), 2, &own, nil, nil, uuid.Nil, nil, nil,
-		WithNewMemberOrigin(ext("bob")))
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{ChatID: chatID, Group: foldTestGroup("Likes jazz"), DuplicatesFolded: 2, SurvivorMemoryID: &own, NewMemberOrigin: new(ext("bob"))})
 	require.NoError(t, err)
 	require.Equal(t, models.MemoryOrigin{Provenance: pExternal}, originOf(t, ds, own))
 
@@ -416,8 +408,13 @@ func TestPersistMemoryLinkGroup_NewMembersCarryTheirOrigin(t *testing.T) {
 	ds, userID, chatID := newFoldTestDatastore(t)
 	ctx := context.Background()
 	existing := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Went hiking", confidence: 0.6})
-	_, err := ds.PersistMemoryLinkGroup(ctx, userID, chatID, "User", "hiking", []uuid.UUID{existing},
-		[]LinkGroupNewMember{{Content: "Hiking felt freeing", Embedding: foldTestVector(1), Origin: ext("alice")}}, nil, nil, uuid.Nil)
+	_, err := ds.PersistMemoryLinkGroup(ctx, userID, MemoryLinkInput{
+		ChatID:            chatID,
+		Scope:             "User",
+		Label:             "hiking",
+		ExistingMemberIDs: []uuid.UUID{existing},
+		NewMembers:        []LinkGroupNewMember{{Content: "Hiking felt freeing", Embedding: foldTestVector(1), Origin: ext("alice")}},
+	})
 	require.NoError(t, err)
 	rows, err := ds.dbClient.Memory.Query().Where(entmemory.ContentEQ("Hiking felt freeing")).All(ctx)
 	require.NoError(t, err)

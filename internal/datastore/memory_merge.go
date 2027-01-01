@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -26,32 +25,37 @@ import (
 	"go.uber.org/zap"
 )
 
-// MergeGroupOption tunes PersistMemoryMergeGroup and PersistMemoryLinkGroup. Options are variadic
-// so existing callers are unchanged.
-type MergeGroupOption func(*mergeGroupOptions)
-
-type mergeGroupOptions struct {
-	chatOnly  bool
-	newOrigin *models.MemoryOrigin
-}
-
-// WithNewMemberOrigin sets the provenance and speaker of the group's new (not yet stored)
-// members, already combined across them (models.MergeOrigins). A new-only group is created with
-// it; a fold into a survivor combines it with the survivor's and the absorbed members' origins
-// (external if any member is, a speaker only when all agree). Omit when the group has no new
-// member.
-func WithNewMemberOrigin(o models.MemoryOrigin) MergeGroupOption {
-	return func(opts *mergeGroupOptions) { opts.newOrigin = &o }
-}
-
-// WithChatMemoriesOnly confines a merge or link to the asking chat. It is the datastore-level
-// guard for sandboxed chats, whatever the caller's plan says:
-//   - it may not fold, rewrite, retire or relink a memory made elsewhere (the owner's, or another
-//     conversation's): any such member makes the call fail with ErrMemoryOutsideChat before
-//     anything is written;
-//   - anything it creates is Chat-scoped to the asking chat, never User-scoped.
-func WithChatMemoriesOnly() MergeGroupOption {
-	return func(o *mergeGroupOptions) { o.chatOnly = true }
+// MemoryMergeInput is one group of memories that say the same thing, to be stored as one.
+type MemoryMergeInput struct {
+	ChatID uuid.UUID
+	Group  models.MemoryMergeGroupProposal
+	// DuplicatesFolded counts every time the fact was seen in the group, the survivor included.
+	DuplicatesFolded int
+	// SurvivorMemoryID is the stored memory the group is folded into. Without one the group is all
+	// new, and is stored as a new memory.
+	SurvivorMemoryID *uuid.UUID
+	// AbsorbMemoryIDs are the stored duplicates of the survivor, soft-retired by the fold. A starred
+	// one is not absorbed, whatever the caller planned: it stays active and is left out of the fold.
+	AbsorbMemoryIDs []uuid.UUID
+	// Embedding embeds Group.CanonicalContent. With no survivor it embeds the new row. With a
+	// survivor it lets the fold adopt the canonical phrasing (see decideSurvivorRewrite); without it
+	// the survivor keeps its wording. The datastore never calls the embedding API itself.
+	Embedding []float32
+	// NewMemberOrigin is the provenance and speaker of the group's new (not yet stored) members,
+	// already combined across them (models.MergeOrigins); nil when it has none. A new memory is
+	// created with it; a fold combines it with the survivor's and the absorbed members' origins
+	// (external if any member is, a speaker only when all agree).
+	NewMemberOrigin     *models.MemoryOrigin
+	ActivePersonalityID uuid.UUID
+	SourceMembers       []models.MemoryMergeSourceMember
+	CompactionEventID   *uuid.UUID
+	// ChatMemoriesOnly confines the merge to the asking chat. It is the datastore-level guard for
+	// sandboxed chats, whatever the caller's plan says:
+	//   - it may not fold, rewrite, retire or relink a memory made elsewhere (the owner's, or another
+	//     conversation's): any such member makes the call fail with ErrMemoryOutsideChat before
+	//     anything is written;
+	//   - a memory it creates is Chat-scoped, whatever scope the group asks for.
+	ChatMemoriesOnly bool
 }
 
 // ensureMemoriesCreatedInChatTx fails with ErrMemoryOutsideChat when any of ids is one of the
@@ -79,179 +83,111 @@ func ensureMemoriesCreatedInChatTx(ctx context.Context, tx *ent.Tx, userID, chat
 }
 
 // PersistMemoryMergeGroup writes one merge grouping using only known memory IDs from
-// thread context (no duplicate scans). When survivorMemoryID is set, that row is
-// updated in place; absorbMemoryIDs are soft-retired when consolidating duplicates. A starred one is
-// not absorbed, whatever the caller planned: it stays active and is left out of the fold.
-//
-// embeddingVector is an embedding of group.CanonicalContent. With no survivor it embeds the new
-// row. With a survivor it lets the fold adopt the canonical phrasing (see decideSurvivorRewrite);
-// pass nil when the caller did not embed, and the survivor keeps its wording. The datastore never
-// calls the embedding API itself.
-func (d *Datastore) PersistMemoryMergeGroup(
-	ctx context.Context,
-	userID uuid.UUID,
-	chatID uuid.UUID,
-	group models.MemoryMergeGroupProposal,
-	duplicatesFolded int,
-	survivorMemoryID *uuid.UUID,
-	absorbMemoryIDs []uuid.UUID,
-	embeddingVector []float32,
-	activePersonalityID uuid.UUID,
-	sourceMembers []models.MemoryMergeSourceMember,
-	compactionEventID *uuid.UUID,
-	opts ...MergeGroupOption,
-) (*models.Memory, error) {
-	var mergeOpts mergeGroupOptions
-	for _, opt := range opts {
-		opt(&mergeOpts)
-	}
-	if strings.TrimSpace(group.CanonicalContent) == "" {
+// thread context (no duplicate scans).
+func (d *Datastore) PersistMemoryMergeGroup(ctx context.Context, userID uuid.UUID, in MemoryMergeInput) (*models.Memory, error) {
+	if strings.TrimSpace(in.Group.CanonicalContent) == "" {
 		return nil, nil
 	}
-	if duplicatesFolded < 1 {
-		duplicatesFolded = 1
-	}
+	in.DuplicatesFolded = max(in.DuplicatesFolded, 1)
 
-	tx, err := d.dbClient.Tx(ctx)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.Memory, error) {
+		if in.ChatMemoriesOnly {
+			storedIDs := in.AbsorbMemoryIDs
+			if isSetID(in.SurvivorMemoryID) {
+				storedIDs = append([]uuid.UUID{*in.SurvivorMemoryID}, storedIDs...)
+			}
+			if err := ensureMemoriesCreatedInChatTx(ctx, tx, userID, in.ChatID, storedIDs); err != nil {
+				return nil, err
+			}
+		}
+		if isSetID(in.SurvivorMemoryID) {
+			return d.foldIntoSurvivorTx(ctx, tx, userID, in)
+		}
+		if in.Group.Confidence == "" {
+			in.Group.Confidence = models.MemoryConfidenceMedium
+		}
+		return d.createMergedMemoryTx(ctx, tx, userID, in)
+	})
+}
+
+func isSetID(id *uuid.UUID) bool {
+	return id != nil && *id != uuid.Nil
+}
+
+// checkpointScope is where a checkpoint's new memory goes: Chat, unless it was meant for the account
+// and may leave the chat.
+func checkpointScope(scope string, chatMemoriesOnly bool) memory.Scope {
+	if scope == string(memory.ScopeUser) && !chatMemoriesOnly {
+		return memory.ScopeUser
+	}
+	return memory.ScopeChat
+}
+
+func (d *Datastore) foldIntoSurvivorTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, in MemoryMergeInput) (*models.Memory, error) {
+	if err := lockFoldGroupTx(ctx, tx, userID, *in.SurvivorMemoryID, in.AbsorbMemoryIDs); err != nil {
+		return nil, err
+	}
+	// Lock the survivor for the rest of the transaction so a concurrent user edit or star
+	// cannot land between this read and the fold's write (and be overwritten by it).
+	survivor, err := tx.Memory.Query().
+		Where(
+			memory.ID(*in.SurvivorMemoryID),
+			memory.HasOwnerWith(user.ID(userID)),
+			memory.StatusEQ(memory.StatusActive),
+		).
+		Modify(lockRowsForUpdate).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, ErrMemoryNotFound
+	}
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	now := time.Now().UTC()
-	targetScope := memory.Scope(group.Scope)
-	if group.Scope != string(memory.ScopeUser) && group.Scope != string(memory.ScopeChat) || mergeOpts.chatOnly {
-		targetScope = memory.ScopeChat
-	}
-	if mergeOpts.chatOnly {
-		var existingIDs []uuid.UUID
-		if survivorMemoryID != nil && *survivorMemoryID != uuid.Nil {
-			existingIDs = append(existingIDs, *survivorMemoryID)
-		}
-		existingIDs = append(existingIDs, absorbMemoryIDs...)
-		if err := ensureMemoriesCreatedInChatTx(ctx, tx, userID, chatID, existingIDs); err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-	}
-	confidence := group.Confidence
-	if confidence == "" {
-		confidence = models.MemoryConfidenceMedium
-	}
-
-	if survivorMemoryID != nil && *survivorMemoryID != uuid.Nil {
-		if err := lockFoldGroupTx(ctx, tx, userID, *survivorMemoryID, absorbMemoryIDs); err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-		// Lock the survivor for the rest of the transaction so a concurrent user edit or star
-		// cannot land between this read and the fold's write (and be overwritten by it).
-		survivorQuery := tx.Memory.Query().
-			Where(
-				memory.ID(*survivorMemoryID),
-				memory.HasOwnerWith(user.ID(userID)),
-				memory.StatusEQ(memory.StatusActive),
-			)
-		survivorQuery.Modify(lockRowsForUpdate)
-		existing, err := survivorQuery.Only(ctx)
-		if err != nil {
-			_ = tx.Rollback()
-			if ent.IsNotFound(err) {
-				return nil, ErrMemoryNotFound
-			}
-			return nil, err
-		}
-		absorb, kept, err := lockAbsorbableMemoriesTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
-		if err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-		if len(kept) > 0 {
-			d.logger.Info("memory fold left starred memories active",
-				zap.Int("starred", len(kept)),
-				zap.String("survivor_memory_id", existing.ID.String()),
-				zap.String("user_id", userID.String()),
-			)
-			if len(absorb) == 0 && mergeOpts.newOrigin == nil {
-				// Only starred memories were left to absorb, so there is nothing to fold.
-				_ = tx.Rollback()
-				return toMemoryModel(existing), nil
-			}
-			absorbMemoryIDs = absorb
-			sourceMembers = withoutSourceMembers(sourceMembers, kept)
-		}
-		// duplicatesFolded counts every occurrence in the group INCLUDING the survivor candidate.
-		// foldIntoLiveMemory's contract is "additional observations, survivor excluded", so drop
-		// one for the survivor whose occurrence is already carried by its prior count, and one for
-		// each starred member left out.
-		foldedIn := duplicatesFolded - 1 - len(kept)
-		if foldedIn < 0 {
-			foldedIn = 0
-		}
-		extract := memoryutil.CollapsedExtractedMemory{
-			Content:             group.CanonicalContent,
-			Scope:               group.Scope,
-			Confidence:          group.Confidence, // empty is unknown: the stored values decide
-			BatchDuplicateCount: foldedIn,
-		}
-		otherOrigins, absorbedConfidence, err := absorbedMemoryTraitsTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
-		if err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-		absorbed, err := retireAbsorbedMemoriesTx(ctx, tx, userID, existing.ID, absorbMemoryIDs, now)
-		if err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-		// The survivor stands for the whole group: it is external when any member is.
-		if mergeOpts.newOrigin != nil {
-			otherOrigins = append(otherOrigins, *mergeOpts.newOrigin)
-		}
-		mem, foldErr := d.foldIntoLiveMemory(ctx, tx, userID, existing, extract, now, foldLiveOptions{
-			sourceMembers:      sourceMembers,
-			compactionEventID:  compactionEventID,
-			canonicalEmbedding: embeddingVector,
-			absorbed:           absorbed,
-			otherOrigins:       otherOrigins,
-			absorbedConfidence: absorbedConfidence,
-			confidenceLowered:  group.ConfidenceLowered,
-		})
-		if foldErr != nil {
-			_ = tx.Rollback()
-			return nil, foldErr
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
-		return mem, nil
-	}
-
-	extract := memoryutil.CollapsedExtractedMemory{
-		Content:             group.CanonicalContent,
-		Scope:               group.Scope,
-		Confidence:          confidence,
-		BatchDuplicateCount: duplicatesFolded,
-	}
-	if mergeOpts.newOrigin != nil {
-		extract.Provenance = mergeOpts.newOrigin.Provenance
-		extract.Speaker = mergeOpts.newOrigin.Speaker
-		extract.Platform = mergeOpts.newOrigin.Platform
-	}
-	mem, createErr := d.createMergedMemory(ctx, tx, userID, chatID, extract, embeddingVector, activePersonalityID, targetScope, now, compactionEventID)
-	if createErr != nil {
-		_ = tx.Rollback()
-		return nil, createErr
-	}
-	if err := tx.Commit(); err != nil {
+	absorb, starred, err := lockAbsorbableMemoriesTx(ctx, tx, userID, survivor.ID, in.AbsorbMemoryIDs)
+	if err != nil {
 		return nil, err
 	}
-	return mem, nil
+	sourceMembers := in.SourceMembers
+	if len(starred) > 0 {
+		d.logger.Info("memory fold left starred memories active",
+			zap.Int("starred", len(starred)),
+			zap.String("survivor_memory_id", survivor.ID.String()),
+			zap.String("user_id", userID.String()),
+		)
+		if len(absorb) == 0 && in.NewMemberOrigin == nil {
+			// Only starred memories were left to absorb, so there is nothing to fold.
+			return toMemoryModel(survivor), nil
+		}
+		sourceMembers = withoutSourceMembers(sourceMembers, starred)
+	}
+
+	origins, absorbedConfidence, err := absorbedMemoryTraitsTx(ctx, tx, userID, survivor.ID, absorb)
+	if err != nil {
+		return nil, err
+	}
+	if in.NewMemberOrigin != nil {
+		origins = append(origins, *in.NewMemberOrigin)
+	}
+	now := time.Now().UTC()
+	absorbed, err := retireAbsorbedMemoriesTx(ctx, tx, userID, survivor.ID, absorb, now)
+	if err != nil {
+		return nil, err
+	}
+	return d.writeFoldTx(ctx, tx, userID, survivor, memoryFold{
+		canonical:          in.Group.CanonicalContent,
+		embedding:          in.Embedding,
+		confidence:         in.Group.Confidence, // empty is unknown: the stored values decide
+		absorbedConfidence: absorbedConfidence,
+		confidenceLowered:  in.Group.ConfidenceLowered,
+		// DuplicatesFolded has the survivor in it, whose own count already covers it, and the starred
+		// memories that were left out.
+		observations:      max(in.DuplicatesFolded-1-len(starred), 0),
+		absorbed:          absorbed,
+		origins:           origins,
+		sourceMembers:     sourceMembers,
+		compactionEventID: in.CompactionEventID,
+		now:               now,
+	})
 }
 
 // LinkGroupNewMember is a freshly-extracted memory that will be created and then cross-referenced
@@ -263,6 +199,23 @@ type LinkGroupNewMember struct {
 	// Origin is the new member's provenance and speaker; the zero value is a user memory. Linking
 	// never changes the origin of any existing member.
 	Origin models.MemoryOrigin
+}
+
+// MemoryLinkInput is one group of memories that belong together but say different things.
+type MemoryLinkInput struct {
+	ChatID uuid.UUID
+	// Scope is the group's, given to the members it creates.
+	Scope string
+	// Label says what the members have in common.
+	Label               string
+	ExistingMemberIDs   []uuid.UUID
+	NewMembers          []LinkGroupNewMember
+	ActivePersonalityID uuid.UUID
+	SourceMembers       []models.MemoryMergeSourceMember
+	CompactionEventID   *uuid.UUID
+	// ChatMemoriesOnly confines the link to the asking chat, as MemoryMergeInput.ChatMemoriesOnly does
+	// a merge.
+	ChatMemoriesOnly bool
 }
 
 // PersistMemoryLinkGroup cross-references related-but-distinct memories — the same topic or event
@@ -280,175 +233,184 @@ type LinkGroupNewMember struct {
 // An existing member that is no longer active is left out. When that leaves fewer than two members
 // there is nothing to link: a new one is still saved, as an ordinary memory, and no event is
 // recorded (the returned event is nil).
-func (d *Datastore) PersistMemoryLinkGroup(
-	ctx context.Context,
-	userID uuid.UUID,
-	chatID uuid.UUID,
-	scope string,
-	linkLabel string,
-	existingMemberIDs []uuid.UUID,
-	newMembers []LinkGroupNewMember,
-	sourceMembers []models.MemoryMergeSourceMember,
-	compactionEventID *uuid.UUID,
-	activePersonalityID uuid.UUID,
-	opts ...MergeGroupOption,
-) (*models.MemoryMergeEvent, error) {
-	var linkOpts mergeGroupOptions
-	for _, opt := range opts {
-		opt(&linkOpts)
-	}
-	if len(newMembers) == 0 && len(existingMemberIDs) < 2 {
+func (d *Datastore) PersistMemoryLinkGroup(ctx context.Context, userID uuid.UUID, in MemoryLinkInput) (*models.MemoryMergeEvent, error) {
+	if len(in.NewMembers) == 0 && len(in.ExistingMemberIDs) < 2 {
 		// A link needs at least two surfaces to relate, and there is no new one to save.
 		return nil, nil
 	}
 
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.MemoryMergeEvent, error) {
+		if in.ChatMemoriesOnly {
+			if err := ensureMemoriesCreatedInChatTx(ctx, tx, userID, in.ChatID, in.ExistingMemberIDs); err != nil {
+				return nil, err
+			}
 		}
-	}()
-
-	now := time.Now().UTC()
-	linkGroupID := uuid.New()
-	targetScope := memory.Scope(scope)
-	if scope != string(memory.ScopeUser) && scope != string(memory.ScopeChat) || linkOpts.chatOnly {
-		targetScope = memory.ScopeChat
-	}
-	if linkOpts.chatOnly {
-		if err := ensureMemoriesCreatedInChatTx(ctx, tx, userID, chatID, existingMemberIDs); err != nil {
-			_ = tx.Rollback()
+		existing, gone, err := lockLinkableMemoriesTx(ctx, tx, userID, in.ExistingMemberIDs)
+		if err != nil {
 			return nil, err
 		}
-	}
+		var linkGroupID *uuid.UUID
+		if len(existing)+len(in.NewMembers) >= 2 {
+			id := uuid.New()
+			linkGroupID = &id
+		} else if len(in.NewMembers) == 0 {
+			return nil, nil
+		}
 
-	existingMemberIDs, gone, err := lockLinkableMemoriesTx(ctx, tx, userID, existingMemberIDs)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-	sourceMembers = withoutSourceMembers(sourceMembers, gone)
-	linked := len(existingMemberIDs)+len(newMembers) >= 2
-	if !linked && len(newMembers) == 0 {
-		_ = tx.Rollback()
+		now := time.Now().UTC()
+		created, err := d.createLinkMembersTx(ctx, tx, userID, in, linkGroupID, now)
+		if err != nil {
+			return nil, err
+		}
+		var event *ent.MemoryMergeEvent
+		if linkGroupID != nil {
+			if len(existing) > 0 {
+				if err := tx.Memory.Update().
+					Where(memory.IDIn(existing...)).
+					SetLinkGroupID(*linkGroupID).
+					SetUpdatedAt(now).
+					Exec(ctx); err != nil {
+					return nil, err
+				}
+			}
+			// Anchor the event on the first member; link events retire nothing, so this is only a handle.
+			anchor := existing
+			if len(created) > 0 {
+				anchor = []uuid.UUID{created[0].ID}
+			}
+			event, err = tx.MemoryMergeEvent.Create().
+				SetUserID(userID).
+				SetSurvivorMemoryID(anchor[0]).
+				SetMergeType(entmerge.MergeTypeLink).
+				SetLinkGroupID(*linkGroupID).
+				SetContent(in.Label).
+				SetDuplicatesFolded(0).
+				SetSourceMembers(toEntSourceMembers(withoutSourceMembers(in.SourceMembers, gone))).
+				SetNillableCompactionEventID(in.CompactionEventID).
+				SetCreatedAt(now).
+				SetUpdatedAt(now).
+				Save(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := d.attachCreatedMemoriesTx(ctx, tx, userID, in.CompactionEventID, created); err != nil {
+			return nil, err
+		}
+		return toMemoryMergeEventModel(event), nil
+	})
+}
+
+// createLinkMembersTx saves the link's new members, in the group when there is one. They follow the
+// same auto-pin rule as any other new memory; existing members keep whatever pin they already have.
+func (d *Datastore) createLinkMembersTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, in MemoryLinkInput, linkGroupID *uuid.UUID, now time.Time) ([]*ent.Memory, error) {
+	if len(in.NewMembers) == 0 {
 		return nil, nil
 	}
-
-	// New members follow the same auto-pin rule as any other new memory; existing members keep
-	// whatever pin they already have.
-	var pinnedPersonalityID *uuid.UUID
-	if len(newMembers) > 0 {
-		pinnedPersonalityID = d.autoPinPersonalityIDTx(ctx, tx, targetScope, activePersonalityID)
-	}
-
-	allMemberIDs := make([]uuid.UUID, 0, len(existingMemberIDs)+len(newMembers))
-	createdForAudit := make([]models.CompactionLoadedMemory, 0, len(newMembers))
-
-	for _, nm := range newMembers {
-		confidence := nm.Confidence
+	scope := checkpointScope(in.Scope, in.ChatMemoriesOnly)
+	pinned := d.autoPinPersonalityIDTx(ctx, tx, scope, in.ActivePersonalityID)
+	created := make([]*ent.Memory, 0, len(in.NewMembers))
+	for _, member := range in.NewMembers {
+		confidence := member.Confidence
 		if confidence == "" {
 			confidence = models.MemoryConfidenceMedium
 		}
-		create := tx.Memory.Create().
-			SetContent(nm.Content).
-			SetScope(targetScope).
-			SetType(memory.TypeContext).
-			SetStatus(memory.StatusActive).
-			SetConfidence(confidence.Float()).
-			SetProvenance(memory.Provenance(nm.Origin.Provenance.OrDefault())).
-			SetNillableSourceSpeaker(nm.Origin.SpeakerPtr()).
-			SetNillableSourcePlatform(nm.Origin.PlatformPtr()).
-			SetOwnerID(userID).
-			SetCreatedAt(now).
-			SetUpdatedAt(now)
-		if linked {
-			create = create.SetLinkGroupID(linkGroupID)
-		}
-		if targetScope == memory.ScopeChat {
-			create = create.SetChatID(chatID)
-		}
-		if pinnedPersonalityID != nil {
-			create = create.SetPinnedPersonalityID(*pinnedPersonalityID)
-		}
-		newMem, createErr := create.Save(ctx)
-		if createErr != nil {
-			_ = tx.Rollback()
-			return nil, createErr
-		}
-		if len(nm.Embedding) > 0 {
-			if _, err := tx.Embedding.Create().
-				SetEmbedding(pgvector.NewVector(nm.Embedding)).
-				SetMemoryID(newMem.ID).
-				Save(ctx); err != nil {
-				_ = tx.Rollback()
-				return nil, err
-			}
-		}
-		allMemberIDs = append(allMemberIDs, newMem.ID)
-		id := newMem.ID
-		createdForAudit = append(createdForAudit, models.CompactionLoadedMemory{
-			MemoryID:   &id,
-			Content:    newMem.Content,
-			Scope:      string(newMem.Scope),
-			Confidence: newMem.Confidence,
+		mem, err := saveCheckpointMemoryTx(ctx, tx, checkpointMemory{
+			ownerID:     userID,
+			chatID:      in.ChatID,
+			scope:       scope,
+			pinned:      pinned,
+			content:     member.Content,
+			embedding:   member.Embedding,
+			confidence:  confidence,
+			origin:      member.Origin,
+			linkGroupID: linkGroupID,
+			now:         now,
 		})
-	}
-
-	if linked && len(existingMemberIDs) > 0 {
-		if _, err := tx.Memory.Update().
-			Where(memory.IDIn(existingMemberIDs...)).
-			SetLinkGroupID(linkGroupID).
-			SetUpdatedAt(now).
-			Save(ctx); err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-		allMemberIDs = append(allMemberIDs, existingMemberIDs...)
-	}
-
-	var event *ent.MemoryMergeEvent
-	if linked {
-		// Anchor the event on the first member; link events retire nothing, so this is only a handle.
-		event, err = tx.MemoryMergeEvent.Create().
-			SetUserID(userID).
-			SetSurvivorMemoryID(allMemberIDs[0]).
-			SetMergeType(entmerge.MergeTypeLink).
-			SetLinkGroupID(linkGroupID).
-			SetContent(linkLabel).
-			SetDuplicatesFolded(0).
-			SetSourceMembers(toEntSourceMembers(sourceMembers)).
-			SetNillableCompactionEventID(compactionEventID).
-			SetCreatedAt(now).
-			SetUpdatedAt(now).
-			Save(ctx)
 		if err != nil {
-			_ = tx.Rollback()
 			return nil, err
 		}
+		created = append(created, mem)
 	}
+	return created, nil
+}
 
-	if compactionEventID != nil && *compactionEventID != uuid.Nil && len(createdForAudit) > 0 {
-		if err := d.appendCompactionEventCreatedMemoriesTx(ctx, tx, userID, *compactionEventID, createdForAudit); err != nil {
-			if !errors.Is(err, ErrCompactionEventNotFound) {
-				_ = tx.Rollback()
-				return nil, err
-			}
-			// Audit attach is best-effort: keep the link + new memories even if the compaction row is gone.
-			d.logger.Warn("compaction event missing while attaching link-created memories",
-				zap.String("compaction_event_id", compactionEventID.String()),
-				zap.String("user_id", userID.String()),
-			)
-		}
+// checkpointMemory is a memory a checkpoint found in the conversation and stores as new.
+type checkpointMemory struct {
+	ownerID     uuid.UUID
+	chatID      uuid.UUID
+	scope       memory.Scope
+	pinned      *uuid.UUID
+	content     string
+	embedding   []float32
+	confidence  models.MemoryConfidence
+	origin      models.MemoryOrigin
+	linkGroupID *uuid.UUID
+	chain       *entschema.MemoryChainMetadata
+	now         time.Time
+}
+
+func saveCheckpointMemoryTx(ctx context.Context, tx *ent.Tx, m checkpointMemory) (*ent.Memory, error) {
+	create := tx.Memory.Create().
+		SetContent(m.content).
+		SetScope(m.scope).
+		SetType(memory.TypeContext).
+		SetStatus(memory.StatusActive).
+		SetConfidence(m.confidence.Float()).
+		SetProvenance(memory.Provenance(m.origin.Provenance.OrDefault())).
+		SetNillableSourceSpeaker(m.origin.SpeakerPtr()).
+		SetNillableSourcePlatform(m.origin.PlatformPtr()).
+		SetNillablePinnedPersonalityID(m.pinned).
+		SetNillableLinkGroupID(m.linkGroupID).
+		SetOwnerID(m.ownerID).
+		SetCreatedAt(m.now).
+		SetUpdatedAt(m.now)
+	if m.scope == memory.ScopeChat {
+		create.SetChatID(m.chatID)
 	}
-
-	if err := tx.Commit(); err != nil {
+	if m.chain != nil {
+		create.SetChainMetadata(m.chain)
+	}
+	saved, err := create.Save(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return toMemoryMergeEventModel(event), nil
+	if len(m.embedding) > 0 {
+		if err := tx.Embedding.Create().
+			SetEmbedding(pgvector.NewVector(m.embedding)).
+			SetMemoryID(saved.ID).
+			Exec(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return saved, nil
+}
+
+// attachCreatedMemoriesTx adds the new memories to the checkpoint's audit row, when there is one.
+// Best effort: the memories are kept even if that row is gone.
+func (d *Datastore) attachCreatedMemoriesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, compactionEventID *uuid.UUID, created []*ent.Memory) error {
+	if !isSetID(compactionEventID) || len(created) == 0 {
+		return nil
+	}
+	items := make([]models.CompactionLoadedMemory, len(created))
+	for i, mem := range created {
+		items[i] = models.CompactionLoadedMemory{
+			MemoryID:   &mem.ID,
+			Content:    mem.Content,
+			Scope:      string(mem.Scope),
+			Confidence: mem.Confidence,
+		}
+	}
+	err := d.appendCompactionEventCreatedMemoriesTx(ctx, tx, userID, *compactionEventID, items)
+	if errors.Is(err, ErrCompactionEventNotFound) {
+		d.logger.Warn("compaction event missing while attaching created memories",
+			zap.String("compaction_event_id", compactionEventID.String()),
+			zap.Int("memories", len(created)),
+			zap.String("user_id", userID.String()),
+		)
+		return nil
+	}
+	return err
 }
 
 // lockLinkableMemoriesTx locks the memories a link is about to relate for the rest of the transaction
@@ -458,14 +420,14 @@ func lockLinkableMemoriesTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, i
 	if len(ids) == 0 {
 		return nil, nil, nil
 	}
-	query := tx.Memory.Query().
+	rows, err := tx.Memory.Query().
 		Where(
 			memory.IDIn(ids...),
 			memory.HasOwnerWith(user.ID(userID)),
 			memory.StatusEQ(memory.StatusActive),
-		)
-	query.Modify(lockRowsForUpdate)
-	rows, err := query.All(ctx)
+		).
+		Modify(lockRowsForUpdate).
+		All(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -493,22 +455,27 @@ func lockRowsForUpdate(s *sql.Selector) {
 	}
 }
 
-// foldLiveOptions carries the optional inputs of a fold_live write.
-type foldLiveOptions struct {
-	sourceMembers     []models.MemoryMergeSourceMember
-	compactionEventID *uuid.UUID
-	// canonicalEmbedding embeds extract.Content; without it the survivor is never rewritten.
-	canonicalEmbedding []float32
-	// absorbed are the memories this fold retired (retireAbsorbedMemoriesTx), recorded for undo.
-	absorbed []entschema.MemoryMergeAbsorbedMember
-	// otherOrigins are the origins of the group's other members (absorbed and new); the survivor
-	// is external when any of them is.
-	otherOrigins []models.MemoryOrigin
+// memoryFold is what a fold adds to its survivor.
+type memoryFold struct {
+	canonical string
+	// embedding embeds canonical; without it the survivor is never rewritten.
+	embedding  []float32
+	confidence models.MemoryConfidence
 	// absorbedConfidence is the highest stored confidence among the absorbed memories.
 	absorbedConfidence float64
-	// confidenceLowered says extract.Confidence is a deliberate downgrade
+	// confidenceLowered says confidence is a deliberate downgrade
 	// (models.MemoryMergeGroupProposal.ConfidenceLowered).
 	confidenceLowered bool
+	// observations is how many more times the fact was seen, the survivor's own not included.
+	observations int
+	// absorbed are the memories this fold retired (retireAbsorbedMemoriesTx), recorded for undo.
+	absorbed []entschema.MemoryMergeAbsorbedMember
+	// origins are the origins of the group's other members (absorbed and new); the survivor
+	// is external when any of them is.
+	origins           []models.MemoryOrigin
+	sourceMembers     []models.MemoryMergeSourceMember
+	compactionEventID *uuid.UUID
+	now               time.Time
 }
 
 // survivorRewriteDecision is the outcome of decideSurvivorRewrite; non-rewrite values double as
@@ -546,147 +513,41 @@ func decideSurvivorRewrite(existing *ent.Memory, canonical string, canonicalEmbe
 	return survivorRewrite
 }
 
-func (d *Datastore) foldIntoLiveMemory(
-	ctx context.Context,
-	tx *ent.Tx,
-	userID uuid.UUID,
-	existing *ent.Memory,
-	extract memoryutil.CollapsedExtractedMemory,
-	now time.Time,
-	opts foldLiveOptions,
-) (*models.Memory, error) {
-	priorConfidence := models.ClampConfidence(existing.Confidence)
-	var priorChain *entschema.MemoryChainMetadata
-	priorChainWasNil := existing.ChainMetadata == nil
-	if existing.ChainMetadata != nil {
-		copyMeta := *existing.ChainMetadata
-		priorChain = &copyMeta
-	}
-
-	// Repetition is corroboration, so the survivor keeps the highest confidence in its group. Only
-	// a merge pass that found the members disagreeing lowers it.
-	highest := max(priorConfidence, models.ClampConfidence(opts.absorbedConfidence))
-	if highest == 0 {
-		// Saved while saves left confidence unset, by an instance older than
-		// database.BackfillMemoryConfidence; a downgrade must not keep it at 0.
-		highest = models.DefaultMemoryConfidence
-	}
-	mergedConfidence := models.HigherConfidence(highest, extract.Confidence)
-	if opts.confidenceLowered {
-		mergedConfidence = min(highest, extract.Confidence.Float())
-		// Logged so how often a real model lowers a group can be watched.
-		d.logger.Info("memory fold lowered the survivor's confidence because its members disagree",
-			zap.String("survivor_memory_id", existing.ID.String()),
-			zap.Float64("highest", highest),
-			zap.Float64("confidence", mergedConfidence),
-		)
-	}
-
-	// duplicate_count is the confidence signal (how many times this fact has been observed), so
-	// keep it an honest tally. Contract: extract.BatchDuplicateCount is the number of ADDITIONAL
-	// observations being folded into the survivor (callers exclude the survivor's own
-	// occurrence). The survivor itself always stands for at least one observation — even a
-	// legacy row with no chain metadata — so we floor its prior count at 1 before adding. This
-	// fixes the old under-count (a nil-chain survivor contributed 0).
-	// NOTE: absorbed members that themselves carried a prior count >1 are currently counted as
-	// one observation each; summing per-member counts is a follow-up precision pass.
-	priorCount := 0
-	if existing.ChainMetadata != nil {
-		priorCount = existing.ChainMetadata.DuplicateCount
-	}
-	if priorCount < 1 {
-		priorCount = 1
-	}
-	duplicateCount := priorCount + extract.BatchDuplicateCount
-
-	verifiedTimes := []time.Time{now}
-	if existing.ChainMetadata != nil {
-		verifiedTimes = append(verifiedTimes, existing.ChainMetadata.VerifiedTimestampsFirst...)
-		verifiedTimes = append(verifiedTimes, existing.ChainMetadata.VerifiedTimestampsLast...)
-	}
-	sort.Slice(verifiedTimes, func(i, j int) bool { return verifiedTimes[i].Before(verifiedTimes[j]) })
-
-	first := make([]time.Time, 0, 3)
-	last := make([]time.Time, 0, 3)
-	for i := 0; i < len(verifiedTimes) && i < 3; i++ {
-		first = append(first, verifiedTimes[i])
-	}
-	for i := len(verifiedTimes) - 3; i < len(verifiedTimes); i++ {
-		if i >= 0 {
-			last = append(last, verifiedTimes[i])
-		}
-	}
-
+// writeFoldTx updates the survivor and records the fold, with what undoing it needs to put back.
+func (d *Datastore) writeFoldTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, survivor *ent.Memory, fold memoryFold) (*models.Memory, error) {
+	priorConfidence := models.ClampConfidence(survivor.Confidence)
 	snapshot := &entschema.MemoryMergeUndoSnapshot{
 		PriorConfidence:          priorConfidence,
-		PriorChainMetadata:       priorChain,
-		PriorChainMetadataWasNil: priorChainWasNil,
+		PriorChainMetadata:       survivor.ChainMetadata,
+		PriorChainMetadataWasNil: survivor.ChainMetadata == nil,
 		Version:                  entschema.MemoryMergeUndoSnapshotVersion,
-		CanonicalContent:         strings.TrimSpace(extract.Content),
-		AbsorbedMembers:          opts.absorbed,
+		CanonicalContent:         strings.TrimSpace(fold.canonical),
+		AbsorbedMembers:          fold.absorbed,
 	}
+	update := tx.Memory.UpdateOneID(survivor.ID).
+		SetUpdatedAt(fold.now).
+		SetConfidence(d.foldedConfidence(survivor.ID, priorConfidence, fold)).
+		SetChainMetadata(foldedChain(survivor.ChainMetadata, fold.observations, fold.now))
+	foldOrigin(survivor, fold.origins, update, snapshot)
 
-	// Provenance: the survivor is external when any member of its group is, and keeps a speaker or
-	// platform only when every member names the same one (models.MergeOrigins). No other members,
-	// no change.
-	existingOrigin := models.OriginFrom(models.MemoryProvenance(existing.Provenance), existing.SourceSpeaker, existing.SourcePlatform)
-	foldedOrigin := existingOrigin
-	if len(opts.otherOrigins) > 0 {
-		foldedOrigin = models.MergeOrigins(append([]models.MemoryOrigin{existingOrigin}, opts.otherOrigins...)...)
-	}
-	originChanged := foldedOrigin.Provenance != existingOrigin.Provenance ||
-		!sameString(foldedOrigin.SpeakerPtr(), existingOrigin.SpeakerPtr()) ||
-		!sameString(foldedOrigin.PlatformPtr(), existingOrigin.PlatformPtr())
-	if originChanged {
-		snapshot.OriginChanged = true
-		snapshot.PriorProvenance = string(existingOrigin.Provenance)
-		snapshot.PriorSourceSpeaker = existingOrigin.SpeakerPtr()
-		snapshot.PriorSourcePlatform = existingOrigin.PlatformPtr()
-		snapshot.FoldedProvenance = string(foldedOrigin.Provenance)
-	}
-
-	update := tx.Memory.UpdateOneID(existing.ID)
-	if originChanged {
-		update = update.SetProvenance(memory.Provenance(foldedOrigin.Provenance))
-		if speaker := foldedOrigin.SpeakerPtr(); speaker != nil {
-			update = update.SetSourceSpeaker(*speaker)
-		} else {
-			update = update.ClearSourceSpeaker()
-		}
-		if platform := foldedOrigin.PlatformPtr(); platform != nil {
-			update = update.SetSourcePlatform(*platform)
-		} else {
-			update = update.ClearSourcePlatform()
-		}
-	}
-	update = update.
-		SetUpdatedAt(now).
-		SetConfidence(mergedConfidence).
-		SetChainMetadata(&entschema.MemoryChainMetadata{
-			DuplicateCount:          duplicateCount,
-			VerifiedTimestampsFirst: first,
-			VerifiedTimestampsLast:  last,
-			MergedFromMemoryIDs:     existingChainSourceIDs(existing),
-		})
-	switch decision := decideSurvivorRewrite(existing, extract.Content, opts.canonicalEmbedding); decision {
+	switch decision := decideSurvivorRewrite(survivor, fold.canonical, fold.embedding); decision {
 	case survivorRewrite:
-		priorVector, hadEmbedding, err := replaceMemoryEmbeddingTx(ctx, tx, existing.ID, opts.canonicalEmbedding)
+		priorVector, hadEmbedding, err := replaceMemoryEmbeddingTx(ctx, tx, survivor.ID, fold.embedding)
 		if err != nil {
 			return nil, err
 		}
 		snapshot.ContentRewritten = true
-		snapshot.PriorContent = existing.Content
+		snapshot.PriorContent = survivor.Content
 		snapshot.PriorEmbedding = priorVector
 		snapshot.PriorEmbeddingMissing = !hadEmbedding
-		update = update.SetContent(snapshot.CanonicalContent)
+		update.SetContent(snapshot.CanonicalContent)
 	case survivorKeepStarred, survivorKeepNoNewEmbedding:
 		d.logger.Info("memory fold kept the survivor's wording instead of the canonical content",
 			zap.String("reason", string(decision)),
-			zap.String("memory_id", existing.ID.String()),
+			zap.String("memory_id", survivor.ID.String()),
 			zap.String("user_id", userID.String()),
 		)
 	}
-
 	updated, err := update.Save(ctx)
 	if err != nil {
 		return nil, err
@@ -694,22 +555,99 @@ func (d *Datastore) foldIntoLiveMemory(
 
 	// content is the survivor's text AFTER the fold, i.e. the canonical phrasing when rewritten;
 	// the snapshot keeps the proposal even when the survivor declined it.
-	if _, err := tx.MemoryMergeEvent.Create().
+	if err := tx.MemoryMergeEvent.Create().
 		SetUserID(userID).
-		SetSurvivorMemoryID(existing.ID).
+		SetSurvivorMemoryID(survivor.ID).
 		SetMergeType(entmerge.MergeTypeFoldLive).
 		SetContent(updated.Content).
-		SetDuplicatesFolded(extract.BatchDuplicateCount).
-		SetSourceMembers(toEntSourceMembers(opts.sourceMembers)).
+		SetDuplicatesFolded(fold.observations).
+		SetSourceMembers(toEntSourceMembers(fold.sourceMembers)).
 		SetSnapshot(snapshot).
-		SetNillableCompactionEventID(opts.compactionEventID).
-		SetCreatedAt(now).
-		SetUpdatedAt(now).
-		Save(ctx); err != nil {
+		SetNillableCompactionEventID(fold.compactionEventID).
+		SetCreatedAt(fold.now).
+		SetUpdatedAt(fold.now).
+		Exec(ctx); err != nil {
 		return nil, err
 	}
-
 	return toMemoryModel(updated), nil
+}
+
+// foldedConfidence is the survivor's confidence after a fold. Repetition is corroboration, so it keeps
+// the highest in its group. Only a merge pass that found the members disagreeing lowers it.
+func (d *Datastore) foldedConfidence(survivorID uuid.UUID, prior float64, fold memoryFold) float64 {
+	highest := max(prior, models.ClampConfidence(fold.absorbedConfidence))
+	if highest == 0 {
+		// Saved while saves left confidence unset, by an instance older than
+		// database.BackfillMemoryConfidence; a downgrade must not keep it at 0.
+		highest = models.DefaultMemoryConfidence
+	}
+	if !fold.confidenceLowered {
+		return models.HigherConfidence(highest, fold.confidence)
+	}
+	lowered := min(highest, fold.confidence.Float())
+	// Logged so how often a real model lowers a group can be watched.
+	d.logger.Info("memory fold lowered the survivor's confidence because its members disagree",
+		zap.String("survivor_memory_id", survivorID.String()),
+		zap.Float64("highest", highest),
+		zap.Float64("confidence", lowered),
+	)
+	return lowered
+}
+
+// foldedChain is the survivor's tally after a fold. duplicate_count is the confidence signal (how many
+// times this fact has been observed). The survivor itself always stands for at least one observation,
+// even a legacy row with no chain metadata. The first and last three times it was seen are kept.
+//
+// An absorbed member that carried a count of its own is counted as one observation, not as its count.
+func foldedChain(prior *entschema.MemoryChainMetadata, observations int, now time.Time) *entschema.MemoryChainMetadata {
+	chain := &entschema.MemoryChainMetadata{DuplicateCount: 1 + observations}
+	seen := []time.Time{now}
+	if prior != nil {
+		chain.DuplicateCount = max(prior.DuplicateCount, 1) + observations
+		chain.MergedFromMemoryIDs = slices.Clone(prior.MergedFromMemoryIDs)
+		seen = slices.Concat(seen, prior.VerifiedTimestampsFirst, prior.VerifiedTimestampsLast)
+	}
+	slices.SortFunc(seen, time.Time.Compare)
+	keep := min(len(seen), 3)
+	chain.VerifiedTimestampsFirst = seen[:keep:keep]
+	chain.VerifiedTimestampsLast = seen[len(seen)-keep:]
+	return chain
+}
+
+// foldOrigin makes the survivor external when any member of its group is, and keeps a speaker or
+// platform only when every member names the same one (models.MergeOrigins). Without other members
+// nothing changes.
+func foldOrigin(survivor *ent.Memory, others []models.MemoryOrigin, update *ent.MemoryUpdateOne, snapshot *entschema.MemoryMergeUndoSnapshot) {
+	if len(others) == 0 {
+		return
+	}
+	prior := models.OriginFrom(models.MemoryProvenance(survivor.Provenance), survivor.SourceSpeaker, survivor.SourcePlatform)
+	folded := models.MergeOrigins(append([]models.MemoryOrigin{prior}, others...)...)
+	if folded.Provenance == prior.Provenance &&
+		sameString(folded.SpeakerPtr(), prior.SpeakerPtr()) &&
+		sameString(folded.PlatformPtr(), prior.PlatformPtr()) {
+		return
+	}
+	snapshot.OriginChanged = true
+	snapshot.PriorProvenance = string(prior.Provenance)
+	snapshot.PriorSourceSpeaker = prior.SpeakerPtr()
+	snapshot.PriorSourcePlatform = prior.PlatformPtr()
+	snapshot.FoldedProvenance = string(folded.Provenance)
+	setMemoryOrigin(update, folded.Provenance, folded.SpeakerPtr(), folded.PlatformPtr())
+}
+
+func setMemoryOrigin(update *ent.MemoryUpdateOne, provenance models.MemoryProvenance, speaker, platform *string) {
+	update.SetProvenance(memory.Provenance(provenance))
+	if speaker != nil {
+		update.SetSourceSpeaker(*speaker)
+	} else {
+		update.ClearSourceSpeaker()
+	}
+	if platform != nil {
+		update.SetSourcePlatform(*platform)
+	} else {
+		update.ClearSourcePlatform()
+	}
 }
 
 // errDuplicateMemoryEmbedding means a memory has more than one embedding row. Embeddings are keyed
@@ -817,14 +755,14 @@ func lockAbsorbableMemoriesTx(ctx context.Context, tx *ent.Tx, userID, survivorI
 	if len(ids) == 0 {
 		return nil, nil, nil
 	}
-	query := tx.Memory.Query().
+	rows, err := tx.Memory.Query().
 		Where(
 			memory.IDIn(ids...),
 			memory.IDNEQ(survivorID),
 			memory.HasOwnerWith(user.ID(userID)),
-		)
-	query.Modify(lockRowsForUpdate)
-	rows, err := query.All(ctx)
+		).
+		Modify(lockRowsForUpdate).
+		All(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -907,99 +845,34 @@ func retireAbsorbedMemoriesTx(ctx context.Context, tx *ent.Tx, userID, survivorI
 	return absorbed, nil
 }
 
-func existingChainSourceIDs(existing *ent.Memory) []uuid.UUID {
-	if existing.ChainMetadata == nil {
-		return nil
+// createMergedMemoryTx stores a group with no survivor. It is not a merge interaction: no stored
+// memory changed. So it writes no merge event, and is listed with the memories the checkpoint created.
+func (d *Datastore) createMergedMemoryTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, in MemoryMergeInput) (*models.Memory, error) {
+	scope := checkpointScope(in.Group.Scope, in.ChatMemoriesOnly)
+	mem := checkpointMemory{
+		ownerID:    userID,
+		chatID:     in.ChatID,
+		scope:      scope,
+		pinned:     d.autoPinPersonalityIDTx(ctx, tx, scope, in.ActivePersonalityID),
+		content:    in.Group.CanonicalContent,
+		embedding:  in.Embedding,
+		confidence: in.Group.Confidence,
+		now:        time.Now().UTC(),
 	}
-	return append([]uuid.UUID(nil), existing.ChainMetadata.MergedFromMemoryIDs...)
-}
-
-// createMergedMemory inserts a new memory (and optional embedding / compaction audit attach)
-// on the caller's transaction. It never commits or rolls back tx: every error path returns
-// without touching tx lifecycle, so caller (PersistMemoryMergeGroup)
-// MUST Rollback on any non-nil error before returning to their own callers.
-func (d *Datastore) createMergedMemory(
-	ctx context.Context,
-	tx *ent.Tx,
-	userID uuid.UUID,
-	chatID uuid.UUID,
-	extract memoryutil.CollapsedExtractedMemory,
-	embeddingVector []float32,
-	activePersonalityID uuid.UUID,
-	targetScope memory.Scope,
-	now time.Time,
-	compactionEventID *uuid.UUID,
-) (*models.Memory, error) {
-	confidence := extract.Confidence
-	if confidence == "" {
-		confidence = models.MemoryConfidenceMedium
+	if in.NewMemberOrigin != nil {
+		mem.origin = *in.NewMemberOrigin
 	}
-
-	create := tx.Memory.Create().
-		SetContent(extract.Content).
-		SetScope(targetScope).
-		SetType(memory.TypeContext).
-		SetStatus(memory.StatusActive).
-		SetConfidence(confidence.Float()).
-		SetProvenance(memory.Provenance(extract.Provenance.OrDefault())).
-		SetNillableSourceSpeaker(extract.Origin().SpeakerPtr()).
-		SetNillableSourcePlatform(extract.Origin().PlatformPtr()).
-		SetOwnerID(userID).
-		SetCreatedAt(now).
-		SetUpdatedAt(now)
-
-	if extract.BatchDuplicateCount > 1 {
-		create = create.SetChainMetadata(&entschema.MemoryChainMetadata{
-			DuplicateCount:          extract.BatchDuplicateCount,
-			VerifiedTimestampsFirst: []time.Time{now},
-			VerifiedTimestampsLast:  []time.Time{now},
-		})
+	if in.DuplicatesFolded > 1 {
+		mem.chain = foldedChain(nil, in.DuplicatesFolded-1, mem.now)
 	}
-
-	if targetScope == memory.ScopeChat {
-		create = create.SetChatID(chatID)
-	}
-	if pinned := d.autoPinPersonalityIDTx(ctx, tx, targetScope, activePersonalityID); pinned != nil {
-		create = create.SetPinnedPersonalityID(*pinned)
-	}
-
-	newMem, err := create.Save(ctx)
+	saved, err := saveCheckpointMemoryTx(ctx, tx, mem)
 	if err != nil {
 		return nil, err
 	}
-
-	if len(embeddingVector) > 0 {
-		if _, err := tx.Embedding.Create().
-			SetEmbedding(pgvector.NewVector(embeddingVector)).
-			SetMemoryID(newMem.ID).
-			Save(ctx); err != nil {
-			return nil, err
-		}
+	if err := d.attachCreatedMemoriesTx(ctx, tx, userID, in.CompactionEventID, []*ent.Memory{saved}); err != nil {
+		return nil, err
 	}
-
-	// New-only rows are not merge interactions: existing agent state did not change. Attach them
-	// to the compaction audit's created_memories list instead of emitting a create-type merge event.
-	if compactionEventID != nil && *compactionEventID != uuid.Nil {
-		id := newMem.ID
-		if err := d.appendCompactionEventCreatedMemoriesTx(ctx, tx, userID, *compactionEventID, []models.CompactionLoadedMemory{{
-			MemoryID:   &id,
-			Content:    newMem.Content,
-			Scope:      string(newMem.Scope),
-			Confidence: newMem.Confidence,
-		}}); err != nil {
-			if !errors.Is(err, ErrCompactionEventNotFound) {
-				return nil, err
-			}
-			// Audit attach is best-effort: keep the new memory even if the compaction row is gone.
-			d.logger.Warn("compaction event missing while attaching created memory",
-				zap.String("compaction_event_id", compactionEventID.String()),
-				zap.String("memory_id", id.String()),
-				zap.String("user_id", userID.String()),
-			)
-		}
-	}
-
-	return toMemoryModel(newMem), nil
+	return toMemoryModel(saved), nil
 }
 
 func (d *Datastore) ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error) {
@@ -1128,76 +1001,46 @@ var ErrMemoryMergeEventNotFound = fmt.Errorf("memory merge event not found")
 var ErrMemoryMergeAlreadyReverted = fmt.Errorf("memory merge event already reverted")
 
 func (d *Datastore) UndoMemoryMergeEvent(ctx context.Context, userID, eventID uuid.UUID) (*models.MemoryMergeEvent, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			_ = tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	event, err := tx.MemoryMergeEvent.Query().
-		Where(
-			entmerge.ID(eventID),
-			entmerge.UserIDEQ(userID),
-		).
-		Only(ctx)
-	if err != nil {
+	return inTxResult(ctx, d, func(tx *ent.Tx) (*models.MemoryMergeEvent, error) {
+		event, err := tx.MemoryMergeEvent.Query().
+			Where(entmerge.ID(eventID), entmerge.UserIDEQ(userID)).
+			Only(ctx)
 		if ent.IsNotFound(err) {
-			_ = tx.Rollback()
 			return nil, ErrMemoryMergeEventNotFound
 		}
-		_ = tx.Rollback()
-		return nil, err
-	}
-	if event.RevertedAt != nil {
-		_ = tx.Rollback()
-		return nil, ErrMemoryMergeAlreadyReverted
-	}
+		if err != nil {
+			return nil, err
+		}
+		if event.RevertedAt != nil {
+			return nil, ErrMemoryMergeAlreadyReverted
+		}
 
-	now := time.Now().UTC()
-	switch event.MergeType {
-	case entmerge.MergeTypeCreate:
-		if err := undoCreateMerge(ctx, tx, userID, event.SurvivorMemoryID); err != nil {
-			_ = tx.Rollback()
+		now := time.Now().UTC()
+		switch event.MergeType {
+		case entmerge.MergeTypeCreate:
+			err = undoCreateMerge(ctx, tx, userID, event.SurvivorMemoryID)
+		case entmerge.MergeTypeFoldLive:
+			err = d.undoFoldLiveMerge(ctx, tx, userID, event)
+		case entmerge.MergeTypeLink:
+			err = undoLinkGroup(ctx, tx, userID, event)
+		case entmerge.MergeTypeArchive:
+			err = undoArchiveMemory(ctx, tx, userID, event)
+		default:
+			err = fmt.Errorf("unsupported merge type: %s", event.MergeType)
+		}
+		if err != nil {
 			return nil, err
 		}
-	case entmerge.MergeTypeFoldLive:
-		if err := d.undoFoldLiveMerge(ctx, tx, userID, event); err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-	case entmerge.MergeTypeLink:
-		if err := undoLinkGroup(ctx, tx, userID, event); err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-	case entmerge.MergeTypeArchive:
-		if err := undoArchiveMemory(ctx, tx, userID, event); err != nil {
-			_ = tx.Rollback()
-			return nil, err
-		}
-	default:
-		_ = tx.Rollback()
-		return nil, fmt.Errorf("unsupported merge type: %s", event.MergeType)
-	}
 
-	updated, err := tx.MemoryMergeEvent.UpdateOneID(event.ID).
-		SetRevertedAt(now).
-		SetUpdatedAt(now).
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toMemoryMergeEventModel(updated), nil
+		reverted, err := tx.MemoryMergeEvent.UpdateOneID(event.ID).
+			SetRevertedAt(now).
+			SetUpdatedAt(now).
+			Save(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return toMemoryMergeEventModel(reverted), nil
+	})
 }
 
 // undoLinkGroup withdraws the cross-reference created by a link event: every member carrying this
@@ -1299,25 +1142,13 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 	if snap.OriginChanged && snap.FoldedProvenance != "" &&
 		string(entMemory.Provenance) == snap.FoldedProvenance &&
 		memory.ProvenanceValidator(memory.Provenance(snap.PriorProvenance)) == nil {
-		update = update.SetProvenance(memory.Provenance(snap.PriorProvenance))
-		if snap.PriorSourceSpeaker != nil {
-			update = update.SetSourceSpeaker(*snap.PriorSourceSpeaker)
-		} else {
-			update = update.ClearSourceSpeaker()
-		}
-		if snap.PriorSourcePlatform != nil {
-			update = update.SetSourcePlatform(*snap.PriorSourcePlatform)
-		} else {
-			update = update.ClearSourcePlatform()
-		}
+		setMemoryOrigin(update, models.MemoryProvenance(snap.PriorProvenance), snap.PriorSourceSpeaker, snap.PriorSourcePlatform)
 	}
 
-	if snap.PriorChainMetadataWasNil {
-		update = update.ClearChainMetadata()
-	} else if snap.PriorChainMetadata != nil {
-		update = update.SetChainMetadata(snap.PriorChainMetadata)
+	if !snap.PriorChainMetadataWasNil && snap.PriorChainMetadata != nil {
+		update.SetChainMetadata(snap.PriorChainMetadata)
 	} else {
-		update = update.ClearChainMetadata()
+		update.ClearChainMetadata()
 	}
 
 	if snap.ContentRewritten {
@@ -1325,7 +1156,7 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 		// (event.Content). If the user edited it, or a later fold rewrote it, that newer text wins:
 		// the rest of the fold is still undone, but the content and its embedding are left alone.
 		if entMemory.Content == event.Content {
-			update = update.SetContent(snap.PriorContent)
+			update.SetContent(snap.PriorContent)
 			if err := restoreSurvivorEmbeddingTx(ctx, tx, entMemory.ID, snap); err != nil {
 				return err
 			}
@@ -1414,45 +1245,29 @@ func (d *Datastore) restoreAbsorbedMemoriesTx(ctx context.Context, tx *ent.Tx, u
 	if len(reactivated) == 0 {
 		return nil
 	}
+	return d.warnOfMissingEmbeddingsTx(ctx, tx, userID, event.ID, reactivated)
+}
 
-	// Folds before #250 hard-deleted absorbed embeddings. A reactivated row without one is active but
-	// invisible to recall until something re-embeds it.
-	active, err := tx.Memory.Query().
+// warnOfMissingEmbeddingsTx logs the reactivated memories that have no embedding. Folds before #250
+// hard-deleted absorbed embeddings, and a memory without one is active but invisible to recall until
+// something re-embeds it.
+func (d *Datastore) warnOfMissingEmbeddingsTx(ctx context.Context, tx *ent.Tx, userID, eventID uuid.UUID, reactivated []uuid.UUID) error {
+	unembedded, err := tx.Memory.Query().
 		Where(
 			memory.IDIn(reactivated...),
 			memory.HasOwnerWith(user.ID(userID)),
 			memory.StatusEQ(memory.StatusActive),
+			memoryHasNoEmbedding(),
 		).
-		IDs(ctx)
-	if err != nil || len(active) == 0 {
-		return err
-	}
-	embedded, err := tx.Embedding.Query().
-		Where(embedding.HasMemoryWith(memory.IDIn(active...))).
-		QueryMemory().
 		IDs(ctx)
 	if err != nil {
 		return err
 	}
-	hasEmbedding := make(map[uuid.UUID]struct{}, len(embedded))
-	for _, id := range embedded {
-		hasEmbedding[id] = struct{}{}
-	}
-	var unembedded []uuid.UUID
-	for _, id := range active {
-		if _, ok := hasEmbedding[id]; !ok {
-			unembedded = append(unembedded, id)
-		}
-	}
 	if len(unembedded) > 0 {
-		ids := make([]string, len(unembedded))
-		for i, id := range unembedded {
-			ids[i] = id.String()
-		}
 		d.logger.Warn("fold undo reactivated memories that have no embedding; they need a backfill re-embed before recall can find them",
-			zap.String("merge_event_id", event.ID.String()),
+			zap.String("merge_event_id", eventID.String()),
 			zap.String("user_id", userID.String()),
-			zap.Strings("memory_ids", ids),
+			zap.Stringers("memory_ids", unembedded),
 		)
 	}
 	return nil

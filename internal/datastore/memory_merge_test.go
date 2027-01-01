@@ -65,18 +65,28 @@ func TestListMemoryMergeEvents_HidesCreates(t *testing.T) {
 	require.NoError(t, insertMemoryMergeTestUser(t, ds, userID))
 	require.NoError(t, insertMemoryMergeTestChat(t, ds, userID, chatID))
 
-	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, models.MemoryMergeGroupProposal{
-		CanonicalContent: "Singleton fact",
-		Scope:            "User",
-		Confidence:       models.MemoryConfidenceMedium,
-	}, 1, nil, nil, testEmbeddingVector(), uuid.Nil, nil, nil)
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID: chatID,
+		Group: models.MemoryMergeGroupProposal{
+			CanonicalContent: "Singleton fact",
+			Scope:            "User",
+			Confidence:       models.MemoryConfidenceMedium,
+		},
+		DuplicatesFolded: 1,
+		Embedding:        testEmbeddingVector(),
+	})
 	require.NoError(t, err)
 
-	_, err = ds.PersistMemoryMergeGroup(ctx, userID, chatID, models.MemoryMergeGroupProposal{
-		CanonicalContent: "Batch-collapsed fact",
-		Scope:            "User",
-		Confidence:       models.MemoryConfidenceMedium,
-	}, 3, nil, nil, testEmbeddingVector(), uuid.Nil, nil, nil)
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, MemoryMergeInput{
+		ChatID: chatID,
+		Group: models.MemoryMergeGroupProposal{
+			CanonicalContent: "Batch-collapsed fact",
+			Scope:            "User",
+			Confidence:       models.MemoryConfidenceMedium,
+		},
+		DuplicatesFolded: 3,
+		Embedding:        testEmbeddingVector(),
+	})
 	require.NoError(t, err)
 
 	listed, err := ds.ListMemoryMergeEvents(ctx, userID, 1, 10, models.MemoryMergeEventFilters{})
@@ -111,9 +121,13 @@ func TestPersistMemoryLinkGroup_LinksAndUndo(t *testing.T) {
 		Embedding:  testEmbeddingVector(),
 	}}
 
-	event, err := ds.PersistMemoryLinkGroup(ctx, userID, chatID, "User",
-		"Apple Cobbler event (technical/emotional/narrative registers)",
-		[]uuid.UUID{techID, emoID}, newMembers, nil, nil, uuid.Nil)
+	event, err := ds.PersistMemoryLinkGroup(ctx, userID, MemoryLinkInput{
+		ChatID:            chatID,
+		Scope:             "User",
+		Label:             "Apple Cobbler event (technical/emotional/narrative registers)",
+		ExistingMemberIDs: []uuid.UUID{techID, emoID},
+		NewMembers:        newMembers,
+	})
 	require.NoError(t, err)
 	require.NotNil(t, event)
 	require.Equal(t, models.MemoryMergeTypeLink, event.MergeType)
@@ -253,21 +267,31 @@ func TestAutoPin_AppliesToEveryMemoryCreationPath(t *testing.T) {
 			return mem.ID
 		},
 		"checkpoint_fold": func(t *testing.T, ds *Datastore, userID, chatID, personalityID uuid.UUID, scope string) uuid.UUID {
-			mem, err := ds.PersistMemoryMergeGroup(context.Background(), userID, chatID, models.MemoryMergeGroupProposal{
-				CanonicalContent: "Prefers oolong",
-				Scope:            scope,
-				Confidence:       models.MemoryConfidenceMedium,
-			}, 2, nil, nil, testEmbeddingVector(), personalityID, nil, nil)
+			mem, err := ds.PersistMemoryMergeGroup(context.Background(), userID, MemoryMergeInput{
+				ChatID: chatID,
+				Group: models.MemoryMergeGroupProposal{
+					CanonicalContent: "Prefers oolong",
+					Scope:            scope,
+					Confidence:       models.MemoryConfidenceMedium,
+				},
+				DuplicatesFolded:    2,
+				Embedding:           testEmbeddingVector(),
+				ActivePersonalityID: personalityID,
+			})
 			require.NoError(t, err)
 			return mem.ID
 		},
 		"checkpoint_link": func(t *testing.T, ds *Datastore, userID, chatID, personalityID uuid.UUID, scope string) uuid.UUID {
 			existingID := uuid.New()
 			require.NoError(t, insertMemoryMergeTestMemory(t, ds, existingID, userID, chatID, entmemory.Scope(scope), "Tea ritual matters", nil))
-			event, err := ds.PersistMemoryLinkGroup(context.Background(), userID, chatID, scope, "Tea",
-				[]uuid.UUID{existingID},
-				[]LinkGroupNewMember{{Content: "Prefers oolong", Confidence: models.MemoryConfidenceMedium, Embedding: testEmbeddingVector()}},
-				nil, nil, personalityID)
+			event, err := ds.PersistMemoryLinkGroup(context.Background(), userID, MemoryLinkInput{
+				ChatID:              chatID,
+				Scope:               scope,
+				Label:               "Tea",
+				ExistingMemberIDs:   []uuid.UUID{existingID},
+				NewMembers:          []LinkGroupNewMember{{Content: "Prefers oolong", Confidence: models.MemoryConfidenceMedium, Embedding: testEmbeddingVector()}},
+				ActivePersonalityID: personalityID,
+			})
 			require.NoError(t, err)
 			require.NotNil(t, event)
 			created, err := ds.dbClient.Memory.Query().
@@ -352,8 +376,14 @@ func TestPersistMemoryLinkGroup_LeavesOutAnArchivedMember(t *testing.T) {
 			sources = append(sources, models.MemoryMergeSourceMember{MemoryID: &id, Content: "m", Scope: "User"})
 		}
 
-		event, err := ds.PersistMemoryLinkGroup(ctx, userID, chatID, "User", "label", existing,
-			[]LinkGroupNewMember{{Content: "new", Embedding: testEmbeddingVector()}}, sources, nil, uuid.Nil)
+		event, err := ds.PersistMemoryLinkGroup(ctx, userID, MemoryLinkInput{
+			ChatID:            chatID,
+			Scope:             "User",
+			Label:             "label",
+			ExistingMemberIDs: existing,
+			NewMembers:        []LinkGroupNewMember{{Content: "new", Embedding: testEmbeddingVector()}},
+			SourceMembers:     sources,
+		})
 		require.NoError(t, err)
 
 		created, err := ds.dbClient.Memory.Query().Where(entmemory.Content("new")).Only(ctx)
