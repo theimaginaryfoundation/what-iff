@@ -365,7 +365,11 @@ func (s *liveSegmenter) finish(ctx context.Context, msg *models.ChatMessage) (mo
 // say synthesises one piece as the next segment.
 func (s *liveSegmenter) say(ctx context.Context, piece string) (models.SpeechTrackStatus, string, bool) {
 	a, l := s.l.a, s.l
+	// Work cut short by a shutdown or a lost lease is carried on by another worker: nothing failed.
 	warn := func(msg string, err error) {
+		if ctx.Err() != nil {
+			return
+		}
 		a.logger.Warn(msg, zap.String("track_id", l.trackID.String()), zap.Int("seq", s.seq), zap.Error(err))
 	}
 	decision, allowed, err := a.checkSpeechQuota(ctx, l.userID)
