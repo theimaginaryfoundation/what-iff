@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 )
 
 // GeneratedImage is one image produced by an ImageGenerator.
@@ -319,7 +320,7 @@ type imageAPIError struct {
 func (e *imageAPIError) Error() string {
 	body := strings.TrimSpace(e.Body)
 	if len(body) > 500 {
-		body = body[:500] + "…"
+		body = utils.TruncateBytes(body, 500) + "…"
 	}
 	return fmt.Sprintf("image API returned status %d: %s", e.Status, body)
 }

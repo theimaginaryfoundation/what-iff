@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -1145,7 +1146,7 @@ func truncateForError(s string, max int) string {
 	if max <= 0 || len(s) <= max {
 		return s
 	}
-	return s[:max] + "...(truncated)"
+	return utils.TruncateBytes(s, max) + "...(truncated)"
 }
 
 func sessionKeyForServer(server *models.MCPServer) string {

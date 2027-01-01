@@ -32,7 +32,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 ## Dependencies
 
 - **Inbound:** `internal/agent` (`mcp_tools.go`, tool dispatch path).
-- **Outbound:** standard `net/http`, `encoding/json`, `internal/models`, `internal/netguard`.
+- **Outbound:** standard `net/http`, `encoding/json`, `internal/models`, `internal/netguard`, `internal/utils` (short error texts).
 
 ## Non-obvious decisions
 

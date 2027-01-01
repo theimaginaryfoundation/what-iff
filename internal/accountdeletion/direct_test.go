@@ -3,6 +3,7 @@ package accountdeletion
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,6 +85,12 @@ func TestScheduleHookFailureIsRecorded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.AccountDeletionScheduled, rec.Status)
 	require.Equal(t, "stripe is down", rec.Refs[ScheduleHookFailedRef("billing")])
+}
+
+// An error can quote another service's answer. What is kept of it has to be text the database takes.
+func TestShortErrorIsStorableText(t *testing.T) {
+	require.Equal(t, strings.Repeat("a", 199), shortError(errors.New(strings.Repeat("a", 199)+"é and more")), "no half character at the cut")
+	require.Equal(t, "bad \uFFFD byte", shortError(errors.New("bad \x00\xff byte")))
 }
 
 func TestDeleteNowOfAMissingAccount(t *testing.T) {

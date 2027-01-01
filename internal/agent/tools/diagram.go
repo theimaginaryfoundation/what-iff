@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/drawio"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
+	"github.com/theimaginaryfoundation/what-iff/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -24,7 +25,7 @@ const (
 	diagramToolName = "diagram"
 	// diagramListMax caps the elements one list returns; the outline still names every one.
 	diagramListMax = 400
-	// diagramOutlineMax caps the outline's characters.
+	// diagramOutlineMax caps the outline's bytes.
 	diagramOutlineMax = 20000
 )
 
@@ -386,7 +387,7 @@ func (t *DiagramTool) read(ctx context.Context, chat *models.Chat, a diagramArgs
 	}
 	res.Outline = drawio.Outline(pages)
 	if len(res.Outline) > diagramOutlineMax {
-		res.Outline = res.Outline[:diagramOutlineMax] + "\n…"
+		res.Outline = utils.TruncateBytes(res.Outline, diagramOutlineMax) + "\n…"
 	}
 	res.Pages, res.Note = capElements(pages, diagramListMax)
 	res.Preview = t.showPreview(ctx, att)

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -354,6 +355,11 @@ func TestImagePostJSONSurfacesCancellationDuringABackoff(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded, "the caller learns it was cancelled, not throttled")
 	var apiErr *imageAPIError
 	require.True(t, errors.As(err, &apiErr), "the throttling that preceded it is kept for logs")
+}
+
+func TestImageAPIErrorKeepsCharactersWhole(t *testing.T) {
+	err := &imageAPIError{Status: http.StatusBadRequest, Body: strings.Repeat("a", 499) + "界 and more"}
+	require.Equal(t, "image API returned status 400: "+strings.Repeat("a", 499)+"…", err.Error())
 }
 
 func TestImageDownloadWaitsForAResultThatIsNotThereYet(t *testing.T) {
