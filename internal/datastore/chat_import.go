@@ -50,7 +50,9 @@ func (d *Datastore) ImportChats(ctx context.Context, userID uuid.UUID, convs []m
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		d.importOneConversation(ctx, userID, convs[i], result)
+		if err := d.importOneConversation(ctx, userID, convs[i], result); err != nil {
+			return result, err
+		}
 		if onProgress != nil {
 			onProgress(result.Imported, result.Skipped)
 		}
@@ -59,12 +61,8 @@ func (d *Datastore) ImportChats(ctx context.Context, userID uuid.UUID, convs []m
 	return result, nil
 }
 
-// Reasons a conversation is left out of an import without an error of its own: the account already has
-// it, or the import was cancelled, which ImportChats reports itself.
-var (
-	errChatAlreadyImported = errors.New("chat already imported")
-	errImportCancelled     = errors.New("chat import cancelled")
-)
+// errChatAlreadyImported leaves a conversation out of an import because the account already has it.
+var errChatAlreadyImported = errors.New("chat already imported")
 
 // importStepError says which step of saving a conversation failed. The person is told only the step;
 // the cause goes to the log.
@@ -78,14 +76,15 @@ func (e *importStepError) Unwrap() error { return e.cause }
 
 // importOneConversation attempts to persist a single conversation in its own transaction.
 // All per-conversation failures are logged with full detail server-side and appended as redacted
-// messages to result; the function always returns so the caller continues to the next conversation.
-func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID, conv models.ImportConversation, result *models.ImportResult) {
+// messages to result, and the caller continues to the next conversation. The one error returned is the
+// context's, when the import was cancelled part-way: that is not the conversation's fault.
+func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID, conv models.ImportConversation, result *models.ImportResult) error {
 	fail := func(reason string) {
 		result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: %s", models.TruncateImportTitle(conv.Title), reason))
 	}
 	if conv.ImportHash == "" {
 		fail("empty import hash; skipping")
-		return
+		return nil
 	}
 
 	// Contain panics to this conversation: inTx has rolled its transaction back, so record a redacted
@@ -110,8 +109,10 @@ func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID,
 		result.ImportedIDs = append(result.ImportedIDs, chatID)
 	case errors.Is(err, errChatAlreadyImported):
 		result.Skipped++
-	case errors.Is(err, errImportCancelled):
-		// Nothing to record: ImportChats sees the cancellation and returns it.
+	case ctx.Err() != nil:
+		// The context is asked, not the error, because a driver can report a query that was cut off as
+		// an error of its own ("interrupt", a closed connection) that is not context.Canceled.
+		return ctx.Err()
 	default:
 		step := "saving the conversation" // the transaction could not start or commit
 		if failed := (*importStepError)(nil); errors.As(err, &failed) {
@@ -120,6 +121,7 @@ func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID,
 		d.logger.Error("chat import: conversation failed", zap.String("title", conv.Title), zap.String("step", step), zap.Error(err))
 		fail("database error " + step)
 	}
+	return nil
 }
 
 // normalizeImportedMessageTimes preserves archive transcript order under the datastore's
@@ -179,12 +181,6 @@ func importConversationTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, con
 			entchat.Or(dedup...),
 		).
 		Exist(ctx)
-	if err != nil && ctx.Err() != nil {
-		// Not this conversation's fault: the outer loop detects the cancellation and returns early.
-		// The context is asked, not the error, because a driver can report a query that was cut off as
-		// an error of its own ("interrupt", a closed connection) that is not context.Canceled.
-		return uuid.Nil, errImportCancelled
-	}
 	if err != nil {
 		return uuid.Nil, &importStepError{"during dedup check", err}
 	}

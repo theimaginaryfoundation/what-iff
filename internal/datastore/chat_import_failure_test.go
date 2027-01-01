@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -64,22 +65,59 @@ func TestImportChats_LeavesOutABadConversationAndGoesOn(t *testing.T) {
 	require.Equal(t, result.ImportedIDs, []uuid.UUID{chat.ID})
 }
 
-// A cancelled import stops with what it has, and blames no conversation for it.
+// An import cancelled part-way through a conversation stops there, leaves nothing of it behind and
+// blames no conversation, also when it was the last one.
 func TestImportChats_StopsWhenCancelled(t *testing.T) {
-	ds, cleanup := newTestDatastore(t, createGeneratedTestSchema)
-	defer cleanup()
-	userID := uuid.New()
-	createTestUser(t, ds, userID)
-	ctx, cancel := context.WithCancel(context.Background())
-	ds.dbClient.Chat.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
-		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
-			cancel()
-			return next.Query(ctx, q)
-		})
-	}))
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	conversation := func(title string) models.ImportConversation {
+		return models.ImportConversation{
+			Title: title, CreatedAt: now, ImportHash: title,
+			Messages: []models.ChatMessage{{Message: "hello", Origin: models.MessageOriginUser, SentAt: now}},
+		}
+	}
+	for _, step := range []string{"checking for a copy", "creating the chat", "creating the messages"} {
+		for _, rest := range [][]models.ImportConversation{nil, {conversation("next")}} {
+			t.Run(fmt.Sprintf("%s, %d after it", step, len(rest)), func(t *testing.T) {
+				ds, cleanup := newTestDatastore(t, createGeneratedTestSchema)
+				defer cleanup()
+				userID := uuid.New()
+				createTestUser(t, ds, userID)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				saved := 0
+				cancelAt := func(at string) {
+					// The first conversation is saved whole; the second is cut off.
+					if at == step && saved == 1 {
+						cancel()
+					}
+				}
+				ds.dbClient.Chat.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+					return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+						cancelAt("checking for a copy")
+						return next.Query(ctx, q)
+					})
+				}))
+				cancelOnWrite := func(at string) ent.Hook {
+					return func(next ent.Mutator) ent.Mutator {
+						return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+							cancelAt(at)
+							return next.Mutate(ctx, m)
+						})
+					}
+				}
+				ds.dbClient.Chat.Use(cancelOnWrite("creating the chat"))
+				ds.dbClient.ChatMessage.Use(cancelOnWrite("creating the messages"))
 
-	convs := []models.ImportConversation{{Title: "a", ImportHash: "a"}, {Title: "b", ImportHash: "b"}}
-	result, err := ds.ImportChats(ctx, userID, convs, nil)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, &models.ImportResult{Errors: []string{}}, result)
+				convs := append([]models.ImportConversation{conversation("saved"), conversation("cut off")}, rest...)
+				result, err := ds.ImportChats(ctx, userID, convs, func(imported, _ int) { saved = imported })
+
+				require.ErrorIs(t, err, context.Canceled)
+				require.Empty(t, result.Errors)
+				require.Equal(t, 1, result.Imported)
+				chats, err := ds.dbClient.Chat.Query().IDs(context.Background())
+				require.NoError(t, err)
+				require.Equal(t, result.ImportedIDs, chats)
+			})
+		}
+	}
 }
