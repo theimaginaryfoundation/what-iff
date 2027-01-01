@@ -31,7 +31,7 @@ const threadRehydrationJobType = "thread_rehydration"
 // The dead jobs are marked failed.
 func (d *Datastore) ReleaseDeadChatRehydration(ctx context.Context, userID, chatID uuid.UUID, staleAfter time.Duration) (released bool, err error) {
 	cutoff := time.Now().Add(-staleAfter)
-	err = d.withRehydrationTx(ctx, func(tx *ent.Tx) error {
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
 		// The failed count, not a read before it, decides: of two callers only one fails the job, so
 		// the other cannot release the claim the first goes on to make.
 		dead, err := failRehydrationJobsTx(ctx, tx, userID, "Interrupted by a server restart",
@@ -56,7 +56,7 @@ func (d *Datastore) ReleaseDeadChatRehydration(ctx context.Context, userID, chat
 // InterruptChatRehydration ends a summary run this process is about to abandon: its job is marked
 // failed and its chat released. A run that has already finished is left alone.
 func (d *Datastore) InterruptChatRehydration(ctx context.Context, userID, chatID, jobID uuid.UUID, message string) error {
-	return d.withRehydrationTx(ctx, func(tx *ent.Tx) error {
+	return d.inTx(ctx, func(tx *ent.Tx) error {
 		n, err := failRehydrationJobsTx(ctx, tx, userID, message, job.ID(jobID))
 		if err != nil || n == 0 {
 			return err
@@ -118,18 +118,6 @@ func (d *Datastore) ReleaseDeadRehydrations(ctx context.Context, staleAfter time
 		}
 	}
 	return released, errors.Join(errs...)
-}
-
-func (d *Datastore) withRehydrationTx(ctx context.Context, fn func(tx *ent.Tx) error) error {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
 }
 
 func unfinishedRehydrationJob(userID uuid.UUID) predicate.Job {
