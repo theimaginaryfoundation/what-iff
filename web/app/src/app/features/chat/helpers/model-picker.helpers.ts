@@ -1,7 +1,18 @@
 import { Model } from '../../../core/models/model.model';
 import { compareModelsByName, modelTierRank } from '../../../core/utils/model-display.helpers';
 
-export const MODEL_PROVIDER_ORDER = ['openai', 'anthropic', 'zai', 'google', 'mistral', 'deepseek', 'qwen', 'xiaomi', 'meta'] as const;
+export const MODEL_PROVIDER_ORDER = [
+  'openai',
+  'anthropic',
+  'zai',
+  'google',
+  'mistral',
+  'deepseek',
+  'qwen',
+  'xiaomi',
+  'meta',
+  'moonshot',
+] as const;
 
 /** A tier bucket for the "by tier" view: rank 1–4, or null for untiered models. */
 export interface ModelTierGroup {
@@ -53,6 +64,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   qwen: 'Qwen',
   xiaomi: 'MiMo',
   meta: 'Muse',
+  moonshot: 'Kimi',
   // Models enabled on an account's own connections (ADR 0x027), by the preset they came from.
   openrouter: 'OpenRouter',
   ollama: 'Ollama',

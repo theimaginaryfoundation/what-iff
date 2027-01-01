@@ -337,6 +337,7 @@ func TestNormalizeModelProvider(t *testing.T) {
 		{name: "qwen", raw: "qwen", want: entmodel.ProviderQwen},
 		{name: "xiaomi", raw: "xiaomi", want: entmodel.ProviderXiaomi},
 		{name: "meta", raw: "meta", want: entmodel.ProviderMeta},
+		{name: "moonshot", raw: "moonshot", want: entmodel.ProviderMoonshot},
 		{name: "unknown", raw: "bogus", wantErr: ErrInvalidProvider},
 	}
 	for _, tt := range tests {

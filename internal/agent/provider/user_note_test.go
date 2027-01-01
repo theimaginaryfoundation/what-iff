@@ -22,6 +22,7 @@ var (
 	_ UserNoteAppender = (*MistralAdapter)(nil)
 	_ UserNoteAppender = (*QwenAdapter)(nil)
 	_ UserNoteAppender = (*MetaAdapter)(nil)
+	_ UserNoteAppender = (*MoonshotAdapter)(nil)
 	_ UserNoteAppender = (*ConnectionChatAdapter)(nil)
 	_ UserNoteAppender = (*MockAdapter)(nil)
 )

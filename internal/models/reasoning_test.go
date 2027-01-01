@@ -136,6 +136,10 @@ func TestReasoningSupportFor(t *testing.T) {
 		{"meta", "muse-ember-1.1", ReasoningSupportAlways},
 		{"meta", "muse-spark-1.3", ReasoningSupportAlways},
 		{"meta", "muse-image-2.0", ReasoningSupportNone},
+		{"moonshot", "kimi-k3", ReasoningSupportAlways},
+		{"moonshot", "kimi-k3.1-pro", ReasoningSupportAlways},
+		{"moonshot", "kimi-k3.2-flash", ReasoningSupportAlways},
+		{"moonshot", "kimi-k2.6", ReasoningSupportNone},
 		{"", "claude-sonnet-5", ReasoningSupportOptional}, // provider from the seed catalog
 	}
 	for _, c := range cases {
@@ -196,6 +200,8 @@ func TestNativeReasoningEffort(t *testing.T) {
 		{"meta", "muse-ember-1.1", ReasoningEffortLow}, // what is sent unasked, not Meta's own default
 		{"meta", "muse-spark-1.3", ReasoningEffortLow},
 		{"meta", "muse-image-2.0", ReasoningEffortOff},
+		{"moonshot", "kimi-k3.1-pro", ReasoningEffortLow}, // what is sent unasked, not Moonshot's own default
+		{"moonshot", "kimi-k2.6", ReasoningEffortOff},
 		{"openai", "unknown-model", ReasoningEffortOff},
 	}
 	for _, c := range cases {
@@ -227,6 +233,9 @@ func TestReasoningEffortAboveNative(t *testing.T) {
 	assert.Empty(t, ReasoningEffortAboveNative("meta", "muse-ember-1.1", ReasoningEffortLow), "low is what Muse is sent unasked")
 	assert.Equal(t, ReasoningEffortMedium, ReasoningEffortAboveNative("meta", "muse-ember-1.1", ReasoningEffortMedium))
 	assert.Equal(t, ReasoningEffortHigh, ReasoningEffortAboveNative("meta", "muse-spark-1.3", ReasoningEffortHigh))
+	assert.Empty(t, ReasoningEffortAboveNative("moonshot", "kimi-k3", ReasoningEffortLow), "low is what Kimi is sent unasked")
+	assert.Equal(t, ReasoningEffortMedium, ReasoningEffortAboveNative("moonshot", "kimi-k3", ReasoningEffortMedium))
+	assert.Equal(t, ReasoningEffortHigh, ReasoningEffortAboveNative("moonshot", "kimi-k3.1-pro", ReasoningEffortHigh))
 	assert.Equal(t, ReasoningEffortLow, ReasoningEffortAboveNative("openai", "gpt-5.1", ReasoningEffortLow))
 	assert.Empty(t, ReasoningEffortAboveNative("openai", "gpt-5.1", ReasoningEffortOff))
 	assert.Empty(t, ReasoningEffortAboveNative("openai", "gpt-5.1", ""))

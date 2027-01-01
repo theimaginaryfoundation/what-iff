@@ -97,6 +97,7 @@ func TestWrapSafetyViolationErrorAttributesTheCallersProvider(t *testing.T) {
 		{"qwen", models.SafetyViolationProviderQwen, "Qwen API call failed: " + blocked},
 		{"xiaomi", models.SafetyViolationProviderXiaomi, "Xiaomi API call failed: " + blocked},
 		{"meta", models.SafetyViolationProviderMeta, "Meta API call failed: " + blocked},
+		{"moonshot", models.SafetyViolationProviderMoonshot, "Moonshot API call failed: " + blocked},
 		{"local", models.SafetyViolationProviderLocal, "local model API call failed: " + blocked},
 	}
 
@@ -145,6 +146,7 @@ func TestParseSafetyViolationErrorFallsBackToTheMessage(t *testing.T) {
 		{"Qwen API call failed: " + blocked, models.SafetyViolationProviderQwen},
 		{"local model API call failed: " + blocked, models.SafetyViolationProviderLocal},
 		{"Meta API call failed: " + blocked, models.SafetyViolationProviderMeta},
+		{"Moonshot API call failed: " + blocked, models.SafetyViolationProviderMoonshot},
 		{"bad metadata: " + blocked, models.SafetyViolationProviderOpenAI},
 		{"something unattributable: " + blocked, models.SafetyViolationProviderOpenAI},
 	} {

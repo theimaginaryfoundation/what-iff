@@ -19,6 +19,7 @@ const (
 	SafetyViolationProviderQwen      SafetyViolationProvider = "qwen"
 	SafetyViolationProviderXiaomi    SafetyViolationProvider = "xiaomi"
 	SafetyViolationProviderMeta      SafetyViolationProvider = "meta"
+	SafetyViolationProviderMoonshot  SafetyViolationProvider = "moonshot"
 	SafetyViolationProviderLocal     SafetyViolationProvider = "local"
 	// A provider connection's (ADR 0x027): OpenRouter, or any compatible server.
 	// A server on this computer reports as local.
