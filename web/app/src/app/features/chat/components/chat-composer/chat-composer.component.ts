@@ -520,7 +520,7 @@ let nextPreviewId = 0;
                     <span aria-hidden="true">{{ personaButtonLabel().charAt(0) }}</span>
                     {{ personaButtonLabel() }}
                   </button>
-                  <button type="button" role="menuitem" (click)="openGalleryFromMenu()">
+                  <button type="button" role="menuitem" (click)="openGalleryPicker()">
                     <ui-image-icon [size]="13" />
                     Add from gallery
                   </button>
@@ -2066,18 +2066,8 @@ export class ChatComposerComponent {
     this.plusOpen.update(v => !v);
   }
 
-  openGalleryFromMenu(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.modePickerOpen.set(false);
-    this.openGalleryPicker();
-  }
-
   openSketchFromMenu(): void {
     this.closeAuxiliaryPopovers();
-    this.plusOpen.set(false);
     this.sketchRequested.emit();
   }
 
@@ -2085,11 +2075,8 @@ export class ChatComposerComponent {
   readonly fileBadge = fileBadge;
 
   openGalleryPicker(): void {
+    this.closeAuxiliaryPopovers();
     this.slashOpen.set(false);
-    this.emojiOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.modePickerOpen.set(false);
     this.galleryOpen.set(true);
     this.galleryBusy.set(false);
     this.galleryError.set(null);
@@ -2118,20 +2105,12 @@ export class ChatComposerComponent {
   }
 
   openEmojiPicker(): void {
-    this.plusOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.galleryOpen.set(false);
-    this.modePickerOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.emojiOpen.set(true);
   }
 
   openModePicker(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.galleryOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.slashOpen.set(false);
     this.modePickerOpen.set(true);
     this.modeFilter.set('');
@@ -2155,10 +2134,7 @@ export class ChatComposerComponent {
   }
 
   openSkillPicker(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.galleryOpen.set(false);
-    this.modePickerOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.slashOpen.set(false);
     this.skillPickerOpen.set(true);
     this.skillFilter.set('');
@@ -2190,11 +2166,7 @@ export class ChatComposerComponent {
   }
 
   openThreadPicker(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.galleryOpen.set(false);
-    this.modePickerOpen.set(false);
-    this.skillPickerOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.slashOpen.set(false);
     this.threadPickerOpen.set(true);
   }
