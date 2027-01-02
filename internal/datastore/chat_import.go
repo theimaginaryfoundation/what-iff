@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	entuser "github.com/theimaginaryfoundation/what-iff/ent/user"
-	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"github.com/google/uuid"
@@ -50,7 +50,9 @@ func (d *Datastore) ImportChats(ctx context.Context, userID uuid.UUID, convs []m
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		d.importOneConversation(ctx, userID, convs[i], result)
+		if err := d.importOneConversation(ctx, userID, convs[i], result); err != nil {
+			return result, err
+		}
 		if onProgress != nil {
 			onProgress(result.Imported, result.Skipped)
 		}
@@ -59,42 +61,67 @@ func (d *Datastore) ImportChats(ctx context.Context, userID uuid.UUID, convs []m
 	return result, nil
 }
 
+// errChatAlreadyImported leaves a conversation out of an import because the account already has it.
+var errChatAlreadyImported = errors.New("chat already imported")
+
+// importStepError says which step of saving a conversation failed. The person is told only the step;
+// the cause goes to the log.
+type importStepError struct {
+	step  string
+	cause error
+}
+
+func (e *importStepError) Error() string { return e.step + ": " + e.cause.Error() }
+func (e *importStepError) Unwrap() error { return e.cause }
+
 // importOneConversation attempts to persist a single conversation in its own transaction.
 // All per-conversation failures are logged with full detail server-side and appended as redacted
-// messages to result; the function always returns so the caller continues to the next conversation.
-func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID, conv models.ImportConversation, result *models.ImportResult) {
+// messages to result, and the caller continues to the next conversation. The one error returned is the
+// context's, when the import was cancelled part-way: that is not the conversation's fault.
+func (d *Datastore) importOneConversation(ctx context.Context, userID uuid.UUID, conv models.ImportConversation, result *models.ImportResult) error {
+	fail := func(reason string) {
+		result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: %s", models.TruncateImportTitle(conv.Title), reason))
+	}
 	if conv.ImportHash == "" {
-		result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: empty import hash; skipping", models.TruncateImportTitle(conv.Title)))
-		return
+		fail("empty import hash; skipping")
+		return nil
 	}
 
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error("chat import: failed to start transaction",
-			zap.String("title", conv.Title), zap.Error(err))
-		result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: failed to start transaction", models.TruncateImportTitle(conv.Title)))
-		return
-	}
-
-	// Contain panics to this conversation: roll back its transaction and record a redacted error,
-	// then return normally so the outer loop continues. A single malformed conversation must not be
-	// able to abort the entire import batch (the job's top-level recover would fail the whole import).
+	// Contain panics to this conversation: inTx has rolled its transaction back, so record a redacted
+	// error and return normally, and the outer loop continues. A single malformed conversation must not
+	// be able to abort the entire import batch (the job's top-level recover would fail the whole import).
 	defer func() {
 		if v := recover(); v != nil {
-			d.logger.Error("chat import: panic during conversation; rolling back and skipping",
+			d.logger.Error("chat import: panic during conversation; rolled back and skipping",
 				zap.String("title", conv.Title),
 				zap.Any("panic", v),
 				zap.ByteString("stack", debug.Stack()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: unexpected error; skipped", models.TruncateImportTitle(conv.Title)))
+			fail("unexpected error; skipped")
 		}
 	}()
 
-	if d.persistImportedConversation(ctx, tx, userID, conv, result) {
+	chatID, err := inTxResult(ctx, d, func(tx *ent.Tx) (uuid.UUID, error) {
+		return importConversationTx(ctx, tx, userID, conv)
+	})
+	switch {
+	case err == nil:
 		result.Imported++
+		result.ImportedIDs = append(result.ImportedIDs, chatID)
+	case errors.Is(err, errChatAlreadyImported):
+		result.Skipped++
+	case ctx.Err() != nil:
+		// The context is asked, not the error, because a driver can report a query that was cut off as
+		// an error of its own ("interrupt", a closed connection) that is not context.Canceled.
+		return ctx.Err()
+	default:
+		step := "saving the conversation" // the transaction could not start or commit
+		if failed := (*importStepError)(nil); errors.As(err, &failed) {
+			step = failed.step
+		}
+		d.logger.Error("chat import: conversation failed", zap.String("title", conv.Title), zap.String("step", step), zap.Error(err))
+		fail("database error " + step)
 	}
+	return nil
 }
 
 // normalizeImportedMessageTimes preserves archive transcript order under the datastore's
@@ -138,16 +165,9 @@ func importedTimeInRange(t time.Time) bool {
 	return year >= 0 && year <= 9999
 }
 
-// persistImportedConversation runs dedup, create, bulk messages, and commit inside an open tx.
-// Returns true only when the conversation was committed. Skip and error paths update result in place.
-func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx, userID uuid.UUID, conv models.ImportConversation, result *models.ImportResult) (committed bool) {
-	// rollback is safe to call multiple times in pre-commit error paths; ent.Tx.Rollback is idempotent.
-	rollback := func() {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-	}
-
+// importConversationTx checks the conversation is new to the account and saves it with its messages and
+// scratchpads, returning the new chat's id. Its errors are the ones importOneConversation tells apart.
+func importConversationTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, conv models.ImportConversation) (uuid.UUID, error) {
 	// Dedup check: skip if this user already has a chat that matches either the import hash (a
 	// prior import of the same source conversation) or, for account exports, the source chat's own
 	// id (a round-trip into the origin account, where the native chat has no import_hash to match).
@@ -162,21 +182,10 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 		).
 		Exist(ctx)
 	if err != nil {
-		rollback()
-		if ctx.Err() != nil {
-			// Context was canceled; don't append a per-conversation error — the outer loop
-			// will detect cancellation on the next iteration and return early.
-			return false
-		}
-		d.logger.Error("chat import: dedup check failed",
-			zap.String("title", conv.Title), zap.Error(err))
-		result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error during dedup check", models.TruncateImportTitle(conv.Title)))
-		return false
+		return uuid.Nil, &importStepError{"during dedup check", err}
 	}
 	if exists {
-		rollback()
-		result.Skipped++
-		return false
+		return uuid.Nil, errChatAlreadyImported
 	}
 
 	// Normalize imported timestamps before both metadata calculation and persistence so the archive's
@@ -240,10 +249,7 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 					).
 					Exist(ctx)
 				if err != nil {
-					rollback()
-					d.logger.Error("chat import: mode check failed", zap.String("title", conv.Title), zap.Error(err))
-					result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error reading its mode", models.TruncateImportTitle(conv.Title)))
-					return false
+					return uuid.Nil, &importStepError{"reading its mode", err}
 				}
 				if attached {
 					create.SetActiveMoodID(*conv.ActiveMoodID)
@@ -261,18 +267,13 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 	}
 	entChat, err := create.Save(ctx)
 	if err != nil {
-		rollback()
 		// Only treat the specific import-hash uniqueness violation as a dedup race;
 		// other constraint errors (e.g. on future unique indexes) surface as real failures.
 		// String matching on the index name is intentional — see importHashIndex comment.
 		if ent.IsConstraintError(err) && strings.Contains(err.Error(), importHashIndex) {
-			result.Skipped++
-			return false
+			return uuid.Nil, errChatAlreadyImported
 		}
-		d.logger.Error("chat import: failed to create chat",
-			zap.String("title", conv.Title), zap.Error(err))
-		result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error creating chat", models.TruncateImportTitle(conv.Title)))
-		return false
+		return uuid.Nil, &importStepError{"creating chat", err}
 	}
 
 	for start := 0; start < len(messages); start += importMessageBatchSize {
@@ -299,11 +300,7 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 			}
 		}).Exec(ctx)
 		if err != nil {
-			rollback()
-			d.logger.Error("chat import: failed to bulk create messages",
-				zap.String("title", conv.Title), zap.Error(err))
-			result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error creating messages", models.TruncateImportTitle(conv.Title)))
-			return false
+			return uuid.Nil, &importStepError{"creating messages", err}
 		}
 	}
 
@@ -319,24 +316,10 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 				SetPersonalityID(personalityID).
 				SetContent(content).
 				Exec(ctx); err != nil {
-				rollback()
-				d.logger.Error("chat import: failed to create sandbox scratchpad",
-					zap.String("title", conv.Title), zap.Error(err))
-				result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error creating its scratchpad", models.TruncateImportTitle(conv.Title)))
-				return false
+				return uuid.Nil, &importStepError{"creating its scratchpad", err}
 			}
 		}
 	}
 
-	// tx.Commit() transitions the transaction to a terminal state; do not call rollback after this
-	// regardless of outcome — a second operation on an already-closed transaction will itself error.
-	if err := tx.Commit(); err != nil {
-		d.logger.Error("chat import: failed to commit transaction",
-			zap.String("title", conv.Title), zap.Error(err))
-		result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error committing", models.TruncateImportTitle(conv.Title)))
-		return false
-	}
-
-	result.ImportedIDs = append(result.ImportedIDs, entChat.ID)
-	return true
+	return entChat.ID, nil
 }
