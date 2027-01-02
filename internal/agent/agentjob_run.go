@@ -127,9 +127,13 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			}
 		}()
 
-		// A Stop can land before the run begins, and then this fails. It ends the job like any other
-		// failure or stop: left pending, the job would hold up the thread's next turns.
-		_, runErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusProcessing, "")
+		// A Stop can land before the run begins: this fails when it was handled here, and starts nothing
+		// when another API instance cancelled the row. Either ends the job like any other stop: left
+		// pending, it would hold up the thread's next turns.
+		started, runErr := a.ds.StartTurnJob(runCtx, userID, jobID)
+		if runErr == nil && !started {
+			runErr = errQueuedTurnCancelled
+		}
 		if runErr == nil {
 			if clearErr := a.ds.ClearJobDraftDeltas(runCtx, userID, jobID); clearErr != nil {
 				a.logger.Warn("failed to clear job draft deltas before async generation",
