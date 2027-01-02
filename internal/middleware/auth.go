@@ -100,6 +100,12 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 				Where(user.ID(claims.UserID)).
 				WithRoles().
 				Only(r.Context())
+			if err != nil && !ent.IsNotFound(err) {
+				// This says nothing about the session, so it must not read as a rejected one.
+				handlerutils.RespondWithError(w, logger, http.StatusServiceUnavailable, handlerutils.CodeNotSet,
+					"We couldn't check your account. Please try again.", err)
+				return
+			}
 			if err != nil {
 				logger.Info("Failed to get user for roles", zap.Error(err))
 				handlerutils.RespondWithError(w, logger, http.StatusUnauthorized, handlerutils.CodeNotSet,
