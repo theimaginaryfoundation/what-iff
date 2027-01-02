@@ -1035,7 +1035,11 @@ describe('ChatComposerComponent', () => {
       '.composer__mode-popover': () => composer.openModePicker(),
       '.composer__gallery-popover': () => composer.openGalleryPicker(),
     };
-    const before = { ...pickers, '.composer__plus-menu': () => composer.plusOpen.set(true) };
+    const before = {
+      ...pickers,
+      '.composer__plus-menu': () => composer.plusOpen.set(true),
+      '.slash-menu': () => composer.slashOpen.set(true),
+    };
     const shown = () => Object.keys(before).filter(selector => fixture.nativeElement.querySelector(selector));
     for (const [first, openFirst] of Object.entries(before)) {
       for (const [next, openNext] of Object.entries(pickers)) {
@@ -1045,6 +1049,13 @@ describe('ChatComposerComponent', () => {
         expect(shown(), `${next} opened after ${first}`).toEqual([next]);
       }
     }
+
+    composer.openEmojiPicker();
+    composer.togglePlusMenu();
+    composer.slashOpen.set(true);
+    composer.togglePlusMenu();
+    fixture.detectChanges();
+    expect(shown(), 'the + menu opened after the slash menu').toEqual(['.composer__plus-menu']);
   });
 
   describe('thread picker', () => {

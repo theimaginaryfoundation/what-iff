@@ -2047,6 +2047,7 @@ export class ChatComposerComponent {
 
   private closeAuxiliaryPopovers(): void {
     this.plusOpen.set(false);
+    this.slashOpen.set(false);
     this.emojiOpen.set(false);
     this.skillPickerOpen.set(false);
     this.threadPickerOpen.set(false);
@@ -2055,15 +2056,15 @@ export class ChatComposerComponent {
   }
 
   togglePlusMenu(): void {
-    const submenuOpen =
-      this.emojiOpen() || this.skillPickerOpen() || this.threadPickerOpen() || this.modePickerOpen() || this.galleryOpen();
-
-    if (submenuOpen) {
-      this.closeAuxiliaryPopovers();
-      return;
-    }
-
-    this.plusOpen.update(v => !v);
+    const wasOpen =
+      this.plusOpen() ||
+      this.emojiOpen() ||
+      this.skillPickerOpen() ||
+      this.threadPickerOpen() ||
+      this.modePickerOpen() ||
+      this.galleryOpen();
+    this.closeAuxiliaryPopovers();
+    this.plusOpen.set(!wasOpen);
   }
 
   openSketchFromMenu(): void {
@@ -2076,7 +2077,6 @@ export class ChatComposerComponent {
 
   openGalleryPicker(): void {
     this.closeAuxiliaryPopovers();
-    this.slashOpen.set(false);
     this.galleryOpen.set(true);
     this.galleryBusy.set(false);
     this.galleryError.set(null);
@@ -2111,7 +2111,6 @@ export class ChatComposerComponent {
 
   openModePicker(): void {
     this.closeAuxiliaryPopovers();
-    this.slashOpen.set(false);
     this.modePickerOpen.set(true);
     this.modeFilter.set('');
     if (!this.chatId()) {
@@ -2135,7 +2134,6 @@ export class ChatComposerComponent {
 
   openSkillPicker(): void {
     this.closeAuxiliaryPopovers();
-    this.slashOpen.set(false);
     this.skillPickerOpen.set(true);
     this.skillFilter.set('');
     const cid = this.chatId();
@@ -2167,7 +2165,6 @@ export class ChatComposerComponent {
 
   openThreadPicker(): void {
     this.closeAuxiliaryPopovers();
-    this.slashOpen.set(false);
     this.threadPickerOpen.set(true);
   }
 
@@ -2536,7 +2533,6 @@ export class ChatComposerComponent {
     if (this.host.nativeElement.contains(target)) return;
     this.closeAuxiliaryPopovers();
     this.closeEmojiAutocomplete();
-    this.slashOpen.set(false);
   }
 
   private tryRunSlashOnlyDraft(): boolean {
