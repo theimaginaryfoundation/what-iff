@@ -16,6 +16,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
@@ -399,6 +400,46 @@ func TestTurnEnding_PanicInABackgroundMessage(t *testing.T) {
 	require.Equal(t, models.JobStatusComplete, job.Status, "its reply was already saved")
 	require.Empty(t, job.Error)
 	require.Len(t, f.replies(t), 1)
+}
+
+// A Stop that lands before a background run has begun ends its job without a reply, whichever API
+// instance handles it: left pending, the job would hold up the thread's next turns.
+func TestTurnEnding_ABackgroundMessageStoppedBeforeItBegins(t *testing.T) {
+	stops := map[string]func(ctx context.Context, f *turnEndings, m *ent.JobMutation, next ent.Mutator) (ent.Value, error){
+		"on this instance": func(ctx context.Context, f *turnEndings, m *ent.JobMutation, next ent.Mutator) (ent.Value, error) {
+			if status, _ := m.Status(); status == entjob.StatusProcessing {
+				ids, err := m.IDs(ctx)
+				if err != nil {
+					return nil, err
+				}
+				_ = f.a.cancelRunningJob(f.userID, ids[0])
+			}
+			return next.Mutate(ctx, m)
+		},
+		"on another instance": func(ctx context.Context, _ *turnEndings, m *ent.JobMutation, next ent.Mutator) (ent.Value, error) {
+			created, err := next.Mutate(ctx, m)
+			if err == nil && m.Op().Is(ent.OpCreate) {
+				err = m.Client().Job.UpdateOneID(created.(*ent.Job).ID).SetStatus(entjob.StatusCancelled).Exec(ctx)
+			}
+			return created, err
+		},
+	}
+	for name, stop := range stops {
+		t.Run(name, func(t *testing.T) {
+			f := newTurnEndings(t)
+			f.client.Job.Use(func(next ent.Mutator) ent.Mutator {
+				return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+					return stop(ctx, f, m.(*ent.JobMutation), next)
+				})
+			})
+			ctx := context.WithValue(context.Background(), middleware.UserIDKey, f.userID)
+			started, err := f.a.HandleAgentJobPromptAsync(ctx, f.chatID, "hello", nil, nil, nil)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool { return !f.a.hasRunningJob(started.ID) }, 5*time.Second, 20*time.Millisecond)
+			require.Equal(t, models.JobStatusCancelled, f.job(t, started.ID).Status)
+			require.Empty(t, f.replies(t))
+		})
+	}
 }
 
 // A background run that works in steps and panics part-way keeps the steps it finished as a partial

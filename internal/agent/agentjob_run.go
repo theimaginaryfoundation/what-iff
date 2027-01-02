@@ -127,34 +127,33 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			}
 		}()
 
-		_, statusErr := a.ds.UpdateJobStatus(runCtx, userID, jobID, models.JobStatusProcessing, "")
-		if statusErr != nil {
-			a.logger.Error("failed to mark async webhook background job processing",
-				zap.String("job_id", jobID.String()),
-				zap.Error(statusErr),
-			)
-			outcome = telemetry.JobOutcomeFailed
-			return
+		// A Stop can land before the run begins: this fails when it was handled here, and starts nothing
+		// when another API instance cancelled the row. Either ends the job like any other stop: left
+		// pending, it would hold up the thread's next turns.
+		started, runErr := a.ds.StartTurnJob(runCtx, userID, jobID)
+		if runErr == nil && !started {
+			runErr = errQueuedTurnCancelled
 		}
-		if clearErr := a.ds.ClearJobDraftDeltas(runCtx, userID, jobID); clearErr != nil {
-			a.logger.Warn("failed to clear job draft deltas before async generation",
-				zap.String("job_id", jobID.String()),
-				zap.Error(clearErr),
+		if runErr == nil {
+			if clearErr := a.ds.ClearJobDraftDeltas(runCtx, userID, jobID); clearErr != nil {
+				a.logger.Warn("failed to clear job draft deltas before async generation",
+					zap.String("job_id", jobID.String()),
+					zap.Error(clearErr),
+				)
+			}
+			_, runErr = a.handleEphemeralPrompt(
+				runCtx,
+				chatID,
+				prompt,
+				modelOverrideID,
+				personalityOverrideID,
+				ritualIDs,
+				backgroundJob,
+				models.ActionTypeJobRun,
+				telemetry.CallPathAgentJob,
+				opts,
 			)
 		}
-
-		_, runErr := a.handleEphemeralPrompt(
-			runCtx,
-			chatID,
-			prompt,
-			modelOverrideID,
-			personalityOverrideID,
-			ritualIDs,
-			backgroundJob,
-			models.ActionTypeJobRun,
-			telemetry.CallPathAgentJob,
-			opts,
-		)
 		if RefusedByPlan(runErr) || errors.Is(runErr, ErrPromptNotChecked) || stoppedForAccount(runErr) {
 			discardRun()
 		}
