@@ -8,8 +8,9 @@ import (
 )
 
 // UploadName is the name to store an upload under: the title the person gave it, or the name of the
-// file when they gave none. A title without a known file extension gets the file's, so "v1.2
-// notes" stays recognisable as a PNG. One that looks like a path keeps only its last part.
+// file when they gave none. The name always ends in the file's type, which is what a download goes by:
+// "v1.2 notes" and "notes.jpg" both become "….png" for a PNG. A title that looks like a path keeps only
+// its last part.
 func UploadName(fileName, title string) string {
 	if title == "" {
 		return fileName
@@ -18,12 +19,15 @@ func UploadName(fileName, title string) string {
 	if title == "" {
 		return fileName
 	}
-	if _, err := utils.GetFileType(title); err == nil {
+	ext, titleExt := filepath.Ext(fileName), filepath.Ext(title)
+	if strings.EqualFold(titleExt, ext) {
 		return title
 	}
-	ext := filepath.Ext(fileName)
-	if strings.EqualFold(filepath.Ext(title), ext) {
-		return title
+	if titleType, err := utils.GetFileType(title); err == nil {
+		if fileType, err := utils.GetFileType(fileName); err == nil && fileType.ContentType == titleType.ContentType {
+			return title
+		}
+		title = strings.TrimSuffix(title, titleExt)
 	}
 	return title + ext
 }

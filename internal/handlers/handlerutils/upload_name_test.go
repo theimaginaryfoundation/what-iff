@@ -16,6 +16,8 @@ func TestUploadName(t *testing.T) {
 		{"IMG_1.png", "trips/sunset", "sunset.png"},
 		{"IMG_1.png", "v1.2 notes", "v1.2 notes.png"},
 		{"IMG_1.png", "sunset.PNG", "sunset.PNG"},
+		{"IMG_1.png", "sunset.jpg", "sunset.png"},
+		{"IMG_1.jpg", "sunset.v2.png", "sunset.v2.jpg"},
 		{"data.xyz", "table.xyz", "table.xyz"},
 		{"LICENSE", "terms", "terms"},
 	} {
