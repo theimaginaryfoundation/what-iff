@@ -4,7 +4,6 @@ import {
   ElementRef,
   HostListener,
   OnInit,
-  Renderer2,
   ViewChild,
   computed,
   inject,
@@ -28,6 +27,7 @@ import { Model } from '../../core/models/model.model';
 import { Personality } from '../../core/models/personality.model';
 import { NULL_PERSONALITY_ID } from '../../core/constants/app.constants';
 import { ExternalAuthProvider } from '../../core/auth/external-auth.provider';
+import { filenameFromContentDisposition, saveBlobAsFile } from '../../core/utils/download.helpers';
 import { listTimezones } from '../../core/utils/timezone.helpers';
 import { LockedModelsDirective, injectModelOptionLabel } from '../../core/plan/locked-models.directive';
 import { PasswordFieldComponent } from '../../shared/ui/password-field/password-field.component';
@@ -52,7 +52,6 @@ export class ProfileComponent implements OnInit {
   private memoryService: MemoryService = inject(MemoryService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly logger = inject(LoggerService);
-  private renderer: Renderer2 = inject(Renderer2);
 
   profileForm: FormGroup;
   passwordForm: FormGroup;
@@ -446,15 +445,10 @@ export class ProfileComponent implements OnInit {
       .exportMemories()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: blob => {
-          const url = URL.createObjectURL(blob);
-          const a = this.renderer.createElement('a') as HTMLAnchorElement;
-          a.href = url;
-          a.download = 'memories.zip'; // server Content-Disposition takes precedence
-          this.renderer.appendChild(document.body, a);
-          a.click();
-          this.renderer.removeChild(document.body, a);
-          URL.revokeObjectURL(url);
+        next: response => {
+          if (response.body) {
+            saveBlobAsFile(response.body, filenameFromContentDisposition(response.headers.get('Content-Disposition'), 'memories.zip'));
+          }
           this.isExportingMemories.set(false);
         },
         error: err => {
