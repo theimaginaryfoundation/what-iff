@@ -341,6 +341,23 @@ type subagentModelCapabilities struct {
 	connection *ConnectionEndpoint
 }
 
+// providerName names the model's provider in errors. A connection's model is named by its connection:
+// the catalog does not know it.
+func (c subagentModelCapabilities) providerName(modelName string) models.ModelProvider {
+	if c.connection != nil {
+		return models.ModelProvider(c.Provider)
+	}
+	return models.ProviderForModel(c.Provider, modelName)
+}
+
+// checkToolSupport refuses connector tools for a model that is not flagged tool-capable.
+func (c subagentModelCapabilities) checkToolSupport(modelName string, specs []agenttools.FunctionToolSpec) error {
+	if len(specs) == 0 || c.ToolSupport {
+		return nil
+	}
+	return errSubagentToolsUnsupported(c.providerName(modelName), modelName, len(specs))
+}
+
 // reasoningSupport is the sub-agent model's reasoning support.
 func (c subagentModelCapabilities) reasoningSupport(modelName string) models.ReasoningSupport {
 	if c.ReasoningSupport.Valid() {
@@ -472,8 +489,8 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 			replayThinking = provider.ApplyClaudeReasoning(&claudeParams, effort)
 		}
 		mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, skillIDs)
-		if len(mcpSpecs) > 0 && !caps.ToolSupport {
-			return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
+		if err := caps.checkToolSupport(modelName, mcpSpecs); err != nil {
+			return nil, err
 		}
 		// With no tools the loop is one call; it still goes through the adapter, which retries a z.ai
 		// reply cut off before any text and reports both calls.
@@ -492,8 +509,8 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 	}
 
 	mcpSpecs, mcpServers := a.getSubagentMCPFunctionToolSpecs(ctx, userID, skillIDs)
-	if len(mcpSpecs) > 0 && !caps.ToolSupport {
-		return nil, errSubagentToolsUnsupported(models.ProviderForModel(modelProvider, modelName), modelName, len(mcpSpecs))
+	if err := caps.checkToolSupport(modelName, mcpSpecs); err != nil {
+		return nil, err
 	}
 	params := modelContext.BuildOpenAIResponseParams(provider.OpenAIResponseParamsOptions{
 		Model:             modelName,
@@ -530,17 +547,14 @@ func (a *Agent) callSubagentChatCompletions(ctx context.Context, userID uuid.UUI
 // tools have been discovered; the split keeps the capability gate and provider
 // routing testable without a live MCP server.
 func (a *Agent) runSubagentChatCompletions(ctx context.Context, userID uuid.UUID, caps subagentModelCapabilities, modelName string, modelContext *provider.ModelContext, mcpSpecs []agenttools.FunctionToolSpec, mcpServers []*models.MCPServer, sandboxed bool) (*subagentCallResult, error) {
-	providerName := models.ProviderForModel(caps.Provider, modelName)
-	if caps.connection != nil {
-		providerName = models.ModelProvider(caps.Provider)
-	}
+	providerName := caps.providerName(modelName)
 	renderCtx := &chatContext{model: modelName, modelProvider: caps.Provider, modelVisionSupport: caps.VisionSupport,
 		reasoningEffort: models.EffectiveReasoningEffort(caps.reasoningSupport(modelName), subagentReasoningEffort(ctx)),
 		connection:      caps.connection}
 	params := buildOpenAIChatCompletionsParams(renderCtx, modelContext)
 
-	if len(mcpSpecs) > 0 && !caps.ToolSupport {
-		return nil, errSubagentToolsUnsupported(providerName, modelName, len(mcpSpecs))
+	if err := caps.checkToolSupport(modelName, mcpSpecs); err != nil {
+		return nil, err
 	}
 	functionTools := openAIChatCompletionFunctionTools(mcpSpecs)
 
