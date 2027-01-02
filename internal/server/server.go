@@ -834,6 +834,8 @@ func (s *Server) isAllowedOrigin(origin string) bool {
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The headers below differ by origin, so a cache must not reuse them for another one.
+		w.Header().Add("Vary", "Origin")
 		origin := r.Header.Get("Origin")
 
 		// Check if origin is allowed
@@ -857,6 +859,8 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
+	// The headers below differ by origin, so a cache must not reuse them for another one.
+	w.Header().Add("Vary", "Origin")
 	origin := r.Header.Get("Origin")
 
 	// Check if origin is allowed

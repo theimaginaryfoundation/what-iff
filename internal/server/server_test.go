@@ -131,6 +131,29 @@ func TestUnmatchedRoutesCarryCORSHeaders(t *testing.T) {
 	}
 }
 
+// The CORS headers depend on the caller's origin, so a cache must keep one answer per origin, also of
+// an origin that was refused.
+func TestAnswersVaryByOrigin(t *testing.T) {
+	t.Parallel()
+	s := &Server{router: mux.NewRouter(), config: &Config{AllowedOrigins: []string{"https://app.example.com"}}}
+	s.setupMiddleware()
+	s.router.HandleFunc("/known", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Vary", "Accept")
+	}).Methods(http.MethodGet)
+
+	for _, origin := range []string{"https://app.example.com", "https://other.example.com", ""} {
+		for _, method := range []string{http.MethodGet, http.MethodOptions} {
+			for _, path := range []string{"/known", "/unknown"} {
+				req := httptest.NewRequest(method, path, nil)
+				req.Header.Set("Origin", origin)
+				rec := httptest.NewRecorder()
+				s.router.ServeHTTP(rec, req)
+				assert.Contains(t, rec.Header().Values("Vary"), "Origin", "%s %s from %q", method, path, origin)
+			}
+		}
+	}
+}
+
 // Share links and export download links carry their credential in the path, so they are never traced.
 func TestTraced_LeavesLinksWithCredentialsOut(t *testing.T) {
 	for path, want := range map[string]bool{
