@@ -83,6 +83,35 @@ func (a *Agent) PickGenerationExpression(ctx context.Context, userID, personalit
 		return nil, "", nil
 	}
 
+	out, err := a.CallUtility(ctx, buildExpressionPickRequest(userID, inferenceModelCtx, slots, userTurn, assistantReply))
+	if err != nil {
+		return nil, "", fmt.Errorf("expression picker model call: %w", err)
+	}
+
+	raw := strings.TrimSpace(out)
+	if raw == "" {
+		return nil, "", nil
+	}
+
+	key, reasoning := parseExpressionPickPayload(raw)
+	if key == "" {
+		return nil, "", nil
+	}
+
+	for i := range slots {
+		if slots[i].ExpressionKey == key {
+			return &slots[i].ID, truncateExpressionReasoning(reasoning), nil
+		}
+	}
+
+	a.logger.Debug("expression picker returned unknown key",
+		zap.String("expression_key", key))
+	return nil, "", nil
+}
+
+// buildExpressionPickRequest is the picker's call: a fork of the turn's context with the reply and
+// the task after it, or a standalone request when there is no context.
+func buildExpressionPickRequest(userID uuid.UUID, inferenceModelCtx *provider.ModelContext, slots []models.PersonalityExpression, userTurn, assistantReply string) provider.UtilityRequest {
 	catalog := buildExpressionPickCatalog(slots)
 
 	req := provider.UtilityRequest{
@@ -115,31 +144,7 @@ Assistant reply to evaluate:
 %s
 `, catalog, strings.TrimSpace(userTurn), strings.TrimSpace(assistantReply)))
 	}
-
-	out, err := a.CallUtility(ctx, req)
-	if err != nil {
-		return nil, "", fmt.Errorf("expression picker model call: %w", err)
-	}
-
-	raw := strings.TrimSpace(out)
-	if raw == "" {
-		return nil, "", nil
-	}
-
-	key, reasoning := parseExpressionPickPayload(raw)
-	if key == "" {
-		return nil, "", nil
-	}
-
-	for i := range slots {
-		if slots[i].ExpressionKey == key {
-			return &slots[i].ID, truncateExpressionReasoning(reasoning), nil
-		}
-	}
-
-	a.logger.Debug("expression picker returned unknown key",
-		zap.String("expression_key", key))
-	return nil, "", nil
+	return req
 }
 
 // buildExpressionPickCatalog formats one line per expression: always "- key" or "- key — label" when a label exists.

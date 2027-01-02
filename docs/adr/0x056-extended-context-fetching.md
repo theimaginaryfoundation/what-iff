@@ -199,7 +199,7 @@ of a reply and none of its conclusion. Extended now carries up to **16 turns / 5
   turns (the standard 50 is unchanged).
 - **Unchanged:** an Advanced turn keeps the standard bridge; the checkpoint summarizer sees the
   bridge as part of the turn's context, so the summary of a window can also draw on the tail of the
-  one before it; the summarizer eval (`summary_eval.go`) models the standard bridge.
+  one before it; the summarizer eval (`prompt_eval.go`) models the standard bridge.
 
 Measured on a local sample of real chat history (about 18,500 turns; aggregate figures only): a turn
 is a median of about 380 tokens (p90 940, p95 1,300, p99 2,400), so the 1,600 cap trims roughly 2% of

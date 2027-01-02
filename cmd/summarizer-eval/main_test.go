@@ -10,12 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/openai/openai-go/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/evalkit"
 )
 
 func TestShippedFixturesLoad(t *testing.T) {
@@ -46,9 +45,9 @@ type recorder struct {
 }
 
 func (r *recorder) Name() string { return "recorder" }
-func (r *recorder) Summarize(_ context.Context, req provider.UtilityRequest) (reply, error) {
+func (r *recorder) Summarize(_ context.Context, req provider.UtilityRequest) (evalkit.Reply, error) {
 	r.reqs = append(r.reqs, req)
-	return reply{Text: r.answers[len(r.reqs)-1], OutputTokens: 10}, nil
+	return evalkit.Reply{Text: r.answers[len(r.reqs)-1], OutputTokens: 10}, nil
 }
 
 func TestRunChainRollsForwardAndChecks(t *testing.T) {
@@ -160,24 +159,6 @@ func TestLoadHistoryFromZip(t *testing.T) {
 	assert.Len(t, fixtures[0].Eras, 1)
 }
 
-func TestLoadEnvFileDoesNotOverride(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
-	require.NoError(t, os.WriteFile(path, []byte("# comment\nSUMEVAL_TEST_A=\"one\"\nexport SUMEVAL_TEST_B=two\n"), 0o600))
-	t.Setenv("SUMEVAL_TEST_B", "kept")
-	require.NoError(t, loadEnvFile(path))
-	t.Cleanup(func() { os.Unsetenv("SUMEVAL_TEST_A") })
-	assert.Equal(t, "one", os.Getenv("SUMEVAL_TEST_A"))
-	assert.Equal(t, "kept", os.Getenv("SUMEVAL_TEST_B"))
-}
-
-func TestParsePrices(t *testing.T) {
-	p, err := parsePrices([]string{"gpt-6-luna=0.1/0.8"})
-	require.NoError(t, err)
-	assert.Equal(t, [2]float64{0.1, 0.8}, p["gpt-6-luna"])
-	_, err = parsePrices([]string{"bad"})
-	assert.Error(t, err)
-}
-
 func TestLoadHistorySkipLongest(t *testing.T) {
 	chat := func(id string, n int) string {
 		var b strings.Builder
@@ -199,17 +180,6 @@ func TestLoadHistorySkipLongest(t *testing.T) {
 	require.Len(t, fixtures, 2)
 	assert.Equal(t, "mid", fixtures[0].Name)
 	assert.Equal(t, "short", fixtures[1].Name)
-}
-
-func TestRetryable(t *testing.T) {
-	wrap := func(err error) error { return fmt.Errorf("call: %w", err) }
-	assert.False(t, retryable(wrap(&openai.Error{StatusCode: 401})), "bad key")
-	assert.False(t, retryable(wrap(&openai.Error{StatusCode: 400})), "bad request")
-	assert.False(t, retryable(wrap(&anthropic.Error{StatusCode: 404})), "unknown model")
-	assert.True(t, retryable(wrap(&openai.Error{StatusCode: 429})), "rate limit")
-	assert.True(t, retryable(wrap(&anthropic.Error{StatusCode: 529})), "overloaded")
-	assert.True(t, retryable(wrap(&openai.Error{StatusCode: 408})), "timeout")
-	assert.True(t, retryable(context.DeadlineExceeded), "network/timeout")
 }
 
 func TestLoadHistoryRejectsBadOptions(t *testing.T) {

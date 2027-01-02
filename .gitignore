@@ -181,3 +181,6 @@ web/app/public/assets/guides/
 /ent/*
 !/ent/schema
 !/ent/generate.go
+
+# Rendered requests, reports and paid-for model outputs of cmd/prompt-evals
+/prompt-evals-out/

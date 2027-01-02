@@ -16,6 +16,7 @@
 - Local stack helpers: `make check-env`, `make db-up`/`db-down` (Postgres+pgvector in Docker), `make web` (Angular dev server), `make dev-up`/`dev-down` (background API), `make local-superuser` (interactive local admin), `make mock-e2e` (hermetic backend E2E, local/on-demand).
 - `make fmt` / `make fmt-fix` — check/fix Go formatting.
 - `make vet` — static analysis; `make test` — run Go tests; `make build` — verify the build (cross-compiles a throwaway `linux/amd64` binary; the `bootstrap` output name is a legacy artifact of the retired Lambda target).
+- `make prompt-evals-diff` — show which background prompts (memory, scratchpad, summaries, …) your branch changes, by the requests they send; free. To measure the effect on a pull request, add the label `run-evals`: `cmd/prompt-evals/README.md`. A new background prompt needs a rig there.
 - `make tidy` — check `go.mod`/`go.sum` are tidy; `make test-short` — tests without verbose output.
 - `make generate` — regenerate Ent code after schema changes.
 - `make test-postgres` — the Go tests SQLite cannot run (`TestPostgres_*`), on an isolated Postgres; `make upgrade-e2e` — start this build on a database filled by an earlier one. Both need Docker; run the second after a change in `ent/schema`.

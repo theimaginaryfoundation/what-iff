@@ -670,14 +670,9 @@ func seedMemoryChunks(chunks [][]models.ChatMessage) [][]models.ChatMessage {
 	return picked
 }
 
-// extractMemoriesFromTranscript runs one structured-JSON memory-extraction call over a plain
-// role-tagged transcript on the memory role's model. Unlike the live path it does not chain off a
-// PreviousResponseID; the transcript is the direct input.
-func (a *Agent) extractMemoriesFromTranscript(ctx context.Context, userID uuid.UUID, transcript string) ([]models.ExtractedMemory, error) {
-	if strings.TrimSpace(transcript) == "" {
-		return nil, nil
-	}
-	raw, err := a.CallUtility(ctx, provider.UtilityRequest{
+// buildImportMemoryRequest is the call that mines memories from an imported thread's transcript.
+func buildImportMemoryRequest(userID uuid.UUID, transcript string) provider.UtilityRequest {
+	return provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemory,
 		CallPath:        telemetry.CallPathMemory,
 		Instructions:    importMemoryExtractionInstructions,
@@ -689,7 +684,17 @@ func (a *Agent) extractMemoriesFromTranscript(ctx context.Context, userID uuid.U
 			Description: "Memory Extraction JSON",
 			Schema:      memoryExtractionSchema,
 		},
-	})
+	}
+}
+
+// extractMemoriesFromTranscript runs one structured-JSON memory-extraction call over a plain
+// role-tagged transcript on the memory role's model. Unlike the live path it does not chain off a
+// PreviousResponseID; the transcript is the direct input.
+func (a *Agent) extractMemoriesFromTranscript(ctx context.Context, userID uuid.UUID, transcript string) ([]models.ExtractedMemory, error) {
+	if strings.TrimSpace(transcript) == "" {
+		return nil, nil
+	}
+	raw, err := a.CallUtility(ctx, buildImportMemoryRequest(userID, transcript))
 	if err != nil {
 		return nil, fmt.Errorf("memory extraction: %w", err)
 	}
@@ -700,17 +705,22 @@ func (a *Agent) extractMemoriesFromTranscript(ctx context.Context, userID uuid.U
 	return out.Memories, nil
 }
 
-// summarizeText runs a one-shot summarization with the given instructions over input text on the
-// memory role's model.
-func (a *Agent) summarizeText(ctx context.Context, userID uuid.UUID, instructions, input string, maxTokens int) (string, error) {
-	summary, err := a.CallUtility(ctx, provider.UtilityRequest{
+// buildSummarizeTextRequest is a one-shot summarization of input text.
+func buildSummarizeTextRequest(userID uuid.UUID, instructions, input string, maxTokens int) provider.UtilityRequest {
+	return provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemory,
 		CallPath:        telemetry.CallPathConversationSummary,
 		Instructions:    instructions,
 		Input:           input,
 		MaxOutputTokens: int64(maxTokens),
 		SafetyUserID:    userID.String(),
-	})
+	}
+}
+
+// summarizeText runs a one-shot summarization with the given instructions over input text on the
+// memory role's model.
+func (a *Agent) summarizeText(ctx context.Context, userID uuid.UUID, instructions, input string, maxTokens int) (string, error) {
+	summary, err := a.CallUtility(ctx, buildSummarizeTextRequest(userID, instructions, input, maxTokens))
 	if err != nil {
 		return "", fmt.Errorf("summarize: %w", err)
 	}

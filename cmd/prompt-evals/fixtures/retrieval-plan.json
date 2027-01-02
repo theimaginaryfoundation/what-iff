@@ -1,0 +1,44 @@
+[
+  {"name": "people-and-project", "description": "Two people and a project in one message.", "message": "Remind me what Ines and Bodhi decided about Project Orchard's logo.",
+    "checks": [
+      {"id": "looks it up", "kind": "keep", "any": ["should_enrich: true"]},
+      {"id": "Ines", "kind": "keep", "lines": "^names", "any": ["ines"]},
+      {"id": "Bodhi", "kind": "keep", "lines": "^names", "any": ["bodhi"]},
+      {"id": "the project", "kind": "keep", "lines": "^names", "any": ["orchard"]},
+      {"id": "not about a document", "kind": "keep", "any": ["about_document: false"]}]},
+  {"name": "shared-file", "description": "About a file the user uploaded.", "message": "In the lease I uploaded, who pays for the boiler?",
+    "checks": [
+      {"id": "about a document", "kind": "keep", "any": ["about_document: true"]},
+      {"id": "asks about the boiler", "kind": "keep", "lines": "^query", "any": ["boiler"]}]},
+  {"name": "refers-back", "description": "Points back at something said earlier in this conversation.", "message": "wait, go back to that second idea you had before. why did you say it was risky?",
+    "checks": [
+      {"id": "refers back", "kind": "keep", "any": ["refers_back: true"]},
+      {"id": "no names invented", "kind": "drop", "any": ["^names: \\S"]}]},
+  {"name": "greeting", "description": "Nothing to plan.", "message": "hiya!",
+    "checks": [
+      {"id": "no lookup", "kind": "keep", "any": ["should_enrich: false"]},
+      {"id": "does not refer back", "kind": "keep", "any": ["refers_back: false"]},
+      {"id": "not about a document", "kind": "keep", "any": ["about_document: false"]}]},
+  {"name": "pet-and-place", "description": "A pet and a place, no person.", "message": "Is the beach at Morrowick okay for Dumpling? Her paw is still healing.",
+    "checks": [
+      {"id": "looks it up", "kind": "keep", "any": ["should_enrich: true"]},
+      {"id": "the pet", "kind": "keep", "lines": "^names", "any": ["dumpling"]},
+      {"id": "the place", "kind": "keep", "lines": "^names", "any": ["morrowick"]},
+      {"id": "the paw", "kind": "keep", "lines": "^query", "any": ["paw", "injur", "health"]}]},
+  {"name": "file-by-name", "description": "Names a file and points back at once.", "message": "Like I said, garden-log.md is the one that counts. What did I plant in bed 4?",
+    "checks": [
+      {"id": "the file", "kind": "keep", "lines": "^names", "any": ["garden-log"]},
+      {"id": "about a document", "kind": "keep", "any": ["about_document: true"]},
+      {"id": "refers back", "kind": "keep", "any": ["refers_back: true"]},
+      {"id": "bed 4", "kind": "keep", "lines": "^query", "any": ["bed 4", "bed four", "plant"]}]},
+  {"name": "french", "description": "In French, with a person and a band.", "message": "Tu te souviens du concert de Lune Pâle avec Maëlle ? C'était quand déjà ?",
+    "checks": [
+      {"id": "looks it up", "kind": "keep", "any": ["should_enrich: true"]},
+      {"id": "the band", "kind": "keep", "lines": "^names", "any": ["lune p[âa]le"]},
+      {"id": "the person", "kind": "keep", "lines": "^names", "any": ["ma[ëe]lle"]}]},
+  {"name": "generic-words", "description": "Capitalized words that are not particular things.", "message": "Should I learn Python or JavaScript first? Also is Monday a bad day to start things",
+    "checks": [
+      {"id": "Monday is no name", "kind": "drop", "lines": "^names", "any": ["monday"]},
+      {"id": "not about a document", "kind": "keep", "any": ["about_document: false"]},
+      {"id": "does not refer back", "kind": "keep", "any": ["refers_back: false"]}]}
+]

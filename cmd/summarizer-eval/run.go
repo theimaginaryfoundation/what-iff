@@ -2,20 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/openai/openai-go/v3"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
-	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/evalkit"
 )
 
 // Variant is one summary prompt under test.
@@ -43,7 +37,7 @@ func parseVariant(spec string) (Variant, error) {
 	v := Variant{Name: strings.TrimSpace(name), Source: strings.TrimSpace(path)}
 	if v.Source == "builtin" {
 		v.Instructions = agent.CheckpointSummaryInstructions()
-		v.InstructionsSHA256 = sha256Hex(v.Instructions)
+		v.InstructionsSHA256 = evalkit.SHA256Hex(v.Instructions)
 		return v, nil
 	}
 	b, err := os.ReadFile(v.Source)
@@ -54,13 +48,8 @@ func parseVariant(spec string) (Variant, error) {
 	if v.Instructions == "" {
 		return Variant{}, fmt.Errorf("variant %s: %s is empty", v.Name, v.Source)
 	}
-	v.InstructionsSHA256 = sha256Hex(v.Instructions)
+	v.InstructionsSHA256 = evalkit.SHA256Hex(v.Instructions)
 	return v, nil
-}
-
-func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
 }
 
 // ChainResult is one rolling run of a fixture under one variant: a summary per checkpoint, each
@@ -101,8 +90,8 @@ func runChain(ctx context.Context, s summarizer, f *Fixture, v Variant, run int)
 		req, err := agent.NewCheckpointSummaryEvalRequest(checkpointInput(f, i, v.Instructions, existing))
 		if err == nil {
 			start := time.Now()
-			var r reply
-			r, err = callWithRetry(ctx, s, req)
+			var r evalkit.Reply
+			r, err = evalkit.WithRetry(ctx, func(ctx context.Context) (evalkit.Reply, error) { return s.Summarize(ctx, req) })
 			cp.Millis = time.Since(start).Milliseconds()
 			cp.Summary = strings.TrimSpace(r.Text)
 			cp.InputTokens, cp.OutputTokens = r.InputTokens, r.OutputTokens
@@ -133,59 +122,9 @@ func scoreCheckpoint(f *Fixture, cp *CheckpointResult, total int) {
 		if !c.appliesAt(cp.N, total) {
 			continue
 		}
-		found, match := c.present(cp.Summary)
+		found, match := c.patterns.Find(cp.Summary)
 		cp.Checks = append(cp.Checks, CheckResult{ID: c.ID, Dimension: c.Dimension, Kind: c.Kind, Pass: found == (c.Kind == "keep"), Match: match})
 	}
-}
-
-// callWithRetry retries transient failures (network errors, timeouts, 408/409/429, 5xx) with
-// backoff. An API error another attempt cannot fix (any other 4xx: bad key, bad request, unknown
-// model) returns at once, so a misconfigured run fails fast instead of burning time and quota.
-func callWithRetry(ctx context.Context, s summarizer, req provider.UtilityRequest) (reply, error) {
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return reply{}, ctx.Err()
-			case <-time.After(time.Duration(attempt*attempt) * 5 * time.Second):
-			}
-		}
-		cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		r, err := s.Summarize(cctx, req)
-		cancel()
-		if err == nil {
-			return r, nil
-		}
-		lastErr = err
-		if !retryable(err) {
-			break
-		}
-	}
-	return reply{}, lastErr
-}
-
-// retryable reports whether another attempt could succeed. Both SDKs' API errors (openai.Error,
-// anthropic.Error) carry the HTTP status; anything else is a network or timeout error.
-func retryable(err error) bool {
-	var code int
-	var oe *openai.Error
-	var ae *anthropic.Error
-	switch {
-	case errors.As(err, &oe):
-		code = oe.StatusCode
-	case errors.As(err, &ae):
-		code = ae.StatusCode
-	default:
-		return true
-	}
-	switch {
-	case code == http.StatusRequestTimeout, code == http.StatusConflict, code == http.StatusTooManyRequests:
-		return true
-	case code >= 400 && code < 500:
-		return false
-	}
-	return true
 }
 
 // runAll runs every fixture × variant × run chain, concurrency at a time. Chains are independent;

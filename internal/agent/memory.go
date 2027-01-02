@@ -84,31 +84,18 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 		return errors.New("no stored response to extract memories from")
 	}
 	prompt := a.memoryWritePromptFor(ctx, chatCtx.chat)
-
-	// The extraction loop (ADR 0x058), when on, continues the same stored response with tools.
-	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+	conversation := provider.UtilityRequest{
 		Role:               provider.UtilityRoleMemory,
 		Instructions:       chatCtx.chat.SystemPrompt,
 		PreviousResponseID: *responseID,
-	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+	}
+
+	// The extraction loop (ADR 0x058), when on, continues the same stored response with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, conversation, inferenceModelContext, chatCtx, compactionEventID); handled {
 		return err
 	}
 
-	out, err := a.CallUtility(ctx, provider.UtilityRequest{
-		Role:               provider.UtilityRoleMemory,
-		CallPath:           telemetry.CallPathMemory,
-		Instructions:       chatCtx.chat.SystemPrompt,
-		PreviousResponseID: *responseID,
-		History:            []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: memoryDedupNote(chatCtx)}},
-		Input:              prompt,
-		MaxOutputTokens:    provider.DefaultMaxContentLength,
-		SafetyUserID:       userID.String(),
-		Schema: &provider.UtilitySchema{
-			Name:        "MemoryExtraction",
-			Description: "Memory Extraction JSON",
-			Schema:      memoryExtractionSchemaFor(chatCtx),
-		},
-	})
+	out, err := a.CallUtility(ctx, buildMemoryExtractionRequest(userID, conversation, prompt, chatCtx))
 	if err != nil {
 		a.logger.Error("failed to extract memories with scratchpad delta", zap.Error(err))
 		return err
@@ -126,6 +113,23 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 	return err
 }
 
+// buildMemoryExtractionRequest is the one-shot extraction call over conversation, a request holding
+// only what the call continues: a rebuilt Context, or a stored response with its instructions.
+func buildMemoryExtractionRequest(userID uuid.UUID, conversation provider.UtilityRequest, prompt string, chatCtx *chatContext) provider.UtilityRequest {
+	req := conversation
+	req.CallPath = telemetry.CallPathMemory
+	req.History = []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: memoryDedupNote(chatCtx)}}
+	req.Input = prompt
+	req.MaxOutputTokens = provider.DefaultMaxContentLength
+	req.SafetyUserID = userID.String()
+	req.Schema = &provider.UtilitySchema{
+		Name:        "MemoryExtraction",
+		Description: "Memory Extraction JSON",
+		Schema:      extractionSchemaCopy(memoryExtractionSchemaFor(chatCtx)),
+	}
+	return req
+}
+
 // extractMemoriesWithScratchpadDeltaClaude extracts long-term memories for chats whose
 // checkpoint rebuilds context from the DB (every chat not on OpenAI's own Responses API;
 // "Claude" is historical). It builds context from DB history instead of PreviousResponseID
@@ -133,32 +137,20 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 // the memory role's model, like the chained path.
 func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, userID, chatID uuid.UUID, modelContext *provider.ModelContext, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) error {
 	prompt := a.memoryWritePromptFor(ctx, chatCtx.chat)
-
-	// The extraction loop (ADR 0x058), when on, runs over the same rebuilt context with tools.
-	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+	conversation := provider.UtilityRequest{
 		Role:    provider.UtilityRoleMemory,
 		Context: modelContext,
-	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+	}
+
+	// The extraction loop (ADR 0x058), when on, runs over the same rebuilt context with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, conversation, inferenceModelContext, chatCtx, compactionEventID); handled {
 		if err != nil {
 			return fmt.Errorf("memory extraction loop failed: %w", err)
 		}
 		return nil
 	}
 
-	reply, err := a.callUtility(ctx, provider.UtilityRequest{
-		Role:            provider.UtilityRoleMemory,
-		CallPath:        telemetry.CallPathMemory,
-		Context:         modelContext,
-		History:         []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: memoryDedupNote(chatCtx)}},
-		Input:           prompt,
-		MaxOutputTokens: provider.DefaultMaxContentLength,
-		SafetyUserID:    userID.String(),
-		Schema: &provider.UtilitySchema{
-			Name:        "MemoryExtraction",
-			Description: "Memory Extraction JSON",
-			Schema:      extractionSchemaCopy(memoryExtractionSchemaFor(chatCtx)),
-		},
-	})
+	reply, err := a.callUtility(ctx, buildMemoryExtractionRequest(userID, conversation, prompt, chatCtx))
 	if err != nil {
 		a.logger.Error("rebuilt-context memory extraction failed", zap.Error(err))
 		return fmt.Errorf("memory extraction failed: %w", err)
@@ -176,14 +168,9 @@ func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, us
 	return err
 }
 
-// getMemoryQuery asks whether the user's message calls for memories, and what to search for.
-// A message with no text, such as an image alone, has nothing to search with, so it doesn't.
-func (a *Agent) getMemoryQuery(ctx context.Context, userID uuid.UUID, prompt string, userMessage string) (models.MemoryQuery, error) {
-	if strings.TrimSpace(userMessage) == "" {
-		return models.MemoryQuery{}, nil
-	}
-
-	out, err := a.CallUtility(ctx, provider.UtilityRequest{
+// buildMemoryQueryRequest is the memory query call for userMessage.
+func buildMemoryQueryRequest(userID uuid.UUID, prompt, userMessage string) provider.UtilityRequest {
+	return provider.UtilityRequest{
 		Role:            provider.UtilityRoleSimple,
 		CallPath:        telemetry.CallPathMemory,
 		Instructions:    prompt,
@@ -195,7 +182,17 @@ func (a *Agent) getMemoryQuery(ctx context.Context, userID uuid.UUID, prompt str
 			Description: "Memory Query JSON",
 			Schema:      memoryQuerySchema,
 		},
-	})
+	}
+}
+
+// getMemoryQuery asks whether the user's message calls for memories, and what to search for.
+// A message with no text, such as an image alone, has nothing to search with, so it doesn't.
+func (a *Agent) getMemoryQuery(ctx context.Context, userID uuid.UUID, prompt string, userMessage string) (models.MemoryQuery, error) {
+	if strings.TrimSpace(userMessage) == "" {
+		return models.MemoryQuery{}, nil
+	}
+
+	out, err := a.CallUtility(ctx, buildMemoryQueryRequest(userID, prompt, userMessage))
 	if err != nil {
 		a.logger.Error("failed to get memory query", zap.Error(err))
 		return models.MemoryQuery{}, err

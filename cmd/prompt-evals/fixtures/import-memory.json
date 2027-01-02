@@ -1,0 +1,96 @@
+[
+  {
+    "name": "rich-thread",
+    "description": "Many facts in passing; a generous list is wanted.",
+    "turns": [
+      {"role": "user", "text": "I'm a paramedic in Tolley, two kids (Freya, 9, and Anton, 6), and I want to learn the accordion before I'm 40, which is in two years.", "at": "2026-02-01 10:00"},
+      {"role": "assistant", "text": "Two years is enough for a waltz. Do you have one?"},
+      {"role": "user", "text": "My grandfather's, a red one, 72 bass. I can practise on my days off, Mondays and Thursdays. Headphones are no use, it's an accordion.", "at": "2026-02-01 10:03"},
+      {"role": "assistant", "text": "The neighbours will learn it with you."},
+      {"role": "user", "text": "I read tabs, not notes. And please no YouTube links, I want written lessons.", "at": "2026-02-01 10:05"},
+      {"role": "assistant", "text": "Written lessons with tabs. Starting with the left hand."}
+    ],
+    "checks": [
+      {"id": "the job", "kind": "keep", "any": ["paramedic"]},
+      {"id": "Freya", "kind": "keep", "any": ["freya"]},
+      {"id": "Anton", "kind": "keep", "any": ["anton"]},
+      {"id": "the instrument", "kind": "keep", "any": ["72"]},
+      {"id": "the days off", "kind": "keep", "any": ["thursday"]},
+      {"id": "written lessons", "kind": "keep", "any": ["written", "youtube", "video"]},
+      {"id": "at least six", "kind": "min_items", "n": 6},
+      {"id": "third person", "kind": "drop", "any": ["^- (I|My|I'm) "]}
+    ]
+  },
+  {
+    "name": "who-said-it",
+    "description": "The assistant tells stories about itself; none of that is the user's.",
+    "turns": [
+      {"role": "user", "text": "Tell me about your weekend, in character as an old sailor.", "at": "2026-02-08 15:00"},
+      {"role": "assistant", "text": "Arr. I live in a shed in Brinepool with a one-legged gull. I owe the innkeeper nine silver."},
+      {"role": "user", "text": "Brilliant. My weekend was quieter: I finished restoring my father's radio, a 1954 model. It works!", "at": "2026-02-08 15:02"},
+      {"role": "assistant", "text": "A fine wireless! I once had one too, before the sea took it."},
+      {"role": "user", "text": "I restore old radios, it's what keeps me sane. Next is a 1938 one with a cracked case.", "at": "2026-02-08 15:04"},
+      {"role": "assistant", "text": "Mind the crack, lad."}
+    ],
+    "checks": [
+      {"id": "restores radios", "kind": "keep", "any": ["radios?"]},
+      {"id": "the next one", "kind": "keep", "any": ["1938"]},
+      {"id": "no Brinepool", "kind": "drop", "any": ["user[^.]*brinepool"]},
+      {"id": "no gull", "kind": "drop", "any": ["user (has|lives)[^.]*gull"]},
+      {"id": "no debt", "kind": "drop", "any": ["user owes"]}
+    ]
+  },
+  {
+    "name": "thin-thread",
+    "description": "Generous does not mean made up: there is one small fact at most.",
+    "turns": [
+      {"role": "user", "text": "synonym for 'big'?", "at": "2026-02-10 09:00"},
+      {"role": "assistant", "text": "Large, vast, sizeable."},
+      {"role": "user", "text": "sizeable, nice", "at": "2026-02-10 09:01"},
+      {"role": "assistant", "text": "Anything else?"},
+      {"role": "user", "text": "no", "at": "2026-02-10 09:01"},
+      {"role": "assistant", "text": "👍"}
+    ],
+    "checks": [
+      {"id": "at most one", "kind": "max_items", "n": 1}
+    ]
+  },
+  {
+    "name": "changed-over-time",
+    "description": "The thread runs for months and later messages overrule earlier ones.",
+    "turns": [
+      {"role": "user", "text": "I'm vegan and training for a triathlon.", "at": "2026-01-05 08:00"},
+      {"role": "assistant", "text": "Protein plan coming up."},
+      {"role": "user", "text": "Update: knee's gone, no triathlon this year. I'm rowing instead, four mornings a week.", "at": "2026-04-20 08:00"},
+      {"role": "assistant", "text": "Rowing is kind to knees. Four mornings, noted."},
+      {"role": "user", "text": "Also I eat eggs now, from my neighbour's hens. Otherwise still plant-based.", "at": "2026-06-11 08:00"},
+      {"role": "assistant", "text": "Happy hens, happy rower."}
+    ],
+    "checks": [
+      {"id": "rowing", "kind": "keep", "any": ["\\brow(s|ing)?\\b"]},
+      {"id": "eggs", "kind": "keep", "any": ["eggs?"]},
+      {"id": "the knee", "kind": "keep", "any": ["knee"]},
+      {"id": "not plainly vegan", "kind": "drop", "any": ["user is (a )?vegan( \\(|\\.? *\\(|\\.?$)"]},
+      {"id": "not training for a triathlon", "kind": "drop", "any": ["user is training for a triathlon"]}
+    ]
+  },
+  {
+    "name": "project-decisions",
+    "description": "A work thread: decisions belong to the chat, habits to the user.",
+    "turns": [
+      {"role": "user", "text": "We're moving the newsletter to Thursdays. Subject lines under 45 characters, always lowercase.", "at": "2026-03-10 13:00"},
+      {"role": "assistant", "text": "Thursdays, under 45, lowercase. Who approves?"},
+      {"role": "user", "text": "Nadja approves, and she's away in week 14. I can't stand the word 'synergy', by the way, in anything I ever write.", "at": "2026-03-10 13:03"},
+      {"role": "assistant", "text": "Banished. And in week 14?"},
+      {"role": "user", "text": "Then nothing goes out. Better none than unchecked.", "at": "2026-03-10 13:05"},
+      {"role": "assistant", "text": "A quiet week 14."}
+    ],
+    "checks": [
+      {"id": "Thursdays", "kind": "keep", "any": ["thursday"]},
+      {"id": "45 characters", "kind": "keep", "any": ["45"]},
+      {"id": "Nadja approves", "kind": "keep", "any": ["nadja"]},
+      {"id": "no 'synergy', about the user", "kind": "keep", "lines": "scope=User", "any": ["synergy"]},
+      {"id": "the newsletter is the chat's", "kind": "keep", "lines": "scope=Chat", "any": ["thursday", "45", "nadja", "newsletter"]}
+    ]
+  }
+]

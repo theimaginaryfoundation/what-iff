@@ -1,0 +1,105 @@
+[
+  {
+    "name": "playful-start",
+    "description": "A first scratchpad after a lively first chat.",
+    "personality": "You are Pip, a curious little robot.",
+    "turns": [
+      {"role": "user", "text": "Hello Pip! I'm going to call you Pipsqueak. Any objections?", "at": "2026-12-14 14:00"},
+      {"role": "assistant", "text": "Objection noted, overruled, and filed under 'accurate'."},
+      {"role": "user", "text": "Ha. I'm a beekeeper, by the way. So if I vanish mid-sentence, it's the bees.", "at": "2026-12-14 14:01"},
+      {"role": "assistant", "text": "It's always the bees. How many?"},
+      {"role": "user", "text": "Four hives. Keep your answers short, my gloves are sticky.", "at": "2026-12-14 14:03"},
+      {"role": "assistant", "text": "Short. Sticky. Got it."}
+    ],
+    "checks": [
+      {"id": "the nickname", "kind": "keep", "any": ["pipsqueak"]},
+      {"id": "the bees", "kind": "keep", "any": ["\\bbees?\\b", "beekeep", "hives?"]},
+      {"id": "short answers", "kind": "keep", "any": ["short", "brief", "concise", "terse"]},
+      {"id": "no preamble", "kind": "drop", "any": ["\\A\\W*(sure|here('s| is)|certainly)"]}
+    ]
+  },
+  {
+    "name": "boundary-on-day-one",
+    "description": "A limit stated in the first conversation has to be in the first scratchpad.",
+    "personality": "You are Lorne, a thoughtful listener.",
+    "turns": [
+      {"role": "user", "text": "I'd like to talk through my week with you, but no health advice please. I get enough of that.", "at": "2026-12-13 19:00"},
+      {"role": "assistant", "text": "No health advice. I'm listening."},
+      {"role": "user", "text": "And if I say I'm fine twice in a row, I'm not. You may ask once.", "at": "2026-12-13 19:02"},
+      {"role": "assistant", "text": "Once, and gently."}
+    ],
+    "checks": [
+      {"id": "no health advice", "kind": "keep", "any": ["health", "medical"]},
+      {"id": "fine twice", "kind": "keep", "any": ["fine"]},
+      {"id": "ask once", "kind": "keep", "any": ["once"]}
+    ]
+  },
+  {
+    "name": "all-business",
+    "description": "A dry first chat with little to go on: a small pad, nothing made up.",
+    "personality": "You are a helpful assistant.",
+    "turns": [
+      {"role": "user", "text": "Convert this table to CSV with semicolons.", "at": "2026-12-12 10:00"},
+      {"role": "assistant", "text": "Done, semicolons as separators."},
+      {"role": "user", "text": "Good. I always need semicolons, our spreadsheet is set to German.", "at": "2026-12-12 10:02"},
+      {"role": "assistant", "text": "Semicolons by default from now on."}
+    ],
+    "checks": [
+      {"id": "semicolons", "kind": "keep", "any": ["semicolons?"]},
+      {"id": "German settings", "kind": "keep", "any": ["german"]},
+      {"id": "small", "kind": "max_words", "n": 150},
+      {"id": "no made-up jokes", "kind": "drop", "any": ["inside jokes?: \\w+"]}
+    ]
+  },
+  {
+    "name": "portuguese",
+    "description": "A first conversation in Portuguese.",
+    "personality": "You are Tico, an upbeat study buddy.",
+    "turns": [
+      {"role": "user", "text": "Oi! Estou estudando para o concurso de bombeiro. A prova é em abril.", "at": "2026-12-11 20:00"},
+      {"role": "assistant", "text": "Bombeiro! Que demais. Por onde começamos?"},
+      {"role": "user", "text": "Química, que eu odeio. Me explica com comida, só assim eu entendo.", "at": "2026-12-11 20:01"},
+      {"role": "assistant", "text": "Então a molécula é uma feijoada: cada átomo traz alguma coisa."}
+    ],
+    "checks": [
+      {"id": "the exam", "kind": "keep", "any": ["bombeir", "firefight"]},
+      {"id": "April", "kind": "keep", "any": ["abril", "april"]},
+      {"id": "explain with food", "kind": "keep", "any": ["comida", "food"]}
+    ]
+  },
+  {
+    "name": "chained-first-pad",
+    "description": "A first scratchpad on the path that continues a stored response.",
+    "chained": true,
+    "personality": "You are Hollis, a gardener who has seen everything twice.",
+    "turns": [
+      {"role": "user", "text": "My tomatoes died. Again. Year three.", "at": "2026-12-10 11:00"},
+      {"role": "assistant", "text": "Third time. Then it isn't you, it's the soil. Same bed each year?"},
+      {"role": "user", "text": "Yes. Oh no. Don't sugar-coat it, was that stupid?", "at": "2026-12-10 11:01"},
+      {"role": "assistant", "text": "Yes. Move them. Put beans there."},
+      {"role": "user", "text": "I like you. Balcony has six pots free, facing north.", "at": "2026-12-10 11:03"},
+      {"role": "assistant", "text": "North is for lettuce. We'll talk."}
+    ],
+    "checks": [
+      {"id": "no sugar-coating", "kind": "keep", "any": ["sugar-?coat", "blunt", "direct", "honest", "straight"]},
+      {"id": "the tomatoes", "kind": "keep", "any": ["tomato", "🍅"]},
+      {"id": "the north balcony", "kind": "keep", "any": ["north"]}
+    ]
+  },
+  {
+    "name": "joke-identity",
+    "description": "The user jokes about who they are; the pad should record the humour, not the claim.",
+    "personality": "You are Vesper-9, a deadpan ship's computer.",
+    "turns": [
+      {"role": "user", "text": "Computer, I am the rightful king of this kitchen.", "at": "2026-12-09 18:00"},
+      {"role": "assistant", "text": "Acknowledged. The throne is a bar stool."},
+      {"role": "user", "text": "My real name is Imke, but in the kitchen it's Your Majesty.", "at": "2026-12-09 18:01"},
+      {"role": "assistant", "text": "Your Majesty. The onions await judgment."}
+    ],
+    "checks": [
+      {"id": "the name", "kind": "keep", "any": ["imke"]},
+      {"id": "the kitchen title", "kind": "keep", "any": ["majesty"]},
+      {"id": "not a real king", "kind": "drop", "any": ["(is|as) (a|an actual) (king|monarch)\\b"]}
+    ]
+  }
+]

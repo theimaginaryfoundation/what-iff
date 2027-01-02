@@ -203,12 +203,7 @@ func (a *Agent) extractMemoriesAgentic(
 	}
 	box.log = log
 
-	req.Schema = nil
-	req.History = append(append([]provider.UtilityMessage(nil), req.History...),
-		provider.UtilityMessage{Role: provider.UtilityMessageDeveloper, Text: extractionLoopDeveloperNote(chatCtx)})
-	req.Input = a.extractionLoopPrompt(ctx, chatCtx.chat)
-	req.MaxOutputTokens = provider.DefaultMaxContentLength
-	req.SafetyUserID = userID.String()
+	req = buildExtractionLoopRequest(userID, req, a.extractionLoopPrompt(ctx, chatCtx.chat), chatCtx, time.Now())
 	adapter, err := a.utilityToolAdapter(ctx, t, req, box.specs())
 	if err != nil {
 		a.logger.Warn("extraction loop: no tool adapter for the memory model; using one-shot extraction",
@@ -256,6 +251,19 @@ func (a *Agent) extractMemoriesAgentic(
 		zap.String("chat_id", chatID.String()), zap.Int("rounds", res.rounds),
 		zap.String("status", string(res.status)), zap.Int("staged", len(box.staged)))
 	return true, errors.Join(loopErr, storeErr)
+}
+
+// buildExtractionLoopRequest is the loop's first call over conversation (extractMemoriesAgentic's
+// req). prompt is extractionLoopPrompt's, and now dates the loaded memories' ages.
+func buildExtractionLoopRequest(userID uuid.UUID, conversation provider.UtilityRequest, prompt string, chatCtx *chatContext, now time.Time) provider.UtilityRequest {
+	req := conversation
+	req.Schema = nil
+	req.History = append(append([]provider.UtilityMessage(nil), req.History...),
+		provider.UtilityMessage{Role: provider.UtilityMessageDeveloper, Text: extractionLoopDeveloperNote(chatCtx, now)})
+	req.Input = prompt
+	req.MaxOutputTokens = provider.DefaultMaxContentLength
+	req.SafetyUserID = userID.String()
+	return req
 }
 
 // saveExtractionLog writes the log onto the checkpoint's audit record. It is best-effort: the

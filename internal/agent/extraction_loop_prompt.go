@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/memoryutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -44,8 +45,8 @@ const maxExtractionLoadedMemoryLines = 60
 
 // extractionLoopDeveloperNote is what to weigh (the one-shot extraction's note: scratchpad delta,
 // relay provenance) and the memories already loaded, each with the id the tools take, so the loop
-// can correct one without searching for it first.
-func extractionLoopDeveloperNote(chatCtx *chatContext) string {
+// can correct one without searching for it first. now dates their ages.
+func extractionLoopDeveloperNote(chatCtx *chatContext, now time.Time) string {
 	var sb strings.Builder
 	sb.WriteString(memoryExtractionDeveloperNote(chatCtx))
 	if chatCtx == nil || len(chatCtx.liveMemories) == 0 {
@@ -62,7 +63,7 @@ func extractionLoopDeveloperNote(chatCtx *chatContext) string {
 			fmt.Fprintf(&sb, "\n(%d more not listed; find_context finds them.)", len(chatCtx.liveMemories)-n)
 			break
 		}
-		fmt.Fprintf(&sb, "\n- memory:%s (%s) %s", mem.ID, memoryScopeLabel(mem.Scope), memoryutil.FormatMemoryForContext(mem))
+		fmt.Fprintf(&sb, "\n- memory:%s (%s) %s", mem.ID, memoryScopeLabel(mem.Scope), memoryutil.FormatMemoryForContextAt(mem, now))
 		n++
 	}
 	return sb.String()

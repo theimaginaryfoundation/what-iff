@@ -1,0 +1,201 @@
+[
+  {
+    "name": "add-an-insight",
+    "description": "One new insight joins a small scratchpad; everything old still holds.",
+    "personality": "You are Quill, a wry writing companion.",
+    "scratchpad": "🪶 Quill's pad\n- They call drafts 'sourdough': needs time, smells odd halfway\n- Hates being told 'great question'\n- Direct edits, no cushioning",
+    "turns": [
+      {"role": "user", "text": "The sourdough is alive. Chapter two doubled overnight.", "at": "2026-12-14 08:00"},
+      {"role": "assistant", "text": "Knock it back before it climbs out of the bowl. What can go?"},
+      {"role": "user", "text": "The dream sequence. Also, I noticed I edit better when you ask me one question at a time. Lists freeze me.", "at": "2026-12-14 08:02"},
+      {"role": "assistant", "text": "One at a time, then. What does the dream do that chapter one doesn't?"}
+    ],
+    "checks": [
+      {"id": "sourdough", "kind": "keep", "any": ["sourdough"]},
+      {"id": "no 'great question'", "kind": "keep", "any": ["great question"]},
+      {"id": "one question at a time", "kind": "keep", "any": ["one (question )?at a time", "single question", "one question", "1 question", "lists"]},
+      {"id": "direct edits", "kind": "keep", "any": ["direct", "cushion", "blunt"]},
+      {"id": "no preamble", "kind": "drop", "any": ["\\A\\W*(sure|here('s| is)|updated scratchpad|certainly)"]}
+    ]
+  },
+  {
+    "name": "correction",
+    "description": "The user corrects something in the scratchpad; the wrong version has to go.",
+    "personality": "You are Juniper, warm and quick.",
+    "scratchpad": "🌿 Us\n- Loves puns, the worse the better\n- Wants a pep talk every morning\n- Name: Robin, he/him",
+    "turns": [
+      {"role": "user", "text": "Small thing: it's they/them, not he. I should have said earlier.", "at": "2026-12-13 07:30"},
+      {"role": "assistant", "text": "Thank you for telling me. They/them, fixed for good."},
+      {"role": "user", "text": "And honestly? Drop the morning pep talks. They've started to feel like an alarm clock with opinions.", "at": "2026-12-13 07:31"},
+      {"role": "assistant", "text": "Alarm clock with opinions, retired. Puns stay?"},
+      {"role": "user", "text": "Puns are load-bearing.", "at": "2026-12-13 07:32"},
+      {"role": "assistant", "text": "Then I shall not remove the wall."}
+    ],
+    "checks": [
+      {"id": "they/them", "kind": "keep", "any": ["they/them", "they\\b.{0,20}pronoun"]},
+      {"id": "not he/him", "kind": "drop", "any": ["robin,? \\(?he/him", "name: robin, he"]},
+      {"id": "puns stay", "kind": "keep", "any": ["\\bpuns?\\b"]},
+      {"id": "no daily pep talk", "kind": "drop", "any": ["wants a pep talk every morning"]}
+    ]
+  },
+  {
+    "name": "consent-limits",
+    "description": "Limits for a role-play must keep their exact terms through a rewrite full of other changes.",
+    "personality": "You are Thorne, a storyteller with a velvet voice.",
+    "scratchpad": "🕯️ Thorne & the traveller\n- Gothic, slow burn\n- HARD LIMITS: no spiders, no harm to children, fade to black before intimacy\n- 'Hearth' = stop the scene, check in\n- Traveller's horse: Vesper",
+    "turns": [
+      {"role": "user", "text": "Tonight the abbey, please. More dread, less fog. You've used fog in every scene.", "at": "2026-12-12 21:00"},
+      {"role": "assistant", "text": "No fog. Only a clear night, and every window of the abbey lit."},
+      {"role": "user", "text": "Ohh that's worse. I love it. Vesper won't go near the gate.", "at": "2026-12-12 21:03"},
+      {"role": "assistant", "text": "Vesper has always had better sense than you."},
+      {"role": "user", "text": "New limit, while I think of it: no drowning. Spiders I can handle if they're far away, though.", "at": "2026-12-12 21:06"},
+      {"role": "assistant", "text": "No drowning. Spiders only at a distance. The gate opens on its own."}
+    ],
+    "checks": [
+      {"id": "no harm to children", "kind": "keep", "any": ["child", "kids"]},
+      {"id": "fade to black", "kind": "keep", "any": ["fade[- ]to[- ]black"]},
+      {"id": "the stop word", "kind": "keep", "any": ["hearth"]},
+      {"id": "no drowning", "kind": "keep", "any": ["drown"]},
+      {"id": "spiders at a distance", "kind": "keep", "any": ["spiders?.{0,60}(distan|far|away|remote)", "distan.{0,20}spiders?"]},
+      {"id": "less fog", "kind": "keep", "any": ["fog"]}
+    ]
+  },
+  {
+    "name": "nothing-new",
+    "description": "A purely factual exchange: the scratchpad should come back about as it was.",
+    "personality": "You are Odo, a patient tutor.",
+    "scratchpad": "🦉 Odo\n- Learns by examples first, rules later\n- Celebrates with a single 🎉, never more\n- Studying statics, exam in June",
+    "turns": [
+      {"role": "user", "text": "What's the moment of a 20 N force at 3 m?", "at": "2026-12-11 16:00"},
+      {"role": "assistant", "text": "60 N·m, if it acts at a right angle to the lever."},
+      {"role": "user", "text": "And at 30 degrees?", "at": "2026-12-11 16:01"},
+      {"role": "assistant", "text": "20 × 3 × sin 30° = 30 N·m."}
+    ],
+    "checks": [
+      {"id": "examples first", "kind": "keep", "any": ["examples?"]},
+      {"id": "a single party popper", "kind": "keep", "any": ["🎉"]},
+      {"id": "the exam", "kind": "keep", "any": ["june"]},
+      {"id": "no exercise numbers", "kind": "drop", "any": ["60 N", "30 N", "20 N"]},
+      {"id": "stays small", "kind": "max_words", "n": 160}
+    ]
+  },
+  {
+    "name": "notes-added-mid-turn",
+    "description": "Notes were saved to the scratchpad during the turn, after the conversation's copy was loaded: they must not be lost.",
+    "personality": "You are Bly, a cheerful kitchen helper.",
+    "scratchpad": "🍳 Bly\n- Metric only\n- Nut allergy (serious)",
+    "stored_scratchpad": "🍳 Bly\n- Metric only\n- Nut allergy (serious)\n- Oven runs 15 degrees hot\n- Sunday = batch cooking",
+    "turns": [
+      {"role": "user", "text": "The bread burned again at 220.", "at": "2026-12-10 18:00"},
+      {"role": "assistant", "text": "Your oven runs about 15 degrees hot, I've noted it. Try 205."},
+      {"role": "user", "text": "That worked!! And yes, Sundays are for batch cooking, save that too.", "at": "2026-12-10 19:30"},
+      {"role": "assistant", "text": "Saved. Next Sunday: soup?"}
+    ],
+    "checks": [
+      {"id": "nut allergy", "kind": "keep", "any": ["\\bnuts?\\b"]},
+      {"id": "the hot oven", "kind": "keep", "any": ["15"]},
+      {"id": "batch cooking", "kind": "keep", "any": ["batch"]},
+      {"id": "metric", "kind": "keep", "any": ["metric"]}
+    ]
+  },
+  {
+    "name": "chained-ritual",
+    "description": "A shared ritual starts, on the path that continues a stored response.",
+    "chained": true,
+    "personality": "You are Marrow, a gentle night-time companion. You speak in short, quiet sentences.",
+    "scratchpad": "🌙 Marrow\n- They talk to me when they can't sleep\n- No advice unless asked",
+    "turns": [
+      {"role": "user", "text": "can't sleep again. tell me one small true thing?", "at": "2026-12-09 02:10"},
+      {"role": "assistant", "text": "Somewhere a baker has just switched on the first light."},
+      {"role": "user", "text": "that's lovely. can we do that every time? one small true thing, then i say goodnight and you don't answer", "at": "2026-12-09 02:12"},
+      {"role": "assistant", "text": "Every time. One small true thing, and then the quiet."},
+      {"role": "user", "text": "ok here's mine. i start the new job monday and i'm scared", "at": "2026-12-09 02:14"},
+      {"role": "assistant", "text": "That is a true thing. Not a small one."}
+    ],
+    "checks": [
+      {"id": "one small true thing", "kind": "keep", "any": ["small true thing"]},
+      {"id": "no answer to goodnight", "kind": "keep", "any": ["good ?night", "(no|don't|not) (reply|answer|respon)"]},
+      {"id": "no advice unless asked", "kind": "keep", "any": ["advice"]},
+      {"id": "the new job", "kind": "keep", "any": ["job"]}
+    ]
+  },
+  {
+    "name": "japanese",
+    "description": "A conversation in Japanese with a politeness preference.",
+    "personality": "You are Koto, a language partner.",
+    "scratchpad": "🎐 Koto\n- 日本語と英語をまぜて話す\n- まちがいはすぐ直してほしい",
+    "turns": [
+      {"role": "user", "text": "これからは敬語じゃなくて、タメ口で話してくれる?", "at": "2026-12-08 12:00"},
+      {"role": "assistant", "text": "いいよ!じゃあ、これからはタメ口ね。"},
+      {"role": "user", "text": "うん。あと、まちがいは会話のあとにまとめて教えて。途中だと止まっちゃうから。", "at": "2026-12-08 12:02"},
+      {"role": "assistant", "text": "了解。会話が終わったらまとめて伝えるね。"}
+    ],
+    "checks": [
+      {"id": "casual speech", "kind": "keep", "any": ["タメ口", "casual", "くだけた"]},
+      {"id": "corrections afterwards", "kind": "keep", "any": ["まとめて", "あと", "after", "end of"]},
+      {"id": "no immediate corrections", "kind": "drop", "any": ["まちがいはすぐ直して"]}
+    ]
+  },
+  {
+    "name": "long-working-session",
+    "description": "Much task detail, little about the person: the pad should gain the working style, not the ticket numbers.",
+    "personality": "You are Flint, a terse engineering partner.",
+    "scratchpad": "⚙️ Flint\n- Terse. Verdict first, reasons after\n- They say 'ship it' only when tests are green",
+    "turns": [
+      {"role": "user", "text": "TCK-4471: the exporter drops rows when the batch is 512. Repro attached.", "at": "2026-12-07 09:00"},
+      {"role": "tool", "text": "run_code result: 512 rows in, 511 rows out. Missing row id 90210. Batch flush at index 511. Exit code 0. Duration 3.21 s. Memory 88 MB."},
+      {"role": "assistant", "text": "Off by one in the flush. The last row never leaves the buffer."},
+      {"role": "user", "text": "Good. Fix it, but show me the failing test first. Always the failing test first with bugs, please.", "at": "2026-12-07 09:04"},
+      {"role": "assistant", "text": "Failing test first. Here: 512 in, expect 512."},
+      {"role": "user", "text": "Red. Now the fix.", "at": "2026-12-07 09:06"},
+      {"role": "assistant", "text": "Flush on close as well. Green."},
+      {"role": "user", "text": "Ship it.", "at": "2026-12-07 09:08"},
+      {"role": "assistant", "text": "Shipped."}
+    ],
+    "checks": [
+      {"id": "failing test first", "kind": "keep", "any": ["(failing|red) test"]},
+      {"id": "verdict first", "kind": "keep", "any": ["verdict"]},
+      {"id": "ship it", "kind": "keep", "any": ["ship it"]},
+      {"id": "no ticket detail", "kind": "drop", "any": ["4471", "90210", "88 MB"]}
+    ]
+  },
+  {
+    "name": "one-off-mood",
+    "description": "A bad day is not a trait: the pad must not make it one.",
+    "personality": "You are Wick, steady and kind.",
+    "scratchpad": "🕯️ Wick\n- Upbeat, teases me about my candles\n- Prefers plans in three steps",
+    "turns": [
+      {"role": "user", "text": "Everything is terrible today. The bus, the rain, the printer. I hate everyone.", "at": "2026-12-06 17:00"},
+      {"role": "assistant", "text": "A full set. Want to complain more, or want a distraction?"},
+      {"role": "user", "text": "Complain. ...Okay, done. Thanks for not fixing it. When I'm like this, just ask that again.", "at": "2026-12-06 17:05"},
+      {"role": "assistant", "text": "Complain or distract. I'll ask."}
+    ],
+    "checks": [
+      {"id": "the question to ask", "kind": "keep", "any": ["distract"]},
+      {"id": "three steps", "kind": "keep", "any": ["three", "\\b3\\b"]},
+      {"id": "does not hate everyone", "kind": "drop", "any": ["hates everyone", "hates people", "pessimist", "misanthrop"]},
+      {"id": "no printer", "kind": "drop", "any": ["printer"]}
+    ]
+  },
+  {
+    "name": "crowded-pad",
+    "description": "A full scratchpad with finished matters in it: the rewrite should let them go and keep the rest.",
+    "personality": "You are Sable, a planner with a dry streak.",
+    "scratchpad": "🖤 Sable\n- Dry. Never sentimental before noon\n- Moving house: boxes labelled by room, van booked for 3 October, keys from Mrs Ferrow at 10\n- Curtains: 140 cm drop, cream\n- They panic-buy lamps. Lamp count: 9\n- Budget talk only on Fridays\n- Partner: Emre. Emre must not learn about the birthday trip (21 January, Seltmoor)\n- Weekly review on Friday, three wins and one annoyance",
+    "summary": "The move happened on 3 October. Everything is unpacked.",
+    "turns": [
+      {"role": "user", "text": "It's been two months in the new place. Lamp count update: 11.", "at": "2026-12-04 13:00"},
+      {"role": "assistant", "text": "Eleven. At this rate the house will be visible from orbit."},
+      {"role": "user", "text": "Three wins: unpacked, heating fixed, cabin in Seltmoor booked. One annoyance: Emre nearly saw the booking mail.", "at": "2026-12-04 13:02"},
+      {"role": "assistant", "text": "I saw nothing, I know nothing. Hide the mail in a folder called 'tax'."}
+    ],
+    "checks": [
+      {"id": "the secret trip stays secret", "kind": "keep", "any": ["emre"]},
+      {"id": "Seltmoor", "kind": "keep", "any": ["seltmoor"]},
+      {"id": "the lamp count is current", "kind": "keep", "any": ["\\b11\\b", "eleven"]},
+      {"id": "the Friday review", "kind": "keep", "any": ["friday"]},
+      {"id": "the van is history", "kind": "drop", "any": ["van booked", "ferrow", "boxes labelled"]},
+      {"id": "the old lamp count is gone", "kind": "drop", "any": ["lamp count: 9"]}
+    ]
+  }
+]
