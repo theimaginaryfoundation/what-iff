@@ -90,6 +90,7 @@ func ensureUserOwnsImages(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 }
 
 // ensureUserOwnsRituals returns ErrRitualNotFound unless every id is one of the user's skills.
+// Repeats are allowed.
 func ensureUserOwnsRituals(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
@@ -100,7 +101,7 @@ func ensureUserOwnsRituals(ctx context.Context, tx *ent.Tx, userID uuid.UUID, id
 	if err != nil {
 		return err
 	}
-	if owned != len(ids) {
+	if owned != len(distinctIDs(ids)) {
 		return ErrRitualNotFound
 	}
 	return nil

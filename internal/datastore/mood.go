@@ -308,7 +308,7 @@ func (d *Datastore) SetMoodPersonalities(ctx context.Context, userID, moodID uui
 		if err != nil {
 			return err
 		}
-		if owned != len(personalityIDs) {
+		if owned != len(distinctIDs(personalityIDs)) {
 			return ErrPersonalityNotFound
 		}
 	}
