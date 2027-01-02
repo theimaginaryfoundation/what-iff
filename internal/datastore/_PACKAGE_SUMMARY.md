@@ -32,16 +32,19 @@ A write that links a row to an id from a request checks first that the id is the
     It works on positions in the parent's live messages in thread order (`forkThreadOrder`), not timestamp comparisons.
     `planForkContext` picks the context: eligible checkpoints are compaction events with a written summary whose boundary reply is live and before the last copied message.
     The base is the second-to-last of them (`forkExtraCheckpointSegments`), so the branch copies from the start of the segment before the one it branches in; it gets the base's summary, and its window starts one microsecond after the base boundary.
-    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread): that is refused with `ErrForkHistoryNotLogged`.
+    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread, or a branch).
+    `planPreLogFork` then starts from the branch's own starting summary, the newest eligible checkpoint or the parent's current summary, whichever first covers only shared history, else copies from the start; a copy longer than a reply reads is flagged `stale`, so its first use summarizes it.
+    `nextForkName` names a branch "[fork]: <thread>", then "[fork 2]: <thread>", numbering a branch of a branch with the original's others.
     A sandboxed thread is refused with `ErrForkSandboxed`.
     `forkCheckpointCount` sets the counter so the branch's next checkpoint comes on the parent's cadence, counted from the newest eligible checkpoint.
     Copies settings (context depth, turn settings, voice autoplay), live messages and their tool calls; never superseded messages, attachments or context items.
     `copyForkThreadMemories` (`chat_fork_memories.go`) gives the branch its own copies of the parent's live thread memories from before the branch point, cut by time (a checkpoint's memories by its boundary), with their embeddings and fresh link groups; `CopiedMemories` counts them.
     The result maps each copied message to its copy (`MessageIDMap`).
     The unexported `forkChat` takes an optional `forkChatHook`, run in the fork's transaction after the copy, for a caller in this package that must add rows of its own for the branch atomically (an error rolls the fork back).
-    **`ListChatBranches`**, **`GetChatName`** and **`BranchOmitsParentHistory`** back the lineage API (`GET /chat/{id}/lineage`).
+    **`ListChatBranches`**, **`GetChatName`** and **`BranchEarlierHistoryCursor`** back the lineage API (`GET /chat/{id}/lineage`).
   - Conversation import & rehydration: `chat_import.go` (**`ImportChats`** — one tx per conversation, dedups on `(owner_id, import_hash)`, sets `source`, optional progress callback) and `chat_rehydration.go` (**`GetChatMessagesForSummary`** lean chronological transcript; **`GetChatRehydrationState`**; **`GetChatPersonalityID`** (cheap lookup of the thread's personality for memory seeding); **`SetChatRehydrationState`**; **`SetImportedThreadRehydrated`** — writes checkpoint summary + count + window pointer `last_checkpoint_at` and flips `rehydration_state=ready` in one update; **`GetChatSummary`** — the summary and window start, for the webhook summary route and the catch-up; `ClaimChatRehydration` also claims a thread remote sync flagged `stale`).
     `chat_rehydration_recovery.go` releases a thread whose summary run died, to `failed`, or `stale` when it already has a summary, so it can be claimed again: `ReleaseDeadChatRehydration` (one thread, its job unwritten for the stale bound), `ReleaseDeadRehydrations` (all of them, at startup, including a claimed thread that never got a job) and `InterruptChatRehydration` (at shutdown).
+    `FailChatRehydration` does the same for a run that ended in an error.
 - Account sections: `accountsections.go` exports and imports entity pages, skills, modes and jobs for the user's own account export, and creates its personalities, settings, voice and background model included, in one transaction (`CreateImportedPersonality`).
   Rows get ids derived from the target user and the source id, and links resolve only through `AccountImportRefs`.
 - Account backup: `accountbackup.go` imports versioned admin ZIP archives into an existing target user with UUID-based idempotency.
@@ -469,7 +472,7 @@ A write that links a row to an id from a request checks first that the id is the
 - `accountbackup_test.go` — backup JSONL parsing edge cases such as large records and optional sections.
 - `accountexport_test.go` — an imported memory's confidence falls back to the default when out of range; conversation export’s timestamp/ID cursor covers a batch boundary where all messages share a timestamp.
 - `chat_fork_hook_test.go` — `MessageIDMap` and the `forkChatHook` (runs in the transaction, its error rolls the fork back).
-- `chat_fork_test.go` — the n-1 base rule with 0/1/2/4 checkpoints and the include/exclude pivot, skipped events (no summary, superseded boundary, re-run, missing snapshot), superseded messages, tool-call copies, refusing sandboxed and pre-log threads, cross-user/cross-thread isolation, branch listing and `BranchOmitsParentHistory`.
+- `chat_fork_test.go` — the n-1 base rule with 0/1/2/4 checkpoints and the include/exclude pivot, skipped events (no summary, superseded boundary, re-run, missing snapshot), superseded messages, tool-call copies, refusing sandboxed and pre-log threads, cross-user/cross-thread isolation, branch listing and `BranchEarlierHistoryCursor`.
   The fork suite adds the compaction tables (`createCompactionEventTestSchema`).
   Hand-written `chats` fixtures get the lineage columns from `ensureChatForkTestColumns` (`chat_fork_testschema_test.go`), applied by `newTestDatastore` for every suite.
 - `token_crypto_test.go` — round-trip encryption.

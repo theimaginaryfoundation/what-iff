@@ -189,7 +189,7 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 	if err != nil {
 		a.logger.Error("thread rehydration: failed to create job", zap.String("chat_id", chatID.String()), zap.Error(err))
 		// Release the claim so the next open retries; left pending, nothing would ever run it.
-		if serr := a.ds.SetChatRehydrationState(detachedCtx, userID, chatID, models.RehydrationStateFailed); serr != nil {
+		if serr := a.ds.FailChatRehydration(detachedCtx, userID, chatID); serr != nil {
 			a.logger.Error("thread rehydration: failed to mark failed after job error", zap.String("chat_id", chatID.String()), zap.Error(serr))
 		}
 		return false
@@ -272,8 +272,12 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 	// The summary and the memories run on the personality's own background model, as the thread's
 	// checkpoints will. Best effort: without it they run on the account's or deployment's choice,
 	// and a chat deleted meanwhile is dealt with below.
+	seedMemories := true
 	if chat, err := a.ds.GetChat(ctx, userID, chatID); err == nil {
 		ctx = withPersonalityModel(ctx, chat.PersonalityBackgroundModelID)
+		// Only an import is new to What Iff. A branch is summarized here too, and the thread it was
+		// taken from already had its memories saved.
+		seedMemories = chat.Source != nil && *chat.Source != ""
 	} else if !errors.Is(err, datastore.ErrChatNotFound) {
 		a.logger.Warn("thread rehydration: failed to read the personality's background model", zap.String("chat_id", chatID.String()), zap.Error(err))
 	}
@@ -295,7 +299,7 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 		// Seed long-term memories from the (short) thread too — even a few turns can carry durable
 		// facts. Runs after the gate is released; best-effort so it never fails the job. A caught-up
 		// thread has nothing new outside the live window, which its own checkpoints will cover.
-		if priorSummary == "" {
+		if priorSummary == "" && seedMemories {
 			a.extractAndStoreImportedMemories(ctx, userID, chatID, msgs)
 		}
 		if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
@@ -360,7 +364,9 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 	if priorSummary != "" {
 		memorySource = summarizeMsgs
 	}
-	a.extractAndStoreImportedMemories(ctx, userID, chatID, memorySource)
+	if seedMemories {
+		a.extractAndStoreImportedMemories(ctx, userID, chatID, memorySource)
+	}
 
 	if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
 		a.logger.Warn("thread rehydration: failed to complete job", zap.String("job_id", jobID.String()), zap.Error(err))
@@ -386,7 +392,7 @@ func (a *Agent) completeRehydrationOfGoneChat(ctx context.Context, userID, chatI
 
 func (a *Agent) failRehydration(ctx context.Context, userID, chatID, jobID uuid.UUID, reason string) {
 	a.logger.Error("thread rehydration failed", zap.String("chat_id", chatID.String()), zap.String("reason", reason))
-	if err := a.ds.SetChatRehydrationState(ctx, userID, chatID, models.RehydrationStateFailed); err != nil {
+	if err := a.ds.FailChatRehydration(ctx, userID, chatID); err != nil {
 		a.logger.Error("thread rehydration: failed to mark failed", zap.String("chat_id", chatID.String()), zap.Error(err))
 	}
 	if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusFailed, reason); err != nil {

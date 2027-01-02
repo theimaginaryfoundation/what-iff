@@ -15,14 +15,16 @@ func TestClaimChatRehydration_ClaimsOnlyAQualifyingThread(t *testing.T) {
 	defer cleanup()
 
 	// The conditions live in the UPDATE itself, so the claim is atomic: unarchived, imported, and
-	// either no summary yet and not pending/processing/ready, or flagged stale by remote sync.
+	// either no summary yet and not pending/processing/ready, or flagged stale; or a failed attempt
+	// (at any thread) that left no summary.
 	mock.ExpectExec("UPDATE .chats. SET .updated_at. = \\?, .rehydration_state. = \\? WHERE "+
 		".*"+
-		".chats.\\..source. IS NOT NULL.*.chats.\\..source. <> \\?.*"+
 		".chats.\\..checkpoint_summary. IS NULL OR .chats.\\..checkpoint_summary. = \\?.*"+
-		".chats.\\..rehydration_state. IS NULL OR .chats.\\..rehydration_state. IN \\(\\?, \\?\\).*"+
+		".chats.\\..rehydration_state. = \\? OR .*"+
+		".chats.\\..source. IS NOT NULL.*.chats.\\..source. <> \\?.*"+
+		".chats.\\..rehydration_state. IS NULL OR .chats.\\..rehydration_state. = \\?.*"+
 		"OR .chats.\\..rehydration_state. = \\?.*NOT .chats.\\..archived.$").
-		WithArgs(sqlmock.AnyArg(), "pending", sqlmock.AnyArg(), sqlmock.AnyArg(), "", "", "", "failed", "stale").
+		WithArgs(sqlmock.AnyArg(), "pending", sqlmock.AnyArg(), sqlmock.AnyArg(), "", "failed", "", "", "stale").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	claimed, err := ds.ClaimChatRehydration(context.Background(), uuid.New(), uuid.New(), false)
@@ -60,8 +62,8 @@ func TestClaimChatRehydration_IncludeArchivedDropsTheArchivedCondition(t *testin
 	defer cleanup()
 
 	// Without the archived condition the statement ends at the state check.
-	mock.ExpectExec(`UPDATE .*chats.* WHERE .*IN \(\?, \?\)\)\) OR .chats.\..rehydration_state. = \?\)$`).
-		WithArgs(sqlmock.AnyArg(), "pending", sqlmock.AnyArg(), sqlmock.AnyArg(), "", "", "", "failed", "stale").
+	mock.ExpectExec(`UPDATE .*chats.* WHERE .*rehydration_state. = \?\)+ OR .chats.\..rehydration_state. = \?\)$`).
+		WithArgs(sqlmock.AnyArg(), "pending", sqlmock.AnyArg(), sqlmock.AnyArg(), "", "failed", "", "", "stale").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	claimed, err := ds.ClaimChatRehydration(context.Background(), uuid.New(), uuid.New(), true)
@@ -104,6 +106,9 @@ func TestChatRehydrationInfo_NeedsRehydration(t *testing.T) {
 		{"imported, never summarized", ChatRehydrationInfo{Imported: true}, true},
 		{"previous attempt failed", ChatRehydrationInfo{Imported: true, State: "failed"}, true},
 		{"native thread", ChatRehydrationInfo{}, false},
+		{"branch flagged stale, no summary yet", ChatRehydrationInfo{State: "stale"}, true},
+		{"branch flagged stale, with a summary", ChatRehydrationInfo{State: "stale", Summarized: true}, true},
+		{"branch whose summary failed", ChatRehydrationInfo{State: "failed"}, true},
 		{"already summarized", ChatRehydrationInfo{Imported: true, Summarized: true}, false},
 		{"pending", ChatRehydrationInfo{Imported: true, State: "pending"}, false},
 		{"processing", ChatRehydrationInfo{Imported: true, State: "processing"}, false},

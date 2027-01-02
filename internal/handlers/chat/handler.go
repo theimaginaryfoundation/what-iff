@@ -17,6 +17,7 @@ import (
 type MessageAgent interface {
 	HandleUserMessage(ctx context.Context, request models.ChatMessage) (*models.ChatMessageResponse, error)
 	RetryUserChatMessage(ctx context.Context, chatID, messageID uuid.UUID) (*models.ChatMessageResponse, error)
+	RegenerateTurn(ctx context.Context, userMessageID uuid.UUID, opts *models.TurnOptions) (*models.ChatMessageResponse, error)
 }
 
 // WelcomeMessageAgent is the minimal async prompt surface used for welcome generation.
@@ -89,6 +90,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	chatRouter.HandleFunc("/mark-all-read", h.MarkAllChatsRead).Methods("POST")
 
 	chatRouter.HandleFunc("/{chatId}/chat-message/{messageId}/retry", h.RetryChatMessage).Methods("POST")
+	chatRouter.HandleFunc("/{chatId}/chat-message/{messageId}/regenerate", h.RegenerateChatMessage).Methods("POST")
 	chatRouter.HandleFunc("/{chatId}/chat-message/{messageId}/active-job", h.GetActiveChatMessageJob).Methods("GET")
 	chatRouter.HandleFunc("/{chatId}/chat-message/{messageId}/bookmark", h.SetChatMessageBookmark).Methods("PATCH")
 	chatRouter.HandleFunc("/{chatId}/bookmarks", h.GetChatMessageBookmarks).Methods("GET")

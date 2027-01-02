@@ -1,5 +1,7 @@
 import { ChatMessage } from '../../../core/models/message.model';
+import { ToolCall } from '../../../core/models/toolcall.model';
 import {
+  GroupedItem,
   appendLiveToolCallGroup,
   appendPendingAssistantGroup,
   groupMessages,
@@ -7,8 +9,115 @@ import {
   needsJobRunPlaceholder,
   needsPendingAssistantPlaceholder,
   pendingAssistantPlaceholderMessage,
+  rerunnableTurn,
+  withForkDividers,
+  withForkLinks,
 } from './message-grouping.helpers';
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../chat.constants';
+
+/** One string per item, so that a list's layout reads at a glance. */
+function layout(groups: readonly GroupedItem[]): string[] {
+  return groups.map(g => {
+    if (g.kind === 'message-group') return g.messages.map(m => m.id).join(',');
+    if (g.kind === 'fork-divider') return `[${g.join}]`;
+    if (g.kind === 'fork-links') return `[forks ${g.forks.map(f => f.id).join(',')}]`;
+    return `[${g.kind}]`;
+  });
+}
+
+describe('withForkDividers', () => {
+  const fork = { chatId: 'fork', createdAt: '2026-12-20T12:00:00Z' };
+  const sent = (id: string, chat_id: string, day: number, extra: Partial<ChatMessage> = {}) =>
+    message(id, 'User', { chat_id, sent_at: `2026-12-${day}T09:00:00Z`, ...extra });
+  const shape = (...messages: ChatMessage[]) => layout(withForkDividers(groupMessages(messages), messages, fork));
+
+  it('marks where the fork was made, between the copies and what was sent after', () => {
+    expect(shape(sent('c1', 'fork', 10), sent('c2', 'fork', 11), sent('n1', 'fork', 21))).toEqual(['c1,c2', '[forked]', 'n1']);
+  });
+
+  it('marks it at the end while nothing has been sent, and at the start when nothing was copied', () => {
+    expect(shape(sent('c1', 'fork', 10))).toEqual(['c1', '[forked]']);
+    expect(shape(sent('n1', 'fork', 21))).toEqual(['[forked]', 'n1']);
+  });
+
+  it('also marks where the other thread’s messages end', () => {
+    expect(shape(sent('p1', 'original', 8), sent('p2', 'parent', 9), sent('c1', 'fork', 10), sent('n1', 'fork', 21))).toEqual([
+      'p1,p2',
+      '[original]',
+      'c1',
+      '[forked]',
+      'n1',
+    ]);
+  });
+
+  it('still says that the model changed where the fork was made', () => {
+    const by = (generation_model: string) => ({ generation_model });
+    expect(shape(sent('c1', 'fork', 10, by('a')), sent('n1', 'fork', 21, by('b')))).toEqual([
+      'c1',
+      '[forked]',
+      '[model-change-divider]',
+      'n1',
+    ]);
+  });
+
+  it('marks nothing until the thread’s own messages are loaded', () => {
+    expect(shape()).toEqual([]);
+    expect(shape(sent('p1', 'parent', 8))).toEqual(['p1']);
+  });
+});
+
+describe('withForkLinks', () => {
+  const groups = groupMessages([message('u1', 'User'), message('a1', 'Assistant'), message('a2', 'Assistant'), message('u2', 'User')]);
+  const fork = (id: string, forked_from_message_id?: string) => ({ id, name: id, forked_from_message_id });
+
+  it('links each fork under the message it was forked from, oldest first', () => {
+    expect(layout(withForkLinks(groups, [fork('newer', 'a1'), fork('last', 'u2'), fork('older', 'a1')]))).toEqual([
+      'u1',
+      'a1',
+      '[forks older,newer]',
+      'a2',
+      'u2',
+      '[forks last]',
+    ]);
+  });
+
+  it('leaves out a fork whose message is not loaded or not known', () => {
+    expect(layout(withForkLinks(groups, [fork('f1', 'further-up'), fork('f2')]))).toEqual(['u1', 'a1,a2', 'u2']);
+  });
+
+  it('goes under the whole reply when that has tool calls', () => {
+    const reply = message('a1', 'Assistant', { tool_calls: [{ id: 't1', name: 'search' } as unknown as ToolCall] });
+    expect(layout(withForkLinks(groupMessages([reply, message('a2', 'Assistant')]), [fork('f1', 'a1')]))).toEqual([
+      '[tool-call-group]',
+      'a1',
+      '[forks f1]',
+      'a2',
+    ]);
+  });
+});
+
+describe('rerunnableTurn', () => {
+  const asked = message('u', 'User');
+  const reply = message('a', 'Assistant');
+  const rerunnable = (...messages: ChatMessage[]) => rerunnableTurn(messages)?.reply.id ?? null;
+
+  it('is the reply right after the latest message', () => {
+    expect(rerunnableTurn([message('old', 'Assistant'), asked, reply])).toEqual({ asked, reply });
+    expect(rerunnable(asked, reply, message('u2', 'User'))).toBeNull();
+    expect(rerunnable(reply)).toBeNull();
+    expect(rerunnable()).toBeNull();
+  });
+
+  it('is not a scheduled job’s reply, or a second post after the reply', () => {
+    expect(rerunnable(asked, message('a', 'Assistant', { job_run: { agent_job_id: 'j' } }))).toBeNull();
+    expect(rerunnable(asked, reply, message('post', 'Assistant'))).toBeNull();
+  });
+
+  it('is not a reply that took in a follow-up, unless the message before simply failed', () => {
+    expect(rerunnable(message('first', 'User'), asked, reply)).toBeNull();
+    expect(rerunnable(message('first', 'User', { last_error_message: 'Failed' }), asked, reply)).toBe('a');
+  });
+});
 
 describe('groupMessages', () => {
   it('returns an empty list for no messages', () => {

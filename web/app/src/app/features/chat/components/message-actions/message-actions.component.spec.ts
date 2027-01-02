@@ -39,14 +39,14 @@ describe('MessageActionsComponent', () => {
 
   describe('buttons', () => {
     it('is one toolbar of named icon buttons', () => {
-      render({ showContextAction: true, threadActions: true });
+      render({ showContextAction: true, canFork: true });
       expect(root().querySelector('[role="toolbar"]')?.getAttribute('aria-label')).toBe('Message actions');
       const names = Array.from(root().querySelectorAll('.bubble__meta button'), b => b.getAttribute('aria-label'));
       expect(names).toEqual(expect.arrayContaining(['Copy', 'Bookmark this message', 'Context', 'More options']));
     });
 
     it('offers Context only when asked, and never puts Fork in the row', () => {
-      render({ threadActions: true });
+      render({ canFork: true });
       expect(root().querySelector('.bubble__context')).toBeNull();
       expect(root().querySelector('.bubble__meta .bubble__fork')).toBeNull();
     });
@@ -76,7 +76,7 @@ describe('MessageActionsComponent', () => {
     });
 
     it('gives a message you wrote only Copy and Bookmark, with no menu or Fork', () => {
-      render({ message: message({ origin: 'User' }), threadActions: true });
+      render({ message: message({ origin: 'User' }), canFork: true });
       const names = Array.from(root().querySelectorAll('.bubble__meta button'), el => el.getAttribute('aria-label'));
       expect(names).toEqual(['Copy', 'Bookmark this message']);
     });
@@ -104,7 +104,7 @@ describe('MessageActionsComponent', () => {
       el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 
     it('has a single Tab stop, which follows focus', () => {
-      render({ threadActions: true });
+      render({ canFork: true });
       const stops = () => Array.from(root().querySelectorAll<HTMLButtonElement>('.bubble__meta button')).filter(b => b.tabIndex === 0);
       expect(stops().map(b => b.getAttribute('aria-label'))).toEqual(['Copy']);
       button('bubble__bookmark').focus();
@@ -113,7 +113,7 @@ describe('MessageActionsComponent', () => {
     });
 
     it('moves between the buttons with the arrow keys, wrapping at the ends', () => {
-      render({ threadActions: true });
+      render({ canFork: true });
       button('bubble__copy').focus();
       key(button('bubble__copy'), 'ArrowLeft');
       expect(document.activeElement).toBe(button('bubble__more'));
@@ -217,7 +217,7 @@ describe('MessageActionsComponent', () => {
     });
 
     it('offers Re-run on a reply when the host supports it, and closes after using it', () => {
-      render({ threadActions: true });
+      render({ canFork: true, canRerun: true });
       const rerun = vi.fn();
       fixture.componentInstance.rerun.subscribe(rerun);
       button('bubble__more').click();
@@ -228,8 +228,16 @@ describe('MessageActionsComponent', () => {
       expect(panel()).toBeNull();
     });
 
+    it('leaves Re-run out of a reply that cannot be run again', () => {
+      render({ canFork: true });
+      button('bubble__more').click();
+      fixture.detectChanges();
+      expect(root().querySelector('.bubble__fork')).not.toBeNull();
+      expect(root().querySelector('.bubble__rerun')).toBeNull();
+    });
+
     it('offers Fork in the menu on a reply, and closes after using it', () => {
-      render({ threadActions: true });
+      render({ canFork: true });
       const fork = vi.fn();
       fixture.componentInstance.fork.subscribe(fork);
       button('bubble__more').click();

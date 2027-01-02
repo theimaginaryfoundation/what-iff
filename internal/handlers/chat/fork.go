@@ -21,7 +21,7 @@ type forkChatRequest struct {
 	// IncludeMessage keeps the branch-point message (default true). False ends the branch just
 	// before it, for re-asking a user turn differently.
 	IncludeMessage *bool `json:"include_message"`
-	// Name optionally overrides the generated "What if: <parent>" name.
+	// Name optionally overrides the generated "[fork]: <parent>" name.
 	Name string `json:"name"`
 }
 
@@ -91,10 +91,6 @@ func (h *Handler) ForkChat(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, datastore.ErrForkSandboxed):
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Sandboxed threads can't be branched yet", nil)
 		return
-	case errors.Is(err, datastore.ErrForkHistoryNotLogged):
-		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet,
-			"This thread can't be branched at this message: its earlier history was imported or summarized before checkpoints were recorded", nil)
-		return
 	case err != nil:
 		h.logger.Error("failed to fork chat",
 			zap.String("user_id", userID.String()),
@@ -155,13 +151,14 @@ func (h *Handler) GetChatLineage(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 			parent.Name = name
-			omits, err := h.ds.BranchOmitsParentHistory(r.Context(), userID, chatID, *chat.ForkedFromChatID)
+			cursor, err := h.ds.BranchEarlierHistoryCursor(r.Context(), userID, chatID, *chat.ForkedFromChatID)
 			if err != nil {
 				h.logger.Error("chat lineage: failed to compare with parent", zap.String("chat_id", chatID.String()), zap.Error(err))
 				handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to load chat lineage", err)
 				return
 			}
-			parent.EarlierMessagesSummarized = omits
+			parent.EarlierMessagesSummarized = cursor != ""
+			parent.EarlierMessagesCursor = cursor
 		}
 		lineage.Parent = parent
 	}

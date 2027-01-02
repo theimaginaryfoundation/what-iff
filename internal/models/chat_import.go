@@ -19,15 +19,17 @@ const (
 	ChatSourceRemoteSync = "remote_sync"
 )
 
-// Rehydration lifecycle states for imported threads (Chat.rehydration_state).
+// Rehydration lifecycle states (Chat.rehydration_state): imported threads, and the few branches that
+// start with more history than a reply reads.
 const (
 	RehydrationStateNone       = ""
 	RehydrationStatePending    = "pending"
 	RehydrationStateProcessing = "processing"
 	RehydrationStateReady      = "ready"
 	RehydrationStateFailed     = "failed"
-	// RehydrationStateStale: the thread has a summary, but more messages arrived after it (remote
-	// sync) than a reply reads past the summary. The next use folds them into the summary.
+	// RehydrationStateStale: the thread has more messages past its summary than a reply reads, from
+	// remote sync or because it is a branch that copied a long history (which may have no summary
+	// yet). The next use folds them into the summary.
 	RehydrationStateStale = "stale"
 )
 

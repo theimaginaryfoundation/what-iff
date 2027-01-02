@@ -157,6 +157,10 @@
         </div>
       }
 
+      @if (session.lineage(); as lineage) {
+        <app-thread-lineage [lineage]="lineage" />
+      }
+
       <section class="chat-page__body-row" aria-label="Conversation workspace">
         <div class="chat-page__conversation-column">
           <nav class="chat-page__context-rail" aria-label="Conversation context shortcuts">
@@ -253,9 +257,10 @@
             (toggleBookmark)="toggleBookmarkFromList($event)"
             (openToolCallDetail)="openToolCall($event)"
             (retryUserMessage)="retryUserMessageFromList($event)"
-            [threadActions]="!!threadActions"
-            (fork)="threadActions?.fork($event)"
-            (rerun)="threadActions?.rerun($event)"
+            [canFork]="canFork()"
+            [rerunMessageId]="rerunMessageId()"
+            (fork)="forkFrom($event)"
+            (rerun)="session.rerunReply($event)"
             (loadOlder)="session.loadOlderMessages()"
           />
           @if (showIntroStarters()) {

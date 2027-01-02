@@ -1627,10 +1627,12 @@ export class BookmarkIconComponent {
       aria-hidden="true"
       focusable="false"
     >
-      <path d="M16 3h5v5" />
-      <path d="M8 3H3v5" />
-      <path d="M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3" />
-      <path d="m15 9 6-6" />
+      <g transform="rotate(90 12 12)">
+        <path d="M16 3h5v5" />
+        <path d="M8 3H3v5" />
+        <path d="M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3" />
+        <path d="m15 9 6-6" />
+      </g>
     </svg>
   `,
 })

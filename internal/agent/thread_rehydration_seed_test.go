@@ -12,13 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
 // A thread too long to read whole seeds memories from its start, middle and newest part, not just
@@ -73,4 +76,38 @@ func TestExtractAndStoreImportedMemories_APanicStaysInside(t *testing.T) {
 	require.NotPanics(t, func() {
 		a.extractAndStoreImportedMemories(withTestUtilityModels(context.Background()), userID, chat.ID, turnMsgs(2))
 	})
+}
+
+// A branch of a long import is summarized on its first use like an import, but not mined for
+// memories: the thread it was taken from already was, and a second copy would only repeat them.
+func TestRunThreadRehydration_ABranchIsSummarizedButNotSeeded(t *testing.T) {
+	for source, seeds := range map[string]bool{"": false, "openai": true} {
+		t.Run("source="+source, func(t *testing.T) {
+			a, _, client, userID, chat := newSkillsAgentFixture(t)
+			ctx := withTestUtilityModels(context.Background())
+			for _, m := range turnMsgs(20) {
+				require.NoError(t, client.ChatMessage.Create().SetChatID(chat.ID).SetMessage(m.Message).
+					SetOrigin(chatmessage.Origin(m.Origin)).SetSentAt(m.SentAt).Exec(ctx))
+			}
+			require.NoError(t, client.Chat.UpdateOneID(chat.ID).SetSource(source).
+				SetRehydrationState(models.RehydrationStateStale).Exec(ctx))
+			rec := newLLMRecorder(t, "the story so far")
+			a.OpenAIProvider = newHTTPTestOpenAIProvider(rec.srv.URL)
+			oai := openai.NewClient(option.WithBaseURL(rec.srv.URL), option.WithAPIKey("test-key"), option.WithMaxRetries(0))
+			a.memoryTool = tools.NewVectorStoreMemoryTool(a.ds, &oai, zap.NewNop())
+
+			require.Equal(t, telemetry.JobOutcomeSuccess, a.runThreadRehydration(ctx, userID, chat.ID, uuid.New()))
+
+			row := client.Chat.GetX(ctx, chat.ID)
+			require.Equal(t, "the story so far", row.CheckpointSummary)
+			require.Equal(t, models.RehydrationStateReady, row.RehydrationState)
+			extractions := 0
+			for _, req := range rec.requests(t) {
+				if instructions, _ := req["instructions"].(string); strings.Contains(instructions, importMemoryExtractionInstructions) {
+					extractions++
+				}
+			}
+			require.Equal(t, seeds, extractions > 0, "memory extraction calls: %d", extractions)
+		})
+	}
 }

@@ -51,12 +51,15 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
   The claim is atomic, so repeated opens start one job.
   The frontend's post-import picker reuses this path: selecting threads simply PATCHes `archived=false` on each, so no dedicated "prepare" endpoint exists.
 - **Thread branches (`fork.go`, ADR 0x063):** `POST /chat/{id}/fork` (`ForkChat`) creates a branch via `Store.ForkChat` and returns it with `copied_messages`, `copied_memories`, `context_from` (`checkpoint` / `thread_start`) and `copied_from_message_id`.
-  A sandboxed thread, or one whose history predates its checkpoint log, gets 409.
-  `GET /chat/{id}/lineage` (`GetChatLineage`) returns the parent (flagged `deleted` when gone, and `earlier_messages_summarized` from `Store.BranchOmitsParentHistory`) and the direct branches.
+  A sandboxed thread gets 409.
+  `GET /chat/{id}/lineage` (`GetChatLineage`) returns the parent (flagged `deleted` when gone, and `earlier_messages_summarized` with `earlier_messages_cursor`, the cursor that lists them in the parent, from `Store.BranchEarlierHistoryCursor`) and the direct branches.
 - **Resuming a running turn:** `GET /chat/{chatId}/active-job` (`GetActiveChatJob`) returns the turn job to follow in the chat (`datastore.FindActiveTurnJobForChat`), with its `job_type`, the `message_id` it answers, and for a scheduled run its `job_run` (ADR 0x040; a webhook background run or the welcome has none) (204 when idle).
   That is a user's turn (`chat_message`) or a scheduled job's or webhook's run (`agent_job_run`); a run keyed by the chat id answers no saved message, so it has no `message_id` (ADR 0x039).
   The web client calls it whenever it (re)enters a thread and every few seconds while an idle thread is open, since job polls are scoped to the active thread and nothing pushes a new turn to the client.
   The older per-message `.../chat-message/{messageId}/active-job` remains for callers that already know the turn.
+- **Re-running the latest reply:** `POST /chat/{chatId}/chat-message/{messageId}/regenerate` (`RegenerateChatMessage`) takes the latest turn's user message, supersedes its reply and answers it again (`agent.RegenerateTurn`).
+  409 when it is not the latest turn or a turn is running.
+  It differs from `.../retry`, which answers a message whose run failed and replaces nothing.
 - **`MessageAgent` interface:** Decouples `CreateChatMessage` from concrete `*agent.Agent` for tests.
 - **`WelcomeMessageAgent` interface:** Decouples welcome-message async prompt enqueueing from concrete `*agent.Agent`.
 - **`HandlerConfig`:** Billing requirement and free-tier message limit passed from server config.

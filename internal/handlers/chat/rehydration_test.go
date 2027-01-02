@@ -27,6 +27,7 @@ func TestNeedsRehydration(t *testing.T) {
 	}{
 		{"imported, unarchived, not yet summarized", models.Chat{Source: str("openai"), Archived: flag(false)}, true},
 		{"previous attempt failed", models.Chat{Source: str("openai"), Archived: flag(false), RehydrationState: models.RehydrationStateFailed}, true},
+		{"branch of a long import, no summary yet", models.Chat{Archived: flag(false), RehydrationState: models.RehydrationStateStale}, true},
 		{"native thread", models.Chat{Archived: flag(false)}, false},
 		{"empty source", models.Chat{Source: str(""), Archived: flag(false)}, false},
 		// An archived thread opens read-only; summarizing waits until it is restored and opened.

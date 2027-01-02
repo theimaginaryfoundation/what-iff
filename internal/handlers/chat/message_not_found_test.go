@@ -25,6 +25,10 @@ func (a sendErrorAgent) HandleUserMessage(context.Context, models.ChatMessage) (
 	return nil, a.err
 }
 
+func (a sendErrorAgent) RegenerateTurn(context.Context, uuid.UUID, *models.TurnOptions) (*models.ChatMessageResponse, error) {
+	return nil, a.err
+}
+
 func (a sendErrorAgent) RetryUserChatMessage(context.Context, uuid.UUID, uuid.UUID) (*models.ChatMessageResponse, error) {
 	return nil, a.err
 }

@@ -227,6 +227,28 @@ describe('MessageService', () => {
     });
   });
 
+  describe('listOriginalMessages', () => {
+    it('puts the original thread’s messages above a fork’s, unless the fork was left', () => {
+      service.setCurrentChatId('fork');
+      service.addMessageToList(makeMessage({ id: 'copy', chat_id: 'fork' }));
+      const original = (id: string) => makeMessage({ id, chat_id: 'original' });
+      const ask = () => service.listOriginalMessages('fork', 'original', 50, 'cursor-1').subscribe();
+      const answer = (...results: ChatMessage[]) =>
+        httpMock
+          .expectOne(r => r.url.endsWith('/original/chat-message') && r.params.get('cursor') === 'cursor-1')
+          .flush({ results, page: 1 });
+
+      ask();
+      answer(original('b'), original('a'));
+      expect(service.getMessages().map(m => m.id)).toEqual(['a', 'b', 'copy']);
+
+      ask();
+      service.setCurrentChatId('other');
+      answer(original('z'));
+      expect(service.getMessages().map(m => m.id)).toEqual(['a', 'b', 'copy']);
+    });
+  });
+
   describe('reconcileLatestPage', () => {
     const load = (...ids: string[]) => ids.forEach(id => service.addMessageToList(makeMessage({ id })));
     const reconcile = (...newestFirst: ChatMessage[]) => {
@@ -243,6 +265,20 @@ describe('MessageService', () => {
       expect(service.getMessages().map(m => m.id)).toEqual(['old', 'msg-1', 'msg-2']);
       expect(service.getMessages()[1].message).toBe('Final text');
       expect(answered).toHaveBeenCalledWith({ appended: 1, gap: false });
+    });
+
+    it('drops a reply that was re-run elsewhere, but not one that arrived while the page was on its way', () => {
+      const reply = (id: string) => makeMessage({ id, origin: 'Assistant' });
+      service.addMessageToList(reply('older-reply'));
+      service.addMessageToList(makeMessage({ id: 'asked' }));
+      service.addMessageToList(reply('replaced'));
+      service.reconcileLatestPage('chat-1', 50).subscribe();
+      service.addMessageToList(reply('just-arrived'));
+      httpMock
+        .expectOne(r => r.url.endsWith('/chat-1/chat-message'))
+        .flush({ results: [reply('re-run'), makeMessage({ id: 'asked' })], page: 1 });
+
+      expect(service.getMessages().map(m => m.id)).toEqual(['older-reply', 'asked', 'just-arrived', 're-run']);
     });
 
     it('reports a gap and leaves the list alone when nothing loaded is on the newest page', () => {

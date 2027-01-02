@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { Injectable, OnDestroy, Signal, WritableSignal, computed, effect, inject, isDevMode, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { firstValueFrom, Subject, Subscription, finalize } from 'rxjs';
+import { firstValueFrom, Subject, Subscription } from 'rxjs';
 import { filter, take } from 'rxjs/operators';
 
 import { ChatService } from '../../core/services/chat.service';
@@ -23,7 +23,6 @@ import {
   AUTOSAVE_DEBOUNCE_MS,
   CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS,
   CODE_BLOCK_CHUNK_SIZE,
-  MESSAGE_JUMP_PAGE_SIZE,
   MESSAGE_LIST_PAGE_SIZE,
   STREAMING_INTERVAL_MS,
   STREAMING_SCROLL_CHECK_INTERVAL,
@@ -33,6 +32,8 @@ import { ChatSendMessageOptions, ChatSendMessageResult } from './chat-send-resul
 import { ChatSendGate } from './services/chat-send-gate';
 import { SpeechAutoplayService } from '../../core/services/speech-autoplay.service';
 import { AssistantTurn } from './assistant-turn';
+import { rerunnableTurn } from './helpers/message-grouping.helpers';
+import { ThreadHistory } from './thread-history';
 
 const TURN_SETTING_KEYS = ['reasoning_effort', 'agent_loop'] as const satisfies readonly (keyof TurnSettingsPatch)[];
 
@@ -73,13 +74,6 @@ export class ChatSessionService implements OnDestroy {
   private readonly _goneThreadId = signal<string | null>(null);
 
   private activeThreadId: string | null = null;
-  /**
-   * Keyset token for the batch of messages immediately older than the oldest loaded one. Set from
-   * each response's `next_cursor`; null when the oldest message in the thread is loaded. Older
-   * loads (scroll-back and jump-to-bookmark) walk this cursor instead of doing page-offset math,
-   * so the batch size can vary freely without gaps.
-   */
-  private olderCursor: string | null = null;
   /** Baseline for detecting checkpoints that land *after* the initial thread load. */
   private lastCheckpointAt = '';
   private checkpointBaselineInitialized = false;
@@ -154,8 +148,15 @@ export class ChatSessionService implements OnDestroy {
   readonly jobRunActive = this.turn.jobRunActive;
   /** True while a send would reach the user's running turn as a follow-up (ADR 0x042). */
   readonly canSteer = this.turn.canSteer;
-  readonly hasMoreOlderMessages = signal(false);
-  readonly loadingOlderMessages = signal(false);
+  private readonly history = new ThreadHistory({
+    chatService: this.chatService,
+    messageService: this.messageService,
+    messages: this.messages,
+  });
+  readonly hasMoreOlderMessages = this.history.hasMore;
+  readonly loadingOlderMessages = this.history.loading;
+  /** Where the thread was forked from and what was forked off it; null until it has loaded. */
+  readonly lineage = this.history.lineage;
   private readonly _contextCheckpointToken = signal(0);
   /**
    * Increments each time a post-turn checkpoint (scratchpad + summary) completes
@@ -213,11 +214,9 @@ export class ChatSessionService implements OnDestroy {
     this.turn.reset();
     this.deferredSync = null;
     this.activeThreadId = threadId;
-    this.olderCursor = null;
     this.lastCheckpointAt = '';
     this.checkpointBaselineInitialized = false;
-    this.hasMoreOlderMessages.set(false);
-    this.loadingOlderMessages.set(false);
+    this.history.open(threadId);
     this._loading.set(true);
     this._error.set(null);
     // Clear the optimistic per-thread model selection so the picker reflects the
@@ -250,8 +249,7 @@ export class ChatSessionService implements OnDestroy {
       this.messageService.listMessages(threadId, 1, MESSAGE_LIST_PAGE_SIZE).subscribe({
         next: response => {
           if (!this.isActiveThread(requestedThreadId)) return;
-          this.olderCursor = response.next_cursor || null;
-          this.hasMoreOlderMessages.set(!!this.olderCursor);
+          this.history.startFrom(response.next_cursor);
           this._loading.set(false);
           // Adopt the loaded thread's newest checkpoint as the baseline so only
           // checkpoints that complete afterward trigger an in-place context refresh.
@@ -301,6 +299,7 @@ export class ChatSessionService implements OnDestroy {
       return;
     }
     this.deferredSync = null;
+    this.history.refreshLineage();
 
     this.subscriptions.add(
       this.chatService.getChat(threadId).subscribe({
@@ -349,8 +348,7 @@ export class ChatSessionService implements OnDestroy {
       this.messageService.listMessages(threadId, 1, MESSAGE_LIST_PAGE_SIZE).subscribe({
         next: response => {
           if (!this.isActiveThread(threadId)) return;
-          this.olderCursor = response.next_cursor || null;
-          this.hasMoreOlderMessages.set(!!this.olderCursor);
+          this.history.startFrom(response.next_cursor);
           this.turn.resumeIfRunning(threadId);
           this.markActiveThreadRead(threadId);
         },
@@ -377,75 +375,12 @@ export class ChatSessionService implements OnDestroy {
   }
 
   loadOlderMessages(): void {
-    const threadId = this.activeThreadId;
-    if (!threadId || this.loadingOlderMessages() || !this.hasMoreOlderMessages() || !this.olderCursor) {
-      return;
-    }
-    this.loadingOlderMessages.set(true);
-    this.messageService
-      .listMessages(threadId, 1, MESSAGE_LIST_PAGE_SIZE, undefined, this.olderCursor)
-      .pipe(finalize(() => this.loadingOlderMessages.set(false)))
-      .subscribe({
-        next: response => {
-          if (!this.isActiveThread(threadId)) {
-            return;
-          }
-          this.olderCursor = response.next_cursor || null;
-          this.hasMoreOlderMessages.set(!!this.olderCursor);
-        },
-        error: () => {
-          if (!this.isActiveThread(threadId)) {
-            return;
-          }
-        },
-      });
+    this.history.loadOlder();
   }
 
-  /**
-   * Load successive older batches until `messageId` is present in the list, or there is nothing
-   * older left / a batch cap is hit. Resolves to whether the message is now loaded. Powers jumping
-   * to a bookmark that lives on an older, not-yet-loaded batch.
-   *
-   * Uses the larger jump batch and keyset cursor so a far-back target resolves in a handful of
-   * roundtrips instead of dozens of small pages. The cap is on *batches*, not messages, so with a
-   * 200-message batch it still reaches thousands of messages back.
-   */
-  loadOlderMessagesUntil(messageId: string, maxBatches = 40): Promise<boolean> {
-    const threadId = this.activeThreadId;
-    const isLoaded = () => this.messages().some(m => m.id === messageId);
-    if (!threadId || isLoaded()) {
-      return Promise.resolve(isLoaded());
-    }
-    return new Promise<boolean>(resolve => {
-      let remaining = maxBatches;
-      const step = (): void => {
-        if (isLoaded()) {
-          resolve(true);
-          return;
-        }
-        if (!this.hasMoreOlderMessages() || !this.olderCursor || remaining-- <= 0) {
-          resolve(isLoaded());
-          return;
-        }
-        this.loadingOlderMessages.set(true);
-        this.messageService
-          .listMessages(threadId, 1, MESSAGE_JUMP_PAGE_SIZE, undefined, this.olderCursor)
-          .pipe(finalize(() => this.loadingOlderMessages.set(false)))
-          .subscribe({
-            next: response => {
-              if (!this.isActiveThread(threadId)) {
-                resolve(false);
-                return;
-              }
-              this.olderCursor = response.next_cursor || null;
-              this.hasMoreOlderMessages.set(!!this.olderCursor);
-              step();
-            },
-            error: () => resolve(isLoaded()),
-          });
-      };
-      step();
-    });
+  /** Loads older messages until `messageId` is in the list; resolves to whether it is. */
+  loadOlderMessagesUntil(messageId: string, maxBatches?: number): Promise<boolean> {
+    return this.history.loadUntil(messageId, maxBatches);
   }
 
   /** Stores the active thread's draft: what comes back when the thread is reopened. */
@@ -476,9 +411,7 @@ export class ChatSessionService implements OnDestroy {
     this.turn.reset();
     this.deferredSync = null;
     this.activeThreadId = null;
-    this.olderCursor = null;
-    this.hasMoreOlderMessages.set(false);
-    this.loadingOlderMessages.set(false);
+    this.history.close();
     this.showThread(null);
     this._model.set(null);
     this._error.set(null);
@@ -658,6 +591,33 @@ export class ChatSessionService implements OnDestroy {
       if (!this.isActiveThread(chat.id)) return;
       this.turn.sendFailed();
       this._error.set(apiErrorMessage(error, 'Retry failed'));
+    }
+  }
+
+  /** The reply `rerunReply` takes: the latest turn's, once it has finished. */
+  readonly rerunnableReply = computed(() => (this.isGenerating() ? null : (rerunnableTurn(this.messages())?.reply ?? null)));
+
+  /** Answers the latest turn again. The old reply goes: the server keeps it, but no longer lists it. */
+  async rerunReply(message: ChatMessage): Promise<void> {
+    const chat = this._thread();
+    const turn = rerunnableTurn(this.messages());
+    if (!chat || !this.isActiveThread(chat.id) || !turn || turn.reply.id !== message.id || this.isGenerating()) return;
+
+    // Out before the turn starts, which would otherwise take it for the new reply.
+    this.messageService.removeMessageById(turn.reply.id);
+    this.turn.beginRetry(turn.asked.id);
+    this._error.set(null);
+    if (this.hasThreadChanges(chat.id)) await this.threadChangesSettled(chat.id);
+    try {
+      const response = await firstValueFrom(this.messageService.regenerateReply(chat.id, turn.asked.id));
+      if (this.isActiveThread(chat.id)) this.turn.sendAccepted(chat.id, turn.asked.id, response.job_id);
+    } catch (error) {
+      if (!this.isActiveThread(chat.id)) return;
+      this.turn.sendFailed();
+      // Refused because the thread moved on elsewhere (409): show what it has now. Otherwise the reply still stands.
+      if (isHttpErrorResponse(error) && error.status === 409) this.reloadFromLatest(chat.id);
+      else this.messageService.addMessageToList(turn.reply);
+      this._error.set(apiErrorMessage(error, 'Could not re-run the reply'));
     }
   }
 

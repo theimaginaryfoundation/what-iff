@@ -28,9 +28,8 @@ Summaries are cumulative, so each one covers the whole thread up to its boundary
 `POST /chat/{id}/fork` calls it, and any other surface that branches a thread should call it too rather than copy messages itself.
 Remote sync's own fork of a diverged mirror (`forkRemoteMirror`) records the same lineage.
 
-This change is backend only: the API, the datastore and lineage.
 The first users are tenant services (a tenant fork route builds on `ForkChat`).
-The app's branch UI comes later, wired into UX work that is in progress, so forking can be tested through the API before people use it in the app.
+The app came second and calls branches forks: **Fork thread from here** in a reply's menu, a "From" link under the fork's title, and a marker where the fork was made, which in the original thread links to the fork.
 
 ### 2. Lineage, and deleting a parent
 
@@ -40,10 +39,11 @@ Lineage is two plain nullable columns on `Chat`, `forked_from_chat_id` and `fork
 A branch owns everything it was given: its copied messages, its summary text and its copied memories.
 Deleting the parent removes none of that, so the branch keeps working and can scroll back through every turn it copied.
 The turns before the copied segment are not in the branch; it has them as summary only.
-While the parent exists, a client can still show them: scrolling back past the start of a branch can continue into the parent's messages before the branch point (lineage gives the parent and `forked_from_message_id`), seamlessly or as a link back to the original.
+While the parent exists, a client can still show them by carrying on into the parent's messages when someone scrolls back past the start of a branch, which the app does.
+Lineage gives the parent and, when it has turns the branch did not copy, an `earlier_messages_cursor` for listing the parent's messages from just before the first copied one.
 Deleting the parent takes those turns with it, since they only ever existed in the parent.
 So a client that deletes a thread with branches (lineage lists them) should warn that branches will lose those older turns, and offer archiving instead, which keeps them.
-The delete API itself does not change (no confirmation flag): the warning and the scroll-back belong to the UI follow-up, and the API already gives a client what it needs.
+The delete API itself does not change (no confirmation flag): the warning belongs to the client, and lineage already gives it what it needs. The app does not show one yet.
 
 ### 3. The context rule: from the start of the previous segment
 
@@ -95,12 +95,21 @@ The branch's counter is the number of copied replies at or before the newest eli
 Its count since the last checkpoint is then the parent's at the branch point (the replies after that checkpoint), so its next checkpoint comes on the parent's cadence instead of on the first turn after forking, which a zero counter would cause.
 A branch without a summary is held to the first-checkpoint threshold, as any thread without one is.
 
-### 6. Threads that cannot be branched
+### 6. Threads without two logged checkpoints
 
-- **History summarized before the checkpoint log.** Imported and rehydrated threads, and threads from before the compaction log, can have a summary the log does not explain.
-  Copying them "from the start" would replay history that was only ever summarized, and making it right would need a background re-summary before the branch could be used.
-  Branching imported or legacy threads is not worth that much new work, so `ForkChat` refuses these (`ErrForkHistoryNotLogged`, HTTP 409) when there is no base.
+Any thread with messages can be branched at any of them, apart from a sandboxed one.
+
+- **History summarized before the checkpoint log.** Imported and rehydrated threads, threads from before the compaction log, and branches themselves, can have a summary the log does not explain.
   Once such a thread has two logged checkpoints before the branch point it branches by the normal rule, since those summaries already include the older history.
+  Until then `planPreLogFork` uses the first of these summaries that covers only history the branch shares:
+  1. The summary the thread itself started from, when it is a branch: it covers only what came before the thread's first message, so every message up to the branch point is copied on top of it.
+  2. The newest eligible checkpoint's. There is no extra segment, since where that segment starts was never recorded.
+  3. The thread's current summary, when the branch point is in its live window.
+
+  If none fits (an import never opened, or a branch point inside the part that was summarized as a whole), the branch copies every message from the start.
+  When that is more than a reply reads (50 messages), the branch is flagged `rehydration_state = stale` and summarized on its first use, by the same job that summarizes an import, which a first turn waits for.
+  That job does not mine the branch for memories, as it does an import: the thread it came from already was.
+  An earlier version of this ADR refused these threads (HTTP 409); that also refused a branch of any long thread's branch, which people ran into at once.
 - **Sandboxed threads.** A sandbox holds one thread today, and a branch of a sandboxed thread should end up in the same sandbox, not in a copy of it.
   So branching a sandboxed thread is refused (`ErrForkSandboxed`, HTTP 409) until sandboxes can hold more than one thread; then the branch joins its parent's sandbox.
 
@@ -134,5 +143,5 @@ Known limits: a memory created before the branch point but merged or edited late
 
 - A branch of a long thread is small and is ready at once: no background summary, no wait on its first turn.
 - The branch's first checkpoint re-reads the extra segment, which the parent already mined for memories at its own checkpoint; with the parent's thread memories copied, extraction finds those facts already saved and merges rather than duplicating them.
-- The rule depends on the compaction log; pruning old events can only make more threads unbranchable (section 6), never leak history.
-- Follow-ups: the app UI (branch actions, lineage banner, branch markers, scrolling back from a branch into its parent, and the delete warning in section 2), branching sandboxed threads into the same sandbox once sandboxes hold several threads, copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.
+- The rule depends on the compaction log; pruning old events would make more branches fall back to section 6, and would need `forkStartingSummary` to know that the oldest event is no longer the first.
+- Follow-ups: the delete warning in section 2, branching sandboxed threads into the same sandbox once sandboxes hold several threads, copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.

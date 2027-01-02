@@ -16,9 +16,11 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// ErrForkHistoryNotLogged is returned when a thread cannot be branched because its earlier history
-// was summarized outside the checkpoint log (an imported, rehydrated or older thread) and it has
-// too few logged checkpoints before the branch point to start a branch from (ADR 0x063).
+// ErrForkHistoryNotLogged was returned for a thread whose earlier history was summarized outside the
+// checkpoint log (an imported, rehydrated or older thread, or a branch).
+//
+// Deprecated: ForkChat branches these threads too (ADR 0x063 section 6) and never returns it. It
+// stays for callers that still check for it.
 var ErrForkHistoryNotLogged = errors.New("thread history before its checkpoint log cannot be branched")
 
 // forkExtraCheckpointSegments is how many of the parent's checkpoint segments a branch carries as
@@ -27,6 +29,10 @@ var ErrForkHistoryNotLogged = errors.New("thread history before its checkpoint l
 // older: that segment is what carried-over turns and extended context read, and it is the history a
 // person may edit in the branch. Zero would start the branch at the newest usable checkpoint.
 const forkExtraCheckpointSegments = 1
+
+// forkReadableMessages is how many of a branch's messages a reply reads besides its summary: the
+// agent's history page, which remote sync's catch-up limit also matches.
+const forkReadableMessages = remoteSyncCatchUpAfter
 
 // forkThreadMessage is one live message of the parent, in thread order.
 type forkThreadMessage struct {
@@ -79,6 +85,9 @@ type forkContextPlan struct {
 	// countThrough is the position of the newest eligible checkpoint's boundary, or -1: the branch's
 	// checkpoint counter is the number of copied replies at or before it (forkCheckpointCount).
 	countThrough int
+	// needsSummary is set when the branch copies more messages than a reply reads and no summary
+	// covers the older ones, so its next use summarizes them first (RehydrationStateStale).
+	needsSummary bool
 }
 
 // planForkContext decides how a branch of parent gets its context (ADR 0x063). order is the
@@ -93,9 +102,9 @@ type forkContextPlan struct {
 //
 // With too few eligible checkpoints there is no base and the branch copies from the thread start
 // with no summary, which is short by construction (the first checkpoint fires after a few turns).
-// A parent whose summary predates its checkpoint log (an import, a rehydrated or a pre-log thread)
-// cannot be copied from its start without replaying history that was only ever summarized, so it
-// is refused with ErrForkHistoryNotLogged.
+// A parent with a summary its checkpoint log does not explain (an import, a rehydrated or a pre-log
+// thread, or a branch) can have a long history before its first checkpoint, so it is planned by
+// planPreLogFork instead.
 func (d *Datastore) planForkContext(ctx context.Context, tx *ent.Tx, userID uuid.UUID, parent *ent.Chat, order []forkThreadMessage, last int) (forkContextPlan, error) {
 	if last < 0 {
 		// Nothing to copy: the branch starts empty, like a new thread.
@@ -145,9 +154,83 @@ func (d *Datastore) planForkContext(ctx context.Context, tx *ent.Tx, userID uuid
 		return forkContextPlan{}, err
 	}
 	if preLog {
-		return forkContextPlan{}, ErrForkHistoryNotLogged
+		return planPreLogFork(ctx, tx, userID, parent, order, last, eligible, countThrough)
 	}
 	return forkContextPlan{source: models.ForkContextFromThreadStart, first: 0, last: last, countThrough: countThrough}, nil
+}
+
+// planPreLogFork plans a branch of a parent that started from a summary, when it has too few logged
+// checkpoints for the normal rule (ADR 0x063 section 6). It uses the first of these that covers only
+// history the branch shares, each a summary the parent already has:
+//
+//  1. a branch's own starting summary, which covers what came before its first message;
+//  2. the newest eligible checkpoint, without the extra segment (where that one starts is unknown);
+//  3. the parent's current summary, when the branch point is in its live window.
+//
+// Otherwise the branch point is inside what was only ever summarized as a whole, or never was, and
+// the branch copies from the thread start.
+//
+// A branch left with more messages than a reply reads is flagged to be summarized on its next use,
+// so none of its history is out of reach.
+func planPreLogFork(ctx context.Context, tx *ent.Tx, userID uuid.UUID, parent *ent.Chat, order []forkThreadMessage, last int, eligible []*forkCheckpoint, countThrough int) (forkContextPlan, error) {
+	fromSummary := func(summary string, first int, windowStart time.Time, countThrough int) forkContextPlan {
+		return forkContextPlan{
+			source:           models.ForkContextFromCheckpoint,
+			first:            first,
+			last:             last,
+			summary:          summary,
+			lastCheckpointAt: &windowStart,
+			countThrough:     countThrough,
+			needsSummary:     last-first+1 > forkReadableMessages,
+		}
+	}
+
+	start, err := forkStartingSummary(ctx, tx, userID, parent)
+	if err != nil {
+		return forkContextPlan{}, err
+	}
+	if start != "" {
+		return fromSummary(start, 0, order[0].sentAt, countThrough), nil
+	}
+	if n := len(eligible); n > 0 {
+		newest := eligible[n-1]
+		if err := loadForkCheckpointSummary(ctx, tx, userID, newest); err != nil {
+			return forkContextPlan{}, err
+		}
+		if newest.summary != "" {
+			windowStart := order[newest.boundary].sentAt.Add(time.Microsecond)
+			return fromSummary(newest.summary, newest.boundary+1, windowStart, countThrough), nil
+		}
+	}
+	if parent.CheckpointSummary != "" && parent.LastCheckpointAt != nil {
+		first := sort.Search(len(order), func(i int) bool { return !order[i].sentAt.Before(*parent.LastCheckpointAt) })
+		if first <= last {
+			return fromSummary(parent.CheckpointSummary, first, *parent.LastCheckpointAt, first-1), nil
+		}
+	}
+	return forkContextPlan{
+		source:       models.ForkContextFromThreadStart,
+		first:        0,
+		last:         last,
+		countThrough: countThrough,
+		needsSummary: last+1 > forkReadableMessages,
+	}, nil
+}
+
+// forkStartingSummary returns the summary a branch was created with, which covers only what came
+// before its first message, or "" for a thread that is not a branch or started without one. It is
+// what the branch's oldest logged checkpoint started from, or its current summary while it has
+// logged none. A branch that was itself summarized on first use (planPreLogFork's last case) has a
+// summary of its own messages instead, so it has no starting summary.
+func forkStartingSummary(ctx context.Context, tx *ent.Tx, userID uuid.UUID, parent *ent.Chat) (string, error) {
+	if parent.ForkedFromChatID == nil || parent.Source != "" || parent.RehydrationState != models.RehydrationStateNone {
+		return "", nil
+	}
+	summary, logged, err := forkOldestLoggedStart(ctx, tx, userID, parent.ID)
+	if err != nil || logged {
+		return summary, err
+	}
+	return parent.CheckpointSummary, nil
 }
 
 // forkUsableCheckpoints returns the parent's checkpoints a branch can start from, in thread order.
@@ -245,22 +328,29 @@ func forkParentHasPreLogSummary(ctx context.Context, tx *ent.Tx, userID uuid.UUI
 	if len(usable) == 0 {
 		return parent.LastCheckpointAt != nil || parent.CheckpointSummary != "", nil
 	}
+	summary, _, err := forkOldestLoggedStart(ctx, tx, userID, parent.ID)
+	return summary != "", err
+}
+
+// forkOldestLoggedStart returns the summary the thread's oldest logged checkpoint started from (""
+// for none), and whether the thread has logged any checkpoint.
+func forkOldestLoggedStart(ctx context.Context, tx *ent.Tx, userID, chatID uuid.UUID) (summary string, logged bool, err error) {
 	oldest, err := tx.CompactionEvent.Query().
-		Where(entcompaction.UserID(userID), entcompaction.ChatID(parent.ID)).
+		Where(entcompaction.UserID(userID), entcompaction.ChatID(chatID)).
 		Order(ent.Asc(entcompaction.FieldCreatedAt)).
 		Select(entcompaction.FieldOldSummaryID).
 		First(ctx)
+	if ent.IsNotFound(err) {
+		return "", false, nil
+	}
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if oldest.OldSummaryID == nil {
-		return false, nil
+		return "", true, nil
 	}
-	content, err := forkSnapshotContent(ctx, tx, userID, *oldest.OldSummaryID)
-	if err != nil {
-		return false, err
-	}
-	return content != "", nil
+	summary, err = forkSnapshotContent(ctx, tx, userID, *oldest.OldSummaryID)
+	return summary, true, err
 }
 
 // forkCheckpointCount is the branch's checkpoint_user_message_count. The agent decides a checkpoint

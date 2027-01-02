@@ -797,21 +797,19 @@ func (h *Handler) RehydrateChat(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, chat)
 }
 
-// needsRehydration reports whether an imported thread still needs its one-time lazy summary: it is
-// unarchived, was imported, has no checkpoint yet and is not already being summarized or done.
+// needsRehydration reports whether a thread has to be summarized before its next reply: it is
+// unarchived and was imported without a summary, is flagged stale (more messages than a reply reads,
+// such as a branch of a long import), or failed to be summarized before.
 // The atomic claim in the datastore is authoritative; this just spares plain threads the write.
 func needsRehydration(chat *models.Chat) bool {
-	if chat.Source == nil || *chat.Source == "" {
-		return false
-	}
 	if chat.Archived != nil && *chat.Archived {
 		return false
 	}
-	switch chat.RehydrationState {
-	case models.RehydrationStatePending, models.RehydrationStateProcessing, models.RehydrationStateReady:
-		return false
-	}
-	return chat.CheckpointSummary == ""
+	return datastore.ChatRehydrationInfo{
+		State:      chat.RehydrationState,
+		Imported:   chat.Source != nil && *chat.Source != "",
+		Summarized: chat.CheckpointSummary != "",
+	}.NeedsRehydration()
 }
 
 // MarkChatRead marks all unread assistant messages in a chat as read.

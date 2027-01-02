@@ -236,7 +236,7 @@ func TestEnqueueThreadRehydration_JobCreationFailureReleasesTheClaim(t *testing.
 
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // claim
 	mock.ExpectBegin().WillReturnError(errCoverageTestSentinel)                   // CreateJob
-	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // release as failed
+	expectRehydrationReleased(mock)
 
 	a := newTestAgent(ds)
 	userID := uuid.New()
@@ -246,12 +246,21 @@ func TestEnqueueThreadRehydration_JobCreationFailureReleasesTheClaim(t *testing.
 
 // --- failRehydration ---
 
+// expectRehydrationReleased mocks FailChatRehydration: one update for a thread without a summary and
+// one for a thread that has one.
+func expectRehydrationReleased(mock sqlmock.Sqlmock) {
+	mock.ExpectBegin()
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+}
+
 func TestFailRehydration_LogsBothFailuresWithoutPanicking(t *testing.T) {
 	t.Parallel()
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
 
-	mock.ExpectExec("UPDATE .*chats.*").WillReturnError(errCoverageTestSentinel)
+	mock.ExpectBegin().WillReturnError(errCoverageTestSentinel)
 	expectJobStatusUpdateNotFound(mock)
 
 	a := newTestAgent(ds)
@@ -293,7 +302,7 @@ func TestRunThreadRehydration_LoadMessagesFailureCallsFailRehydration(t *testing
 	expectJobStatusUpdateNotFound(mock)                                           // mark processing (best-effort, ignored on failure)
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark processing
 	mock.ExpectQuery("SELECT .*").WillReturnError(errCoverageTestSentinel)        // GetChatMessagesForSummary owns-check fails
-	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // failRehydration: mark failed
+	expectRehydrationReleased(mock)                                               // failRehydration: release the chat
 	expectJobStatusUpdateNotFound(mock)                                           // failRehydration: job status update
 
 	a := newTestAgent(ds)

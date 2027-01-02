@@ -37,7 +37,7 @@ func TestForkChat_CreatesBranchWithDefaults(t *testing.T) {
 		forkChatFn: func(_ context.Context, _ uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
 			got = params
 			return &models.ForkChatResult{
-				Chat:                &models.Chat{ID: branchID, Name: "What if: Plans"},
+				Chat:                &models.Chat{ID: branchID, Name: "[fork]: Plans"},
 				CopiedMessages:      4,
 				ContextFrom:         models.ForkContextFromCheckpoint,
 				CopiedFromMessageID: &firstCopiedID,
@@ -101,7 +101,6 @@ func TestForkChat_Errors(t *testing.T) {
 		{"chat missing", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrChatNotFound, http.StatusNotFound},
 		{"message missing", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkMessageNotFound, http.StatusNotFound},
 		{"sandboxed", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkSandboxed, http.StatusConflict},
-		{"history before the log", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkHistoryNotLogged, http.StatusConflict},
 		{"db error", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, errors.New("boom"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {
@@ -135,12 +134,12 @@ func TestGetChatLineage_BranchWithParentAndChildren(t *testing.T) {
 		},
 		listChatBranchesFn: func(_ context.Context, _, id uuid.UUID) ([]models.ChatBranchSummary, error) {
 			require.Equal(t, chatID, id)
-			return []models.ChatBranchSummary{{ID: childID, Name: "What if: deeper"}}, nil
+			return []models.ChatBranchSummary{{ID: childID, Name: "[fork]: deeper"}}, nil
 		},
-		branchOmitsFn: func(_ context.Context, _, branch, parent uuid.UUID) (bool, error) {
+		branchEarlierCursorFn: func(_ context.Context, _, branch, parent uuid.UUID) (string, error) {
 			require.Equal(t, chatID, branch)
 			require.Equal(t, parentID, parent)
-			return true, nil
+			return "above", nil
 		},
 	}
 	h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
@@ -155,6 +154,7 @@ func TestGetChatLineage_BranchWithParentAndChildren(t *testing.T) {
 	require.Equal(t, "Original plans", got.Parent.Name)
 	require.False(t, got.Parent.Deleted)
 	require.True(t, got.Parent.EarlierMessagesSummarized)
+	require.Equal(t, "above", got.Parent.EarlierMessagesCursor)
 	require.Len(t, got.Branches, 1)
 	require.Equal(t, childID, got.Branches[0].ID)
 }
@@ -193,8 +193,8 @@ func TestGetChatLineage_CompareFailureIs500(t *testing.T) {
 			return &models.Chat{ID: uuid.New(), ForkedFromChatID: &parentID}, nil
 		},
 		getChatNameFn: func(context.Context, uuid.UUID, uuid.UUID) (string, error) { return "Original", nil },
-		branchOmitsFn: func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (bool, error) {
-			return false, errors.New("boom")
+		branchEarlierCursorFn: func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (string, error) {
+			return "", errors.New("boom")
 		},
 	}
 	h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})

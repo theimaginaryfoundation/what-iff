@@ -151,6 +151,7 @@ export const THREAD_ROUTES: readonly SampleRoute[] = [
   ['PATCH /chat/:id', ({ params, body }) => change(one(params['id']), body)],
   ['PUT /chat/:id', ({ params, body }) => change(one(params['id']), body)],
   ['DELETE /chat/:id', ({ params }) => deleteThread(params['id'])],
+  ['GET /chat/:id/lineage', ({ params }) => one(params['id']) && { parent: null, branches: [] }],
   ['POST /chat/:id/mark-read', ({ params }) => markRead(messagesOf(params['id']))],
   ['POST /chat/:id/rehydrate', ({ params }) => change(one(params['id']), {})],
   ['GET /chat/:id/context', ({ params }) => context(one(params['id']))],
