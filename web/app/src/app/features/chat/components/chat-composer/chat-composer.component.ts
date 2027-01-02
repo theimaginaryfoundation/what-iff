@@ -16,7 +16,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { Subject, of } from 'rxjs';
+import { Subject, Subscription, of } from 'rxjs';
 import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
 import { EmojiSearch, PickerComponent } from '@ctrl/ngx-emoji-mart';
@@ -1711,6 +1711,7 @@ export class ChatComposerComponent {
     onUp: () => void;
   } | null = null;
   private readonly modePickerLoads = new Subject<void>();
+  private skillPickerLoad?: Subscription;
   readonly hardLimit = TEXT_LIMIT_HARD_MAX;
   readonly hardLimitLabel = TEXT_LIMIT_HARD_MAX.toLocaleString();
   readonly warningLimitLabel = TEXT_LIMIT_WARNING_THRESHOLD.toLocaleString();
@@ -2162,6 +2163,8 @@ export class ChatComposerComponent {
     this.slashOpen.set(false);
     this.skillPickerOpen.set(true);
     this.skillFilter.set('');
+    // The picker may have been opened in another chat, whose skills are still loading.
+    this.skillPickerLoad?.unsubscribe();
     const cid = this.chatId();
     if (!cid) {
       this.skillLoadError.set('Open a chat to pick skills.');
@@ -2171,7 +2174,7 @@ export class ChatComposerComponent {
     }
     this.skillLoading.set(true);
     this.skillLoadError.set(null);
-    this.ritualService
+    this.skillPickerLoad = this.ritualService
       .getAvailableRituals(cid, 1, 100)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
