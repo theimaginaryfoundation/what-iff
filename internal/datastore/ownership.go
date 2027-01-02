@@ -69,7 +69,6 @@ func (d *Datastore) ensureUserOwnsMCPServer(ctx context.Context, tx *ent.Tx, use
 }
 
 // ensureUserOwnsImages returns ErrFileAttachmentNotFound unless every id is an image of the user's.
-// Repeats are allowed.
 func ensureUserOwnsImages(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
@@ -84,7 +83,7 @@ func ensureUserOwnsImages(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 	if err != nil {
 		return err
 	}
-	if owned != len(distinctIDs(ids)) {
+	if owned != len(ids) {
 		return ErrFileAttachmentNotFound
 	}
 	return nil
