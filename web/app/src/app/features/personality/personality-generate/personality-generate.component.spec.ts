@@ -108,6 +108,20 @@ describe('PersonalityGenerateComponent with a drafted personality', () => {
     expect(wizard.coverImageId()).toBe('image-1');
   });
 
+  it('does not offer a key under a later message that is not about keys', () => {
+    TestBed.overrideProvider(ProviderKeysService, { useValue: { accountsSupplyKeys: () => true } });
+    genFlow.getActiveGenerationJob.mockReturnValue(of({ job_id: 'gen-1', job_type: 'personality_generation' }));
+    mediaJobs.pollUntilTerminal.mockReturnValue(of({ id: 'gen-1', status: 'failed', error_code: 'provider_not_configured' }));
+    const wizard = open();
+    expect(wizard.errorNeedsKey()).toBe(true);
+
+    wizard.setAnswer('general_description', '');
+    wizard.finishAndGenerate();
+
+    expect(wizard.errorMessage()).toContain('at least one field');
+    expect(wizard.errorNeedsKey()).toBe(false);
+  });
+
   it('does not take a running image job for the regeneration', () => {
     const wizard = open();
     mediaJobs.startFlowPortrait.mockClear();

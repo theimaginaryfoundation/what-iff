@@ -366,6 +366,8 @@ export class PersonalityGenerateComponent implements OnInit {
 
     if (!this.canGenerate()) {
       this.errorMessage.set('You must set at least one field to generate a personality.');
+      this.errorNeedsKey.set(false);
+      this.errorNeedsBackgroundModel.set(false);
       return;
     }
 
