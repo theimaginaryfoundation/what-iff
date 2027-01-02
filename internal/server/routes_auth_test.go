@@ -132,6 +132,8 @@ func placeholder(name string) string {
 	switch name {
 	case "key":
 		return "abcdefghijklmnopqrstuv" // a share link's key is 22 characters
+	case "year":
+		return "2020"
 	default:
 		return uuid.NewString()
 	}

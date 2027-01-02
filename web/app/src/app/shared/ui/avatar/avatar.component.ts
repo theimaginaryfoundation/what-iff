@@ -3,7 +3,7 @@ import { initials } from '../helpers/initials.helpers';
 import { PersonalityThumbnailCircle } from '../../../core/models/personality.model';
 import { thumbnailCircleToImageStyle } from './avatar-thumbnail.helpers';
 
-export type AvatarSize = 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+export type AvatarSize = 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl';
 
 const SIZE_CLASSES: Record<AvatarSize, string> = {
   xxs: 'h-3.5 w-3.5 text-[8px]',
@@ -13,6 +13,7 @@ const SIZE_CLASSES: Record<AvatarSize, string> = {
   lg: 'h-12 w-12 text-base',
   xl: 'h-16 w-16 text-lg',
   '2xl': 'h-24 w-24 text-2xl',
+  '3xl': 'h-36 w-36 text-3xl',
 };
 
 @Component({

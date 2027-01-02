@@ -1,0 +1,166 @@
+:host {
+  display: block;
+}
+
+.calendar {
+  border-radius: 0.75rem;
+  display: grid;
+  gap: 1.75rem 1.5rem;
+  // Four across on a desktop, two on a phone, and one if large text leaves no room for two.
+  grid-template-columns: repeat(auto-fill, minmax(min(8.5rem, 100%), 1fr));
+  position: relative;
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 0.75rem;
+  }
+}
+
+// One to three months: larger days, in the middle, rather than a corner of an empty grid.
+.calendar--short {
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 16rem));
+  justify-content: center;
+}
+
+.calendar__month {
+  min-width: 0;
+}
+
+.calendar__month-name {
+  color: var(--text-secondary);
+  display: block;
+  font-size: var(--text-sm);
+  margin-bottom: 0.5rem;
+}
+
+.calendar__days {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.calendar__weekday {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  text-align: center;
+}
+
+.calendar__day {
+  aspect-ratio: 1;
+  border-radius: 25%;
+  display: block;
+}
+
+.calendar__days .calendar__day {
+  // Room for the day's label when the arrow keys scroll to it.
+  scroll-margin: 4rem 0 1rem;
+}
+
+.calendar__day--0 {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+@for $step from 1 through 5 {
+  .calendar__day--#{$step} {
+    background: var(--year-#{$step});
+  }
+}
+
+.calendar__day--ahead {
+  opacity: 0.35;
+}
+
+.calendar__day--active {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+.calendar__tip {
+  background: var(--text-primary);
+  border-radius: 0.375rem;
+  color: var(--bg-base);
+  font-size: var(--text-xs);
+  max-width: 15rem;
+  padding: 0.375rem 0.625rem;
+  pointer-events: none;
+  position: absolute;
+  text-align: center;
+  transform: translate(-50%, calc(-100% - 0.5rem));
+  width: max-content;
+  z-index: 1;
+}
+
+.calendar__sr {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.legend {
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--text-xs);
+  gap: 0.5rem 1.5rem;
+  justify-content: center;
+  margin-top: 2rem;
+
+  .calendar__day {
+    width: 0.875rem;
+  }
+}
+
+.legend__item {
+  align-items: center;
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.as-table {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  margin-top: 1rem;
+  text-align: center;
+
+  summary {
+    border-radius: 0.375rem;
+    cursor: pointer;
+    display: inline-block;
+    padding: 0.375rem 0.5rem;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+
+    &:focus-visible {
+      outline: 2px solid var(--focus-ring);
+    }
+  }
+
+  table {
+    border-collapse: collapse;
+    margin: 0.75rem auto 0;
+  }
+
+  th,
+  td {
+    font-weight: 400;
+    padding: 0.25rem 1rem;
+  }
+
+  tbody th {
+    text-align: left;
+  }
+
+  td,
+  thead th:not(:first-child) {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  thead th {
+    color: var(--text-secondary);
+    text-align: left;
+  }
+}

@@ -102,6 +102,11 @@ A write that links a row to an id from a request checks first that the id is the
     `fileattachment_objects.go` backs object-store cleanup: `List{Chat,Personality,User}FileAttachmentObjectRefs` read the rows a cascade is about to delete, `ReferencedFileAttachmentKeys` reports which keys any remaining row (of any owner) still uses, since reference copies share one.
     `ImagesInUse` (`fileattachment_uses.go`) reports which images something shows (an expression, a cover, a mode, a personality draft, a share link, a chat copy); those references are cleared when a file is deleted, so an automatic clean-up asks first.
     **`FileAttachmentFilters.ExcludeReferenceCopies`** (image gallery) drops `CreateFileAttachmentReference` clones in SQL — keeps the earliest row per `(owner, s3_key)` that is not context-only, backed by an `(s3_key, owner)` index — so counts/pagination and classification follow the original row.
+  - "Your year": `year_review.go` answers `GetYearInReview` from one aggregate of messages by thread, 15-minute slot and replying personality, so a long year is never read into memory; 15 minutes is the finest any timezone is offset by.
+    `yearConversation` is what counts as conversation: it leaves out superseded and job replies, system and webhook turns, other people's channel messages, branch copies, and imported conversations that came without dates.
+    `year_review_summary.go` turns the counts into days, streaks, hours and people in Go, so Postgres and SQLite share it.
+    Replies are credited by the personality name they carry; one no personality has now is looked up through the expressions its replies showed (`yearFormerNames`), and otherwise credited to nobody.
+    A sandboxed thread counts, but its name, id and text never leave this file.
   - Personalities & rituals: `personality.go`, `personality_gen_flow.go`, `ritual.go`.
     A personality update replaces the prompt and scratchpad unless `KeepSystemPrompt` / `KeepScratchpad` is set.
     A personality save, a scratchpad save, a prompt revert and an agent's append or rewrite read the row under a lock first (`lockOwnedPersonalityTx`), so a note an agent appends at the same moment is kept in the history.
@@ -477,6 +482,7 @@ A write that links a row to an id from a request checks first that the id is the
 - `job_telemetry_test.go` — job enqueue and age-at-status labels (no double count on a repeated status), cancel-without-worker, and the backlog query feeding its gauges.
 - `dbmetrics_test.go` — ent instrumentation on the sqlite harness: collections, operation names, bulk create as one sample, eager loads folded, NotFound handling, transactions.
 - `agentjob_schedule_reactivate_test.go` — terminal-state → active when rescheduling with a next run.
+- `year_review_test.go` — a whole year, midnight and New Year across timezones, streaks, what is left out, another account, imports, branches, sandbox privacy, and the Postgres SQL.
 - `lesson_completions_test.go` — a repeated or concurrent completion keeps the first row, order, and per-account scope.
 - `userpreferences_test.go` — favorites mapping plus the nil-vs-empty write rule.
   The write assertions capture the SQL Ent emits and filter to `UPDATE` statements, because "was this column written at all" is the behaviour under test and the re-read that follows names every column regardless.

@@ -92,6 +92,13 @@
   --table-header-bg: rgba(140, 135, 255, 0.14);
   --table-row-alt-bg: rgba(140, 135, 255, 0.06);
   --table-row-archived-bg: rgba(0, 0, 0, 0.07);
+
+  // "Your year": the accent's hue in five steps, fewest messages to most
+  --year-1: #a8a4fa;
+  --year-2: #8983f2;
+  --year-3: #6a62db;
+  --year-4: #4c44b4;
+  --year-5: #2e2778;
 }
 
 [data-theme="dark"] {
@@ -176,6 +183,13 @@
   --table-header-bg: rgba(140, 135, 255, 0.38);
   --table-row-alt-bg: rgba(255, 255, 255, 0.06);
   --table-row-archived-bg: rgba(120, 120, 120, 0.13);
+
+  // "Your year": fewest messages is nearest the background here, so the steps run dark to light
+  --year-1: #47449b;
+  --year-2: #625dc6;
+  --year-3: #807af0;
+  --year-4: #a5a1ff;
+  --year-5: #d6d4ff;
 }
 
 // Body baseline so token-driven colors take effect even before component

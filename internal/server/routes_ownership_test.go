@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,6 +96,7 @@ var otherPathValues = map[string]string{
 	"provider":       "openai",
 	"role":           "simple",
 	"seq":            "0",
+	"year":           strconv.Itoa(time.Now().Year()), // the one the test's records are from
 }
 
 // requestBodies get a request past a route's validation, to the check of whose record it is.
@@ -385,6 +388,7 @@ func recordParams(t *testing.T, r route) []recordParam {
 	for _, segment := range strings.Split(r.path, "/")[1:] {
 		done += "/" + segment
 		name, isParam := strings.CutPrefix(strings.TrimSuffix(segment, "}"), "{")
+		name, _, _ = strings.Cut(name, ":") // {name:pattern}
 		if _, other := otherPathValues[name]; !isParam || other {
 			continue
 		}

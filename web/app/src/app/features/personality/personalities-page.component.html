@@ -50,6 +50,11 @@
     </div>
   </header>
 
+  <!-- Whatever the list shows below, but not on a first run: there is no year to look back on. -->
+  @if (!isLoading() && !showWelcome()) {
+    <app-year-card />
+  }
+
   @if (isLoading()) {
     <div
       class="rounded-2xl border border-(--color-border-default) bg-(--color-surface-card) p-6 text-center text-sm text-(--color-text-secondary)"

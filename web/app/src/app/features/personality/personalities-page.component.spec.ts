@@ -95,6 +95,7 @@ describe('PersonalitiesPageComponent', () => {
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: PersonalityService, useValue: personalityService },
+        { provide: AuthService, useValue: { currentUser: signal(null) } },
         { provide: UserPreferencesService, useValue: userPrefsService },
         { provide: ConfirmationService, useValue: confirmation },
         { provide: Router, useValue: router },
@@ -148,6 +149,39 @@ describe('PersonalitiesPageComponent', () => {
     const visible = component.visiblePersonalities();
     expect(visible.length).toBe(1);
     expect(visible[0].id).toBe('p-1');
+  });
+
+  describe('the "Your year" card', () => {
+    const card = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement.querySelector('app-year-card');
+    };
+    const answer = (results: Personality[]) =>
+      personalityService.listPersonalities.mockReturnValue(of({ results, total_count: results.length, page: 1 }));
+
+    it('is there over the list, while adding one, and when no personality matches', () => {
+      expect(card()).not.toBeNull();
+      component.addMode.set(true);
+      expect(card()).not.toBeNull();
+      component.addMode.set(false);
+
+      component.preferences.set(null); // no default, so "default only" matches none
+      component.onFiltersChanged({ query: '', sort: 'recent', defaultOnly: true });
+      expect(card()).not.toBeNull();
+      expect(fixture.nativeElement.textContent).toContain('No personalities match');
+
+      answer([]);
+      component.onFiltersChanged({ query: 'nobody', sort: 'recent', defaultOnly: false });
+      expect(card()).not.toBeNull();
+      expect(fixture.nativeElement.textContent).toContain('No personalities match');
+    });
+
+    it('is not there on a first run', () => {
+      answer([]);
+      component.loadPersonalities();
+      expect(card()).toBeNull();
+      expect(fixture.nativeElement.querySelector('app-personality-welcome')).not.toBeNull();
+    });
   });
 
   it('changing query reloads personalities', () => {

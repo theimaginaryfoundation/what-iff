@@ -272,6 +272,14 @@
             <button class="profile-settings__button" type="submit" [disabled]="loadingAction()">Update Password</button>
           </form>
 
+          <div class="profile-settings__action-row">
+            <div>
+              <strong>Your year</strong>
+              <span>The days you talked, who with, and what you made together.</span>
+            </div>
+            <button class="profile-settings__button" type="button" data-testid="open-year" (click)="goToYear()">Open</button>
+          </div>
+
           <div class="profile-settings__action-row profile-settings__data-action">
             <div>
               <strong>Import &amp; Export</strong>

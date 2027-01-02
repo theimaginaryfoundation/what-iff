@@ -1,0 +1,216 @@
+:host {
+  display: block;
+  flex: 1 0 auto;
+}
+
+.year {
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-width: 46rem;
+  overflow-wrap: anywhere;
+  padding: 0 1.5rem;
+  text-align: center;
+}
+
+.year__center {
+  align-items: center;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  justify-content: center;
+  min-height: 80dvh;
+}
+
+.year__moment {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 5rem 0;
+}
+
+.year__opening {
+  justify-content: center;
+  min-height: min(70dvh, 36rem);
+}
+
+.year__title {
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.year__hero,
+.year__headline {
+  color: var(--text-primary);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: var(--leading-tight);
+  text-wrap: balance;
+}
+
+.year__hero {
+  font-size: clamp(var(--text-2xl), 7vw, 3.25rem);
+}
+
+.year__headline {
+  font-size: clamp(var(--text-xl), 5vw, var(--text-3xl));
+  margin-bottom: 0.75rem;
+}
+
+.year__text,
+.people__text p {
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  text-wrap: balance;
+}
+
+.year__text--apart {
+  margin-top: 1.5rem;
+}
+
+.year__small {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.year__wide {
+  width: 100%;
+}
+
+.year__link,
+.year__inline-link,
+.people__name {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
+
+  &:focus-visible {
+    border-radius: 0.25rem;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 3px;
+  }
+}
+
+.year__link {
+  font-weight: 500;
+  padding: 0.5rem 0;
+}
+
+.year__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  justify-content: center;
+}
+
+.year__quote {
+  background: var(--user-bubble);
+  border-radius: 1.25rem 1.25rem 0.375rem;
+  color: var(--user-text);
+  font-size: var(--text-md);
+  max-width: 32rem;
+  padding: 1rem 1.25rem;
+  text-align: left;
+}
+
+.people {
+  display: grid;
+  gap: 2rem;
+  width: min(100%, 30rem);
+}
+
+.people__one {
+  align-items: center;
+  display: flex;
+  gap: 1.25rem;
+  text-align: left;
+}
+
+.people__one--first {
+  flex-direction: column;
+  margin-bottom: 1rem;
+  text-align: center;
+}
+
+.people__text {
+  min-width: 0;
+}
+
+.people__name {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  text-decoration-color: transparent;
+
+  &:hover {
+    text-decoration-color: var(--accent);
+  }
+}
+
+.people__one--first .people__name {
+  font-size: var(--text-xl);
+}
+
+.hours {
+  margin: 0 0 1rem;
+  width: min(100%, 30rem);
+}
+
+.hours__bars {
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  height: 6rem;
+}
+
+// The whole column answers to the pointer, not only its bar.
+.hours__hour {
+  align-items: end;
+  display: flex;
+  padding: 0 1.5px;
+}
+
+.hours__bar {
+  background: var(--year-1);
+  border-radius: 3px 3px 0 0;
+  height: calc(var(--share) * 100%);
+  width: 100%;
+}
+
+.hours__bar--favorite {
+  background: var(--year-4);
+}
+
+.hours__labels {
+  color: var(--text-secondary);
+  display: grid;
+  font-size: var(--text-xs);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 0.375rem;
+  text-align: left;
+}
+
+.year__closing {
+  padding-bottom: 7rem;
+}
+
+// Each moment eases in as it is scrolled to. Browsers without scroll-driven animations, and people
+// who asked for less motion, simply see it.
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .year__moment:not(.year__opening) {
+      animation: year-moment linear both;
+      animation-range: entry 0% entry 35%;
+      animation-timeline: view();
+    }
+  }
+}
+
+@keyframes year-moment {
+  from {
+    opacity: 0;
+  }
+}
