@@ -89,6 +89,17 @@ async function chartAndPivotWorkbook(): Promise<ArrayBuffer> {
 }
 
 describe('xlsx charts and pivot tables', () => {
+  it('keeps the file readable when a link in a drawing holds a <', async () => {
+    const url = 'https://example.com/?q=<b>&s="x"';
+    const { workbook, preserved } = await xlsxToWorkbook(await chartAndPivotWorkbook(), { id: 'wb', name: 'x' });
+    const drawing = Object.keys(preserved!.rels).find(path => path.includes('drawings/'))!;
+    preserved!.rels[drawing].push({ id: 'rId9', type: `${R}/hyperlink`, target: url, external: true });
+    const { bytes } = await workbookToXlsx(workbook, preserved);
+    const pkg = await OoxmlPackage.open(new Uint8Array(bytes));
+    const saved = pkg.paths().find(path => /^xl\/drawings\/drawing\w*\.xml$/.test(path))!;
+    expect((await pkg.rels(saved)).get('rId9')?.target).toBe(url);
+  });
+
   it('finds the chart, its drawing and the pivot parts in the original', async () => {
     const preserved = await collectPreservedParts(await OoxmlPackage.open(await chartAndPivotWorkbook()));
     expect(hasPreservedParts(preserved)).toBe(true);

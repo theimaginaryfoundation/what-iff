@@ -1,6 +1,6 @@
-import { NS, OoxmlPackage, Relationship, parseXml, relsPathFor, resolveTarget } from '../shared/ooxml';
+import { NS, OoxmlPackage, Relationship, parseXml, relsPathFor, relsXml, resolveTarget } from '../shared/ooxml';
 import { XDR, drawingXml, emptyDrawingXml } from './xlsx-drawing-patch';
-import { XLSX_MIME, relative, relsXml } from './xlsx-preserve';
+import { XLSX_MIME, relative } from './xlsx-preserve';
 
 /**
  * The copy of a workbook that ExcelJS reads. ExcelJS matches element names with their prefixes and
