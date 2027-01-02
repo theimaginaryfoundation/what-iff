@@ -1,10 +1,10 @@
 import { SpeechService } from '../../../../core/services/speech.service';
 import type { MockedObject } from 'vitest';
-import { RITUAL_SKILL_FIELD_DEFAULTS } from '../../../../core/models/ritual.model';
+import { PaginatedRitualResponse, RITUAL_SKILL_FIELD_DEFAULTS, Ritual } from '../../../../core/models/ritual.model';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { FileAttachment } from '../../../../core/models/file-attachment.model';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
@@ -714,6 +714,23 @@ describe('ChatComposerComponent', () => {
     expect(fixture.componentInstance.skillPickerOpen()).toBe(true);
     expect(fixture.componentInstance.plusOpen()).toBe(false);
     expect(ritualService.getAvailableRituals).toHaveBeenCalledWith('chat-1', 1, 100);
+  });
+
+  it.each(['chat-2', null])('does not show the skills of the chat left for %s', chatId => {
+    const composer = fixture.componentInstance;
+    const firstChat = new Subject<PaginatedRitualResponse>();
+    const secondChat = new Subject<PaginatedRitualResponse>();
+    ritualService.getAvailableRituals.mockReturnValueOnce(firstChat).mockReturnValueOnce(secondChat);
+    composer.openSkillPicker();
+    fixture.componentRef.setInput('chatId', chatId);
+    composer.openSkillPicker();
+
+    firstChat.next({ results: [{ ...RITUAL_SKILL_FIELD_DEFAULTS, id: 'r1', name: 'First chat' } as Ritual], total_count: 1, page: 1 });
+    firstChat.complete();
+
+    expect(composer.skillOptions()).toEqual([]);
+    expect(composer.skillLoading()).toBe(chatId !== null);
+    expect(composer.skillLoadError()).toBe(chatId ? null : 'Open a chat to pick skills.');
   });
 
   it('closes plus and slash menus when clicking outside the composer', () => {
