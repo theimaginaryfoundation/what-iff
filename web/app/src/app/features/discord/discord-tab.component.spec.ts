@@ -171,6 +171,22 @@ describe('DiscordTabComponent', () => {
     expect(c.connectFor('bot1')).toMatchObject({ guildId: 'b', channels: [{ id: 'c-b', name: 'in-b' }] });
   });
 
+  it('keeps the connect form closed when the list of threads arrives after connecting', async () => {
+    const fixture = await create([]);
+    const c = fixture.componentInstance;
+    const threads = new Subject<{ results: never[]; total_count: number; page: number }>();
+    vi.mocked(TestBed.inject(ChatService).listChatsPage).mockReturnValueOnce(threads);
+    await c.openConnect(c.bots()[0]);
+    await c.pickGuild(c.bots()[0], 'g');
+    c.pickChannel(c.bots()[0], 'c');
+    await c.connect(c.bots()[0]);
+    expect(c.connectFor('bot1')).toBeNull();
+
+    threads.next({ results: [], total_count: 0, page: 1 });
+
+    expect(c.connectFor('bot1')).toBeNull();
+  });
+
   describe('threads that are not sandboxed', () => {
     type Fixture = Awaited<ReturnType<typeof create>>;
     async function openConnect(fixture: Fixture) {
