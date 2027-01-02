@@ -1026,6 +1026,38 @@ describe('ChatComposerComponent', () => {
     expect(cleared).toHaveBeenCalled();
   });
 
+  it('shows one popover at a time, whichever was open before', () => {
+    const composer = fixture.componentInstance;
+    const pickers = {
+      '.composer__emoji-popover': () => composer.openEmojiPicker(),
+      '.composer__skill-popover': () => composer.openSkillPicker(),
+      '.composer__thread-popover': () => composer.openThreadPicker(),
+      '.composer__mode-popover': () => composer.openModePicker(),
+      '.composer__gallery-popover': () => composer.openGalleryPicker(),
+    };
+    const before = {
+      ...pickers,
+      '.composer__plus-menu': () => composer.plusOpen.set(true),
+      '.slash-menu': () => composer.slashOpen.set(true),
+    };
+    const shown = () => Object.keys(before).filter(selector => fixture.nativeElement.querySelector(selector));
+    for (const [first, openFirst] of Object.entries(before)) {
+      for (const [next, openNext] of Object.entries(pickers)) {
+        openFirst();
+        openNext();
+        fixture.detectChanges();
+        expect(shown(), `${next} opened after ${first}`).toEqual([next]);
+      }
+    }
+
+    composer.openEmojiPicker();
+    composer.togglePlusMenu();
+    composer.slashOpen.set(true);
+    composer.togglePlusMenu();
+    fixture.detectChanges();
+    expect(shown(), 'the + menu opened after the slash menu').toEqual(['.composer__plus-menu']);
+  });
+
   describe('thread picker', () => {
     const options = [
       { id: 'active', user_id: 'u', name: 'Active chat', created_at: '', updated_at: '' },

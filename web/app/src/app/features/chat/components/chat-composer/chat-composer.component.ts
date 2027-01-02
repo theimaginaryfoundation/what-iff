@@ -520,7 +520,7 @@ let nextPreviewId = 0;
                     <span aria-hidden="true">{{ personaButtonLabel().charAt(0) }}</span>
                     {{ personaButtonLabel() }}
                   </button>
-                  <button type="button" role="menuitem" (click)="openGalleryFromMenu()">
+                  <button type="button" role="menuitem" (click)="openGalleryPicker()">
                     <ui-image-icon [size]="13" />
                     Add from gallery
                   </button>
@@ -2047,6 +2047,7 @@ export class ChatComposerComponent {
 
   private closeAuxiliaryPopovers(): void {
     this.plusOpen.set(false);
+    this.slashOpen.set(false);
     this.emojiOpen.set(false);
     this.skillPickerOpen.set(false);
     this.threadPickerOpen.set(false);
@@ -2055,29 +2056,19 @@ export class ChatComposerComponent {
   }
 
   togglePlusMenu(): void {
-    const submenuOpen =
-      this.emojiOpen() || this.skillPickerOpen() || this.threadPickerOpen() || this.modePickerOpen() || this.galleryOpen();
-
-    if (submenuOpen) {
-      this.closeAuxiliaryPopovers();
-      return;
-    }
-
-    this.plusOpen.update(v => !v);
-  }
-
-  openGalleryFromMenu(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.modePickerOpen.set(false);
-    this.openGalleryPicker();
+    const wasOpen =
+      this.plusOpen() ||
+      this.emojiOpen() ||
+      this.skillPickerOpen() ||
+      this.threadPickerOpen() ||
+      this.modePickerOpen() ||
+      this.galleryOpen();
+    this.closeAuxiliaryPopovers();
+    this.plusOpen.set(!wasOpen);
   }
 
   openSketchFromMenu(): void {
     this.closeAuxiliaryPopovers();
-    this.plusOpen.set(false);
     this.sketchRequested.emit();
   }
 
@@ -2085,11 +2076,7 @@ export class ChatComposerComponent {
   readonly fileBadge = fileBadge;
 
   openGalleryPicker(): void {
-    this.slashOpen.set(false);
-    this.emojiOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.modePickerOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.galleryOpen.set(true);
     this.galleryBusy.set(false);
     this.galleryError.set(null);
@@ -2118,21 +2105,12 @@ export class ChatComposerComponent {
   }
 
   openEmojiPicker(): void {
-    this.plusOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.galleryOpen.set(false);
-    this.modePickerOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.emojiOpen.set(true);
   }
 
   openModePicker(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.threadPickerOpen.set(false);
-    this.galleryOpen.set(false);
-    this.slashOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.modePickerOpen.set(true);
     this.modeFilter.set('');
     if (!this.chatId()) {
@@ -2155,11 +2133,7 @@ export class ChatComposerComponent {
   }
 
   openSkillPicker(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.galleryOpen.set(false);
-    this.modePickerOpen.set(false);
-    this.slashOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.skillPickerOpen.set(true);
     this.skillFilter.set('');
     const cid = this.chatId();
@@ -2190,12 +2164,7 @@ export class ChatComposerComponent {
   }
 
   openThreadPicker(): void {
-    this.plusOpen.set(false);
-    this.emojiOpen.set(false);
-    this.galleryOpen.set(false);
-    this.modePickerOpen.set(false);
-    this.skillPickerOpen.set(false);
-    this.slashOpen.set(false);
+    this.closeAuxiliaryPopovers();
     this.threadPickerOpen.set(true);
   }
 
@@ -2564,7 +2533,6 @@ export class ChatComposerComponent {
     if (this.host.nativeElement.contains(target)) return;
     this.closeAuxiliaryPopovers();
     this.closeEmojiAutocomplete();
-    this.slashOpen.set(false);
   }
 
   private tryRunSlashOnlyDraft(): boolean {
