@@ -2,7 +2,6 @@ package imagegallery
 
 import (
 	"net/http"
-	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -32,7 +31,7 @@ func (h *Handler) ImportImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	originalName := fileAttachment.Name
-	fileAttachment.Name = normalizeImportedName(originalName, strings.TrimSpace(r.FormValue("title")))
+	fileAttachment.Name = handlerutils.UploadName(originalName, strings.TrimSpace(r.FormValue("title")))
 	if description := strings.TrimSpace(r.FormValue("description")); description != "" {
 		fileAttachment.Description = &description
 	}
@@ -72,19 +71,4 @@ func (h *Handler) ImportImage(w http.ResponseWriter, r *http.Request) {
 	filechange.Notify(r.Context(), filechange.Event{Kind: filechange.KindCreate, UserID: userID, File: createdAttachment})
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, createdAttachment)
-}
-
-func normalizeImportedName(originalName, providedTitle string) string {
-	if providedTitle == "" {
-		return originalName
-	}
-	title := strings.TrimSpace(filepath.Base(providedTitle))
-	if title == "" {
-		return originalName
-	}
-	originalExt := filepath.Ext(originalName)
-	if filepath.Ext(title) == "" && originalExt != "" {
-		return title + originalExt
-	}
-	return title
 }
