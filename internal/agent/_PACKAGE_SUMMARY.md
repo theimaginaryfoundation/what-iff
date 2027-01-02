@@ -637,7 +637,9 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Approving re-resolves the channel and refuses if its binding or thread changed meanwhile.
   `AvailableToolsForChat` adds these tools to the Tools tab's list where the chat's persona has a channel.
 - **Buzz relay tool (`buzz_post_tool.go`, ADR 0x028):** `post_to_buzz` is the twin of `post_to_discord` through the same seams: listed in the tool catalog only when the relay is switched on (`buzzrelay.Enabled`), offered only where the persona has an active Buzz binding, channels labelled `Community/#channel` when ambiguous, and a sandboxed chat or a relay thread of any relay reaches only its own channel (a Discord relay thread reaches none of the persona's Buzz channels).
+  It finds a channel by a loosely written name the same way (`looseChannelMatches`).
 - **Slack relay tool (`slack_post_tool.go`, ADR 0x032):** `post_to_slack`, the same tool for Slack: listed in the tool catalog only when the relay is switched on (`slackrelay.Enabled`), offered only where the persona's app has an active binding, channels labelled `Workspace/#channel` when ambiguous, and a sandboxed chat or a relay thread of any relay reaches only its own channel.
+  It finds a channel by a loosely written name the same way (`looseChannelMatches`).
 
 ## Testing
 
